@@ -88,18 +88,21 @@ ${StrLoc}
 ; excluding each other when the registry names change.
 !define INSTALLERMUTEX "Local\ASTAROT-setup"
 
+; Tauri writes this script to target\<profile>\nsis\x64\ in the Cargo workspace's target folder at
+; the repository's root (#1353), so the files beside it are four folders up, under src-tauri\.
+;
 ; The SHA-256 of the package this installer was released with, written into
 ; nsis\package-hashes.nsh by tools/installer_package_hashes.py once the ZIP exists
 ; (release.yml). It makes the installer refuse a package that was replaced on the release
 ; page, even together with its .sha256 file. A release build sets ASTAROT_REQUIRE_PACKAGE_HASHES=1
 ; so a missing file stops the build; other builds fall back to the published .sha256 file.
 !if "$%ASTAROT_REQUIRE_PACKAGE_HASHES%" == "1"
-  !include "..\..\..\..\nsis\package-hashes.nsh"
+  !include "..\..\..\..\src-tauri\nsis\package-hashes.nsh"
   !ifndef PACKAGE_SHA256
     !error "nsis\package-hashes.nsh must define PACKAGE_SHA256"
   !endif
 !else
-  !include /NONFATAL "..\..\..\..\nsis\package-hashes.nsh"
+  !include /NONFATAL "..\..\..\..\src-tauri\nsis\package-hashes.nsh"
 !endif
 !ifdef PACKAGE_SHA256
   !echo "VRCT-VOX package checksum built in: ${PACKAGE_SHA256}"
@@ -735,7 +738,7 @@ Function .onInit
   StrCpy $download_dir "$PLUGINSDIR\package"
   Push $OUTDIR
   SetOutPath "$PLUGINSDIR\licenses\nscurl"
-  File "..\..\..\..\nsis\licenses\nscurl\LICENSE*.md"
+  File "..\..\..\..\src-tauri\nsis\licenses\nscurl\LICENSE*.md"
   Pop $0
   SetOutPath "$0"
   ClearErrors
@@ -1113,7 +1116,7 @@ Section Install
     Abort "Could not create a folder for the download in the temporary-files folder"
   ${EndIf}
 
-  !addplugindir "..\..\..\..\nsis\plugins\x86-unicode"
+  !addplugindir "..\..\..\..\src-tauri\nsis\plugins\x86-unicode"
   ; 指定のURLからファイルをダウンロード
   ; The one app package. Releases up to 0.5 also had VRCT-VOX_cuda.zip (the same
   ; files since 0.5.0); /EDITION=gpu installs this package too, also with /VERSION.
