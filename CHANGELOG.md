@@ -1266,7 +1266,7 @@ there if you go back.
 - **core:** Pin the limits of saved settings and the language tables ([3132cac](https://github.com/kein5/astarot/commit/3132cac1d94e8bf05818d2fe6e4bb31fdd36e73e))
 - **tts:** Check the lead kept when a stream ends before its first sound ([b115220](https://github.com/kein5/astarot/commit/b115220690d5abcd775327233367d95b43e16ea1))
 - **ops:** Require the manifest under its own name and role ([a2ccd09](https://github.com/kein5/astarot/commit/a2ccd093ca35919cb31334ca641a0db6d9f195ec))
-- **tts,asr:** Pin the edges mutants found in onset and diagnostics ([8a861bf](https://github.com/kein5/astarot/commit/8a861bf83203fdcc513c8bfb8e6f5e1d56766558))
+- **voice:** Pin the edges mutants found in onset and diagnostics ([8a861bf](https://github.com/kein5/astarot/commit/8a861bf83203fdcc513c8bfb8e6f5e1d56766558))
 - **core:** Hold the saved settings' normalizers to their properties ([cdb3f6b](https://github.com/kein5/astarot/commit/cdb3f6b838f7efc85537266c4826eb1be2fcaa07))
 - **ops:** Check the download catalog's rules and the files it trusts ([af6e65c](https://github.com/kein5/astarot/commit/af6e65c9ebc50dd4c7005eee8ce61601c3254ac4))
 - **ops:** Give the translation test entry the files a translation entry has ([111a10c](https://github.com/kein5/astarot/commit/111a10c7b811bd9094d5b772d3934d3036edb1b1))
