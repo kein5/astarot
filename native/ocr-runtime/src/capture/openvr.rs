@@ -103,7 +103,7 @@ unsafe impl Sync for Session {}
 /// shares: the first holder initializes OpenVR as a background application (never stealing
 /// focus from the scene app), and the last one to let go shuts it down.
 pub fn acquire() -> Result<Arc<Session>, Failure> {
-    let lease = astarot_openvr_client::acquire(&[library_path()]).map_err(|error| match error {
+    let lease = astarot_openvr_client::acquire().map_err(|error| match error {
         astarot_openvr_client::Error::LibraryNotFound | astarot_openvr_client::Error::MissingSymbol(_) => {
             Failure::new("OSError", format!("OpenVR client library: {error}"))
         }

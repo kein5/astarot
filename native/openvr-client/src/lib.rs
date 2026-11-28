@@ -12,7 +12,11 @@
 //! take a new lease on the old connection until every holder has: the next lease then connects
 //! anew.
 //!
-//! The library (`openvr_api`, BSD-3-Clause, Valve) is loaded on the first lease and kept loaded.
+//! The library (`openvr_api`, BSD-3-Clause, Valve) is looked for here only ([`candidates`]): the
+//! variable that names it, the file beside the executable, the one the app ships ([`use_library`])
+//! and the system's search. It is loaded the first time a part asks for it ([`load_library`],
+//! [`is_library_present`] or a lease) and kept loaded, so a part that checks for it every few
+//! seconds loads nothing again (#1347).
 //!
 //! The crates call the library's function tables by position. They declare each position with
 //! the name of its function ([`fn_table!`]), and their tests check every one against pyopenvr's
@@ -20,7 +24,7 @@
 
 use std::ffi::{CString, c_char, c_void};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// `VRApplication_Background`: never steals focus from the scene application.
@@ -153,6 +157,21 @@ impl Registry {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The library loaded, loading it with `load` when none is yet. It is kept for the process; a
+    /// failure keeps nothing, so the next call looks again.
+    fn library(state: &mut State, load: impl FnOnce() -> Result<Arc<dyn Backend>, Error>) -> Result<Arc<dyn Backend>, Error> {
+        if let Some(backend) = &state.backend {
+            return Ok(Arc::clone(backend));
+        }
+        let backend = load()?;
+        state.backend = Some(Arc::clone(&backend));
+        Ok(backend)
+    }
+
+    fn load(&self, load: impl FnOnce() -> Result<Arc<dyn Backend>, Error>) -> Result<(), Error> {
+        Self::library(&mut self.lock(), load).map(|_| ())
+    }
+
     fn acquire(&'static self, load: impl FnOnce() -> Result<Arc<dyn Backend>, Error>) -> Result<Lease, Error> {
         let mut state = self.lock();
         if state.holders > 0 {
@@ -163,14 +182,7 @@ impl Registry {
             let backend = Arc::clone(state.backend.as_ref().expect("held connections have a library"));
             return Ok(Lease { registry: self, backend });
         }
-        let backend = match &state.backend {
-            Some(backend) => Arc::clone(backend),
-            None => {
-                let backend = load()?;
-                state.backend = Some(Arc::clone(&backend));
-                backend
-            }
-        };
+        let backend = Self::library(&mut state, load)?;
         let error = backend.init();
         if error != 0 {
             return Err(Error::Init(error));
@@ -298,27 +310,59 @@ fn load(candidates: &[PathBuf]) -> Result<Arc<dyn Backend>, Error> {
 
 static REGISTRY: Registry = Registry::new();
 
-/// A lease on the process's OpenVR connection, connecting first when nobody holds one.
-///
-/// `candidates` are where to look for the client library, in order. They are used only until a
-/// library has loaded; after that every lease uses that one.
-pub fn acquire(candidates: &[PathBuf]) -> Result<Lease, Error> {
-    REGISTRY.acquire(|| load(&with_shipped(candidates, SHIPPED_LIBRARY.get())))
+/// A lease on the process's OpenVR connection, connecting first when nobody holds one. The client
+/// library is the one loaded already, else the first of [`candidates`] that loads.
+pub fn acquire() -> Result<Lease, Error> {
+    REGISTRY.acquire(|| load(&candidates()))
+}
+
+/// Loads the client library (the first of [`candidates`] that loads) without connecting, and keeps
+/// it for the process: later calls and every lease use the one loaded, and nothing is unloaded. A
+/// failure keeps nothing, so the next call looks again.
+pub fn load_library() -> Result<(), Error> {
+    REGISTRY.load(|| load(&candidates()))
+}
+
+/// Whether the client library can be loaded, for a part that checks before it connects (the OCR's
+/// headset view, Talk AI's VR view). The first call that finds it loads it ([`load_library`]);
+/// after that the answer loads nothing.
+pub fn is_library_present() -> bool {
+    load_library().is_ok()
 }
 
 static SHIPPED_LIBRARY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// The client library the app ships (`_internal/openvr`). Every [`acquire`] tries it after the
-/// caller's full paths (an explicit `ASTAROT_OPENVR_API`, the file beside the binary) and before a
-/// bare name, which the system would look up anywhere. Set once, before the first connection.
+/// The client library the app ships (`_internal/openvr`), as the start found it. Set once, before
+/// the library is first looked for; a later call changes nothing.
 pub fn use_library(path: PathBuf) {
     let _ = SHIPPED_LIBRARY.set(path);
 }
 
-/// `candidates` with `shipped` placed before the first bare name.
-fn with_shipped(candidates: &[PathBuf], shipped: Option<&PathBuf>) -> Vec<PathBuf> {
-    let (named, bare): (Vec<PathBuf>, Vec<PathBuf>) = candidates.iter().cloned().partition(|path| path.components().count() > 1);
-    named.into_iter().chain(shipped.cloned()).chain(bare).collect()
+/// The library's file name beside the executable and in the system's search.
+fn library_name() -> &'static str {
+    if cfg!(windows) { "openvr_api.dll" } else { "libopenvr_api.so" }
+}
+
+/// Where the client library is looked for, in order (the first that loads is used):
+///
+/// 1. `ASTAROT_OPENVR_API` (or `VRCT_OPENVR_API`), when set;
+/// 2. `openvr_api.dll` (`libopenvr_api.so`) beside the executable;
+/// 3. the library the app ships ([`use_library`]);
+/// 4. the same name through the system's search, which would look anywhere.
+pub fn candidates() -> Vec<PathBuf> {
+    let named = astarot_app_identity::env::OPENVR_API.value_os().map(PathBuf::from);
+    let executable_dir = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    candidates_from(named, executable_dir.as_deref(), SHIPPED_LIBRARY.get())
+}
+
+/// [`candidates`] from its inputs.
+fn candidates_from(named: Option<PathBuf>, executable_dir: Option<&Path>, shipped: Option<&PathBuf>) -> Vec<PathBuf> {
+    named
+        .into_iter()
+        .chain(executable_dir.map(|dir| dir.join(library_name())))
+        .chain(shipped.cloned())
+        .chain(std::iter::once(PathBuf::from(library_name())))
+        .collect()
 }
 
 #[cfg(test)]
@@ -476,13 +520,56 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_library_comes_after_full_paths_and_before_a_bare_name() {
-        let override_path = PathBuf::from("/override/openvr_api.dll");
-        let beside = PathBuf::from("/app/openvr_api.dll");
-        let bare = PathBuf::from("openvr_api.dll");
+    fn the_variable_then_beside_the_executable_then_the_shipped_library_then_the_name() {
+        let named = PathBuf::from("/override/openvr_api.dll");
+        let app = Path::new("/app");
         let shipped = PathBuf::from("/app/_internal/openvr/libopenvr_api_64.dll");
-        let candidates = [override_path.clone(), beside.clone(), bare.clone()];
-        assert_eq!(with_shipped(&candidates, Some(&shipped)), [override_path.clone(), beside.clone(), shipped, bare.clone()]);
-        assert_eq!(with_shipped(&candidates, None), [override_path, beside, bare]);
+        let (beside, bare) = (app.join(library_name()), PathBuf::from(library_name()));
+        assert_eq!(candidates_from(Some(named.clone()), Some(app), Some(&shipped)), [named.clone(), beside.clone(), shipped.clone(), bare.clone()]);
+        assert_eq!(candidates_from(None, Some(app), Some(&shipped)), [beside.clone(), shipped.clone(), bare.clone()]);
+        assert_eq!(candidates_from(None, None, Some(&shipped)), [shipped, bare.clone()]);
+        assert_eq!(candidates_from(Some(named.clone()), Some(app), None), [named, beside, bare.clone()]);
+        assert_eq!(candidates_from(None, None, None), [bare]);
+    }
+
+    #[test]
+    fn the_library_found_is_loaded_once_and_kept() {
+        let registry: &'static Registry = Box::leak(Box::new(Registry::new()));
+        let fake = Arc::new(Fake::default());
+        let loads = AtomicUsize::new(0);
+        let loader = || {
+            loads.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&fake) as Arc<dyn Backend>)
+        };
+        // A check every few seconds loads nothing after the first.
+        for _ in 0..3 {
+            registry.load(loader).unwrap();
+        }
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        // A lease uses the library loaded and connects only then.
+        let lease = registry.acquire(loader).unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(counts(&fake), (1, 0), "loading connects nothing");
+        drop(lease);
+        assert_eq!(counts(&fake), (1, 1));
+        registry.load(loader).unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 1, "the library stays after the connection ends");
+    }
+
+    #[test]
+    fn a_library_not_found_by_a_check_is_looked_for_again() {
+        let registry: &'static Registry = Box::leak(Box::new(Registry::new()));
+        let looks = AtomicUsize::new(0);
+        let missing = || {
+            looks.fetch_add(1, Ordering::SeqCst);
+            Err(Error::LibraryNotFound)
+        };
+        assert_eq!(registry.load(missing), Err(Error::LibraryNotFound));
+        assert_eq!(registry.load(missing), Err(Error::LibraryNotFound));
+        assert_eq!(looks.load(Ordering::SeqCst), 2);
+        let fake = Arc::new(Fake::default());
+        registry.load(|| Ok(Arc::clone(&fake) as Arc<dyn Backend>)).unwrap();
+        assert_eq!(registry.load(missing), Ok(()));
+        assert_eq!(looks.load(Ordering::SeqCst), 2, "found once, not looked for again");
     }
 }

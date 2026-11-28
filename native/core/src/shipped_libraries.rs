@@ -111,13 +111,27 @@ fn choose(app_dir: &Path, state_dir: &Path) -> Choice {
         None if shipped.is_file() => (Some((shipped, Vec::new())), "shipped".to_string()),
         None => (None, "not shipped".to_string()),
     };
-    let openvr = Some(crate::resources::locate(app_dir, OPENVR)).filter(|path| path.is_file());
+    let openvr = shipped_openvr(app_dir);
     let openvr_state = if openvr.is_some() { "shipped" } else { "not shipped" };
     Choice {
         onnx_runtime,
         gpu: gpu.map(|build| build.device),
         openvr,
         line: format!("Libraries: ONNX Runtime {onnx_state}, OpenVR {openvr_state}"),
+    }
+}
+
+/// The OpenVR client library the app ships, when it is there.
+fn shipped_openvr(app_dir: &Path) -> Option<PathBuf> {
+    Some(crate::resources::locate(app_dir, OPENVR)).filter(|path| path.is_file())
+}
+
+/// Points OpenVR at the client library the app ships, for a run that starts no backend and so
+/// never calls [`use_libraries`]: the uninstaller's `--steamvr-unregister` (#1384). The library is
+/// looked for in `astarot-openvr-client` only (#1347), which knows the shipped file from here.
+pub fn use_openvr_library(app_dir: &Path) {
+    if let Some(openvr) = shipped_openvr(app_dir) {
+        astarot_openvr_client::use_library(openvr);
     }
 }
 
@@ -198,6 +212,20 @@ mod tests {
         }
         assert!(ONNX_RUNTIME.ends_with(std::env::consts::DLL_SUFFIX));
         assert!(OPENVR.ends_with(std::env::consts::DLL_SUFFIX));
+    }
+
+    #[test]
+    fn a_run_without_a_backend_finds_the_shipped_openvr_library() {
+        // The uninstaller's `--steamvr-unregister` (#1384): the overlay finds the library only
+        // where astarot-openvr-client looks (#1347).
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(shipped_openvr(app.path()), None);
+        let shipped = app.path().join("_internal").join(OPENVR);
+        std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
+        std::fs::write(&shipped, b"").unwrap();
+        assert_eq!(shipped_openvr(app.path()), Some(shipped.clone()));
+        use_openvr_library(app.path());
+        assert!(astarot_openvr_client::candidates().contains(&shipped), "{:?}", astarot_openvr_client::candidates());
     }
 
     #[test]

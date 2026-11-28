@@ -9,6 +9,8 @@ publish = false
 name = "astarot_openvr_client"
 
 [dependencies]
+# The variable that names the library (`ASTAROT_OPENVR_API`, ADR-014).
+astarot-app-identity = { path = "../app-identity" }
 # openvr_api is loaded when SteamVR runs, not linked: the build needs no OpenVR SDK. The version
 # `ort` loads ONNX Runtime with (#1353).
 libloading = { workspace = true }
