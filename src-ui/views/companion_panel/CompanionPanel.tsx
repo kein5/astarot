@@ -37,7 +37,7 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
         if (focus && reads.live()) first.current?.focus();
     };
     // The first read waits for both listeners, so no change is missed in between.
-    useTauriListeners([on(bridge.onChanged, () => { void refresh(); }), on(bridge.onOpened, () => { void refresh(true); })],
+    useTauriListeners([on(bridge.onChanged, () => refresh()), on(bridge.onOpened, () => refresh(true))],
         { onReady: () => { void refresh(true); }, onError: () => {} });
 
     useEffect(() => {
