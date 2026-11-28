@@ -29,7 +29,8 @@ export const codec = <T>(check: Check): Codec<T> => ({
 export const anything: Check = () => null;
 export const string: Check = (value, at) => typeof value === "string" ? null : `${at} is not a string`;
 export const boolean: Check = (value, at) => typeof value === "boolean" ? null : `${at} is not true or false`;
-export const number: Check = (value, at) => typeof value === "number" && Number.isFinite(value) ? null : `${at} is not a number`;
+// Number.isFinite takes only a number: a string of digits is not one.
+export const number: Check = (value, at) => Number.isFinite(value) ? null : `${at} is not a number`;
 
 export const nullable = (check: Check): Check => (value, at) => value === null ? null : check(value, at);
 export const optional = (check: Check): Check => (value, at) => value === undefined ? null : check(value, at);

@@ -836,3 +836,30 @@ test("a draft whose saved settings went away is drawn, with its model and index 
     const tree = v.draw();
     assert.notEqual(findIn(tree, node => node.type === "downloads").props.blocked, "edited");
 });
+
+// #1334: a save answered in another shape is unconfirmed: the form stops saving, keeps the edit,
+// and takes the next save at once (it does not wait for the first to end).
+test("a save answered in another shape ends, keeps its edit, and lets the next save go", async context => {
+    const writes: unknown[] = [];
+    let answer: unknown = { status: 200, result: "saved" };
+    const v = await directVoice(context, {}, { send: (endpoint, value) => {
+        if (endpoint !== "/set/data/direct_voice_settings") return true;
+        writes.push(value);
+        return Promise.resolve(answer);
+    } });
+    v.open({ variant: "rvc" });
+    inputNamed(v.draw(), "voice.vc_rvc_pitch").props.onChange({ target: { valueAsNumber: 7 } });
+    v.draw();
+    await v.entry().save();
+    v.draw();
+    assert.deepEqual(v.errors.at(-1), "save_unconfirmed");
+    assert.deepEqual(v.entry().changes, ["rvc_pitch"], "the edit is kept");
+    assert.equal(inputNamed(v.draw(), "voice.vc_rvc_pitch").props.value, 7);
+    answer = { status: 200, result: { settings: { ...rvcSaved, rvc_pitch: 8 } } };
+    inputNamed(v.draw(), "voice.vc_rvc_pitch").props.onChange({ target: { valueAsNumber: 8 } });
+    v.draw();
+    await v.entry().save();
+    v.draw();
+    assert.equal(writes.length, 2, "the second save was sent");
+    assert.equal(v.errors.at(-1), null, "and confirmed");
+});

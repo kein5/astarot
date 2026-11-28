@@ -23,8 +23,22 @@ test("an endpoint without a codec passes its answer as it is", () => {
     assert.deepEqual(decodeAnswer("/get/data/osc_port", value), { ok: true, value });
 });
 
+// The core's catalog with its first row changed, for the refusals of the parts of a row.
+const catalogWith = (change: (row: Record<string, unknown>) => Record<string, unknown>) => {
+    const catalog = coreAnswerOf("/get/data/model_download_catalog") as { models: Record<string, unknown>[] };
+    return { ...catalog, models: [change(catalog.models[0]), ...catalog.models.slice(1)] };
+};
+const realtimeWith = (change: Record<string, unknown>) => ({ ...(coreAnswerOf("/get/data/realtime_asr_settings") as object), ...change });
+
 // What each codec refuses, so a part of the shape the pages read is never let through unchecked.
 for (const [endpoint, broken, error] of [
+    ["/get/data/model_download_catalog", catalogWith(row => ({ ...row, artifacts: [{ filename: "a" }] })), "answer.models[0].artifacts[0].size is not a number"],
+    ["/get/data/model_download_catalog", catalogWith(row => ({ ...row, profile: { summary: "a" } })), "answer.models[0].profile.languages is not a list"],
+    ["/get/data/model_download_catalog", catalogWith(row => ({ ...row, speech: { name: "a" } })), "answer.models[0].speech.label is not a string"],
+    ["/get/data/model_download_catalog", catalogWith(row => ({ ...row, guidance: { reference_memory_bytes: 1 } })), "answer.models[0].guidance.validation is not an object"],
+    ["/get/data/model_download_catalog", catalogWith(row => ({ ...row, guidance: { reference_memory_bytes: 1, validation: {} } })),
+        "answer.models[0].guidance.validation.state is not a string"],
+    ["/get/data/realtime_asr_settings", realtimeWith({ vocabulary: { terms: "a=b" } }), "answer.vocabulary.terms is not a list"],
     ["/get/data/model_download_catalog", { catalog_version: "1", models: [{ id: "a" }] }, "answer.models[0].target is not a string"],
     ["/get/data/voice_settings", { routing: 1 }, "answer.routing is not a string"],
     ["/get/data/speech_server_settings", { profiles: { japanese: {}, multilingual: {}, asr: {} } }, "answer.profiles.japanese.model is not a string"],

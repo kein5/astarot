@@ -159,10 +159,13 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
             const response = await send(value);
             if (submitted.current !== request) return;
             const reply = typeof response === "object" && response !== null ? response : null;
-            const canonical = reply?.status === 200 ? answeredValue(reply.result, savedFromResponse) : undefined;
-            if (reply?.status === 200 && canonical === undefined && savedFromResponse) {
-                unconfirmed();
-            } else if (reply?.status === 200) {
+            if (reply?.status === 200) {
+                const canonical = answeredValue(reply.result, savedFromResponse);
+                // An answer that is not of the saved shape: what was saved is not known.
+                if (canonical === undefined && savedFromResponse) {
+                    unconfirmed();
+                    return;
+                }
                 setDraft(value => rebaseDraft(request.draft, value, canonical));
                 previousSavedKey.current = JSON.stringify(canonical);
                 setSaving(false);

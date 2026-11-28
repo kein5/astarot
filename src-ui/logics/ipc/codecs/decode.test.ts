@@ -38,3 +38,11 @@ test("each check holds its own kind of value", () => {
     assert.equal(fails(anything, undefined), false);
     assert.equal(fails(object({ a: optional(number) }), {}), false);
 });
+
+test("each check says what the value should have been", () => {
+    const error = (check: Parameters<typeof codec>[0], value: unknown) => { const decoded = codec(check).decode(value); return decoded.ok ? null : decoded.error; };
+    assert.deepEqual([error(string, 1), error(boolean, 1), error(number, "1"), error(listOf(string), {}), error(object({}), []), error(mapOf(string), [])], [
+        "answer is not a string", "answer is not true or false", "answer is not a number", "answer is not a list",
+        "answer is not an object", "answer is not an object"]);
+    assert.equal(error(mapOf(number), { a: 1, b: "2" }), "answer.b is not a number");
+});
