@@ -10,6 +10,9 @@
 //! [`SpeechServers::on_end`], [`SpeechServers::on_listener`] (TTS: a request to a started
 //! server ends with its run), [`SpeechServers::hub`] and [`SpeechServers::start_options`].
 //!
+//! With [`START_AT_LAUNCH`] on, the launch also starts the servers the switches would start, so
+//! that the first switch turned on does not wait for its model (#1154). No switch turns on.
+//!
 //! [`src-python/controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 use super::routes::{Builder, OPEN};
@@ -20,12 +23,19 @@ use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
 use astarot_speech_server::settings::{normalize_settings, start_options};
 use astarot_speech_server::{Code, Profile, StartOptions, builds, codes, devices};
 
 const SETTINGS_KEY: &str = "SPEECH_SERVER_SETTINGS";
+/// Whether the launch starts the bundled servers of the features set up to use them, before any
+/// switch is turned on (#1154, "B" of the model decided on 2026-11-28). Off by default: loading a
+/// model is heavy for a session that does not use the feature. It turns no switch on.
+pub(crate) const START_AT_LAUNCH: &str = "START_SPEECH_SERVERS_AT_LAUNCH";
+/// How long the launch waits for one server before it starts the next. A started server
+/// enforces its own start timeout; this only bounds the wait.
+const LAUNCH_WAIT: Duration = Duration::from_secs(120 + 5);
 const REQUEST_INVALID: &str = "speech_server_request_invalid";
 const START_FAILED: &str = "speech_server_start_failed";
 /// How long the shutdown waits for every owned server to end (`speech_servers.close(timeout=3)`).
@@ -294,6 +304,71 @@ impl Core {
             self.step("[speech] owned server shutdown unconfirmed");
         }
     }
+
+    /// With [`START_AT_LAUNCH`] on, starts the bundled servers the switches would start now, on a
+    /// thread of its own once the endpoints are open (#1154): Mic input's and Listening's ASR
+    /// servers, then the TTS servers of the languages TTS would read. Each one is held for the
+    /// switch that uses it, which takes it over when it is turned on; from then on the server
+    /// stops with that switch, as one the switch started (#1396).
+    pub(crate) fn start_speech_servers_at_launch(self: &Arc<Self>) {
+        if !self.config().get_bool(START_AT_LAUNCH) {
+            return;
+        }
+        let core = Arc::clone(self);
+        let spawned = std::thread::Builder::new().name("speech_servers_at_launch".into()).spawn(move || core.speech_servers_at_launch());
+        if spawned.is_err() {
+            self.step("[speech] the servers' start at launch could not be started");
+        }
+    }
+
+    /// One server after another: two models loading at once would contend for the GPU's memory,
+    /// and the first switch waits for its own server only.
+    fn speech_servers_at_launch(&self) {
+        self.step("[speech] starting the bundled servers at launch");
+        for server in self.asr_servers_at_launch() {
+            if self.shutdown_requested() {
+                return;
+            }
+            let started = self.start_asr_server_at_launch(server);
+            self.wait_at_launch(server, started);
+        }
+        let Some(voice) = self.voice() else { return };
+        let servers = match voice.servers_at_launch(self) {
+            Ok(servers) => servers,
+            Err(code) => {
+                self.step(&format!("[speech] no TTS server to start at launch ({code})"));
+                return;
+            }
+        };
+        for server in servers {
+            if self.shutdown_requested() {
+                return;
+            }
+            let started = voice.start_server_at_launch(self, server).map_err(str::to_owned);
+            self.wait_at_launch(server, started);
+        }
+    }
+
+    /// Waits while a server the launch started (`started`) loads its model. A server that was up
+    /// already, or that did not start, is not waited for; why it did not is logged as its code.
+    fn wait_at_launch(&self, server: Profile, started: Result<Option<u64>, String>) {
+        let run = match started {
+            Ok(Some(run)) => run,
+            Ok(None) => return,
+            Err(code) => {
+                self.step(&format!("[speech] the {} server was not started at launch ({code})", server.name()));
+                return;
+            }
+        };
+        let deadline = Instant::now() + LAUNCH_WAIT;
+        while !self.shutdown_requested() && Instant::now() < deadline {
+            let (_, row) = &self.speech.hub.state()[profile_index(server)];
+            if row.generation != run || row.health.state != astarot_speech_server::State::Preparing {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 fn get_settings(core: &Core) -> Reply {
@@ -350,4 +425,5 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/start_speech_server", OPEN, |core, data| start(core, data));
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`): it never waits behind a busy worker.
     b.with("/run/stop_speech_server", OPEN, |core, data| stop(core, data));
+    b.switch("start_speech_servers_at_launch", START_AT_LAUNCH, true);
 }
