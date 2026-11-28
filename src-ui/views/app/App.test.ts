@@ -5,8 +5,8 @@ import * as startupPhase from "../../logics/common/startupPhase.ts";
 
 const named = (name: string) => Object.defineProperty(() => null, "name", { value: name });
 const parts = Object.fromEntries(["ConfigPage", "MainPage", "ModalController", "TranscriptionConsentController", "RecognitionFixController",
-    "TranslationSetupController", "OcrSetupController", "SwitchBlocksController", "MicCaptureWaitController", "VrVoiceControlsController", "TelemetryNoticeController", "FirstRunSetupController", "VirtualMicGuideController", "WindowGeometryController", "WindowTitleBar",
-    "UpdatingComponent", "StartupFailedDialog", "StartupAnnouncer", "WindowShell", "TalkAiController", "TalkAiIndicator"].map(name => [name, named(name)]));
+    "TranslationSetupController", "OcrSetupController", "TelemetryNoticeController", "FirstRunSetupController", "VirtualMicGuideController", "WindowGeometryController", "WindowTitleBar",
+    "UpdatingComponent", "StartupFailedDialog", "StartupAnnouncer", "WindowShell", "MainRuntimeControllers", "TalkAiIndicator"].map(name => [name, named(name)]));
 
 const load = async (phase: string, windowed = false) => {
     const runtime = hooks();
@@ -18,16 +18,10 @@ const load = async (phase: string, windowed = false) => {
         "./_app_controllers/OcrSetupController": { OcrSetupController: parts.OcrSetupController },
         "./_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: parts.VirtualMicGuideController },
         "./_app_controllers/FirstRunSetupController": { FirstRunSetupController: parts.FirstRunSetupController },
-        "./_app_controllers/SwitchBlocksController": { SwitchBlocksController: parts.SwitchBlocksController },
-        "./_app_controllers/MicCaptureWaitController": { MicCaptureWaitController: parts.MicCaptureWaitController },
-        "./_app_controllers/VrVoiceControlsController": { VrVoiceControlsController: parts.VrVoiceControlsController },
-        "./_app_controllers/SettingsWindowController": {},
+        "./_app_controllers/MainRuntimeControllers": { MainRuntimeControllers: parts.MainRuntimeControllers },
         "../../logics/common/settingsWindow.ts": { settingsHaveAWindow: () => windowed },
-        "./_app_controllers/TalkAiController": { TalkAiController: parts.TalkAiController },
         "./others/talk_ai_indicator/TalkAiIndicator": { TalkAiIndicator: parts.TalkAiIndicator },
-        "./_app_controllers": {},
         "./window_shell/WindowShell": { WindowShell: parts.WindowShell },
-        "./_app_controllers/QuickChatController": {}, "./_app_controllers/CaptionOverlayController": {}, "./_app_controllers/CompanionController": {}, "./_app_controllers/IoFlowController": {},
         "./main_page/MainPage": { MainPage: parts.MainPage }, "./config_page/ConfigPage": { ConfigPage: parts.ConfigPage },
         "./others": { WindowTitleBar: parts.WindowTitleBar, UpdatingComponent: parts.UpdatingComponent, ModalController: parts.ModalController },
         "@logics_common": { WindowGeometryController: parts.WindowGeometryController,
@@ -62,13 +56,13 @@ test("from the first frame the main page and title bar are drawn, locked until t
         // The settings page and the dialogs that act on the engine's settings wait for them.
         for (const part of [parts.ConfigPage, parts.ModalController, parts.TranscriptionConsentController, parts.RecognitionFixController,
             parts.TranslationSetupController, parts.OcrSetupController, parts.TelemetryNoticeController,
-            parts.FirstRunSetupController, parts.VirtualMicGuideController, parts.SwitchBlocksController,
-            // What says that Mic input's microphone waits to open (#1300).
-            parts.MicCaptureWaitController,
-            // What the VR panel's launcher shows of text to speech and its stop (#1314).
-            parts.VrVoiceControlsController,
-            // Talk AI's band over both pages, and what keeps its status current (#388).
-            parts.TalkAiController, parts.TalkAiIndicator]) assert.equal(has(inner, part), !locked, `${phase}: ${part.name}`);
+            parts.FirstRunSetupController, parts.VirtualMicGuideController,
+            // Talk AI's band over both pages (#388).
+            parts.TalkAiIndicator]) assert.equal(has(inner, part), !locked, `${phase}: ${part.name}`);
+        // What runs the app is apart from what the window shows, and knows whether it is locked (#1335).
+        const runtime = find(tree, node => node.type === parts.MainRuntimeControllers);
+        assert.ok(runtime);
+        assert.equal(runtime.props.locked, locked);
         const geometry = find(inner, node => node.type === parts.WindowGeometryController);
         assert.ok(geometry);
         assert.equal(geometry.props.saveGeometry, !locked);
@@ -83,5 +77,5 @@ test("from the first frame the main page and title bar are drawn, locked until t
 test("in the app the main window draws no settings page", async () => {
     const { inner, has } = await load("ready", true);
     assert.equal(has(inner, parts.ConfigPage), false);
-    for (const part of [parts.MainPage, parts.SwitchBlocksController, parts.MicCaptureWaitController, parts.ModalController, parts.FirstRunSetupController]) assert.ok(has(inner, part), part.name);
+    for (const part of [parts.MainPage, parts.ModalController, parts.FirstRunSetupController]) assert.ok(has(inner, part), part.name);
 });
