@@ -373,6 +373,15 @@ mod tests {
         assert!(CUDA_PROVIDER.contains("onnxruntime_providers_cuda") && CUDA_PROVIDER.ends_with(if cfg!(windows) { ".dll" } else { ".so" }));
     }
 
+    #[cfg(feature = "load-dynamic")]
+    #[test]
+    fn a_build_whose_libraries_are_not_there_loads_none_of_them() {
+        let folder = std::env::temp_dir().join(format!("astarot-onnx-runtime-build-{}", std::process::id()));
+        assert_eq!(preload_build(&folder, Build::Cuda), Build::Cuda.dependencies_in(&folder), "every one is reported");
+        assert_eq!(preload_build(&folder, Build::DirectMl), [folder.join(DIRECTML_LIBRARY)]);
+        assert!(preload_build(&folder, Build::Cpu).is_empty(), "the CPU build needs nothing");
+    }
+
     #[test]
     fn errors_say_what_happened() {
         assert_eq!(Error::AlreadyLoaded.to_string(), "ONNX Runtime was already loaded");
