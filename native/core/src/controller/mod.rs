@@ -347,6 +347,9 @@ pub struct Core {
     adapters: std::sync::OnceLock<Arc<adapters::Adapters>>,
     translation: translation::Translators,
     messages: messages::Messages,
+    /// The names the user gave the voices of the latest realtime sessions, for the WebSocket
+    /// messages (#1035).
+    speaker_names: speakers::SpeakerNames,
     audio: Arc<audio_devices::AudioDevices>,
     /// The VR overlays and the subtitles, made with the routes ([`overlay`]).
     pub(crate) vr: std::sync::OnceLock<overlay::VrOverlay>,
@@ -402,6 +405,7 @@ impl Core {
             adapters: std::sync::OnceLock::new(),
             translation,
             messages: messages::Messages::default(),
+            speaker_names: speakers::SpeakerNames::default(),
             audio,
             vr: std::sync::OnceLock::new(),
             steamvr: steamvr::SteamVr::default(),
@@ -605,6 +609,7 @@ mod shutdown_duties {
         // The local model's server; the providers are asked request by request.
         ("translation", Stops(&["close_local_translation"])),
         ("messages", Stops(&["stop_conversation_log"])),
+        ("speaker_names", Nothing("the names in memory; they are not saved")),
         ("audio", Stops(&["stop_audio_devices"])),
         ("vr", Stops(&["stop_overlay"])),
         ("steamvr", Stops(&["stop_steamvr_watch"])),
