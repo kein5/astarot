@@ -63,7 +63,8 @@ runs:
     - name: Cache Rust build
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
-        workspaces: src-tauri -> target
+        # The root Cargo workspace (#1353): every crate builds into target/ at the root.
+        workspaces: . -> target
         shared-key: windows-tauri
 
     - name: Install dependencies

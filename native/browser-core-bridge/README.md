@@ -6,7 +6,7 @@
 
 ```sh
 cargo build --locked --manifest-path native/browser-core-bridge/Cargo.toml
-native/browser-core-bridge/target/debug/astarot-browser-core-bridge --state <設定のフォルダー> [--port <ポート>]
+target/debug/astarot-browser-core-bridge --state <設定のフォルダー> [--port <ポート>]
 ```
 
 - `127.0.0.1` で待ち受け、準備ができたら `ws://127.0.0.1:<ポート>` を 1 行出します。

@@ -33,7 +33,7 @@ def test_build_metadata_and_launchers_agree_on_renamed_binaries():
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     cargo = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text(encoding="utf-8"))
-    cargo_lock = tomllib.loads((ROOT / "src-tauri/Cargo.lock").read_text(encoding="utf-8"))
+    cargo_lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
     # The packages are astarot (ADR-014, PR 12), and so is the executable (PR 6).
     assert package["name"] == lock["name"] == lock["packages"][""]["name"] == cargo["package"]["name"] == "astarot"
     assert any(p["name"] == "astarot" and p["version"] == cargo["package"]["version"] for p in cargo_lock["package"])

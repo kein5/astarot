@@ -197,7 +197,7 @@ build/speechcpp/speech devices --json   # Check the name of the GPU to use
 T=cachyos-9950x3d-rtx4080super
 C=$(git rev-parse --short=9 HEAD)
 ORT_DYLIB_PATH="$PWD/build/onnxruntime/libonnxruntime.so" \
-native/core/target/release/examples/pipeline_latency \
+target/release/examples/pipeline_latency \
   --app-dir . --clips <input folder> \
   --asr-model <Qwen3-ASR-0.6B-Q8_0.gguf> --vad-model <silero-vad-309K-v6.2-F32.gguf> \
   --tts-model <Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf> --translation <m2m100-418m-onnx-int8 folder> \
@@ -442,7 +442,7 @@ build/speechcpp/speech devices --json   # 使うGPUの名前を確かめる
 T=cachyos-9950x3d-rtx4080super
 C=$(git rev-parse --short=9 HEAD)
 ORT_DYLIB_PATH="$PWD/build/onnxruntime/libonnxruntime.so" \
-native/core/target/release/examples/pipeline_latency \
+target/release/examples/pipeline_latency \
   --app-dir . --clips <入力のフォルダー> \
   --asr-model <Qwen3-ASR-0.6B-Q8_0.gguf> --vad-model <silero-vad-309K-v6.2-F32.gguf> \
   --tts-model <Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf> --translation <m2m100-418m-onnx-int8のフォルダー> \

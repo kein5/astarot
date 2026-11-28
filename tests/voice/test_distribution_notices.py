@@ -23,6 +23,6 @@ def test_bootstrapper_embeds_nscurl_notices_before_any_download():
     source = (ROOT / "src-tauri/nsis/template.nsi").read_text(encoding="utf-8")
     init = source.split("Function .onInit\n", 1)[1].split("FunctionEnd", 1)[0]
     assert 'SetOutPath "$PLUGINSDIR\\licenses\\nscurl"' in init
-    assert 'File "..\\..\\..\\..\\nsis\\licenses\\nscurl\\LICENSE*.md"' in init
+    assert 'File "..\\..\\..\\..\\src-tauri\\nsis\\licenses\\nscurl\\LICENSE*.md"' in init
     assert "InitPluginsDir" in init
     assert "NScurl::" not in init

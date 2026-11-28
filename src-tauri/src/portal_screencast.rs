@@ -813,7 +813,7 @@ mod tests {
             PathBuf::from("/tmp/.mount_x/usr/bin/_internal/build/astarot-screen-capture"),
             PathBuf::from("/tmp/.mount_x/usr/lib/astarot/_internal/build/astarot-screen-capture"),
         ]);
-        let development = helper_candidates(Path::new("/src/src-tauri/target/debug/astarot"), Some(Path::new("/src")));
+        let development = helper_candidates(Path::new("/src/target/debug/astarot"), Some(Path::new("/src")));
         assert_eq!(development.last(), Some(&PathBuf::from("/src/build/astarot-screen-capture")));
         assert_eq!(development.len(), 3);
     }

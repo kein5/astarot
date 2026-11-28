@@ -6,7 +6,7 @@ This document describes the build steps for Windows and the current CI. On Linux
 
 ## Preparing Windows
 
-Install Git, [mise](https://mise.jdx.dev/getting-started.html) and the Visual Studio C++ tools that the Tauri build for Windows needs. mise installs Node.js, Rust, Python and uv at the versions pinned in `mise.toml`. CI uses the same versions ([development guide](development.md#用意するツール)). Dependencies are managed in `package-lock.json`, `src-tauri/Cargo.lock` and each `Cargo.lock` under `native/`.
+Install Git, [mise](https://mise.jdx.dev/getting-started.html) and the Visual Studio C++ tools that the Tauri build for Windows needs. mise installs Node.js, Rust, Python and uv at the versions pinned in `mise.toml`. CI uses the same versions ([development guide](development.md#用意するツール)). Dependencies are managed in `package-lock.json` and the root `Cargo.lock`, which the Tauri app and the crates under `native/` share ([Cargo workspace](development.md#the-cargo-workspace)).
 
 ```sh
 git clone https://github.com/kein5/astarot.git
@@ -47,7 +47,7 @@ npm run release
 | Target | Output |
 |---|---|
 | Windows | `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x) |
-| Windows installer | `src-tauri/target/release/bundle/nsis/ASTAROT_<version>_x64-setup.exe` |
+| Windows installer | `target/release/bundle/nsis/ASTAROT_<version>_x64-setup.exe` |
 | Linux | `ASTAROT-<version>-linux-x64-release.tar.gz` and the `.AppImage`, `.deb` and `.rpm` of the same name (`VRCT-VOX-<version>-…` up to 0.6.x). Each holds both the CPU and the Vulkan build of speech.cpp (up to 0.4, each build had its own package) |
 
 The Windows ZIP holds `astarot.exe` and `_internal/` (up to 0.6.x the executable was `vrct-vox.exe`). When the app contains a crate that links ONNX Runtime dynamically, the ZIP also holds the ONNX Runtime and DirectML DLLs that the build put next to `astarot.exe`. On Linux the executable name has no `.exe`. When the packages are built, they are checked for forbidden resources such as OCR weights. Do not turn the whole source tree into a release ZIP as it is.
@@ -74,7 +74,7 @@ These are the commands that build each part on its own.
 |---|---|---|
 | Bundled resources | `npm run build-resources` | `build/`, `src-tauri/bin/_internal/` |
 | Frontend | `npm run vite-build` | `dist/` |
-| Tauri app | `npm run tauri build` | `src-tauri/target/release/` |
+| Tauri app | `npm run tauri build` | `target/release/` |
 | Build everything | `npm run build` | The app and the resources above |
 
 ## Checking the CSP in a release build
@@ -152,7 +152,7 @@ Before publishing, the packages are checked and the licenses are audited. Keep c
 
 ## Deleting build output and diagnosing problems
 
-`npm run clean` deletes `build/`, `dist/`, `src-tauri/bin/` and `src-tauri/target/`. If `build/` holds test artifacts you want to keep, move them elsewhere first. `npm run clean-soft` keeps only `src-tauri/target/`.
+`npm run clean` deletes `build/`, `dist/`, `src-tauri/bin/` and `target/` (and `src-tauri/target/`, which builds before the Cargo workspace used). If `build/` holds test artifacts you want to keep, move them elsewhere first. `npm run clean-soft` keeps only `target/`.
 
 `npm run task-kill` forcibly ends `vrct-vox-sidecar.exe` left over from development up to 0.4. Do not run it in the middle of saving or converting.
 
@@ -174,7 +174,7 @@ Windows向けのビルド手順と、現在のCIを説明します。Linuxでは
 
 ## Windowsの準備
 
-Git、[mise](https://mise.jdx.dev/getting-started.html)、TauriのWindowsビルドに必要なVisual Studio C++ツールを用意します。Node.js、Rust、Python、uvは、`mise.toml`で固定した版をmiseが入れます。CIも同じ版を使います（[開発ガイド](development.md#用意するツール)）。依存関係は`package-lock.json`、`src-tauri/Cargo.lock`、`native/`の各`Cargo.lock`で管理しています。
+Git、[mise](https://mise.jdx.dev/getting-started.html)、TauriのWindowsビルドに必要なVisual Studio C++ツールを用意します。Node.js、Rust、Python、uvは、`mise.toml`で固定した版をmiseが入れます。CIも同じ版を使います（[開発ガイド](development.md#用意するツール)）。依存関係は`package-lock.json`と、Tauriのアプリと`native/`のクレートが共有するルートの`Cargo.lock`で管理しています（[Cargoのワークスペース](development.md#cargoのワークスペース)）。
 
 ```sh
 git clone https://github.com/kein5/astarot.git
@@ -215,7 +215,7 @@ npm run release
 | 対象 | 出力 |
 |---|---|
 | Windows | `ASTAROT.zip`（0.6.xまでは`VRCT-VOX.zip`） |
-| Windowsインストーラー | `src-tauri/target/release/bundle/nsis/ASTAROT_<version>_x64-setup.exe` |
+| Windowsインストーラー | `target/release/bundle/nsis/ASTAROT_<version>_x64-setup.exe` |
 | Linux | `ASTAROT-<version>-linux-x64-release.tar.gz`と同名の`.AppImage`、`.deb`、`.rpm`（0.6.xまでは`VRCT-VOX-<version>-…`）。speech.cppのCPU版とVulkan版を両方入れる（0.4まではビルドごとに別の配布物） |
 
 WindowsのZIPには`astarot.exe`と`_internal/`を収めます（0.6.xまでの実行ファイルは`vrct-vox.exe`）。ONNX Runtimeを動的にリンクするクレートがアプリに入った場合は、ビルドが`astarot.exe`の隣に置いたONNX RuntimeとDirectMLのDLLも収めます。Linuxの実行名には`.exe`を付けません。配布物の作成時にはOCR重みなどの禁止資源を検査します。ソースツリー全体をそのまま配布ZIPにしないでください。
@@ -242,7 +242,7 @@ Windowsの配布物は1つです。0.5まではCUDA版（`VRCT-VOX_cuda.zip`）�
 |---|---|---|
 | 同梱する資源 | `npm run build-resources` | `build/`、`src-tauri/bin/_internal/` |
 | フロントエンド | `npm run vite-build` | `dist/` |
-| Tauri本体 | `npm run tauri build` | `src-tauri/target/release/` |
+| Tauri本体 | `npm run tauri build` | `target/release/` |
 | まとめてビルド | `npm run build` | 上記の本体と資源 |
 
 ## 配布ビルドでのCSP検証
@@ -320,7 +320,7 @@ Windowsの更新は、インストール先の`.upd`内で取得済みパッケ�
 
 ## ビルド出力の削除と診断
 
-`npm run clean`は`build/`、`dist/`、`src-tauri/bin/`、`src-tauri/target/`を削除します。保持したい試験成果物が`build/`にある場合は、先に退避してください。`npm run clean-soft`では`src-tauri/target/`だけを残します。
+`npm run clean`は`build/`、`dist/`、`src-tauri/bin/`、`target/`（と、Cargoのワークスペースより前のビルドが使っていた`src-tauri/target/`）を削除します。保持したい試験成果物が`build/`にある場合は、先に退避してください。`npm run clean-soft`では`target/`だけを残します。
 
 `npm run task-kill`は、0.4までの開発で残った`vrct-vox-sidecar.exe`を強制終了します。保存や変換の途中で実行しないでください。
 

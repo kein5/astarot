@@ -79,10 +79,10 @@ python tools/translation_onnx/publish.py catalog <フォルダ> --repo <持ち�
 比較には「モデルを作る」で用意したPython環境を使います。CTranslate2とsacrebleuを含む依存の版は `tools/translation_onnx/requirements.txt` にあります。
 
 ```sh
-cargo build --release --manifest-path native/translate-onnx/Cargo.toml
+cargo build --profile release-lto --manifest-path native/translate-onnx/Cargo.toml
 python tools/translation_onnx/compare.py m2m100_418M \
     --onnx <出力先>/m2m100_418M-onnx-int8 \
-    --cli native/translate-onnx/target/release/astarot-translate \
+    --cli target/release-lto/astarot-translate \
     --out <結果>.json
 ```
 
@@ -96,7 +96,7 @@ CTranslate2 の側は、旧バックエンドが使っていた版のモデル�
 
 ```sh
 python tools/translation_onnx/regression.py \
-    --cli native/translate-onnx/target/release/astarot-translate \
+    --cli target/release-lto/astarot-translate \
     --before <変える前のバンドル> --after <変えた後のバンドル> --sentences 100 --out <結果>.json
 ```
 

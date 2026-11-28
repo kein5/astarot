@@ -16,6 +16,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tomllib
 
 try:
     from .app_resources import stage as stage_resources
@@ -53,13 +54,14 @@ def run(argv, *, cwd=ROOT, env=None):
     subprocess.run(list(map(str, argv)), cwd=cwd, env=env, check=True)
 
 
-# The crates under native/ that src-tauri depends on by path: the backend core (#285) and the
-# crates it uses. tests/devtools/test_build_linux.py keeps this list equal to the path
-# dependencies of those Cargo.toml files.
-# translate-onnx is an optional dependency of the core (feature onnx-translation, off), but Cargo
-# reads its manifest to resolve the core, so it is copied too.
-APP_CRATES = ('core', 'adapters', 'app-identity', 'audio-routing', 'ocr-runtime', 'onnx-runtime', 'openvr-client', 'ops', 'speech-server', 'talk-ai',
-              'transcription', 'translation', 'translate-onnx', 'tts', 'voice-conversion', 'vr-overlay')
+# The crates under native/ in the root Cargo workspace (Cargo.toml, #1353): the backend core (#285)
+# and the crates it uses, which src-tauri links by path, and the other members. Cargo reads every
+# member's manifest to load the workspace and checks the lock file against all of them, so the
+# copy holds them all. tests/devtools/test_build_linux.py checks that they cover src-tauri's path
+# dependencies.
+WORKSPACE_CRATES = tuple(member.removeprefix('native/') for member in
+                         tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['members']
+                         if member.startswith('native/'))
 # Files outside those crates that they read at compile time (include_str!), at the same path in
 # the workspace: native/vr-overlay checks its layout against the VR page's, and its SteamVR
 # registration against the manifest the Windows package ships (#1384).
@@ -71,14 +73,18 @@ def tauri_workspace(work, internal):
     workspace = work / 'workspace'
     tauri = workspace / 'src-tauri'
     tauri.mkdir(parents=True, exist_ok=True)
-    for name in ('Cargo.toml', 'Cargo.lock', 'build.rs', 'tauri.conf.json'):
+    # The workspace's manifest and its one lock file (#1353).
+    for name in ('Cargo.toml', 'Cargo.lock'):
+        shutil.copyfile(ROOT / name, workspace / name)
+    for name in ('Cargo.toml', 'build.rs', 'tauri.conf.json'):
         shutil.copyfile(ROOT / 'src-tauri' / name, tauri / name)
     for name in ('src', 'icons', 'capabilities'):
         if (tauri / name).exists():
             shutil.rmtree(tauri / name)
         shutil.copytree(ROOT / 'src-tauri' / name, tauri / name)
-    # The app links the backend core and the crates it uses by path (src-tauri/Cargo.toml).
-    for name in APP_CRATES:
+    # The app links the backend core and the crates it uses by path (src-tauri/Cargo.toml); the
+    # other members come along so that Cargo can load the workspace.
+    for name in WORKSPACE_CRATES:
         crate = workspace / 'native' / name
         if crate.exists():
             shutil.rmtree(crate)

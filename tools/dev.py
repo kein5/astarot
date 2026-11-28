@@ -25,22 +25,21 @@ SCOPES = ("quick", "tooling", "node", "ui", "voice", "lint", "rust", "integratio
           "vulns", "secrets", "commits", "all")
 GROUPS = {"quick": ("tooling", "node", "lint"),
           "all": ("tooling", "node", "ui", "voice", "lint", "rust", "integration", "workflows", "crates", "links", "hooks")}
-# Rust crates outside the Tauri app, each with its own Cargo.lock and tests.
+# The native crates with tests of their own, tested one by one (each with its own package selected,
+# so that Cargo turns on only the features it asks for).
 NATIVE_CRATES = ("native/app-identity", "native/speech-server", "native/ops", "native/audio-routing", "native/adapters", "native/translation",
                  "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai")
-# Every Cargo workspace with a lock file of its own: the Tauri app, the crates above and the
-# integration tests' host (check --scope integration builds it). cargo-deny reads them all.
-CARGO_WORKSPACES = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge")
-# cargo-deny's lints for a shared deny.toml: a license, exception or source one workspace has no
-# use for is not a mistake.
-DENY_UNUSED = ("license-not-encountered", "license-exception-not-encountered", "unmatched-source")
+# The members of the root Cargo workspace (Cargo.toml, #1353), which share one Cargo.lock: the
+# Tauri app, the crates above and the integration tests' host (check --scope integration builds it).
+# tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
+CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge")
 # The lock files osv-scanner reads, named so that it never wanders into node_modules or target/.
 # tools/translation_onnx/requirements.txt is left out: it pins a local torch build (+cpu) that
 # osv-scanner cannot resolve, and nothing from it ships.
 OSV_LOCKFILES = ("uv.lock", "package-lock.json", "site/package-lock.json", "site/motion/package-lock.json",
-                 *(f"{workspace}/Cargo.lock" for workspace in CARGO_WORKSPACES))
+                 "Cargo.lock")
 SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
 # The integration tests (ADR-017): the core's host for the screens in a browser, and the browsers.
 INTEGRATION_HOST = "native/browser-core-bridge"
@@ -260,11 +259,11 @@ def checks_plan(args, root):
                 if os.environ.get("GITHUB_ACTIONS") == "true" else []), "."]))
         elif scope == "crates":
             # Licenses, banned crates and sources, as deny.toml allows them (the license ledger,
-            # docs/voice-stack/licensing.md). Known vulnerabilities are osv-scanner's.
-            for crate in CARGO_WORKSPACES:
-                steps.append(Step(f"cargo-deny {crate}", ["cargo-deny", "--frozen", "--manifest-path",
-                    f"{crate}/Cargo.toml", "--config", "deny.toml", "check",
-                    *(flag for lint in DENY_UNUSED for flag in ("-A", lint)), "licenses", "bans", "sources"]))
+            # docs/voice-stack/licensing.md), for every member of the workspace at once: a license,
+            # exception or source that no member uses fails too. Known vulnerabilities are
+            # osv-scanner's.
+            steps.append(Step("cargo-deny", ["cargo-deny", "--frozen", "--manifest-path", "Cargo.toml",
+                "--config", "deny.toml", "check", "licenses", "bans", "sources"]))
         elif scope == "links":
             # Links between the repository's Markdown files and to their headings, as lychee.toml
             # sets them. Offline: a site that is down never fails it; root-relative links ("/...")
@@ -494,10 +493,10 @@ def setup(args, root):
     if args.scope == "rust":
         # execute normally enforces Cargo offline. Dependency acquisition is
         # explicit here, so use Cargo's per-command override, never in check.
-        return execute([Step(f"locked Rust dependencies {manifest}", ["cargo", "--config",
+        # One lock file for the whole workspace: every member's dependencies, for every system.
+        return execute([Step("locked Rust dependencies", ["cargo", "--config",
             f"net.offline={'true' if args.offline else 'false'}", "fetch", "--locked",
-            "--manifest-path", f"{manifest}/Cargo.toml"])
-            for manifest in CARGO_WORKSPACES], root, dry_run=args.dry_run)
+            "--manifest-path", "Cargo.toml"])], root, dry_run=args.dry_run)
     uv = ["uv", *(["--offline"] if args.offline else [])]
     # Every scope installs an exact subset of uv.lock (pyproject.toml groups).
     groups = {"headless": ["--only-group", "voice-test"], "browser": ["--only-group", "voice-ui-test"]}[args.scope]

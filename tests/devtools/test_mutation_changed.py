@@ -39,7 +39,7 @@ class MutationChangedTests(unittest.TestCase):
     def test_the_core_runs_in_place_with_its_unit_tests_and_the_others_in_parallel(self):
         diff = Path("change.diff")
         self.assertEqual(subject.rust_command("native/core", diff, None),
-                         ["cargo", "mutants", "--in-diff", "change.diff", "--cargo-arg=--locked", "--in-place", "--", "--lib"])
+                         ["cargo", "mutants", "--in-diff", "change.diff", "--cargo-arg=--locked", "--output", ".", "--in-place", "--", "--lib"])
         self.assertEqual(subject.rust_command("native/ops", diff, None)[-2:], ["-j", "4"])
         self.assertEqual(subject.rust_command("native/ops", diff, 2)[-2:], ["-j", "2"])
 

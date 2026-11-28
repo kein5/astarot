@@ -14,7 +14,9 @@ shows it from then on.
   mutator.config.mjs takes. The score it prints is the changed code's.
 - Rust: cargo-mutants --in-diff, crate by crate, for the crates of tools/dev.py (NATIVE_CRATES)
   whose src/ changed. native/core is mutated in place, one mutant at a time, with its unit tests
-  only (docs/development.md says why).
+  only (docs/development.md says why). The crates are one Cargo workspace (#1353): cargo-mutants
+  mutates the crate it runs in, reads the diff's paths from the workspace's root and writes its
+  report into the crate's folder (--output).
 
 Survivors do not fail it: each is read, to tell a missing test from an equivalent mutant
 (docs/development.md). It fails when a tool could not run, for one because the tests fail before
@@ -80,7 +82,8 @@ def ui_command(since: str, jobs: int | None) -> list[str]:
 
 
 def rust_command(crate: str, diff: Path, jobs: int | None) -> list[str]:
-    command = ["cargo", "mutants", "--in-diff", str(diff), "--cargo-arg=--locked"]
+    # Run in the crate's folder: <crate>/mutants.out, not one report at the root for every crate.
+    command = ["cargo", "mutants", "--in-diff", str(diff), "--cargo-arg=--locked", "--output", "."]
     if crate == IN_PLACE:
         # In place, one at a time; its unit tests only.
         return [*command, "--in-place", "--", "--lib"]
@@ -152,7 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="mutation-changed-") as scratch:
         for crate in crates:
             diff = Path(scratch) / (crate.replace("/", "_") + ".diff")
-            diff.write_text(git("diff", since, f"--relative={crate}", "--", f"{crate}/src"), encoding="utf-8")
+            # Paths from the workspace's root, as cargo-mutants names the files of a member; with paths
+            # from the crate's folder nothing matches, and nothing is mutated.
+            diff.write_text(git("diff", since, "--", f"{crate}/src"), encoding="utf-8")
             command = rust_command(crate, diff, args.jobs)
             if args.dry_run:
                 print(f"$ (cd {crate}) " + " ".join(command))

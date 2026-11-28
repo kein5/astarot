@@ -11,14 +11,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_voice_distribution import check
 
 # ONNX Runtime and DirectML, when a crate in astarot.exe links them dynamically: ort's
-# copy-dylibs puts them beside the binary in target/release, and Windows loads them from there
+# copy-dylibs puts them beside the binary in target/release (the Cargo workspace's, at the root),
+# and Windows loads them from there
 # (decision 2 in docs/voice-stack/core-integration.md).
 ONNX_RUNTIME_LIBRARIES = ("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")
 
 # The files at the top of the package, beside each other once installed: the app, and the
 # SteamVR application manifest that names it (#1384). SteamVR starts the binary the manifest
 # names relative to the manifest's own folder, so the two must sit together.
-PACKAGE_FILES = ("src-tauri/target/release/astarot.exe", "src-tauri/steamvr/astarot.vrmanifest")
+PACKAGE_FILES = ("target/release/astarot.exe", "src-tauri/steamvr/astarot.vrmanifest")
 
 def zip_files_and_directory(zip_name, file_paths, dir_paths, verbose=False):
     # Reject missing inputs and stale forbidden resources before touching a
@@ -71,14 +72,14 @@ if __name__ == "__main__":
         "--beside_exe",
         type=str,
         nargs="*",
-        default=[f"src-tauri/target/release/{name}" for name in ONNX_RUNTIME_LIBRARIES],
+        default=[f"target/release/{name}" for name in ONNX_RUNTIME_LIBRARIES],
         help="Libraries that sit beside astarot.exe when the build put them there."
     )
     parser.add_argument(
         "--dir_paths",
         type=str,
         nargs="*",
-        default=["src-tauri/target/release/_internal"],
+        default=["target/release/_internal"],
         help="List of directory paths to include in the zip."
     )
     parser.add_argument(

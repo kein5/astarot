@@ -346,14 +346,14 @@ class DeveloperCLITests(unittest.TestCase):
             command = f"cargo test --locked --manifest-path {crate}/Cargo.toml --features {','.join(features)} --bin {binary}"
             self.assertTrue(command in workflow, f"voice-tests.yml does not run: {command}")
 
-    def test_crate_check_runs_cargo_deny_offline_on_every_cargo_workspace(self):
+    def test_crate_check_runs_cargo_deny_offline_once_on_the_whole_workspace(self):
+        # One Cargo workspace (#1353): every member's dependencies in one graph, and a license,
+        # exception or source that no member uses fails it too (no -A for the unused ones).
         code, output = self.call("check", "--scope", "crates", "--dry-run")
         self.assertEqual(code, 0)
-        lines = [line for line in output.splitlines() if line.startswith("[cargo-deny ")]
-        self.assertEqual(len(lines), len(self.dev.CARGO_WORKSPACES))
-        for workspace in ("src-tauri", "native/core", "native/ocr-runtime", "native/rvc-runtime"):
-            self.assertIn(f"--manifest-path {workspace}/Cargo.toml --config deny.toml check", output)
-        self.assertTrue(all("--frozen" in line and line.endswith("licenses bans sources") for line in lines))
+        lines = [line for line in output.splitlines() if line.startswith("[cargo-deny")]
+        self.assertEqual(lines, ["[cargo-deny] cargo-deny --frozen --manifest-path Cargo.toml --config deny.toml check "
+                                 "licenses bans sources"])
 
     def test_hooks_setup_installs_hk_hooks_only_when_asked(self):
         # #837: the hooks go in through their own scope; no other setup scope installs them.
@@ -366,11 +366,11 @@ class DeveloperCLITests(unittest.TestCase):
             _, other = self.call("setup", "--scope", scope, "--dry-run")
             self.assertNotIn("hk install", other, scope)
 
-    def test_rust_setup_fetches_every_workspace_cargo_deny_reads(self):
+    def test_rust_setup_fetches_the_workspace_cargo_deny_reads(self):
         code, output = self.call("setup", "--scope", "rust", "--dry-run")
         self.assertEqual(code, 0)
-        for workspace in self.dev.CARGO_WORKSPACES:
-            self.assertIn(f"--manifest-path {workspace}/Cargo.toml", output)
+        self.assertEqual([line for line in output.splitlines() if " fetch " in line],
+                         ["[locked Rust dependencies] cargo --config net.offline=false fetch --locked --manifest-path Cargo.toml"])
 
     def test_secret_check_scans_only_the_new_commits_and_never_prints_a_value(self):
         code, output = self.call("check", "--scope", "secrets", "--dry-run")
@@ -381,7 +381,7 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertIn("gitleaks git --redact --no-banner --log-opts origin/develop..HEAD .", output)
 
     def test_vulnerability_check_names_each_lock_file_and_leaves_out_the_rest(self):
-        for name in ("uv.lock", "native/core/Cargo.lock"):
+        for name in ("uv.lock", "Cargo.lock"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text("")
         with patch.object(self.dev.shutil, "which", return_value=sys.executable), \
@@ -392,7 +392,7 @@ class DeveloperCLITests(unittest.TestCase):
         argv = run.call_args.args[0]
         # setUp writes a package-lock.json; site/ and the other workspaces have none here.
         self.assertEqual(argv[1:], ["scan", "source", "--config", "osv-scanner.toml", "--lockfile", "uv.lock",
-                                    "--lockfile", "package-lock.json", "--lockfile", "native/core/Cargo.lock"])
+                                    "--lockfile", "package-lock.json", "--lockfile", "Cargo.lock"])
 
     def test_each_vulnerability_exception_says_why_and_when_to_look_again(self):
         # osv-scanner.toml (#835): a notice that cannot be fixed now is listed with its reason

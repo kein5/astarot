@@ -6,6 +6,11 @@ the build's target, and every crate reached through normal dependencies is liste
 compiled into the executable, and the procedural macros that generate code in it. Build
 scripts' own dependencies and dev-dependencies are not listed; they do not end up in it.
 
+The crates are one Cargo workspace (#1353), and `cargo metadata` turns on the features of every
+member together, so its graph also reaches optional dependencies that only another member's
+features add. `cargo tree` resolves the features of the executable's package alone, as its build
+does; only the crates it lists are kept.
+
 Each crate's texts are the LICENSE, COPYING, NOTICE and similar files at the top of its
 published package. A crate that publishes none needs a reviewed entry in
 licenses/rust/supplements.json; without one this tool fails, so a new dependency cannot
@@ -45,7 +50,35 @@ def metadata(manifest, target, features=(), *, offline=False, cargo='cargo'):
     command = [cargo, 'metadata', '--format-version', '1', '--locked', '--manifest-path', str(ROOT / manifest),
                '--filter-platform', target, *features, *(['--offline'] if offline else [])]
     # stderr stays on the console: a failure (a lock file out of date, no network) shows cargo's reason.
-    return json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8').stdout)
+    data = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8').stdout)
+    if data['resolve']['root'] is None:
+        # The root Cargo.toml is a workspace without a package of its own (#1353), so cargo names no
+        # root: the executable's is the member whose manifest was given.
+        wanted = (ROOT / manifest).resolve()
+        data['resolve']['root'] = next(package['id'] for package in data['packages']
+                                       if Path(package['manifest_path']).resolve() == wanted)
+    return data
+
+
+def reached(manifest, target, features=(), *, offline=False, cargo='cargo'):
+    """{(name, version)} of what the build of `manifest` compiles through normal dependencies."""
+    command = [cargo, 'tree', '--locked', '--manifest-path', str(ROOT / manifest), '--target', target,
+               '--edges', 'normal', '--prefix', 'none', '--format', '{p}', *features,
+               *(['--offline'] if offline else [])]
+    lines = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8').stdout
+    # "serde v1.0.229", "sudachi v0.6.11 (https://...#90fd6068)", "astarot v0.0.0 (/path) (*)".
+    return {(name, version.removeprefix('v')) for name, version, *_ in (line.split() for line in lines.splitlines() if line)}
+
+
+def shipped(manifest, target, features=(), *, offline=False, cargo='cargo'):
+    """The packages of the executable built from `manifest`, in id order."""
+    meta = metadata(manifest, target, features, offline=offline, cargo=cargo)
+    built = reached(manifest, target, features, offline=offline, cargo=cargo)
+    packages = [package for package in shipped_packages(meta) if (package['name'], package['version']) in built]
+    missing = built - {(package['name'], package['version']) for package in packages}
+    if missing:
+        raise SystemExit(f'cargo tree lists crates that cargo metadata does not reach for {manifest}: {sorted(missing)}')
+    return packages
 
 
 def shipped_packages(meta):
@@ -87,12 +120,12 @@ def license_files(package, supplements):
     return {name: folder / name for name in supplements[key]['files']}
 
 
-def collect(target, *, offline=False, cargo='cargo', load=metadata):
+def collect(target, *, offline=False, cargo='cargo', load=shipped):
     """{(name, version): entry} for every crate in the shipped executables for target."""
     supplements = json.loads((SUPPLEMENTS / 'supplements.json').read_text(encoding='utf-8'))['crates']
     crates, missing = {}, []
     for binary, manifest, features in SHIPPED:
-        for package in shipped_packages(load(manifest, target, features, offline=offline, cargo=cargo)):
+        for package in load(manifest, target, features, offline=offline, cargo=cargo):
             key = (package['name'], package['version'])
             entry = crates.get(key)
             if entry is None:

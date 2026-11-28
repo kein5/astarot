@@ -59,7 +59,7 @@ class CollectTest(unittest.TestCase):
 
     def load_for(self, graphs):
         def load(manifest, target, features, *, offline, cargo):
-            return graphs[manifest]
+            return rl.shipped_packages(graphs[manifest])
         return load
 
     def test_merges_the_executables_and_keeps_own_code_without_texts(self):
@@ -154,8 +154,8 @@ class NoticeTest(unittest.TestCase):
     def test_notice_carries_the_attributions_of_the_locked_crates(self):
         self.assertEqual(set(self.NOTICE_PHRASES), set(rl.ATTRIBUTIONS))
         notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
-        locks = "".join((ROOT / manifest).with_name("Cargo.lock").read_text(encoding="utf-8")
-                        for _, manifest, _ in rl.SHIPPED)
+        # The workspace's one lock file (#1353) holds the shipped executables' crates.
+        locks = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
         locked = [name for name in rl.ATTRIBUTIONS if f'name = "{name}"\n' in locks]
         self.assertTrue(locked, "no crate in ATTRIBUTIONS is locked any more; review the list")
         for name in locked:

@@ -57,8 +57,9 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: build(deps)
+  # The root Cargo workspace (#1353): every crate's manifest and the one Cargo.lock.
   - package-ecosystem: cargo
-    directory: /src-tauri
+    directory: /
     target-branch: develop
     schedule:
       interval: weekly
