@@ -5,7 +5,7 @@
 name: Publish ASTAROT test and coverage badges
 on:
   workflow_run:
-    workflows: ["VRCT-VOX voice contracts (no models)"]
+    workflows: ["ASTAROT voice contracts (no models)"]
     types: [completed]
   workflow_dispatch:
     inputs:

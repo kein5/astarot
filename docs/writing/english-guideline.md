@@ -13,7 +13,7 @@ The main aim is to keep out the habits that make text read as machine-written: f
 | Kind of text | Examples | Sections that apply |
 |---|---|---|
 | Developer documents | `CONTRIBUTING.md`, `DESIGN.md`, `PRODUCT.md`, `README.md`, `SECURITY.md`, English files in `docs/`, code comments, pull request and issue text written in English | [General rules](#general-rules), [Developer documents](#developer-documents) |
-| User-facing text | `locales/en.yml`, `site/en/`, the English README files | [General rules](#general-rules), [User-facing text](#user-facing-text) |
+| User-facing text | `locales/en.yml`, `site/en/`, the English README files, release notes | [General rules](#general-rules), [User-facing text](#user-facing-text) |
 | Commit messages | Conventional Commits summaries and bodies | [General rules](#general-rules), within the format in `CONTRIBUTING.md` |
 | Agent reports in English | Work reports, the verification part of a pull request, review results | [General rules](#general-rules), [Agent reports](#agent-reports) |
 
@@ -322,7 +322,7 @@ When you finish, revise with humanizer, then check these points. The writing gat
 | 文章の種類 | 例 | 当てはめる章 |
 |---|---|---|
 | 開発者向け文書 | `CONTRIBUTING.md`、`DESIGN.md`、`PRODUCT.md`、`README.md`、`SECURITY.md`、`docs/`の英語のファイル、コードのコメント、英語で書くPRとIssueの文面 | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
-| 利用者向け文書 | `locales/en.yml`、`site/en/`、英語のREADMEのファイル | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
+| 利用者向け文書 | `locales/en.yml`、`site/en/`、英語のREADMEのファイル、リリースノート | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
 | コミットメッセージ | Conventional Commitsの要約と本文 | [共通の決まり](#共通の決まり)（`CONTRIBUTING.md`の形式の範囲で） |
 | 英語で書くエージェントの報告文 | 作業の報告、PRのうち検証の部分、レビューの結果 | [共通の決まり](#共通の決まり)、[エージェントの報告文](#エージェントの報告文) |
 

@@ -99,7 +99,7 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         # completes on develop. It runs from develop's copy, never on pull requests, and writes
         # only through tools.test_badges publish.
         assert set(document["on"]) == {"workflow_run", "workflow_dispatch"}
-        assert document["on"]["workflow_run"] == {"workflows": ["VRCT-VOX voice contracts (no models)"], "types": ["completed"]}
+        assert document["on"]["workflow_run"] == {"workflows": ["ASTAROT voice contracts (no models)"], "types": ["completed"]}
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"publish"}
         job = document["jobs"]["publish"]
@@ -206,3 +206,19 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
                 else:
                     assert set(re.findall(r"secrets\.\w+", json.dumps(step))) == {"secrets.BENCHER_API_KEY"}, step.get("name")
                     assert "secrets." not in json.dumps({key: value for key, value in step.items() if key != "env"})
+
+
+def test_workflow_run_triggers_follow_a_workflow_that_exists():
+    # workflow_run finds the workflow it follows by its name, not by its file. A workflow renamed
+    # without its followers stops them without an error: publish-badges.yml still followed
+    # "VRCT-VOX voice contracts (no models)" after voice-tests.yml was renamed, and never ran.
+    documents = {path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                 for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
+    names = {document["name"] for document in documents.values()}
+    followed = {file_name: document["on"]["workflow_run"]["workflows"]
+                for file_name, document in documents.items()
+                if isinstance(document["on"], dict) and "workflow_run" in document["on"]}
+    assert followed
+    for file_name, workflows in followed.items():
+        for name in workflows:
+            assert name in names, f"{file_name} follows {name!r}, and no workflow has that name"

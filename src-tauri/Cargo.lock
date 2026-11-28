@@ -175,7 +175,7 @@ dependencies = [
  "astarot-tts",
  "astarot-voice-conversion",
  "astarot-vr-overlay",
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.3.4",
  "image",
  "jiff",
@@ -184,7 +184,7 @@ dependencies = [
  "serde_json",
  "windows",
  "windows-sys 0.61.2",
- "zbus 5.19.0",
+ "zbus 6.2.1",
 ]
 
 [[package]]
@@ -195,7 +195,7 @@ dependencies = [
  "astarot-onnx-runtime",
  "astarot-openvr-client",
  "caseless",
- "libloading 0.8.9",
+ "libloading 0.9.1",
  "ort",
  "png",
  "serde",
@@ -218,7 +218,7 @@ dependencies = [
 name = "astarot-openvr-client"
 version = "0.0.0"
 dependencies = [
- "libloading 0.8.9",
+ "libloading 0.9.1",
 ]
 
 [[package]]
@@ -254,7 +254,7 @@ name = "astarot-talk-ai"
 version = "0.0.0"
 dependencies = [
  "astarot-translation",
- "base64 0.22.1",
+ "base64 0.23.1",
  "serde_json",
  "tungstenite",
 ]
@@ -513,12 +513,6 @@ name = "base64"
 version = "0.21.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
-
-[[package]]
-name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"

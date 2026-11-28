@@ -40,7 +40,7 @@ git worktree add ../<repository-name>-release-<version> -b release/X.Y.Z origin/
 ```
 
 1. Set `version` in `package.json` to `X.Y.Z`, and apply it to each file with `npm run update-version`.
-2. Write this version's section in `CHANGELOG.md` with `npm run changelog`. Read the section, and fix lines that are hard to understand in the file. In the frame of the same section added to the Japanese version, translate the summaries and notes into Japanese and delete the comment at the start of the frame.
+2. Write this version's section in `CHANGELOG.md` with `npm run changelog`. Read the section, and fix lines that are hard to understand in the file. The section is in English only (decision of 2026-11-29); do not add a Japanese section.
 3. Make 1 and 2 one commit, `chore(release): version X.Y.Z`.
 4. Create the scaffold of `docs/release-notes/X.Y.Z.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), and rewrite it with the steps of the release-notes skill (see 9). Commit it as `docs(release): add the X.Y.Z release notes`.
 5. Open a pull request into main (`gh pr create --base main`). In its description, write the changes it includes, what you checked and what needs a decision.
@@ -48,7 +48,7 @@ git worktree add ../<repository-name>-release-<version> -b release/X.Y.Z origin/
 
 For a stable release, run the full mutation testing (the whole UI side and the list of the main Rust crates) before merging the pull request into main, and comment the results on the issue that keeps the record (for now, #550). The commands and the rough times are in "When to run mutation testing" in `docs/development.md`. Do not run it for a beta.
 
-If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`. The Japanese section is not rewritten, so translate the lines of the added commits and add them by hand.
+If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`.
 
 For a beta, do not cut `release/`. On a branch from develop, set `package.json` to `X.Y.Z-beta.N`, run `npm run update-version` and bring in `chore(release): version X.Y.Z-beta.N` through a pull request into develop. Do not write a beta in `CHANGELOG.md` or in `docs/release-notes/`. Its changes go in the pre-release notes.
 
@@ -136,10 +136,10 @@ If the pull request did not open, a person opens it from the link in the job's S
 
 ## 9. Release notes
 
-Write the release notes for both stable releases and betas with the steps of the [release-notes skill](../release-notes/SKILL.md). It covers how to collect the pull requests in the range, how to check the facts, how to put together the English and Japanese versions, revising, the checks and putting the notes into the draft. `docs/release-notes/README.md` is authoritative for the format.
+Write the release notes for both stable releases and betas with the steps of the [release-notes skill](../release-notes/SKILL.md). It covers how to collect the pull requests in the range, how to check the facts, how to put the notes together, revising, the checks and putting the notes into the draft. `docs/release-notes/README.md` is authoritative for the format.
 
 - For a stable release, write `docs/release-notes/<version>.md` on the release branch (step 4 of 1) and use it as the body of the GitHub release.
-- For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`, and use them only as the body of the pre-release. A beta's notes also carry both the English and the Japanese versions (decision of 2026-11-25).
+- For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`, and use them only as the body of the pre-release. The notes of stable releases and betas alike are in English only (decision of 2026-11-29, which replaces the bilingual beta notes of the decision of 2026-11-25).
 - If the notes disagree with `CHANGELOG.md`, fix `CHANGELOG.md` first, then fix the notes.
 
 ## 10. Stopping delivery when a problem is found
@@ -188,7 +188,7 @@ git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/d
 ```
 
 1. `package.json`の`version`を`X.Y.Z`にし、`npm run update-version`で各ファイルへ反映します。
-2. `npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。節を読み、分かりにくい行はファイルの上で直します。日本語版に足された同じ節の枠は、要約と注記を日本語に訳し、枠の先頭のコメントを消します。
+2. `npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。節を読み、分かりにくい行はファイルの上で直します。節は英語だけで、日本語の節は足しません（2026-11-29の決定）。
 3. 1と2を`chore(release): version X.Y.Z`の1つのコミットにします。
 4. `python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）で`docs/release-notes/X.Y.Z.md`の雛形を作り、release-notesスキルの手順で書き直します（9）。`docs(release): add the X.Y.Z release notes`でコミットします。
 5. mainへのPRを開きます（`gh pr create --base main`）。本文には、含める変更、確かめたこと、判断が要ることを書きます。
@@ -196,7 +196,7 @@ git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/d
 
 正式版では、mainへのPRをマージするまでに、ミューテーションテストの全体（画面側の全体と、Rustの主なクレートの一覧）を回し、結果を記録のIssue（いまは#550）にコメントします。コマンドと時間の目安は`docs/development.md`の「ミューテーションテストを回す場面」にあります。ベータでは回しません。
 
-版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。書き直す前に`python tools/changelog.py print`の結果と比べます。日本語の節は書き直さないので、足したコミットの行を訳して手で足します。
+版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。書き直す前に`python tools/changelog.py print`の結果と比べます。
 
 ベータは`release/`を切りません。developからのブランチで`package.json`を`X.Y.Z-beta.N`にして`npm run update-version`を実行し、`chore(release): version X.Y.Z-beta.N`をdevelopへのPRで入れます。ベータは`CHANGELOG.md`にも`docs/release-notes/`にも書きません。変更はプレリリースのノートに載せます。
 
@@ -284,10 +284,10 @@ PRが開かなかったときは、ジョブのSummaryにあるリンクから�
 
 ## 9. リリースノート
 
-リリースノートは、正式版もベータ版も[release-notesスキル](../release-notes/SKILL.md)の手順で書きます。範囲のPRの集め方、事実の確かめ方、英語版と日本語版の組み方、推敲、検査、下書きへの反映はそこにあります。書式の正本は`docs/release-notes/README.md`です。
+リリースノートは、正式版もベータ版も[release-notesスキル](../release-notes/SKILL.md)の手順で書きます。範囲のPRの集め方、事実の確かめ方、ノートの組み方、推敲、検査、下書きへの反映はそこにあります。書式の正本は`docs/release-notes/README.md`です。
 
 - 正式版は`docs/release-notes/<版>.md`をreleaseブランチで書き（1の4）、GitHubのリリースの本文にします。
-- ベータ版は`docs/release-notes/`にも`CHANGELOG.md`にも書かず、プレリリースの本文だけにします。ベータ版のノートも英語版と日本語版の両方を載せます（2026-11-25の決定）。
+- ベータ版は`docs/release-notes/`にも`CHANGELOG.md`にも書かず、プレリリースの本文だけにします。ノートは正式版もベータ版も英語だけで書きます（2026-11-29の決定。ベータ版のノートを2か国語にした2026-11-25の決定を置き換えます）。
 - `CHANGELOG.md`と食い違ったら、`CHANGELOG.md`を先に直してからノートを直します。
 
 ## 10. 問題が見つかったときの配信停止

@@ -242,7 +242,7 @@ What is checked on a real PC was decided on 2026-11-18 (#516).
 - The desktop is checked on a real PC. The record states the distribution and its version, the desktop environment and the display protocol (Wayland or X11).
 - For VR, the tests that use the fake SteamVR (`FakeVr`) are enough, without a real headset or SteamVR. The `core-integration` job in `voice-tests.yml` runs them ([What CI checks](platform-verification.md#ci-が確かめていること)).
 
-Write which tests you ran and which you did not under `## 🐞 既知の問題` (known issues) in the release notes. Note the results together with the version, distribution, desktop environment and package. After publishing, add them to [the support matrix and the verification records](#update-the-support-matrix-after-publishing).
+Write which tests you ran and which you did not under `## 🐞 Known issues` in the release notes. Note the results together with the version, distribution, desktop environment and package. After publishing, add them to [the support matrix and the verification records](#update-the-support-matrix-after-publishing).
 
 If a control could not be operated, look at `blocked-<action>.json` in the test output folder. It records what was covering the control and which dialogs were open.
 
@@ -497,7 +497,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ## 候補ビルドの制限
 
-候補のビルドが成功しても、配布物のすべてを確かめたことにはなりません。候補には次の制限があります。詳しくは各項目の参照先を読んでください。公開する前に確かめられなかったことは、リリースノートの「既知の問題」に書きます（[リリースノートの書式](../release-notes/README.md)）。
+候補のビルドが成功しても、配布物のすべてを確かめたことにはなりません。候補には次の制限があります。詳しくは各項目の参照先を読んでください。公開する前に確かめられなかったことは、リリースノートの「Known issues」に書きます（[リリースノートの書式](../release-notes/README.md)）。
 
 ### 候補の扱い
 
@@ -661,7 +661,7 @@ python tools/native_acceptance.py --appimage <AppImageの絶対パス> --vrchat
 - デスクトップは実機で確かめます。記録には、ディストリビューションとその版、デスクトップ環境、表示の方式（WaylandかX11か）を書きます。
 - VRは実際のヘッドセットとSteamVRを使わず、偽のSteamVR（`FakeVr`）を使う試験で足ります。この試験は`voice-tests.yml`の`core-integration`のジョブが流します（[CIが確かめていること](platform-verification.md#ci-が確かめていること)）。
 
-実行した試験と実行しなかった試験を、リリースノートの`## 🐞 既知の問題`に書いてください。結果は、版、ディストリビューション、デスクトップ環境、配布形式と一緒に控えます。公開したあと、[対応環境の表と検証の記録](#公開したあとに対応環境の表を更新する)に足します。
+実行した試験と実行しなかった試験を、リリースノートの`## 🐞 Known issues`に書いてください。結果は、版、ディストリビューション、デスクトップ環境、配布形式と一緒に控えます。公開したあと、[対応環境の表と検証の記録](#公開したあとに対応環境の表を更新する)に足します。
 
 操作できなかった部品があるときは、試験の出力先の`blocked-<操作>.json`を見てください。何が覆っていたかと、開いていたダイアログを記録してあります。
 
