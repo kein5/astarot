@@ -230,10 +230,11 @@ impl Core {
     }
 
     /// Work after the endpoints opened.
-    pub fn after_init(&self) {
+    pub fn after_init(self: &std::sync::Arc<Self>) {
         if self.services().retire_legacy_translation_weights {
             self.retire_legacy_translation_weights();
         }
+        self.start_speech_servers_at_launch();
     }
 
     /// Removes the Python backend's CTranslate2 weights, after start-up and off the request

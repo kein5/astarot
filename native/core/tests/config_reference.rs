@@ -119,8 +119,9 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // the Python backend's virtual microphone never changed its name. THEME (#965) too: the Python
 // backend's UI had one look. SETTINGS_WINDOW_GEOMETRY (#1236) too: the Python backend's settings
 // were a page of the main window. WEBSOCKET_SPEAKER_NAMES (#1035) too: the Python backend's
-// WebSocket messages named no speaker.
-const CORE_ONLY_KEYS: [&str; 21] = [
+// WebSocket messages named no speaker. START_SPEECH_SERVERS_AT_LAUNCH (#1154) too: the Python
+// backend started a server only from Settings or a switch.
+const CORE_ONLY_KEYS: [&str; 22] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -142,6 +143,7 @@ const CORE_ONLY_KEYS: [&str; 21] = [
     "TALK_AI_SCREEN_DETAIL",
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
+    "START_SPEECH_SERVERS_AT_LAUNCH",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).

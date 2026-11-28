@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "@useI18n";
 import { store, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
 import { useIsBackendReady, useNotificationStatus, useWindow } from "@logics_common";
@@ -13,6 +12,7 @@ import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
 import { companionStatus, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
+import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
 // The experimental feature that keeps the app in the system tray (src-tauri/src/companion.rs).
 export const TRAY_COMPANION = "tray_companion";
@@ -129,29 +129,24 @@ export const CompanionController = () => {
         }
     }, [on]);
 
-    // The tray asks in every run; the overlay's requests come only while the feature is on.
-    useEffect(() => {
-        const take = async () => {
-            try {
-                const actions = await invoke<unknown[]>("companion_take");
-                for (const action of actions ?? []) {
-                    const feature = typeof action === "string" && action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
-                    const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
-                    const ran = runAction(action, { ...latest.current.main, toggleTts: voiceActions.toggleTts, toggleRvc: voiceActions.toggleRvc,
-                        setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
-                        setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), refuse: latest.current.refuse });
-                    if (ran && feature) asked.current = { at: Date.now(), feature, was };
-                }
-            } catch (error) { console.error("Companion request could not be taken", error); }
-        };
-        const requested = listen("companion-requested", () => { void take(); });
-        requested.then(take, () => {});
-        const quit = listen("companion-quit", () => { latest.current.asyncQuitApp(); });
-        return () => {
-            requested.then(off => off(), () => {});
-            quit.then(off => off(), () => {});
-        };
-    }, []);
+    // The tray asks in every run; the overlay's requests come only while the feature is on. The
+    // actions are run with the state when they have been taken, not when they were announced.
+    const take = async () => {
+        try {
+            const actions = await invoke<unknown[]>("companion_take");
+            for (const action of actions ?? []) {
+                const feature = typeof action === "string" && action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
+                const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
+                const ran = runAction(action, { ...latest.current.main, toggleTts: voiceActions.toggleTts, toggleRvc: voiceActions.toggleRvc,
+                    setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
+                    setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), refuse: latest.current.refuse });
+                if (ran && feature) asked.current = { at: Date.now(), feature, was };
+            }
+        } catch (error) { console.error("Companion request could not be taken", error); }
+    };
+    // Outside the app (browser preview) there is no tray to listen to, as before.
+    useTauriListener("companion-requested", () => { void take(); }, { onReady: () => { void take(); }, onError: () => {} });
+    useTauriListener("companion-quit", () => { latest.current.asyncQuitApp(); }, { onError: () => {} });
 
     const { currentTranscriptionSendStatus: mic, currentTranslationStatus: translation,
         currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;

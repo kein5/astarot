@@ -1793,7 +1793,7 @@ speech_servers:
     model_set: "Model set"
     model_unset: "No model set"
     title: "Bundled speech.cpp servers"
-    help: "Choose existing GGUF files you have permission to use. Saving does not load models; a server starts when a feature needs it. ASR needs a VAD model. An optional voice file is registered as custom. Stopping a TTS server clears the shared speech queue. Servers stay off after restarting the app."
+    help: "Choose existing GGUF files you have permission to use. Saving does not load models; a server starts when a feature needs it. ASR needs a VAD model. An optional voice file is registered as custom. Stopping a TTS server clears the shared speech queue. Servers stay off after restarting the app, unless they are pre-started at launch."
     japanese: "Japanese TTS"
     multilingual: "Multilingual TTS"
     asr: "ASR + VAD"
@@ -1816,6 +1816,9 @@ speech_servers:
     low_latency_ready: "Low-latency standby active"
     low_latency_failed: "Low-latency standby stopped after an error; normal TTS remains available. Restart this server to retry."
     low_latency_stopped: "Low-latency standby stopped"
+    # Whether the launch starts the servers the switches would start, before any of them (#1154).
+    start_at_launch: "Pre-start ASR and TTS servers at launch"
+    start_at_launch_help: "When ASTAROT starts, the bundled servers of the features you have set up start too, so the first switch you turn on does not wait for its model. No switch turns on. A server stops once its feature's switch is turned on and then off. While it runs, its model and device cannot be changed. Loading models uses memory and the GPU, also for features you do not use that day. Takes effect at the next launch."
     auto: "Automatic"
     cpu: "CPU"
     gpu: "GPU"

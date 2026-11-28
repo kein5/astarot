@@ -1,6 +1,5 @@
 import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { UnlistenFn } from "@tauri-apps/api/event";
-import type { Window as AppWindow } from "@tauri-apps/api/window";
+import type { CloseRequestedEvent, Window as AppWindow } from "@tauri-apps/api/window";
 import { useStdoutToPython } from "@useStdoutToPython";
 import type { AsyncStdoutToPython } from "@useStdoutToPython";
 import { useStore_IsBreakPoint } from "@store";
@@ -8,6 +7,9 @@ import { useAppearance } from "@logics_configs";
 import { store } from "@store";
 import { isSettingsWindow } from "./settingsWindow.ts";
 import { isNarrowWidth } from "./breakPoint.ts";
+import { listenTauri, on, useTauriListener } from "./useTauriListener.ts";
+import { useLatestAsync } from "./useLatestAsync.ts";
+import type { LatestAsync } from "./useLatestAsync.ts";
 
 // Time the backend gets to save the settings after /run/shutdown. Closing the
 // window ends the app, and the shell plugin then kills the backend.
@@ -24,6 +26,11 @@ const mainWindow = (appWindow: AppWindow | undefined): AppWindow => {
     if (!appWindow) throw new TypeError("The main window is not set (store.appWindow).");
     return appWindow;
 };
+
+// This page's window's events. Each is a function made once, so a listener to it is set up once.
+const windowResized = (handler: () => unknown) => mainWindow(store.appWindow).onResized(() => { handler(); });
+const windowMoved = (handler: () => unknown) => mainWindow(store.appWindow).onMoved(() => { handler(); });
+const closeRequested = (handler: (event: CloseRequestedEvent) => unknown) => mainWindow(store.appWindow).onCloseRequested(event => { handler(event); });
 
 // Where a window's position and size are saved: the main window's, or the settings window's own (#1236).
 const geometryEndpoint = () => isSettingsWindow() ? "/set/data/settings_window_geometry" : "/set/data/main_window_geometry";
@@ -161,22 +168,15 @@ export const useWindow = () => {
 // Whether this page's window is maximized, kept in step with it: read when the page starts, and
 // again after each resize, which maximizing and restoring are. The title bar's button draws what
 // pressing it does from it (#1258), and the corners follow it (CornerRadiusController). A read the
-// window cannot answer (it is closing) leaves the last answer.
+// window cannot answer (it is closing) leaves the last answer, and of reads that cross, the last
+// one asked for has the last word.
+const readMaximized = (reads: LatestAsync, apply: (maximized: boolean) => void) =>
+    reads.run(() => mainWindow(store.appWindow).isMaximized(), apply, () => {});
 export const useWindowMaximized = (): boolean => {
     const [maximized, setMaximized] = useState(false);
-    useEffect(() => {
-        const appWindow = mainWindow(store.appWindow);
-        let live = true;
-        const read = () => {
-            appWindow.isMaximized().then(value => { if (live) setMaximized(value); }, () => {});
-        };
-        read();
-        const unlisten = appWindow.onResized(read);
-        return () => {
-            live = false;
-            unlisten.then(stop => stop());
-        };
-    }, []);
+    const reads = useLatestAsync();
+    useEffect(() => { void readMaximized(reads, setMaximized); }, [reads]);
+    useTauriListener(windowResized, () => readMaximized(reads, setMaximized));
     return maximized;
 };
 
@@ -203,29 +203,26 @@ export const WindowGeometryController = ({ saveGeometry = true }: { saveGeometry
         asyncUpdateBreakPoint();
     }, [currentUiScaling.data]);
 
-    useEffect(() => {
-        const appWindow = mainWindow(store.appWindow);
-        let resizeTimeout: ReturnType<typeof setTimeout> | undefined, moveTimeout: ReturnType<typeof setTimeout> | undefined;
-        const unlistenResize = appWindow.onResized(() => {
-            clearTimeout(resizeTimeout);
-            resizeTimeout = setTimeout(() => {
-                if (latest.current.saveGeometry) latest.current.asyncSaveWindowGeometry();
-                latest.current.asyncUpdateBreakPoint();
-            }, 200);
-        });
-        const unlistenMove = appWindow.onMoved(() => {
-            clearTimeout(moveTimeout);
-            moveTimeout = setTimeout(() => {
-                if (latest.current.saveGeometry) latest.current.asyncSaveWindowGeometry();
-            }, 200);
-        });
-        return () => {
-            unlistenResize.then(dispose => dispose());
-            unlistenMove.then(dispose => dispose());
-            clearTimeout(resizeTimeout);
-            clearTimeout(moveTimeout);
-        };
+    // A resize or a move is saved once it has rested for 200 ms; what waits ends with the window.
+    const resizeTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const moveTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => () => {
+        clearTimeout(resizeTimeout.current);
+        clearTimeout(moveTimeout.current);
     }, []);
+    useTauriListener(windowResized, () => {
+        clearTimeout(resizeTimeout.current);
+        resizeTimeout.current = setTimeout(() => {
+            if (latest.current.saveGeometry) latest.current.asyncSaveWindowGeometry();
+            latest.current.asyncUpdateBreakPoint();
+        }, 200);
+    });
+    useTauriListener(windowMoved, () => {
+        clearTimeout(moveTimeout.current);
+        moveTimeout.current = setTimeout(() => {
+            if (latest.current.saveGeometry) latest.current.asyncSaveWindowGeometry();
+        }, 200);
+    });
 
     return null;
 };
@@ -240,20 +237,12 @@ export const WindowCloseController = () => {
 
     useEffect(() => {
         const appWindow = mainWindow(store.appWindow);
-        let active = true, dispose: UnlistenFn | null = null;
-        const release = () => {
-            active = false;
-            dispose?.();
-            dispose = null;
-        };
-        appWindow.onCloseRequested(event => {
+        // Outside React: the shutdown lets go of it before it closes the window the usual way.
+        const release = listenTauri([on(closeRequested, event => {
             event.preventDefault();
             if (store.companion_hide) store.companion_hide();
             else closeAfterShutdown(appWindow, (...args: Parameters<AsyncStdoutToPython>) => latest.current(...args));
-        }).then(unlisten => {
-            dispose = unlisten;
-            if (!active) release();
-        });
+        })], { onError: error => console.error("Closing the window cannot be handled", error) });
         releaseCloseRequest = release;
         return () => {
             release();

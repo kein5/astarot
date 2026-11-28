@@ -51,7 +51,7 @@ async function setup(testContext: TestContext, startup?: ThemeSetting | null) {
         setRef(findIn(tree, node => node.type === kitStandIns.Textarea), field);
     });
     render(); await flush(); render();
-    return { runtime, render, properties, callbacks, removals, bridge: fake, submissions,
+    return { runtime, render, properties, callbacks, removals, bridge: fake, submissions, window,
         setContext: (next: Partial<typeof context>) => { context = { ...context, ...next }; },
         setRead: (read: () => Promise<unknown>) => { contextRead = read; },
         get focusCount() { return focusCount; }, get hideCount() { return hideCount; },
@@ -92,6 +92,31 @@ test('an older context read cannot overwrite a later settings update', async t =
     assert.equal(subject.properties.get('font-size'), '112.5%');
     assert.equal(subject.properties.get('--font_family'), '"New font"');
     assert.equal(subject.focusCount, before + 1); // The outstanding open still focuses once.
+    subject.runtime.unmount();
+});
+
+// The window taking the focus (shown again from the tray or by its hotkey) reads the context again
+// and puts the caret in the field. The page's listener goes with the page.
+test('Quick Chat reads its context again and focuses the field when its window takes the focus', async t => {
+    const subject = await setup(t);
+    const before = subject.focusCount;
+    subject.setContext({ ui_scaling: 200 });
+    subject.window.dispatch('focus');
+    await flush();
+    subject.render();
+    assert.equal(subject.properties.get('font-size'), '125%');
+    assert.equal(subject.focusCount, before + 1);
+    subject.runtime.unmount();
+    assert.deepEqual(subject.window.removed.map(([type]) => type), ['focus']);
+});
+
+// A context the main window cannot answer, or listeners that cannot be set up, say that Quick Chat is not ready.
+test('Quick Chat says it is not ready when its context cannot be read', async t => {
+    const subject = await setup(t);
+    subject.setRead(async () => { throw new Error('the main window is gone'); });
+    await subject.callbacks.context();
+    const status = findIn(subject.render(), node => node.props?.role === 'alert');
+    assert.equal(status.props.children, 'quick_chat.quick_chat_not_ready');
     subject.runtime.unmount();
 });
 

@@ -5,6 +5,8 @@ import type { QuickChatContext } from '../../logics/quickChat/bridge';
 import { CHATBOX_MAX_LENGTH, chatboxOverflowLength } from '../../logics/common/chatboxLength';
 import { applyThemeTokens, themeSetting, themeTokens } from '../../logics/theme/themes.ts';
 import { startupTheme } from '../../logics/theme/startupTheme.ts';
+import { on, useTauriListeners } from '../../logics/common/useTauriListener.ts';
+import { useLatestAsync } from '../../logics/common/useLatestAsync.ts';
 import * as styles from './QuickChat.css.ts';
 import { Button, Textarea } from '../kit/index.ts';
 
@@ -44,37 +46,31 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
         grown.current = height;
         bridge.growBy(delta).catch(error => console.warn('Quick chat window could not be resized', error));
     }, [isOverflowing, bridge, context.ui_scaling, context.font_family]);
+    // Of context reads that cross, the newest has the last word. A focus asked for by any of them
+    // waits for the newest one's answer.
+    const reads = useLatestAsync(), focusRequested = useRef(false);
+    const refresh = (focusInput = false) => {
+        focusRequested.current ||= focusInput;
+        return reads.run(() => bridge.context(), async (next, current) => {
+            setContext(next);
+            await i18n.changeLanguage(next.language);
+            if (focusRequested.current && current()) {
+                focusRequested.current = false;
+                field.current?.focus();
+            }
+        }, () => setError('quick_chat_not_ready'));
+    };
+    const focus = () => refresh(true);
+    // Notifications carry no context; read it through the validated command, once both listeners are in place.
+    useTauriListeners([on(bridge.onOpen, focus), on(bridge.onContextChanged, () => refresh())],
+        { onReady: () => { void focus(); }, onError: () => setError('quick_chat_not_ready') });
+    const latestFocus = useRef(focus);
+    latestFocus.current = focus;
     useEffect(() => {
-        let disposed = false;
-        let revision = 0;
-        let focusRequested = false;
-        const refresh = async (focusInput = false) => {
-            focusRequested ||= focusInput;
-            const current = ++revision;
-            try {
-                const next = await bridge.context();
-                if (disposed || current !== revision) return;
-                setContext(next);
-                await i18n.changeLanguage(next.language);
-                if (focusRequested && !disposed && current === revision) {
-                    focusRequested = false;
-                    field.current?.focus();
-                }
-            } catch { if (!disposed && current === revision) setError('quick_chat_not_ready'); }
-        };
-        const focus = () => refresh(true);
-        const off = bridge.onOpen(focus);
-        // Notifications carry no context; read it through the validated command.
-        const offContext = bridge.onContextChanged(() => refresh());
-        Promise.all([off, offContext]).then(() => { if (!disposed) focus(); })
-            .catch(() => { if (!disposed) setError('quick_chat_not_ready'); });
-        window.addEventListener('focus', focus);
-        return () => {
-            disposed = true;
-            off.then(fn => fn(), () => {}); offContext.then(fn => fn(), () => {});
-            window.removeEventListener('focus', focus);
-        };
-    }, [bridge, i18n]);
+        const focusWindow = () => { void latestFocus.current(); };
+        window.addEventListener('focus', focusWindow);
+        return () => window.removeEventListener('focus', focusWindow);
+    }, []);
     const submit = async () => {
         if (sending.current || composing.current || !value.trim()) return;
         sending.current = true; setPending(true); setError(null);

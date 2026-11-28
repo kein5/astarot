@@ -88,10 +88,12 @@ fn request_id(value: &Value) -> Option<&str> {
 }
 
 /// The TTS servers the main toggle started, as role → run; a server the user started from
-/// Settings is never adopted or stopped by the toggle.
+/// Settings is never adopted or stopped by the toggle. A server the launch started for the
+/// toggle (#1154) is `held` until the toggle first uses it and takes it over.
 #[derive(Default)]
 struct TtsOwner {
     owned: HashMap<&'static str, u64>,
+    held: HashMap<&'static str, u64>,
     released: HashMap<&'static str, u64>,
     ended: HashMap<&'static str, u64>,
     attempts: Vec<Arc<AtomicBool>>,
@@ -505,7 +507,12 @@ impl Voice {
         if state.muted && !allow_muted {
             return Err("voice_route_muted");
         }
-        let settings = self.bus.settings();
+        Self::roles_of(core, &self.bus.settings(), core.config().get_bool("ENABLE_TRANSLATION"))
+    }
+
+    /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
+    /// selected tab that the modes read, each as its server's role.
+    fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
             return Err("tts_source_not_selected");
         }
@@ -524,7 +531,7 @@ impl Voice {
             if target.is_null() && settings.mic_mode != "original" {
                 return Err("speech_server_or_settings_not_ready");
             }
-            if config.get_bool("ENABLE_TRANSLATION") && target["enable"] == true {
+            if translating && target["enable"] == true {
                 languages.push(target["language"].as_str().ok_or("speech_server_or_settings_not_ready")?.to_owned());
             } else if settings.mic_mode != "original" {
                 return Err("tts_translation_not_ready");
@@ -629,13 +636,16 @@ impl Voice {
     /// Start the stopped bundled servers of `roles`, then wait until all are ready.
     fn await_tts_servers(&self, core: &Core, roles: &[&'static str], generation: u64, attempt: &AtomicBool, started: &mut HashMap<&'static str, u64>) -> Result<(), &'static str> {
         let hub = core.speech_servers().hub();
-        let state = hub.state();
-        let row = |role: &str| state.iter().find(|(p, _)| *p == profile(role)).map(|(_, s)| s.clone()).expect("every profile");
+        let row = |role: &str| hub.state().into_iter().find(|(p, _)| *p == profile(role)).map(|(_, s)| s).expect("every profile");
         for role in roles {
             let current = row(role);
             match current.health.state {
-                // Started from Settings: wait for it, but never own it.
-                astarot_speech_server::State::Ready | astarot_speech_server::State::Preparing => continue,
+                // Started from Settings: wait for it, but never own it. One the launch started for
+                // the toggle is the toggle's from now on.
+                astarot_speech_server::State::Ready | astarot_speech_server::State::Preparing => {
+                    Self::take_held(&mut self.owner.lock().unwrap(), role, current.generation, started);
+                    continue;
+                }
                 astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
                 _ => {}
             }
@@ -644,6 +654,16 @@ impl Voice {
             // OFF takes this lock too: it either cancels first or sees ownership.
             if attempt.load(Ordering::SeqCst) {
                 return Err("tts_enable_cancelled");
+            }
+            // The launch starts its servers under this lock (#1154): read the server again.
+            let current = row(role);
+            match current.health.state {
+                astarot_speech_server::State::Ready | astarot_speech_server::State::Preparing => {
+                    Self::take_held(&mut owner, role, current.generation, started);
+                    continue;
+                }
+                astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
+                _ => {}
             }
             hub.start(profile(role), options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
             // A start succeeds only from this generation and takes the next one.
@@ -680,6 +700,46 @@ impl Voice {
         })();
         self.owner.lock().unwrap().waiting -= 1;
         result
+    }
+
+    /// The toggle takes over run `run` of `role` when the launch started it for the toggle
+    /// (#1154): it stops with the toggle from now on, and with an ON that fails.
+    fn take_held(owner: &mut TtsOwner, role: &'static str, run: u64, started: &mut HashMap<&'static str, u64>) {
+        if owner.held.get(role) == Some(&run) {
+            owner.held.remove(role);
+            owner.owned.insert(role, run);
+            started.insert(role, run);
+        }
+    }
+
+    /// The bundled TTS servers the launch starts before the toggle (#1154): those the toggle
+    /// would start if it were turned on now, with translation counted as on, since it starts off
+    /// too. None while TTS has nothing to read or no output to play on.
+    pub(crate) fn servers_at_launch(&self, core: &Core) -> Result<Vec<Profile>, &'static str> {
+        let _settings = self.settings_lock.lock().unwrap();
+        let settings = self.bus.settings();
+        let roles = Self::roles_of(core, &settings, true)?;
+        Ok(roles.into_iter().filter(|role| settings.uses_speechcpp(role) && Self::role_server(&settings, role) == "bundled").map(profile).collect())
+    }
+
+    /// Starts the bundled TTS server `server` at launch, held until the toggle uses it
+    /// (#1154). `Ok(None)`: it was up already, and is left to whoever started it.
+    pub(crate) fn start_server_at_launch(&self, core: &Core, server: Profile) -> Result<Option<u64>, &'static str> {
+        let role = match server {
+            Profile::Japanese => "japanese",
+            Profile::Multilingual => "multilingual",
+            _ => return Ok(None),
+        };
+        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
+        let hub = core.speech_servers().hub();
+        let mut owner = self.owner.lock().unwrap();
+        let current = hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
+        if !matches!(current.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed) {
+            return Ok(None);
+        }
+        hub.start(server, options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+        owner.held.insert(role, current.generation + 1);
+        Ok(Some(current.generation + 1))
     }
 
     /// Stop TTS servers the main toggle started; servers started from Settings stay up.
@@ -755,6 +815,10 @@ impl Voice {
                 return;
             }
             owner.ended.insert(role, run);
+            if owner.held.get(role) == Some(&run) {
+                // A run the launch started, before the toggle used it.
+                owner.held.remove(role);
+            }
             if owner.released.get(role) == Some(&run) {
                 // The end of a run the toggle's own OFF stopped.
                 owner.released.remove(role);

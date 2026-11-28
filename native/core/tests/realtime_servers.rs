@@ -2,7 +2,9 @@
 //! Listening's own while Listening has a model of its own, each started by its switch alone; and
 //! Listening refused when its model does not fit beside Mic input's (decided on 2026-11-27). A
 //! switch that still waits for its server does not hold up the end of the run (#1340). Nothing
-//! turns that off: a saved choice not to start the servers is left out (#1396).
+//! turns that off: a saved choice not to start the servers is left out (#1396). With the choice
+//! to start them at launch, the launch starts them before any switch, and each switch takes its
+//! own over (#1154).
 //!
 //! The servers are the stand-in executable (`tests/fixture/fake_speech.rs`), which leaves
 //! `MODEL.started` when a server runs that model. It does not speak the Realtime API, so a session
@@ -30,21 +32,26 @@ impl Run {
     /// Linux, where the main switches run realtime recognition, on the bundled server with Mic
     /// input's model `mic` and Listening's `listening` ("" for none of its own).
     fn start(mic: &str, listening: &str) -> Run {
-        Run::with(mic, listening, Duration::from_secs(10), true)
+        Run::with(mic, listening, Duration::from_secs(10), true, false)
     }
 
     /// [`Run::start`] with the servers' own start timeout.
     fn with_start_timeout(mic: &str, listening: &str, start_timeout: Duration) -> Run {
-        Run::with(mic, listening, start_timeout, true)
+        Run::with(mic, listening, start_timeout, true, false)
     }
 
     /// [`Run::start`] from settings an earlier version saved with "Start the bundled ASR server
     /// when a switch is turned on" off (`start_server`), the setting #1396 removed.
     fn saved_with_start_server_off(mic: &str, listening: &str) -> Run {
-        Run::with(mic, listening, Duration::from_secs(10), false)
+        Run::with(mic, listening, Duration::from_secs(10), false, false)
     }
 
-    fn with(mic: &str, listening: &str, start_timeout: Duration, start_server: bool) -> Run {
+    /// [`Run::start`] with the servers started at launch (#1154).
+    fn started_at_launch(mic: &str, listening: &str) -> Run {
+        Run::with(mic, listening, Duration::from_secs(10), true, true)
+    }
+
+    fn with(mic: &str, listening: &str, start_timeout: Duration, start_server: bool, at_launch: bool) -> Run {
         let models = tempfile::tempdir().unwrap();
         let gguf = |name: &str| {
             if name.is_empty() {
@@ -67,6 +74,7 @@ impl Run {
                 "vocabulary": { "builtin": true, "terms": [] },
             },
             "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "japanese": empty, "multilingual": empty, "asr": asr } },
+            "START_SPEECH_SERVERS_AT_LAUNCH": at_launch,
         });
         let capture = FakeCapture::new();
         capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
@@ -91,6 +99,11 @@ impl Run {
     /// Whether a server ran the model `name`.
     fn ran(&self, name: &str) -> bool {
         Path::new(&self.models.path().join(format!("{name}.gguf.started"))).exists()
+    }
+
+    /// The process of the last server that ran the model `name`.
+    fn process(&self, name: &str) -> String {
+        std::fs::read_to_string(self.models.path().join(format!("{name}.gguf.started"))).unwrap_or_default()
     }
 
     /// Turns a switch on and waits for its answer.
@@ -154,6 +167,52 @@ fn listening_starts_and_stops_its_own_server_whatever_an_earlier_version_saved()
     assert!(listening["generation"].as_u64() > Some(0), "{listening}");
     assert_eq!(run.ui.ok("/set/disable/transcription_receive", None), false);
     common::net::eventually("Listening's server stops once nothing uses it", || down(&run.state()["asr_listening"]));
+    run.ui.stop();
+}
+
+// #1154 ("B" of the model decided on 2026-11-28): with the choice on, the launch starts the server
+// of each switch, Mic input's and Listening's own, and turns no switch on. Each switch takes its own
+// server over when it is turned on, without a second start, and stops it when it is turned off, as
+// one it started (#1396); a server the launch started for the other switch stays until that one
+// takes it. Off (the default), the launch starts nothing.
+#[test]
+fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
+    let run = Run::started_at_launch("asr_mic", "asr_listen");
+    assert_eq!(run.ui.ok("/get/data/start_speech_servers_at_launch", None), true);
+    common::net::eventually("both servers are ready", || {
+        let state = run.state();
+        state["asr"]["state"] == "ready" && state["asr_listening"]["state"] == "ready"
+    });
+    let (mic, listening) = (run.process("asr_mic"), run.process("asr_listen"));
+    assert!(!mic.is_empty() && !listening.is_empty(), "both servers ran");
+    let turned_on = |line: &Value| line["endpoint"].as_str().is_some_and(|endpoint| endpoint.starts_with("/set/enable/transcription_"));
+    assert!(!run.ui.lines().iter().any(turned_on), "no switch turned on");
+
+    let answer = run.turn_on(LISTENING);
+    let reason = answer["result"]["details"]["reason"].as_str().unwrap_or_default().to_string();
+    assert!(!reason.starts_with("speech_server_"), "{answer}");
+    assert_eq!(run.process("asr_listen"), listening, "Listening used the launch's server");
+    assert_eq!(run.ui.ok("/set/disable/transcription_receive", None), false);
+    common::net::eventually("Listening's server stops with its switch", || down(&run.state()["asr_listening"]));
+    assert_eq!(run.state()["asr"]["state"], "ready", "Mic input's server waits for its own switch");
+
+    run.turn_on(MIC);
+    assert_eq!(run.process("asr_mic"), mic, "Mic input used the launch's server");
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    common::net::eventually("Mic input's server stops with its switch", || down(&run.state()["asr"]));
+    run.ui.stop();
+
+    let run = Run::start("asr_mic", "asr_listen");
+    assert_eq!(run.ui.ok("/get/data/start_speech_servers_at_launch", None), false);
+    run.ui.stop();
+}
+
+// #1154: with Listening on Mic input's model, the launch starts the one server both use.
+#[test]
+fn the_launch_starts_one_server_for_a_shared_model() {
+    let run = Run::started_at_launch("asr_mic", "");
+    common::net::eventually("Mic input's server is ready", || run.state()["asr"]["state"] == "ready");
+    assert_eq!(run.state()["asr_listening"]["generation"], 0, "Listening's own server never started");
     run.ui.stop();
 }
 
