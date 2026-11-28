@@ -16,19 +16,11 @@ import { showSetting } from "../../logics/common/showSetting.ts";
 import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 
-import {
-    KeyEventController,
-    UiLanguageController,
-    UiSizeController,
-    FontFamilyController,
-    ThemeController,
-    TransparencyController,
-    CornerRadiusController,
-} from "../app/_app_controllers";
 import { useAsyncFetchFonts } from "../app/_app_controllers/StartPythonController";
 import { VirtualMicGuideController } from "../app/_app_controllers/VirtualMicGuideController";
 import { ConfigPage } from "../app/config_page/ConfigPage";
-import { WindowTitleBar, SnackbarController, AppErrorBoundary } from "../app/others";
+import { WindowTitleBar } from "../app/others";
+import { WindowShell } from "../app/window_shell/WindowShell";
 import { EnvReadout } from "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout";
 import * as styles from "../app/App.css.ts";
 import * as windowStyles from "./SettingsWindowApp.css.ts";
@@ -37,26 +29,16 @@ import { useAppear } from "../kit/index.ts";
 // The settings window (#1236). It shows the settings pages as the main window showed them before:
 // the same pages, read from the same backend run. The main window keeps what runs the app (the
 // hotkeys, Quick Chat, the VR panel, the tray); this window has the settings and the dialogs its
-// pages open. Its error screen closes only this window: the engine is the main window's, and
-// keeps running (#1335).
+// pages open, in the shell every window shares (WindowShell). Its error screen closes only this
+// window: the engine is the main window's, and keeps running (#1335).
 export const SettingsWindowApp = () => (
-    <div className={styles.container}>
-        <AppErrorBoundary closes="window">
-            <KeyEventController />
-            <SettingsBackendController />
-            <SettingsNavigationController />
-            <SharedWindowFollower />
-            <SettingsWindowTitle />
-            <UiLanguageController waitForEngine />
-            <UiSizeController />
-            <FontFamilyController />
-            <ThemeController />
-            <TransparencyController />
-            <CornerRadiusController />
-            <Contents />
-            <SnackbarController />
-        </AppErrorBoundary>
-    </div>
+    <WindowShell closes="window">
+        <SettingsBackendController />
+        <SettingsNavigationController />
+        <SharedWindowFollower />
+        <SettingsWindowTitle />
+        <Contents />
+    </WindowShell>
 );
 
 // The pages wait for the settings: until the snapshot has come, only the title bar is drawn, and

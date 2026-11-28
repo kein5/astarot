@@ -6,7 +6,7 @@ import * as startupPhase from "../../logics/common/startupPhase.ts";
 const named = (name: string) => Object.defineProperty(() => null, "name", { value: name });
 const parts = Object.fromEntries(["ConfigPage", "MainPage", "ModalController", "TranscriptionConsentController", "RecognitionFixController",
     "TranslationSetupController", "OcrSetupController", "SwitchBlocksController", "MicCaptureWaitController", "VrVoiceControlsController", "TelemetryNoticeController", "FirstRunSetupController", "VirtualMicGuideController", "WindowGeometryController", "WindowTitleBar",
-    "UpdatingComponent", "StartupFailedDialog", "StartupAnnouncer", "UiLanguageController", "TalkAiController", "TalkAiIndicator"].map(name => [name, named(name)]));
+    "UpdatingComponent", "StartupFailedDialog", "StartupAnnouncer", "WindowShell", "TalkAiController", "TalkAiIndicator"].map(name => [name, named(name)]));
 
 const load = async (phase: string, windowed = false) => {
     const runtime = hooks();
@@ -25,7 +25,8 @@ const load = async (phase: string, windowed = false) => {
         "../../logics/common/settingsWindow.ts": { settingsHaveAWindow: () => windowed },
         "./_app_controllers/TalkAiController": { TalkAiController: parts.TalkAiController },
         "./others/talk_ai_indicator/TalkAiIndicator": { TalkAiIndicator: parts.TalkAiIndicator },
-        "./_app_controllers": { UiLanguageController: parts.UiLanguageController },
+        "./_app_controllers": {},
+        "./window_shell/WindowShell": { WindowShell: parts.WindowShell },
         "./_app_controllers/QuickChatController": {}, "./_app_controllers/CaptionOverlayController": {}, "./_app_controllers/CompanionController": {}, "./_app_controllers/IoFlowController": {},
         "./main_page/MainPage": { MainPage: parts.MainPage }, "./config_page/ConfigPage": { ConfigPage: parts.ConfigPage },
         "./others": { WindowTitleBar: parts.WindowTitleBar, UpdatingComponent: parts.UpdatingComponent, ModalController: parts.ModalController },
@@ -71,9 +72,9 @@ test("from the first frame the main page and title bar are drawn, locked until t
         const geometry = find(inner, node => node.type === parts.WindowGeometryController);
         assert.ok(geometry);
         assert.equal(geometry.props.saveGeometry, !locked);
-        const language = find(tree, node => node.type === parts.UiLanguageController);
-        assert.ok(language);
-        assert.equal(language.props.waitForEngine, true);
+        // The shell every window shares, whose error screen ends the app (#1335).
+        assert.equal(tree.type, parts.WindowShell);
+        assert.equal(tree.props.closes, "app");
     }
 });
 

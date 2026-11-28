@@ -15,22 +15,16 @@ import { TalkAiIndicator } from "./others/talk_ai_indicator/TalkAiIndicator";
 import { useRef } from "react";
 
 import {
-    KeyEventController,
     StartPythonController,
     GlobalHotKeyController,
-    UiLanguageController,
     ConfigPageCloseTriggerController,
-    UiSizeController,
-    FontFamilyController,
-    ThemeController,
-    TransparencyController,
-    CornerRadiusController,
     VrPanelSyncController,
     OcrSharedWindowController,
     AppUpdateController,
 } from "./_app_controllers";
 
 import * as styles from "./App.css.ts";
+import { WindowShell } from "./window_shell/WindowShell";
 
 import { MainPage } from "./main_page/MainPage";
 import { QuickChatController } from "./_app_controllers/QuickChatController";
@@ -43,8 +37,6 @@ import {
     WindowTitleBar,
     UpdatingComponent,
     ModalController,
-    SnackbarController,
-    AppErrorBoundary,
 } from "./others";
 
 import { useIsSoftwareUpdating, WindowGeometryController, WindowCloseController } from "@logics_common";
@@ -53,42 +45,33 @@ import { isStartupLocked } from "../../logics/common/startupPhase";
 import { StartupFailedDialog } from "./others/startup/StartupFailedDialog";
 import { StartupAnnouncer } from "./others/startup/StartupAnnouncer";
 
+// The main window: the shell every window shares (WindowShell), and what runs the app. Its error
+// screen ends the app: a broken main window is not put away in the tray.
 export const App = () => {
     const { phase } = useBackendStartup();
 
     return (
-        <div className={styles.container}>
-            <AppErrorBoundary closes="app">
-                <KeyEventController />
-                <StartPythonController />
-                <WindowCloseController />
-                <GlobalHotKeyController />
-                <QuickChatController />
-                <CaptionOverlayController />
-                <CompanionController />
-                <IoFlowController />
-                <UiLanguageController waitForEngine />
-                <ConfigPageCloseTriggerController />
-                <UiSizeController />
-                <FontFamilyController />
-                <ThemeController />
-                <TransparencyController />
-                <CornerRadiusController />
-                <VrPanelSyncController />
-                <OcrSharedWindowController />
-                <SettingsWindowController />
-                <AppUpdateController />
+        <WindowShell closes="app">
+            <StartPythonController />
+            <WindowCloseController />
+            <GlobalHotKeyController />
+            <QuickChatController />
+            <CaptionOverlayController />
+            <CompanionController />
+            <IoFlowController />
+            <ConfigPageCloseTriggerController />
+            <VrPanelSyncController />
+            <OcrSharedWindowController />
+            <SettingsWindowController />
+            <AppUpdateController />
 
-                {/* The main page is drawn from the first frame. Until the engine is
-                    ready it is locked, with placeholders where its settings go. A new UI
-                    language draws the same pages in it: what is open, typed or focused stays (#904). */}
-                <Contents locked={isStartupLocked(phase)} />
-                {phase === "starting" && <StartupAnnouncer />}
-                {phase === "failed" && <StartupFailedDialog />}
-
-                <SnackbarController />
-            </AppErrorBoundary>
-        </div>
+            {/* The main page is drawn from the first frame. Until the engine is
+                ready it is locked, with placeholders where its settings go. A new UI
+                language draws the same pages in it: what is open, typed or focused stays (#904). */}
+            <Contents locked={isStartupLocked(phase)} />
+            {phase === "starting" && <StartupAnnouncer />}
+            {phase === "failed" && <StartupFailedDialog />}
+        </WindowShell>
     );
 };
 
