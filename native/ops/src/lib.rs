@@ -14,9 +14,9 @@
 
 pub mod downloads;
 pub mod json;
-mod net;
 mod process;
 pub mod telemetry;
 #[cfg(test)]
 mod testing;
+mod url;
 pub mod watchdog;

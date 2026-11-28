@@ -258,16 +258,14 @@ name = "astarot-ops"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
- "httparse",
+ "astarot-net-transport",
  "jiff",
  "libc",
- "rustls",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "uuid",
- "webpki-roots",
  "windows-sys 0.61.2",
 ]
 

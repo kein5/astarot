@@ -10,16 +10,15 @@ publish = false
 [dependencies]
 # The names the app goes by outside its code (ADR-014): the owner marker of a download.
 astarot-app-identity = { path = "../app-identity" }
-httparse = { workspace = true }
+# The connections of the downloads and the usage events (#1343).
+astarot-net-transport = { path = "../net-transport" }
 # The registration times and the telemetry's times. The newest release that had been out for 14
 # days (2026-11-21, #879; docs/development.md); chrono is unmaintained.
 jiff = { workspace = true }
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
-webpki-roots = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
@@ -28,7 +27,6 @@ libc = { workspace = true }
 windows-sys = { workspace = true, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
-    "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Registry",
