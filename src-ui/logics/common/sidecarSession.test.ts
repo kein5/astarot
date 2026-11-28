@@ -448,7 +448,7 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         "./_app_controllers/TalkAiController": {}, "./others/talk_ai_indicator/TalkAiIndicator": {},
         "./_app_controllers/QuickChatController": {}, "./_app_controllers/CaptionOverlayController": {}, "./_app_controllers/CompanionController": {}, "./_app_controllers/IoFlowController": {},
         "./main_page/MainPage": {}, "./config_page/ConfigPage": {},
-        "./others": {}, "@logics_common": common,
+        "./others": {}, "@logics_common": common, "./window_shell/WindowShell": { WindowShell: "shell" },
         "@useI18n": { useI18n: () => ({ i18n: { language: "en" } }) },
         "../../logics/common/useBackendStartup": startup, "../../logics/common/startupPhase": startupPhase,
         "./others/startup/StartupFailedDialog": { StartupFailedDialog }, "./others/startup/StartupAnnouncer": { StartupAnnouncer },
