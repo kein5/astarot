@@ -4,9 +4,10 @@ import i18next from "i18next";
 import { Atom_LanguageMutation, Atom_NotificationStatus, Atom_SelectedPresetTabNumber, Atom_SelectedYourLanguages,
     Atom_SelectedTargetLanguages, Atom_SelectedTranslationEngines, Atom_TranslationEngines } from "@store";
 import type { AtomState, AtomStatus } from "@store";
-import { createLanguageMutationCoordinator, isLanguageMutation } from "./languageMutationCoordinator";
+import { answersLanguageWrite, createLanguageMutationCoordinator, isLanguageMutation } from "./languageMutationCoordinator";
 import type { LanguageMutationRequest, LanguageMutationResponse, LanguageMutationState } from "./languageMutationCoordinator";
 import type { LanguageSelections } from "../common/initializationFields.ts";
+import { REQUEST_REPLY_WAIT_MS } from "../common/inFlightRequests.ts";
 
 // The language settings a write expects to change: compared again when its answer comes.
 export interface LanguageSnapshot {
@@ -26,7 +27,9 @@ interface LanguageAtom {
 }
 
 export { isLanguageMutation };
-export const LANGUAGE_RESPONSE_WAIT_MS = 30000;
+// As long as any request waits for its answer (inFlightRequests.ts); the write is then said to be
+// unconfirmed, but keeps its ownership until the answer.
+export const LANGUAGE_RESPONSE_WAIT_MS = REQUEST_REPLY_WAIT_MS;
 const jotai = getDefaultStore();
 const languageAtom = <T>(target: PrimitiveAtom<AtomState<T>>): LanguageAtom => ({
     status: () => jotai.get(target).state,
@@ -129,7 +132,7 @@ export function receiveLanguageMutation(response: LanguageMutationResponse, send
     // Publish resynchronization before releasing ownership / publishing failure.
     // VR receives atom changes as separate events, so it must never see a gap
     // between failed completion and the subsequent GETs.
-    if (active?.endpoint === response.endpoint && [400, 404, 423, 500].includes(response.status)) resyncLanguageSettings(send);
+    if (active && answersLanguageWrite(active, response) && [400, 404, 423, 500].includes(response.status)) resyncLanguageSettings(send);
     const request = coordinator.complete(response);
     const read = getAtoms[response.endpoint];
     if (request) {

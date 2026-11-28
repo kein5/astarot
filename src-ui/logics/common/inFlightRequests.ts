@@ -1,0 +1,98 @@
+// The requests whose answer a caller waits for (requestCommand in ipcClient.ts, #1327). Each one
+// names itself on the wire with a request_id, which the core repeats in its answer
+// (docs/spec/ipc-protocol.md), so an answer settles exactly the request that asked: a read of the
+// same setting, a later write or the other window's write never settles it.
+//
+// One rule for every waiting request: it ends with its answer, when its wait runs out, or when the
+// session stops (the core's run ended or restarts), whichever comes first. It ends once; anything
+// later for the same request_id is not for anyone, and the receive routes handle the line as any
+// other.
+
+// How long a request waits for its answer. The core answers a request that waits for its lock or
+// for start-up within about 30 seconds (423), so a request still unanswered then has lost its
+// answer.
+export const REQUEST_REPLY_WAIT_MS = 30000;
+
+// A line from the core as the tracker reads it.
+export interface ReplyLine {
+    endpoint: string;
+    status: number;
+    result?: unknown;
+    request_id?: unknown;
+}
+
+// How a request ended. ok: the core answered 200. refused: it answered with an error status
+// (400, 403, 404, 409, 423, 500), the error body in result. not_sent: the line never left the UI.
+// unconfirmed: the line may have reached the core, but no answer came (the write failed after it
+// started, or the wait ran out). stopped: the session ended first. relayed: the VR panel handed
+// the request to the main window, which reads the answer.
+export type IpcReply =
+    | { ok: true; endpoint: string; status: 200; result: unknown }
+    | { ok: false; reason: "refused"; endpoint: string; status: number; result: unknown }
+    | { ok: false; reason: "not_sent" | "unconfirmed" | "stopped" | "relayed" };
+
+export type IpcFailure = Exclude<IpcReply, { ok: true } | { reason: "refused" }>["reason"];
+
+export interface InFlightRequest {
+    requestId: string;
+    reply: Promise<IpcReply>;
+    // Ends the wait without an answer (the line was not sent, or its write failed). Does nothing
+    // once the request has ended.
+    end(reason: IpcFailure): void;
+}
+
+export interface InFlightRequests {
+    begin(requestId: string, endpoint: string, timeoutMs?: number): InFlightRequest;
+    // True when the line answered a waiting request, which it then settles.
+    receive(line: ReplyLine): boolean;
+    // The session stopped: every waiting request ends as "stopped".
+    stop(): void;
+    waiting(): number;
+}
+
+interface Timers {
+    setTimeout: (run: () => void, ms: number) => unknown;
+    clearTimeout: (handle: unknown) => void;
+}
+
+const browserTimers: Timers = {
+    setTimeout: (run, ms) => setTimeout(run, ms),
+    clearTimeout: handle => { clearTimeout(handle as ReturnType<typeof setTimeout>); },
+};
+
+// A success or an error answers a request; a log line (348) or anything else below 400 does not.
+const answers = (status: number) => status === 200 || (status >= 400 && status < 600);
+
+export function createInFlightRequests(timers: Timers = browserTimers): InFlightRequests {
+    const requests = new Map<string, { endpoint: string; settle: (reply: IpcReply) => void }>();
+    const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS): InFlightRequest => {
+        let resolve: (reply: IpcReply) => void = () => {};
+        const reply = new Promise<IpcReply>(done => { resolve = done; });
+        // A request ends once: the promise keeps its first answer, and a request begun again under
+        // the same request_id is not forgotten with this one.
+        const settle = (answer: IpcReply) => {
+            timers.clearTimeout(timer);
+            if (requests.get(requestId)?.settle === settle) requests.delete(requestId);
+            resolve(answer);
+        };
+        const timer = timers.setTimeout(() => { settle({ ok: false, reason: "unconfirmed" }); }, timeoutMs);
+        requests.set(requestId, { endpoint, settle });
+        return { requestId, reply, end: reason => { settle({ ok: false, reason }); } };
+    };
+    const receive = ({ endpoint, status, result, request_id }: ReplyLine) => {
+        if (typeof request_id !== "string" || !answers(status)) return false;
+        const request = requests.get(request_id);
+        // The core repeats the endpoint with the request_id; a line that names another endpoint
+        // answers something else.
+        if (!request || request.endpoint !== endpoint) return false;
+        request.settle(status === 200
+            ? { ok: true, endpoint, status: 200, result }
+            : { ok: false, reason: "refused", endpoint, status, result });
+        return true;
+    };
+    // Each request forgets itself as it ends.
+    const stop = () => {
+        for (const { settle } of [...requests.values()]) settle({ ok: false, reason: "stopped" });
+    };
+    return { begin, receive, stop, waiting: () => requests.size };
+}
