@@ -69,6 +69,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use astarot_onnx_runtime::{Build, CUDA_PROVIDER, DIRECTML_LIBRARY};
 use astarot_rvc_runtime::audio::StreamResampler;
 use astarot_rvc_runtime::{backend, Converter, Device, Error, FeatureExtractor, FeatureIndex, Layout, NoiseMode, Rmvpe, Stream, StreamOptions, Synthesizer, VoiceModel};
 use serde_json::{Map, Value};
@@ -171,58 +172,10 @@ const AUTO_TIMED_BLOCKS: usize = 3;
 /// converts 0.5 s blocks of its own whatever the packets.
 const AUTO_CPU_PACKET_MS: u32 = 40;
 
-#[cfg(target_os = "linux")]
-const ORT_LIBRARY: &str = "libonnxruntime.so";
-#[cfg(windows)]
-const ORT_LIBRARY: &str = "onnxruntime.dll";
-/// The CUDA provider; a runtime set up for the CPU has none.
-#[cfg(target_os = "linux")]
-const CUDA_PROVIDER: &str = "libonnxruntime_providers_cuda.so";
-#[cfg(windows)]
-const CUDA_PROVIDER: &str = "onnxruntime_providers_cuda.dll";
-/// CUDA 13 and cuDNN 9, loaded from the runtime folder before ONNX Runtime's CUDA provider
-/// needs them, so nothing depends on the system's library search path.
-#[cfg(target_os = "linux")]
-const GPU_LIBRARIES: &[&str] = &[
-    "libcudart.so.13",
-    "libcublasLt.so.13",
-    "libcublas.so.13",
-    "libcurand.so.10",
-    "libnvrtc-builtins.so.13.4",
-    "libnvrtc.so.13",
-    "libcudnn.so.9",
-    "libcudnn_graph.so.9",
-    "libcudnn_ops.so.9",
-    "libcudnn_heuristic.so.9",
-    "libcudnn_cnn.so.9",
-    "libcudnn_adv.so.9",
-    "libcudnn_ext.so.9",
-    "libcudnn_engines_precompiled.so.9",
-    "libcudnn_engines_runtime_compiled.so.9",
-    "libcudnn_engines_tensor_ir.so.9",
-];
-/// DirectML itself, beside the DirectML build of ONNX Runtime; loaded first, because the
-/// loader does not look beside `onnxruntime.dll`.
-const DIRECTML_LIBRARY: &str = "DirectML.dll";
-#[cfg(windows)]
-const GPU_LIBRARIES: &[&str] = &[
-    "cudart64_13.dll",
-    "cublasLt64_13.dll",
-    "cublas64_13.dll",
-    "curand64_10.dll",
-    "nvrtc-builtins64_134.dll",
-    "nvrtc64_130_0.dll",
-    "cudnn64_9.dll",
-    "cudnn_graph64_9.dll",
-    "cudnn_ops64_9.dll",
-    "cudnn_heuristic64_9.dll",
-    "cudnn_cnn64_9.dll",
-    "cudnn_adv64_9.dll",
-    "cudnn_ext64_9.dll",
-    "cudnn_engines_precompiled64_9.dll",
-    "cudnn_engines_runtime_compiled64_9.dll",
-    "cudnn_engines_tensor_ir64_9.dll",
-];
+/// ONNX Runtime's library in a runtime's library folder.
+fn ort_library(folder: &Path) -> PathBuf {
+    folder.join(astarot_onnx_runtime::library_name())
+}
 
 /// Why the worker could not become ready: the codes of `protocol.WORKER_FAILURES`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,20 +317,15 @@ fn options() -> Result<(HashMap<String, String>, bool), String> {
     Ok((values, probe))
 }
 
-/// Loads the GPU libraries from `<runtime>/lib`; false when one cannot be loaded.
+/// Loads the CUDA and cuDNN libraries from `<runtime>/lib` before ONNX Runtime's CUDA provider
+/// needs them, so nothing depends on the system's library search path. The list is the app's
+/// own (`astarot_onnx_runtime::Build::Cuda`, #1347). False when one cannot be loaded.
 fn load_gpu_libraries(lib: &Path) -> bool {
-    // A library can need one listed after it; load what can be loaded until nothing
-    // more can, so the list need not follow every dependency exactly.
-    let mut pending: Vec<&str> = GPU_LIBRARIES.to_vec();
-    while !pending.is_empty() {
-        let before = pending.len();
-        pending.retain(|name| ort::util::preload_dylib(lib.join(name)).is_err());
-        if pending.len() == before {
-            eprintln!("astarot-rvc-worker: {} GPU libraries could not be loaded from the runtime", pending.len());
-            return false;
-        }
+    let missing = astarot_onnx_runtime::preload_build(lib, Build::Cuda);
+    if !missing.is_empty() {
+        eprintln!("astarot-rvc-worker: {} GPU libraries could not be loaded from the runtime", missing.len());
     }
-    true
+    missing.is_empty()
 }
 
 /// The folder with the DirectML build of ONNX Runtime: `--directml`, else `<runtime>/lib`
@@ -411,8 +359,7 @@ fn plan(choice: Choice, lib: &Path, has_cuda: bool, directml: Option<&Path>, mut
 /// needs it loaded first: the loader does not look beside `onnxruntime.dll`). False when it is
 /// there and cannot be loaded.
 fn preload_directml(folder: &Path) -> bool {
-    let library = folder.join(DIRECTML_LIBRARY);
-    !library.is_file() || ort::util::preload_dylib(&library).is_ok()
+    !folder.join(DIRECTML_LIBRARY).is_file() || astarot_onnx_runtime::preload_build(folder, Build::DirectMl).is_empty()
 }
 
 /// Whether `Auto` passes over DirectML for the GPU it would run on: an integrated one, which
@@ -454,7 +401,7 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
         }
         (folder, device) = (lib.clone(), Device::Cpu);
     }
-    backend::load_runtime(&folder.join(ORT_LIBRARY)).map_err(|error| {
+    backend::load_runtime(&ort_library(&folder)).map_err(|error| {
         eprintln!("astarot-rvc-worker: ONNX Runtime could not be loaded: {error}");
         Failure::RuntimeIncomplete
     })?;
@@ -706,8 +653,8 @@ impl BlockCache {
             _ => "-".into(),
         };
         let library = match device {
-            Device::DirectMl => arguments.directml.as_deref().map(|dir| dir.join(ORT_LIBRARY)),
-            _ => Some(arguments.runtime.join("lib").join(ORT_LIBRARY)),
+            Device::DirectMl => arguments.directml.as_deref().map(ort_library),
+            _ => Some(ort_library(&arguments.runtime.join("lib"))),
         };
         let text = format!("{BLOCK_CACHE_VERSION}|{device:?}|{gpu}|{}|{index}|{}|{:?}", stamp(&arguments.model)?, library.as_deref().and_then(stamp).unwrap_or_default(), arguments.threads);
         Some(format!("{:016x}", fnv1a(text.as_bytes())))
@@ -1439,7 +1386,7 @@ mod tests {
     fn directml_lists_this_pcs_gpus() {
         let Some(folder) = std::env::var_os("ASTAROT_TEST_DIRECTML_LIB").map(PathBuf::from) else { return };
         assert!(preload_directml(&folder));
-        backend::load_runtime(&folder.join(ORT_LIBRARY)).unwrap();
+        backend::load_runtime(&ort_library(&folder)).unwrap();
         let adapters = backend::directml_adapters().unwrap();
         for adapter in &adapters {
             println!("{adapter:?}");
