@@ -520,6 +520,19 @@ mod tests {
     }
 
     #[test]
+    fn the_library_has_the_sdks_name() {
+        assert_eq!(library_name(), if cfg!(windows) { "openvr_api.dll" } else { "libopenvr_api.so" });
+    }
+
+    #[test]
+    fn the_process_looks_beside_its_executable_and_last_by_name() {
+        let found = candidates();
+        let beside = std::env::current_exe().unwrap().parent().unwrap().join(library_name());
+        assert!(found.contains(&beside), "{found:?}");
+        assert_eq!(found.last(), Some(&PathBuf::from(library_name())), "the system's search comes last");
+    }
+
+    #[test]
     fn the_variable_then_beside_the_executable_then_the_shipped_library_then_the_name() {
         let named = PathBuf::from("/override/openvr_api.dll");
         let app = Path::new("/app");
