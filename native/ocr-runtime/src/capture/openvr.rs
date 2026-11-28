@@ -9,8 +9,11 @@
 //! compositor, in Python as here.
 //!
 //! - The OpenVR client library (`openvr_api`, BSD-3-Clause, Valve) is loaded at run
-//!   time: `ASTAROT_OPENVR_API` (or `VRCT_OPENVR_API`) names it, else it is looked for next
-//!   to the executable, else by name. Without it there is no headset view.
+//!   time, where `astarot-openvr-client` looks for it for the whole process
+//!   (`astarot_openvr_client::candidates`: `ASTAROT_OPENVR_API` or `VRCT_OPENVR_API`, the
+//!   file beside the executable, the one the app ships in `_internal/openvr`, then by name).
+//!   Without it there is no headset view. Checking for it loads it once and keeps it, so the
+//!   checks every few seconds load nothing again (#1347).
 //! - The connection is the process's one, shared with the VR overlay through
 //!   `astarot-openvr-client` ([`acquire`]): `VR_Shutdown` ends it for the whole process, so
 //!   only the last holder calls it.
@@ -64,27 +67,6 @@ astarot_openvr_client::fn_table! {
     SYSTEM_TABLE = SYSTEM_VERSION;
     #[cfg(windows)]
     SYSTEM_GET_DXGI_OUTPUT_INFO = 7 => "getDXGIOutputInfo",
-}
-
-fn library_name() -> &'static str {
-    if cfg!(windows) {
-        "openvr_api.dll"
-    } else {
-        "libopenvr_api.so"
-    }
-}
-
-/// Where the OpenVR client library is.
-pub fn library_path() -> std::path::PathBuf {
-    if let Some(path) = astarot_app_identity::env::OPENVR_API.value_os() {
-        return path.into();
-    }
-    if let Some(beside) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join(library_name()))) {
-        if beside.is_file() {
-            return beside;
-        }
-    }
-    library_name().into()
 }
 
 /// The OCR's hold on the process's OpenVR connection, with the tables it reads.
@@ -215,8 +197,7 @@ impl OpenVrMirrorCapture {
 
 impl VrCapture for OpenVrMirrorCapture {
     fn is_available(&self) -> bool {
-        let library = unsafe { libloading::Library::new(library_path()) }.is_ok();
-        library && gl_available()
+        astarot_openvr_client::is_library_present() && gl_available()
     }
 
     fn capture(&mut self) -> Option<BgrImage> {
