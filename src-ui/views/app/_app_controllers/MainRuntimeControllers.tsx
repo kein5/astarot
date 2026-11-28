@@ -1,0 +1,54 @@
+import { useIsSoftwareUpdating, WindowCloseController } from "@logics_common";
+
+import { StartPythonController } from "./StartPythonController";
+import { GlobalHotKeyController } from "./GlobalHotKeyController";
+import { QuickChatController } from "./QuickChatController";
+import { CaptionOverlayController } from "./CaptionOverlayController";
+import { CompanionController } from "./CompanionController";
+import { IoFlowController } from "./IoFlowController";
+import { ConfigPageCloseTriggerController } from "./ConfigPageCloseTriggerController";
+import { VrPanelSyncController } from "./VrPanelSyncController";
+import { OcrSharedWindowController } from "./OcrSharedWindowController";
+import { SettingsWindowController } from "./SettingsWindowController";
+import { AppUpdateController } from "./AppUpdateController";
+import { TalkAiController } from "./TalkAiController";
+import { SwitchBlocksController } from "./SwitchBlocksController";
+import { MicCaptureWaitController } from "./MicCaptureWaitController";
+import { VrVoiceControlsController } from "./VrVoiceControlsController";
+
+// What runs the app, and only in the main window (#1335), apart from the shell every window shares
+// (WindowShell) and from what the window shows. None of it draws anything:
+// - from the first frame: the engine's process, the window's close, the hotkeys, the other windows
+//   (Quick Chat, the captions, the tray companion, the VR panel, the settings window), the input
+//   and output flow, the pause while the settings page is open, the window shared with chat
+//   reading and the update check;
+// - once the engine has sent its settings (locked false): Talk AI's status;
+// - and while the pages are shown, not while the app updates itself: what follows the main
+//   switches (why one cannot be turned on, the microphone waiting to open, the VR panel's text to
+//   speech and stop), as it did when it was drawn with the pages.
+export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
+    const { currentIsSoftwareUpdating } = useIsSoftwareUpdating();
+    const pagesShown = currentIsSoftwareUpdating.data === false;
+    return (
+        <>
+            <StartPythonController />
+            <WindowCloseController />
+            <GlobalHotKeyController />
+            <QuickChatController />
+            <CaptionOverlayController />
+            <CompanionController />
+            <IoFlowController />
+            <ConfigPageCloseTriggerController />
+            <VrPanelSyncController />
+            <OcrSharedWindowController />
+            <SettingsWindowController />
+            <AppUpdateController />
+            {!locked && <TalkAiController />}
+            {!locked && pagesShown && <>
+                <SwitchBlocksController />
+                <MicCaptureWaitController />
+                <VrVoiceControlsController />
+            </>}
+        </>
+    );
+};

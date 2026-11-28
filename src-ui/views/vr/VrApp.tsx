@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 
@@ -26,6 +25,7 @@ import { keepNewestVrLayout } from "../../logics/common/vrPanelTooltip";
 import { decodeLogUpdate, decodeOrdered, isLogUpdate } from "../../logics/common/vrPanelWire";
 import { trackVrPointerHover } from "./vrPanelHover";
 import { sendToMain } from "../../logics/common/vrPanelSend.ts";
+import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import type { ReceivedLog } from "../../logics/common/vrPanelWire";
 import type { VrPointer } from "./vrPanelHover";
 import type { VrWindows } from "./VrLauncher";
@@ -148,17 +148,19 @@ export const VrApp = () => {
 // WebView2 はOSの本物のカーソル位置でホバーを判定するため、VRのポインタでは :hover が付かない。
 // Python から届くポインタ位置 (この画面の論理px) にある要素へ data-vr-hover を付けて代わりにする。
 const VrPointerHover = ({ atlasRef }: { atlasRef: RefObject<HTMLDivElement | null> }) => {
+    const hover = useRef<ReturnType<typeof trackVrPointerHover> | null>(null);
     useEffect(() => {
         // The atlas is drawn before its effects run.
         if (atlasRef.current === null) throw new TypeError("The VR panel's atlas is not drawn");
-        const hover = trackVrPointerHover(atlasRef.current);
-        // A position or null (useVrPanelPointer), as the main window forwards it: declared, not checked.
-        const unlisten = listen<VrPointer | null>("vr-panel-pointer", ({ payload }) => hover.setPointer(payload));
+        const tracker = trackVrPointerHover(atlasRef.current);
+        hover.current = tracker;
         return () => {
-            hover.dispose();
-            unlisten.then(f => f());
+            tracker.dispose();
+            hover.current = null;
         };
     }, [atlasRef]);
+    // A position or null (useVrPanelPointer), as the main window forwards it: declared, not checked.
+    useTauriListener<VrPointer | null>("vr-panel-pointer", ({ payload }) => hover.current?.setPointer(payload));
     return null;
 };
 

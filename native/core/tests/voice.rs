@@ -496,6 +496,36 @@ fn speech_servers_the_switch_starts_are_its_own_and_go_with_it() {
     run.ui.stop();
 }
 
+// #1154 ("B" of the model decided on 2026-11-28): with the choice on, the launch starts the bundled
+// server TTS would start and leaves TTS off. The switch takes that server over: ON uses it without a
+// second start, and OFF stops it, as one the switch started. A server TTS would not use (another
+// language's) is not started.
+#[test]
+fn the_launch_starts_the_tts_server_and_the_switch_takes_it_over() {
+    let models = tempfile::tempdir().unwrap();
+    let model = models.path().join("tts.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let path = model.canonicalize().unwrap().to_str().unwrap().to_owned();
+    let row = |model: &str| json!({ "model": model, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    let speech = json!({ "version": 1, "profiles": { "japanese": row(&path), "multilingual": row(&path), "asr": row("") } });
+    let saved = json!({
+        "SPEECH_SERVER_SETTINGS": speech,
+        "VOICE_SETTINGS": { "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled", "multilingual_server": "bundled" },
+        "START_SPEECH_SERVERS_AT_LAUNCH": true,
+    });
+    let run = start_with(saved, Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    eventually("the launch's server is ready", || state()["japanese"]["state"] == "ready");
+    assert_eq!(state()["multilingual"]["generation"], 0, "no server for a language TTS does not read");
+    assert_eq!(run.status()["tts_enabled"], false, "TTS stays off");
+    let on = run.enable();
+    assert_eq!(on["status"], 200, "{on}");
+    assert_eq!(state()["japanese"]["generation"], 1, "ON used the launch's server");
+    run.ui.ok("/run/disable_tts", None);
+    eventually("the server stops with the switch", || state()["japanese"]["state"] == "stopped");
+    run.ui.stop();
+}
+
 const MONITOR: &str = "Windows WASAPI: Headphones (Realtek Audio)";
 
 /// A run whose Japanese bundled server serves `stem.gguf` (see the fixture), with `voice` saved.

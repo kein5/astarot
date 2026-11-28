@@ -4,7 +4,7 @@ import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
 import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
-import { flush } from "../../logics/test/bridgeHarness.ts";
+import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge } from "../../logics/companion/bridge.ts";
@@ -26,7 +26,10 @@ const ready: {
 
 type Status = typeof ready;
 
-async function setup(context: TestContext, initial: Status = ready, startup?: ThemeSetting | null) {
+// How the test answers the panel's reads and language changes, when it holds them back itself.
+type Held = { status?: () => Promise<Status>; changeLanguage?: (language: string) => Promise<void> };
+
+async function setup(context: TestContext, initial: Status = ready, startup?: ThemeSetting | null, held: Held = {}) {
     const runtime = hooks(), properties = new Map<string, string>(), requests: string[] = [], removals: string[] = [], languages: string[] = [];
     const callbacks: { changed?: () => void; opened?: () => void } = {};
     let current = initial, hides = 0;
@@ -37,11 +40,15 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
         setProperty: (key: string, value: string) => properties.set(key, value),
         removeProperty: (key: string) => properties.delete(key),
     } } } });
-    const i18n = { language: "en", changeLanguage: async (language: string) => { languages.push(language); i18n.language = language; } };
+    const i18n = { language: "en", changeLanguage: async (language: string) => {
+        languages.push(language);
+        await held.changeLanguage?.(language);
+        i18n.language = language;
+    } };
     // Test data: the status carries only the switches the panel shows, and the bridge only what the
     // panel calls.
     const bridge = unchecked<CompanionBridge>({
-        status: async () => unchecked<CompanionStatus>(current),
+        status: async () => unchecked<CompanionStatus>(await (held.status?.() ?? current)),
         request: async (action: string) => { requests.push(action); },
         hide: async () => { hides++; },
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
@@ -57,7 +64,7 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
     });
     const render = () => runtime.render(CompanionPanel, { bridge });
     render(); await flush(); render();
-    return { render, properties, requests, removals, callbacks, languages, window,
+    return { render, properties, requests, removals, callbacks, languages, window, unmount: () => runtime.unmount(),
         set: (next: Status) => { current = next; }, get hides() { return hides; },
         row: (label: string) => find(render(), node => node.props?.label === label)?.props,
         stateText: () => findIn(render(), node => node.props?.role === "status").props.children[1] };
@@ -221,4 +228,50 @@ test("the panel lists the main screen's switches in its order and names, and eac
     for (const row of rows) row.props.onClick();
     await flush();
     assert.deepEqual(s.requests, ["toggle_translation", "toggle_mic", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc"]);
+});
+
+// #1337: the panel reads the state again when it opens and each time the main window says it
+// changed. Opening moves the focus to its first switch; a change does not. Of reads that cross,
+// the newest has the last word, also when an older one was still changing the language. Once the
+// panel is gone, a read that answers then moves nothing.
+test("opening focuses the first switch, a change does not, and an older read never puts its state back", async context => {
+    const answers: ReturnType<typeof deferred<Status>>[] = [], languages: ReturnType<typeof deferred<void>>[] = [];
+    let holding = false;
+    const s = await setup(context, ready, undefined, {
+        status: () => { if (!holding) return Promise.resolve(ready); const answer = deferred<Status>(); answers.push(answer); return answer.promise; },
+        changeLanguage: () => { if (!holding) return Promise.resolve(); const changed = deferred<void>(); languages.push(changed); return changed.promise; },
+    });
+    let focused = 0;
+    const first = nodesIn(s.render()).find(node => node.props?.buttonRef);
+    assert.ok(first);
+    Reflect.set(first.props.buttonRef, "current", { focus: () => { focused++; } });
+    s.callbacks.changed?.();
+    await flush();
+    assert.equal(focused, 0, "a change does not take the focus");
+    s.callbacks.opened?.();
+    await flush();
+    assert.equal(focused, 1, "opening does");
+
+    holding = true;
+    // An older read in another language, still changing it when a newer read answers.
+    s.callbacks.changed?.();
+    answers[0].resolve({ ...ready, language: "en", mic: { on: true, pending: false } });
+    await flush();
+    s.callbacks.changed?.();
+    answers[1].resolve({ ...ready, language: "en" });
+    await flush();
+    // The newer read's language change ends first; the older one's after it.
+    for (const changed of [...languages].reverse()) {
+        changed.resolve();
+        await flush();
+    }
+    s.render();
+    assert.equal(s.row(MIC).value.on, false, "the newest state stays");
+
+    // Opened, then gone before the state answers: nothing takes the focus.
+    s.callbacks.opened?.();
+    s.unmount();
+    answers[2].resolve(ready);
+    await flush();
+    assert.equal(focused, 1);
 });
