@@ -5,17 +5,19 @@
 # or listed again with a new day and the reason it still holds.
 #
 # None of these has a release that fixes it by updating within the same major version. Each was
-# checked on 2026-11-21 with `cargo tree -i` in the workspaces that hold it.
+# checked on 2026-11-21 with `cargo tree -i` in the workspaces that held it; since #1353 there is
+# one workspace and one Cargo.lock.
 
 # chrono: unmaintained (alternatives: jiff, time). Since #879 no crate of this repository uses it:
-# astarot-core and astarot-ops moved to jiff. It stays only in src-tauri/Cargo.lock, as an optional
-# dependency of serde_with that the app does not turn on (`cargo tree -i chrono` prints nothing).
+# astarot-core and astarot-ops moved to jiff. It stays only in Cargo.lock (the workspace's, #1353), as
+# an optional dependency of serde_with that the app does not turn on (`cargo tree -i chrono` prints
+# nothing).
 # Cargo keeps unused optional dependencies in a lock file, and osv-scanner reads the lock file.
 # tests/devtools/test_lockfile_exceptions.py fails if chrono comes back into the build.
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
 ignoreUntil = 2027-02-21
-reason = "chrono is only in src-tauri/Cargo.lock as an optional dependency of serde_with that the app does not build; no crate of this repository uses it since #879"
+reason = "chrono is only in Cargo.lock as an optional dependency of serde_with that the app does not build; no crate of this repository uses it since #879"
 
 # ttf-parser: unmaintained (alternative: skrifa). It comes through ab_glyph, which draws the VR
 # subtitles in astarot-vr-overlay; leaving it means changing how the subtitles are drawn.

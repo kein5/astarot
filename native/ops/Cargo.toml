@@ -5,27 +5,27 @@ description = "Model downloads, usage events and the backend watchdog of ASTAROT
 edition = "2024"
 publish = false
 
-# Versions are pinned to the ones src-tauri/Cargo.lock already holds, so linking this crate into
-# the app later adds no second copy of any of them.
+# The versions the crates share come from the workspace (the root Cargo.toml). The others are
+# pinned to versions Cargo.lock already holds, so this crate adds no second copy of any of them.
 [dependencies]
 # The names the app goes by outside its code (ADR-014): the owner marker of a download.
 astarot-app-identity = { path = "../app-identity" }
-httparse = "=1.10.1"
+httparse = { workspace = true }
 # The registration times and the telemetry's times. The newest release that had been out for 14
 # days (2026-11-21, #879; docs/development.md); chrono is unmaintained.
-jiff = "=0.2.39"
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
-sha2 = "=0.10.9"
-uuid = { version = "=1.29.0", features = ["v4"] }
-webpki-roots = "=1.0.11"
+jiff = { workspace = true }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+webpki-roots = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
+libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { workspace = true, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Networking_WinSock",
@@ -37,7 +37,7 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+tempfile = { workspace = true }
 
 # A stand-in for the speech.cpp executable that the hardware tests start. It is never part
 # of an application build: a dependent crate does not build this target.
@@ -46,6 +46,3 @@ name = "fake-speech-devices"
 path = "tests/fixture/fake_speech_devices.rs"
 test = false
 doc = false
-
-# This crate is not part of any workspace (the application crate lives in src-tauri).
-[workspace]

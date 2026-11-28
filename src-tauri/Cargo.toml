@@ -32,8 +32,8 @@ tauri-build = { version = "=2.7.4", features = [] }
 # No `devtools`: a debug build has the web inspector anyway, and a release must not open it (#456).
 tauri = { version = "=2.12.5", features = ["tray-icon"] }
 tauri-plugin-opener = "=2.7.3"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 font-kit = "=0.14.3"
 # The backend core, run in this process (Issue #285; see src/backend_host.rs). On Linux,
 # `pipewire` lists and watches the audio devices through libpipewire-0.3 (its development
@@ -49,10 +49,10 @@ astarot-app-identity = { path = "../native/app-identity" }
 # the same matcher on the capability files.
 glob = "=0.3.4"
 # Already locked through tauri-plugin-updater; the tests decode the embedded public key.
-base64 = "=0.23.1"
+base64 = { workspace = true }
 # Already locked through tauri-plugin-updater; the AppImage replacement's tests use a folder of
 # their own.
-tempfile = "=3.27.0"
+tempfile = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "=2.4.1"
@@ -61,7 +61,7 @@ tauri-plugin-updater = "=2.14.1"
 # Already locked through tauri-plugin-updater: the beta channel reads the release list from the
 # GitHub API with the same client, TLS provider and version parser (src/app_update.rs).
 reqwest = { version = "=0.13.5", default-features = false }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring"] }
+rustls = { workspace = true, features = ["ring"] }
 semver = "=1.0.28"
 
 [target.'cfg(windows)'.dependencies]
@@ -70,12 +70,13 @@ semver = "=1.0.28"
 # The features are a subset of the ones wry turns on, and Win32_UI_Shell_Common for the file
 # dialog's kinds of file (src/path_picker.rs, #1231).
 webview2-com = "=0.39.1"
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "=0.18.2"
-# Already locked through tauri-plugin-opener; used for the GlobalShortcuts portal.
-zbus = "=6.2.1"
+# The same version as the core's Secret Service code (#1353); used for the desktop portals and the
+# tray check.
+zbus = { workspace = true }
 gdkx11 = "=0.18.2"
 # Already locked through wry; used to move the VR page off the desktop.
 webkit2gtk = "=2.0.2"

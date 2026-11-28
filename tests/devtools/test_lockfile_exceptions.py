@@ -1,7 +1,7 @@
 """What an exception in osv-scanner.toml rests on, checked in the lock files and manifests.
 
 chrono (RUSTSEC-2026-0543) stays an exception after #879 only because Cargo keeps an unused
-optional dependency in a lock file: no crate of this repository uses chrono, and the Tauri app's
+optional dependency in a lock file: no crate of this repository uses chrono, and the workspace's
 lock file lists it as an optional dependency of serde_with that nothing turns on. These tests fail
 when chrono comes back into the build, so that the exception does not hide it.
 
@@ -16,14 +16,16 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-APP_LOCK = ROOT / "src-tauri/Cargo.lock"
+# The root Cargo workspace's one lock file (#1353).
+CARGO_LOCK = ROOT / "Cargo.lock"
 NPM_LOCK = ROOT / "package-lock.json"
 STORYBOOK_MAIN = ROOT / ".storybook/main.ts"
 DOCGEN_PLUGIN = "node_modules/@joshwooding/vite-plugin-react-docgen-typescript"
 
 
 def lock_files():
-    return sorted(path for path in [APP_LOCK, *ROOT.glob("native/*/Cargo.lock")] if path.is_file())
+    return sorted(path for path in [CARGO_LOCK, *ROOT.glob("src-tauri/Cargo.lock"), *ROOT.glob("native/*/Cargo.lock")]
+                  if path.is_file())
 
 
 def manifests():
@@ -65,11 +67,11 @@ def asked_for(manifest):
 
 
 class ChronoStaysOutTests(unittest.TestCase):
-    def test_only_the_apps_lock_file_lists_chrono_and_only_for_serde_with(self):
-        self.assertTrue(lock_files())
+    def test_only_the_workspaces_lock_file_lists_chrono_and_only_for_serde_with(self):
+        self.assertEqual(lock_files(), [CARGO_LOCK], "the members keep no lock files of their own (#1353)")
         for lock in lock_files():
             with self.subTest(lock=str(lock.relative_to(ROOT))):
-                if lock == APP_LOCK:
+                if lock == CARGO_LOCK:
                     self.assertLessEqual(dependents(lock, "chrono"), {"serde_with"})
                 else:
                     self.assertNotIn("chrono", {package["name"] for package in packages(lock)})

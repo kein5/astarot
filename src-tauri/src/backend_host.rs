@@ -319,7 +319,7 @@ fn start_run(
         }),
     };
     if cfg!(debug_assertions) {
-        // A development build runs from src-tauri/target; the files a package ships in
+        // A development build runs from the workspace's target/; the files a package ships in
         // `_internal` (build/speechcpp, the helper programs) are staged in the checkout's build/.
         // Before the environment, which looks for the ONNX Runtime library.
         astarot_core::resources::use_development_checkout(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));

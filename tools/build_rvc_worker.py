@@ -14,23 +14,26 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CRATE = ROOT / 'native/rvc-runtime'
 NAME = 'astarot-rvc-worker' + ('.exe' if sys.platform == 'win32' else '')
+PROFILE = 'release-lto'
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'build')
-    parser.add_argument('--target-dir', type=Path, help='cargo target directory (default: the crate\'s)')
+    parser.add_argument('--target-dir', type=Path, help='cargo target directory (default: the workspace\'s target/)')
     parser.add_argument('--offline', action='store_true')
     args = parser.parse_args(argv)
-    target = (args.target_dir or CRATE / 'target').resolve()
-    command = ['cargo', 'build', '--release', '--locked', '--manifest-path', str(CRATE / 'Cargo.toml'),
+    target = (args.target_dir or ROOT / 'target').resolve()
+    # The release-lto profile (the root Cargo.toml): thin LTO, as the crate's own release profile
+    # had it before the workspace (#1353).
+    command = ['cargo', 'build', '--profile', PROFILE, '--locked', '--manifest-path', str(CRATE / 'Cargo.toml'),
                '--no-default-features', '--features', 'worker', '--bin', 'astarot-rvc-worker',
                '--target-dir', str(target), *(['--offline'] if args.offline else [])]
     print('+ ' + ' '.join(command), flush=True)
     subprocess.run(command, check=True, env=dict(os.environ))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     destination = args.output_dir / NAME
-    shutil.copy2(target / 'release' / NAME, destination)
+    shutil.copy2(target / PROFILE / NAME, destination)
     print(destination)
 
 

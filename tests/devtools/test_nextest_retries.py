@@ -1,4 +1,4 @@
-"""The retries of native/core's tests in CI: a test native/core/.config/nextest.toml retries
+"""The retries of native/core's tests in CI: a test .config/nextest.toml (the workspace's) retries
 exists (none since issue #861 was settled), and tools/ci/nextest_flaky_summary.py reports a pass on
 a retry."""
 import importlib.util
@@ -13,7 +13,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG = ROOT / "native/core/.config/nextest.toml"
+CONFIG = ROOT / ".config/nextest.toml"
 SCRIPT = ROOT / "tools/ci/nextest_flaky_summary.py"
 
 REPORT = """<?xml version="1.0" encoding="UTF-8"?>
@@ -68,7 +68,7 @@ class RetryListTests(unittest.TestCase):
     def test_the_core_integration_job_runs_the_ci_profile_and_reports_retries(self):
         workflow = (ROOT / ".github/workflows/voice-tests.yml").read_text(encoding="utf-8")
         self.assertIn("cargo nextest run --locked --manifest-path native/core/Cargo.toml --profile ci", workflow)
-        self.assertIn("tools/ci/nextest_flaky_summary.py native/core/target/nextest/ci/junit.xml", workflow)
+        self.assertIn("tools/ci/nextest_flaky_summary.py target/nextest/ci/junit.xml", workflow)
 
 
 class SummaryTests(unittest.TestCase):

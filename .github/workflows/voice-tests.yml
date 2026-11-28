@@ -80,10 +80,9 @@ jobs:
       # a mute, the switch and a failed speech server silence it; a conversion plays into the
       # managed VC input (decision 11). Until 0.6.0 the app's window checked the speech in
       # tests/platform/test_native_voice.py, with the Python backend's PipeWire parts.
+      # Each job caches the root Cargo workspace's target/ (#1353) with what it builds.
       - if: runner.os == 'Linux'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: native/core
       - name: The core's speech and conversion on the managed route of a private PipeWire graph
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path native/core/Cargo.toml --features pipewire --test spoken_route_live --test voice_managed_live -- --ignored
@@ -133,28 +132,22 @@ jobs:
           version: 2026.11.8
           install_args: rust python cargo-nextest
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            native/core
-            native/translation
-            native/translate-onnx
-            native/tts
       # The names the app goes by outside its code, and the VRCT-VOX ones they replace (ADR-014).
       - run: cargo test --locked --manifest-path native/app-identity/Cargo.toml
-      # native/core's tests run under cargo-nextest's ci profile (native/core/.config/nextest.toml):
+      # native/core's tests run under cargo-nextest's ci profile (.config/nextest.toml):
       # each test in a process of its own, a JUnit report, and two retries for the tests of #861
       # until their waits are fixed. The next step lists every pass on a retry. native/core has no
       # doctests (cargo-nextest runs none); python tools/dev.py check --scope rust runs them.
       - run: cargo nextest run --locked --manifest-path native/core/Cargo.toml --profile ci
       - name: List the tests that passed only on a retry
         if: ${{ !cancelled() }}
-        run: python tools/ci/nextest_flaky_summary.py native/core/target/nextest/ci/junit.xml
+        run: python tools/ci/nextest_flaky_summary.py target/nextest/ci/junit.xml
       - if: ${{ !cancelled() }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: core-tests-junit-${{ matrix.os }}
-          path: native/core/target/nextest/ci/junit.xml
+          path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
           retention-days: 14
       # The time the voice pipeline adds of its own, on stand-ins for the engines (#738;
@@ -225,14 +218,6 @@ jobs:
           version: 2026.11.8
           install_args: rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            native/ops
-            native/speech-server
-            native/adapters
-            native/ocr-runtime
-            native/rvc-runtime
-            native/talk-ai
       - run: cargo test --locked --manifest-path native/ops/Cargo.toml
       - run: cargo test --locked --manifest-path native/speech-server/Cargo.toml
       - run: cargo test --locked --manifest-path native/adapters/Cargo.toml
@@ -269,13 +254,6 @@ jobs:
           cat "$RUNNER_TEMP/vrct-pipewire/environment" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/vrct-pipewire/prefix/bin" >> "$GITHUB_PATH"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            native/core
-            native/ops
-            native/audio-routing
-            native/rvc-runtime
-            native/ocr-runtime
       - name: Measure each crate's coverage
         run: python tools/rust_coverage.py --summary "$GITHUB_STEP_SUMMARY" --json build/badges/rust-coverage-raw.json
       - name: Build Rust line coverage badge JSON
@@ -315,8 +293,6 @@ jobs:
           version: 2026.11.8
           install_args: node python rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: native/browser-core-bridge
       - run: npm ci --ignore-scripts
       # The host's Rust dependencies and Playwright's Chromium and WebKit; on Linux also the
       # system libraries they need.

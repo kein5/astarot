@@ -2,7 +2,7 @@
 #
 # This file is the one place the toolchain versions are pinned, for developers and for CI
 # (jdx/mise-action). There is no rust-toolchain.toml or .nvmrc. Python packages, npm packages
-# and crates stay pinned in uv.lock, package-lock.json and the Cargo.lock files.
+# and crates stay pinned in uv.lock, package-lock.json and the Cargo workspace's Cargo.lock.
 # docs/development.md explains the tasks; `mise tasks` lists them.
 min_version = "2026.11.0"
 
@@ -98,7 +98,7 @@ description = "Workflows and the repository's own actions (actionlint, zizmor)"
 run = "python tools/dev.py check --scope workflows"
 
 [tasks."check:crates"]
-description = "Licenses and sources of every Cargo workspace's dependencies (cargo-deny; setup:rust first)"
+description = "Licenses and sources of the Cargo workspace's dependencies (cargo-deny; setup:rust first)"
 run = "python tools/dev.py check --scope crates"
 
 [tasks."check:links"]
@@ -136,7 +136,7 @@ run = "python tools/dev.py setup --scope browser"
 env = { UV_PYTHON_PREFERENCE = "only-system" }
 
 [tasks."setup:rust"]
-description = "cargo fetch --locked for the Tauri app and the native crates"
+description = "cargo fetch --locked for the Cargo workspace (the Tauri app and the native crates)"
 run = "python tools/dev.py setup --scope rust"
 
 [tasks."setup:integration"]

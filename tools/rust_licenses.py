@@ -45,7 +45,14 @@ def metadata(manifest, target, features=(), *, offline=False, cargo='cargo'):
     command = [cargo, 'metadata', '--format-version', '1', '--locked', '--manifest-path', str(ROOT / manifest),
                '--filter-platform', target, *features, *(['--offline'] if offline else [])]
     # stderr stays on the console: a failure (a lock file out of date, no network) shows cargo's reason.
-    return json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8').stdout)
+    data = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True, encoding='utf-8').stdout)
+    if data['resolve']['root'] is None:
+        # The root Cargo.toml is a workspace without a package of its own (#1353), so cargo names no
+        # root: the executable's is the member whose manifest was given.
+        wanted = (ROOT / manifest).resolve()
+        data['resolve']['root'] = next(package['id'] for package in data['packages']
+                                       if Path(package['manifest_path']).resolve() == wanted)
+    return data
 
 
 def shipped_packages(meta):

@@ -37,9 +37,8 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust python
+      # The root Cargo workspace (#1353) and its target/.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri
       # tauri.conf.json bundles src-tauri/bin/_internal, and build.rs inspects it: the folder has
       # to exist. Nothing is built into build/ here, so it holds the repository's own files only.
       - run: python tools/dev.py setup --scope resources

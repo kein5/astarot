@@ -31,7 +31,8 @@ jobs:
           install_args: node python rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri -> target
+          # The root Cargo workspace (#1353): the app builds into target/ at the root.
+          workspaces: . -> target
           shared-key: windows-installer-tests
       - name: Install build dependencies
         run: npm ci
@@ -46,7 +47,7 @@ jobs:
         run: |
           npx tauri build --debug --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $installers = @(Get-ChildItem src-tauri/target/debug/bundle/nsis/*-setup.exe)
+          $installers = @(Get-ChildItem target/debug/bundle/nsis/*-setup.exe)
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer" }
           "INSTALLER=$($installers[0].FullName)" >> $env:GITHUB_ENV
       # First, on a runner where nothing is registered yet: the default folder and shortcuts.

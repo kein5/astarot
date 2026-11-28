@@ -23,15 +23,15 @@ astarot-talk-ai = { path = "../talk-ai" }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 # The names the app goes by outside its code (ADR-014): the saved keys, the package folder.
 astarot-app-identity = { path = "../app-identity" }
-base64 = "=0.23.1"
+base64 = { workspace = true }
 getrandom = "=0.3.4"
 # Local times in file names and the conversation log (src/local_time.rs). The newest release that
 # had been out for 14 days (2026-11-21, #879; docs/development.md); chrono is unmaintained.
-jiff = "=0.2.39"
-serde = { version = "=1.0.229", features = ["derive"] }
+jiff = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 # The backend answered with Python dicts, whose keys keep their order; the UI shows some of
 # them in that order (the translation weights, the initialization snapshot). See README.md.
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+serde_json = { workspace = true, features = ["preserve_order"] }
 # Chat reading. ONNX Runtime is loaded when chat reading starts, not linked: see
 # docs/voice-stack/core-integration.md, item 2 of "判断が要ること".
 astarot-ocr-runtime = { path = "../ocr-runtime", default-features = false, features = ["load-dynamic"] }
@@ -57,16 +57,16 @@ astarot-voice-conversion = { path = "../voice-conversion" }
 astarot-vr-overlay = { path = "../vr-overlay" }
 
 [target.'cfg(unix)'.dependencies]
-libc = "=0.2.191"
+libc = { workspace = true }
 
 # The API keys in the Secret Service (src/config/secrets/secret_service.rs) and the other app's
 # single-instance name (src/storage/linux.rs). The same version the application uses for its
 # portals (#1353); pure Rust, no libdbus.
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = "=6.2.1"
+zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     # The API keys in the Credential Manager (src/config/secrets/credential_manager.rs).
     "Win32_Security_Credentials",
@@ -78,7 +78,7 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 # The GPU memory of the flow panel (src/gpu_memory/windows.rs): DXGI's adapters, the performance
 # counters and the process list. The same version the VR overlay already builds.
-windows = { version = "=0.62.2", features = [
+windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
@@ -89,16 +89,16 @@ windows = { version = "=0.62.2", features = [
 # GetSystemTimes for the CPU usage examples/pipeline_latency.rs records on Windows
 # (tests/machine_load.rs). A dev-dependency, so the application's build gains nothing.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 # Property-based tests of the pure parts (#550): the normalizers of the saved settings.
-proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+proptest = { workspace = true, features = ["std"] }
 # Certificates for the WebSocket TLS settings are made at test time; no key is committed.
-rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "pem"] }
-tempfile = "=3.27.0"
+rcgen = { workspace = true, features = ["ring", "pem"] }
+tempfile = { workspace = true }
 # A stand-in speech.cpp Realtime server for tests/realtime_asr.rs.
-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+tungstenite = { workspace = true, features = ["handshake"] }
 # A stand-in for every translation provider on a loopback port.
 astarot-translation = { path = "../translation", features = ["fake-server"] }
 
@@ -125,6 +125,3 @@ name = "fake-llama-core"
 path = "../speech-server/tests/fixture/fake_llama.rs"
 test = false
 doc = false
-
-# This crate is not part of any workspace (the application crate lives in src-tauri).
-[workspace]

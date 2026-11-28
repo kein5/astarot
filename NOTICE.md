@@ -207,8 +207,8 @@ executables for its platform, with each crate's license, in
 `_internal/licenses/rust/README.md` (`crates.json` holds the same list), and
 carries the license texts each crate publishes in
 `_internal/licenses/rust/<crate>-<version>/`. `tools/rust_licenses.py` makes
-the list from the lock files (`src-tauri/Cargo.lock`,
-`native/rvc-runtime/Cargo.lock`) when the package is built. The application
+the list from the lock file of the repository's Cargo workspace (`Cargo.lock`)
+when the package is built. The application
 also contains the backend core and the crates it uses (`native/core`,
 `native/adapters`, `native/app-identity`, `native/audio-routing`, `native/ops`, `native/speech-server`,
 `native/translation`, `native/translate-onnx`, `native/tts`,
