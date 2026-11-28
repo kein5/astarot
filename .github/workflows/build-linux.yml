@@ -8,6 +8,7 @@ on:
       - '.github/workflows/build-linux.yml'
       - 'src-tauri/**'
       - 'src-ui/**'
+      - 'packages/**'
       - 'locales/**'
       - '*.html'
       - 'vite.config.js'
