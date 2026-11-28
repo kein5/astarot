@@ -324,6 +324,22 @@ fn closed(stream: &mut TcpStream) -> bool {
     }
 }
 
+/// A process that waits about 10 seconds, started the way the app starts its helpers. A child
+/// process on Windows takes every handle of ours that can be inherited.
+fn waiting_child() -> std::process::Child {
+    let mut command = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "11", "127.0.0.1"]);
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("10");
+        sleep
+    };
+    use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
 #[test]
 fn stop_retires_incomplete_request_lines_and_headers() {
     for prefix in ["", "GET /obs", "GET /obs HTTP/1.0\r\nHost: 127.0.0.1\r\n"] {
@@ -458,6 +474,47 @@ mod https {
         let _ = stream.read_to_end(&mut reply);
         assert!(!String::from_utf8_lossy(&reply).contains("secret-token"));
         assert!(!reply.starts_with(b"HTTP/1.0 200"));
+        server.stop();
+    }
+
+    // #1073: a process started while a request is open must not keep that request's connection.
+    // On Windows a child process takes every handle that can be inherited, and a socket's copy
+    // made by `try_clone` can be (rust-lang/rust#70719). The server closed its handles, but the
+    // connection stayed open in the child and was reset when the child exited, so a client
+    // reading the reply to its end failed with WSAECONNRESET (10054). The Node tests in this file
+    // start such children while other tests' requests are open. HTTPS is used only because a
+    // finished handshake shows that the server has taken the connection.
+    #[test]
+    fn a_child_process_started_during_a_request_does_not_keep_it_open() {
+        let (server, port, cert) = https_server();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let connection =
+            rustls::ClientConnection::new(common::client_config(&cert), ServerName::try_from("127.0.0.1").unwrap())
+                .unwrap();
+        let mut tls = rustls::StreamOwned::new(connection, tcp);
+        while tls.conn.is_handshaking() {
+            tls.conn.complete_io(&mut tls.sock).unwrap();
+        }
+        let mut child = waiting_child();
+        tls.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let started = Instant::now();
+        let mut reply = Vec::new();
+        match tls.read_to_end(&mut reply) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && !reply.is_empty() => {}
+            Err(e) => panic!("the reply did not arrive: {e}"),
+        }
+        // The connection itself ends with the reply, not when the child exits.
+        let mut rest = [0u8; 16];
+        let end = tls.sock.read(&mut rest);
+        let waited = started.elapsed();
+        let child_running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(parse_response(&reply).status, 200);
+        assert!(matches!(end, Ok(0)), "the connection did not end with the reply: {end:?} after {waited:?}");
+        assert!(child_running, "the child exited before the connection ended, so nothing was checked");
         server.stop();
     }
 
