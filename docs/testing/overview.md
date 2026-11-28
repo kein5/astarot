@@ -1,4 +1,81 @@
-# テストと品質計測の概要
+# Tests and quality measurements
+
+[日本語版](#テストと品質計測の概要日本語版)
+
+This document is the authoritative description of the shields in `README.md` and `docs/readmes/README.ja.md` that show test status, line coverage and mutation score. It covers what each shield means, which tests fall in each kind, how they are measured, where the JSON comes from and how it is updated.
+
+## The three kinds of tests and what falls in each
+
+ASTAROT counts its tests in three kinds: unit tests, integration tests and E2E tests. The Python tests that check the developer tools and the packaging contracts are not in these three. They are listed as a separate group.
+
+| Kind | Tests | What they check | Where they run | When they update |
+|---|---|---|---|---|
+| Unit tests | The tests in the Rust sources (`native/*/src`, `src-tauri/src`) and the Vitest tests of the UI logic (`src-ui/logics/**/*.test.*`) | The behavior of one function, state machine, settings parser, routing calculation and the like | CI (`voice-tests.yml`, `app-tests-windows.yml`, `build-linux.yml`) | Each push to `develop` |
+| Integration tests | Rust's `native/*/tests` (`core-integration`, `crates`, and the PipeWire tests in `headless`) and the Vitest tests of UI components and routes (`src-ui/views/**/*.test.*`) | Several parts together: modules, the real core, fake services, PipeWire and UI components | CI (`voice-tests.yml`) | Each push to `develop` |
+| E2E tests | The screen tests through the real core and Playwright (`tests/integration/`), the update tests with the real Windows installer (`tests/installer/`), the acceptance tests on the real app (`tools/native_acceptance.py`) and the SERGULATH suite on real hardware (a Windows PC and a Steam Frame) | A whole sequence in the real app, the real installer and a real headset | CI (`voice-tests.yml`, `installer-update-tests.yml`) and real hardware | The CI part on each push and pull request. The acceptance tests on the real app and SERGULATH run at milestones, such as after a beta is published and before a stable release (they do not update on each push) |
+| Developer tools and packaging contracts (separate group) | `tests/devtools/`, `tests/voice/`, `tools/i18n_gate/i18n_gate.test.mjs`, `tools/writing_gate/writing_gate.test.mjs` | The developer CLI, the catalogs, the packaging policy, the licenses, and the gates for documents and UI text | CI (`voice-tests.yml`) | Each push to `develop` |
+
+## Counts by kind (as of 2026-11-24, `develop`)
+
+The counts are kept in this table, not on the shields. Record each result on real hardware with its environment and the date of the check.
+
+| Kind | Suite | Count (approximate) | Where it runs |
+|---|---|---:|---|
+| Unit tests | UI logic (`src-ui/logics/**/*.test.*`) | 126 files, 1,224 tests | CI (Linux, Windows) |
+| Unit tests | The tests in the Rust sources (`native/*/src`, 18 crates) | 929 (`#[test]` and `#[tokio::test]` definitions) | CI (Linux, Windows) |
+| Unit tests | The tests in the Tauri app's sources (`src-tauri/src`) | 123 | CI (Windows `app-tests-windows.yml`, Linux `build-linux.yml`) |
+| Integration tests | UI components and routes (`src-ui/views/**/*.test.*`) | 143 files, 950 tests | CI (Linux, Windows) |
+| Integration tests | Rust integration tests (`native/*/tests`, 15 crates) | 837 (`#[test]` and `#[tokio::test]` definitions) | CI (Linux, Windows) |
+| E2E tests | Playwright and the real core (`tests/integration/*.spec.ts`) | 11 (Chromium, WebKit) | CI (Linux, Windows) |
+| E2E tests | Update scenarios with the Windows installer (`tests/installer/`) | 1 suite (the real NSIS installer) | CI (Windows `installer-update-tests.yml`) |
+| E2E tests | Acceptance tests on the real app (`tools/native_acceptance.py`, `tests/platform/`) | 5 groups, 23 tests | Real hardware (Linux desktop) |
+| E2E tests | SERGULATH suite on real hardware (`kein5/sergulath`) | Depends on the suite's definition | Real hardware (Windows PC and Steam Frame) |
+| Developer tools and packaging contracts (separate group) | `tests/devtools/` | 319 | CI (Linux, Windows) |
+| Developer tools and packaging contracts (separate group) | `tests/voice/` | 201 | CI (Linux, Windows) |
+| Developer tools and packaging contracts (separate group) | `tools/i18n_gate/`, `tools/writing_gate/` | 2 files, 29 tests | CI (Linux, Windows) |
+
+### When the E2E results on real hardware update, and how current they are
+
+The SERGULATH suite and `tools/native_acceptance.py` run on real hardware (a Windows PC and a Steam Frame, or a Linux desktop), so they do not update on each push to `develop`. They run at milestones, such as the check on real hardware after a beta is published and before a stable release.
+
+The first E2E shield is added when the results of the SERGULATH check on real hardware after `0.7.0-beta.1` is published are in. When the results on real hardware get old, the shield's text carries the date of the last check, so that readers can tell how current it is (for example, `passing (2026-11-24)`).
+
+## Line coverage and mutation score
+
+The scores do not guarantee quality. They are a measure for finding what the tests miss.
+
+| Measure | Scope | First or baseline value | Date and conditions | Source |
+|---|---|---|---|---|
+| UI line coverage | `src-ui/**/*.{js,jsx,ts,tsx}` (without the tests, the test harness, the type declarations and `.css.ts`) | 83.2% (12,219 of 14,682 lines) | 2026-11-24, `develop` `711b2a793`, `npm run test:coverage` (Vitest v8) | Updated by CI (`voice-tests.yml` → `publish-badges.yml`) |
+| Rust line coverage | `NATIVE_CRATES` in `tools/dev.py` (17 crates in total) | 79.9% (12,634 lines not run) | 2026-11-24, PR #1076, `tools/rust_coverage.py` (`cargo-llvm-cov`, ubuntu-latest) | Updated by CI (`voice-tests.yml` → `publish-badges.yml`) |
+| Rust mutation score | Only the core files on the fixed list (the table in "When to run mutation testing" in `docs/development.md`) | 96.0% (Killed 911, Timeout 14, Survived 39, Unviable 33) | 2026-11-23, `develop` `a38cb65dd`, `cargo-mutants` 27.1.0, Rust 1.100.0, Linux x86_64 | [Issue #550](https://github.com/kein5/astarot/issues/550), updated by hand at milestones |
+| UI mutation score | All of `src-ui/` in scope (`mutator.config.mjs`) | Not shown yet (shown after the full run of stage 4) | Recorded in [Issue #550](https://github.com/kein5/astarot/issues/550) when stage 4 is complete | Updated by hand at milestones |
+
+## Where the shield JSON comes from and how it is updated
+
+No outside service is added. The shields in the README read JSON on GitHub (the `shields.io` endpoint format). A shield that has no value yet (the UI mutation score, the E2E results on real hardware) is not added ahead of time.
+
+### 1. JSON that CI updates (the `badges` branch)
+
+- **Location**: the top level of the `badges` branch (`https://raw.githubusercontent.com/kein5/astarot/badges/<file name>`).
+- **Files**: `coverage-ui.json`, `coverage-rust.json`, `tests-unit.json`, `tests-integration.json`, and `metadata.json`, which records the source and the time.
+- **How they are made and published** (in this order)
+  1. On a push to `develop` (or a manual run), `.github/workflows/voice-tests.yml` runs `headless` (`npm run test:coverage` and `tools/test_badges.py ui`) and `rust-coverage` (`tools/rust_coverage.py --json` and `tools/test_badges.py rust-coverage`), and uploads the JSON as artifacts.
+  2. When `voice-tests.yml` completes, `.github/workflows/publish-badges.yml` runs. `tools/test_badges.py publish` collects the artifacts, the result of each job and the latest result of `app-tests-windows.yml`, and writes them to the `badges` branch through the GitHub Git Data API. It makes no commit when nothing changed.
+- **The first run**: once this is merged into `develop`, a push to `develop` runs `voice-tests.yml` and then `publish-badges.yml`, which create the `badges` branch and the four JSON files. To make them again by hand, run `gh workflow run publish-badges.yml --repo kein5/astarot --ref develop -f run_id=<run ID of voice-tests>`.
+
+### 2. JSON updated by hand at milestones (`docs/testing/badges/`)
+
+- **Location**: `docs/testing/badges/` on the `develop` branch (`https://raw.githubusercontent.com/kein5/astarot/develop/docs/testing/badges/<file name>`). Changes go through pull requests, which keep the history and the grounds for each measurement.
+- **Current file**: `docs/testing/badges/mutation-rust.json` (the mutation score of the core files on the fixed Rust list, 96.0%, measured on 2026-11-23).
+- **How to update** (in this order)
+  1. Run the milestone measurement ("When to run mutation testing" in `docs/development.md`, or the E2E tests on real hardware) and record the result in [Issue #550](https://github.com/kein5/astarot/issues/550) or the place set for it.
+  2. Update `message` (for E2E, with the date of the check) and `color` in `docs/testing/badges/<target>.json`. Update the value, date and conditions in this document's table at the same time, and open a pull request.
+  3. For a shield whose value is in for the first time (the UI mutation score `mutation-ui.json`, the E2E tests `tests-e2e.json`), turn on its shield in `README.md` and `docs/readmes/README.ja.md` in that same pull request.
+
+---
+
+# テストと品質計測の概要（日本語版）
 
 この文書は、`README.md`と`docs/readmes/README.ja.md`に表示するテスト状態・行カバレッジ・ミューテーション率の各シールドの意味、テストの種類ごとの内訳、計測条件、JSONの生成元と更新手順をまとめた正本です。
 
