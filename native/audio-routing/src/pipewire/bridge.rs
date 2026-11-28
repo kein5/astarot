@@ -12,9 +12,11 @@
 use std::any::Any;
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use astarot_ops::process::OwnedChild;
 
 use crate::error::{Error, Kind, Result};
 use crate::graph::{bridge_links, parse_source, select_source, vc_sink, Endpoint, Graph, SourceId};
@@ -342,7 +344,7 @@ pub struct PipeWireBridgeSystem {
 }
 
 struct HelperChild {
-    supervisor: Child,
+    supervisor: OwnedChild,
     audio_pid: u32,
 }
 
@@ -354,27 +356,17 @@ impl BridgeChild for HelperChild {
         self.supervisor.try_wait().ok().flatten().map(|status| status.code().unwrap_or(-1))
     }
     fn terminate(&mut self) {
-        unsafe { libc::kill(self.supervisor.id() as libc::pid_t, libc::SIGTERM) };
+        self.supervisor.terminate();
     }
     fn reap(&mut self) {
-        if self.poll().is_none() {
-            self.terminate();
-        }
-        let deadline = monotonic() + 0.5;
-        while self.poll().is_none() && monotonic() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if self.poll().is_none() {
-            let _ = self.supervisor.kill();
-        }
-        let _ = self.supervisor.wait();
+        self.supervisor.end(Duration::from_millis(500));
     }
 }
 
 /// The audio process ID the supervisor reports on its first line.
-fn audio_pid(child: &mut Child) -> Result<u32> {
+fn audio_pid(child: &OwnedChild) -> Result<u32> {
     let failed = || Error::runtime("source_bridge_launch_failed");
-    let mut stdout = child.stdout.take().ok_or_else(failed)?;
+    let mut stdout = child.take_stdout().ok_or_else(failed)?;
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut reply = [0u8; 64];
@@ -453,10 +445,12 @@ impl BridgeSystem for PipeWireBridgeSystem {
                 Ok(())
             });
         }
-        let spawned = command.spawn();
+        // Owned by this thread too: the kernel ends the supervisor with it, as the supervisor
+        // itself makes sure again after it starts.
+        let spawned = OwnedChild::spawn(command);
         unsafe { libc::close(owner) };
-        let mut supervisor = spawned.map_err(|_| Error::runtime("source_bridge_launch_failed"))?;
-        match audio_pid(&mut supervisor) {
+        let supervisor = spawned.map_err(|_| Error::runtime("source_bridge_launch_failed"))?;
+        match audio_pid(&supervisor) {
             Ok(audio_pid) => Ok(Box::new(HelperChild { supervisor, audio_pid })),
             Err(error) => {
                 let mut child = HelperChild { supervisor, audio_pid: 0 };
