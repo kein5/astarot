@@ -4,7 +4,7 @@
 
 The notes that become the body of a GitHub release go in `docs/release-notes/<version>.md`, one file per version. Notes are written in this format from 0.5.0. Notes up to 0.4.0 are not reworked into this format. From 0.7.0 the notes are in English only, with no Japanese version, because the Japanese version made them too long (decision of 2026-11-29). The notes up to 0.6.0 keep the Japanese version after their English version as it is, and it is not updated. The notes of a beta, which are not kept in this folder, are in English only too.
 
-`CHANGELOG.md` is the record that lists every change from the commits (`tools/changelog.py`), and it is in English only from 0.7.0 as well. The release notes are text for deciding whether to update, and they are written by hand. When the two disagree, fix `CHANGELOG.md` first, then the notes.
+`CHANGELOG.md` is the record that lists every change from the commits (`tools/changelog.py`), and it is in English only, with no Japanese version. The release notes are text for deciding whether to update, and they are written by hand. When the two disagree, fix `CHANGELOG.md` first, then the notes.
 
 ## Overall shape
 
@@ -84,7 +84,7 @@ The body of the draft that "Prepare verified ASTAROT release draft" creates is t
 
 GitHub のリリースの本文にするノートを、バージョンごとに `docs/release-notes/<バージョン>.md` に置きます。0.5.0 からこの書式で書きます。0.4.0 までのノートは、この書式に組み替えません。0.7.0 からのノートは英語だけで書き、日本語版を載せません。日本語版を載せるとノートが長くなりすぎるためです（2026-11-29 の決定）。0.6.0 までのノートは、英語版のあとの日本語版をそのまま残し、更新しません。このフォルダーに置かないベータ版のノートも、英語だけで書きます。
 
-`CHANGELOG.md` は、コミットからすべての変更を並べる記録です（`tools/changelog.py`）。これも 0.7.0 から英語だけです。リリースノートは、更新するかどうかを決めるための文章で、手で書きます。両方が食い違ったときは、`CHANGELOG.md` を先に直してから、ノートを直します。
+`CHANGELOG.md` は、コミットからすべての変更を並べる記録です（`tools/changelog.py`）。これも英語だけで、日本語版はありません。リリースノートは、更新するかどうかを決めるための文章で、手で書きます。両方が食い違ったときは、`CHANGELOG.md` を先に直してから、ノートを直します。
 
 ## 全体の形
 

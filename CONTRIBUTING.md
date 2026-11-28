@@ -114,7 +114,7 @@ CI checks the commits of every pull request, and the commits pushed to `develop`
 
 [`CHANGELOG.md`](CHANGELOG.md) is the record of what each stable release changed. A stable section covers everything since the previous stable release, its betas included, so betas get no section of their own; their changes are in their GitHub pre-release notes. The section is written once, when the stable release is prepared, not on every commit. Do not edit it in a feature branch.
 
-From 0.7.0, `CHANGELOG.md` and the release notes are in English only (decision of 2026-11-29). The Japanese version at the end of `CHANGELOG.md` covers the releases up to 0.6.0 and is not updated, and the notes up to 0.6.0 keep their Japanese versions as they are.
+`CHANGELOG.md` is in English only, and so are the release notes from 0.7.0 (decision of 2026-11-29). The notes up to 0.6.0 keep their Japanese versions as they are.
 
 ### Preparing a release
 
@@ -299,7 +299,7 @@ CI はすべての PR のコミットと、`develop` と `main` に push した�
 
 [`CHANGELOG.md`](CHANGELOG.md) は正式版ごとに何が変わったかの記録です。正式版の節には前の正式版からの変更を、その間のベータの分も含めてすべて載せます。そのためベータには自分の節がなく、ベータの変更は GitHub のプレリリースのノートにあります。節はコミットのたびに書くのではなく正式版を準備するときに一度だけ書きます。機能のブランチでは編集しません。
 
-0.7.0 から、`CHANGELOG.md` とリリースノートは英語だけで書きます（2026-11-29 の決定）。`CHANGELOG.md` の末尾の日本語版は 0.6.0 までの版を載せたもので、更新しません。0.6.0 までのノートの日本語版も、そのまま残します。
+`CHANGELOG.md` は英語だけで書きます。リリースノートも 0.7.0 から英語だけです（2026-11-29 の決定）。0.6.0 までのノートの日本語版は、そのまま残します。
 
 ### リリースの準備
 

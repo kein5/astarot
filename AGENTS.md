@@ -44,7 +44,7 @@ For every document and every piece of agent reference material in this repositor
 - `python tools/bilingual_docs.py --check`, which runs in `check --scope tooling` and in CI, checks that each bilingual file has both versions and that their headings match, in the same order. It cannot tell whether the two versions say the same thing. The rule above and review cover that.
 - Issue bodies that agents (sessions) write take the same split form as pull request bodies (the `pull-request` skill): every section in English first, then a `---` line, then the same sections in Japanese. Comments that agents write, such as records of decisions, take the same form. Issues and comments that people write may be in English or Japanese; they need not carry both. Reports that outside users file from the issue templates may also stay in one language, as before.
 - `NOTICE.md` and other legal texts stay in English only. The user guide (`site/`) keeps a page for each language, and the UI text in `locales/` has its own check (`tools/i18n_gate`).
-- The release notes (`docs/release-notes/<version>.md` and the pre-release notes of a beta) and `CHANGELOG.md` are in English only from 0.7.0, because a Japanese version made them too long (decision of 2026-11-29). The Japanese versions they carry for the releases up to 0.6.0 stay as they are and are not updated. The format of the notes is in `docs/release-notes/README.md`, and `tools/bilingual_docs.py` lists these files in `ENGLISH_ONLY`.
+- `CHANGELOG.md` and the release notes (`docs/release-notes/<version>.md` and the pre-release notes of a beta) are in English only, because a Japanese version made them too long (decision of 2026-11-29). `CHANGELOG.md` has no Japanese version at all. The release notes are in English only from 0.7.0; the notes up to 0.6.0 keep their Japanese versions as they are, and those are not updated. The format of the notes is in `docs/release-notes/README.md`, and `tools/bilingual_docs.py` lists these files in `ENGLISH_ONLY`.
 
 ## Entry points for development and verification
 
@@ -193,7 +193,7 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 - `python tools/bilingual_docs.py --check` が、2か国語のファイルに両方の版があることと、見出しが同じ順に一致することを確かめます。`check --scope tooling` と CI で動きます。2つの版が同じことを言っているかは確かめられません。そこは上の決まりとレビューで担います。
 - エージェント（セッション）が書く Issue の本文は、PR の本文（`pull-request` スキル）と同じ分割形で書きます。前半に英語ですべての節を書き、`---` の区切り線のあとに、同じ内容を日本語ですべての節に書きます。判断の記録など、エージェントが書くコメントも同じ形で書きます。人が書く Issue とコメントは、英語でも日本語でも構いません（2か国語は求めません）。外部の利用者が Issue のテンプレートから出す報告も、今までどおり片方の言語で構いません。
 - `NOTICE.md` などの法的な文書は、英語のみのままです。利用者ガイド（`site/`）は言語ごとのページのままで、画面の文言（`locales/`）には専用の検査（`tools/i18n_gate`）があります。
-- リリースノート（`docs/release-notes/<版>.md` と、ベータ版のプレリリースのノート）と `CHANGELOG.md` は、0.7.0 から英語だけで書きます。日本語版を載せると長くなりすぎるためです（2026-11-29 の決定）。0.6.0 までの版の日本語版はそのまま残し、更新しません。ノートの書式は `docs/release-notes/README.md` にあり、`tools/bilingual_docs.py` はこれらのファイルを `ENGLISH_ONLY` に挙げています。
+- `CHANGELOG.md` とリリースノート（`docs/release-notes/<版>.md` と、ベータ版のプレリリースのノート）は、英語だけで書きます。日本語版を載せると長くなりすぎるためです（2026-11-29 の決定）。`CHANGELOG.md` には日本語版を置きません。リリースノートは 0.7.0 から英語だけです。0.6.0 までのノートの日本語版はそのまま残し、更新しません。ノートの書式は `docs/release-notes/README.md` にあり、`tools/bilingual_docs.py` はこれらのファイルを `ENGLISH_ONLY` に挙げています。
 
 ## 開発と検証の入口
 

@@ -22,7 +22,7 @@ A pull request body counts as both a developer document and a report. Both secti
 
 - Quoted text, and files taken from elsewhere (such as the original text of a license)
 - Generated files (`docs/spec/reference/`, `CHANGELOG.md`)
-- What is written in English (commit messages, English documents, `locales/en.yml`, and the release notes and `CHANGELOG.md`, which are in English only from 0.7.0). English follows the [English writing guideline](english-guideline.md).
+- What is written in English (commit messages, English documents, `locales/en.yml`, `CHANGELOG.md`, and the release notes, which are in English only from 0.7.0). English follows the [English writing guideline](english-guideline.md).
 - Points where a document-specific rule decides differently from this document ([Precedence of document-specific rules](#precedence-of-document-specific-rules))
 
 ### Precedence of document-specific rules
@@ -396,7 +396,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 - 引用した文章と、外部から持ってきたファイル（ライセンスの原文など）
 - 生成するファイル（`docs/spec/reference/`、`CHANGELOG.md`）
-- 英語で書くもの（コミットメッセージ、英語の文書、`locales/en.yml`と、0.7.0から英語だけで書くリリースノートと`CHANGELOG.md`）。英語は[英語の文章ルール](english-guideline.md)に従います。
+- 英語で書くもの（コミットメッセージ、英語の文書、`locales/en.yml`、`CHANGELOG.md`と、0.7.0から英語だけで書くリリースノート）。英語は[英語の文章ルール](english-guideline.md)に従います。
 - 個別のルールがこの文書と違う決め方をしている点（[個別のルールとの優先関係](#個別のルールとの優先関係)）
 
 ### 個別のルールとの優先関係
