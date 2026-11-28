@@ -18,7 +18,8 @@ scaffold-notes starts the hand-written notes of a stable release in the format o
 docs/release-notes/README.md. It reads the same commits as `print` and lists, under the internal
 changes, the pull requests that merged them, so that the writer can lift the user-facing ones.
 
-The changelog and the release notes are in English only from 0.7.0 (decision of 2026-11-29).
+The changelog and the release notes are in English only (decision of 2026-11-29); the notes up to
+0.6.0 keep their Japanese versions.
 """
 from __future__ import annotations
 
@@ -72,9 +73,7 @@ OLDER = f"""{OLDER_HEADING}
 
 Releases up to 0.1.0 are described in [GitHub Releases]({REPO_URL}/releases).
 """
-# The changelog is in English only from 0.7.0 (decision of 2026-11-29). CHANGELOG.md still ends
-# with the Japanese version of the releases up to 0.6.0, after a separator. Its version headings are
-# not in SECTION's form, so sections() finds only the English ones, and the tool never changes it.
+# The changelog is in English only (decision of 2026-11-29); its Japanese version was removed.
 NOTES_DIR = Path("docs") / "release-notes"
 PRODUCT = "ASTAROT"
 # GitHub's merge commit names the pull request; its body is the pull request's title.
@@ -230,8 +229,7 @@ def is_pre_release(version):
 
 
 def update_changelog(text, version, section, force=False):
-    """Add a stable release's section, or replace it with --force. Only the English sections change;
-    the Japanese version of the releases up to 0.6.0 at the end of CHANGELOG.md stays as it is."""
+    """Add a stable release's section, or replace it with --force."""
     if is_pre_release(version):
         raise ChangelogError(f"{version} is a pre-release; only stable releases are written to CHANGELOG.md")
     if not text.strip():

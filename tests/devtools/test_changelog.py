@@ -172,41 +172,30 @@ class UpdateTest(unittest.TestCase):
 
 
 class EnglishOnlyTest(unittest.TestCase):
-    """The changelog is in English only from 0.7.0 (decision of 2026-11-29). CHANGELOG.md keeps the
-    Japanese version of the releases up to 0.6.0 at its end, and writing a release leaves it as it is."""
-
-    LEGACY = ("\n---\n\n# 変更履歴（日本語版）\n\n0.7.0からは英語版だけに載せます。\n\n## 0.2.0（2026-11-14）\n\n"
-              "- 待ち行列を保つ\n\n## それより前の版\n\n0.1.0までの版はGitHub Releasesにあります。\n")
+    """The changelog is in English only (decision of 2026-11-29): CHANGELOG.md has no Japanese
+    version, and the tool writes none."""
 
     def section(self, version="0.2.0", previous="v0.1.0", commits=()):
         return cl.render_section(version, "2026-11-14", previous, list(commits), repo_url=REPO)
 
     def test_a_new_file_has_no_japanese_version(self):
         text = cl.update_changelog("", "0.2.0", self.section())
-        self.assertNotIn("日本語", text)
-        self.assertNotIn("\n---\n", text)
-        self.assertTrue(text.endswith(cl.OLDER))
-
-    def test_writing_a_release_leaves_the_japanese_version_as_it_is(self):
-        text = cl.update_changelog("", "0.2.0", self.section()) + self.LEGACY
         text = cl.update_changelog(text, "0.3.0", self.section("0.3.0", "v0.2.0", [commit("fix", "keep the queue")]))
-        english, japanese = text.split("\n---\n")
-        self.assertEqual("\n---\n" + japanese, self.LEGACY)
-        self.assertEqual([name for name, _, _ in cl.sections(text)], ["0.3.0", "0.2.0"])
-        self.assertLess(english.index("## [0.3.0]"), english.index(cl.OLDER_HEADING))
-        replaced = cl.update_changelog(text, "0.3.0", self.section("0.3.0", "v0.2.0", [commit("feat", "add a page")]),
-                                       force=True)
-        self.assertIn("Add a page", replaced.split("\n---\n")[0])
-        self.assertTrue(replaced.endswith(self.LEGACY))
+        self.assertNotRegex(text, KANA)
+        self.assertNotIn("\n---\n", text)
+        self.assertEqual(text, cl.HEADER + "\n" + self.section("0.3.0", "v0.2.0", [commit("fix", "keep the queue")])
+                         .rstrip("\n") + "\n\n" + self.section().rstrip("\n") + "\n\n" + cl.OLDER)
 
-    def test_changelog_md_starts_with_the_header_and_its_japanese_version_stops_at_0_6_0(self):
+    def test_changelog_md_is_the_header_its_sections_and_the_earlier_releases(self):
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertTrue(text.startswith(cl.HEADER))
-        english, japanese = text.split("\n" + cl.OLDER + "\n---\n", 1)
-        self.assertIn("From 0.7.0 the changelog is in English only", english)
-        self.assertTrue(japanese.lstrip("\n").startswith("# 変更履歴（日本語版）\n"))
+        self.assertTrue(text.startswith(cl.HEADER + "\n## [0.7.0] - 2026-11-28\n"))
+        self.assertTrue(text.endswith("\n" + cl.OLDER))
+        self.assertNotIn("\n---\n", text)
+        self.assertNotIn("日本語版", text)
+        headings = re.findall(r"^#+ .*$", text, re.M)
+        self.assertEqual([heading for heading in headings if re.search(KANA, heading)], [])
         versions = [name for name, _, _ in cl.sections(text)]
-        self.assertEqual(re.findall(r"^## (\d+\.\d+\.\d+)（", japanese, re.M), versions[versions.index("0.6.0"):])
+        self.assertEqual((versions[0], versions[-1]), ("0.7.0", "0.2.0"))
 
 
 class ReleaseNotesTest(unittest.TestCase):

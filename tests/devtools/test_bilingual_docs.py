@@ -121,11 +121,10 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(self.findings(), [])
 
     def test_the_release_notes_and_the_changelog_are_english_only(self):
-        # The decision of 2026-11-29: no Japanese version from 0.7.0, and the Japanese versions of the
-        # releases up to 0.6.0 are kept as they are without being compared.
+        # The decision of 2026-11-29: the changelog has no Japanese version, the notes have none from
+        # 0.7.0, and the Japanese versions of the notes up to 0.6.0 are kept without being compared.
         english_only = {"CHANGELOG.md": "reason", "docs/release-notes/[0-9]*.md": "reason"}
-        self.write("CHANGELOG.md", "# Changelog\n\n## [0.7.0] - 2026-11-28\n\n## [0.6.0] - 2026-11-22\n\n---\n\n"
-                                   "# 変更履歴（日本語版）\n\n## 0.6.0（2026-11-22）\n")
+        self.write("CHANGELOG.md", "# Changelog\n\n## [0.7.0] - 2026-11-28\n\n## [0.6.0] - 2026-11-22\n")
         self.write("docs/release-notes/0.7.0.md", "# ASTAROT 0.7.0\n\nIn ASTAROT 0.7.0, things.\n\n## 🔧 Internal changes\n")
         self.write("docs/release-notes/0.6.0.md", GOOD)
         self.write("docs/release-notes/README.md", "# Release notes format\n\nOnly English.\n")
