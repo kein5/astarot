@@ -759,7 +759,10 @@ fn the_chat_providers_hear_which_voice_said_what() {
         "2": language("Korean", "South Korea", false),
         "3": language("Chinese Simplified", "China", false),
     });
+    // The voices are told apart by speech.cpp's realtime recognition, the local engine: chosen,
+    // as the user chooses it, so that the switch reaches it on Windows as well as on Linux.
     let saved = json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
         "SELECTED_YOUR_LANGUAGES": { "1": { "1": english }, "2": { "1": english }, "3": { "1": english } },
         "SELECTED_TARGET_LANGUAGES": { "1": targets, "2": targets, "3": targets },
         "REALTIME_ASR_SETTINGS": {
