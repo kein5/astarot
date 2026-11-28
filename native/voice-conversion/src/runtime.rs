@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -23,15 +23,15 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use astarot_ops::downloads::staging::RootLease;
 use astarot_ops::downloads::transport::{Aborter, Transport};
+use astarot_ops::process::{Keep, Output, OwnedChild, RunError, Running};
 
 use crate::archive::{unpack_members, ArchiveError};
-use crate::child;
 
 const CHUNK: usize = 1024 * 1024;
 const ACTIVE: [&str; 5] = ["queued", "libraries", "assets", "verifying", "cancelling"];
 const STEPS: [&str; 3] = ["libraries", "assets", "verifying"];
 /// How long a check of what was installed may run: the worker loading the libraries and running
-/// one operation on the device, or llama.cpp's server listing its devices.
+/// one operation on the device, or llama.cpp's server listing its devices (#1348).
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The hosts the setup may fetch from: Hugging Face (the model downloads' hosts), NuGet's
@@ -747,7 +747,7 @@ struct Inner {
     thread: Option<thread::JoinHandle<()>>,
     cancel: Option<Arc<AtomicBool>>,
     aborter: Option<Aborter>,
-    child: Option<Arc<Mutex<Child>>>,
+    child: Option<Arc<OwnedChild>>,
 }
 
 struct Shared {
@@ -967,7 +967,7 @@ impl Shared {
             aborter.abort();
         }
         if let Some(child) = &inner.child {
-            let _ = locked(child).kill();
+            child.kill();
         }
     }
 
@@ -1125,6 +1125,26 @@ impl Shared {
         Ok(())
     }
 
+    /// Runs a verification step's command (the worker's probe, llama.cpp's list of devices) to
+    /// its end, at most `timeout` ([`VERIFY_TIMEOUT`]), keeping both of its streams as `keep`
+    /// says. A cancel or the manager's close ends it.
+    fn verify_run(&self, mut command: Command, keep: Keep, cancel: &AtomicBool, timeout: Duration) -> Result<Output, StepError> {
+        // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
+        astarot_app_identity::appimage::restore_host_environment(&mut command);
+        let running = Running::start(command, keep, keep).map_err(|_| StepError::Failed)?;
+        // `interrupt` ends it from another thread.
+        locked(&self.inner).child = Some(running.child().clone());
+        let waited = running.wait(timeout, &|| self.checkpoint(cancel).is_err());
+        locked(&self.inner).child = None;
+        let output = match waited {
+            Ok(output) => output,
+            Err(RunError::Cancelled) => return Err(StepError::Cancelled),
+            Err(_) => return Err(StepError::Failed),
+        };
+        self.checkpoint(cancel)?;
+        Ok(output)
+    }
+
     /// The worker loads the libraries and runs one operation on the device. A GPU runtime is
     /// still usable on the CPU when the GPU cannot run it: exit 3 then, and a warning. The
     /// DirectML build is probed on DirectML (the worker loads `DirectML.dll` first).
@@ -1134,30 +1154,9 @@ impl Shared {
         }
         let device = if runtime.device == "cpu" { "cpu" } else { "auto" };
         let mut command = Command::new(&self.options.worker);
-        command.arg("--runtime").arg(self.folder(runtime)).arg("--probe").arg("--device").arg(device).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let owned = child::spawn(command).map_err(|_| StepError::Failed)?;
-        let child = Arc::new(Mutex::new(owned.child));
-        locked(&self.inner).child = Some(child.clone());
-        // The job (Windows) is held by `owned`'s remains until the probe ends.
-        let deadline = std::time::Instant::now() + VERIFY_TIMEOUT;
-        let code = loop {
-            let cancelled = self.checkpoint(cancel).is_err();
-            if cancelled || std::time::Instant::now() >= deadline {
-                let _ = locked(&child).kill();
-                let _ = locked(&child).wait();
-                locked(&self.inner).child = None;
-                return Err(if cancelled { StepError::Cancelled } else { StepError::Failed });
-            }
-            match locked(&child).try_wait() {
-                Ok(Some(status)) => break status.code(),
-                Ok(None) => {}
-                Err(_) => break None,
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
-        locked(&self.inner).child = None;
-        self.checkpoint(cancel)?;
-        match (code, device) {
+        command.arg("--runtime").arg(self.folder(runtime)).arg("--probe").arg("--device").arg(device);
+        let output = self.verify_run(command, Keep::Nothing, cancel, VERIFY_TIMEOUT)?;
+        match (output.status.code(), device) {
             (Some(0), _) => Ok(()),
             (Some(3), "auto") => {
                 // ONNX Runtime with CUDA or DirectML for the app: the translation (and with
@@ -1189,46 +1188,14 @@ impl Shared {
             fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
         }
         let mut command = Command::new(&binary);
-        command.arg("--list-devices").env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut owned = child::spawn(command).map_err(|_| StepError::Failed)?;
-        // Both streams on threads of their own, bounded: a pipe nobody reads would block it.
-        let readers: Vec<thread::JoinHandle<Vec<u8>>> = [owned.child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), owned.child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
-            .into_iter()
-            .flatten()
-            .map(|stream| {
-                thread::spawn(move || {
-                    let mut data = Vec::new();
-                    let _ = stream.take(256 * 1024).read_to_end(&mut data);
-                    data
-                })
-            })
-            .collect();
-        let child = Arc::new(Mutex::new(owned.child));
-        locked(&self.inner).child = Some(child.clone());
-        let deadline = std::time::Instant::now() + VERIFY_TIMEOUT;
-        let status = loop {
-            let cancelled = self.checkpoint(cancel).is_err();
-            if cancelled || std::time::Instant::now() >= deadline {
-                let _ = locked(&child).kill();
-                let _ = locked(&child).wait();
-                locked(&self.inner).child = None;
-                return Err(if cancelled { StepError::Cancelled } else { StepError::Failed });
-            }
-            match locked(&child).try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) => {}
-                Err(_) => break None,
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
-        locked(&self.inner).child = None;
-        // The device names only: what the server printed goes nowhere else.
-        let output: Vec<u8> = readers.into_iter().flat_map(|reader| reader.join().unwrap_or_default()).collect();
-        self.checkpoint(cancel)?;
-        if !status.is_some_and(|status| status.success()) {
+        command.arg("--list-devices").env("NO_COLOR", "1");
+        let output = self.verify_run(command, Keep::First(256 * 1024), cancel, VERIFY_TIMEOUT)?;
+        if !output.status.success() {
             return Err(StepError::Failed);
         }
-        if runtime.device == "vulkan" && !String::from_utf8_lossy(&output).lines().any(|line| line.trim_start().starts_with("Vulkan")) {
+        // The device names only: what the server printed goes nowhere else.
+        let printed = [output.stdout.bytes, output.stderr.bytes].concat();
+        if runtime.device == "vulkan" && !String::from_utf8_lossy(&printed).lines().any(|line| line.trim_start().starts_with("Vulkan")) {
             self.update(runtime.id, |job| {
                 job.insert("warning_code".into(), json!("llamacpp_no_gpu"));
             });
@@ -1791,6 +1758,43 @@ mod tests {
         }
         assert!(llama_server(dir.path(), target).is_some_and(|binary| binary.is_file()));
         assert!(setup.close(Duration::from_secs(5)));
+    }
+
+    /// A check that never ends fails at its time instead of holding the setup (#1348); before,
+    /// the worker's probe was waited for without a limit.
+    #[cfg(unix)]
+    #[test]
+    fn a_check_that_does_not_end_fails_at_its_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let setup = setup_in(dir.path(), Target::Linux, false);
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let started = std::time::Instant::now();
+        let result = setup.shared.verify_run(command, Keep::Nothing, &AtomicBool::new(false), Duration::from_millis(200));
+        assert!(matches!(result, Err(StepError::Failed)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(locked(&setup.shared.inner).child.is_none(), "the ended check is still held");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_check_ends_its_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let setup = setup_in(dir.path(), Target::Linux, false);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancelling = cancel.clone();
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            cancelling.store(true, Ordering::SeqCst);
+        });
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let started = std::time::Instant::now();
+        let result = setup.shared.verify_run(command, Keep::First(64), &cancel, Duration::from_secs(30));
+        canceller.join().unwrap();
+        assert!(matches!(result, Err(StepError::Cancelled)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(locked(&setup.shared.inner).child.is_none(), "the ended check is still held");
     }
 
     fn setup_in(root: &Path, target: Target, gpu: bool) -> RuntimeSetup {
