@@ -156,6 +156,8 @@ Start from the type, then check what the change does for users. Add a `Changelog
 
 Release commits (`chore(release): ...`) and merge commits are left out. The same summary twice becomes one line with both commits linked.
 
+Each line starts with its area in bold, such as `**ui:**`. It is the commit's scope. A commit without a scope gets a label that [tools/changelog_areas.toml](tools/changelog_areas.toml) gives it: first from a pattern in its summary, then from the area most of its files are in, then from its type. The label only names the area; it never moves a line to another heading. When a label does not fit, give the commit a scope, or change the line in `CHANGELOG.md` when you read the section.
+
 ### GitHub Releases
 
 The CHANGELOG section is the full list of a stable release; the GitHub release helps users decide whether to update. Its text is written by hand in `docs/release-notes/X.Y.Z.md`, in English only from 0.7.0. From 0.5.0 it opens with two to four sentences on the biggest change, then gives each change that matters to users its own heading (one emoji and a short title), written in plain paragraphs with lists only where they help; the upgrade notes and known issues come last among these. It ends with one heading for internal changes, a short list in technical terms with the pull request number on each line. The format is in [docs/release-notes/README.md](docs/release-notes/README.md). The draft that `tools/changelog.py` starts (Highlights, Upgrade Notes, Known Issues and the changes) is replaced with these notes before publishing. Keep the two consistent: change the CHANGELOG first, then the release text.
@@ -340,6 +342,8 @@ CI はすべての PR のコミットと、`develop` と `main` に push した�
 - `Changelog: skip` は載せません（テストの名前の誤字のような、雑音になる変更）。
 
 リリースのコミット（`chore(release): ...`）とマージコミットは載せません。同じ要約が 2 回あると、両方のコミットへのリンクを付けた 1 行になります。
+
+各行の先頭には、`**ui:**` のように領域を太字で書きます。これはコミットのスコープです。スコープのないコミットには、[tools/changelog_areas.toml](tools/changelog_areas.toml) が決めるラベルを付けます。まず要約の中の決まった語から、次にファイルの多くがある領域から、最後にコミットの種別から決めます。ラベルは領域を示すだけで、行を別の見出しへ移すことはありません。ラベルが合わないときは、コミットにスコープを付けるか、節を読むときに `CHANGELOG.md` の行を直します。
 
 ### GitHub のリリース
 

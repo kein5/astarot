@@ -19,8 +19,10 @@ KANA = r"[\u3040-\u30ff]"  # hiragana and katakana
 REPO = "https://github.com/kein5/VRCT-VOX"
 
 
-def commit(type_, summary, scope=None, breaking=False, footers=(), id_="0123456789abcdef0123456789abcdef01234567"):
-    return cl.Commit(id=id_, type=type_, scope=scope, summary=summary, breaking=breaking, footers=tuple(footers))
+def commit(type_, summary, scope=None, breaking=False, footers=(), id_="0123456789abcdef0123456789abcdef01234567",
+           files=()):
+    return cl.Commit(id=id_, type=type_, scope=scope, summary=summary, breaking=breaking, footers=tuple(footers),
+                     files=tuple(files))
 
 
 class ClassifyTest(unittest.TestCase):
@@ -93,7 +95,7 @@ class RenderTest(unittest.TestCase):
 
     def test_user_facing_first_breaking_on_top_and_empty_headings_left_out(self):
         text = self.section([
-            commit("test", "cover the queue", id_="1" * 40),
+            commit("test", "cover the queue", id_="1" * 40, files=["tests/platform/test_queue.py"]),
             commit("feat", "add a page", scope="site", id_="2" * 40),
             commit("fix", "change the reply", scope="api", breaking=True, id_="3" * 40,
                    footers=[("BREAKING CHANGE", "clients must read the new field.")]),
@@ -118,13 +120,15 @@ class RenderTest(unittest.TestCase):
             "",
             "#### Tests",
             "",
-            f"- Cover the queue ([1111111]({REPO}/commit/{'1' * 40}))",
+            f"- **platform:** Cover the queue ([1111111]({REPO}/commit/{'1' * 40}))",
             "",
         ]))
 
     def test_the_same_change_twice_is_one_line_with_both_commits(self):
-        text = self.section([commit("fix", "keep the queue", id_="a" * 40), commit("fix", "keep the queue", id_="b" * 40)])
-        self.assertIn(f"- Keep the queue ([aaaaaaa]({REPO}/commit/{'a' * 40}), [bbbbbbb]({REPO}/commit/{'b' * 40}))", text)
+        text = self.section([commit("fix", "keep the queue", id_="a" * 40, files=["src-ui/queue.ts"]),
+                             commit("fix", "keep the queue", id_="b" * 40, files=["src-ui/queue.ts"])])
+        self.assertIn(f"- **ui:** Keep the queue ([aaaaaaa]({REPO}/commit/{'a' * 40}), [bbbbbbb]({REPO}/commit/{'b' * 40}))",
+                      text)
         self.assertEqual(text.count("Keep the queue"), 1)
 
     def test_a_release_with_nothing_to_list_says_so(self):
@@ -136,6 +140,97 @@ class RenderTest(unittest.TestCase):
         text = cl.render_section("0.2.0", "2026-12-01", "v0.2.0-beta.2", [], repo_url=REPO,
                                  included=["0.2.0-beta.1", "0.2.0-beta.2"])
         self.assertIn("This release includes the changes of 0.2.0-beta.1 and 0.2.0-beta.2, listed below.", text)
+
+    def test_a_commit_without_a_scope_gets_a_label_and_keeps_its_heading(self):
+        # tools/ is a developer's area, yet a feat without a scope stays under Features.
+        text = self.section([commit("feat", "list the models", id_="c" * 40, files=["tools/models.py"])])
+        self.assertIn(f"#### Features\n\n- **dev:** List the models ([ccccccc]({REPO}/commit/{'c' * 40}))", text)
+
+
+class AreaTest(unittest.TestCase):
+    """The label of an entry whose commit has no scope (tools/changelog_areas.toml)."""
+
+    areas = cl.load_areas()
+
+    def label(self, type_, summary, *files, scope=None):
+        return self.areas.label(commit(type_, summary, scope=scope, files=files))
+
+    def test_a_scope_stays_the_label(self):
+        self.assertEqual(self.label("docs", "explain the queue", "docs/spec/queue.md", scope="ui"), "ui")
+
+    def test_a_kind_in_the_summary_comes_before_the_files(self):
+        self.assertEqual(self.label("ci", "bump actions/checkout from 4.4.0 to 7.0.1", ".github/workflows/release.yml"),
+                         "deps")
+        self.assertEqual(self.label("docs", "say how the mutation run is read", "docs/spec/queue.md"), "dev")
+
+    def test_a_kind_can_be_kept_to_some_types(self):
+        # A test that pins mutants keeps the area it tests.
+        self.assertEqual(self.label("test", "pin the edges mutants found in onset", "native/tts/src/onset.rs"), "tts")
+
+    def test_the_label_of_most_files(self):
+        self.assertEqual(self.label("docs", "describe the queue", "docs/adr/adr-020.md", "docs/spec/a.md",
+                                    "docs/spec/b.md"), "spec")
+        # The longest entry wins: a file before its folder.
+        self.assertEqual(self.label("docs", "describe the names", "docs/voice-stack/project-rename.md"), "rename")
+        self.assertEqual(self.label("docs", "describe the route", "docs/voice-stack/route.md"), "voice")
+
+    def test_which_files_count_depends_on_the_type(self):
+        # A docs commit counts its documents, a test commit its tests, others what is neither.
+        self.assertEqual(self.label("docs", "describe the tool", "docs/spec/a.md", "tools/a.py", "tools/b.py"), "spec")
+        self.assertEqual(self.label("test", "cover the panel", "tests/platform/test_panel.py", "src-ui/a.ts",
+                                    "src-ui/b.ts"), "platform")
+        self.assertEqual(self.label("feat", "show the panel", "src-ui/panel.tsx", "docs/spec/a.md", "docs/spec/b.md",
+                                    "tests/integration/panel.spec.ts"), "ui")
+        # With none of the kind, every file counts.
+        self.assertEqual(self.label("test", "pin the onset", "native/tts/src/onset.rs"), "tts")
+
+    def test_a_group_when_no_label_has_most_files(self):
+        self.assertEqual(self.label("test", "pin the edges", "native/transcription/src/diagnostics.rs",
+                                    "native/tts/src/onset.rs"), "voice")
+        self.assertEqual(self.label("chore", "name the crates", "native/core/Cargo.toml", "native/ops/Cargo.toml",
+                                    "native/ocr-runtime/Cargo.toml", "cog.toml"), "native")
+        self.assertEqual(self.label("docs", "bring the guides up to date", "AGENTS.md", "README.md", "docs/adr/x.md"),
+                         "docs")
+
+    def test_the_type_decides_when_the_files_are_spread(self):
+        self.assertEqual(self.label("ci", "name the workflows", ".github/workflows/build-linux.yml",
+                                    ".github/workflows/pages.yml", ".github/workflows/release.yml"), "ci")
+        # A type without a default takes the label of the most files, the earliest first on a tie.
+        self.assertEqual(self.label("fix", "keep the window", "src-ui/window.ts", "src-tauri/src/window.rs"), "ui")
+
+    def test_a_commit_with_no_files_takes_the_type_or_the_fallback(self):
+        self.assertEqual(self.label("docs", "explain"), "docs")
+        self.assertEqual(self.label("feat", "add"), self.areas.fallback)
+        self.assertEqual(self.label("feat", "add", "a-file-no-entry-names"), self.areas.fallback)
+
+    def test_every_label_is_one_the_changelog_already_uses(self):
+        used = set(re.findall(r"^- \*\*([^*]+):\*\* ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
+        self.assertEqual(self.areas.labels() - used, set())
+
+    def test_each_kind_gives_the_label_most_existing_entries_of_it_have(self):
+        # Rule 1 rests on the entries that already carry a label: among those whose summary matches
+        # a kind (under the headings of its types), at least four in five carry the kind's label.
+        entries, heading = [], None
+        for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#### "):
+                heading = line[5:]
+            found = re.match(r"^- \*\*([^*]+):\*\* (.*) \(\[[0-9a-f]{7}\]", line)
+            if found:
+                entries.append((heading, found[1], found[2]))
+        for pattern, label, types in self.areas.kinds:
+            headings = {cl.INTERNAL_BY_TYPE[name] for name in types} if types else None
+            matched = [have for where, have, summary in entries
+                       if pattern.search(summary) and (headings is None or where in headings)]
+            with self.subTest(pattern=pattern.pattern):
+                self.assertGreaterEqual(len(matched), 2)
+                self.assertGreaterEqual(matched.count(label) * 5, len(matched) * 4, matched)
+
+    def test_a_folder_holds_what_is_under_it_and_a_pattern_the_whole_path(self):
+        self.assertTrue(cl.path_matches("docs/", "docs/spec/a.md"))
+        self.assertFalse(cl.path_matches("docs/", "site/docs/a.md"))
+        self.assertTrue(cl.path_matches("*.md", "native/core/README.md"))
+        self.assertTrue(cl.path_matches("*/tests/*", "native/core/tests/queue.rs"))
+        self.assertFalse(cl.path_matches("README.md", "docs/readmes/README.md"))
 
 
 class UpdateTest(unittest.TestCase):
@@ -410,6 +505,17 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(self.run_tool("check").returncode, 0)
         notes = self.run_tool("release-notes")
         self.assertIn("blob/v0.2.0/CHANGELOG.md", notes.stdout)
+
+    def test_a_commit_without_a_scope_takes_the_label_of_its_files(self):
+        (self.repo / "docs" / "spec").mkdir(parents=True)
+        (self.repo / "docs" / "spec" / "queue.md").write_text("queue")
+        self.git("add", "docs/spec/queue.md")
+        self.git("commit", "-q", "-m", "docs: describe the queue")
+        self.set_version("0.2.0")
+        result = self.run_tool("print", "--date", "2026-11-14")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"- \*\*spec:\*\* Describe the queue \(\[[0-9a-f]{7}\]")
+        self.assertRegex(result.stdout, r"- \*\*ui:\*\* Show the flow \(")
 
     def test_the_output_is_utf8_on_a_console_that_is_not(self):
         # A Windows console's code page (cp1252 on the CI runners) cannot encode Japanese, which a
