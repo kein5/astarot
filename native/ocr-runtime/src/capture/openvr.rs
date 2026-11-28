@@ -478,7 +478,12 @@ mod gl {
 
     impl Egl {
         pub fn load() -> Result<Egl, Failure> {
-            let fail = |e: libloading::Error| Failure::new("OSError", format!("EGL: {e}"));
+            // libloading 0.9 says only which call failed and keeps the system's message (dlerror)
+            // as the source; the message keeps both, as 0.8's did the system's.
+            let fail = |e: libloading::Error| {
+                let detail = std::error::Error::source(&e).map(|source| format!(": {source}")).unwrap_or_default();
+                Failure::new("OSError", format!("EGL: {e}{detail}"))
+            };
             unsafe {
                 let library = libloading::Library::new("libEGL.so.1").map_err(fail)?;
                 macro_rules! sym {
