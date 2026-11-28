@@ -362,3 +362,29 @@ fn the_switch_is_refused_while_talk_ai_holds_the_microphone_and_works_after() {
     assert_eq!(switch["result"]["details"]["reason"], "realtime_stale_start", "{switch}");
     run.ui.stop();
 }
+
+// #1344: the end of the run comes while Mic input's switch waits for its server and Talk AI takes
+// the microphone from it, both still in flight. The stop neither waits for them nor deadlocks
+// with them, a few times over to give the races a chance.
+#[test]
+fn the_run_ends_at_once_while_a_switch_and_talk_ai_take_the_microphone() {
+    for round in 0..3 {
+        let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+        let address = talk_service();
+        run.ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true })));
+        run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+        run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+        let session = run.ui.ok(
+            "/set/enable/talk_ai",
+            Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+        );
+        common::net::eventually("the conversation is ready", || run.ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
+        run.ui.send(MIC, None);
+        common::net::eventually("Mic input's server is launched", || run.ran("asr_gate"));
+        run.ui.send("/set/enable/talk_ai_audio", Some(json!({ "session_id": session["session_id"], "indicator_visible": true })));
+        let stopping = Instant::now();
+        assert!(run.ui.backend.kill_and_wait(Duration::from_secs(20)), "round {round}: the end of the run waited ({:?})", stopping.elapsed());
+        assert!(stopping.elapsed() < Duration::from_secs(10), "round {round}: the stop took {:?}", stopping.elapsed());
+        run.ui.stop();
+    }
+}
