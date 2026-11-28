@@ -12,7 +12,7 @@ name = "astarot_talk_ai"
 # second copy of any of them.
 [dependencies]
 # Audio and pictures go as base64 inside the events.
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 serde_json = "=1.0.154"
 # The WebSocket. TLS, the network policy and the proxy come from astarot-translation's connection.
 tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }

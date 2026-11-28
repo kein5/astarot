@@ -347,7 +347,7 @@ fn a_single_instance_name_on_the_bus_is_another_app() {
     assert_eq!(other_instance(), Others::None);
     for id in ["io.github.kein5.vrct-vox", "io.github.kein5.astarot"] {
         let name = format!("{id}.SingleInstance");
-        let held = zbus::blocking::connection::Builder::session().unwrap().name(name.as_str()).unwrap().build().unwrap();
+        let held = zbus::block_on(zbus::connection::Builder::session().name(name.as_str()).build()).unwrap();
         assert_eq!(other_instance(), Others::Running, "{name}");
         drop(held);
         // The bus lets the name go once the connection closes.

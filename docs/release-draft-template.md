@@ -2,9 +2,9 @@
 
 [日本語版](#リリースの下書きの確認事項日本語版)
 
-Before publishing this draft (tools/changelog.py puts this list in a comment, which the release page does not show):
+Before publishing this draft (tools/changelog.py puts the English part of this list in a comment, which the release page does not show):
 - Confirm that the tag is `v<version>` and that the draft targets the commit the candidates were built from (the run of "Start ASTAROT release draft" or "Prepare verified ASTAROT release draft" names it). Publishing creates the tag, and release tags cannot be moved afterwards.
-- Replace this body with the release notes in `docs/release-notes/<version>.md`, written in the format of `docs/release-notes/README.md` from 0.5.0 (an opening paragraph, one emoji heading per change that matters to users, and a last heading for internal changes with their pull request numbers). The full list stays in CHANGELOG.md.
+- Replace this body with the release notes in `docs/release-notes/<version>.md`, written in the format of `docs/release-notes/README.md` from 0.5.0 (an opening paragraph, one emoji heading per change that matters to users, and a last heading for internal changes with their pull request numbers). From 0.7.0 the notes are in English only, with no Japanese version. The full list stays in CHANGELOG.md.
 - Check the candidate manifests, SHA256SUMS, Linux GUI acceptance and Windows install/upgrade/uninstall results.
 - Confirm model/runtime licenses and supported platforms. No user voice models are bundled.
 - TTS/RVC hardware results apply only to the recorded device and configuration. Windows hardware acceptance is separate from building the installer.
@@ -17,9 +17,9 @@ Before publishing this draft (tools/changelog.py puts this list in a comment, wh
 
 # リリースの下書きの確認事項（日本語版）
 
-この下書きを公開する前に、次のことを確かめます（`tools/changelog.py`がこの一覧を入れるコメントはリリースのページに表示されません）。
+この下書きを公開する前に、次のことを確かめます（`tools/changelog.py`はこの一覧の英語の部分をコメントに入れ、そのコメントはリリースのページに表示されません）。
 - タグが`v<version>`であることと、下書きの対象が候補をビルドしたコミットであることを確かめます（どのコミットかは「Start ASTAROT release draft」か「Prepare verified ASTAROT release draft」の実行に書かれています）。公開するとタグができ、リリースのタグはあとから動かせません。
-- この本文を`docs/release-notes/<version>.md`のリリースノートに差し替えます。ノートは0.5.0から`docs/release-notes/README.md`の書式で書いています（序文のあとに利用者に関係のある変更ごとに絵文字の見出しを1つずつ置き、最後の見出しに内部の変更をPRの番号付きで並べます）。変更の一覧の全体は`CHANGELOG.md`に残ります。
+- この本文を`docs/release-notes/<version>.md`のリリースノートに差し替えます。ノートは0.5.0から`docs/release-notes/README.md`の書式で書いています（序文のあとに利用者に関係のある変更ごとに絵文字の見出しを1つずつ置き、最後の見出しに内部の変更をPRの番号付きで並べます）。0.7.0からのノートは英語だけで、日本語版はありません。変更の一覧の全体は`CHANGELOG.md`に残ります。
 - 候補のマニフェスト、`SHA256SUMS`、LinuxのGUIの受け入れ試験、Windowsでのインストールと更新とアンインストールの結果を確かめます。
 - モデルと実行環境のライセンスと、対応するプラットフォームを確かめます。利用者の声のモデルは同梱していません。
 - TTSとRVCの実機での結果は記録した機器と構成にだけ当てはまります。Windowsの実機での受け入れ試験はインストーラーのビルドとは別です。

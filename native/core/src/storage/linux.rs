@@ -324,18 +324,22 @@ fn write_record(folder: &Path, state: &str, from: Option<&Path>) -> io::Result<(
 /// Whether another ASTAROT or VRCT-VOX runs: the single-instance name of either app ID is owned
 /// on the session bus (`tauri-plugin-single-instance`: `<app ID>.SingleInstance`). The app asks
 /// before its own single-instance plugin takes the name.
+///
+/// zbus 6 has no blocking API, so the questions wait in `zbus::block_on` on this thread.
 #[cfg(target_os = "linux")]
 pub fn other_instance() -> Others {
-    let Ok(connection) = zbus::blocking::Connection::session() else { return Others::Unknown };
-    let Ok(bus) = zbus::blocking::fdo::DBusProxy::new(&connection) else { return Others::Unknown };
-    for id in [astarot_app_identity::APP_ID.legacy, astarot_app_identity::APP_ID.astarot] {
-        let name = format!("{id}.SingleInstance");
-        let Ok(name) = zbus::names::BusName::try_from(name.as_str()) else { return Others::Unknown };
-        match bus.name_has_owner(name) {
-            Ok(true) => return Others::Running,
-            Ok(false) => {}
-            Err(_) => return Others::Unknown,
+    zbus::block_on(async {
+        let Ok(connection) = zbus::Connection::session().await else { return Others::Unknown };
+        let Ok(bus) = zbus::fdo::DBusProxy::new(&connection).await else { return Others::Unknown };
+        for id in [astarot_app_identity::APP_ID.legacy, astarot_app_identity::APP_ID.astarot] {
+            let name = format!("{id}.SingleInstance");
+            let Ok(name) = zbus::names::BusName::try_from(name.as_str()) else { return Others::Unknown };
+            match bus.name_has_owner(name).await {
+                Ok(true) => return Others::Running,
+                Ok(false) => {}
+                Err(_) => return Others::Unknown,
+            }
         }
-    }
-    Others::None
+        Others::None
+    })
 }
