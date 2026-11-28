@@ -826,3 +826,13 @@ test("the input's setup is needed while the conversion's runtime, model or route
     assert.equal(await needed({ settings: { routing: "direct" } }, "legacy"), false);
     assert.equal(await needed({ settings: { routing: "direct" }, directState: { observation_id: "1", settings: forwarding } }, "legacy"), false);
 });
+
+// #1334: the RVC page stays when the saved settings are gone under its draft (it stopped with a
+// TypeError before): the draft stands in for them, so the model and index do not read as edited.
+test("a draft whose saved settings went away is drawn, with its model and index not taken as edited", async context => {
+    const v = await directVoice(context);
+    v.open({ variant: "rvc" });
+    v.voice.directState = { observation_id: "2", settings: null };
+    const tree = v.draw();
+    assert.notEqual(findIn(tree, node => node.type === "downloads").props.blocked, "edited");
+});

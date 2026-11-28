@@ -20,16 +20,18 @@ interface Options {
     cpuBuild?: string;
     gpuBuild?: string;
     devices?: { kind: string; name: string; label: string }[];
+    // The saved settings are gone after the draft was made (the core stopped): null.
+    unloaded?: boolean;
 }
 
-async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ kind: "gpu", name: "gpu0", label: "GPU" }] }: Options = {},
+async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ kind: "gpu", name: "gpu0", label: "GPU" }], unloaded = false }: Options = {},
     props: { needed?: boolean; embedded?: boolean } = {}) {
     const runtime = hooks();
     const profile = { model: "", voice_file: "", vad_model: "", diarization_model: "", device: "auto", low_latency: false };
     const settings = { profiles: { japanese: { ...profile }, asr: { ...profile } } };
     const { SpeechServers } = await loadModule<typeof import("./SpeechServers.tsx")>(new URL("./SpeechServers.tsx", import.meta.url), runtime, {
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
-        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state: {}, devices,
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: unloaded ? null : settings, state: {}, devices,
             builds: { cpu_build: cpuBuild, gpu_build: gpuBuild }, pending: {}, error: null, send() {}, updateError() {} }) },
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
@@ -292,4 +294,15 @@ test("the ASR + VAD row has no start or stop; the TTS row keeps them", async () 
     assert.deepEqual(all(japanese, node => node.props?.role === "alert").map(node => node.props.children), [["speech_servers.errors.speech_server_exited"]]);
     const stopping = await server({ state: { japanese: { state: "stopping", generation: 7 }, asr: { state: "stopped", generation: 8 } } });
     assert.equal(stopping.named("speech_servers.stop")[0].props.disabled, true);
+});
+
+// #1334: the page stays when the saved settings are gone under a draft (it stopped with a
+// TypeError before): the draft stands in for them, so nothing reads as edited.
+test("a draft without its saved settings is drawn as with them, with nothing taken as edited", async () => {
+    const parts = (tree: unknown) => all(tree, node => node.type === "downloads")
+        .map(node => [node.props.blocked, node.props.expected, node.props.deviceMode]);
+    const unloaded = parts(await render({ unloaded: true }));
+    assert.equal(unloaded.length, 2);
+    assert.deepEqual(unloaded, parts(await render()));
+    assert.ok(unloaded.every(([blocked]) => blocked !== "edited"));
 });
