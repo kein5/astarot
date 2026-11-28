@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { find, findIn, hooks, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { find, findIn, hooks, kitStandIns, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
 // The setup of a voice engine's runtime (VcRuntimeSetup.tsx): what the section says about the
 // runtime, its download and its job, and the review that starts it. The runtimes hook is a stand-in
 // that holds the catalog and the jobs the test gives and records what the section sends; the kit's
-// Button is the element it stands for, with the props the section gives it.
+// Button and Badge are the elements they stand for, with the props the section gives them, and its
+// Progress the harness's stand-in.
 
 // useVcRuntimes.ts's list: that module is not loaded here, for its own imports.
 const activeSetupPhases = ["queued", "tools", "python", "packages", "engine", "libraries", "assets", "verifying", "cancelling"];
@@ -37,7 +38,9 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: (...args: unknown[]) => { consent.asked.push(args); return { dialog: "dialog", close: () => { consent.closed++; } }; } },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => options.hints ?? false },
-        "../../../../../kit/index.ts": { Button: "button" },
+        // The kit's parts by the elements they draw; the review is the kit's Dialog (D-23).
+        "../../../../../kit/index.ts": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
+            DialogTitle: "dialog-title", DialogFooter: "dialog-footer" },
     });
     let props: Record<string, unknown> = { engine: "rvc" };
     const drawOrNothing = (next: Record<string, unknown> = {}) => {
@@ -101,15 +104,17 @@ test("on a page that shows descriptions as hints, what the runtime holds is its 
     assert.deepEqual(lines(tree), [[undefined, `${SIZE} · MIT`]]);
 });
 
-test("one of a pair of builds says whether it fits the GPU; the one that fits leads, the one not needed has no help and no download", async context => {
+test("one of a pair of builds says whether it fits the GPU; the one that fits offers its review, the one not needed has no help and no download", async context => {
     const r = await runtimeSetup(context, {}, { hints: true });
     let tree = r.draw({ fit: "fits" });
     assert.equal(tree.props["data-fit"], "fits");
-    const badge = (node: TreeNode) => findIn(node, item => item.type === "span" && textOf(item).startsWith("vc_runtime.fit_"));
-    assert.deepEqual([badge(tree).props["data-tone"], textOf(badge(tree))], ["recommended", "vc_runtime.fit_fits"]);
-    assert.deepEqual(buttons(tree), [["vc_runtime.review", false, "primary"]]);
+    // The accent tone for the build that fits.
+    const badge = (node: TreeNode) => findIn(node, item => item.type === "badge" && textOf(item).startsWith("vc_runtime.fit_"));
+    assert.deepEqual([badge(tree).props.tone, textOf(badge(tree))], ["accent", "vc_runtime.fit_fits"]);
+    // A plain review, as every 「取得内容を確認」 (#474, #1266 T-4): the badge leads, not the button.
+    assert.deepEqual(buttons(tree), [["vc_runtime.review", false, "plain"]]);
     tree = r.draw({ fit: "unneeded" });
-    assert.deepEqual([badge(tree).props["data-tone"], textOf(badge(tree)), tree.props["aria-describedby"]], [undefined, "vc_runtime.fit_unneeded", undefined]);
+    assert.deepEqual([badge(tree).props.tone, textOf(badge(tree)), tree.props["aria-describedby"]], ["neutral", "vc_runtime.fit_unneeded", undefined]);
     assert.equal(find(tree, node => node.type === "hint"), null);
     assert.deepEqual(buttons(tree), []);
     const plain = await runtimeSetup(context);
@@ -143,7 +148,7 @@ test("a setup that runs reads out its step and progress, can be cancelled, and k
     let tree = r.draw();
     const readout = () => findIn(r.draw(), node => node.type === "readout");
     assert.deepEqual([readout().props.tone, readout().props.progress, textOf(readout())], ["neutral", "working", "vc_runtime.phase_packages · 2 / 5"]);
-    const bar = findIn(tree, node => node.type === "progress").props;
+    const bar = findIn(tree, node => node.type === kitStandIns.Progress).props;
     assert.deepEqual([bar["aria-label"], bar.value, bar.max], ["vc_runtime.progress", 3, 9]);
     assert.deepEqual(buttons(tree), [["vc_runtime.cancel", false, undefined]]);
     buttonNamed(tree, "vc_runtime.cancel").props.onClick();
@@ -154,7 +159,7 @@ test("a setup that runs reads out its step and progress, can be cancelled, and k
     tree = r.draw();
     assert.equal(textOf(readout()), "vc_runtime.phase_engine_rvc_gpu");
     r.runtimes.state = { observation_id: "3", jobs: { rvc: { job_id: "j", phase: "libraries", step: 3, steps: 5, received_bytes: 7, total_bytes: 0 } }, installed: {} };
-    const counted = findIn(r.draw(), node => node.type === "progress").props;
+    const counted = findIn(r.draw(), node => node.type === kitStandIns.Progress).props;
     assert.deepEqual([counted.value, counted.max], [3, 5], "nothing downloaded in this step: its steps are counted");
     // Cancelling: no progress shown as working, no second cancel; another request waiting: no cancel either.
     r.runtimes.state = { observation_id: "3", jobs: { rvc: { job_id: "j", phase: "cancelling", step: 3, steps: 5, received_bytes: 0, total_bytes: 0 } }, installed: {} };
@@ -175,7 +180,7 @@ test("a setup that ended says how: ready, failed with its reason, waiting for a 
         const r = await runtimeSetup(context, { state: { observation_id: "1", jobs: { rvc: job(extra) }, installed }, ...given });
         const tree = r.draw();
         const readout = findIn(tree, node => node.type === "readout");
-        return { tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout), lines: lines(tree), buttons: buttons(tree), bar: find(tree, node => node.type === "progress") };
+        return { tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout), lines: lines(tree), buttons: buttons(tree), bar: find(tree, node => node.type === kitStandIns.Progress) };
     };
     const ready = await view({ phase: "ready" }, { rvc: "C:/rvc" });
     assert.deepEqual([ready.tone, ready.progress, ready.words, ready.bar], ["active", "done", "vc_runtime.phase_ready", null]);
@@ -217,14 +222,18 @@ test("the review says what will be fetched and from where, and starts only once 
     tree = r.draw();
     assert.deepEqual(r.consent.asked.at(-1), [true, tree.props.ref]);
     const dialog = findIn(tree, node => node.type === "dialog");
-    assert.deepEqual([dialog.props.ref, dialog.props["aria-label"]], ["dialog", "vc_runtime.warning_title"]);
-    assert.deepEqual(nodesIn(dialog).filter(node => node.type === "h3").map(textOf), ["vc_runtime.warning_title"]);
-    assert.deepEqual(lines(findIn(dialog, node => node.type === "div")).map(([, words]) => words), ["vc_runtime.notice_rvc_gpu", SIZE, "vc_runtime.connection_notice_rvc_gpu",
+    // Shown while the review is open, named by its title alone, as before (D-43).
+    assert.deepEqual([dialog.props.ref, dialog.props.open, "aria-describedby" in dialog.props, dialog.props["aria-describedby"]], ["dialog", true, true, undefined]);
+    assert.deepEqual(nodesIn(dialog).filter(node => node.type === "dialog-title").map(textOf), ["vc_runtime.warning_title"]);
+    assert.deepEqual(lines(findIn(dialog, node => node.type === "dialog-header")).map(([, words]) => words), ["vc_runtime.notice_rvc_gpu", SIZE, "vc_runtime.connection_notice_rvc_gpu",
         "vc_runtime.no_start_rvc_gpu", "model_downloads.license_links:  https://example.com/license  https://example.com/notice ", "model_downloads.destination: C:/state/vc_runtimes/rvc"]);
     assert.deepEqual(nodesIn(dialog).filter(node => node.type === "a").map(link => [link.props.href, link.props.target, link.props.rel, link.props.style]),
         entry.licenses.map(url => [url, "_blank", "noreferrer", { overflowWrap: "anywhere" }]));
     assert.deepEqual(nodesIn(dialog).filter(node => node.type === "code").map(code => [textOf(code), code.props.style]), [[entry.destination, { overflowWrap: "anywhere" }]]);
     const start = () => buttonNamed(findIn(r.draw(), node => node.type === "dialog"), "vc_runtime.start");
+    // Back and Start in the kit's footer, both plain as before; the consent stays a native checkbox (D-16).
+    assert.deepEqual(buttons(findIn(dialog, node => node.type === "dialog-footer")),
+        [["model_downloads.back", undefined, undefined], ["vc_runtime.start", true, undefined]]);
     assert.equal(start().props.disabled, true);
     start().props.onClick();
     assert.equal(r.sent.some(call => call[0] === "/run/start_vc_runtime_setup"), false);
@@ -250,9 +259,9 @@ test("the review says what will be fetched and from where, and starts only once 
     back.props.onClick();
     assert.equal(find(r.draw(), node => node.type === "dialog"), null);
     buttonNamed(r.draw(), "vc_runtime.review").props.onClick();
-    let prevented = 0;
-    findIn(r.draw(), node => node.type === "dialog").props.onCancel({ preventDefault: () => { prevented++; } });
-    assert.deepEqual([prevented, find(r.draw(), node => node.type === "dialog"), r.consent.closed], [1, null, 3]);
+    // Escape: the kit's Dialog asks its owner to close it (Dialog.test.ts).
+    findIn(r.draw(), node => node.type === "dialog").props.onOpenChange(false);
+    assert.deepEqual([find(r.draw(), node => node.type === "dialog"), r.consent.closed], [null, 3]);
 });
 
 test("the review's license links open in the system browser in the app, and one that fails to open is shown to copy", async context => {
@@ -283,6 +292,6 @@ test("the review's license links open in the system browser in the app, and one 
 test("a runtime without words of its own for a step says the common ones", async context => {
     const r = await runtimeSetup(context, { catalog: { runtimes: [{ ...entry, notice: "plain" }] } });
     buttonNamed(r.draw(), "vc_runtime.review").props.onClick();
-    const said = lines(findIn(findIn(r.draw(), node => node.type === "dialog"), node => node.type === "div")).map(([, words]) => words);
+    const said = lines(findIn(findIn(r.draw(), node => node.type === "dialog"), node => node.type === "dialog-header")).map(([, words]) => words);
     assert.deepEqual(said.slice(0, 4), ["vc_runtime.notice_plain", SIZE, "vc_runtime.connection_notice_plain", "vc_runtime.no_start"]);
 });

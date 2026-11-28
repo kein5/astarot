@@ -158,7 +158,7 @@ test("legacy model information wraps above its action inside the padded row, inc
     }
 });
 
-test("word-filter input/Add wraps within the actual available width and auto-export logs uses the shared checkbox row", () => {
+test("word-filter input/Add wraps within the actual available width and auto-export logs uses the shared switch row", () => {
     const word = read(box + "_components/word_filter/WordFilter.css.ts");
     const entry = styleOf(word, "entry_section_wrapper");
     assert.match(entry, /flexWrap: "wrap"/);
@@ -168,13 +168,33 @@ test("word-filter input/Add wraps within the actual available width and auto-exp
     assert.match(styleOf(word, "add_button"), /flexShrink: 0/);
     assert.match(read("../../kit/Button.css.ts"), /maxWidth: "100%",[\s\S]*?overflowWrap: "anywhere",/);
     const shared = read(box + "shared_items/SharedItems.tsx");
-    assert.match(shared, /export const AutoExportMessageLogsContainer = \(\) => \{[\s\S]*?<CheckboxContainer[\s\S]*?setting_id="auto_export_message_logs"/);
+    assert.match(shared, /export const AutoExportMessageLogsContainer = \(\) => \{[\s\S]*?<SwitchContainer[\s\S]*?setting_id="auto_export_message_logs"/);
     for (const [scroller, rem] of [[672, 20], [344, 10]]) {
         const row = scroller - (3.2 + 4) * rem;
         const add = (2 * 1.4 + 2 * 1.2) * rem; // 追加 + button padding.
         assert.ok(18 * rem + 2 * rem + add <= row, "input yields space to Add");
         assert.ok(30 * rem + 2 * rem + add > row, "old fixed preference would overflow");
     }
+});
+
+// #1266 ★7 (decided on 2026-11-27): the settings menu shows a thumb whenever it goes on below the
+// window, as the main rail does: scrolled always, a quiet track, a thumb that stands out.
+test("the settings menu shows the main rail's thumb whenever it goes on below the window", () => {
+    const sidebar = read("sidebar_section/SidebarSection.css.ts");
+    const main = readFileSync(new URL("../main_page/sidebar_section/SidebarSection.css.ts", import.meta.url), "utf8");
+    const menu = styleOf(sidebar, "scroll_content"), rail = styleOf(main, "scrollContainer");
+    assert.match(menu, /overflowY: "scroll",/);
+    assert.doesNotMatch(menu, /overflowY: "auto"/);
+    for (const part of ['"&::-webkit-scrollbar": { width: "0.8rem" }', '"&::-webkit-scrollbar-track": { backgroundColor: "transparent" }',
+        '"&:hover::-webkit-scrollbar-thumb": { backgroundColor: vars.dark_650_color }']) {
+        assert.ok(menu.includes(part) && rail.includes(part), part);
+    }
+    const thumb = (text: string) => /"&::-webkit-scrollbar-thumb": \{([^}]*)\}/.exec(text)?.[1].replace(/\s+/g, " ").trim();
+    assert.equal(thumb(menu), thumb(rail), "the same thumb");
+    // The scrollbar takes its width from the right padding: the tabs keep their room.
+    assert.match(menu, /padding: "0 \.5rem 0 1rem",/);
+    // The icon rail keeps more of its width for the icons.
+    assert.match(menu, /\[`\$\{container\}\.\$\{is_small\} &::-webkit-scrollbar`\]: \{ width: "\.6rem" \}/);
 });
 
 test("search and every top-bar action occupy disjoint shared-grid areas with automatically reserved height", () => {
@@ -214,7 +234,14 @@ test("search and every top-bar action occupy disjoint shared-grid areas with aut
         assert.match(styleOf(top, selector), new RegExp(`style\\(\\{\\s*gridArea: "${area}"`));
     }
     assert.match(styleOf(top, "applies_now"), /minWidth: 0,[^}]*overflowWrap: "anywhere"/);
-    assert.match(styleOf(top, "stop"), /flexWrap: "wrap",[\s\S]*maxWidth: "100%",[\s\S]*whiteSpace: "normal"/);
+    // Stop and mute are the kit's Button and Toggle, which never pass their row and wrap their
+    // words (D-10, D-27); the bar lets a queue count or the muted badge go under them.
+    assert.match(styleOf(top, "stop"), /flexWrap: "wrap"/);
+    for (const part of ["Button", "Toggle"]) {
+        const kit = read(`../../kit/${part}.css.ts`);
+        const base = kit.slice(kit.indexOf("base: {"), kit.indexOf("variants: {"));
+        assert.match(base, /maxWidth: "100%",[\s\S]*whiteSpace: "normal",/, part);
+    }
     assert.match(styleOf(top, "stop_actions"), /flexWrap: "wrap"/);
     // The narrow header, for a narrow window and for the UI-size-aware breakpoint alike.
     assert.match(top.slice(top.indexOf("const stopActionsNarrow")), /^[^;]*maxWidth: "24rem"/);
@@ -261,8 +288,9 @@ test("the forms' primary action is Lilac: the plain class name primary is matche
     // would be given a generated name and never match.
     assert.doesNotMatch(css, /export const primary\b/);
     assert.match(css, /inForm\("button\.primary"\), \{ background: "var\(--primary_600_color/);
+    // Agreeing to a download stays the primary action, now the kit's (D-23).
     const downloads = read(box + "advanced_settings/ModelDownloads.tsx");
-    assert.match(downloads, /className="primary" disabled=\{!agreed \|\| busy\}/, "agreeing to a download is the primary action");
+    assert.match(downloads, /<Button tone="primary" disabled=\{!agreed \|\| busy\}/, "agreeing to a download is the primary action");
 });
 
 test("a guide link reads as a link wherever it sits", () => {
@@ -274,19 +302,18 @@ test("the saved chat reading language is named like the list's entries, so auto 
     assert.match(source, /list\[currentOcrSourceLanguage\.data\] = label\(currentOcrSourceLanguage\.data\)/);
     assert.match(source, /const label = \(id: string\) => id === "auto" \? t\("config_page\.ocr\.source_language\.auto"\)/);
 });
-test("#436: the legacy dropdown is the same field as the forms' select, so an empty one still shows", () => {
-    const legacy = read(box + "_components/_atoms/_dropdown_menu/_DropdownMenu.css.ts");
-    const field = styleOf(legacy, "dropdown_toggle_button");
+test("#436: the settings rows' select is the kit's field, as the forms' select is, so an empty one still shows", () => {
+    // D-14 (decided 2026-11-25): the rows' select fields are the kit's Select, a native <select>.
+    const row = read(box + "_components/dropdown_menu/DropdownMenu.tsx");
+    assert.match(row, /import \{ Select, SelectOption \} from "(\.\.\/)+kit\/index\.ts";/);
+    assert.match(row, /<Select\n/);
     const form = read(box + "advanced_settings/VoiceSettings.css.ts");
-    assert.match(form, /inForm\("input", "select", "textarea"\), \{\s*width: "100%",\s*minWidth: 0,\s*background: "var\(--vox_surface, #18253b\)",\s*border: "\.1rem solid var\(--vox_field_border, #5e6570\)",\s*\}\);/);
-    assert.match(field, /backgroundColor: "var\(--vox_surface, #18253b\)"/);
-    assert.match(field, /border: "0\.1rem solid var\(--vox_field_border, #5e6570\)"/);
-    assert.match(field, /borderRadius: "var\(--vox_radius, 0\.8rem\)"/);
+    assert.match(form, /inForm\("input", "select"\), \{\s*width: "100%",\s*minWidth: 0,\s*background: "var\(--vox_surface, #18253b\)",\s*border: "\.1rem solid var\(--vox_field_border, #5e6570\)",\s*\}\);/);
+    const field = read("../../kit/Field.css.ts");
     assert.match(field, /minHeight: "4rem"/, "the field keeps its height without a value");
-    assert.match(field, /"&:focus-visible": \{ outline: `0\.2rem solid \$\{vars\.primary_200_color\}`/);
-    const list = styleOf(legacy, "dropdown_content");
-    assert.match(list, /backgroundColor: "var\(--vox_surface, #18253b\)"/);
-    assert.match(list, /borderRadius: "var\(--vox_radius, 0\.8rem\)"/);
+    assert.match(field, /background: vars\.vox_surface/);
+    assert.match(field, /border: `\.1rem solid \$\{vars\.vox_field_border\}`/);
+    assert.match(field, /borderRadius: vars\.vox_radius/);
 });
 test("the settings text entry is the same field as the kit's text field and the forms' inputs", () => {
     // docs/design/components/shadcn-alignment.md: _Entry takes the kit's fill, border, radius and
@@ -313,6 +340,21 @@ test("the settings search is the same field as the other inputs, with InputGroup
     assert.match(field, /borderRadius: vars\.vox_radius/);
     // Hover makes the edge lighter, never darker than the field border.
     assert.match(field, /"&:hover": \{ borderColor: vars\.dark_550_color \}/);
+    // The search stays hand-built (D-36), in the kit's field look: with the focus in the input,
+    // the kit's focus ring and the Lilac border of a focused field (kit/Field.css.ts), and the
+    // kit's colour transitions.
+    assert.match(field, /"&:has\(> input:focus-visible\)": \{ \.\.\.focusRing, borderColor: vars\.primary_600_color \}/);
+    assert.match(read("../../kit/Field.css.ts"), /"&:focus-visible": \{ \.\.\.focusRing, borderColor: vars\.primary_600_color \}/);
+    assert.match(field, /transition: colourTransition,/);
+    assert.match(css, /import \{ colourTransition, focusRing \} from "\.\.\/\.\.\/\.\.\/kit\/shared\.css\.ts";/);
+    // D-40: the details inside the field stay: the .8rem sides, the 1.5rem magnifier, the 1.3rem words.
+    assert.match(field, /padding: "0 0\.8rem",\s*gap: "0\.7rem",/);
+    assert.match(styleOf(css, "search_icon"), /width: "1\.5rem",\s*height: "1\.5rem",/);
+    assert.match(styleOf(css, "search_input"), /fontSize: "1\.3rem",/);
+    // The list takes the kit's border and corners, and the result under the pointer or chosen by
+    // the arrows the kit's fill for it (shadcn/ui's accent).
+    assert.match(styleOf(css, "dropdown_results"), /border: `0\.1rem solid \$\{vars\.vox_border\}`,\s*borderRadius: vars\.vox_radius,/);
+    assert.match(styleOf(css, "result_item"), /\[`&:hover, &\.\$\{is_active\}`\]: \{ backgroundColor: vars\.vox_secondary_hover \}/);
     const jsx = read("search_bar/SearchBar.tsx");
     assert.match(jsx, /className=\{styles\.search_input_container\} data-slot="input-group"/);
     assert.match(jsx, /data-slot="input-group-control"/);
@@ -357,6 +399,22 @@ test("the forms' select draws the kit select's chevron, at its size and place", 
     assert.match(select, /paddingRight: "3\.6rem",/);
     assert.match(select, /backgroundPosition: "right 1\.4rem center",\s*backgroundSize: "1\.6rem",/);
 });
+test("the kit's select in a settings row keeps the forms' compact width, set on its wrapper only", () => {
+    // DESIGN.md "Field widths" (#1096): a select fits its content, 20rem to 32rem, flush at the
+    // row's right end. The kit's field fills its wrapper, so the rows size the wrapper as they
+    // size their own selects, and set nothing else on the kit's part.
+    const compact = /width: "fit-content",\s*minWidth: "min\(20rem, 100%\)",\s*maxWidth: "min\(32rem, 100%\)",\s*justifySelf: "end",/;
+    const form = read(box + "advanced_settings/VoiceSettings.css.ts");
+    const own = /globalStyle\(inForm\("select"\), \{[^}]*\}/.exec(form);
+    const kit = /globalStyle\(`\$\{container\} \[data-slot="native-select-wrapper"\]`, \{([^}]*)\}\);/.exec(form);
+    assert.ok(own && kit);
+    assert.match(own[0], compact);
+    assert.match(kit[1], compact);
+    assert.equal(kit[1].trim().split("\n").length, 4, "the place and the width only");
+    assert.match(read("../../kit/Select.tsx"), /<span className=\{selectWrap\} data-slot="native-select-wrapper">/);
+    assert.match(read(box + "_components/form_row/FormRow.css.ts"),
+        /globalStyle\(`\$\{control\} > select, \$\{control\} > \[data-slot="native-select-wrapper"\]`, \{ width: "fit-content", minWidth: "min\(20rem, 100%\)", maxWidth: "min\(32rem, 100%\)" \}\);/);
+});
 test("download dialogs write byte counts in the display language", () => {
     for (const page of ["advanced_settings/ModelDownloads.tsx", "ocr/OcrModels.tsx"]) {
         const source = read(box + page);
@@ -365,11 +423,10 @@ test("download dialogs write byte counts in the display language", () => {
     }
 });
 test("a modal dialog dims the window with shadcn/ui's 50% black, written as a colour", () => {
-    // The forms' dialogs.
-    const form = read(box + "advanced_settings/VoiceSettings.css.ts");
-    assert.deepEqual([...form.matchAll(/::backdrop"\), \{([^}]*)\}/g)].map(match => match[1].trim()), ['background: "#00000080"']);
-    // The translation's license dialog.
-    for (const file of [box + "translation/Translation.css.ts"]) {
-        assert.deepEqual([...read(file).matchAll(/"&::backdrop": \{([^}]*)\}/g)].map(match => match[1].trim()), ['background: "#00000080"'], file);
+    // The forms' and the app's dialogs are the kit's Dialog, which dims the window so (Dialog.test.ts):
+    // none of their styles draws a frame or a backdrop of its own any more.
+    for (const file of ["advanced_settings/VoiceSettings.css.ts", "translation/Translation.css.ts",
+        "_components/download_models/LegacyModelDownloadDialog.css.ts"]) {
+        assert.doesNotMatch(read(box + file), /backdrop|borderRadius: "1\.2rem"/, file);
     }
 });

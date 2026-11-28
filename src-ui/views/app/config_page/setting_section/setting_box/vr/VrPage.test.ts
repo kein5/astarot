@@ -41,7 +41,7 @@ async function vrPage(context: TestContext, options: PageOptions = {}) {
         "@ui_configs": { ui_configs },
         "../_components": { Slider: "slider", SectionLabelComponent: "section-label" },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
-        "../_templates/Templates": { RadioButtonContainer: "radio", CheckboxContainer: "checkbox" },
+        "../_templates/Templates": { RadioButtonContainer: "radio", SwitchContainer: "switch" },
         "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
@@ -51,6 +51,7 @@ async function vrPage(context: TestContext, options: PageOptions = {}) {
         "@utils": { randomIntMinMax: (min: number, max: number) => { picks.push([min, max]); return 2; } },
         "./DesktopCaptionOverlay": { DesktopCaptionOverlay: "desktop-caption" },
         "./OverlayFontFamily": { OverlayFontFamily: "overlay-font" },
+        "./SteamVrAutoLaunch": { SteamVrAutoLaunch: "steamvr-auto-launch" },
         "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
     });
     // Draws one of the module's components with the runtime given (a new one unless given).
@@ -74,7 +75,7 @@ const textOf = (value: unknown): string => {
     const node = treeNode(value);
     return node ? textOf(node.props.children) : "";
 };
-const ofType = (tree: unknown, type: string) => nodesIn(tree).filter(node => node.type === type);
+const ofType = (tree: unknown, type: unknown) => nodesIn(tree).filter(node => node.type === type);
 const part = (tree: unknown, name: string) => findIn(tree, node => componentName(node) === name, name);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
 // The editor of the log shown on the page, drawn with its own runtime.
@@ -95,7 +96,7 @@ test("the page turns each caption overlay on, and its advanced line says whether
     assert.equal(tree.type, "hints");
     assert.deepEqual(ofType(tree, "section-label").map(node => [node.props.label, node.props.sub]), [["config_page.vr.section_label_overlay", undefined],
         ["config_page.vr.section_label_overlay_look", true]]);
-    const boxes = ofType(tree, "checkbox").map(node => node.props);
+    const boxes = ofType(tree, "switch").map(node => node.props);
     assert.deepEqual(boxes.map(box => [box.setting_id, box.label]), [["overlay_small_log", "config_page.vr.overlay_enable_single"], ["overlay_large_log", "config_page.vr.overlay_enable_multi"]]);
     assert.deepEqual([boxes[0].variable, boxes[1].variable], [p.values.currentIsEnabledOverlaySmallLog, p.values.currentIsEnabledOverlayLargeLog]);
     boxes[0].toggleFunction();
@@ -125,8 +126,7 @@ test("the overlay's look is edited for the single line log or the multi-line one
         ["small", "overlay_settings_small", "ok", saved, limits, smallDefaults]);
     shown.props.setOverlaySettings({ x: 1 });
     assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { x: 1 }]);
-    const halves = ofType(p.draw(switcher().type, switcher().props), "div").filter(node => node.props.role === "button");
-    halves[1].props.onClick();
+    p.draw(switcher().type, switcher().props).props.onValueChange("second");
     tree = p.drawPage();
     assert.equal(switcher().props.is_selected, false);
     shown = part(tree, "OverlaySettingsContainer");
@@ -136,29 +136,29 @@ test("the overlay's look is edited for the single line log or the multi-line one
     assert.deepEqual(p.calls.at(-1), ["setOverlayLargeLogSettings", { y: 2 }]);
 });
 
-test("each half of a switch says whether it is shown, and pressing or Space or Enter on the other half switches", async context => {
+test("a switch of what is shown is the kit's ToggleGroup: two radios, the half shown on, each a stop of the Tab key; choosing the other switches", async context => {
     const p = await vrPage(context);
     let toggled = 0;
-    const halves = (selected: boolean) => ofType(p.draw(part(p.drawPage(), "PageSwitcherContainer").type,
-        { toggleFunction: () => { toggled++; }, is_selected: selected, label_1: "First", label_2: "Second" }), "div").filter(node => node.props.role === "button");
-    const [first, second] = halves(true);
-    assert.deepEqual([first.props.tabIndex, first.props["aria-pressed"], textOf(first), second.props["aria-pressed"], textOf(second)], [0, true, "First", false, "Second"]);
-    assert.equal(classesOf(first).length, classesOf(second).length + 1, "the half shown is marked");
-    first.props.onClick();
+    const group = (selected: boolean) => p.draw(part(p.drawPage(), "PageSwitcherContainer").type,
+        { toggleFunction: () => { toggled++; }, is_selected: selected, label_1: "First", label_2: "Second" });
+    const shown = group(true);
+    assert.equal(shown.type, kitStandIns.ToggleGroup);
+    assert.deepEqual([shown.props.type, shown.props.rovingFocus, shown.props.value, shown.props.className], ["single", false, "first", "controller_type_switch"]);
+    const items = ofType(shown, kitStandIns.ToggleGroupItem);
+    assert.deepEqual(items.map(item => [item.props.value, textOf(item)]), [["first", "First"], ["second", "Second"]]);
+    // Choosing the half shown, or pressing it again (an empty value), changes nothing.
+    shown.props.onValueChange("first");
+    shown.props.onValueChange("");
     assert.equal(toggled, 0, "choosing the half shown changes nothing");
-    second.props.onClick();
+    shown.props.onValueChange("second");
     assert.equal(toggled, 1);
-    let prevented = 0;
-    const key = (half: TreeNode, name: string) => half.props.onKeyDown({ key: name, preventDefault: () => { prevented++; } });
-    key(second, " ");
-    key(second, "Enter");
-    key(second, "Tab");
-    assert.deepEqual([toggled, prevented], [3, 2]);
-    key(first, "Enter");
-    assert.deepEqual([toggled, prevented], [3, 3]);
-    const [hidden, other] = halves(false);
-    assert.equal(other.props["aria-pressed"], true, "the second half shown");
-    assert.equal(classesOf(other).length, classesOf(hidden).length + 1, "and marked");
+    const other = group(false);
+    assert.equal(other.props.value, "second", "the second half shown");
+    other.props.onValueChange("second");
+    other.props.onValueChange("");
+    assert.equal(toggled, 1);
+    other.props.onValueChange("first");
+    assert.equal(toggled, 2);
 });
 
 test("restoring the defaults puts both logs and the open editor back", async context => {
@@ -424,7 +424,7 @@ test("the common settings show only translations, voice typing and the font, eac
     const p = await vrPage(context, { values: { currentOverlayShowOnlyTranslatedMessages: ok(true), currentVoiceTypingMode: ok(false) } });
     const common = p.draw(part(p.drawPage(), "CommonSettingsContainer").type);
     assert.deepEqual(ofType(common, "section-label").map(node => [node.props.label, node.props.sub]), [["config_page.vr.common_settings", true]]);
-    const boxes = ofType(common, "checkbox").map(node => node.props);
+    const boxes = ofType(common, "switch").map(node => node.props);
     assert.deepEqual(boxes.map(box => [box.label, box.desc, box.variable]), [
         ["config_page.vr.overlay_show_only_translated_messages.label", undefined, p.values.currentOverlayShowOnlyTranslatedMessages],
         ["config_page.vr.voice_typing_mode.label", "config_page.vr.voice_typing_mode.desc", p.values.currentVoiceTypingMode]]);

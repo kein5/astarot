@@ -80,7 +80,7 @@ The two timeouts mean the following (`energy.rs` and `phrases.rs` in `native/tra
 
 `MIC_ENABLE_VAD` and `SPEAKER_ENABLE_VAD` are switches that split phrases with VAD instead of volume. They take effect from the next recording start. When VAD splits, `PHRASE_TIMEOUT` is not used, and each naturally separated segment is recognized as one utterance. A segment cut at the length limit (7 seconds) is joined with the next segment (up to 15 seconds). 0.3 seconds of silence is added before the audio sent to recognition, and 0.5 seconds after it.
 
-VAD uses Silero VAD on the same speech.cpp server as realtime captions (`server_vad.rs` in `native/transcription`). When the switch is on and transcription recording starts, the core opens a Realtime session on that server that does no transcription. In `session.update`, `transcription` is `null` and `turn_detection` is `server_vad` (threshold 0.25, 160 ms prefix padding, 768 ms silence; the same values as the Python VAD path). The recorded audio is sent as 24 kHz mono, and the span from `audio_start_ms` of `input_audio_buffer.speech_started` to `audio_end_ms` of `speech_stopped` is cut as one segment. The bundled server is used only while it is running; recording does not start it. When only the volume meter runs, no session is opened.
+VAD uses Silero VAD on the same speech.cpp server as realtime captions (`server_vad.rs` in `native/transcription`). When the switch is on and transcription recording starts, the core opens a Realtime session on that server that does no transcription. In `session.update`, `transcription` is `null` and `turn_detection` is `server_vad` (threshold 0.25, 160 ms prefix padding, 768 ms silence; the same values as the Python VAD path). The recorded audio is sent as 24 kHz mono, and the span from `audio_start_ms` of `input_audio_buffer.speech_started` to `audio_end_ms` of `speech_stopped` is cut as one segment. If the bundled server is not running, it is started when the session opens, and the session waits until it is ready. It stops once neither a recording nor a switch uses it (decision 84; always since #1396). When only the volume meter runs, no session is opened.
 
 `/get/data/vad_available` returns whether the server settings are complete. It is `true` when the realtime caption server is bundled and the `asr` profile of the speech server has paths for the recognition model and the VAD model, or when the server is external and its URL is a loopback address (`speechcpp::local_url`). Whether the server is running is not checked until recording starts. When the realtime caption settings, the speech server settings or applying a downloaded model change this value, the core sends `/get/data/vad_available` to the UI again. While it is `false`, `/set/enable/mic_vad_filter` and `/set/enable/speaker_vad_filter` leave the value unchanged and return a 400 `VAD_UNAVAILABLE` with the saved value. `details.reason` names what is missing (`realtime_asr_model_missing`, `realtime_vad_model_missing`, `realtime_base_url_invalid`). Turning the switch off is accepted. An on value saved by an earlier version stays as it is. The settings screen makes the VAD option unselectable, shows the reason, and shows "Auto" or "Manual" even when the saved value is on.
 
@@ -156,6 +156,12 @@ The length into which RVC conversion splits the microphone audio is saved in `RV
 `japanese_server` and `multilingual_server` in `VOICE_SETTINGS` say whether each speech.cpp server is the bundled server (`bundled`) or an external server (`external`). The default for new settings is `bundled` (#566). Before that, the default was `external`, and Japanese connected to the default `japanese_url`, `http://127.0.0.1:8080`.
 
 When saved settings exist and their `VOICE_SETTINGS` lacks one of these fields, that field is set to `external` (the core's `Config::migrate_speech_servers`, Python's `Config._migrateSpeechServers`). This keeps people who used an external server with the earlier default from being moved to the bundled server by an update. Settings without `VOICE_SETTINGS`, or where it is not an object, are handled the same way. The two fields are decided separately, and saved values are not changed. Settings with nothing saved, and files that cannot be read, are treated like a new install and stay `bundled`. No step is recorded ([config.json](#the-configjson-file)).
+
+### Speech recognition server
+
+`server` in `REALTIME_ASR_SETTINGS` says whether the local speech recognition (speech.cpp) uses the bundled server (`bundled`) or an external server (`external`). The default for new settings is `bundled` (#1266), as for the TTS servers. Before that, the default was `external`, connecting to the default `base_url`, `http://127.0.0.1:8080`, and a saved value without `server` was read as `external`.
+
+When saved settings exist and their `REALTIME_ASR_SETTINGS` does not choose `bundled` itself, `server` is set to `external` (the core's `Config::migrate_realtime_server`). This covers a missing `REALTIME_ASR_SETTINGS`, one without `server`, and one the core cannot read. It keeps people who used an external server with the earlier default from being moved to the bundled server by an update. The rest of the saved value is not changed. Settings with nothing saved, and files that cannot be read, are treated like a new install and stay `bundled`. No step is recorded. With the bundled server and no models yet, `/get/data/vad_available` is `false` until the recognition and VAD models are set, and the settings screen opens the models' setup.
 
 ### Compute devices and compute types
 
@@ -497,7 +503,7 @@ On Windows, the folder that holds `config.json` is the install folder, so the it
 - The logs that the Python backend up to 0.5 wrote next to the app (`process.log`, `error.log`, `crash_trace.log`, `freeze_trace.log`, `startup_timing.log`)
 - WebView2 data (the folders of the app ID in `%APPDATA%` and `%LOCALAPPDATA%`)
 
-`translation-models/` and `exports/` hold files the user placed or exported, so they are not deleted. If either holds files, the install folder also stays. `installer_language.txt` is deleted whether or not the option was chosen. When adding a file or folder to the table, update `Section Uninstall` too (`tests/devtools/test_nsis_staged_update.py` compares it with the table).
+`translation-models/` and `exports/` hold files the user placed or exported, so they are not deleted. If either holds files, the install folder also stays. `installer_language.txt` is deleted whether or not the option was chosen. So is the SteamVR manifest `astarot.vrmanifest`, which is part of the app: before it goes, the uninstaller asks the binary to take the install out of SteamVR's list of applications ([SteamVR's list of applications](external-interfaces.md#steamvrs-list-of-applications)). SteamVR keeps its own record of the registration and of the auto-launch flag, outside the install folder; the app keeps no copy. When adding a file or folder to the table, update `Section Uninstall` too (`tests/devtools/test_nsis_staged_update.py` compares it with the table).
 
 ### Transcription diagnostic log
 
@@ -629,7 +635,7 @@ IPCでやり取りする主なデータの形と、ディスクに残すファ�
 
 `MIC_ENABLE_VAD`と`SPEAKER_ENABLE_VAD`は、音量の代わりに VAD でフレーズを区切るスイッチである。次に録音を始めたときから効く。VAD で区切るときは`PHRASE_TIMEOUT`を使わず、自然に区切れた区間ごとに1つの発話として認識する。長さの上限（7秒）で切れた区間は次の区間とつなぐ（15秒まで）。認識に送る音声の前に0.3秒、後に0.5秒の無音を足す。
 
-VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero VAD を使う（`native/transcription`の`server_vad.rs`）。スイッチがオンで文字起こしの録音を始めると、中核はそのサーバーに文字起こしをしない Realtime のセッションを開く。`session.update`では`transcription`を`null`、`turn_detection`を`server_vad`（しきい値0.25、前の余白160ミリ秒、無音768ミリ秒。Python の VAD の経路と同じ値）にする。録音の音声を24 kHz のモノラルで送り、`input_audio_buffer.speech_started`の`audio_start_ms`から`speech_stopped`の`audio_end_ms`までを1つの区間として切る。同梱のサーバーは、動いているときだけ使い、録音のためには起動しない。音量メーターだけのときはセッションを開かない。
+VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero VAD を使う（`native/transcription`の`server_vad.rs`）。スイッチがオンで文字起こしの録音を始めると、中核はそのサーバーに文字起こしをしない Realtime のセッションを開く。`session.update`では`transcription`を`null`、`turn_detection`を`server_vad`（しきい値0.25、前の余白160ミリ秒、無音768ミリ秒。Python の VAD の経路と同じ値）にする。録音の音声を24 kHz のモノラルで送り、`input_audio_buffer.speech_started`の`audio_start_ms`から`speech_stopped`の`audio_end_ms`までを1つの区間として切る。同梱のサーバーが動いていなければ、セッションを開くときに起動し、準備ができるまで待つ。録音とスイッチのどれも使わなくなったら止める（判断84。#1396からは常にこうする）。音量メーターだけのときはセッションを開かない。
 
 `/get/data/vad_available`は、サーバーの設定がそろっているかを返す。リアルタイム字幕のサーバーが同梱なら、音声サーバーの`asr`プロファイルに認識モデルと VAD モデルのパスがあるとき、外部なら URL がループバックのアドレス（`speechcpp::local_url`）のときに`true`である。サーバーが動いているかは録音を始めるまで確かめない。リアルタイム字幕の設定、音声サーバーの設定、取得したモデルの適用でこの値が変わると、中核は`/get/data/vad_available`を UI へ送り直す。`false`の間、`/set/enable/mic_vad_filter`と`/set/enable/speaker_vad_filter`は値を変えず、400の`VAD_UNAVAILABLE`と保存値を返す。`details.reason`は足りないもの（`realtime_asr_model_missing`、`realtime_vad_model_missing`、`realtime_base_url_invalid`）である。オフにする操作は受け付ける。以前の版で保存したオンの値はそのまま残す。設定画面は VAD の選択肢を選べない状態にして理由を示し、保存値がオンでも「自動」か「手動」の表示にする。
 
@@ -705,6 +711,12 @@ RVCの変換でマイクの音声を区切る長さは、`DIRECT_VOICE_SETTINGS`
 `VOICE_SETTINGS`の`japanese_server`と`multilingual_server`はspeech.cppのサーバーを同梱サーバー（`bundled`）と外部サーバー（`external`）のどちらにするかを表す。新しい設定の既定は`bundled`である（#566）。それより前は`external`が既定で、日本語は`japanese_url`の既定の`http://127.0.0.1:8080`に接続していた。
 
 保存した設定があり、その`VOICE_SETTINGS`にこの項目がないときは、その項目を`external`にする（中核の`Config::migrate_speech_servers`、Pythonの`Config._migrateSpeechServers`）。前の版の既定のまま外部サーバーを使っていた人が、更新で同梱サーバーに移らないようにするためである。`VOICE_SETTINGS`がない設定や、オブジェクトでない設定も同じに扱う。2つの項目は別々に決め、保存してある値は変えない。何も保存していない設定と読めないファイルは新しく入れたときと同じで、`bundled`のままになる。段階は記録しない（[config.json](#configjson)）。
+
+### 音声認識のサーバー
+
+`REALTIME_ASR_SETTINGS`の`server`は、ローカルの音声認識（speech.cpp）が同梱サーバー（`bundled`）を使うか、外部サーバー（`external`）を使うかを表す。新しい設定の既定は、読み上げのサーバーと同じく`bundled`である（#1266）。それまでの既定は`external`で、既定の`base_url`の`http://127.0.0.1:8080`へつないでいた。`server`のない保存値も`external`として読んでいた。
+
+保存した設定があり、その`REALTIME_ASR_SETTINGS`が自分で`bundled`を選んでいないときは、`server`を`external`にする（中核の`Config::migrate_realtime_server`）。`REALTIME_ASR_SETTINGS`がない設定、`server`のない設定、中核が読めない設定がこれに当たる。前の版の既定のまま外部サーバーを使っていた人が、更新で同梱サーバーに移らないようにするためである。保存してある値のほかの項目は変えない。何も保存していない設定と読めないファイルは新しく入れたときと同じで、`bundled`のままになる。段階は記録しない。同梱サーバーでモデルがまだないときは、認識モデルとVADモデルを設定するまで`/get/data/vad_available`は`false`で、設定画面はモデルの準備を開く。
 
 ### 計算デバイスと計算型
 
@@ -1045,7 +1057,7 @@ Windowsでは`config.json`を置くフォルダーがインストール先なの
 - 0.5までのPythonバックエンドがアプリの隣に書いたログ（`process.log`、`error.log`、`crash_trace.log`、`freeze_trace.log`、`startup_timing.log`）
 - WebView2のデータ（`%APPDATA%`と`%LOCALAPPDATA%`のアプリIDのフォルダー）
 
-`translation-models/`と`exports/`は利用者が置いたか書き出したファイルなので消さない。この2つにファイルがあれば、インストール先のフォルダーも残る。`installer_language.txt`は、選んだかどうかにかかわらず消す。表にファイルやフォルダーを足すときは、`Section Uninstall`も直す（`tests/devtools/test_nsis_staged_update.py`が表と照らし合わせる）。
+`translation-models/`と`exports/`は利用者が置いたか書き出したファイルなので消さない。この2つにファイルがあれば、インストール先のフォルダーも残る。`installer_language.txt`は、選んだかどうかにかかわらず消す。アプリの一部であるSteamVRのマニフェスト`astarot.vrmanifest`も同じく消す。消す前に、アンインストーラーは実行ファイルにSteamVRのアプリの一覧から外させる（[SteamVRのアプリの一覧](external-interfaces.md#steamvrのアプリの一覧)）。登録と自動起動の印は、SteamVRがインストール先の外に自分で持ち、アプリは写しを持たない。表にファイルやフォルダーを足すときは、`Section Uninstall`も直す（`tests/devtools/test_nsis_staged_update.py`が表と照らし合わせる）。
 
 ### 文字起こしの診断ログ
 

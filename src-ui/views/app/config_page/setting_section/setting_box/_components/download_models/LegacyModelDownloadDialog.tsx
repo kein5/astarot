@@ -10,6 +10,7 @@ import { translationCatalogIds } from "../../../../../../../logics/main/setupNee
 import { ModelDownloads } from "../../advanced_settings/ModelDownloads";
 import type { TranslationDevice } from "../../../../../../../logics/voice/modelHardwareWarning";
 import { CustomModelLink } from "../custom_model_link/CustomModelLink";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../../kit/index.ts";
 
 // The review of a translation model (#1015). Native modal scope, initial focus on Back and the
 // shared catalog form styles.
@@ -20,6 +21,9 @@ import { CustomModelLink } from "../custom_model_link/CustomModelLink";
 // model of one's own is added in the translation catalog. It shows the variants of the model it
 // was opened for, or every translation model when the catalog has none of that one. The built-in
 // CTranslate2 download it reviewed before is gone: the core retired it in 0.5.0 (#1015).
+// A model of one file opens its review, with the consent, at once: the press that opened this
+// dialog asked for it, and a card with one more 「取得内容を確認」 was a second press (#1266 T-3).
+// Back there closes this dialog too; a started download stays here with its progress.
 // The download catalog, as far as the review reads it (docs/voice-stack/model-downloads.md).
 // Like the hook's catalog, it is declared, not checked.
 interface ReviewCatalog {
@@ -55,27 +59,34 @@ export const LegacyModelDownloadDialog = ({ weightType, onCancel, extraAction = 
     // The translation models the app can use: their weights count as downloaded in the core, which
     // checks every file before it does. Their cards offer no check or preparation again (#947).
     const usable = (currentCTranslate2WeightTypeStatus?.data ?? []).filter(item => item.is_downloaded).flatMap(item => translationCatalogIds(item.id));
+    // Named by its title, without a description, as before the kit (D-23, D-43).
     return <div className={`${styles.container} ${dialogStyles.host}`}>
-        <dialog ref={dialog} className={dialogStyles.dialog} aria-label={t("model_downloads.warning_title")} onCancel={event => { event.preventDefault(); cancel(); }}>
-            <h3>{t("model_downloads.warning_title")}</h3>
+        <Dialog ref={dialog} open onOpenChange={cancel} stepsBack aria-describedby={undefined}>
+            <DialogHeader>
+                <DialogTitle>{t("model_downloads.warning_title")}</DialogTitle>
+            </DialogHeader>
             {catalog ? <>
                 {translationRows.length > 0
                     ? <ModelDownloads targets={["translation"]} expected={{ translation: {} }} usable={usable}
                         only={ownRows.length > 0 ? ownRows.map(model => model.id) : undefined} translationDevice={computeDevice}
-                        onStart={onCatalogStart} />
+                        onStart={onCatalogStart} reviewAtOnce={ownRows.length > 0} onReviewDone={started => { if (!started) cancel(); }} />
                     : <p role="status">{t("legacy_model_downloads.translation_not_published")}</p>}
                 {/* What the download goes on to, when the caller continues something (#1015). */}
                 {note && translationRows.length > 0 && <p>{note}</p>}
-                {/* A model of one's own is added in the translation catalog, from any folder (#597). */}
-                <p>{t("legacy_model_downloads.translation_own_model")}</p>
-                <CustomModelLink section="translation" />
+                {/* A model of one's own is added in the translation catalog, from any folder (#597). Said
+                    only when none is published: someone getting a built-in model is not asked about
+                    their own (#1266). */}
+                {translationRows.length === 0 && <>
+                    <p>{t("legacy_model_downloads.translation_own_model")}</p>
+                    <CustomModelLink section="translation" />
+                </>}
             </> : <p role="status">{t(error ? "legacy_model_downloads.review_unavailable" : "model_downloads.loading")}</p>}
-            <div className={styles.actions}>
-                <button type="button" autoFocus onClick={cancel}>{t(catalog ? "legacy_model_downloads.close" : "model_downloads.back")}</button>
-            </div>
-            {extraAction && <p className={dialogStyles.alternative}>
-                <button type="button" onClick={() => { cancel(); extraAction.onClick(); }}>{extraAction.label}</button>
-            </p>}
-        </dialog>
+            <DialogFooter>
+                <Button autoFocus onClick={cancel}>{t(catalog ? "legacy_model_downloads.close" : "model_downloads.back")}</Button>
+            </DialogFooter>
+            {/* Another way forward: the kit's quiet Button, on its own line under the footer
+                (decided on 2026-11-25). */}
+            {extraAction && <Button tone="quiet" className={dialogStyles.ownLine} onClick={() => { cancel(); extraAction.onClick(); }}>{extraAction.label}</Button>}
+        </Dialog>
     </div>;
 };

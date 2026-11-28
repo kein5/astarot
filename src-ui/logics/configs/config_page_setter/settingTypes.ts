@@ -16,7 +16,7 @@ import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -80,6 +80,16 @@ export interface OverlayDesktopPlacement {
     x: number | null;
     y: number | null;
 }
+
+// Why SteamVR's auto-launch of ASTAROT cannot be shown or changed now (#1384;
+// native/core/src/controller/steamvr.rs): this build ships no SteamVR manifest (the Linux packages, a
+// development build), SteamVR does not run, or it runs but did not answer.
+export type SteamVrAutoLaunchReason = "unsupported" | "steamvr_not_running" | "steamvr_unreachable";
+
+// The core's answer: SteamVR's flag, or why there is none to show.
+export type SteamVrAutoLaunch =
+    | { available: true; enabled: boolean }
+    | { available: false; reason: SteamVrAutoLaunchReason; enabled: null };
 
 // Effective conversation log directory and last fallback error code (#1096, #1118).
 export interface LogDirectoryState {
@@ -228,6 +238,10 @@ export interface SettingValues {
     OverlayVrTooltip: boolean;
     OverlayVrPanelOpacity: number;
     VoiceTypingMode: boolean;
+    // Whether SteamVR can start this build at all (#1384): known from the start-up's answers.
+    SteamVrAutoLaunchSupported: boolean;
+    // What SteamVR holds of starting ASTAROT with itself (#1384); null until asked.
+    SteamVrAutoLaunch: SteamVrAutoLaunch | null;
 
     // Others
     EnableAutoClearMessageInputBox: boolean;
@@ -280,6 +294,13 @@ export interface SettingValues {
     TrayCompanionMonitor: string;
     ReleaseChannel: string;
     TrayCompanionWheelHintShown: boolean;
+
+    // TalkAi (#388): the service to talk with, the local server's address, and how the screen is sent.
+    TalkAiProvider: string;
+    TalkAiLocalUrl: string;
+    TalkAiScreenIntervalMs: number;
+    TalkAiScreenLongEdge: number;
+    TalkAiScreenDetail: string;
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;

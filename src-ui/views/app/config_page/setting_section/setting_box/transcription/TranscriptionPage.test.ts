@@ -22,6 +22,8 @@ async function transcriptionPage(context: TestContext, given: Record<string, unk
     context.onTestFinished(() => { for (const runtime of runtimes) runtime.unmount(); });
     // The module's React is the hooks of the runtime drawing at the time.
     const react = new Proxy(loading.api, { get: (_, key) => Reflect.get(active.api, key) });
+    // What the speech recognition needs (useRecognitionState), as the test sets it.
+    const recognition: { state: string; server: string | undefined } = { state: "unknown", server: undefined };
     const values: Record<string, unknown> = { currentSelectedTranscriptionEngine: ok("SpeechCpp"), currentSelectableTranscriptionEngines: ok([]), currentCustomWhisperURL: ok(""), ...given };
     const settings = new Proxy({}, { get: (_, key) => {
         const name = String(key);
@@ -38,8 +40,11 @@ async function transcriptionPage(context: TestContext, given: Record<string, unk
         "../_components/credential_pair/CredentialPair": { CredentialPair: "credential-pair" },
         "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model-link" },
         "../advanced_settings/SpeechServers": { SpeechServers: "speech-servers" },
+        "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => recognition },
         "./RealtimeASRSettings": { RealtimeASRSettings: "realtime-asr" },
         "./AsrApiEntries": { AsrApiEntries: "asr-api-entries" },
+        "./AsrServer": { AsrServer: "asr-server" },
+        "./SourceModels": { SourceModels: "source-models" },
         "../_templates/Templates": { WordFilterContainer: "word-filter", RadioButtonContainer: "radio", DropdownMenuContainer: "dropdown", AuthKeyContainer: "auth-key",
             SliderContainer: "slider" },
         "../_components": { SectionLabelComponent: "section-label" },
@@ -70,7 +75,7 @@ async function transcriptionPage(context: TestContext, given: Record<string, unk
         }
         assert.fail(`the page has no ${name}`);
     };
-    return { module, calls, saves, values, draw, element, page, reach };
+    return { module, calls, saves, values, recognition, draw, element, page, reach };
 }
 
 // The words a part of the tree shows.
@@ -98,6 +103,12 @@ test("the page puts the engine first, then speech.cpp and the APIs under their n
     assert.deepEqual(named, [["speechcpp", "speechcpp_section", true, "config_page.transcription.speechcpp_section.label", "config_page.transcription.speechcpp_section.desc"],
         ["api", "cloud_section", true, "config_page.transcription.cloud_section.label", "config_page.transcription.cloud_section.desc"]]);
     assert.deepEqual(findIn(tree, node => node.type === "speech-servers").props.profiles, ["asr"]);
+    // speech.cpp's part starts with which server it uses, under the engine choice (#1266), then its
+    // models and servers; the server is not chosen in the advanced fold any more.
+    const local = [groups[0].props.children].flat().filter(Boolean).map((child: { type: unknown }) => child.type);
+    // Each input's model between the server and the catalog that downloads it (#1308 ★1).
+    assert.deepEqual(local, ["asr-server", "source-models", "speech-servers"]);
+    assert.equal(find(findIn(tree, node => node.type === "advanced"), node => node.type === "asr-server"), null);
     // An unknown pause shows as a dash in the fold's line.
     assert.equal(findIn(tree, node => node.type === "advanced").props.status, `config_page.advanced_status.transcription {"phrase":"-","speaker":4}`);
     p.values.currentMicPhraseTimeout = ok(5);
@@ -105,6 +116,20 @@ test("the page puts the engine first, then speech.cpp and the APIs under their n
     assert.equal(findIn(p.page(), node => node.type === "advanced").props.status, `config_page.advanced_status.transcription {"phrase":5,"speaker":"-"}`);
     const engine = p.draw(p.reach("TranscriptionEngine_Container"));
     assert.deepEqual(ofType(engine, "section-label").map(node => [node.props.label, node.props.sub]), [["config_page.transcription.section_label_transcription_engines", undefined]]);
+});
+
+// #1230: speech.cpp's 「モデルとサーバー」 starts open while the bundled server is chosen and its
+// models are not set, so the missing models are the first thing seen. An API, a server of the
+// user's own, or set models need nothing there.
+test("speech.cpp's models and servers are needed while the bundled server has no model", async context => {
+    const p = await transcriptionPage(context);
+    const needed = () => findIn(p.page(), node => node.type === "speech-servers").props.needed;
+    assert.equal(needed(), false, "not known yet");
+    for (const [state, server, expected] of [["needs_setup", "bundled", true], ["ready", "bundled", false], ["own_server", "external", false],
+        ["cloud", "bundled", false], ["needs_setup", undefined, false]] as const) {
+        Object.assign(p.recognition, { state, server });
+        assert.equal(needed(), expected, `${state} ${server}`);
+    }
 });
 
 test("each source's timing is one fold whose line shows the values in use, and each value is chosen from a list", async context => {

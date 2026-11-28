@@ -12,8 +12,8 @@ On 2026-10-31, `v0.1.0-beta.1` (a prerelease) was published. The Linux release p
 | VRCT code | [LICENSE](../../LICENSE), [NOTICE](../../NOTICE.md) | Keep the MIT attribution |
 | Upstream OCR detection weights | [Model license](https://github.com/kein5/astarot/blob/250cec9681752c2f897d9a15a38e647c38561842/src-python/models/ocr/onnx/LICENSE.txt) | Excluded from the fork's artifacts. Also deleted from the repository in 0.2.0 (it remains in commits up to 0.1.0) |
 | speech.cpp | [MIT of the verified v0.11.2](https://github.com/nyosegawa/speech.cpp/blob/v0.11.2/LICENSE) | After approval on 2026-10-29, the release component with the pinned CPU/Vulkan executables and the dependency notices was built and verified. It is bundled in the Linux release packages and was published in 0.1.0-beta.1. Updated to 0.11.0 on 2026-11-15 and to 0.11.2 on 2026-11-22. See the additions below |
-| Irodori v4.1 Small MF | [Model card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | Japanese only. Besides the MIT notice, checked the statements that the person whose voice is used must give explicit consent and that impersonation and misinformation are prohibited. Only voices that the user manages are used |
-| Irodori Large | [Model description](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Do not confuse its conditions with those of Small. Not bundled or verified this time |
+| Irodori-TTS v4.1 Small MF | [Model card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | Japanese only. Besides the MIT notice, checked the statements that the person whose voice is used must give explicit consent and that impersonation and misinformation are prohibited. Only voices that the user manages are used |
+| Irodori-TTS Large | [Model description](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Do not confuse its conditions with those of Small. Not bundled or verified this time |
 | Qwen3-TTS | [Model description](https://github.com/nyosegawa/speech.cpp/tree/main/docs/models) | Record the conditions and hash of the weights the user chooses when they are installed on a real machine. No models downloaded |
 | Seed-VC Realtime | [GPL-3.0](https://github.com/jiaheguo521/seed-vc-realtime/blob/main/LICENSE) | Integrated as an external worker for development. The derived code in `integrations/seed_vc` carries GPL-3.0-only notices. A PoC was run with approved models. The final distribution conditions and the arrangement of the corresponding source are not finished |
 | Beatrice | [Terms of the v1.1 JVS version](https://github.com/w-okada/voice-changer/blob/master/server/voice_changer/Beatrice/README.md) | States that commercial use is prohibited and that redistribution needs permission. Do not generalize this to all v2 models. The conditions per version and per model are a P2 gate |
@@ -696,6 +696,14 @@ Development dependencies were added for the component catalog of the UI kit (Sto
 - They add 147 indirect dependencies to `package-lock.json`. 137 of them are MIT. The others are Apache-2.0 (`aria-query`, `doctrine`), BSD-2-Clause (`esprima`, `esutils`), BSD-3-Clause (`source-map` 0.6.1) and BlueOak-1.0.0 (`glob`, `minimatch`, `minipass`, `path-scurry`, `lru-cache`).
 - osv-scanner reports two moderate advisories on the indirect `glob` 13.0.7 and `minimatch` 10.2.6. They are listed in `osv-scanner.toml` with the reason and the day to look at them again.
 
+## libpipewire in the AppImage (2026-11-25, #1205)
+
+The AppImage now carries `libpipewire-0.3.so.0`, the PipeWire client library, so that it starts on a system without PipeWire. The launcher uses this copy only when the host has no libpipewire of its own ([AppImage notes](appimage.md#run)). No other package format changes.
+
+- Which file: the one the GUI links on the build host, in `usr/lib/fallback/libpipewire-0.3.so.0/`. In the Linux CI that is the PipeWire 1.6.10 it builds in an isolated prefix (`tools/ci/setup_pipewire.sh`). The build checks that it needs nothing beyond the C library.
+- License: MIT. PipeWire's `LICENSE` names two exceptions, the `libspa-alsa` plugin (LGPL) and `libjackserver` (GPL-2). Neither is in the image. The license text is `licenses/appimage/PipeWire-pipewire-COPYING`, listed in `licenses/appimage/NOTICE.md` and shipped in `usr/share/licenses/astarot-appimage/`.
+- NOTICE does not list the libraries linuxdeploy copies into the image (GTK, WebKit, GLib and their dependencies), and does not list this one either. Their record is `licenses/appimage/NOTICE.md`.
+
 ## The reading analyzer and dictionary (2026-11-16)
 
 Message readings (hiragana and romaji) are analyzed with Sudachi, as in Python. The core uses sudachi.rs as the analyzer and reads the dictionary from `_internal/build/sudachi/system.dic`. The comparison of candidates is in item 3 of the decisions needed in [core integration](core-integration.md).
@@ -725,6 +733,10 @@ The policy is now to bring the design, appearance and structure of components cl
 | Not referenced | shadcn.io. A separate site built on top of shadcn/ui, whose free components have no license name |
 | Release packages | The kit is not yet used on any screen, and its sample page (`kit-lab.html`) is not in the build. `NOTICE.md` goes into the release packages as `licenses/VRCT/NOTICE.md` (`tools/app_resources.py`), so even when the screen components are aligned, the notice in this section of `NOTICE.md` is enough |
 
+## JPEG conversion of the Talk AI screen (#388)
+
+The core uses the JPEG feature of `image` 0.25.10 (MIT or Apache-2.0) to convert the screen to JPEG. `tools/rust_licenses.py` collects the license texts of `image` and the crates it depends on for the Windows and Linux packages.
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -739,8 +751,8 @@ The policy is now to bring the design, appearance and structure of components cl
 | VRCTコード | [LICENSE](../../LICENSE), [NOTICE](../../NOTICE.md) | MIT帰属を維持 |
 | upstream OCR検出重み | [モデルライセンス](https://github.com/kein5/astarot/blob/250cec9681752c2f897d9a15a38e647c38561842/src-python/models/ocr/onnx/LICENSE.txt) | fork成果物から除外。0.2.0でリポジトリからも削除（0.1.0までのコミットには残る） |
 | speech.cpp | [検証済みv0.11.2のMIT](https://github.com/nyosegawa/speech.cpp/blob/v0.11.2/LICENSE) | 2026-10-29承認後、固定CPU/Vulkan実行ファイルと依存通知の配布部品を作成・検証。Linux配布物に同梱し、0.1.0-beta.1で公開。2026-11-15に0.11.0、2026-11-22に0.11.2へ更新。下記追記参照 |
-| Irodori v4.1 Small MF | [モデルカード](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | 日本語のみ。MIT表示に加え、声の本人の明示同意・なりすまし/誤情報禁止の記載を確認。ユーザー管理のvoiceだけ利用 |
-| Irodori Large | [モデル説明](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Smallと条件を混同しない。今回は同梱・検証なし |
+| Irodori-TTS v4.1 Small MF | [モデルカード](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF) | 日本語のみ。MIT表示に加え、声の本人の明示同意・なりすまし/誤情報禁止の記載を確認。ユーザー管理のvoiceだけ利用 |
+| Irodori-TTS Large | [モデル説明](https://github.com/nyosegawa/speech.cpp/blob/main/docs/models/irodori-tts.md) | Smallと条件を混同しない。今回は同梱・検証なし |
 | Qwen3-TTS | [モデル説明](https://github.com/nyosegawa/speech.cpp/tree/main/docs/models) | ユーザーが選んだ重みの条件・hashを実機導入時に記録。モデル取得なし |
 | Seed-VC Realtime | [GPL-3.0](https://github.com/jiaheguo521/seed-vc-realtime/blob/main/LICENSE) | 開発用外部workerを統合。`integrations/seed_vc`の派生コードはGPL-3.0-only表示。承認済みモデルでPoC実施、最終配布条件と対応ソースの整理は未完了 |
 | Beatrice | [v1.1 JVS版条件](https://github.com/w-okada/voice-changer/blob/master/server/voice_changer/Beatrice/README.md) | 商用利用禁止・再配布時許諾の記載。これをv2全モデルへ一般化しない。版/モデル別条件はP2ゲート |
@@ -1421,6 +1433,14 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - npmの開発の依存：`storybook` 10.6.7と`@storybook/react-vite` 10.6.7（どちらもMIT）。10.6.7は、2026-11-25の時点で公開から14日たった最新の版（[開発の手引き](../development.md)）。10.6.8は2026-11-20に出た。
 - `package-lock.json`に間接の依存が147増えた。137はMITで、ほかはApache-2.0（`aria-query`、`doctrine`）、BSD-2-Clause（`esprima`、`esutils`）、BSD-3-Clause（`source-map` 0.6.1）、BlueOak-1.0.0（`glob`、`minimatch`、`minipass`、`path-scurry`、`lru-cache`）。
 - 間接の依存の`glob` 13.0.7と`minimatch` 10.2.6に、osv-scannerが中程度の勧告を2件出す。`osv-scanner.toml`に、例外として理由と見直す日を書いた。
+
+## AppImageのlibpipewire（2026-11-25、#1205）
+
+PipeWireのないシステムでも起動するように、AppImageにPipeWireのクライアントのライブラリ`libpipewire-0.3.so.0`を入れた。起動の処理がこの写しを使うのは、ホストに自分のlibpipewireがないときだけ（[AppImageの説明](appimage.md#実行)）。ほかの配布形式は変わらない。
+
+- どのファイルか：ビルドのホストでGUIがリンクしているファイルで、`usr/lib/fallback/libpipewire-0.3.so.0/`に置く。LinuxのCIでは、隔離した場所に組むPipeWire 1.6.10（`tools/ci/setup_pipewire.sh`）になる。Cライブラリより先に何も要らないことを、ビルドで確かめる。
+- ライセンス：MIT。PipeWireの`LICENSE`は例外を2つ挙げる。`libspa-alsa`のプラグイン（LGPL）と`libjackserver`（GPL-2）で、どちらもイメージには入らない。ライセンス文は`licenses/appimage/PipeWire-pipewire-COPYING`で、`licenses/appimage/NOTICE.md`に載せ、`usr/share/licenses/astarot-appimage/`に入れる。
+- NOTICEは、linuxdeployがイメージに写すライブラリ（GTK、WebKit、GLibとその依存）を載せておらず、これも載せない。記録は`licenses/appimage/NOTICE.md`にある。
 
 ## 読みの解析器と辞書（2026-11-16）
 

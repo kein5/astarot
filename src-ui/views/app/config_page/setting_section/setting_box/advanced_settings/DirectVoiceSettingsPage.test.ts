@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { eventTarget, find, findIn, hooks, loadModule, nodesIn, stubGlobals, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { componentName, componentOf, eventTarget, find, findIn, hooks, loadModule, nodesIn, stubGlobals, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as routeState from "../../../../../../logics/voice/routeState.ts";
 import * as rvcStartOptions from "../../../../../../logics/voice/rvcStartOptions.ts";
@@ -72,9 +72,9 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
     };
     const hook = { send, updateDirectError: (code: unknown) => { errors.push(code); }, setDirectDraftBlocked: (value: boolean) => { blocked.push(value); },
         setSelectedSource: (value: string) => { sent.push(["select", value]); voice.selectedSource = value; } };
-    // The kit's Button and TextField as the elements they stand for, with the props the page gives
-    // them: a field marked wrong carries `invalid`, which the kit turns into aria-invalid.
-    const ui = { "../../../../../kit/index.ts": { Button: "button", TextField: "input" }, "@useI18n": { useI18n: () => ({ t, i18n: { exists: (name: string) => (options.known ?? []).includes(name) } }) } };
+    // The kit's Button, TextField, Select and Switch as the elements they stand for, with the props the
+    // page gives them: a field marked wrong carries `invalid`, which the kit turns into aria-invalid.
+    const ui = { "../../../../../kit/index.ts": { Button: "button", TextField: "input", Select: "select", SelectOption: "option", Switch: "switch" }, "@useI18n": { useI18n: () => ({ t, i18n: { exists: (name: string) => (options.known ?? []).includes(name) } }) } };
     const { useSettingsDraft } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
         ...ui, "./draftRebase": draftRebase,
         
@@ -100,9 +100,11 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
         "../_components/description/Description": { Description: "description" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../_components/form_row/FormRow": { FormRow: "row" },
-        "../_components/page_pointer/PagePointer": { PageLinkButton: "page-link" },
+        "../_components/page_pointer/PagePointer": { PageLinkButton: "page-link", PagePointer: "page-pointer" },
+        "../_components/fold/Fold": { Fold: "fold" },
         "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model-link" },
         "../_components/file_drop_zone/FileDropZone": { FileDropZone: "file-drop" },
+        "../_components/path_field/PathField": { PathField: "path-field" },
         "../../../../../../logics/common/fileDrop": fileDrop,
         "../../../../../../logics/voice/conversionLatency": conversionLatency,
         "../../../../../../logics/common/pathExample": { pathExample: (file: string) => `/path/${file}` },
@@ -144,13 +146,20 @@ const inputNamed = (tree: unknown, words: string) => {
     const label = findIn(tree, node => node.type === "label" && [node.props.children].flat()[0] === words, `the field ${words}`);
     return findIn(label, node => node.type === "input" || node.type === "select");
 };
+// A path field (#1231): the row of that label, and the field and its picker in it.
+const pathNamed = (tree: unknown, words: string) =>
+    findIn(findIn(tree, node => node.type === "row" && node.props.label === words, `the row ${words}`), node => node.type === "path-field");
+const pathRows = (tree: unknown) => ofType(tree, "row").filter(row => find(row, node => node.type === "path-field") !== null).map(row => row.props.label);
 const selectNamed = (tree: unknown, name: string) => findIn(tree, node => node.type === "select" && node.props["aria-label"] === name, `the list ${name}`);
 const choose = (tree: unknown, name: string, value: string) => selectNamed(tree, name).props.onChange({ target: { value } });
 const alerts = (tree: unknown) => ofType(tree, "p").filter(node => node.props.role === "alert").map(textOf);
 // Whether Start can be pressed, and the line its button points to: what it waits for. While the
 // input runs that line is not shown ("hidden").
 const startReason = (tree: TreeNode) => {
-    const start = buttonNamed(tree, "voice.input_start");
+    // The pass-through's Start has its own name (#1266).
+    const start = (() => {
+        try { return buttonNamed(tree, "voice.passthrough_start"); } catch { return buttonNamed(tree, "voice.input_start"); }
+    })();
     const id = start.props["aria-describedby"];
     const line = id === undefined ? null : find(tree, node => node.type === "p" && node.props.id === id);
     return { disabled: start.props.disabled, reason: id === undefined ? null : line ? textOf(line) : "hidden" };
@@ -218,7 +227,7 @@ test("each page names the form its own way, and says what it is for", async cont
     };
     assert.deepEqual(heading("rvc", true), ["config_page.rvc.rvc_settings.label", "rvc_settings", "config_page.rvc.rvc_settings.label", true,
         "voice.vc_rvc_hint\nvoice_ui.rvc_latency_hint\nvoice.input_scope"]);
-    assert.deepEqual(heading("legacy"), ["voice.input_title", "direct_voice_settings", "voice.input_title", false, "voice.input_description\nvoice.input_scope"]);
+    assert.deepEqual(heading("legacy"), ["voice.passthrough_title", "direct_voice_settings", "voice.passthrough_title", false, "voice.input_description\nvoice.input_scope"]);
     // The form that edits everything, with RVC saved: what to expect of the conversion too.
     assert.deepEqual(heading("all"), ["voice.input_title", "direct_voice_settings", "voice.input_title", false,
         "voice.input_description\nvoice_ui.rvc_latency_hint\nvoice.input_scope"]);
@@ -317,7 +326,7 @@ test("RVC's pitch and index rate are checked as they are typed, and an index rat
     tree = v.draw();
     assert.deepEqual(alerts(tree), ["voice_ui.rvc_index_required"]);
     assert.equal(startReason(tree).reason, "voice_ui.start_needs_setup");
-    inputNamed(tree, "voice.vc_rvc_index").props.onChange({ target: { value: "voice.index" } });
+    pathNamed(tree, "voice.vc_rvc_index").props.onChange("voice.index");
     tree = v.draw();
     assert.deepEqual(alerts(tree), []);
     assert.equal(startReason(tree).reason, "voice_ui.start_needs_save", "complete, with edits to save first");
@@ -329,8 +338,9 @@ test("the RVC worker's device, threads and high-pass are set in a fold whose lin
     const worker = () => findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.rvc_worker_title");
     assert.deepEqual([worker().props.desc, worker().props.status], ["voice_ui.rvc_worker_hint",
         `voice_ui.rvc_worker_status {"device":"voice.vc_rvc_device_auto","threads":"voice_ui.rvc_threads_auto","highpass":"voice_ui.rvc_highpass_on"}`]);
+    // The device is picked from the kit's select, and the high-pass below is the kit's switch.
     const device = inputNamed(worker(), "voice.vc_rvc_device");
-    assert.deepEqual([device.props["aria-label"], device.props.value], ["voice.vc_rvc_device", "auto"]);
+    assert.deepEqual([device.type, device.props["aria-label"], device.props.value, device.props.disabled], ["select", "voice.vc_rvc_device", "auto", false]);
     assert.deepEqual(ofType(device, "option").map(option => [option.props.value, textOf(option)]),
         [["auto", "voice.vc_rvc_device_auto"], ["cuda", "voice.vc_rvc_device_cuda"], ["cpu", "voice.vc_rvc_device_cpu"]], "no DirectML where it is not offered");
     device.props.onChange({ target: { value: "cpu" } });
@@ -338,12 +348,20 @@ test("the RVC worker's device, threads and high-pass are set in a fold whose lin
     assert.deepEqual([threads.props.type, threads.props.min, threads.props.max, threads.props.step, threads.props.placeholder, threads.props.value, threads.props.invalid],
         ["number", 0, rvcStartOptions.MAX_RVC_THREADS, 1, `voice_ui.example {"value":4}`, 0, false]);
     threads.props.onChange({ target: { valueAsNumber: 8 } });
-    const highpass = findIn(worker(), node => node.type === "input" && node.props.type === "checkbox");
-    assert.equal(highpass.props.checked, true);
-    highpass.props.onChange({ target: { checked: false } });
+    // The high-pass filter is on or off: the kit's switch with its name beside it (K-02), which saves at once.
+    const highpass = findIn(worker(), node => node.type === "switch");
+    assert.deepEqual([highpass.props.checked, highpass.props.disabled], [true, false]);
+    const saves = () => v.sent.filter(([endpoint]) => endpoint === "/set/data/direct_voice_settings");
+    const before = saves().length;
+    highpass.props.onCheckedChange(false);
     tree = v.draw();
     assert.equal(worker().props.status, `voice_ui.rvc_worker_status {"device":"voice.vc_rvc_device_cpu","threads":8,"highpass":"voice_ui.rvc_highpass_off"}`);
-    assert.equal(textOf(findIn(worker(), node => node.type === "label" && find(node, inner => inner.props?.type === "checkbox") !== null)), "voice.vc_rvc_highpass");
+    assert.equal(saves().length, before + 1, "saved at once, as the checkbox was");
+    assert.deepEqual(saves().map(([, value]) => (value as { rvc_highpass?: boolean }).rvc_highpass).at(-1), false);
+    const label = findIn(worker(), node => node.type === "label" && find(node, inner => inner.type === "switch") !== null);
+    assert.equal(textOf(label), "voice.vc_rvc_highpass");
+    assert.equal(label.props.htmlFor, findIn(worker(), node => node.type === "switch").props.id, "named by its label");
+    assert.equal(label.props.className, "checkLabel");
     // Threads are a whole number from 0 to the most the worker takes.
     for (const [value, invalid] of [[65, true], [-1, true], [2.5, true], [Number.NaN, true], [64, false]] as const) {
         inputNamed(worker(), "voice.vc_rvc_threads").props.onChange({ target: { valueAsNumber: value } });
@@ -367,6 +385,41 @@ test("where the DirectML runtime is offered, the worker can use it and the setup
     assert.equal(ofType(setup, "runtime")[1].props.disabled, false);
     const plain = await directVoice(context);
     assert.equal(find(plain.open({ variant: "rvc" }), node => node.type === "lead"), null);
+});
+
+// #1266 ★5, R-2, R-6: the setup in the order a first start takes it: the runtime, the default
+// voices, then DirectML once the runtime it speeds up is set, and the files of one's own folded
+// last with their paths, the drop zone and the link, as the speech pages have them (#1272).
+test("the setup gives the runtime and the default voices first, and folds the files of one's own after them", async context => {
+    const v = await directVoice(context, {}, { directml: true });
+    const setup = findIn(v.open({ variant: "rvc" }), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
+    const parts = nodesIn(setup).map(node => node.type === "fold" ? `fold ${node.props.summary}` : node.type === "runtime" ? `runtime ${node.props.engine}` : String(node.type))
+        .filter(part => part.startsWith("runtime") || ["downloads", "lead", "fold speech_servers.own_model"].includes(part));
+    assert.deepEqual(parts, ["runtime rvc", "downloads", "lead", `runtime ${rvcStartOptions.DIRECTML_RUNTIME}`, "fold speech_servers.own_model"]);
+    const fold = findIn(setup, node => node.type === "fold");
+    assert.deepEqual([fold.props.size, fold.props["data-own-model"]], ["link", "rvc"]);
+    // What one's own files need is inside: the link, the drop zone and the three paths.
+    assert.ok(find(fold, node => node.type === "custom-model-link"));
+    assert.ok(find(fold, node => node.type === "file-drop"));
+    assert.deepEqual(pathRows(fold), ["voice.vc_rvc_runtime", "voice.vc_rvc_model", "voice.vc_rvc_index"]);
+    assert.deepEqual(pathRows(setup), pathRows(fold), "no path outside the fold");
+    // DirectML speeds up the runtime: offered only once that runtime is saved.
+    const unset = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, rvc_runtime: "" } } }, { directml: true });
+    const unsetSetup = findIn(unset.open({ variant: "rvc" }), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
+    assert.equal(find(unsetSetup, node => node.type === "lead"), null);
+    assert.deepEqual(ofType(unsetSetup, "runtime").map(node => node.props.engine), ["rvc"]);
+});
+
+// #1266 R-3: a number keeps its short width (DESIGN.md "Field widths"). R-5: the block length,
+// set on the advanced settings page, has a row that leads there.
+test("RVC's numbers keep their short width, and the worker's fold leads to the block length on the advanced page", async context => {
+    const v = await directVoice(context);
+    const tree = v.open({ variant: "rvc" });
+    for (const name of ["voice.vc_rvc_pitch", "voice.vc_rvc_index_rate", "voice.vc_rvc_threads"]) assert.equal(inputNamed(tree, name).props.className, "short_field", name);
+    const worker = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.rvc_worker_title");
+    const pointer = findIn(worker, node => node.type === "page-pointer").props;
+    assert.deepEqual([pointer.label, pointer.description, pointer.tab, pointer.action, pointer.target], ["config_page.advanced_settings.rvc_block_ms.label",
+        "voice_ui.rvc_block_ms_pointer", "advanced_settings", "voice_ui.rvc_block_ms_action", "rvc_block_ms"]);
 });
 
 test("the input is chosen from the inputs found, a lost one stays named as disconnected, and the list can be asked for again", async context => {
@@ -433,7 +486,7 @@ test("Start sends the chosen input with the conversion's options, or the input a
     assert.equal(classesOf(column).length, 2, "the actions' row in the control column");
 
     const forwarding = await directVoice(context);
-    buttonNamed(forwarding.open({ variant: "legacy" }), "voice.input_start").props.onClick();
+    buttonNamed(forwarding.open({ variant: "legacy" }), "voice.passthrough_start").props.onClick();
     assert.deepEqual(forwarding.sent.at(-1), ["/run/start_direct_voice", { source: "mic-1" }]);
 
     const running = await directVoice(context, { directState: { observation_id: "1", settings: rvcSaved, active: true, requested: true }, directOwner: "rvc" });
@@ -441,7 +494,7 @@ test("Start sends the chosen input with the conversion's options, or the input a
     assert.equal(buttonNamed(tree, "voice.input_stop").props.disabled, false);
     buttonNamed(tree, "voice.input_stop").props.onClick();
     assert.deepEqual(running.sent.at(-1), ["/run/stop_direct_voice"]);
-    assert.equal(buttonNamed(running.open({ variant: "legacy" }), "voice.input_stop").props.disabled, true, "another page's input");
+    assert.equal(buttonNamed(running.open({ variant: "legacy" }), "voice.passthrough_stop").props.disabled, true, "another page's input");
     // Started from nowhere chosen, nothing is sent.
     const none = await directVoice(context, { selectedSource: "" });
     buttonNamed(none.open({ variant: "rvc" }), "voice.input_start").props.onClick();
@@ -457,8 +510,8 @@ test("the setup fold's line says whether the runtime and the model are set and w
     assert.deepEqual(await fold({}, "rvc"), ["voice_ui.setup_rvc", "voice_ui.runtime_set · speech_servers.model_set · voice_ui.mic_ready", false]);
     assert.deepEqual(await fold({ settings: { routing: "direct" }, error: "route_failed" }, "rvc", { rvc_runtime: "", rvc_model: "voice.onnx" }),
         ["voice_ui.setup_rvc", "voice_ui.runtime_unset · speech_servers.model_unset · voice_ui.mic_unready", true]);
-    assert.deepEqual(await fold({ directState: { output_route: "device" }, settings: { output_device: "Speakers" } }, "legacy"), ["voice_ui.setup_input", "voice_ui.output_ready", false]);
-    assert.deepEqual(await fold({ directState: { output_route: "device" }, settings: {} }, "legacy"), ["voice_ui.setup_input", "voice_ui.output_unready", false]);
+    assert.deepEqual(await fold({ directState: { output_route: "device" }, settings: { output_device: "Speakers" } }, "legacy"), ["voice_ui.setup_passthrough", "voice_ui.output_ready", false]);
+    assert.deepEqual(await fold({ directState: { output_route: "device" }, settings: {} }, "legacy"), ["voice_ui.setup_passthrough", "voice_ui.output_unready", false]);
     // A Seed-VC conversion saved by an earlier version, on the form that edits everything.
     assert.deepEqual(await fold({}, "all", { engine: "seed-vc", runtime: "/seed", reference: "" }),
         ["voice_ui.setup_input", "voice_ui.runtime_set · speech_servers.model_unset · voice_ui.mic_ready", false]);
@@ -471,11 +524,19 @@ test("RVC's paths are typed or dropped, its runtime is set up in place, and the 
     let tree = v.open({ variant: "all" });
     const setup = () => findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.setup_input");
     assert.deepEqual(ofType(setup(), "description").map(node => node.props.text), ["voice.vc_rvc_hint"]);
-    const fields = ofType(setup(), "input").map(node => [node.props.type, node.props.value, node.props.maxLength, node.props.placeholder]);
-    // Text fields of the kit, which are text unless they say otherwise.
-    assert.deepEqual(fields, [[undefined, "/rvc", 4096, `voice_ui.example {"value":"/path/rvc-runtime"}`], [undefined, "voice.pth", 4096, `voice_ui.example {"value":"/path/voice.pth"}`],
-        [undefined, "old.index", 4096, `voice_ui.example {"value":"/path/voice.index"}`]]);
-    assert.deepEqual(texts(setup(), "label").map(text => text.split(/\s/)[0]), ["voice.vc_rvc_runtime", "voice.vc_rvc_model", "voice.vc_rvc_index"]);
+    const fields = ofType(setup(), "path-field").map(node => [node.props.value, node.props.maxLength, node.props.placeholder, node.props.pick, node.props.label]);
+    // Path fields, each beside the button that picks it (#1231): the runtime's folder, then the
+    // model's and the index's file, of their own kind.
+    assert.deepEqual(fields, [
+        ["/rvc", 4096, `voice_ui.example {"value":"/path/rvc-runtime"}`, { kind: "folder" }, "voice.vc_rvc_runtime"],
+        ["voice.pth", 4096, `voice_ui.example {"value":"/path/voice.pth"}`, { kind: "file", extensions: ["pth"] }, "voice.vc_rvc_model"],
+        ["old.index", 4096, `voice_ui.example {"value":"/path/voice.index"}`, { kind: "file", extensions: ["index"] }, "voice.vc_rvc_index"]]);
+    assert.deepEqual(pathRows(setup()), ["voice.vc_rvc_runtime", "voice.vc_rvc_model", "voice.vc_rvc_index"]);
+    // A picked path fills the field as typing does; nothing is saved until focus leaves the form.
+    pathNamed(setup(), "voice.vc_rvc_runtime").props.onChange("/picked/runtime");
+    assert.equal(pathNamed(setup(), "voice.vc_rvc_runtime").props.value, "/picked/runtime");
+    assert.deepEqual(v.sent.filter(entry => entry[0] === "/set/data/direct_voice_settings"), []);
+    pathNamed(setup(), "voice.vc_rvc_runtime").props.onChange("/rvc");
     assert.equal(findIn(setup(), node => node.type === "custom-model-link").props.section, "rvc");
     const catalog = () => findIn(setup(), node => node.type === "downloads").props;
     assert.deepEqual([catalog().targets, catalog().blocked, catalog().expected, catalog().audition], [["rvc"], false, { rvc: { model: "voice.pth", index: "old.index" } },
@@ -483,17 +544,17 @@ test("RVC's paths are typed or dropped, its runtime is set up in place, and the 
     const drop = findIn(setup(), node => node.type === "file-drop").props;
     assert.deepEqual([drop.accept, drop.disabled, drop.hint], [[".pth", ".index"], false, "voice_ui.rvc_drop_hint"]);
     drop.onFiles(["/new/voice.PTH", "/notes.txt", "/new/voice.index"]);
-    assert.deepEqual(ofType(setup(), "input").map(node => node.props.value), ["/rvc", "/new/voice.PTH", "/new/voice.index"]);
+    assert.deepEqual(ofType(setup(), "path-field").map(node => node.props.value), ["/rvc", "/new/voice.PTH", "/new/voice.index"]);
     // A drop saves at once (#1111); until the saved paths come back, an Apply waits.
     assert.ok(catalog().blocked, "an Apply would replace what the user has dropped");
     findIn(setup(), node => node.type === "file-drop").props.onFiles(["/other.index"]);
-    assert.deepEqual(ofType(setup(), "input").map(node => node.props.value), ["/rvc", "/new/voice.PTH", "/other.index"], "only what was dropped");
-    ofType(setup(), "input")[0].props.onChange({ target: { value: "/typed" } });
+    assert.deepEqual(ofType(setup(), "path-field").map(node => node.props.value), ["/rvc", "/new/voice.PTH", "/other.index"], "only what was dropped");
+    ofType(setup(), "path-field")[0].props.onChange("/typed");
     const runtime = findIn(setup(), node => node.type === "runtime").props;
     // The drop's save waits for its answer here, and the runtime's setup waits with it.
     assert.deepEqual([runtime.engine, runtime.current, runtime.disabled], ["rvc", "/typed", true]);
     runtime.onUse("/fetched");
-    assert.equal(ofType(setup(), "input")[0].props.value, "/fetched");
+    assert.equal(ofType(setup(), "path-field")[0].props.value, "/fetched");
     // Invalid numbers: the audition has none to use.
     inputNamed(v.draw(), "voice.vc_rvc_pitch").props.onChange({ target: { valueAsNumber: 99 } });
     assert.deepEqual(catalog().audition, { values: null, input: "mic-1" });
@@ -505,7 +566,7 @@ test("RVC's paths are typed or dropped, its runtime is set up in place, and the 
     tree = busy.open({ variant: "rvc" });
     const busySetup = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
     assert.deepEqual([findIn(busySetup, node => node.type === "downloads").props.blocked, findIn(busySetup, node => node.type === "file-drop").props.disabled,
-        findIn(busySetup, node => node.type === "runtime").props.disabled, ofType(busySetup, "input").every(node => node.props.disabled)], ["busy", true, true, true]);
+        findIn(busySetup, node => node.type === "runtime").props.disabled, ofType(busySetup, "path-field").length === 3 && ofType(busySetup, "path-field").every(node => node.props.disabled)], ["busy", true, true, true]);
     assert.equal(find(busySetup, node => node.type === "description"), null, "the RVC page opens with the RVC hint already");
 });
 
@@ -514,13 +575,14 @@ test("a Seed-VC conversion saved by an earlier version keeps its runtime and ref
     const tree = v.open({ variant: "all" });
     const setup = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_input");
     assert.deepEqual(ofType(setup, "description").map(node => node.props.text), ["voice.vc_hint"]);
-    assert.deepEqual(ofType(setup, "input").map(node => node.props.value), ["/seed", "ref.wav"]);
+    assert.deepEqual(ofType(setup, "path-field").map(node => [node.props.value, node.props.pick]),
+        [["/seed", { kind: "folder" }], ["ref.wav", { kind: "file", extensions: ["wav"] }]]);
     assert.equal(findIn(setup, node => node.type === "custom-model-link").props.section, "seed-vc");
     assert.deepEqual([find(setup, node => node.type === "file-drop"), find(setup, node => node.type === "downloads")], [null, null]);
     const runtime = findIn(setup, node => node.type === "runtime").props;
     assert.deepEqual([runtime.engine, runtime.current], ["seed-vc", "/seed"]);
     runtime.onUse("/seed2");
-    assert.equal(ofType(findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.setup_input"), "input")[0].props.value, "/seed2");
+    assert.equal(ofType(findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.setup_input"), "path-field")[0].props.value, "/seed2");
     assert.deepEqual(startReason(v.draw()), { disabled: true, reason: "voice_ui.start_needs_save" }, "an edit to save first");
     const saved = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, engine: "seed-vc", runtime: "/seed", reference: "ref.wav" } } });
     buttonNamed(saved.open({ variant: "all" }), "voice.input_start").props.onClick();
@@ -531,7 +593,7 @@ test("a Seed-VC conversion saved by an earlier version keeps its runtime and ref
 test("the input needs the managed microphone or its output device, and the fold offers to prepare the microphone with its errors", async context => {
     const v = await directVoice(context, { settings: { routing: "direct", monitor: "off" }, error: "mic_failed" }, { known: ["voice_setup_errors.mic_failed"] });
     let tree = v.open({ variant: "legacy" });
-    const setup = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_input");
+    const setup = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_passthrough");
     assert.deepEqual(ofType(setup, "description").map(node => node.props.text), ["voice.input_requires_managed"]);
     const prepare = buttonNamed(setup, "voice.prepare_microphone");
     assert.equal(prepare.props.disabled, false);
@@ -539,9 +601,9 @@ test("the input needs the managed microphone or its output device, and the fold 
     assert.deepEqual(v.sent.at(-1), ["/set/data/voice_settings", { routing: "managed", monitor: "off" }]);
     const column = findIn(setup, node => node.type === "div" && find(node, inner => inner.type === "button") !== null);
     assert.equal(classesOf(column).length, 2);
-    assert.deepEqual(alerts(setup), ["voice_setup_errors.mic_failed (mic_failed)"]);
+    assert.deepEqual(alerts(setup), ["voice_setup_errors.mic_failed"]);
     assert.equal(find(tree, node => node.type === "route-controls"), null);
-    assert.equal(findIn(tree, node => node.type === "row" && node.props.label === "voice.input_source").props.description, "voice.input_selection_hint");
+    assert.equal(findIn(tree, node => node.type === "row" && node.props.label === "voice.passthrough_source").props.description, "voice.input_selection_hint");
     // The route's own sentence, else the voice pages' and the main screen's, else the code with the page to check.
     const other = await directVoice(context, { settings: { routing: "direct" }, error: "odd code" });
     assert.deepEqual(alerts(findIn(other.open({ variant: "legacy" }), node => node.type === "setup")),
@@ -564,7 +626,7 @@ test("the input needs the managed microphone or its output device, and the fold 
     tree = device.open({ variant: "legacy" });
     assert.ok(find(tree, node => node.type === "route-controls"));
     assert.deepEqual(ofType(findIn(tree, node => node.type === "setup"), "description").map(node => node.props.text), ["voice.input_requires_output"]);
-    assert.equal(findIn(tree, node => node.type === "row" && node.props.label === "voice.input_source").props.description, "voice.input_selection_hint_device");
+    assert.equal(findIn(tree, node => node.type === "row" && node.props.label === "voice.passthrough_source").props.description, "voice.input_selection_hint_device");
     const reason = findIn(tree, node => node.type === "p" && textOf(node) === "voice_ui.start_needs_output");
     assert.equal(classesOf(reason).length, 1, "under the button, in the control column");
 });
@@ -572,7 +634,10 @@ test("the input needs the managed microphone or its output device, and the fold 
 test("the monitor row says whether the converted voice is heard, and a monitor error is said in its words", async context => {
     const row = async (given: Partial<Voice>, variant: Variant) => {
         const v = await directVoice(context, given);
-        const tree = v.open({ variant });
+        // The row is a component of its own, which the RVC page moves into its 「詳細設定」 (#1230).
+        // It holds no state, so it is drawn here as React would draw it.
+        const element = findIn(v.open({ variant }), node => componentName(node) === "VcMonitorRow");
+        const tree = componentOf(element)(element.props);
         const monitor = findIn(tree, node => node.type === "row" && node.props.label === "voice_ui.monitor_heading").props;
         const link = findIn(tree, node => node.type === "page-link").props;
         return { status: textOf(monitor.status), marked: monitor.status.props["data-vc-monitor"], group: monitor.group, fold: monitor.fold, description: monitor.description,
@@ -595,12 +660,12 @@ test("why the input cannot be used is said once, from the inputs, the form or th
         return alerts(v.open({ variant: "rvc" })).at(-1);
     };
     assert.equal(await last({ directSources: { sources: [microphone], error: "no_inputs" }, directError: "later", directState: { observation_id: "1", settings: rvcSaved, error: "last" } },
-        ["voice_ui.errors.no_inputs"]), "voice.input_error: voice_ui.errors.no_inputs (no_inputs)");
+        ["voice_ui.errors.no_inputs"]), "voice.input_error: voice_ui.errors.no_inputs");
     assert.equal(await last({ directError: "worker_crashed", directState: { observation_id: "1", settings: rvcSaved, error: "last" } }, ["voice.input_errors.worker_crashed"]),
-        "voice.input_error: voice.input_errors.worker_crashed (worker_crashed)");
+        "voice.input_error: voice.input_errors.worker_crashed");
     assert.equal(await last({ directState: { observation_id: "1", settings: rvcSaved, error: "state_error" } }),
         `voice.input_error: state_error · voice_ui.check_settings {"page":"config_page.side_menu_labels.rvc"}`);
-    assert.equal(await last({ directError: "save_unconfirmed" }, ["voice_ui.errors.save_unconfirmed"]), "voice_ui.errors.save_unconfirmed (save_unconfirmed)");
+    assert.equal(await last({ directError: "save_unconfirmed" }, ["voice_ui.errors.save_unconfirmed"]), "voice_ui.errors.save_unconfirmed");
     assert.equal(await last({}), undefined);
 });
 
@@ -616,7 +681,7 @@ test("a save takes the settings the backend answered with, and an answer that is
     await v.entry().save();
     v.draw();
     assert.equal(inputNamed(v.draw(), "voice.vc_rvc_pitch").props.value, 4);
-    assert.equal(findIn(v.draw(), node => node.type === "input" && node.props.type === "checkbox").props.checked, true, "the worker's default high-pass");
+    assert.equal(findIn(v.draw(), node => node.type === "switch").props.checked, true, "the worker's default high-pass");
     // An answer without settings: the defaults.
     inputNamed(v.draw(), "voice.vc_rvc_pitch").props.onChange({ target: { valueAsNumber: 6 } });
     v.draw();
@@ -663,16 +728,16 @@ test("fields that settings saved by an earlier version lack take the form's defa
     assert.ok(find(tree, node => node.type === "downloads"), "the conversion's engine is RVC, whose models the catalog offers");
     tree = v.open({ variant: "rvc" });
     const setup = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
-    assert.deepEqual(ofType(setup, "input").map(node => node.props.value), ["", "", ""]);
+    assert.deepEqual(ofType(setup, "path-field").map(node => node.props.value), ["", "", ""]);
     assert.deepEqual(findIn(setup, node => node.type === "downloads").props.expected, { rvc: { model: "", index: "" } }, "nothing saved to replace");
     assert.equal(findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc").props.status,
         "voice_ui.runtime_unset · speech_servers.model_unset · voice_ui.mic_ready");
     // A Seed-VC conversion with nothing set: empty fields with their examples.
     const seed = await directVoice(context, { directState: { observation_id: "1", settings: { mode: "converted", engine: "seed-vc" } } });
     const seedSetup = findIn(seed.open({ variant: "all" }), node => node.type === "setup" && node.props.title === "voice_ui.setup_input");
-    assert.deepEqual(ofType(seedSetup, "input").map(node => [node.props.value, node.props.placeholder]), [["", `voice_ui.example {"value":"/path/seed-vc-runtime"}`],
+    assert.deepEqual(ofType(seedSetup, "path-field").map(node => [node.props.value, node.props.placeholder]), [["", `voice_ui.example {"value":"/path/seed-vc-runtime"}`],
         ["", `voice_ui.example {"value":"/path/reference.wav"}`]]);
-    assert.deepEqual(ofType(seedSetup, "label").map(node => [node.props.children].flat()[0]), ["voice.vc_runtime", "voice.vc_reference"]);
+    assert.deepEqual(pathRows(seedSetup), ["voice.vc_runtime", "voice.vc_reference"]);
 });
 
 test("the form follows a change of the saved settings, and asks again when the voice connection changes", async context => {
@@ -690,7 +755,7 @@ test("the form follows a change of the saved settings, and asks again when the v
 test("the RVC page shows RVC also while another conversion is saved, and checks the file types at the end of the names", async context => {
     const v = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, engine: "seed-vc", mode: "passthrough" } } });
     const setup = findIn(v.open({ variant: "rvc" }), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
-    assert.deepEqual(ofType(setup, "label").map(node => [node.props.children].flat()[0]), ["voice.vc_rvc_runtime", "voice.vc_rvc_model", "voice.vc_rvc_index"]);
+    assert.deepEqual(pathRows(setup), ["voice.vc_rvc_runtime", "voice.vc_rvc_model", "voice.vc_rvc_index"]);
     assert.ok(find(setup, node => node.type === "downloads"));
     const check = async (saved: Record<string, unknown>) => {
         const page = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, ...saved } } });
@@ -733,10 +798,31 @@ test("while the input runs, the RVC selection and the DirectML runtime wait, and
         v.open({ variant: "rvc" });
         const setup = () => findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
         const index = ["rvc_runtime", "rvc_model", "rvc_index"].indexOf(field);
-        ofType(setup(), "input")[index].props.onChange({ target: { value } });
+        ofType(setup(), "path-field")[index].props.onChange(value);
         return findIn(setup(), node => node.type === "downloads").props.blocked;
     };
     assert.equal(await edit("rvc_model", "other.pth"), "edited");
     assert.equal(await edit("rvc_index", "other.index"), "edited");
     assert.equal(await edit("rvc_runtime", "/other"), false, "a runtime edit does not conflict with an Apply");
+});
+
+// #1230: 「モデルとランタイム」 starts open while the form cannot run without it: no runtime or no
+// model saved for the conversion, or no route for its voice. Once all is set it starts closed.
+test("the input's setup is needed while the conversion's runtime, model or route is missing", async context => {
+    const needed = async (given: Partial<Voice>, variant: Variant) => {
+        const v = await directVoice(context, given);
+        return findIn(v.open({ variant }), node => node.type === "setup" && String(node.props.title).startsWith("voice_ui.setup_")).props.needed;
+    };
+    assert.equal(await needed({}, "rvc"), false, "runtime, model and the managed microphone: nothing missing");
+    assert.equal(await needed({ directState: { observation_id: "1", settings: { ...rvcSaved, rvc_runtime: "" } } }, "rvc"), true, "no runtime");
+    assert.equal(await needed({ directState: { observation_id: "1", settings: { ...rvcSaved, rvc_model: "" } } }, "rvc"), true, "no model");
+    assert.equal(await needed({ directState: { observation_id: "1", settings: { ...rvcSaved, rvc_model: "voice.onnx" } } }, "rvc"), true, "not an RVC model");
+    assert.equal(await needed({ settings: { routing: "direct", monitor: "off" } }, "rvc"), true, "no route for the voice");
+    // Before the first state, the route is not known: only what is saved counts.
+    assert.equal(await needed({ settings: { routing: "direct" }, directState: { settings: rvcSaved } }, "rvc"), false);
+    // Input forwarding is optional, in the RVC page's 「詳細設定」, and the saved mode is forwarding
+    // until RVC is chosen: its setup is never needed, even without a route.
+    const forwarding = { ...rvcSaved, mode: "passthrough", rvc_runtime: "", rvc_model: "" };
+    assert.equal(await needed({ settings: { routing: "direct" } }, "legacy"), false);
+    assert.equal(await needed({ settings: { routing: "direct" }, directState: { observation_id: "1", settings: forwarding } }, "legacy"), false);
 });

@@ -283,6 +283,20 @@ test("the voice input is found on the RVC page by its words", async () => {
     }
 });
 
+// #1308 ★1, N-13: each input's speech recognition model is found by its fields' names, in both
+// languages, where the fields are (「聞き取りのモデル」 found nothing before).
+test("each input's speech recognition model is found by its fields' names", async () => {
+    for (const language of ["en", "ja"]) {
+        const s = await loadSearch({ language, models: { models: [] }, settings: null });
+        const t = tOf(language);
+        for (const query of [t("source_models.mic"), t("realtime.listening_model"), t("source_models.title")]) {
+            assert.deepEqual(s.search(searchable(query)).filter(result => result.setting_id === "source_models")
+                .map(result => [result.tab, result.label, result.desc, result.tab_label]),
+                [["transcription", t("source_models.title"), t("source_models.help"), menuName(language, "transcription")]], `${language} ${query}`);
+        }
+    }
+});
+
 test("the real-time recognition is found by its words and by the languages its models and sources use", async () => {
     const models = { models: [{ languages: ["ko"] }, { languages: ["de", ""] }, { name: "no languages" }, null] };
     const settings = { mic: { language: "auto" }, speaker: { language: "fr" } };
@@ -440,7 +454,7 @@ test("an experimental feature without a description is found by its label alone"
 // the words of a button or row that leads elsewhere, a page's notice. Found, they would lead nowhere.
 const NOT_RESULTS = ["hotkeys.input_placeholder", "hotkeys.unassigned_placeholder", "hotkeys.disabled_notice", "hotkeys.error_in_use",
     "hotkeys.error_failed_to_register_at_launch", "hotkeys.error_failed_to_register_all", "hotkeys.error_window_restore_failed",
-    "hotkeys.error_window_minimize_failed", "vr.hmd", "vr.left_hand", "vr.right_hand", "vrchat.tts_output_action", "device.mute_sync_action",
+    "hotkeys.error_window_minimize_failed", "vr.hmd", "vr.left_hand", "vr.right_hand", "device.none_found", "vrchat.tts_output_action", "device.mute_sync_action",
     "vrchat.tts_output_pointer", "device.mute_sync_pointer", "experimental_features.notice", "experimental_features.empty",
     "translation.setup_downloaded", "translation.setup_not_downloaded", "translation.setup_unavailable", "translation.provider_in_use",
     "translation.provider_ready", "translation.provider_not_set", "transcription.timing_status", "translation.download_unavailable",
@@ -545,7 +559,7 @@ const BUILT_IN_CODE: Readonly<Record<string, Built>> = {
         [`\`config_page.translation.retired_models_folder.\${name}\``, "<FormRow group label={t(key(\"label\"))}"]]],
     ...Object.fromEntries(["url", "auth_key"].map(field => [`openai_compatible_${field}`,
         [["translation/Translation.tsx", ['provider="openai_compatible" section="translation"']], CREDENTIALS]])),
-    rvc_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="rvc" />']],
+    rvc_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="rvc" monitor={false} />']],
         ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],
     ...Object.fromEntries(["stop_voice", "toggle_voice_mute"].map(id => [id,
         [["hotkeys/Hotkeys.tsx", [`["${id}", t("config_page.hotkeys.${id}.label")]`, "hotkey_id={hotkey_id}"]]]])),

@@ -1,5 +1,6 @@
-import { takeInlineRefusal } from "./configs/fieldErrors.ts";
 import { useTranscriptionConsent } from "./transcription/useTranscriptionConsent";
+import { useRecognitionFix } from "./transcription/useRecognitionFix";
+import { recognitionFixOf } from "./transcription/recognitionFix";
 import { useTranslationSetup } from "./translation/useTranslationSetup";
 import { useOcrSetup } from "./ocr/useOcrSetup";
 import { createElement } from "react";
@@ -45,6 +46,9 @@ export interface BackendErrorReport {
     data: unknown;
     endpoint: string;
     result: unknown;
+    // A field waits for this answer and says the refusal itself (fieldErrors.ts); the receiving
+    // side has already ended that wait.
+    saidInline?: boolean;
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
@@ -76,7 +80,7 @@ const CLOUD_TRANSCRIPTION_BASES = Object.fromEntries(CLOUD_TRANSCRIPTION_ENGINES
 const cloudTranscriptionBase = (key: string | undefined): CloudTranscriptionBase | undefined =>
     key === undefined ? undefined : CLOUD_TRANSCRIPTION_BASES[key];
 
-const UI_OWNED_SETTINGS = new Set(["main_window_geometry", "message_box_ratio"]);
+const UI_OWNED_SETTINGS = new Set(["main_window_geometry", "settings_window_geometry", "message_box_ratio"]);
 
 const ENDPOINT_URL_ERRORS = new Set([
     "CONNECTION_LMSTUDIO_URL_INVALID",
@@ -110,6 +114,7 @@ export const _useBackendErrorHandling = () => {
     const { updateMicThresholdCheckStatus, updateSpeakerThresholdCheckStatus } = useVolume();
     const transcription = useTranscription();
     const transcriptionConsent = useTranscriptionConsent();
+    const recognitionFix = useRecognitionFix();
     const translationSetup = useTranslationSetup();
     const ocrSetup = useOcrSetup();
     const {
@@ -188,11 +193,11 @@ export const _useBackendErrorHandling = () => {
         updateIsLMStudioConnected,
     } = useLLMConnection();
 
-    const errorHandling_Backend = ({error_code, message, data, endpoint, result}: BackendErrorReport) => {
+    const errorHandling_Backend = ({error_code, message, data, endpoint, result, saidInline = false}: BackendErrorReport) => {
         // A settings field that saves by itself says the refusal of its own save under the field
         // (#1111), so its notice is not shown as well. Everything else here, such as putting back
         // the kept value, runs.
-        const showNotification_Error: typeof notifyError = takeInlineRefusal(endpoint) ? () => undefined : notifyError;
+        const showNotification_Error: typeof notifyError = saidInline ? () => undefined : notifyError;
         // The sidecar's `message` is English for the log; show the UI language
         // when a translation exists for the code.
         const key = `backend_errors.${error_code}`;
@@ -223,6 +228,17 @@ export const _useBackendErrorHandling = () => {
                 // Nothing was started or stopped; only the switch has to show what is saved.
                 showNotification_Error(localized, { category_id: error_code });
                 asyncStdoutToPython("/get/data/overlay_vr_panel");
+                break;
+            case "STEAMVR_AUTO_LAUNCH_UNAVAILABLE":
+                // SteamVR stopped before the change reached it: the switch reads SteamVR again
+                // and says why it cannot be pressed (#1384).
+                showNotification_Warning(localized, { category_id: error_code });
+                asyncStdoutToPython("/get/data/steamvr_auto_launch");
+                break;
+            case "STEAMVR_AUTO_LAUNCH_FAILED":
+                // SteamVR refused the change: the switch shows what SteamVR holds now.
+                showNotification_Error(localized, { category_id: error_code });
+                asyncStdoutToPython("/get/data/steamvr_auto_launch");
                 break;
             case "OVERLAY_FONT_NOT_FOUND":
                 // The saved font stays; the list shows it again.
@@ -302,6 +318,13 @@ export const _useBackendErrorHandling = () => {
             case "TRANSCRIPTION_SEND_NOT_READY":
             case "TRANSCRIPTION_RECEIVE_NOT_READY": {
                 (error_code === "TRANSCRIPTION_SEND_NOT_READY" ? updateTranscriptionSendStatus : updateTranscriptionReceiveStatus)(false);
+                // Missing models or a language the model does not take: the main screen offers the
+                // fix where the switch is, instead of a notice that names a settings page (#1225).
+                const fix = recognitionFixOf(endpoint, fieldOf(result, "details"));
+                if (fix) {
+                    recognitionFix.open(fix);
+                    return;
+                }
                 const named = fieldOf(fieldOf(result, "details"), "reason");
                 const reason = typeof named === "string" ? named : "";
                 showNotification_Error(t(`realtime_toggle.${reason || "generic"}`, {

@@ -37,7 +37,8 @@ async function apiEntries(context: TestContext, given: Partial<Catalog> = {}, op
         "../../../../../../logics/transcription/transcriptionCatalog.ts": transcriptionCatalog,
         "../../../../../../logics/translation/translationCatalog.ts": translationCatalog,
         "../../../../../../logics/common/endpointPrivacy": endpointPrivacy,
-        "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "catalog-list", useCatalogLayout: () => options.layout ?? "list" },
+        "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "catalog-list", CatalogState: "catalog-state",
+            useCatalogLayout: () => options.layout ?? "list" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../_components/hint/Hint": { useHintDescriptions: () => options.hints ?? false },
         "../_components/lead/Lead": { Lead: "lead" },
@@ -69,7 +70,10 @@ const textOf = (value: unknown): string => {
     return node ? textOf(node.props.children) : "";
 };
 const ofType = (tree: unknown, type: unknown) => nodesIn(tree).filter(node => node.type === type);
-const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => node.type === kitStandIns.Button && textOf(node) === words, `the button ${words}`);
+// A button by its words: the kit's, or one of the kit's confirmation inside a card.
+const BUTTONS: unknown[] = [kitStandIns.Button, kitStandIns.InlineConfirmTrigger, kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction];
+const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => BUTTONS.includes(node.type) && textOf(node) === words, `the button ${words}`);
+const isConfirm = (node: TreeNode) => node.type === kitStandIns.InlineConfirmContent;
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
 
 test("the part asks for the entries when it opens and again on a new connection, and says a failure in its own words or the general ones", async context => {
@@ -108,31 +112,35 @@ test("a card says it is the user's, its state, where it points, its model and wh
         const element = a.part("EntryCard");
         return a.draw(element.type, { item: entry, layout });
     };
-    const badges = (node: TreeNode) => ofType(node, "span").filter(span => span.props["data-tone"] !== undefined).map(span => [span.props["data-tone"], textOf(span), classesOf(span).length]);
+    // The badges in their order: the user's own (the kit's Badge, dashed), and the state (the catalogs' state badge).
+    const badges = (node: TreeNode) => nodesIn(node).filter(badge => badge.type === kitStandIns.Badge || badge.type === "catalog-state")
+        .map(badge => badge.type === "catalog-state" ? ["state", badge.props.state, textOf(badge)] : [`${badge.props.tone} ${badge.props.variant}`, textOf(badge)]);
     let shown = draw(item("a"));
-    assert.deepEqual([shown.type, shown.props["data-catalog-item"], shown.props["data-status"], shown.props.tabIndex, shown.props.role, shown.props["aria-label"]],
-        ["li", "a", "ready", -1, "group", "API a"]);
-    assert.deepEqual(ofType(shown, "strong").map(textOf), ["API a"]);
-    assert.deepEqual(badges(shown), [["own", "translation_catalog.badge.user", 1], ["ready", "translation_catalog.state.ready", 2]]);
+    // The kit's Card, an item of the list, not the one in use.
+    assert.deepEqual([shown.type, shown.props.as, shown.props.active, shown.props["data-catalog-item"], shown.props["data-status"], shown.props.tabIndex,
+        shown.props.role, shown.props["aria-label"]], [kitStandIns.Card, "li", false, "a", "ready", -1, "group", "API a"]);
+    assert.deepEqual(ofType(shown, kitStandIns.CardTitle).map(textOf), ["API a"]);
+    assert.deepEqual(badges(shown), [["strong dashed", "translation_catalog.badge.user"], ["state", "ready", "translation_catalog.state.ready"]]);
     const facts = (node: TreeNode) => ofType(node, "div").filter(row => find(row, inner => inner.type === "dt") !== null && ofType(row, "div").length === 1)
         .map(row => [textOf(findIn(row, inner => inner.type === "dt")), textOf(findIn(row, inner => inner.type === "dd"))]);
     assert.deepEqual(facts(shown), [["translation_catalog.fact.url", "https://a.example/v1"], ["translation_catalog.fact.model", "whisper-1"], ["translation_catalog.fact.key", "translation_catalog.key_kept"]]);
     assert.equal(findIn(shown, node => node.type === "catalog-facts").props.layout, "list");
-    assert.equal(classesOf(findIn(shown, node => node.type === "dl")).length, 2, "the facts in their place on the card");
+    assert.deepEqual(classesOf(findIn(shown, node => node.type === "dl")), ["facts"], "the catalogs' facts");
     assert.deepEqual(ofType(shown, "p").map(textOf), []);
     // In the grid the mark is under the name.
-    assert.deepEqual(badges(draw(item("a"), "grid")), [["ready", "translation_catalog.state.ready", 2], ["own", "translation_catalog.badge.user", 1]]);
+    assert.deepEqual(badges(draw(item("a"), "grid")), [["state", "ready", "translation_catalog.state.ready"], ["strong dashed", "translation_catalog.badge.user"]]);
     // No model: the first the server offers. A key kept only until the app closes, or none.
     shown = draw(item("b", { model: "", has_key: false, key_in_memory: true }));
     assert.deepEqual(facts(shown).slice(1), [["translation_catalog.fact.model", "translation_catalog.model_first"], ["translation_catalog.fact.key", "translation_catalog.key_memory"]]);
     assert.deepEqual(ofType(shown, "p").map(node => [node.props.role, textOf(node)]), [[undefined, "translation_catalog.key_memory_help"]]);
     shown = draw(item("c", { has_key: false }));
-    assert.deepEqual([shown.props["data-status"], badges(shown)[1], facts(shown)[2][1]], ["no_key", ["missing", "translation_catalog.state.no_key", 2], "translation_catalog.key_none"]);
+    assert.deepEqual([shown.props["data-status"], badges(shown)[1], facts(shown)[2][1]], ["no_key", ["state", "missing", "translation_catalog.state.no_key"], "translation_catalog.key_none"]);
     assert.deepEqual(ofType(shown, "p").map(node => [node.props.role, textOf(node)]), [["alert", "translation_catalog.state_help.no_key"]]);
     shown = draw(item("d", { status: "unsupported" }));
-    assert.deepEqual([badges(shown)[1], ofType(shown, "p").map(textOf)], [["unsupported", "translation_catalog.state.unsupported", 2], ["translation_catalog.state_help.unsupported"]]);
+    assert.deepEqual([badges(shown)[1], ofType(shown, "p").map(textOf)], [["state", "unsupported", "translation_catalog.state.unsupported"], ["translation_catalog.state_help.unsupported"]]);
     shown = draw(item("e", { in_use: true }));
-    assert.deepEqual([badges(shown)[1], ofType(shown, "p").map(textOf)], [["in_use", "translation_catalog.state.in_use", 2], []]);
+    // The entry in use carries the active frame.
+    assert.deepEqual([shown.props.active, badges(shown)[1], ofType(shown, "p").map(textOf)], [true, ["state", "in_use", "translation_catalog.state.in_use"], []]);
 });
 
 test("Use points the custom Whisper server at a ready entry, and Remove asks first in the card", async context => {
@@ -142,8 +150,11 @@ test("Use points the custom Whisper server at a ready entry, and Remove asks fir
     let shown = card();
     const use = buttonNamed(shown, "config_page.transcription.api_entries.use");
     assert.deepEqual([use.props.tone, use.props.disabled], ["primary", false]);
-    // Remove takes something away: the kit's danger, here and when it asks first.
-    assert.equal(buttonNamed(shown, "translation_catalog.remove").props.tone, "danger");
+    // Remove takes something away: the kit's danger, here and when it asks first. It opens the
+    // kit's confirmation inside the card (H-07), which returns the focus to it after the way back.
+    assert.deepEqual([buttonNamed(shown, "translation_catalog.remove").type, buttonNamed(shown, "translation_catalog.remove").props.tone],
+        [kitStandIns.InlineConfirmTrigger, "danger"]);
+    assert.ok(find(findIn(shown, node => node.type === kitStandIns.InlineConfirm, "the root"), node => textOf(node) === "translation_catalog.remove"));
     const help = findIn(shown, node => node.type === "span" && node.props.id === use.props["aria-describedby"]);
     assert.deepEqual([help.props.hidden, textOf(help)], [true, "config_page.transcription.api_entries.use_help"]);
     use.props.onClick();
@@ -156,20 +167,21 @@ test("Use points the custom Whisper server at a ready entry, and Remove asks fir
     a.state.pending = null;
     buttonNamed(card(), "translation_catalog.remove").props.onClick();
     shown = card();
-    const confirm = findIn(shown, node => node.type === "div" && node.props.role === "group");
-    assert.deepEqual([confirm.props["aria-label"], ofType(confirm, "p").map(textOf)], [`translation_catalog.remove_confirm_label {"name":"API a"}`,
-        ["config_page.transcription.api_entries.remove_confirm"]]);
-    assert.equal(buttonNamed(confirm, "translation_catalog.back").props.autoFocus, true);
-    assert.deepEqual([buttonNamed(confirm, "translation_catalog.back").props.tone, buttonNamed(confirm, "translation_catalog.remove_do").props.tone], [undefined, "danger"]);
+    const confirm = findIn(shown, isConfirm);
+    assert.deepEqual([confirm.props["aria-label"], ofType(confirm, kitStandIns.InlineConfirmDescription).map(textOf)],
+        [`translation_catalog.remove_confirm_label {"name":"API a"}`, ["config_page.transcription.api_entries.remove_confirm"]]);
+    // The way back: the kit's, plain and focused when it opens; the removal: the kit's danger one.
+    assert.deepEqual([buttonNamed(confirm, "translation_catalog.back").type, buttonNamed(confirm, "translation_catalog.remove_do").type],
+        [kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction]);
     buttonNamed(confirm, "translation_catalog.back").props.onClick();
-    assert.equal(find(card(), node => node.props?.role === "group" && node.type === "div"), null);
+    assert.equal(find(card(), isConfirm), null);
     buttonNamed(card(), "translation_catalog.remove").props.onClick();
     a.state.pending = { endpoint: "/run/use_transcription_catalog_entry" };
     assert.equal(buttonNamed(card(), "translation_catalog.remove_do").props.disabled, true);
     a.state.pending = null;
     buttonNamed(card(), "translation_catalog.remove_do").props.onClick();
     assert.deepEqual(a.sent.at(-1), ["/run/remove_transcription_catalog_entry", { id: "a" }]);
-    assert.equal(find(card(), node => node.props?.role === "group" && node.type === "div"), null);
+    assert.equal(find(card(), isConfirm), null);
 });
 
 test("the add form names its fields, offers the protocols the backend has, and says what is sent once the entry is used", async context => {
@@ -189,10 +201,12 @@ test("the add form names its fields, offers the protocols the backend has, and s
     assert.deepEqual([url.type, url.mono, url.maxLength, url.spellCheck, url.placeholder], ["url", true, 2048, false, "http://192.168.1.10:8000/v1"]);
     assert.deepEqual([model.type, model.mono, model.maxLength, model.spellCheck, model.placeholder], [undefined, undefined, 200, false, "translation_catalog.placeholder.model"]);
     assert.deepEqual([key.type, key.mono, key.autoComplete, key.spellCheck, key["aria-describedby"]], ["password", true, "off", false, undefined]);
-    const protocol = findIn(tree, node => node.type === "select").props;
+    const protocol = findIn(tree, node => node.type === kitStandIns.Select).props;
     assert.deepEqual([protocol.value, protocol.disabled], ["deepgram", false]);
-    assert.deepEqual(ofType(tree, "option").map(option => [option.props.value, textOf(option)]), [["deepgram", "config_page.transcription.api_entries.protocol.deepgram"],
+    assert.deepEqual(ofType(tree, kitStandIns.SelectOption).map(option => [option.props.value, textOf(option)]), [["deepgram", "config_page.transcription.api_entries.protocol.deepgram"],
         ["openai_compatible", "config_page.transcription.api_entries.protocol.openai_compatible"]]);
+    // D-14 (decided on 2026-11-25): the protocol is the kit's Select, with the kit's options.
+    assert.deepEqual([...ofType(tree, "select"), ...ofType(tree, "option")], []);
     const lead = findIn(tree, node => node.type === "lead").props;
     assert.deepEqual([lead.id, lead.text, lead.details], [url["aria-describedby"], "config_page.transcription.api_entries.url_lead", "translation_catalog.url_details"]);
     const row = findIn(tree, node => node.type === "div" && find(node, inner => inner.type === kitStandIns.Button) !== null && [node.props.children].flat().length === 1);
@@ -205,10 +219,10 @@ test("the add form names its fields, offers the protocols the backend has, and s
     assert.equal(ofType(tree, kitStandIns.TextField)[1].props["aria-describedby"], `${lead.id} ${warning.props.id}`);
     // One protocol or none known: nothing to choose, the default one.
     const one = await apiEntries(context, { catalog: { api: [], protocols: ["absent_kind"] } });
-    const select = findIn(one.form(), node => node.type === "select").props;
-    assert.deepEqual([select.value, select.disabled, ofType(one.form(), "option").map(textOf)], ["absent_kind", true, ["absent_kind"]], "a protocol without words is named as it is");
+    const select = findIn(one.form(), node => node.type === kitStandIns.Select).props;
+    assert.deepEqual([select.value, select.disabled, ofType(one.form(), kitStandIns.SelectOption).map(textOf)], ["absent_kind", true, ["absent_kind"]], "a protocol without words is named as it is");
     const none = await apiEntries(context, { catalog: { api: [], protocols: [] } });
-    assert.deepEqual([findIn(none.form(), node => node.type === "select").props.value, ofType(none.form(), "option").map(option => option.props.value)], ["openai_compatible", ["openai_compatible"]]);
+    assert.deepEqual([findIn(none.form(), node => node.type === kitStandIns.Select).props.value, ofType(none.form(), kitStandIns.SelectOption).map(option => option.props.value)], ["openai_compatible", ["openai_compatible"]]);
     // On a page that shows descriptions as hints, what to fill in is the title's hint.
     const hinted = await apiEntries(context, {}, { hints: true });
     const fold = hinted.form();
@@ -230,7 +244,7 @@ test("the form refuses what cannot pass, then sends the entry, and clears only o
     type(1, "https://asr.example/v1");
     type(2, "whisper-large");
     type(3, " key ");
-    findIn(a.form(), node => node.type === "select").props.onChange({ target: { value: "deepgram" } });
+    findIn(a.form(), node => node.type === kitStandIns.Select).props.onChange({ target: { value: "deepgram" } });
     buttonNamed(a.form(), "translation_catalog.add_do").props.onClick();
     assert.equal(problem(), null);
     assert.deepEqual(a.sent.at(-1), [REGISTER, { name: "Mine", protocol: "deepgram", url: "https://asr.example/v1", model: "whisper-large", auth_key: "key" }]);
@@ -254,7 +268,7 @@ test("the form refuses what cannot pass, then sends the entry, and clears only o
     a.form();
     a.state.pending = null;
     a.form();
-    assert.deepEqual([...ofType(a.form(), kitStandIns.TextField).map(node => node.props.value), findIn(a.form(), node => node.type === "select").props.value],
+    assert.deepEqual([...ofType(a.form(), kitStandIns.TextField).map(node => node.props.value), findIn(a.form(), node => node.type === kitStandIns.Select).props.value],
         ["", "", "", "", "openai_compatible"]);
     // What is typed next stays.
     type(0, "Next");
@@ -278,4 +292,25 @@ test("Enter in a field adds as a form would, except while something is sent; Ent
     key("Enter", { tagName: "INPUT" });
     assert.equal(prevented, 2);
     assert.equal(a.sent.some(call => call[0] === REGISTER), false);
+});
+
+// D-14 and H-07 on one page: the add form's protocol is the kit's Select and a card asks before a
+// removal with the kit's confirmation inside it. Asking in a card leaves the form's choice as it
+// is, and while the removal is sent the form's list waits too, as all of the page's requests do.
+test("the form's protocol list and a card's confirmation work side by side", async context => {
+    const a = await apiEntries(context, { catalog: { api: [item("a")], protocols: ["deepgram", "openai_compatible"] } });
+    const protocol = () => findIn(a.form(), node => node.type === kitStandIns.Select, "the protocol list").props;
+    protocol().onChange({ target: { value: "openai_compatible" } });
+    assert.deepEqual([protocol().value, protocol().disabled], ["openai_compatible", false]);
+    const element = a.part("EntryCard"), runtime = hooks();
+    const card = () => a.draw(element.type, { item: item("a"), layout: "list" }, runtime);
+    buttonNamed(card(), "translation_catalog.remove").props.onClick();
+    assert.ok(find(card(), isConfirm), "the card asks first");
+    assert.deepEqual([protocol().value, protocol().disabled], ["openai_compatible", false], "the form keeps its choice");
+    buttonNamed(card(), "translation_catalog.remove_do").props.onClick();
+    assert.deepEqual(a.sent.at(-1), ["/run/remove_transcription_catalog_entry", { id: "a" }]);
+    a.state.pending = { endpoint: "/run/remove_transcription_catalog_entry" };
+    assert.deepEqual([protocol().value, protocol().disabled], ["openai_compatible", true], "the list waits while the removal is sent");
+    a.state.pending = null;
+    assert.equal(protocol().disabled, false);
 });
