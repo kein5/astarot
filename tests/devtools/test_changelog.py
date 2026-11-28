@@ -146,6 +146,26 @@ class RenderTest(unittest.TestCase):
         text = self.section([commit("feat", "list the models", id_="c" * 40, files=["tools/models.py"])])
         self.assertIn(f"#### Features\n\n- **dev:** List the models ([ccccccc]({REPO}/commit/{'c' * 40}))", text)
 
+    def test_the_entries_the_rules_labelled_are_listed_for_the_writer(self):
+        ruled = []
+        self.section([
+            commit("feat", "show the panel", scope="ui", id_="1" * 40),
+            commit("docs", "describe the queue", id_="2" * 40, files=["docs/spec/queue.md"]),
+            commit("fix", "keep the queue", id_="3" * 40, files=["src-ui/queue.ts"]),
+            commit("fix", "keep the queue", id_="4" * 40, files=["src-ui/queue.ts"]),
+        ], ruled=ruled)
+        # In the order of the section, one line per entry; the commit with a scope is not listed.
+        self.assertEqual(ruled, [cl.RuledEntry("ui", "files", "Keep the queue", ("3" * 40, "4" * 40)),
+                                 cl.RuledEntry("spec", "files", "Describe the queue", ("2" * 40,))])
+        self.assertEqual(cl.ruled_report(ruled), "\n".join([
+            "2 entries have no scope; changelog_areas.toml gave the labels. Check them in the section:",
+            "  - ui (files): Keep the queue (3333333, 4444444)",
+            "  - spec (files): Describe the queue (2222222)",
+            "",
+        ]))
+        self.assertTrue(cl.ruled_report(ruled[:1]).startswith("1 entry has no scope;"))
+        self.assertEqual(cl.ruled_report([]), "")
+
 
 class AreaTest(unittest.TestCase):
     """The label of an entry whose commit has no scope (tools/changelog_areas.toml)."""
@@ -202,6 +222,20 @@ class AreaTest(unittest.TestCase):
         self.assertEqual(self.label("docs", "explain"), "docs")
         self.assertEqual(self.label("feat", "add"), self.areas.fallback)
         self.assertEqual(self.label("feat", "add", "a-file-no-entry-names"), self.areas.fallback)
+
+    def test_each_rule_names_itself(self):
+        def rule(type_, summary, *files, scope=None):
+            return self.areas.decide(commit(type_, summary, scope=scope, files=files))[1]
+
+        self.assertEqual(rule("docs", "explain", "docs/spec/a.md", scope="ui"), "scope")
+        self.assertEqual(rule("ci", "bump actions/checkout from 4.4.0 to 7.0.1"), "summary")
+        self.assertEqual(rule("docs", "describe the queue", "docs/spec/a.md"), "files")
+        self.assertEqual(rule("test", "pin the edges", "native/transcription/src/a.rs", "native/tts/src/b.rs"), "group")
+        self.assertEqual(rule("ci", "name the workflows", ".github/workflows/build-linux.yml",
+                              ".github/workflows/pages.yml"), "type")
+        self.assertEqual(rule("fix", "keep the window", "src-ui/window.ts", "src-tauri/src/window.rs"), "most files")
+        self.assertEqual(rule("docs", "explain"), "type")
+        self.assertEqual(rule("feat", "add"), "fallback")
 
     def test_every_label_is_one_the_changelog_already_uses(self):
         used = set(re.findall(r"^- \*\*([^*]+):\*\* ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
@@ -516,6 +550,15 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"- \*\*spec:\*\* Describe the queue \(\[[0-9a-f]{7}\]")
         self.assertRegex(result.stdout, r"- \*\*ui:\*\* Show the flow \(")
+        # The writer sees the labels the rules gave on stderr; the section on stdout stays as it is.
+        self.assertIn("entries have no scope; changelog_areas.toml gave the labels", result.stderr)
+        self.assertRegex(result.stderr, r"  - spec \(files\): Describe the queue \([0-9a-f]{7}\)")
+        self.assertNotIn("Show the flow", result.stderr)
+        self.assertNotIn("no scope", result.stdout)
+        write = self.run_tool("write", "--date", "2026-11-14")
+        self.assertEqual(write.returncode, 0, write.stderr)
+        self.assertIn("wrote the section for 0.2.0", write.stdout)
+        self.assertRegex(write.stderr, r"  - spec \(files\): Describe the queue \(")
 
     def test_the_output_is_utf8_on_a_console_that_is_not(self):
         # A Windows console's code page (cp1252 on the CI runners) cannot encode Japanese, which a

@@ -156,7 +156,7 @@ Start from the type, then check what the change does for users. Add a `Changelog
 
 Release commits (`chore(release): ...`) and merge commits are left out. The same summary twice becomes one line with both commits linked.
 
-Each line starts with its area in bold, such as `**ui:**`. It is the commit's scope. A commit without a scope gets a label that [tools/changelog_areas.toml](tools/changelog_areas.toml) gives it: first from a pattern in its summary, then from the area most of its files are in, then from its type. The label only names the area; it never moves a line to another heading. When a label does not fit, give the commit a scope, or change the line in `CHANGELOG.md` when you read the section.
+Each line starts with its area in bold, such as `**ui:**`. It is the commit's scope. A commit without a scope gets a label that [tools/changelog_areas.toml](tools/changelog_areas.toml) gives it: first from a pattern in its summary, then from the area most of its files are in, then from its type. The label only names the area; it never moves a line to another heading. `write` and `print` list the lines labelled this way on stderr, with the rule that gave each label, so check those first when you read the section. When a label does not fit, give the commit a scope, or change the line in `CHANGELOG.md`.
 
 ### GitHub Releases
 
@@ -343,7 +343,7 @@ CI はすべての PR のコミットと、`develop` と `main` に push した�
 
 リリースのコミット（`chore(release): ...`）とマージコミットは載せません。同じ要約が 2 回あると、両方のコミットへのリンクを付けた 1 行になります。
 
-各行の先頭には、`**ui:**` のように領域を太字で書きます。これはコミットのスコープです。スコープのないコミットには、[tools/changelog_areas.toml](tools/changelog_areas.toml) が決めるラベルを付けます。まず要約の中の決まった語から、次にファイルの多くがある領域から、最後にコミットの種別から決めます。ラベルは領域を示すだけで、行を別の見出しへ移すことはありません。ラベルが合わないときは、コミットにスコープを付けるか、節を読むときに `CHANGELOG.md` の行を直します。
+各行の先頭には、`**ui:**` のように領域を太字で書きます。これはコミットのスコープです。スコープのないコミットには、[tools/changelog_areas.toml](tools/changelog_areas.toml) が決めるラベルを付けます。まず要約の中の決まった語から、次にファイルの多くがある領域から、最後にコミットの種別から決めます。ラベルは領域を示すだけで、行を別の見出しへ移すことはありません。`write` と `print` は、こうしてラベルを付けた行を、ラベルを決めた規則と一緒に標準エラーへ並べます。節を読むときは、その行から確かめます。ラベルが合わないときは、コミットにスコープを付けるか、`CHANGELOG.md` の行を直します。
 
 ### GitHub のリリース
 

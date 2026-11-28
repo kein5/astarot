@@ -16,7 +16,8 @@ CONTRIBUTING.md, "Changelog and releases".
 
 Each entry starts with its area in bold: the commit's scope, or for a commit without one the label
 that tools/changelog_areas.toml gives it from its summary and its files. The label only names the
-area; the type, the scope and the footers alone decide the heading.
+area; the type, the scope and the footers alone decide the heading. `write` and `print` list the
+entries labelled that way on stderr, for the writer to check first.
 
 scaffold-notes starts the hand-written notes of a stable release in the format of
 docs/release-notes/README.md. It reads the same commits as `print` and lists, under the internal
@@ -219,22 +220,28 @@ class Areas:
 
     def label(self, commit):
         """The commit's scope, or the label its summary and files give (see changelog_areas.toml)."""
+        return self.decide(commit)[0]
+
+    def decide(self, commit):
+        """(label, rule): the rule is "scope" for a commit with a scope, or the rule of
+        changelog_areas.toml that gave the label: "summary", "files", "group", "type", "most files"
+        or "fallback"."""
         if commit.scope:
-            return commit.scope
+            return commit.scope, "scope"
         for pattern, label, types in self.kinds:
             if (types is None or commit.type in types) and pattern.search(commit.summary):
-                return label
+                return label, "summary"
         files = self.counted(commit)
         if not files:
-            return self.defaults.get(commit.type, self.fallback)
+            return (self.defaults[commit.type], "type") if commit.type in self.defaults else (self.fallback, "fallback")
         # Counter keeps the first label seen ahead of a later one with as many files.
         top, count = Counter(self.file_label(path) for path in files).most_common(1)[0]
         if count * 2 > len(files):
-            return top
+            return top, "files"
         for label, patterns in self.groups:
             if sum(any(path_matches(pattern, path) for pattern in patterns) for path in files) * 2 > len(files):
-                return label
-        return self.defaults.get(commit.type, top)
+                return label, "group"
+        return (self.defaults[commit.type], "type") if commit.type in self.defaults else (top, "most files")
 
 
 @functools.lru_cache(maxsize=None)
@@ -250,7 +257,18 @@ def load_areas(path=AREAS_FILE):
         raise ChangelogError(f"{Path(path).name}: {error!r}") from None
 
 
-def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, included=(), areas=None):
+@dataclass(frozen=True)
+class RuledEntry:
+    """An entry whose commit has no scope, with the label changelog_areas.toml gave it."""
+    label: str
+    rule: str
+    summary: str
+    ids: tuple
+
+
+def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, included=(), areas=None, ruled=None):
+    """The section's text. When `ruled` is a list, each entry labelled by changelog_areas.toml is
+    added to it, in the order of the section."""
     areas = areas or load_areas()
     lines = [f"## [{version}] - {date}", ""]
     if previous_tag:
@@ -277,7 +295,10 @@ def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, i
         for heading in present:
             lines += [f"#### {heading}", ""]
             for entry in entries[(group, heading)].values():
-                lines += entry_lines(entry["commit"], entry["ids"], repo_url, label=areas.label(entry["commit"]))
+                label, rule = areas.decide(entry["commit"])
+                if ruled is not None and rule != "scope":
+                    ruled.append(RuledEntry(label, rule, entry_summary(entry["commit"]), tuple(entry["ids"])))
+                lines += entry_lines(entry["commit"], entry["ids"], repo_url, label=label)
             lines.append("")
     return "\n".join(lines)
 
@@ -286,9 +307,24 @@ def breaking_note(commit):
     return commit.footer("breaking change") or commit.footer("breaking-change") if commit.breaking else None
 
 
-def entry_lines(commit, ids, repo_url, label=None):
+def entry_summary(commit):
     summary = commit.summary.strip()
-    summary = summary[:1].upper() + summary[1:]
+    return summary[:1].upper() + summary[1:]
+
+
+def ruled_report(ruled):
+    """The stderr list of the entries whose label came from changelog_areas.toml, or "" for none."""
+    if not ruled:
+        return ""
+    count = f"{len(ruled)} entry has" if len(ruled) == 1 else f"{len(ruled)} entries have"
+    lines = [f"{count} no scope; {AREAS_FILE.name} gave the labels. Check them in the section:"]
+    lines += [f"  - {entry.label} ({entry.rule}): {entry.summary} ({', '.join(id_[:7] for id_ in entry.ids)})"
+              for entry in ruled]
+    return "\n".join(lines) + "\n"
+
+
+def entry_lines(commit, ids, repo_url, label=None):
+    summary = entry_summary(commit)
     label = label or commit.scope
     scope = f"**{label}:** " if label else ""
     links = ", ".join(f"[{sha[:7]}]({repo_url}/commit/{sha})" for sha in ids)
@@ -570,7 +606,7 @@ def commit_files(root, since):
     return files
 
 
-def build_section(root, version, text, date=None):
+def build_section(root, version, text, date=None, ruled=None):
     require_version(version)
     if git(root, "rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
         raise ChangelogError(f"the tag v{version} already exists; set the next version in package.json first")
@@ -578,7 +614,8 @@ def build_section(root, version, text, date=None):
     if not since:
         raise ChangelogError("no earlier release tag (v*) is reachable from HEAD")
     date = section_date(text, version) or date or datetime.date.today().isoformat()
-    return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version))
+    return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version),
+                          ruled=ruled)
 
 
 def merged_pull_requests(root, since):
@@ -698,19 +735,21 @@ def main(argv=None):
                 print(f"CHANGELOG.md has no section for {version} yet: the link at the end uses the date "
                       f"{args.date or 'of today'}; check it after `write`", file=sys.stderr)
         else:
-            section = build_section(root, version, text, args.date)
+            ruled = []
+            section = build_section(root, version, text, args.date, ruled=ruled)
             if args.command == "write" and is_pre_release(version):
                 raise ChangelogError(f"{version} is a pre-release; only stable releases are written to CHANGELOG.md "
                                      "(its release notes come from release-notes)")
             if args.command == "print":
                 sys.stdout.write(section)
-                return 0
-            updated = update_changelog(text, version, section, force=args.force)
-            if updated == text:
-                print(f"CHANGELOG.md already has this section for {version}; nothing changed")
             else:
-                path.write_text(updated, encoding="utf-8", newline="\n")
-                print(f"wrote the section for {version} to CHANGELOG.md")
+                updated = update_changelog(text, version, section, force=args.force)
+                if updated == text:
+                    print(f"CHANGELOG.md already has this section for {version}; nothing changed")
+                else:
+                    path.write_text(updated, encoding="utf-8", newline="\n")
+                    print(f"wrote the section for {version} to CHANGELOG.md")
+            sys.stderr.write(ruled_report(ruled))
     except ChangelogError as error:
         print(f"changelog: {error}", file=sys.stderr)
         return 1
