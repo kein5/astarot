@@ -37,10 +37,11 @@ import { useAppear } from "../kit/index.ts";
 // The settings window (#1236). It shows the settings pages as the main window showed them before:
 // the same pages, read from the same backend run. The main window keeps what runs the app (the
 // hotkeys, Quick Chat, the VR panel, the tray); this window has the settings and the dialogs its
-// pages open.
+// pages open. Its error screen closes only this window: the engine is the main window's, and
+// keeps running (#1335).
 export const SettingsWindowApp = () => (
     <div className={styles.container}>
-        <AppErrorBoundary>
+        <AppErrorBoundary closes="window">
             <KeyEventController />
             <SettingsBackendController />
             <SettingsNavigationController />

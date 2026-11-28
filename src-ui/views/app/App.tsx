@@ -58,7 +58,7 @@ export const App = () => {
 
     return (
         <div className={styles.container}>
-            <AppErrorBoundary >
+            <AppErrorBoundary closes="app">
                 <KeyEventController />
                 <StartPythonController />
                 <WindowCloseController />
