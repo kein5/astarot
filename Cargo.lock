@@ -208,6 +208,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-net-transport"
+version = "0.0.0"
+dependencies = [
+ "httparse",
+ "libc",
+ "rcgen",
+ "rustls",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "astarot-ocr-runtime"
 version = "0.1.0"
 dependencies = [
