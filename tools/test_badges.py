@@ -78,7 +78,8 @@ def parse_ui_metrics(coverage_summary: dict, vitest_results: dict) -> tuple[dict
         suite_failed = suite.get("status") == "failed" or failed > 0
         if "/src-ui/logics/" in name or name.startswith("src-ui/logics/"):
             bucket = unit
-        elif "/src-ui/views/" in name or name.startswith("src-ui/views/"):
+        # Segal's tests (packages/segal) are the kit's components', counted with the views'.
+        elif any(f"/{root}" in name or name.startswith(root) for root in ("src-ui/views/", "packages/segal/")):
             bucket = integration
         else:
             bucket = other

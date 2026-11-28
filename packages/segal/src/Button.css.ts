@@ -1,5 +1,5 @@
 import { recipe, type RecipeVariants } from "@vanilla-extract/recipes";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 import { colourTransition, disabledLook, focusRing } from "./shared.css.ts";
 
 // The button looks of DESIGN.md (#474), as one recipe (#452):

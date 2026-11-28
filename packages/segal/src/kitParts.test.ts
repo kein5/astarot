@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { Ref } from "react";
-import { draw, hooks, loadModule, findIn, nodesIn, setRef, unchecked } from "../../logics/test/hookHarness.ts";
-import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import { draw, hooks, loadModule, findIn, nodesIn, setRef, unchecked } from "../../../src-ui/logics/test/hookHarness.ts";
+import type { TreeNode } from "../../../src-ui/logics/test/hookHarness.ts";
 
 // The kit's parts drawn with the code they run (kit.test.ts reads their sources and styles): what
 // each gives the element it draws, and what it leaves to the caller. The style recipes stand in

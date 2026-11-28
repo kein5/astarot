@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { findIn, hooks, loadModule, nodesIn, setRef, unchecked } from "../../logics/test/hookHarness.ts";
-import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import { findIn, hooks, loadModule, nodesIn, setRef, unchecked } from "../../../src-ui/logics/test/hookHarness.ts";
+import type { TreeNode } from "../../../src-ui/logics/test/hookHarness.ts";
 import * as model from "./comboboxModel.ts";
 import type { ComboboxGroup, ComboboxOption } from "./comboboxModel.ts";
 

@@ -8,7 +8,7 @@ import type { TranscriptionConsentRequest } from "../../../logics/transcription/
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
 import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // The engine the user chose, and the request it answers.
 type Selection = { engine: string; request: TranscriptionConsentRequest };

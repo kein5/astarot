@@ -1,7 +1,7 @@
 import { keyframes, style } from "@vanilla-extract/css";
 import { vars } from "../../../../theme/vars.css.ts";
 import { loader as loaderRule } from "../../../../common_css/mixins.ts";
-import { focusRing } from "../../../../kit/shared.css.ts";
+import { focusRing } from "astarot-segal/styles";
 
 // The states the switch's parts share (MainFunctionSwitch.tsx gives them to each part).
 export const is_active = style({});

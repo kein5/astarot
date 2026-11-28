@@ -1,6 +1,6 @@
 import { recipe, type RecipeVariants } from "@vanilla-extract/recipes";
 import { style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 import { colourTransition, disabledLook, focusRing } from "./shared.css.ts";
 
 // A button that stays pressed (shadcn/ui's Toggle, on Radix Toggle; D-27, decided on 2026-11-25).

@@ -20,7 +20,7 @@ import { ModelDownloads } from "../config_page/setting_section/setting_box/advan
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
 import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
 import * as fixStyles from "./RecognitionFixController.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // Where Settings shows the speech.cpp models and servers (Transcription.tsx).
 const MODELS_SETTING_ID = "speechcpp_section";

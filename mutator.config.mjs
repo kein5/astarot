@@ -10,12 +10,15 @@
 export default {
     runner: "vitest",
     vitestConfig: "vitest.mutator.config.js",
-    include: ["src-ui/logics/**/*.{ts,tsx}", "src-ui/views/**/*.{ts,tsx}"],
+    // Segal, the UI's kit (packages/segal), is tested with the UI.
+    include: ["src-ui/logics/**/*.{ts,tsx}", "src-ui/views/**/*.{ts,tsx}", "packages/segal/src/**/*.{ts,tsx}"],
     exclude: [
         "src-ui/**/*.test.*",
+        "packages/segal/src/**/*.test.*",
         "src-ui/**/*.d.ts",
         // Styles (vanilla-extract): class names and values, which the tests read as names.
         "src-ui/**/*.css.ts",
+        "packages/segal/src/**/*.css.ts",
         // The tests' harness and data.
         "src-ui/logics/test/**",
         "src-ui/logics/_test_data.ts",

@@ -1,5 +1,5 @@
 import { globalStyle, style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // shadcn/ui's Dialog parts on the native <dialog>, which the app's dialogs use (D-23 of the
 // shadcn/ui inventory decides whether that stays). Opened with showModal(), the dialog keeps the

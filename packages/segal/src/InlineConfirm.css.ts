@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // The confirmation inside a row (InlineConfirm.tsx), as the catalogs' cards drew it in their row of
 // actions: the sentence, then the way back and the removal, on one line while they fit.

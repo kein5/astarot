@@ -89,7 +89,7 @@ test("the words are 4rem high, as the other parts of the header row", async () =
     // Back is the kit's Button at its regular size, 4rem high.
     const tsx = readFileSync(new URL("./Topbar.tsx", import.meta.url), "utf8");
     assert.match(tsx, /<Button className=\{styles\.back\} data-settings-back=""/);
-    const kit = readFileSync(new URL("../../../kit/Button.css.ts", import.meta.url), "utf8");
+    const kit = readFileSync(new URL("../../../../../packages/segal/src/Button.css.ts", import.meta.url), "utf8");
     assert.match(kit, /base: \{[^}]*minHeight: "4rem",/);
     assert.match(kit, /defaultVariants: \{ tone: "plain", size: "regular" \}/);
     assert.doesNotMatch(styleOf(css, "back"), /minHeight|padding|fontSize/, "the bar gives back only its place");

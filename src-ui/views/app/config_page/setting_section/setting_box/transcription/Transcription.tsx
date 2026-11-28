@@ -4,7 +4,7 @@ import { SpeechServers } from "../advanced_settings/SpeechServers";
 import { useRecognitionState } from "../../../../../../logics/setup/useRecognitionState";
 import { useI18n } from "@useI18n";
 import * as styles from "./Transcription.css.ts";
-import { Badge } from "../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 import { RealtimeASRSettings } from "./RealtimeASRSettings";
 import { AsrApiEntries } from "./AsrApiEntries";
 import { AsrServer } from "./AsrServer";

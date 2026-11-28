@@ -11,7 +11,7 @@ import { StableWords } from "../../../../../common_components/stable_words/Stabl
 import { CatalogFacts, CatalogList, CatalogSection, CatalogState } from "./catalogLayout";
 import type { CatalogLayout } from "./catalogLayout";
 import * as styles from "./VoiceSettings.css.ts";
-import { Badge, Card, CardDescription, CardFooter, CardHeader, CardTitle } from "../../../../../kit/index.ts";
+import { Badge, Card, CardDescription, CardFooter, CardHeader, CardTitle } from "astarot-segal";
 
 // The speech engines a user installs and runs themselves (ADR-008), listed beside the models.
 // The app never downloads, installs or starts them: each card sends the user to the official

@@ -38,7 +38,7 @@ test("a render runs its layout effects before its passive ones, each kind in ord
 // what the kit's Button draws when a screen leaves a prop out: a <button type="button"> named
 // data-slot="button", plain and regular.
 test("the kit's stand-in keeps the kit's defaults", () => {
-    const kit = (name: string) => readFileSync(new URL(`../../views/kit/${name}`, import.meta.url), "utf8");
+    const kit = (name: string) => readFileSync(new URL(`../../../packages/segal/src/${name}`, import.meta.url), "utf8");
     assert.match(kit("Button.css.ts"), /defaultVariants: \{ tone: "plain", size: "regular" \}/);
     assert.match(kit("Button.tsx"), /type = "button"/);
     assert.match(kit("Button.tsx"), /data-slot="button"/);

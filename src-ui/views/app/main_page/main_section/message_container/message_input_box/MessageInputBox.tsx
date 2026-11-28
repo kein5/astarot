@@ -12,7 +12,7 @@ import { chatboxOverflowLength } from "../../../../../../logics/common/chatboxLe
 import { CHATBOX_LENGTH_WARNING_ID } from "./ChatboxLengthWarning";
 import { LogFontButtons } from "../log_font_buttons/LogFontButtons";
 import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Textarea } from "../../../../../kit/index.ts";
+import { Textarea } from "astarot-segal";
 import type { MessageLogRow } from "../../../../../../logics/transcription/realtimeCaptionState";
 
 // Enter in the box or a press of the send button. Only a key repeats.

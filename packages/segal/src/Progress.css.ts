@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // A horizontal progress bar (U-05): the look the forms gave their <progress> before it moved into
 // the kit, kept by the decision of 2026-11-25 (D-32). The track and the value are the same palette

@@ -10,7 +10,7 @@ import type { TranslatorStatus } from "@ui_configs";
 import { LOCAL_TRANSLATION_ENGINE_NAME_KEY, translatorLabel } from "../../../../../../../logics/main/translatorLabel.ts";
 import { isAnchorInScrollport, translatorPanelMaxHeight, translatorPopoverSide } from "./translatorPlacement.ts";
 import type { PopoverSide } from "./translatorPlacement.ts";
-import { Button, PopoverContent, ToggleGroup, ToggleGroupItem } from "../../../../../../kit/index.ts";
+import { Button, PopoverContent, ToggleGroup, ToggleGroupItem } from "astarot-segal";
 
 // Space between the rail/button and the popover, and to the window's edges, in rem.
 const GAP = 0.8;

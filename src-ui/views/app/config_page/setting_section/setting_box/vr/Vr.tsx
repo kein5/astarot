@@ -19,7 +19,7 @@ import {
 } from "../_components";
 
 import { ResetButton } from "@common_components";
-import { Button, ToggleGroup, ToggleGroupItem } from "../../../../../kit/index.ts";
+import { Button, ToggleGroup, ToggleGroupItem } from "astarot-segal";
 
 import {
     useVr,

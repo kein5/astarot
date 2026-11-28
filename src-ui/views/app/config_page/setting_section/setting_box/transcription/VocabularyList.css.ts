@@ -26,7 +26,7 @@ globalStyle(`${add} ${addField}`, {
     gap: ".4rem",
 });
 
-// The rows are the kit's compact Item list (views/kit/Item.tsx), which draws them: the written
+// The rows are the kit's compact Item list (packages/segal/src/Item.tsx), which draws them: the written
 // form, its readings and the row's buttons, and the state of each by its look.
 
 // The readings being changed, in their place in the row: the field and its two buttons, the

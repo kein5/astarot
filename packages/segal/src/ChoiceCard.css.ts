@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 import { colourTransition, disabledLook, focusRing } from "./shared.css.ts";
 
 // A choice drawn as a card (U-07 of docs/design/components/hand-built-inventory.md): what the card

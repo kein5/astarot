@@ -9,7 +9,7 @@ import * as styles from "./VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
 
 const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;
 

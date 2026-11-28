@@ -13,7 +13,7 @@ import { EngineReadout } from "./engine_readout/EngineReadout";
 import { LanguageSettings } from "./language_settings/LanguageSettings";
 import { LanguageReadout } from "./language_readout/LanguageReadout";
 import { OpenSettings } from "./open_settings/OpenSettings.tsx";
-import { Button } from "../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 // The top bar's toggle (SidebarCompactModeButton) and the portaled translator list carry these.
 const TOGGLE = "[data-sidebar-toggle]";

@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 import { disabledLook } from "./shared.css.ts";
 
 // The searchable choice (Combobox.tsx): the button is the kit's select field (Field.css.ts), and

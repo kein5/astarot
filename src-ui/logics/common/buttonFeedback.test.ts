@@ -268,7 +268,7 @@ test("main switches block pending repeats but TTS/RVC cancellation remains avail
         "@logics_main": { useIsMainPageCompactMode: () => ({ currentIsMainPageCompactMode: { data: false } }) },
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }) },
         "../../../../../logics/configs/usagePresets.ts": usagePresetsModule,
-        "../../../../kit/index.ts": kitStandIns,
+        "astarot-segal": kitStandIns,
     });
     let calls = 0;
     const props: Partial<ComponentProps<typeof SwitchContainer>> = { currentState: { data: false, state: "pending" }, SvgComponent: icon, toggleFunction: () => { calls++; } };
@@ -394,7 +394,7 @@ test("composer reads history only on explicit recall and sees the latest retaine
         "../../../../../../logics/common/chatboxLength": chatboxLength,
         "./ChatboxLengthWarning": { CHATBOX_LENGTH_WARNING_ID: "chatbox_length_warning" },
         "../log_font_buttons/LogFontButtons": { LogFontButtons: "log-font-buttons" },
-        "../../../../../kit/index.ts": { Textarea: kitStandIns.Textarea },
+        "astarot-segal": { Textarea: kitStandIns.Textarea },
     });
     assert.equal(MessageInputBox.$$typeof, Symbol.for("react.memo"));
     const render = () => findIn(runtime.render(MessageInputBox.type), node => node.type === kitStandIns.Textarea);

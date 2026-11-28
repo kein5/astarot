@@ -6,7 +6,7 @@ import type { AtomState } from "@store";
 import { SliderContainer } from "../_templates/Templates";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as styles from "./Ocr.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 export const OcrRegions = () => {
     const { t } = useI18n();

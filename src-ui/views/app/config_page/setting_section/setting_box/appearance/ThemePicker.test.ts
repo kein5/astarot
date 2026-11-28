@@ -45,7 +45,7 @@ test("every preset and Custom are tiles in one group, the one in use framed and 
     assert.deepEqual(drawn.filter(tile => tile.checked).map(tile => tile.id), ["midnight"]);
     // One radio group named "theme"; each card is named by its theme's name and holds its id, for
     // its place in the page's layout. The kit draws the frame and the check of the one in use from
-    // the radio (kit/ChoiceCard.css.ts), so in use is not said by the frame's colour alone.
+    // the radio (packages/segal/src/ChoiceCard.css.ts), so in use is not said by the frame's colour alone.
     assert.deepEqual(drawn.map(tile => [tile.radio.name, tile.radio.value, tile.radio.className, tile.radio["data-theme-option"]]),
         drawn.map(tile => ["theme", tile.id, "tile", tile.id]));
     assert.deepEqual(drawn.map(tile => tile.radio.title), [...themes.PRESETS.map(preset => `config_page.appearance.theme.presets.${preset.id}`),

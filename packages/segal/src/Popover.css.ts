@@ -1,5 +1,5 @@
 import { recipe, type RecipeVariants } from "@vanilla-extract/recipes";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // A small panel that opens from a button (shadcn/ui's Popover, on Radix; D-25, decided on
 // 2026-11-25): the raised surface with a hairline border, the control radius and the overlay's

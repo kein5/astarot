@@ -171,10 +171,6 @@
     "reason": "A region is an object, null or undefined (its type), and for null or undefined every side falls back to the full region's either way.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:18:30 typeof region === \"object\" -> true"
   },
-  "1dyimpq44q2": {
-    "reason": "useId gives a dialog one id for as long as it is drawn, so the ids made from it never need making again.",
-    "where": "src-ui/views/kit/Dialog.tsx:34:97 [base] -> []"
-  },
   "1egmo4m4roy": {
     "reason": "keyMap maps Alt to itself, and with an empty value parseHotkey falls back to the key, which is the same Alt.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:490:14 \"Alt\" -> \"\""
@@ -527,6 +523,10 @@
     "reason": "A save's answer is used only while the edit counter still equals the one it started with, so counting down changes the counter as surely as counting up.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/vr/Vr.tsx:206:13 editVersion.current++ -> editVersion.current--"
   },
+  "257zy8t3kwf": {
+    "reason": "useId gives a dialog one id for as long as it is drawn, so the ids made from it never need making again.",
+    "where": "packages/segal/src/Dialog.tsx:34:97 [base] -> []"
+  },
   "25k6f1g2t0u": {
     "reason": "Past the checks for false and true, response is a BackendResponse object (StdoutResult is boolean | BackendResponse), so the optional chain never meets null or undefined.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:388:73 ?. -> ."
@@ -719,6 +719,10 @@
     "reason": "matches() reads only the type of each default, so any string works.",
     "where": "src-ui/logics/common/initializationFields.ts:60:66 \"\" -> \"Stryker was here!\""
   },
+  "7cvpqr6759": {
+    "reason": "The first drawing brings the state in step with open either way: started closed while open is true, it is set to open with the same key (it was not leaving), so the content is drawn and nothing leaves.",
+    "where": "packages/segal/src/motion.ts:150:63 open === true -> false"
+  },
   "7v247qiyl0": {
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:397:8 [] -> [\"Stryker was here!\"]"
@@ -831,10 +835,6 @@
     "reason": "With no origin the main screen falls back to your language, the origin it starts with.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:94:27 'your' -> ''"
   },
-  "gmnndhkq1x": {
-    "reason": "The first drawing brings the state in step with open either way: started closed while open is true, it is set to open with the same key (it was not leaving), so the content is drawn and nothing leaves.",
-    "where": "src-ui/views/kit/motion.ts:150:63 open === true -> false"
-  },
   "gtvqcj99lt": {
     "reason": "finishResync returns at once for an endpoint the resync does not wait for, and it waits only for the five reads, which all have a read atom.",
     "where": "src-ui/logics/main/languageMutations.ts:140:9 read -> true"
@@ -926,10 +926,6 @@
   "n0p7w6fey0": {
     "reason": "A missing value only reaches the 24-character test as a short string, and the placeholder is 17 characters, also short.",
     "where": "src-ui/views/vr/VrSettingsRows.tsx:69:37 \"\" -> \"Stryker was here!\""
-  },
-  "n995ej7mm4": {
-    "reason": "left reads nothing from the drawing (it changes the state through an updater), so any list of dependencies that never changes keeps the same function, as the empty one does.",
-    "where": "src-ui/views/kit/motion.ts:162:8 [] -> [\"Stryker was here!\"]"
   },
   "nbcbao9eva": {
     "reason": "Each meter is drawn only for its own source (SliderAndMeter picks it by the same id), so the other half of the label's condition is never taken.",
@@ -1130,5 +1126,9 @@
   "yq17sr96um": {
     "reason": "The effect runs only when the view's key changes, so the key it saw last always differs from the new one.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:176:13 previousView.current === viewKey -> false"
+  },
+  "zmljk8zn7r": {
+    "reason": "left reads nothing from the drawing (it changes the state through an updater), so any list of dependencies that never changes keeps the same function, as the empty one does.",
+    "where": "packages/segal/src/motion.ts:162:8 [] -> [\"Stryker was here!\"]"
   }
 }

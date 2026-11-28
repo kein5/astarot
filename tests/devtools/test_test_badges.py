@@ -66,6 +66,11 @@ class TestBadgesTests(unittest.TestCase):
                     "assertionResults": [{"status": "passed"}, {"status": "failed"}],
                 },
                 {
+                    "name": "/repo/packages/segal/src/kit.test.ts",
+                    "status": "passed",
+                    "assertionResults": [{"status": "passed"}],
+                },
+                {
                     "name": "/repo/tools/i18n_gate/i18n_gate.test.mjs",
                     "status": "passed",
                     "assertionResults": [{"status": "passed"}],
@@ -83,6 +88,7 @@ class TestBadgesTests(unittest.TestCase):
         self.assertEqual(split["unit"]["tests"], 2)
         self.assertFalse(split["integration"]["passed"])
         self.assertEqual(split["integration"]["failed"], 1)
+        self.assertEqual(split["integration"]["files"], 2, "Segal's tests count with the views'")
         self.assertEqual(split["other"]["files"], 1)
 
     def test_rust_coverage_badge_uses_total_lines(self):

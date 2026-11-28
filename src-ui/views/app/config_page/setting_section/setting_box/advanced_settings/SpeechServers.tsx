@@ -15,7 +15,7 @@ import { PathField as PathEntry } from "../_components/path_field/PathField";
 import { pathExample } from "../../../../../../logics/common/pathExample";
 import type { SpeechProfile, SpeechServerName, SpeechServerProfileSettings, SpeechServerRow, SpeechServerSettings } from "../../../../../../logics/voice/useSpeechServers";
 import { listeningApart, recognitionServerRuns, sourcesByPath } from "../../../../../../logics/transcription/listeningModel";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 // The path fields of a profile.
 type PathField = "model" | "voice_file" | "vad_model" | "diarization_model";

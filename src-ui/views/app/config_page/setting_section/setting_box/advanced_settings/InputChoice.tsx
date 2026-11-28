@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useI18n } from "@useI18n";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "../../../../../kit/index.ts";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "astarot-segal";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import * as css from "./InputChoice.css.ts";
 

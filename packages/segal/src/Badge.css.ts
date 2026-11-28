@@ -1,6 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { recipe, type RecipeVariants } from "@vanilla-extract/recipes";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // shadcn/ui's Badge in the look the catalogs' badges had (D-29, decided on 2026-11-25): a short
 // word with square corners (4px) that says a state. Its words say the state; the colour, the fill

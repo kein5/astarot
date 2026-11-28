@@ -9,7 +9,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { SectionLabelComponent } from "../_components";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { HintDescriptions } from "../_components/hint/Hint";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { handOverQuickChat, isSettingsWindow, showingHotkeysPage } from "../../../../../../logics/common/settingsWindow.ts";
 // The hotkeys a conversation cannot wait for, stop and mute, are in sight; the others are set
 // once, in 「詳細設定」, whose line says how many of them have a key (#554).

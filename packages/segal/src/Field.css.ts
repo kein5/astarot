@@ -1,7 +1,7 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 import type { CSSProperties } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 import { colourTransition, disabledLook, focusRing } from "./shared.css.ts";
 
 // One field for typing and choosing (#436 "選択欄が2種類ある"): the surface, the field border

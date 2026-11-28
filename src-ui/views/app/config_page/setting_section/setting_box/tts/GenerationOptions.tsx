@@ -7,7 +7,7 @@ import type { SpeechServerRow } from "../../../../../../logics/voice/useSpeechSe
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { FormRow } from "../_components/form_row/FormRow";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Select, SelectOption, TextField, Textarea } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, TextField, Textarea } from "astarot-segal";
 
 // Control characters other than tab, line feed and carriage return: an instruction with one is not valid.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are what it looks for.

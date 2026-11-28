@@ -24,7 +24,7 @@ import { WindowShell } from "../app/window_shell/WindowShell";
 import { EnvReadout } from "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout";
 import * as styles from "../app/App.css.ts";
 import * as windowStyles from "./SettingsWindowApp.css.ts";
-import { useAppear } from "../kit/index.ts";
+import { useAppear } from "astarot-segal";
 
 // The settings window (#1236). It shows the settings pages as the main window showed them before:
 // the same pages, read from the same backend run. The main window keeps what runs the app (the

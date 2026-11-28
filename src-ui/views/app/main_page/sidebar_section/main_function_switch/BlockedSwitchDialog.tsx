@@ -1,6 +1,6 @@
 import { useI18n } from "@useI18n";
 import { useConsentDialog } from "../../../../../logics/common/useConsentDialog";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import * as dialogStyles from "../../../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
 
 export interface BlockedSwitchDialogProps {

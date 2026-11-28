@@ -13,7 +13,7 @@ import { HintDescriptions } from "../_components/hint/Hint";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { _OpenWebpageButton } from "../_components/_atoms/_open_webpage_button/_OpenWebpageButton";
 import { SwitchContainer } from "../_templates/Templates";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 const RELEASES_URL = "https://github.com/kein5/astarot/releases";
 const BUSY: readonly AppUpdateStatus[] = ["checking", "downloading", "installing"];

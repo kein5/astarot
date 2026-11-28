@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useI18n } from "@useI18n";
 import * as styles from "./VocabularyFiles.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { MAX_IMPORT_BYTES, importVocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { ImportResult, Vocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 

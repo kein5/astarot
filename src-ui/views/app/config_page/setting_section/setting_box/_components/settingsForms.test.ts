@@ -177,7 +177,7 @@ test("a setting's switch keeps the confirmed value while it waits, and a switch 
 test("a switch that cannot be used still shows its keyboard focus at full strength, as the box did", () => {
     // The kit draws it half as strong, its ring too; the slot around it draws the kit's ring again.
     const css = readFileSync(new URL("./setting_switch/SettingSwitch.css.ts", import.meta.url), "utf8");
-    assert.match(css, /import \{ focusRing \} from "\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/kit\/shared\.css\.ts";/);
+    assert.match(css, /import \{ focusRing \} from "astarot-segal\/styles";/);
     assert.match(styleOf(css, "slot"), /'&:has\(> \[data-slot="switch"\]\[data-disabled\]:focus-visible\)': focusRing,/);
     assert.match(styleOf(css, "slot"), /borderRadius: "999rem",/);
 });

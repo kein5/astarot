@@ -3,7 +3,7 @@ import * as styles from "./OpenSettings.css.ts";
 import { useOpenSettings } from "../../../../../logics/common/useOpenSettings.ts";
 import ConfigurationSvg from "@images/configuration.svg?react";
 import { Tooltip } from "../../../../common_components/tooltip/Tooltip";
-import { Button } from "../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 export const OpenSettings = () => {
     const { t } = useI18n();

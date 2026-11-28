@@ -1,6 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { recipe } from "@vanilla-extract/recipes";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // Where one setting ends and the next begins (#452, the maintainer's note of 2026-11-17).
 // Three steps of separation, from strongest to weakest:

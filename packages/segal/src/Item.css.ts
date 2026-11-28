@@ -1,6 +1,6 @@
 import { keyframes, style } from "@vanilla-extract/css";
 import { recipe, type RecipeVariants } from "@vanilla-extract/recipes";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // shadcn/ui's Item: a list of rows, each a mark, a name over its words, and what can be done with
 // it. The looks are the app's (DESIGN.md "Components"): the first-run setup's 「いまの状態」 (#557)

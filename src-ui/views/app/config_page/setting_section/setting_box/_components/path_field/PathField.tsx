@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
-import { Button, TextField } from "../../../../../../kit/index.ts";
-import type { TextFieldProps } from "../../../../../../kit/index.ts";
+import { Button, TextField } from "astarot-segal";
+import type { TextFieldProps } from "astarot-segal";
 import { filePatterns, pickPath } from "../../../../../../../logics/common/pickPath.ts";
 import type { PathPick, PickedPath } from "../../../../../../../logics/common/pickPath.ts";
 import { FieldProblem } from "../field_problem/FieldProblem";

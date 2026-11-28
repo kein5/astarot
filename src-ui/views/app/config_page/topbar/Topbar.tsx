@@ -4,7 +4,7 @@ import { useIsOpenedConfigPage } from "@logics_common";
 import { useStore_SelectedConfigTabId } from "@store";
 import { StopActions } from "../../others/stop_actions/StopActions";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";
-import { Button } from "../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { isSettingsWindow } from "../../../../logics/common/settingsWindow.ts";
 import clsx from "clsx";
 

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import type { Ref } from "react";
-import { hooks, loadModule, find, findIn, setRef, unchecked } from "../../logics/test/hookHarness.ts";
-import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, findIn, setRef, unchecked } from "../../../src-ui/logics/test/hookHarness.ts";
+import type { TreeNode } from "../../../src-ui/logics/test/hookHarness.ts";
 
 // The kit's Dialog: shadcn/ui's Dialog parts on the native <dialog> (docs/design/components/).
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");

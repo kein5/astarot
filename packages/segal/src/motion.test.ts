@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, stubGlobals, unchecked } from "../../logics/test/hookHarness.ts";
-import type { HookRuntime } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, unchecked } from "../../../src-ui/logics/test/hookHarness.ts";
+import type { HookRuntime } from "../../../src-ui/logics/test/hookHarness.ts";
 
 // The kit's motion (#1378): how its surfaces come and go, on Motion's animate(), which a stand-in
 // replaces here, and the dimming of a dialog on the element's own animate() (the Web Animations
@@ -49,12 +48,10 @@ async function motion(runtime: HookRuntime = hooks(), log: string[] = []) {
 const EASE = [0.2, 0, 0, 1];
 const EASING = "cubic-bezier(0.2, 0, 0, 1)";
 
-test("the kit moves things with variables.css's motion tokens", async () => {
+// The same values as the motion tokens (--vox_motion_fast, --vox_motion, --vox_ease); the app's
+// test (src-ui/views/segalUse.test.ts) holds its variables.css to them.
+test("the kit moves things with the motion tokens' values", async () => {
     const { module } = await motion();
-    const css = readFileSync(new URL("../app/_index_css/variables.css", import.meta.url), "utf8");
-    assert.match(css, /--vox_motion_fast: 120ms;/);
-    assert.match(css, /--vox_motion: 220ms;/);
-    assert.match(css, /--vox_ease: cubic-bezier\(\.2, 0, 0, 1\);/);
     assert.deepEqual([module.MOTION_FAST, module.MOTION, [...module.EASE]], [0.12, 0.22, EASE]);
 });
 

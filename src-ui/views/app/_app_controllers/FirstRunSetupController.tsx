@@ -39,8 +39,8 @@ import { Hint } from "../config_page/setting_section/setting_box/_components/hin
 import { pageLinkLabel } from "../config_page/setting_section/setting_box/_components/page_pointer/PagePointer";
 import * as ui from "./FirstRunSetupController.css.ts";
 import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Item, ItemActions, ItemContent, ItemDescription, ItemGroup,
-    ItemMedia, ItemTitle, Progress, Select, SelectOptGroup, SelectOption } from "../../kit/index.ts";
-import type { ItemState } from "../../kit/index.ts";
+    ItemMedia, ItemTitle, Progress, Select, SelectOptGroup, SelectOption } from "astarot-segal";
+import type { ItemState } from "astarot-segal";
 
 const finiteNumber = (value: unknown): value is number => Number.isFinite(value);
 // GiB with two decimals; a file under 0.1 GiB (the VAD model) in MiB, so it never reads "0.00 GiB".

@@ -12,7 +12,7 @@ import { PageLinkButton } from "../_components/page_pointer/PagePointer";
 import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
-import { Button, Select, SelectOption } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption } from "astarot-segal";
 
 // The route the saved settings name: "external" or "managed", as the core sends it.
 const routingOf = (settings: VoiceSettings): string | undefined => typeof settings.routing === "string" ? settings.routing : undefined;

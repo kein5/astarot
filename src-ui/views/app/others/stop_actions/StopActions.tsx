@@ -8,7 +8,7 @@ import { somethingToStop } from "../../../../logics/voice/stopVoice.ts";
 import { voiceActions, voiceStopState } from "../../../../logics/voice/voiceActions.ts";
 import { Tooltip } from "../../../common_components/tooltip/Tooltip";
 import { StableWords } from "../../../common_components/stable_words/StableWords";
-import { Button, Toggle } from "../../../kit/index.ts";
+import { Button, Toggle } from "astarot-segal";
 
 // Stop actions within reach during a conversation: on the main page and on
 // every settings page. Stop sends the TTS page's stop (it also clears the

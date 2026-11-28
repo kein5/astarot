@@ -14,7 +14,7 @@ import { Fold } from "../fold/Fold";
 import { useId, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { FieldProblem } from "../field_problem/FieldProblem";
 import { saveSaidInline } from "../../../../../../../logics/configs/fieldErrors.ts";
 import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";

@@ -11,7 +11,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Fold } from "../_components/fold/Fold";
 import { CatalogFacts, CatalogLayoutSwitch, CatalogList, CatalogSection, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
-import { Badge, Button, Card, CardContent, CardFooter, CardHeader, CardTitle, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
+import { Badge, Button, Card, CardContent, CardFooter, CardHeader, CardTitle, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
 
 const activePhases: readonly unknown[] = ["queued", "downloading", "verifying", "cancelling"];
 const megabytes = (value: number) => `${(Number(value) / 1048576).toFixed(1)} MB`;

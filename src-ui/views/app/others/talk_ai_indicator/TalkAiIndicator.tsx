@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useI18n } from "@useI18n";
 import { useTalkAiSession } from "../../../../logics/talk_ai/useTalkAiSession.ts";
 import { isActive } from "../../../../logics/talk_ai/talkAi.ts";
-import { Button } from "../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import * as styles from "./TalkAiIndicator.css.ts";
 
 // What Talk AI is sending, above the main page and the settings alike, for as long as a

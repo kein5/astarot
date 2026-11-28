@@ -1,4 +1,4 @@
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 
 // Pieces every control of the kit shares (#452). They are plain objects, not classes, so each
 // recipe puts them where it needs them.

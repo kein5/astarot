@@ -11,7 +11,7 @@ import { SetupSection } from "../_components/setup_section/SetupSection";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import type { DraftState } from "../../../../../../logics/voice/useSettingsDraft";
 import type { Translate } from "../../../../../../logics/voice/voiceErrorText.ts";
-import { Button, Select, SelectOptGroup, SelectOption, TextField } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOptGroup, SelectOption, TextField } from "astarot-segal";
 
 export type TtsEngineId = "voicevox" | "coeiroink" | "aivis" | "sharevox";
 // url: the setting that holds the engine's address; example: its own address.

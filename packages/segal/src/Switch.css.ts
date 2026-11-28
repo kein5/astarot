@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "../theme/vars.css.ts";
+import { vars } from "./theme.css.ts";
 import { colourTransition, disabledLook, focusRing } from "./shared.css.ts";
 
 // On and off for a setting that applies as soon as it is saved (#436 "オンとオフの部品が2種類").

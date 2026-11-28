@@ -2,11 +2,42 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "vitest";
 
-// The rules of the #452 settings kit that a reader of the source could break without noticing.
-// The behaviour itself (Space toggles a switch, a label names it, focus shows a ring) was checked
-// in a browser against kit-lab.html; see docs/design/components/README.md.
+// The rules of Segal, the kit that began as the #452 settings kit, that a reader of the source
+// could break without noticing. The behaviour itself (Space toggles a switch, a label names it,
+// focus shows a ring) was checked in a browser against the app's kit-lab.html; see
+// docs/design/components/README.md. The rules that hold the app's files to the kit are the app's
+// (src-ui/views/segalUse.test.ts).
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 const kitFiles = readdirSync(new URL(".", import.meta.url)).filter(name => /\.(ts|tsx)$/.test(name));
+const sources = kitFiles.filter(name => !name.endsWith(".test.ts"));
+const manifest: { dependencies: Record<string, string>; peerDependencies: Record<string, string> } =
+    JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+// What a file imports: the module of every import and export ... from, type-only ones included.
+const importsOf = (name: string) => [...read(name).matchAll(/^(?:import|export) (?:type )?[^;]*? from "([^"]+)";$/gm)].map(match => match[1]);
+
+test("the kit imports only its own files and the packages its package.json names", () => {
+    // Segal is a package of its own (packages/segal): nothing of the app's, no alias of the app's
+    // build (@images, @logics, ...). The tests may use the app's harness, so they are left out here.
+    const own = new Set(sources);
+    const packages = new Set([...Object.keys(manifest.dependencies), ...Object.keys(manifest.peerDependencies)]);
+    const outside = sources.flatMap(name => importsOf(name).filter(module => {
+        if (module.startsWith("./")) return !own.has(module.slice(2)) && !/^\.\/assets\/[\w-]+\.svg\?react$/.test(module);
+        const bare = module.split("/").slice(0, module.startsWith("@") ? 2 : 1).join("/");
+        return !packages.has(bare);
+    }).map(module => `${name}: ${module}`));
+    assert.deepEqual(outside, []);
+});
+
+test("the kit's contract lists exactly the tokens the kit's files use", () => {
+    // theme.css.ts: a token the kit stops using goes back to the app's contract, and TypeScript
+    // stops a part that uses a token the contract does not name.
+    const contract = read("theme.css.ts");
+    const listed = [...contract.slice(contract.indexOf("const NAMES = ["), contract.indexOf("] as const")).matchAll(/"([a-z0-9_]+)"/g)]
+        .map(match => match[1]);
+    const code = (name: string) => read(name).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    const used = new Set(sources.flatMap(name => [...code(name).matchAll(/\bvars\.([a-z0-9_]+)/g)].map(match => match[1])));
+    assert.deepEqual([...listed].sort(), [...used].sort());
+});
 
 test("the kit takes every colour from the tokens", () => {
     // Comments name issues (#452), so only the code is searched.
@@ -194,11 +225,11 @@ test("the select is drawn like shadcn/ui's NativeSelect", () => {
     assert.match(css, /select: \{[\s\S]*?"&:disabled": \{ opacity: 1 \}/);
 });
 
-test("where the engine draws the list itself, the select opens it in the forms' look", () => {
+test("where the engine draws the list itself, the select opens it only where that is supported", () => {
     // Decided on 2026-11-25: on WebView2 (base-select) every kit Select opens the list as the
     // settings forms' selects did, and wraps a long value; the rules only apply where supported.
+    // The app's test (src-ui/views/segalUse.test.ts) holds the list to the forms' values.
     const css = read("Field.css.ts");
-    const forms = readFileSync(new URL("../app/config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts", import.meta.url), "utf8");
     const supported = /\[BASE_SELECT\]: \{/g;
     assert.match(css, /const BASE_SELECT = "\(appearance: base-select\)";/);
     assert.match(css, /const select = `\$\{selectWrap\} > select`;/);
@@ -207,31 +238,11 @@ test("where the engine draws the list itself, the select opens it in the forms' 
     assert.equal(css.match(supported)?.length, 9);
     assert.match(css, /globalStyle\(`\$\{select\}, \$\{select\}::picker\(select\)`, \{ "@supports": \{ \[BASE_SELECT\]: \{ appearance: BASE_SELECT_APPEARANCE \} \} \}\);/);
     assert.match(css, /globalStyle\(`\$\{select\}::picker-icon`, \{ "@supports": \{ \[BASE_SELECT\]: \{ display: "none" \} \} \}\);/, "the kit's chevron stays the only one");
-    // The list, its motion, its rows and the chosen row carry the forms' values.
-    // The block a rule gives under base-select, its braces matched (a template's ${} included).
-    const body = (text: string, rule: string) => {
-        const at = text.indexOf(rule);
-        assert.notEqual(at, -1, rule);
-        const open = text.indexOf("{", text.indexOf("[BASE_SELECT]:", at));
-        let depth = 0, end = open;
-        do { depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0; end += 1; } while (depth > 0);
-        return text.slice(open, end).replace(/\s+/g, " ");
-    };
-    // A rule of the kit's file as written there, where ${select} is the select's selector.
+    // The list's own rule as written in the file, where ${select} is the select's selector.
     const sel = ["$", "{select}"].join("");
-    const kitRule = (rest: string) => `globalStyle(\`${sel}${rest}`;
-    for (const [kit, form] of [[kitRule("::picker(select)`, {"), 'globalStyle(inForm("select::picker(select)"), {'],
-        [kitRule(" option`,"), 'globalStyle(inForm("option"),'],
-        [kitRule(` option:hover, ${sel} option:focus-visible\``), 'globalStyle(inForm("option:hover", "option:focus-visible")'],
-        [kitRule(" option:checked`"), 'globalStyle(inForm("option:checked")'],
-        [kitRule(" option::checkmark`"), 'globalStyle(inForm("option::checkmark")']]) {
-        assert.equal(body(css, kit), body(forms, form), kit);
-    }
-    assert.match(body(css, kitRule("::picker(select)`, {")), /positionTryOrder: "normal",/);
+    const picker = css.slice(css.indexOf(`globalStyle(\`${sel}::picker(select)\`, {`));
+    assert.match(picker.slice(0, picker.indexOf("});")), /positionTryOrder: "normal",/);
     assert.match(css, /transition: `opacity \$\{vars\.vox_motion_fast\} \$\{vars\.vox_ease\}, transform \$\{vars\.vox_motion\} \$\{vars\.vox_ease_settle\}`,\s*"@starting-style": \{ opacity: 0, transform: "translateY\(-\.6rem\) scaleY\(\.94\)" \},/);
-    // The forms' own rules, for the selects that are still theirs, leave the kit's select alone.
-    assert.match(forms, /globalStyle\(inForm\("select:open::picker\(select\)"\), \{\s*"@supports": \{ \[BASE_SELECT\]: \{ "@starting-style"/);
-    assert.doesNotMatch(forms, /`\$\{container\} select/);
 });
 
 test("a progress bar keeps the forms' look: one palette at two lightnesses, .6rem with round ends", () => {
@@ -317,12 +328,6 @@ test("a badge keeps its square corners and says its state in words; fills and ma
     assert.match(css, /"&::before": \{ content: '"!"' \}/);
 });
 
-test("the gallery is served by the dev server only", () => {
-    const vite = readFileSync(new URL("../../../vite.config.js", import.meta.url), "utf8");
-    assert.doesNotMatch(vite, /kit-lab/);
-    assert.match(readFileSync(new URL("../../kit-lab.html", import.meta.url), "utf8"), /views\/kit_lab\/index\.tsx/);
-});
-
 test("toggles and popovers are Radix's; a popover is not modal, so no <style> is added at run time", () => {
     assert.match(read("Toggle.tsx"), /from "@radix-ui\/react-toggle"/);
     assert.match(read("Toggle.tsx"), /from "@radix-ui\/react-toggle-group"/);
@@ -331,9 +336,8 @@ test("toggles and popovers are Radix's; a popover is not modal, so no <style> is
     // Radix's popover is modal only when asked; the kit never asks (react-remove-scroll would add a <style>).
     assert.doesNotMatch(popover, /\bmodal\s*[=:{]/);
     // A panel lies over every layer the screens draw (the rail opened over the conversation is 40)
-    // and under the tooltips (1500).
+    // and under the app's tooltips (1500, src-ui/views/segalUse.test.ts).
     assert.match(read("Popover.css.ts"), /zIndex: 1000,/);
-    assert.match(readFileSync(new URL("../common_components/tooltip/Tooltip.css.ts", import.meta.url), "utf8"), /zIndex: 1500,/);
     // Mute keeps its amber while pressed (D-27): the warning tone of the toggle.
     assert.match(read("Toggle.css.ts"), /warning: \{\s*selectors: \{\s*\[on\]: \{ borderColor: vars\.vox_state_warning, color: vars\.vox_state_warning/);
     // A toggle that waits keeps its place in the Tab order (aria-disabled) and is drawn as one that
@@ -345,25 +349,16 @@ test("toggles and popovers are Radix's; a popover is not modal, so no <style> is
     assert.doesNotMatch(toggle, /:hover:not\(:disabled\)/);
 });
 
-// #1378: Motion moves the kit's surfaces, and the screens take its motion from the kit. A screen
-// that imported Motion would skip the kit's reduced-motion rule (motion.ts).
-test("only the kit imports Motion", () => {
-    const sources = (directory: URL): URL[] => readdirSync(directory, { withFileTypes: true }).flatMap(entry =>
-        entry.isDirectory() ? sources(new URL(`${entry.name}/`, directory))
-            : /\.(ts|tsx|js|jsx)$/.test(entry.name) ? [new URL(entry.name, directory)] : []);
-    const root = new URL("../../", import.meta.url);
-    const importing = sources(root).filter(file => /from\s+["'](motion|framer-motion|motion-dom|motion-utils)(\/[^"']*)?["']|import\(\s*["'](motion|framer-motion)/
-        .test(readFileSync(file, "utf8"))).map(file => file.pathname.slice(root.pathname.length));
-    assert.deepEqual(importing, ["views/kit/motion.ts"]);
+// #1378: Motion moves the kit's surfaces, and the screens take its motion from the kit. A part or
+// a screen that imported Motion would skip the kit's reduced-motion rule (motion.ts); the app's
+// test (src-ui/views/segalUse.test.ts) holds the screens to it.
+test("only the kit's motion imports Motion", () => {
+    const importing = kitFiles.filter(name => /from\s+["'](motion|framer-motion|motion-dom|motion-utils)(\/[^"']*)?["']|import\(\s*["'](motion|framer-motion)/
+        .test(read(name)));
+    assert.deepEqual(importing, ["motion.ts"]);
     assert.match(read("motion.ts"), /import \{ animate \} from "motion\/mini";/);
 });
 
 test("a popover that leaves takes no presses: they reach what is under it", () => {
     assert.match(read("Popover.css.ts"), /"&\[data-leaving\]": \{ pointerEvents: "none" \}/);
-});
-
-test("the settings window's pages fade in when they are first drawn", () => {
-    const settings = readFileSync(new URL("../settings_window/SettingsWindowApp.tsx", import.meta.url), "utf8");
-    assert.match(settings, /useAppear\(pages, drawn\.current, "window"\);/);
-    assert.match(settings, /<div ref=\{pages\} className=\{styles\.pages_wrapper\} inert=\{disconnected\}>/);
 });

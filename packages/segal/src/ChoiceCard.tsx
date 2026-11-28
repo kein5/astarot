@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import clsx from "clsx";
-import CheckSvg from "@images/check_mark.svg?react";
+import CheckSvg from "./assets/check_mark.svg?react";
 import { card, check, radio, title as titleStyle } from "./ChoiceCard.css.ts";
 
 export type ChoiceCardProps = Omit<ComponentProps<"input">, "type" | "title" | "children"> & {

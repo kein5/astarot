@@ -23,7 +23,7 @@ import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import { CatalogFacts, CatalogLayoutSwitch, CatalogList, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import type { CatalogLayout } from "../advanced_settings/catalogLayout";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, TextField } from "astarot-segal";
 import { TalkAiConsentDialog, TalkAiScreenDialog } from "./TalkAiDialogs";
 import * as styles from "./TalkAi.css.ts";
 
