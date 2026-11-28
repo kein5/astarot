@@ -337,6 +337,27 @@ test("of reads that cross, the newest stays: an older answer that comes last tur
     assert.ok(s.render(), "the hexagram stays out");
 });
 
+// A pressed label's answer is its own switch moving: turning, or waiting and then not turning (the
+// main window could not start it). Another switch turning is not its answer.
+test("a pressed label stops saying it is switching when its own switch waits and stops, not when another turns", async context => {
+    const current = structuredClone(ready);
+    const s = await setup(context, { current });
+    await s.rest(s.point("main_page.ocr"));
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.switching");
+    Object.assign(current, { rvc: { on: true, pending: false } });
+    await s.callbacks.changed();
+    await s.settle();
+    assert.equal(s.said(), "companion.switching", "the voice changer turning is not its answer");
+    Object.assign(current, { ocr: { on: false, pending: true } });
+    await s.callbacks.changed();
+    Object.assign(current, { ocr: { on: false, pending: false } });
+    await s.callbacks.changed();
+    await s.settle();
+    assert.equal(s.said(), "companion.off");
+});
+
 test("a label whose switch does not answer stops saying it is switching; one whose request fails says so", async context => {
     const s = await setup(context);
     await s.rest(s.point("main_page.ocr"));

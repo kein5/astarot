@@ -209,3 +209,15 @@ test("outside React, the end it answers ends every listener, also one answered l
     assert.deepEqual(app.ended, ["close-requested", "moved"]);
     assert.deepEqual(said, ["closing"], "ended before every listener was in place: never ready");
 });
+
+test("a subscription refused after its window went says nothing", async context => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { runtime, useTauriListener } = await load(context);
+    const refusal = deferred<() => void>(), told: unknown[] = [];
+    runtime.render(() => useTauriListener(() => refusal.promise, () => {}, { onError: error => told.push(error) }));
+    runtime.unmount();
+    refusal.reject(new Error("not allowed"));
+    await flush();
+    assert.deepEqual(told, []);
+    assert.equal(errors.mock.calls.length, 0);
+});
