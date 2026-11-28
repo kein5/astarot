@@ -1494,6 +1494,16 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "rvc_block_ms",
     },
+    {
+        // Whether the launch starts the bundled speech servers the switches would start, before
+        // any switch is turned on (#1154). Off by default; it turns no switch on.
+        Category: "AdvancedSettings",
+        Base_Name: "StartSpeechServersAtLaunch",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "start_speech_servers_at_launch",
+    },
 
     // { feature_id: bool }, every listed feature off by default (experimentalFeatures.ts).
     {

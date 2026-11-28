@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（`useReceiveRoutes.ts`の静的ルートと`ui_config_setter.ts`の定義から生成）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（514件: 削除 13、取得 228、実行 54、有効化 45、無効化 47、設定 127）
+## 要求（517件: 削除 13、取得 229、実行 54、有効化 46、無効化 48、設定 127）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -254,6 +254,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/speech_server_state` | 取得 | 可 | useSpeechServers.updateState |  |
 | `/run/start_speech_server` | 実行 | 可 | useSpeechServers.updateState |  |
 | `/run/stop_speech_server` | 実行 | 可 | useSpeechServers.updateState | 即時（キューを通らない） |
+| `/get/data/start_speech_servers_at_launch` | 取得 | 可 | useAdvancedSettings.updateFromBackendStartSpeechServersAtLaunch |  |
+| `/set/enable/start_speech_servers_at_launch` | 有効化 | 可 | useAdvancedSettings.setSuccessStartSpeechServersAtLaunch |  |
+| `/set/disable/start_speech_servers_at_launch` | 無効化 | 可 | useAdvancedSettings.setSuccessStartSpeechServersAtLaunch |  |
 | `/set/enable/telemetry` | 有効化 | 可 | useOthers.setSuccessTelemetry |  |
 | `/set/disable/telemetry` | 無効化 | 可 | useOthers.setSuccessTelemetry |  |
 | `/get/data/telemetry_notice` | 取得 | 可 | useOthers.updateFromBackendTelemetryNotice |  |
@@ -654,7 +657,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/vad_unavailable`
 
 
-## UIだけにあるルート（62件）
+## UIだけにあるルート（63件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -714,6 +717,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/show_resend_button`
 - `/set/data/speaker_automatic_threshold`
 - `/set/data/speaker_vad_filter`
+- `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
 - `/set/data/telemetry`
 - `/set/data/vrc_mic_mute_sync`

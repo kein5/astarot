@@ -92,11 +92,36 @@ fn server_slot(profile: Profile) -> usize {
     usize::from(profile == Profile::AsrListening)
 }
 
+/// Who holds a run of a bundled ASR server that the core started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AsrHold {
+    /// A switch, or a recording's VAD, started the run or took it over: it stops once no source
+    /// uses it ([`Core::release_asr_server`]).
+    Switch(u64),
+    /// The launch started the run before any switch (#1154, "B" of the model decided on
+    /// 2026-11-28): it stays until the first switch that uses it takes it over.
+    Launch(u64),
+}
+
+/// The bundled ASR servers the launch starts before any switch (#1154): the server each source
+/// would start if its switch were turned on now, Mic input's first. A source uses the bundled
+/// server when the settings choose it and the switch runs realtime recognition (`realtime`) or
+/// records with the VAD (`vad`, decision 84); `profiles` are the servers each source runs on.
+fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Profile; 2]) -> Vec<Profile> {
+    let mut servers = Vec::new();
+    for (uses, profile) in vad.into_iter().zip(profiles) {
+        if bundled && (realtime || uses) && !servers.contains(&profile) {
+            servers.push(profile);
+        }
+    }
+    servers
+}
+
 #[derive(Default)]
 struct Toggle {
     shown: [bool; 2],
-    /// The run of each bundled ASR server a switch started ([`ASR_SERVERS`]).
-    asr_owned: [Option<u64>; 2],
+    /// Each bundled ASR server's run the core started, and who holds it ([`ASR_SERVERS`]).
+    asr_owned: [Option<AsrHold>; 2],
     starting: usize,
     /// Recorders whose VAD may use each bundled server ([`VadUser`]): it is not stopped while
     /// one lives (decision 84).
@@ -349,7 +374,11 @@ impl Core {
     fn vad_server_url(&self, profile: Profile) -> Result<String, String> {
         let settings = self.vad_server_settings();
         let base = if settings["server"] == "bundled" {
-            let ready = self.speech_servers().state()[profile.name()]["state"] == "ready";
+            let row = self.speech_servers().state()[profile.name()].clone();
+            let ready = row["state"] == "ready";
+            if ready {
+                self.take_launch_server(profile, row["generation"].as_u64().unwrap_or(0));
+            }
             if !ready && let Some(code) = self.ensure_asr_server(profile, &|| !self.realtime().state().closed) {
                 return Err(code);
             }
@@ -699,7 +728,8 @@ impl Core {
         let mut toggle = self.realtime().toggle();
         for profile in ASR_SERVERS {
             let slot = server_slot(profile);
-            let Some(owned) = toggle.asr_owned[slot] else { continue };
+            // A server the launch started stays until a switch takes it over (#1154).
+            let Some(AsrHold::Switch(owned)) = toggle.asr_owned[slot] else { continue };
             if toggle.starting > 0 || toggle.vad_users[slot] > 0 {
                 continue;
             }
@@ -732,7 +762,8 @@ impl Core {
     /// Starts the bundled ASR server `profile` when it is not up and waits until it is ready,
     /// while `current` holds (else `realtime_stale_start`). A server it starts is owned as a
     /// switch's ([`Core::release_asr_server`]): the switches start and stop the servers they need,
-    /// and nothing turns that off (#1396, decided on 2026-11-28).
+    /// and nothing turns that off (#1396, decided on 2026-11-28). A server the launch started
+    /// for the switches (#1154) is taken over the same way, so it stops with them too.
     ///
     /// Listening's own server (#1242) that fails for memory while Mic input's runs is refused with
     /// `realtime_asr_models_do_not_fit` (decided on 2026-11-27): the two models do not fit
@@ -747,47 +778,14 @@ impl Core {
             return Some("realtime_stale_start".into());
         }
         let name = profile.name();
-        let row = self.speech_servers().state()[name].clone();
-        if row["state"] == "stopping" {
-            return Some("speech_server_busy".into());
-        }
-        let mut run = row["generation"].as_u64().unwrap_or(0);
-        let up = matches!(row["state"].as_str(), Some("ready" | "preparing"));
-        if !up {
-            // Listening's own model is there whenever its server is the one to start.
-            let settings = &self.config().get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
-            if profile == Profile::Asr && settings["model"].as_str().unwrap_or("").trim().is_empty() {
-                return Some("realtime_asr_model_missing".into());
+        let run = match self.start_asr_server(profile, AsrHold::Switch) {
+            Ok((run, true)) => run,
+            Ok((run, false)) => {
+                self.take_launch_server(profile, run);
+                run
             }
-            if settings["vad_model"].as_str().unwrap_or("").trim().is_empty() {
-                return Some("realtime_vad_model_missing".into());
-            }
-            let Ok(options) = self.speech_servers().start_options(self, profile) else {
-                return Some("speech_server_model_invalid".into());
-            };
-            let mut toggle = self.realtime().toggle();
-            // The other source's switch may have started the server while this one checked the
-            // settings (both switches turned on together): read the server again under the lock
-            // and wait for that run instead of starting a second one.
-            let row = self.speech_servers().state()[name].clone();
-            if row["state"] == "stopping" {
-                return Some("speech_server_busy".into());
-            }
-            run = row["generation"].as_u64().unwrap_or(0);
-            if !matches!(row["state"].as_str(), Some("ready" | "preparing")) {
-                if let Err(code) = self.speech_servers().hub().start(profile, options, run) {
-                    // A missing or broken bundle keeps its own code (#1314, M-3): its fix is to install
-                    // the app again, not the model or the device the general failure points to.
-                    return Some(match code {
-                        astarot_speech_server::codes::BUSY => "speech_server_busy",
-                        astarot_speech_server::codes::BUNDLE => astarot_speech_server::codes::BUNDLE,
-                        _ => "speech_server_start_failed",
-                    }.into());
-                }
-                run += 1;
-                toggle.asr_owned[server_slot(profile)] = Some(run);
-            }
-        }
+            Err(code) => return Some(code),
+        };
         let deadline = Instant::now() + ASR_SERVER_WAIT;
         loop {
             if !current() {
@@ -813,6 +811,81 @@ impl Core {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Starts the bundled ASR server `profile` when it is not up, held as `hold` says, and
+    /// returns the run to wait for and whether this call started it. A run that is up already
+    /// (or preparing) is returned as it is.
+    fn start_asr_server(&self, profile: Profile, hold: fn(u64) -> AsrHold) -> Result<(u64, bool), String> {
+        let name = profile.name();
+        let row = self.speech_servers().state()[name].clone();
+        if row["state"] == "stopping" {
+            return Err("speech_server_busy".into());
+        }
+        let up = |row: &Value| matches!(row["state"].as_str(), Some("ready" | "preparing"));
+        if up(&row) {
+            return Ok((row["generation"].as_u64().unwrap_or(0), false));
+        }
+        // Listening's own model is there whenever its server is the one to start.
+        let settings = &self.config().get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
+        if profile == Profile::Asr && settings["model"].as_str().unwrap_or("").trim().is_empty() {
+            return Err("realtime_asr_model_missing".into());
+        }
+        if settings["vad_model"].as_str().unwrap_or("").trim().is_empty() {
+            return Err("realtime_vad_model_missing".into());
+        }
+        let Ok(options) = self.speech_servers().start_options(self, profile) else {
+            return Err("speech_server_model_invalid".into());
+        };
+        let mut toggle = self.realtime().toggle();
+        // The other source's switch, or the launch, may have started the server while this one
+        // checked the settings (both switches turned on together): read the server again under
+        // the lock and wait for that run instead of starting a second one.
+        let row = self.speech_servers().state()[name].clone();
+        if row["state"] == "stopping" {
+            return Err("speech_server_busy".into());
+        }
+        let run = row["generation"].as_u64().unwrap_or(0);
+        if up(&row) {
+            return Ok((run, false));
+        }
+        if let Err(code) = self.speech_servers().hub().start(profile, options, run) {
+            // A missing or broken bundle keeps its own code (#1314, M-3): its fix is to install
+            // the app again, not the model or the device the general failure points to.
+            return Err(match code {
+                astarot_speech_server::codes::BUSY => "speech_server_busy",
+                astarot_speech_server::codes::BUNDLE => astarot_speech_server::codes::BUNDLE,
+                _ => "speech_server_start_failed",
+            }.into());
+        }
+        toggle.asr_owned[server_slot(profile)] = Some(hold(run + 1));
+        Ok((run + 1, true))
+    }
+
+    /// A switch, or a recording's VAD, that uses run `run` of `profile` takes it over from the
+    /// launch (#1154): from then on it stops once no source uses it, as a run a switch started.
+    fn take_launch_server(&self, profile: Profile, run: u64) {
+        let mut toggle = self.realtime().toggle();
+        let slot = &mut toggle.asr_owned[server_slot(profile)];
+        if *slot == Some(AsrHold::Launch(run)) {
+            *slot = Some(AsrHold::Switch(run));
+        }
+    }
+
+    /// The bundled ASR servers the launch starts before any switch ([`launch_servers`]), from
+    /// the saved settings.
+    pub(crate) fn asr_servers_at_launch(&self) -> Vec<Profile> {
+        let bundled = self.vad_server_settings()["server"] == "bundled";
+        let config = self.config();
+        let vad = [config.get_bool("MIC_ENABLE_VAD"), config.get_bool("SPEAKER_ENABLE_VAD")];
+        let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
+        launch_servers(bundled, self.realtime_toggles(), vad, profiles)
+    }
+
+    /// Starts the bundled ASR server `profile` at launch, held until a switch takes it over
+    /// (#1154). `Ok(None)`: it was up already, and is left to whoever started it.
+    pub(crate) fn start_asr_server_at_launch(&self, profile: Profile) -> Result<Option<u64>, String> {
+        self.start_asr_server(profile, AsrHold::Launch).map(|(run, started)| started.then_some(run))
     }
 
     /// `_prepareRealtimeToggle`, with the list request of the session's `_preflight`: checks a
@@ -1468,5 +1541,22 @@ mod tests {
         let final_ = json!({ "state": "final", "text": "こんにちは", "translations": [] });
         let shown = caption_message(Source::Mic, &final_, &arrived_with(true, false));
         assert_eq!((shown.message.as_str(), shown.translations.len()), ("こんにちは", 0));
+    }
+
+    // #1154: the launch starts what the switches would start now, each server once, Mic input's
+    // first, and nothing for an external server.
+    #[test]
+    fn the_launch_starts_the_servers_the_switches_would_start() {
+        let apart = [Profile::Asr, Profile::AsrListening];
+        let shared = [Profile::Asr, Profile::Asr];
+        // Realtime recognition (Linux, or the local engine on Windows) uses a server whatever the VAD.
+        assert_eq!(launch_servers(true, true, [false, false], apart), apart);
+        assert_eq!(launch_servers(true, true, [false, false], shared), [Profile::Asr]);
+        // Another engine on Windows uses one only for a recording's VAD (decision 84).
+        assert_eq!(launch_servers(true, false, [false, false], apart), []);
+        assert_eq!(launch_servers(true, false, [false, true], apart), [Profile::AsrListening]);
+        assert_eq!(launch_servers(true, false, [true, true], shared), [Profile::Asr]);
+        // An external server is the user's to start.
+        assert_eq!(launch_servers(false, true, [true, true], apart), []);
     }
 }

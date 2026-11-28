@@ -41,6 +41,8 @@ async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ 
         "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../../../../../../logics/common/pathExample": { pathExample: (name: string) => name },
+        "@logics_configs": { useAdvancedSettings: () => ({ currentStartSpeechServersAtLaunch: { data: false, state: "ok" },
+            toggleStartSpeechServersAtLaunch() {} }) },
     });
     return runtime.render(SpeechServers, { profiles: ["japanese", "asr"], ...props });
 }
@@ -57,8 +59,9 @@ test("the servers' descriptions are the fold's, the rows' and the checkbox's; no
         ["speech_servers.diarization_model", "speech_servers.diarization_help"],
         ["speech_servers.device", "speech_servers.device_help\nspeech_servers.cpu_build_separate"],
     ]);
-    const check = findIn(tree, node => node.type === "hint-check").props;
-    assert.deepEqual([check.label, check.description, check.checked], ["speech_servers.low_latency", "speech_servers.low_latency_help", false]);
+    const checks = all(tree, node => node.type === "hint-check").map(node => [node.props.label, node.props.description, node.props.checked]);
+    assert.deepEqual(checks, [["speech_servers.low_latency", "speech_servers.low_latency_help", false],
+        ["speech_servers.start_at_launch", "speech_servers.start_at_launch_help", false]]);
     assert.ok(!find(tree, node => node.type === "description"));
 });
 
@@ -85,9 +88,10 @@ test("a device row has no description to show when nothing applies; the missing 
 // buttons, and reload is its plain button. Each waits as before: start for a saved model (and the
 // VAD model for speech recognition), stop for something to stop, reload for no unsaved edit.
 interface Server { state?: Record<string, unknown>; pending?: Record<string, unknown>; dirty?: boolean; saving?: boolean;
-    model?: string; vad?: string; listening?: string }
-async function server({ state = {}, pending = {}, dirty = false, saving = false, model = "m.gguf", vad = "v.gguf", listening = "" }: Server) {
-    const runtime = hooks(), sent: [string, unknown][] = [], edits: unknown[] = [];
+    model?: string; vad?: string; listening?: string; atLaunch?: { data?: unknown; state?: string } }
+async function server({ state = {}, pending = {}, dirty = false, saving = false, model = "m.gguf", vad = "v.gguf", listening = "",
+    atLaunch = { data: false, state: "ok" } }: Server) {
+    const runtime = hooks(), sent: [string, unknown][] = [], edits: unknown[] = [], toggled: unknown[] = [];
     const profile = { model, voice_file: "", vad_model: vad, diarization_model: "", device: "auto", low_latency: false };
     const settings = { profiles: { japanese: { ...profile }, asr: { ...profile, listening_model: listening } } };
     const { SpeechServers } = await loadModule<typeof import("./SpeechServers.tsx")>(new URL("./SpeechServers.tsx", import.meta.url), runtime, {
@@ -108,6 +112,8 @@ async function server({ state = {}, pending = {}, dirty = false, saving = false,
         "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../../../../../../logics/common/pathExample": { pathExample: (name: string) => name },
+        "@logics_configs": { useAdvancedSettings: () => ({ currentStartSpeechServersAtLaunch: atLaunch,
+            toggleStartSpeechServersAtLaunch: () => toggled.push(true) }) },
     });
     const tree = runtime.render(SpeechServers, { profiles: ["japanese", "asr"] });
     const buttons = all(tree, node => node.type === kitStandIns.Button);
@@ -118,8 +124,9 @@ async function server({ state = {}, pending = {}, dirty = false, saving = false,
     const setup = findIn(tree, node => node.type === "setup").props;
     // The starts and stops sent, without the page's reads.
     const runs = () => sent.filter(([endpoint]) => endpoint.startsWith("/run/"));
-    return { tree, sent, runs, edits, named, fields: all(tree, node => node.type === "path-field"), readouts: readoutsOf(1), readoutsOf,
-        summary: setup.status, attention: setup.attention };
+    const atLaunchCheck = findIn(tree, node => node.type === "hint-check" && node.props.label === "speech_servers.start_at_launch").props;
+    return { tree, sent, runs, edits, toggled, named, fields: all(tree, node => node.type === "path-field"), readouts: readoutsOf(1), readoutsOf,
+        summary: setup.status, attention: setup.attention, atLaunchCheck };
 }
 
 // #1231: each path is a path field, the kit's monospaced field with the button that picks a GGUF
@@ -292,4 +299,18 @@ test("the ASR + VAD row has no start or stop; the TTS row keeps them", async () 
     assert.deepEqual(all(japanese, node => node.props?.role === "alert").map(node => node.props.children), [["speech_servers.errors.speech_server_exited"]]);
     const stopping = await server({ state: { japanese: { state: "stopping", generation: 7 }, asr: { state: "stopped", generation: 8 } } });
     assert.equal(stopping.named("speech_servers.stop")[0].props.disabled, true);
+});
+
+// #1154: the choice to start the servers at launch is one setting for every server, saved at once
+// (not with the servers' form). It shows the saved value, waits while it saves, and a running
+// server or an unsaved edit does not hold it back: the launch reads it.
+test("the choice to start the servers at launch shows the saved value and saves at once", async () => {
+    const off = await server({ state: { japanese: { state: "stopped" }, asr: { state: "stopped" } } });
+    assert.deepEqual([off.atLaunchCheck.checked, off.atLaunchCheck.disabled], [false, false]);
+    off.atLaunchCheck.onChange({ target: { checked: true } });
+    assert.deepEqual([off.toggled.length, off.edits.length, off.sent.filter(([endpoint]) => endpoint.startsWith("/set/")).length], [1, 0, 0]);
+    const busy = await server({ dirty: true, state: { japanese: { state: "ready" }, asr: { state: "ready" } }, atLaunch: { data: true, state: "ok" } });
+    assert.deepEqual([busy.atLaunchCheck.checked, busy.atLaunchCheck.disabled], [true, false]);
+    const saving = await server({ state: {}, atLaunch: { data: false, state: "pending" } });
+    assert.deepEqual([saving.atLaunchCheck.disabled, saving.atLaunchCheck["aria-busy"]], [true, true]);
 });
