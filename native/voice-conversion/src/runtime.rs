@@ -30,6 +30,9 @@ use crate::child;
 const CHUNK: usize = 1024 * 1024;
 const ACTIVE: [&str; 5] = ["queued", "libraries", "assets", "verifying", "cancelling"];
 const STEPS: [&str; 3] = ["libraries", "assets", "verifying"];
+/// How long a check of what was installed may run: the worker loading the libraries and running
+/// one operation on the device, or llama.cpp's server listing its devices.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The hosts the setup may fetch from: Hugging Face (the model downloads' hosts), NuGet's
 /// packages (ONNX Runtime), PyPI's files (NVIDIA's libraries) and GitHub's release downloads
@@ -1136,12 +1139,14 @@ impl Shared {
         let child = Arc::new(Mutex::new(owned.child));
         locked(&self.inner).child = Some(child.clone());
         // The job (Windows) is held by `owned`'s remains until the probe ends.
+        let deadline = std::time::Instant::now() + VERIFY_TIMEOUT;
         let code = loop {
-            if self.checkpoint(cancel).is_err() {
+            let cancelled = self.checkpoint(cancel).is_err();
+            if cancelled || std::time::Instant::now() >= deadline {
                 let _ = locked(&child).kill();
                 let _ = locked(&child).wait();
                 locked(&self.inner).child = None;
-                return Err(StepError::Cancelled);
+                return Err(if cancelled { StepError::Cancelled } else { StepError::Failed });
             }
             match locked(&child).try_wait() {
                 Ok(Some(status)) => break status.code(),
@@ -1200,7 +1205,7 @@ impl Shared {
             .collect();
         let child = Arc::new(Mutex::new(owned.child));
         locked(&self.inner).child = Some(child.clone());
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let deadline = std::time::Instant::now() + VERIFY_TIMEOUT;
         let status = loop {
             let cancelled = self.checkpoint(cancel).is_err();
             if cancelled || std::time::Instant::now() >= deadline {
