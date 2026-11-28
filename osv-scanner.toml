@@ -24,24 +24,24 @@ id = "RUSTSEC-2026-0192"
 ignoreUntil = 2027-02-21
 reason = "ttf-parser comes through ab_glyph (astarot-vr-overlay's subtitles); no ab_glyph release leaves it"
 
-# zbus_names, zvariant, zvariant_derive: no longer separate crates; zbus 6 holds them. zbus 5
-# comes from astarot-core's Secret Service code, from the Tauri app's own crate (astarot), and from
-# tauri-plugin-opener and tauri-plugin-single-instance, so the app keeps them until those plugins
-# move to zbus 6 too.
+# zbus_names, zvariant, zvariant_derive: no longer separate crates; zbus 6 holds them. The app's
+# own code is on zbus 6 since #1353; zbus 5 comes only from tauri-plugin-opener and
+# tauri-plugin-single-instance (no release of either, 3.0.0-alpha.3 included, asks for zbus 6 on
+# 2026-11-29), so the app keeps them until those plugins move to zbus 6 too.
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0371"
 ignoreUntil = 2027-02-21
-reason = "zbus_names is part of zbus 6; zbus 5 comes from astarot-core, astarot and Tauri's opener and single-instance plugins"
+reason = "zbus_names is part of zbus 6; zbus 5 comes only from Tauri's opener and single-instance plugins"
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0370"
 ignoreUntil = 2027-02-21
-reason = "zvariant is part of zbus 6; zbus 5 comes from astarot-core, astarot and Tauri's opener and single-instance plugins"
+reason = "zvariant is part of zbus 6; zbus 5 comes only from Tauri's opener and single-instance plugins"
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0372"
 ignoreUntil = 2027-02-21
-reason = "zvariant_derive is part of zbus 6; zbus 5 comes from astarot-core, astarot and Tauri's opener and single-instance plugins"
+reason = "zvariant_derive is part of zbus 6; zbus 5 comes only from Tauri's opener and single-instance plugins"
 
 # paste: unmaintained. It comes through tokenizers (the local translation's tokenizer).
 [[IgnoredVulns]]
