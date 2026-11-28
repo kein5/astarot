@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import changelog as cl  # noqa: E402
 
 TITLES = cl.load_type_titles(ROOT / "cog.toml")
+KANA = r"[\u3040-\u30ff]"  # hiragana and katakana
 REPO = "https://github.com/kein5/VRCT-VOX"
 
 
@@ -170,75 +171,31 @@ class UpdateTest(unittest.TestCase):
             cl.update_changelog("", "0.2.0-beta.1", self.SECTION.replace("0.2.0", "0.2.0-beta.1"))
 
 
-class JapaneseVersionTest(unittest.TestCase):
-    """The Japanese version after the English one (decision of 2026-11-24): a new stable release gets a
-    frame of its Japanese section for a person to translate; a translation is never replaced."""
+class EnglishOnlyTest(unittest.TestCase):
+    """The changelog is in English only (decision of 2026-11-29): CHANGELOG.md has no Japanese
+    version, and the tool writes none."""
 
     def section(self, version="0.2.0", previous="v0.1.0", commits=()):
         return cl.render_section(version, "2026-11-14", previous, list(commits), repo_url=REPO)
 
-    def test_a_new_file_holds_both_versions_and_the_frame_of_the_first_release(self):
+    def test_a_new_file_has_no_japanese_version(self):
         text = cl.update_changelog("", "0.2.0", self.section())
-        self.assertIn("[日本語版](#変更履歴日本語版)", text.split("\n---\n")[0])
-        self.assertLess(text.index(cl.OLDER_HEADING), text.index("\n---\n"))
-        self.assertLess(text.index("\n---\n"), text.index(cl.JA_TITLE))
-        self.assertLess(text.index("## 0.2.0（2026-11-14）"), text.index(cl.JA_OLDER_HEADING))
-        self.assertEqual(cl.japanese_sections(text), ["0.2.0"])
-        self.assertEqual([name for name, _, _ in cl.sections(text)], ["0.2.0"])
+        text = cl.update_changelog(text, "0.3.0", self.section("0.3.0", "v0.2.0", [commit("fix", "keep the queue")]))
+        self.assertNotRegex(text, KANA)
+        self.assertNotIn("\n---\n", text)
+        self.assertEqual(text, cl.HEADER + "\n" + self.section("0.3.0", "v0.2.0", [commit("fix", "keep the queue")])
+                         .rstrip("\n") + "\n\n" + self.section().rstrip("\n") + "\n\n" + cl.OLDER)
 
-    def test_a_new_release_goes_above_the_previous_one_in_both_versions(self):
-        text = cl.update_changelog("", "0.2.0", self.section())
-        text = cl.update_changelog(text, "0.3.0", self.section("0.3.0", "v0.2.0"))
-        self.assertEqual([name for name, _, _ in cl.sections(text)], ["0.3.0", "0.2.0"])
-        self.assertEqual(cl.japanese_sections(text), ["0.3.0", "0.2.0"])
-
-    def test_a_translated_section_is_never_replaced(self):
-        text = cl.update_changelog("", "0.2.0", self.section(commits=[commit("fix", "keep the queue")]))
-        translated = text.replace("- Keep the queue（", "- 待ち行列を保つ（").replace(cl.JA_FRAME_NOTE + "\n\n", "")
-        changed = self.section(commits=[commit("fix", "keep the queue"), commit("feat", "add a page", id_="b" * 40)])
-        text = cl.update_changelog(translated, "0.2.0", changed, force=True)
-        self.assertIn("Add a page", text.split(cl.JA_TITLE)[0])
-        japanese = text.split(cl.JA_TITLE)[1]
-        self.assertIn("- 待ち行列を保つ（", japanese)
-        self.assertNotIn("Add a page", japanese)
-
-    def test_a_file_without_a_japanese_version_gets_no_frame(self):
-        english_only = "# Changelog\n\n" + cl.OLDER
-        text = cl.update_changelog(english_only, "0.2.0", self.section())
-        self.assertNotIn(cl.JA_TITLE, text)
-        self.assertEqual(cl.japanese_sections(text), [])
-
-    def test_the_frame_puts_headings_and_fixed_sentences_in_japanese_and_keeps_the_links(self):
-        section = cl.render_section("0.2.0", "2026-11-14", "v0.1.0", [
-            commit("fix", "keep the queue", scope="ui", id_="a" * 40),
-            commit("fix", "keep the queue", scope="ui", id_="b" * 40),
-            commit("feat", "change the reply", scope="api", breaking=True,
-                   footers=[("BREAKING CHANGE", "read the new field.")], id_="c" * 40),
-            commit("test", "cover the queue", id_="d" * 40),
-        ], repo_url=REPO, included=["0.2.0-beta.1", "0.2.0-beta.2"])
-        frame = cl.japanese_frame(section)
-        self.assertTrue(frame.startswith("## 0.2.0（2026-11-14）\n\n" + cl.JA_FRAME_NOTE + "\n"))
-        self.assertIn(f"[v0.1.0]({REPO}/compare/v0.1.0...v0.2.0)からの変更です。", frame)
-        self.assertIn("この版には0.2.0-beta.1、0.2.0-beta.2の変更も含まれます。", frame)
-        for heading in ("### 利用者に関わる変更", "#### 互換性が変わる変更", "#### 不具合の修正", "### 内部の変更",
-                        "#### 試験"):
-            self.assertIn(heading + "\n", frame)
-        self.assertIn(f"- **ui:** Keep the queue（[aaaaaaa]({REPO}/commit/{'a' * 40})、"
-                      f"[bbbbbbb]({REPO}/commit/{'b' * 40})）", frame)
-        self.assertIn("  - read the new field.", frame)
-        self.assertIsNone(cl.SECTION.search(frame))
-
-    def test_a_release_with_nothing_to_list_says_so_in_japanese(self):
-        frame = cl.japanese_frame(self.section(commits=[commit("chore", "version 0.2.0", scope="release")]))
-        self.assertIn("載せる変更はありません。", frame)
-
-    def test_the_header_and_the_closing_sections_are_those_of_changelog_md(self):
+    def test_changelog_md_is_the_header_its_sections_and_the_earlier_releases(self):
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertTrue(text.startswith(cl.HEADER))
-        self.assertIn("\n" + cl.SEPARATOR + "\n\n" + cl.JA_HEADER, text)
-        self.assertIn(cl.OLDER + "\n" + cl.SEPARATOR + "\n", text)
-        self.assertTrue(text.endswith(cl.JA_OLDER))
-        self.assertEqual(cl.japanese_sections(text), [name for name, _, _ in cl.sections(text)])
+        self.assertTrue(text.startswith(cl.HEADER + "\n## [0.7.0] - 2026-11-28\n"))
+        self.assertTrue(text.endswith("\n" + cl.OLDER))
+        self.assertNotIn("\n---\n", text)
+        self.assertNotIn("日本語版", text)
+        headings = re.findall(r"^#+ .*$", text, re.M)
+        self.assertEqual([heading for heading in headings if re.search(KANA, heading)], [])
+        versions = [name for name, _, _ in cl.sections(text)]
+        self.assertEqual((versions[0], versions[-1]), ("0.7.0", "0.2.0"))
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -266,6 +223,14 @@ class ReleaseNotesTest(unittest.TestCase):
         notes = cl.release_notes(self.section("0.2.0-beta.1", "v0.1.0"), "0.2.0-beta.1", repo_url=REPO, checklist="")
         self.assertIn(f"{REPO}/compare/v0.1.0...v0.2.0-beta.1", notes)
         self.assertNotIn("CHANGELOG.md", notes)
+
+    def test_the_draft_carries_the_checklist_in_english_only(self):
+        checklist = cl.draft_checklist((ROOT / "docs/release-draft-template.md").read_text(encoding="utf-8"))
+        self.assertTrue(checklist.startswith("# Release draft checklist\n\nBefore publishing this draft"), checklist)
+        self.assertIn("`docs/release-notes/<version>.md`", checklist)
+        notes = cl.release_notes(self.section("0.2.0", "v0.1.0"), "0.2.0", repo_url=REPO, checklist=checklist)
+        self.assertIn("<!--\n# Release draft checklist\n", notes)
+        self.assertNotRegex(notes, KANA)
 
     def test_no_notes_for_a_stable_release_without_its_section(self):
         with self.assertRaises(cl.ChangelogError):
@@ -298,55 +263,45 @@ class NotesScaffoldTest(unittest.TestCase):
     def scaffold(self, entries=()):
         return cl.notes_scaffold("0.6.0", "2026-11-20", "v0.5.2", list(entries), repo_url=REPO)
 
-    def test_the_scaffold_has_the_english_version_first_then_the_japanese_one(self):
+    def test_the_scaffold_is_in_english_only(self):
         notes = self.scaffold()
-        english, japanese = notes.split("\n---\n")
-        body = english.split("-->", 1)[1].lstrip("\n")
-        self.assertTrue(body.startswith("# ASTAROT 0.6.0\n\n[日本語版](#astarot-060日本語版)\n\nIn ASTAROT 0.6.0, "), body)
-        self.assertTrue(japanese.lstrip("\n").startswith("# ASTAROT 0.6.0（日本語版）\n\nASTAROT 0.6.0では"), japanese)
-        self.assertEqual(cl.heading_anchor("ASTAROT 0.6.0（日本語版）"), "astarot-060日本語版")
-        # Apart from the two titles, every heading is ## and sits flat, as the format asks.
-        self.assertEqual(re.findall(r"^#+ ", notes, re.M), ["# "] + ["## "] * 4 + ["# "] + ["## "] * 4)
-        self.assertIn("from v0.5.2 to 0.6.0", english)
-        self.assertIn("v0.5.2から0.6.0まで", english)
+        body = notes.split("-->", 1)[1].lstrip("\n")
+        self.assertTrue(body.startswith("# ASTAROT 0.6.0\n\nIn ASTAROT 0.6.0, "), body)
+        self.assertNotIn("日本語", body)
+        self.assertNotIn("\n---\n", notes)
+        # Below the title, every heading is ## and sits flat, as the format asks.
+        self.assertEqual(re.findall(r"^#+ ", notes, re.M), ["# "] + ["## "] * 4)
+        self.assertIn("from v0.5.2 to 0.6.0", notes)
 
-    def test_each_version_follows_the_order_of_the_format(self):
+    def test_the_scaffold_follows_the_order_of_the_format(self):
         notes = self.scaffold([
             cl.NotesEntry("internal", "docs: explain the route", "#5"),
             cl.NotesEntry("user", "feat(ui): show the flow", "#12"),
             cl.NotesEntry("breaking", "fix(api)!: change the reply", "#30"),
         ])
-        english, japanese = notes.split("\n---\n")
-        for part, texts in (
-            (english, ("## (One emoji)", "## ⚠️ When you update", "## 🐞 Known issues", "## 🔧 Internal changes",
-                       "- fix(api)!: change the reply (#30)", "- feat(ui): show the flow (#12)",
-                       "- docs: explain the route (#5)", "All changes are in [CHANGELOG.md]")),
-            (japanese, ("## （絵文字1つ）", "## ⚠️ 更新するときの注意", "## 🐞 既知の問題", "## 🔧 内部の変更",
-                        "- fix(api)!: change the reply（#30）", "- feat(ui): show the flow（#12）",
-                        "- docs: explain the route（#5）", "すべての変更は [CHANGELOG.md]")),
-        ):
-            order = [part.index(text) for text in texts]
-            self.assertEqual(order, sorted(order))
-            self.assertEqual(len(order), len(set(order)))
-        self.assertIn(f"({REPO}/blob/main/CHANGELOG.md#060---2026-11-20).", english)
-        self.assertTrue(notes.rstrip().endswith(f"({REPO}/blob/main/CHANGELOG.md#0602026-11-20) にあります。"))
+        texts = ("## (One emoji)", "## ⚠️ When you update", "## 🐞 Known issues", "## 🔧 Internal changes",
+                 "- fix(api)!: change the reply (#30)", "- feat(ui): show the flow (#12)",
+                 "- docs: explain the route (#5)", "All changes are in [CHANGELOG.md]")
+        order = [notes.index(text) for text in texts]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(len(order), len(set(order)))
+        self.assertTrue(notes.rstrip().endswith(f"({REPO}/blob/main/CHANGELOG.md#060---2026-11-20)."))
 
     def test_a_release_without_pull_requests_says_so(self):
         notes = self.scaffold()
         self.assertIn("No pull requests merged after v0.5.2 were found", notes.split("## 🔧 Internal changes")[1])
-        self.assertIn("見つかりませんでした", notes.split("## 🔧 内部の変更")[1])
 
     def test_the_changelog_links_reach_the_headings_github_makes(self):
         self.assertEqual(cl.changelog_anchor("0.5.1", "2026-11-18"), "051---2026-11-18")
         self.assertEqual(cl.changelog_anchor("1.10.0", "2027-01-02"), "1100---2027-01-02")
-        self.assertEqual(cl.changelog_anchor_ja("0.5.1", "2026-11-18"), "0512026-11-18")
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("\n## [0.5.1] - 2026-11-18\n", changelog)
-        self.assertIn("\n## 0.5.1（2026-11-18）\n", changelog)
+        self.assertIn("\n## [0.7.0] - 2026-11-28\n", changelog)
         # The notes written by hand before the scaffold link the same way.
         notes = (ROOT / "docs/release-notes/0.5.1.md").read_text(encoding="utf-8")
         self.assertIn("CHANGELOG.md#051---2026-11-18", notes)
-        self.assertIn(f"[日本語版](#{cl.heading_anchor('ASTAROT 0.5.1（日本語版）')})", notes)
+        notes = (ROOT / "docs/release-notes/0.7.0.md").read_text(encoding="utf-8")
+        self.assertIn("CHANGELOG.md#070---2026-11-28", notes)
 
 
 class VersionTest(unittest.TestCase):
@@ -432,6 +387,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(notes.returncode, 0, notes.stderr)
         self.assertIn("Show the flow", notes.stdout)
         self.assertIn("compare/v0.1.0...v0.2.0-beta.1", notes.stdout)
+        self.assertNotRegex(notes.stdout, KANA)
 
     def test_the_stable_section_covers_its_betas_and_a_second_run_changes_nothing(self):
         self.git("tag", "v0.2.0-beta.1")
@@ -445,8 +401,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("compare/v0.1.0...v0.2.0", text)
         self.assertIn("This release includes the changes of 0.2.0-beta.1", text)
         self.assertIn("Show the flow", text)
-        self.assertIn("## 0.2.0（2026-11-14）", text)
-        self.assertIn("- **ui:** Show the flow（", text.split(cl.JA_TITLE)[1])
+        self.assertNotIn("日本語", text)
         self.assertLess(text.index("#### Breaking Changes"), text.index("#### Features"))
         self.assertLess(text.index("### User-facing Changes"), text.index("### Internal Changes"))
         again = self.run_tool("write", "--date", "2026-11-20")
@@ -457,8 +412,8 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("blob/v0.2.0/CHANGELOG.md", notes.stdout)
 
     def test_the_output_is_utf8_on_a_console_that_is_not(self):
-        # A Windows console's code page (cp1252 on the CI runners) cannot encode Japanese, which the
-        # release notes carry; the tool writes UTF-8 whatever the console's encoding is.
+        # A Windows console's code page (cp1252 on the CI runners) cannot encode Japanese, which a
+        # commit summary may carry; the tool writes UTF-8 whatever the console's encoding is.
         self.commit_files(("c", "fix(ui): keep the label 字幕 on one line"))
         env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
         notes = subprocess.run([sys.executable, str(ROOT / "tools" / "changelog.py"), "release-notes",
@@ -489,14 +444,14 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("no section for 0.2.0 yet", first.stderr)
         path = self.repo / "docs" / "release-notes" / "0.2.0.md"
         notes = path.read_text(encoding="utf-8")
-        user, internal = notes.split("## 🔧 内部の変更")[1].split("<!-- 内部の変更だけ")
+        user, internal = notes.split("## 🔧 Internal changes")[1].split("<!-- Pull requests with internal changes only")
         # One line per pull request, under its most user-facing commit; its test commit is folded in.
-        self.assertIn("- Show the flow in one place（#12）", user)
+        self.assertIn("- Show the flow in one place (#12)", user)
         self.assertNotIn("cover the flow in one place", notes)
-        self.assertIn("- build(deps): update the tools（#14）", internal)
+        self.assertIn("- build(deps): update the tools (#14)", internal)
         # The commits made on develop itself have no pull request; their ids stand in.
-        self.assertRegex(user, r"- feat\(ui\): show the flow（[0-9a-f]{7}）")
-        self.assertRegex(internal, r"- test: cover the flow（[0-9a-f]{7}）")
+        self.assertRegex(user, r"- feat\(ui\): show the flow \([0-9a-f]{7}\)")
+        self.assertRegex(internal, r"- test: cover the flow \([0-9a-f]{7}\)")
         self.assertIn("CHANGELOG.md#020---2026-11-14", notes)
         path.write_text("written by hand\n", encoding="utf-8")
         again = self.run_tool("scaffold-notes")
