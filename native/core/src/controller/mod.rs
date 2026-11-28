@@ -22,6 +22,7 @@ pub mod legacy_weights;
 mod lifecycle;
 pub mod messages;
 mod routes;
+mod services;
 mod settings;
 mod speakers;
 pub mod speech;
@@ -42,6 +43,11 @@ pub mod voice;
 pub use adapters::Osc;
 pub use realtime_asr::RealtimeLimits;
 pub use routes::routes;
+pub use services::{
+    AdapterPorts, MessagePorts, OcrPorts, OpsPorts, Services, TalkAiPorts, TranscriptionCapture, TranscriptionPorts, TranslationPorts,
+    VrPorts,
+};
+pub use adapters::MicMuteHooks;
 
 /// Launches the bundled speech.cpp servers from `folder` (a development checkout's bundle).
 pub fn speech_launch_from(folder: std::path::PathBuf) -> astarot_speech_server::server::Launch {
@@ -166,165 +172,6 @@ pub fn run_endpoint(name: &str) -> &'static str {
     RUN_MAPPING.iter().find(|(n, _)| *n == name).map(|(_, e)| *e).unwrap_or_else(|| panic!("{name} is not in run_mapping"))
 }
 
-/// What reaches outside the process, replaceable in tests.
-#[derive(Clone)]
-pub struct Services {
-    /// Whether the local translation model of a weight is present and complete.
-    pub translation_weight_available: Arc<dyn Fn(&str) -> bool + Send + Sync>,
-    /// How the speech.cpp servers are launched: the app's checked bundle, or a stand-in in tests.
-    pub speech_server_launch: Arc<dyn Fn(&crate::config::Environment) -> astarot_speech_server::server::Launch + Send + Sync>,
-    /// The model download manager of a root: the reviewed catalog over the public transport.
-    /// Tests give a catalog and a transport of their own.
-    pub model_downloads: downloads::DownloadsSource,
-    /// Where the checked speech.cpp of the bundle is (`bundled_binary()`), for the hardware
-    /// probe of the downloads and for the hardware in the usage events.
-    pub speech_binary: downloads::SpeechBinary,
-    /// Whether nothing runs on a download's target ("japanese", "multilingual", "asr": the
-    /// speech server profile is stopped or failed; "rvc": the voice conversion is not
-    /// requested, pending or stopping). An apply is refused with `model_target_busy` otherwise.
-    /// The default says idle; the core also asks its own speech servers and voice area.
-    pub model_target_idle: Arc<dyn Fn(&str) -> bool + Send + Sync>,
-    /// The usage-event sender, to ASTAROT's own receiver by default.
-    pub telemetry: Arc<dyn Fn() -> astarot_ops::telemetry::Telemetry + Send + Sync>,
-    /// `ASTAROT_TELEMETRY=off` or `VRCT_TELEMETRY=off` by default.
-    pub telemetry_forced_off: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Opens the OSC link to VRChat for an address and a port ([`adapters::open_osc`]).
-    pub osc: adapters::OpenOsc,
-    /// Hears whether VRChat's mute holds the microphone back (mic mute sync). The microphone's
-    /// recognition follows it once it runs in the core. Called under the mic lock: it must not
-    /// block or call back into the core.
-    pub vrc_mic_mute: Arc<dyn Fn(bool) + Send + Sync>,
-    /// Turns the microphone's recognition off when mute sync is lost (`setDisableTranscriptionSend`).
-    pub stop_mic_transcription: Arc<dyn Fn() + Send + Sync>,
-    /// Remove the Python backend's CTranslate2 weights after start-up ([`legacy_weights`]).
-    /// Only the host running the core as the default backend sets it: while the Python sidecar
-    /// is the default, its local translation keeps its weights.
-    pub retire_legacy_translation_weights: bool,
-    /// How the translation providers reach the network, and speech.cpp's server on this PC is
-    /// asked for its models: through the proxy of the environment or Windows' Internet Settings,
-    /// as the recognition engines (#924, item 18). This PC and the LAN go straight.
-    pub translation_transport: astarot_translation::http::Transport,
-    /// How the cloud recognition engines reach the network: through the proxy of the
-    /// environment or Windows' Internet Settings ([`astarot_translation::http::system_proxy`],
-    /// decision 15 (4)). Tests keep it on this PC.
-    pub transcription_transport: astarot_translation::http::Transport,
-    /// Where the providers with a fixed address are.
-    pub translation_endpoints: astarot_translation::providers::Endpoints,
-    /// The local translation model ([`translation::default_local_translation`]).
-    pub local_translation: translation::LocalTranslationSource,
-    /// The morphological analyzer of the readings for the settings' environment, made on the
-    /// first message: Sudachi with the dictionary shipped beside the app
-    /// ([`messages::shipped_readings`]). Tests give fixed morphemes.
-    pub transliteration: messages::ReadingsSource,
-    /// Copies a recognised message and pastes it into the game SteamVR runs when it can
-    /// ([`clipboard::steamvr_clipboard`] over [`Services::vr`]). Tests give a recorder, or that
-    /// clipboard over a fake desktop.
-    pub clipboard: clipboard::ClipboardFn,
-    /// The PC's audio devices (`native/audio-routing`): the lists the device manager watches,
-    /// the speech outputs and the virtual microphone check. Tests give fakes.
-    pub audio: Arc<dyn astarot_audio_routing::platform::AudioPlatform>,
-    /// SteamVR for the VR overlays and the clipboard: OpenVR, loaded when SteamVR runs
-    /// ([`overlay`]). One connection serves both ([`astarot_vr_overlay::shared::SharedVr`]).
-    pub vr: Arc<dyn astarot_vr_overlay::runtime::Vr>,
-    /// Where the VR panel's page is captured; `None` where the VR panel cannot run.
-    pub vr_panel_surface: Option<Arc<dyn astarot_vr_overlay::surface::PanelSurface>>,
-    /// The subtitle fonts, from the settings' environment ([`overlay::default_fonts`]).
-    pub overlay_fonts: Arc<dyn Fn(&crate::config::Environment) -> Arc<astarot_vr_overlay::fonts::FontLibrary> + Send + Sync>,
-    /// How often the overlay looks for SteamVR while it does not run (10 seconds), and the
-    /// watch of SteamVR's auto-launch looks whether it runs ([`steamvr`]).
-    pub steamvr_poll: Duration,
-    /// This install as SteamVR starts it: the executable with the manifest the Windows package
-    /// ships beside it ([`steamvr::this_install`]). `None` where there is none (the Linux
-    /// packages, a development build): the VR page says SteamVR cannot start this build. Tests
-    /// give a folder of their own.
-    pub steamvr_install: Option<astarot_vr_overlay::registration::Install>,
-    /// Chat reading's screen, VR runtime, ONNX Runtime and model files ([`ocr::RealOcr`]).
-    pub ocr: Arc<dyn ocr::OcrPlatform>,
-    /// Opens the source selected for a Talk AI session on a screen worker.
-    pub talk_screen: talk_ai::ScreenFactory,
-    /// OpenAI Realtime endpoint. Tests replace it with a loopback service.
-    pub talk_cloud_url: &'static str,
-    /// Where chat lines read by OCR go: the message pipeline ([`ocr::OcrDelivery`]).
-    pub ocr_message: ocr::OcrDelivery,
-    /// The app's own updater behind the update endpoints ([`updates`]). Switched off by
-    /// default, as Python shipped it; the app gives the updater of its update page.
-    pub software_updates: Arc<dyn updates::SoftwareUpdates>,
-    /// The microphone and speaker captures of speech recognition (WASAPI, or the PipeWire capture
-    /// of `astarot-audio-routing` on Linux); tests feed PCM of their own.
-    pub transcription_capture: TranscriptionCapture,
-    /// Where the cloud recognition engines are (Groq, OpenAI, Deepgram).
-    pub transcription_endpoints: astarot_transcription::providers::Endpoints,
-    /// A VAD engine the recorders use while `*_ENABLE_VAD` is on, in place of Silero VAD on the
-    /// speech.cpp server of realtime recognition ([`astarot_transcription::server_vad`], decision
-    /// 13). `None` uses the server. Tests give a fake.
-    pub vad: Option<astarot_transcription::vad::Vad>,
-    /// Speech output, the monitor, the managed route's gate, direct voice and the RVC worker
-    /// with its runtime downloads ([`voice::NativeVoice`]). Tests give fakes.
-    pub voice: Arc<dyn voice::VoicePlatform>,
-    /// Where the API keys are kept instead of `config.json`: the OS credential store by default,
-    /// with `secrets.json` in the settings folder as the place keys move from
-    /// ([`crate::config::secrets`]). Tests give a [`MemoryStore`] (alone, or standing in for the
-    /// OS store) to look in or to make fail; they never touch the PC's own credentials.
-    ///
-    /// [`MemoryStore`]: crate::config::secrets::MemoryStore
-    pub secret_store: crate::config::secrets::StoreSource,
-    /// Reads the GPUs' memory for the flow panel ([`crate::gpu_memory`]); tests give a fixed one.
-    pub gpu_memory: crate::gpu_memory::Reader,
-    /// How long realtime recognition waits for speech.cpp and for its previous session; tests
-    /// shorten them.
-    pub realtime_limits: RealtimeLimits,
-    /// How long turning a recorder off waits for an engine request in flight
-    /// ([`astarot_transcription::recorder::STOP_WAIT`], 15 s); tests shorten it.
-    pub recorder_stop_wait: Duration,
-}
-
-impl Default for Services {
-    fn default() -> Self {
-        // OpenVR has one connection per process: the overlays and the clipboard share it.
-        let vr: Arc<dyn astarot_vr_overlay::runtime::Vr> = Arc::new(astarot_vr_overlay::shared::SharedVr::new(Arc::new(
-            astarot_vr_overlay::openvr::OpenVr::new(Vec::new()),
-        )));
-        Self {
-            translation_weight_available: Arc::new(|_| false),
-            speech_server_launch: Arc::new(speech::bundled_launch),
-            model_downloads: Arc::new(downloads::default_downloads),
-            speech_binary: Arc::new(downloads::default_speech_binary),
-            model_target_idle: Arc::new(|_| true),
-            telemetry: Arc::new(astarot_ops::telemetry::Telemetry::default),
-            telemetry_forced_off: Arc::new(telemetry::forced_off_from_environment),
-            osc: Arc::new(adapters::open_osc),
-            vrc_mic_mute: Arc::new(|_| {}),
-            stop_mic_transcription: Arc::new(|| {}),
-            retire_legacy_translation_weights: false,
-            translation_transport: astarot_translation::http::system_proxy(),
-            transcription_transport: astarot_translation::http::system_proxy(),
-            translation_endpoints: astarot_translation::providers::Endpoints::default(),
-            local_translation: Arc::new(translation::default_local_translation),
-            transliteration: Arc::new(messages::shipped_readings),
-            clipboard: clipboard::steamvr_clipboard(Arc::clone(&vr), Arc::new(astarot_adapters::clipboard::system_desktop)),
-            audio: Arc::new(astarot_audio_routing::platform::NativePlatform),
-            vr,
-            vr_panel_surface: Some(astarot_vr_overlay::surface::platform()),
-            overlay_fonts: Arc::new(overlay::default_fonts),
-            steamvr_poll: Duration::from_secs(10),
-            steamvr_install: steamvr::this_install(),
-            ocr: ocr::real_platform(),
-            talk_screen: Arc::new(talk_ai::open_native_screen),
-            talk_cloud_url: talk_ai::OPENAI_URL,
-            ocr_message: Arc::new(ocr::pipeline_delivery),
-            software_updates: Arc::new(updates::Disabled),
-            transcription_capture: Arc::new(default_transcription_capture),
-            transcription_endpoints: astarot_transcription::providers::Endpoints::default(),
-            vad: None,
-            voice: Arc::new(voice::NativeVoice),
-            secret_store: Arc::new(crate::config::secrets::default_store),
-            gpu_memory: crate::gpu_memory::native_reader(),
-            realtime_limits: RealtimeLimits::default(),
-            recorder_stop_wait: astarot_transcription::recorder::STOP_WAIT,
-        }
-    }
-}
-
 /// What the endpoints share.
 pub struct Core {
     config: Arc<Config>,
@@ -370,23 +217,11 @@ pub struct Core {
     talk_ai: Mutex<talk_ai::Session>,
 }
 
-/// The captures of speech recognition for the settings' environment.
-pub type TranscriptionCapture =
-    Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn astarot_transcription::capture::CapturePlatform> + Send + Sync>;
-
-/// This computer's devices: WASAPI on Windows, the PipeWire capture of `astarot-audio-routing` on
-/// Linux (the `vrct-asr-capture` helper of 0.5.x is gone; decision 2 of #733).
-fn default_transcription_capture(_env: &crate::config::Environment) -> Arc<dyn astarot_transcription::capture::CapturePlatform> {
-    Arc::new(astarot_transcription::capture::NativeCapture::new())
-}
-
 impl Core {
     pub fn new(config: Arc<Config>, log: Arc<Log>, output: Arc<dyn Output>, services: Services) -> Arc<Self> {
         let transcription = transcription::Transcription::new(&config);
-        // Mic mute sync reaches the microphone's recognition through the services.
-        let services = transcription.wrap_services(services);
         let speech = speech::SpeechServers::new((services.speech_server_launch)(config.environment()));
-        let translation = translation::Translators::new(&services, config.environment());
+        let translation = translation::Translators::new(&services.translation, config.environment());
         let audio = audio_devices::AudioDevices::new(Arc::clone(&config), Arc::clone(&output), Arc::clone(&log), Arc::clone(&services.audio));
         Arc::new(Self {
             config,

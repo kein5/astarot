@@ -140,7 +140,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let url = if local {
         core.config().get("TALK_AI_LOCAL_URL")
     } else {
-        json!(core.services().talk_cloud_url)
+        json!(core.services().talk_ai.cloud_url)
     };
     // Consent is tied to the actual destination and is supplied anew for every start.
     if data["provider"] != provider
@@ -267,7 +267,7 @@ fn set_key(core: &Core, data: &Value) -> Reply {
 
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
-        { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_cloud_url },
+        { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
         { "id": "vllm_omni", "name": "vLLM-Omni", "vision": false, "cloud": false, "destination": core.config().get("TALK_AI_LOCAL_URL"),
           "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }
     ])));

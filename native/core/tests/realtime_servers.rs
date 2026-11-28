@@ -19,7 +19,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_transcription::capture::Source;
 
 struct Run {
@@ -82,15 +81,14 @@ impl Run {
         capture.set_default(Source::Mic, Some("alsa.mic"));
         capture.set_default(Source::Speaker, Some("alsa.out"));
         let fake = env!("CARGO_BIN_EXE_fake-speech-core");
-        let services = Services {
-            transcription_capture: capture.factory(),
-            speech_server_launch: Arc::new(move |_| {
+        let services = Setup::default().services.with(|s| {
+            s.transcription.capture = capture.factory();
+            s.speech_server_launch = Arc::new(move |_| {
                 let mut launch = astarot_speech_server::server::Launch::fixed(fake);
                 launch.start_timeout = start_timeout;
                 launch
-            }),
-            ..Setup::default().services
-        };
+            });
+        });
         let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
         ui.ready();
         Run { ui, models, _capture: capture }

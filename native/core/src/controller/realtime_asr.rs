@@ -33,7 +33,7 @@ const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
 const ASR_START_FAILURES: [&str; 5] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
     "speech_server_device_failed", astarot_speech_server::codes::BUNDLE];
 
-/// How long realtime recognition waits ([`super::Services::realtime_limits`]). The app keeps
+/// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
 /// `docs/voice-stack/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,7 +279,7 @@ impl Core {
     /// server runs is known only when a recording starts. A VAD engine of the services (tests)
     /// is always there.
     pub(crate) fn vad_unavailable_reason(&self) -> Option<&'static str> {
-        if self.services().vad.is_some() {
+        if self.services().transcription.vad.is_some() {
             return None;
         }
         let settings = self.vad_server_settings();
@@ -304,7 +304,7 @@ impl Core {
     /// when a VAD switch is turned on (within a second). `None` when it does, or when the
     /// server is the bundled one (started or told when a recording starts) or the services' VAD.
     pub(crate) fn vad_server_unreachable(&self) -> Option<&'static str> {
-        if self.services().vad.is_some() {
+        if self.services().transcription.vad.is_some() {
             return None;
         }
         let settings = self.vad_server_settings();
@@ -342,7 +342,7 @@ impl Core {
     /// not set up, or one the recording cannot use, is told (`/run/vad_unavailable`), and the
     /// energy listener cuts.
     pub(crate) fn recorder_vad(self: &Arc<Self>, source: Source) -> Option<Vad> {
-        if let Some(vad) = self.services().vad.clone() {
+        if let Some(vad) = self.services().transcription.vad.clone() {
             return Some(vad);
         }
         if let Some(reason) = self.vad_unavailable_reason() {
@@ -553,7 +553,7 @@ impl Core {
     /// `getRealtimeASREndpoints`.
     fn realtime_endpoints(&self, data: &Value) -> Reply {
         let Ok(source) = source_of(data) else { return refused(400, "realtime_source_invalid") };
-        let platform = (self.services().transcription_capture)(self.config().environment());
+        let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
             Ok(rows) => {
                 let rows: Vec<Value> = rows
@@ -602,8 +602,8 @@ impl Core {
             }
         }
         let base = result["base_url"].as_str().and_then(speechcpp::local_url);
-        let wait = self.services().realtime_limits.models;
-        let models = base.and_then(|base| speechcpp::survey(&self.services().translation_transport, &base, wait, None).ok());
+        let wait = self.services().transcription.realtime_limits.models;
+        let models = base.and_then(|base| speechcpp::survey(&self.services().translation.transport, &base, wait, None).ok());
         match models {
             Some((models, _)) => result["models"] = Value::Array(models.iter().map(speechcpp::Model::to_json).collect()),
             None => result["error_code"] = json!("realtime_models_unavailable"),
@@ -629,7 +629,7 @@ impl Core {
     pub(crate) fn drain_realtime(&self, source: Source) -> bool {
         let owner = self.realtime().state().owners[index(source)].clone();
         let Some(owner) = owner else { return true };
-        let wait = self.services().realtime_limits.drain;
+        let wait = self.services().transcription.realtime_limits.drain;
         let deadline = Instant::now() + wait;
         let session_done = owner.session.close(wait);
         let delivery_done = owner.delivery.close(deadline.saturating_duration_since(Instant::now()));
@@ -905,7 +905,7 @@ impl Core {
             }
             state.settings.clone()
         };
-        let platform = (self.services().transcription_capture)(self.config().environment());
+        let platform = (self.services().transcription.capture)(self.config().environment());
         // Fail before loading a model for a missing device.
         let endpoint = match pinned_endpoint(&settings, source) {
             Ok(Some(endpoint)) => endpoint,
@@ -947,8 +947,8 @@ impl Core {
             }
             state.cancels[index(source)].clone()
         };
-        let limits = self.services().realtime_limits;
-        let listed = speechcpp::survey(&self.services().translation_transport, &base, limits.models, Some(&cancel));
+        let limits = self.services().transcription.realtime_limits;
+        let listed = speechcpp::survey(&self.services().translation.transport, &base, limits.models, Some(&cancel));
         if !self.realtime_start_current(source, expected) {
             return Err("realtime_stale_start".into());
         }
@@ -1089,7 +1089,7 @@ impl Core {
             let row = &state.settings[source.as_str()];
             row["endpoint"].is_null() && row["follow_default"] != false
         };
-        let platform = (self.services().transcription_capture)(self.config().environment());
+        let platform = (self.services().transcription.capture)(self.config().environment());
         let default = if follow { Some(platform.default_endpoint(source)?) } else { None };
         let (generation, options, endpoint, detect, language) = {
             let mut state = self.realtime().state();

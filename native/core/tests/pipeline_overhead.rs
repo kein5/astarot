@@ -199,8 +199,8 @@ fn the_core_s_own_time_from_a_final_to_the_chatbox_and_to_audible_speech() {
     let speaker = Speaker::default();
     // Linux: the main switch runs realtime recognition.
     let mut setup = Setup { saved: Some(saved), platform: Platform::Linux, ..Setup::default() };
-    setup.services.transcription_capture = capture.factory();
-    setup.services.translation_endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
+    setup.services.transcription.capture = capture.factory();
+    setup.services.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
     setup.services.voice = Arc::new(Voice { fake: FakeVoice::new(), speaker: speaker.clone() });
     let ui = Ui::with(setup);
     ui.ready();

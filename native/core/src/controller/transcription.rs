@@ -134,11 +134,11 @@ impl Transcription {
         })
     }
 
-    /// Makes the mute sync hooks of the services reach the microphone's recognition too.
-    pub(crate) fn wrap_services(self: &Arc<Self>, mut services: super::Services) -> super::Services {
-        let (muted, stopped) = (services.vrc_mic_mute.clone(), services.stop_mic_transcription.clone());
+    /// What mic mute sync tells the microphone's recognition (#1355): the core gives these to the
+    /// adapters when it makes them.
+    pub(crate) fn mic_mute_hooks(self: &Arc<Self>) -> super::MicMuteHooks {
         let area = Arc::downgrade(self);
-        services.vrc_mic_mute = Arc::new(move |held| {
+        let held_back = Arc::new(move |held| {
             if let Some(area) = area.upgrade() {
                 // Decision 55 (`_applyMuteStatusLocked`): when VRChat starts holding the
                 // microphone back, what it had admitted is not delivered, even once the mute is
@@ -148,10 +148,9 @@ impl Transcription {
                 }
                 area.mic_paused.store(held, Ordering::SeqCst);
             }
-            muted(held);
         });
         let area = Arc::downgrade(self);
-        services.stop_mic_transcription = Arc::new(move || {
+        let sync_lost = Arc::new(move || {
             // Called under the mute lock: the stop runs on its own thread.
             if let Some(core) = area.upgrade().and_then(|area| area.core()) {
                 core.transcription.revoke(Source::Mic);
@@ -160,9 +159,8 @@ impl Transcription {
                     core.set_disable_transcription(Source::Mic, &Value::Null);
                 });
             }
-            stopped();
         });
-        services
+        super::MicMuteHooks { held_back, sync_lost }
     }
 
     fn core(&self) -> Option<Arc<Core>> {
@@ -197,7 +195,7 @@ impl Transcription {
         self.stop_recorder(source, &mut legacy)
     }
 
-    /// `_stop`: stops the recorder and waits up to `Services::recorder_stop_wait` (15 s) for an
+    /// `_stop`: stops the recorder and waits up to `TranscriptionPorts::recorder_stop_wait` (15 s) for an
     /// engine request in flight (decision 15 (1)); its result is dropped. A request still running
     /// is kept until it ends, and the answer is false until then, as it is when the device was not
     /// confirmed released.
@@ -205,7 +203,7 @@ impl Transcription {
         let core = self.core();
         let stopped = match legacy.recorder.take() {
             Some(mut recorder) => {
-                let wait = core.as_ref().map_or(astarot_transcription::recorder::STOP_WAIT, |core| core.services().recorder_stop_wait);
+                let wait = core.as_ref().map_or(astarot_transcription::recorder::STOP_WAIT, |core| core.services().transcription.recorder_stop_wait);
                 let stopped = recorder.stop_within(wait);
                 if !recorder.settled() {
                     if let Some(core) = &core {
@@ -360,7 +358,7 @@ impl Core {
         let config = self.config();
         let engine = config.get("SELECTED_TRANSCRIPTION_ENGINE");
         let Some(engine) = engine.as_str() else { return Err("TRANSCRIPTION_ENGINE_NOT_SELECTED") };
-        let endpoints = &self.services().transcription_endpoints;
+        let endpoints = &self.services().transcription.endpoints;
         let key = |name: &str| config.get("TRANSCRIPTION_AUTH_KEYS")[name].as_str().unwrap_or("").to_string();
         let selected = |name: &str| config.get(name).as_str().unwrap_or("").to_string();
         let built = match engine {
@@ -390,7 +388,7 @@ impl Core {
             // The local engine listens through realtime recognition, not this recorder.
             _ => return Err("TRANSCRIPTION_ENGINE_UNAVAILABLE"),
         };
-        Ok(Recognizer::new(built, self.services().transcription_transport.clone()))
+        Ok(Recognizer::new(built, self.services().transcription.transport.clone()))
     }
 
     /// The settings of a source's recorder (`_create_recorder`, `_create_transcriber`).
@@ -556,7 +554,7 @@ impl Core {
         });
         let paused = if source == Source::Mic { Some(Arc::clone(&area.mic_paused)) } else { None };
         let started = Recorder::start(
-            (self.services().transcription_capture)(self.config().environment()).as_ref(),
+            (self.services().transcription.capture)(self.config().environment()).as_ref(),
             source,
             &self.candidate_devices(source, &requested),
             self.recorder_settings(source, new_transcript),
@@ -832,7 +830,7 @@ impl Core {
         if key.is_empty() {
             return refused(self);
         }
-        let transport = &self.services().transcription_transport;
+        let transport = &self.services().transcription.transport;
         let (models, languages) = if engine == "Deepgram" {
             if !providers::deepgram_key_valid(transport, &base_url, &key) {
                 return refused(self);
@@ -918,7 +916,7 @@ impl Core {
         };
         let checked = match &key {
             Some(key) => {
-                let Ok(models) = providers::compatible_models(&self.services().transcription_transport, &url, key, false) else {
+                let Ok(models) = providers::compatible_models(&self.services().transcription.transport, &url, key, false) else {
                     return refused(self);
                 };
                 if models.is_empty() || models.iter().any(|m| m.trim().is_empty()) {
@@ -1004,8 +1002,8 @@ impl Core {
     fn check_transcription_engine(&self, engine: &str) -> TranscriptionCheck {
         let config = self.config();
         let key = config.get("TRANSCRIPTION_AUTH_KEYS")[engine].as_str().unwrap_or("").to_string();
-        let transport = &self.services().transcription_transport;
-        let endpoints = &self.services().transcription_endpoints;
+        let transport = &self.services().transcription.transport;
+        let endpoints = &self.services().transcription.endpoints;
         let none = TranscriptionCheck::default();
         match engine {
             "Groq_Whisper" | "OpenAI_Whisper" | "Custom_Whisper" => {
@@ -1142,11 +1140,11 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.with(&format!("/set/disable/check_{s}_threshold"), OPEN, move |core, _| core.set_disable_check(source));
     }
     b.with("/set/data/groq_whisper_auth_key", OPEN, |core, data| {
-        let base = core.services().transcription_endpoints.groq.clone();
+        let base = core.services().transcription.endpoints.groq.clone();
         core.set_transcription_key("Groq_Whisper", data, base)
     });
     b.with("/set/data/openai_whisper_auth_key", OPEN, |core, data| {
-        let base = core.services().transcription_endpoints.openai.clone();
+        let base = core.services().transcription.endpoints.openai.clone();
         core.set_transcription_key("OpenAI_Whisper", data, base)
     });
     b.with("/set/data/custom_whisper_auth_key", OPEN, |core, data| {
@@ -1155,7 +1153,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     });
     b.with("/set/data/custom_whisper_auth_key_and_url", OPEN, |core, data| core.set_custom_whisper_key_and_url(data));
     b.with("/set/data/deepgram_auth_key", OPEN, |core, data| {
-        let base = core.services().transcription_endpoints.deepgram.clone();
+        let base = core.services().transcription.endpoints.deepgram.clone();
         core.set_transcription_key("Deepgram", data, base)
     });
     super::realtime_asr::add(b);

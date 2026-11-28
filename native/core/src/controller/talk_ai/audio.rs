@@ -221,7 +221,7 @@ fn run(
     let Some(app) = core.upgrade() else {
         return Ok(());
     };
-    let capture = (app.services().transcription_capture)(app.config().environment());
+    let capture = (app.services().transcription.capture)(app.config().environment());
     let target = app
         .audio_devices()
         .target(Source::Mic, true)
