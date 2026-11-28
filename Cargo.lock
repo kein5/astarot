@@ -278,10 +278,9 @@ name = "astarot-speech-server"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
- "libc",
+ "astarot-ops",
  "serde_json",
  "sha2",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

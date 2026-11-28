@@ -13,7 +13,6 @@
 //! [`check`]: a run of the command line hands its stdout (the recognized text) to the caller,
 //! which compares it and drops it.
 
-mod child;
 mod http;
 
 pub mod builds;
