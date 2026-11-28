@@ -100,8 +100,9 @@ fn parse_python_ip(host: &str) -> bool {
     address.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
+/// A request in progress, as the accept loop sees it. It holds no copy of the socket (see
+/// `Watched`): the worker owns the only one.
 struct Handler {
-    stream: TcpStream,
     deadline: Instant,
     cut: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
@@ -109,10 +110,10 @@ struct Handler {
 }
 
 impl Handler {
-    /// End the request: its worker gives up at its next read.
+    /// End the request: its worker gives up at its next read or write, within `WAIT_STEP`,
+    /// and closes the connection.
     fn cut(&self) {
         self.cut.store(true, Ordering::SeqCst);
-        Listening::interrupt(&self.stream);
     }
 }
 
@@ -121,6 +122,12 @@ impl Handler {
 /// wake a read blocked on it. (A socket timeout is no way out there either: after a
 /// timed-out read or write, Windows leaves the socket in an undefined state.) A read
 /// or write that cannot go on waits in short steps and fails after `timeout`.
+///
+/// Its worker owns the only handle to the socket, and the cut is a flag. A second handle
+/// made by `try_clone` can be inherited on Windows (rust-lang/rust#70719), and every
+/// child process the app starts takes every handle it can inherit. A child started
+/// while a request was open kept the connection after the request ended, and reset it
+/// when the child exited (#1073).
 struct Watched {
     stream: TcpStream,
     cut: Arc<AtomicBool>,
@@ -376,9 +383,7 @@ fn admit(stream: TcpStream, listening: &Arc<Listening>, shared: &Arc<Shared>, id
     let timeout = *shared.request_timeout.lock().unwrap_or_else(|e| e.into_inner());
     // Reads and writes wait in short steps (see `Watched`); the request's own timeout
     // still applies to each of them.
-    let ready = stream.set_nonblocking(true).is_ok();
-    let Ok(control) = stream.try_clone() else { return };
-    if !ready {
+    if stream.set_nonblocking(true).is_err() {
         Listening::interrupt(&stream);
         return;
     }
@@ -387,15 +392,13 @@ fn admit(stream: TcpStream, listening: &Arc<Listening>, shared: &Arc<Shared>, id
     let finished = done.clone();
     let shared = shared.clone();
     let watched = Watched { stream, cut: cut.clone(), timeout };
+    // A worker that cannot start drops its closure, and with it the connection.
     let spawned = thread::Builder::new().name("obs_http_request".into()).spawn(move || {
         handle(watched, &shared);
         finished.store(true, Ordering::SeqCst);
     });
-    match spawned {
-        Ok(worker) => {
-            handlers.insert(id, Handler { stream: control, deadline: Instant::now() + timeout, cut, done, worker });
-        }
-        Err(_) => Listening::interrupt(&control),
+    if let Ok(worker) = spawned {
+        handlers.insert(id, Handler { deadline: Instant::now() + timeout, cut, done, worker });
     }
 }
 
