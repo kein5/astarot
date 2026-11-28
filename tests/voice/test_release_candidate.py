@@ -7,7 +7,7 @@ import pytest
 
 from tools import release_candidate
 from tools.release_candidate import stage, verify
-from tools.prepare_release import check_run, prepare, release_channel, require_unused_tag
+from tools.prepare_release import check_run, main as prepare_release_main, prepare, release_channel, require_immutable_releases, require_unused_tag
 
 SHA = "a" * 40
 VERSION = "3.6.0-beta.1"
@@ -30,11 +30,12 @@ def candidate(tmp_path):
 
 def test_stage_alias_and_verify(candidate):
     result = verify(candidate, "windows", SHA, VERSION)
-    assert "ASTAROT_setup.exe" in {entry["name"] for entry in result["assets"]}
-    for entry in result["assets"]:
-        assert (candidate / (entry["name"] + ".sha256")).read_bytes() == entry[
-            "sha256"
-        ].encode("ascii")
+    by_name = {entry["name"]: entry for entry in result["assets"]}
+    assert "ASTAROT_setup.exe" in by_name
+    assert (candidate / "ASTAROT.zip.sha256").read_bytes() == by_name["ASTAROT.zip"][
+        "sha256"
+    ].encode("ascii")
+    assert not (candidate / "ASTAROT_setup.exe.sha256").exists()
 
 
 def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch):
@@ -57,11 +58,11 @@ def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch)
 
     monkeypatch.setattr(subprocess, "run", download)
     payload = prepare(tmp_path / "draft", {"windows": "123"}, SHA, VERSION, "develop")
-    for name in ("ASTAROT.zip", "ASTAROT_setup.exe"):
-        assert (payload / (name + ".sha256")).read_bytes() == (
-            candidate / (name + ".sha256")
-        ).read_bytes()
-        assert len((payload / (name + ".sha256")).read_bytes()) == 64
+    assert (payload / "ASTAROT.zip.sha256").read_bytes() == (
+        candidate / "ASTAROT.zip.sha256"
+    ).read_bytes()
+    assert len((payload / "ASTAROT.zip.sha256").read_bytes()) == 64
+    assert not (payload / "ASTAROT_setup.exe.sha256").exists()
 
 
 def _draft(candidate, tmp_path, monkeypatch, attestation):
@@ -162,6 +163,57 @@ def test_existing_tags_or_lookup_failure_never_mean_tag_absent(kind, monkeypatch
             require_unused_tag(VERSION)
 
 
+def answering(returncode, stdout="", stderr=""):
+    """A stand-in for subprocess.run that records the command and gives one answer."""
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    run.calls = calls
+    return run
+
+
+def test_immutable_releases_on_lets_the_draft_go_ahead(monkeypatch):
+    # Issue #1018: the draft is made only while published releases cannot be changed.
+    monkeypatch.setenv("GH_TOKEN", "settings-token")
+    run = answering(0, json.dumps({"enabled": True, "enforced_by_owner": False}))
+    require_immutable_releases(run)
+    assert run.calls == [["gh", "api", "repos/kein5/astarot/immutable-releases"]]
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr", "said"),
+    [
+        (1, "", "gh: Not Found (HTTP 404)", "off for this repository, or the token cannot read"),
+        (0, json.dumps({"enabled": False, "enforced_by_owner": False}), "", "off for this repository"),
+        (0, json.dumps([]), "", "off for this repository"),
+        (1, "", "gh: Bad credentials (HTTP 401)", "Could not read"),
+    ],
+)
+def test_immutable_releases_off_or_unreadable_stops_the_draft(monkeypatch, returncode, stdout, stderr, said):
+    monkeypatch.setenv("GH_TOKEN", "settings-token")
+    with pytest.raises(ValueError, match=said):
+        require_immutable_releases(answering(returncode, stdout, stderr))
+
+
+def test_immutable_releases_check_needs_its_token(monkeypatch):
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    run = answering(0, json.dumps({"enabled": True}))
+    with pytest.raises(ValueError, match="IMMUTABLE_RELEASES_READ_TOKEN"):
+        require_immutable_releases(run)
+    assert run.calls == [], "nothing is asked without the token"
+
+
+def test_immutable_releases_is_its_own_command(monkeypatch, capsys):
+    # prepare-release.yml runs it as its own step, the only one that gets the settings token.
+    monkeypatch.setenv("GH_TOKEN", "settings-token")
+    monkeypatch.setattr(subprocess, "run", answering(0, json.dumps({"enabled": True})))
+    prepare_release_main(["immutable-releases"])
+    assert "Immutable releases are on" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "mutation",
     ["bytes", "commit", "version", "repository", "path", "extra", "checksums"],
@@ -196,9 +248,12 @@ def _linux_assets(tmp_path, suffixes, version=VERSION):
 def test_linux_candidate_carries_archive_appimage_deb_and_rpm(tmp_path):
     assets = _linux_assets(tmp_path, ("release.tar.gz", "release.AppImage",
                                       "release.deb", "release.rpm"))
-    stage(tmp_path / "out", assets, "linux", SHA, VERSION)
-    names = {entry["name"] for entry in verify(tmp_path / "out", "linux", SHA, VERSION)["assets"]}
+    out = tmp_path / "out"
+    stage(out, assets, "linux", SHA, VERSION)
+    names = {entry["name"] for entry in verify(out, "linux", SHA, VERSION)["assets"]}
     assert {name.rsplit(".", 1)[-1] for name in names} == {"gz", "AppImage", "deb", "rpm"}
+    assert not list(out.glob("*.sha256"))
+    assert [line.split("  ")[1] for line in (out / "SHA256SUMS").read_text().splitlines()] == sorted(names)
 
 
 def test_linux_candidate_without_its_packages_is_refused(tmp_path):
@@ -300,7 +355,9 @@ def test_a_release_before_0_8_carries_copies_under_the_names_up_to_0_6(tmp_path)
     assert names == {"ASTAROT.zip", "ASTAROT_setup.exe", "VRCT-VOX.zip", "VRCT-VOX_setup.exe"}
     for copy, name in (("VRCT-VOX.zip", "ASTAROT.zip"), ("VRCT-VOX_setup.exe", "ASTAROT_setup.exe")):
         assert (out / copy).read_bytes() == (out / name).read_bytes()
-        assert (out / (copy + ".sha256")).read_bytes() == (out / (name + ".sha256")).read_bytes()
+    assert (out / "VRCT-VOX.zip.sha256").read_bytes() == (out / "ASTAROT.zip.sha256").read_bytes()
+    assert not (out / "ASTAROT_setup.exe.sha256").exists()
+    assert not (out / "VRCT-VOX_setup.exe.sha256").exists()
     sums = (out / "SHA256SUMS").read_text().splitlines()
     assert [line.split("  ")[1] for line in sums] == sorted(names)
     assert {entry["name"] for entry in verify(out, "windows", SHA, COPY_VERSION)["assets"]} == names
@@ -314,6 +371,7 @@ def test_the_linux_files_have_their_copies_too(tmp_path):
     names = {entry["name"] for entry in verify(out, "linux", SHA, COPY_VERSION)["assets"]}
     assert names == {f"{prefix}-{COPY_VERSION}-linux-x64-release{suffix}" for prefix in ("ASTAROT", "VRCT-VOX")
                      for suffix in (".tar.gz", ".AppImage", ".deb", ".rpm")}
+    assert not list(out.glob("*.sha256"))
 
 
 def test_a_copy_that_differs_from_its_file_is_refused(tmp_path):

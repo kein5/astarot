@@ -1,7 +1,7 @@
 [package]
 name = "astarot-core"
 version = "0.0.0"
-description = "The VRCT-VOX backend core: the UI request protocol, settings and their migration, start-up and shut-down (codename Ayperos)"
+description = "The ASTAROT backend core: the UI request protocol, settings and their migration, start-up and shut-down (codename Ayperos)"
 edition = "2024"
 publish = false
 
@@ -19,6 +19,8 @@ pipewire = ["astarot-audio-routing/pipewire", "astarot-transcription/pipewire"]
 onnx-translation = ["dep:astarot-translate-onnx"]
 
 [dependencies]
+astarot-talk-ai = { path = "../talk-ai" }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 # The names the app goes by outside its code (ADR-014): the saved keys, the package folder.
 astarot-app-identity = { path = "../app-identity" }
 base64 = "=0.22.1"

@@ -30,7 +30,7 @@ export const device_container = style({
     alignItems: "center",
     padding: "2rem 0",
     marginBottom: "0rem",
-    borderBottom: `solid 0.1rem ${vars.dark_800_color}`,
+    borderBottom: `solid 0.1rem var(--settings_rule, ${vars.vox_border})`,
     selectors: {
         [`&.${is_break_point}`]: { gridTemplateColumns: "minmax(0, 1fr)", alignItems: "start" },
     },
@@ -65,17 +65,18 @@ export const device_label = style({
     fontSize: "1.8rem",
 });
 
-// 自動選択 over the list, which fills the field column, as the microphone's lists stack.
+// 自動選択 over the list, both aligned flush at the row's right end (#1096).
 export const device_contents = style({
     display: "flex",
     flexDirection: "column",
+    alignItems: "flex-end",
     width: "100%",
     minWidth: 0,
     gap: "1.2rem",
 });
 
-// 自動選択 at the start of the field column, its box where the lists start: the checkbox's own
-// padding, its target, reaches into the gap between the columns instead.
+// 自動選択 at the start of the field column, its switch where the lists start: the space around
+// the switch, its target, reaches into the gap between the columns instead.
 export const auto_select = style({
     display: "flex",
     marginInlineStart: "-0.8rem",

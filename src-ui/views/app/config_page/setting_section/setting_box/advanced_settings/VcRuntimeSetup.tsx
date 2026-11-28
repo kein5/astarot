@@ -9,14 +9,16 @@ import * as styles from "./VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
 
 const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;
 
 // Offers to prepare an engine's runtime where the backend can; elsewhere it renders nothing.
 // current: the runtime folder in the form; onUse writes an installed folder into it.
 // fit: where it is one of a pair of builds for different GPUs (the translation's, #945), whether
-// it fits the user's GPU. A badge under its name says so; the one that fits offers its review as
-// the main action, and the other is quieter, leaves its summary out and offers no download.
+// it fits the user's GPU. A badge under its name says so; the one that fits offers its review,
+// and the other is quieter, leaves its summary out and offers no download. The review is a plain
+// button, as 「取得内容を確認」 is wherever it appears (#474, #1266 T-4): the badge leads.
 export type RuntimeFit = "fits" | "unneeded";
 export interface VcRuntimeSetupProps {
     engine: string;
@@ -62,7 +64,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
             ? <div className={runtimeStyles.titleLine} data-hint-host><strong>{title}</strong><Hint text={help} id={helpId} focusable /></div>
             : <strong>{title}</strong>}
         {fit && <div className={styles.card_badges}>
-            <span className={styles.badge} data-tone={fit === "fits" ? "recommended" : undefined}>{t(`vc_runtime.fit_${fit}`)}</span>
+            <Badge tone={fit === "fits" ? "accent" : "neutral"}>{t(`vc_runtime.fit_${fit}`)}</Badge>
         </div>}
         {help && !hints && <p>{help}</p>}
         {/* The saved folder holds a runtime this version cannot use (the earlier PyTorch RVC runtime). */}
@@ -75,7 +77,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
             progress={active && job.phase !== "cancelling" ? "working" : job.phase === "ready" ? "done" : undefined}>
             <p>{own(`vc_runtime.phase_${job.phase}`, t(`vc_runtime.phase_${job.phase}`))}{active && job.step > 0 && ` · ${job.step} / ${job.steps}`}</p>
         </EnvReadout>}
-        {active && <progress className={styles.progress} aria-label={t("vc_runtime.progress")}
+        {active && <Progress aria-label={t("vc_runtime.progress")}
             value={job.total_bytes ? job.received_bytes : job.step} max={job.total_bytes || job.steps} />}
         {job?.error_code && <p role="alert">{failure(job.error_code)}</p>}
         {/* Installed, but its GPU check failed: it converts on the CPU. */}
@@ -83,19 +85,20 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {error && <p role="alert">{failure(error)}</p>}
         {installed && <p>{t("vc_runtime.installed")}: <code style={{ overflowWrap: "anywhere" }}>{installed}</code></p>}
         <div className={styles.actions}>
-            {active && <button type="button" disabled={job.phase === "cancelling" || !!pending}
-                onClick={() => send("/run/cancel_vc_runtime_setup", { id: engine, job_id: job.job_id })}>{t("vc_runtime.cancel")}</button>}
+            {active && <Button disabled={job.phase === "cancelling" || !!pending}
+                onClick={() => send("/run/cancel_vc_runtime_setup", { id: engine, job_id: job.job_id })}>{t("vc_runtime.cancel")}</Button>}
             {/* The translation's runtimes are chosen through the compute device, not here. */}
-            {onUse && installed && installed !== current && <button type="button" disabled={disabled} onClick={() => onUse(installed)}>{t("vc_runtime.use")}</button>}
+            {onUse && installed && installed !== current && <Button disabled={disabled} onClick={() => onUse(installed)}>{t("vc_runtime.use")}</Button>}
             {/* Fetched and waiting for the next start (Windows, #900): starting again would only wait again. */}
             {/* A build not needed for the user's GPU offers no download (#614, beta.2): its badge says so. */}
-            {!installed && !active && job?.phase !== "restart_required" && fit !== "unneeded" && <button type="button" className={fit === "fits" ? "primary" : undefined}
+            {!installed && !active && job?.phase !== "restart_required" && fit !== "unneeded" && <Button tone="plain"
                 disabled={busy || (entry.requires_gpu !== false && !entry.gpu_ready)}
-                onClick={() => { setConsent(false); setOpen(true); }}>{t(job ? "vc_runtime.resume" : "vc_runtime.review")}</button>}
+                onClick={() => { setConsent(false); setOpen(true); }}>{t(job ? "vc_runtime.resume" : "vc_runtime.review")}</Button>}
         </div>
-        {open && <dialog ref={dialog} aria-label={t("vc_runtime.warning_title")} onCancel={event => { event.preventDefault(); close(); }}>
-            <div className={styles.dialog_text}>
-                <h3>{t("vc_runtime.warning_title")}</h3>
+        {/* Named by its title, without a description, as before the kit (D-23, D-43). */}
+        {open && <Dialog ref={dialog} open={open} onOpenChange={close} aria-describedby={undefined}>
+            <DialogHeader>
+                <DialogTitle>{t("vc_runtime.warning_title")}</DialogTitle>
                 <p>{t(`vc_runtime.notice_${entry.notice}`)}</p>
                 <p>{t("vc_runtime.size", { download: gb(entry.download_bytes), disk: gb(entry.disk_bytes) })}</p>
                 <p>{t(`vc_runtime.connection_notice_${entry.notice}`)}</p>
@@ -103,15 +106,15 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
                 <p>{t("model_downloads.license_links")}: {entry.licenses.map(url => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{url}</a> </span>)}</p>
                 {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}
                 <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{entry.destination}</code></p>
-            </div>
+            </DialogHeader>
             <label className={styles.checkLabel}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />{t("vc_runtime.consent")}</label>
-            <div className={styles.actions}>
-                <button type="button" autoFocus onClick={close}>{t("model_downloads.back")}</button>
-                <button type="button" disabled={!consent || busy} onClick={() => {
+            <DialogFooter>
+                <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
+                <Button disabled={!consent || busy} onClick={() => {
                     if (!consent || busy) return;
                     send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
-                }}>{t("vc_runtime.start")}</button>
-            </div>
-        </dialog>}
+                }}>{t("vc_runtime.start")}</Button>
+            </DialogFooter>
+        </Dialog>}
     </section>;
 };

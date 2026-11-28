@@ -1,6 +1,7 @@
-import { style } from "@vanilla-extract/css";
+import { keyframes, style } from "@vanilla-extract/css";
 import { vars } from "../../../../theme/vars.css.ts";
-import { loader as loaderRule, toggleInteractiveParent } from "../../../../common_css/mixins.ts";
+import { loader as loaderRule } from "../../../../common_css/mixins.ts";
+import { focusRing } from "../../../../kit/shared.css.ts";
 
 // The states the switch's parts share (MainFunctionSwitch.tsx gives them to each part).
 export const is_active = style({});
@@ -13,6 +14,27 @@ export const is_open = style({});
 
 const PENDING_LABEL_COLOR = vars.dark_500_color;
 
+// The first-run setup leads to a switch by the part to press (#955): a ring of a Lilac gradient
+// round its toggle, which blinks three times in 4.8 seconds, so it stops by itself within five
+// (WCAG 2.2.2), then stays until the switch is turned on. Under reduced motion it stays without
+// blinking. Only the ring is painted (a mask): the kit's switch inside keeps its own look, so it
+// still reads as off.
+const leadBlink = keyframes({ "50%": { opacity: .3 } });
+const LEAD_FRAME = "linear-gradient(#000 0 0) content-box";
+const leadRing = {
+    content: '""',
+    position: "absolute",
+    background: `linear-gradient(90deg, ${vars.primary_200_color}, ${vars.primary_600_color})`,
+    WebkitMask: `${LEAD_FRAME}, linear-gradient(#000 0 0)`,
+    WebkitMaskComposite: "xor",
+    mask: `${LEAD_FRAME} exclude, linear-gradient(#000 0 0)`,
+    pointerEvents: "none",
+    animation: `${leadBlink} 1.6s ease-in-out 3`,
+} as const;
+const stillUnderReducedMotion = (selector: string) => ({
+    "(prefers-reduced-motion: reduce)": { selectors: { [selector]: { animation: "none" } } },
+});
+
 export const container = style({
     display: "flex",
     flexDirection: "column",
@@ -21,8 +43,8 @@ export const container = style({
     padding: ".6rem 1rem",
 });
 
+// The row: the label of the kit's switch at its end (D-19), so a press anywhere on it presses the switch.
 export const switch_container = style([
-    toggleInteractiveParent,
     {
         position: "relative",
         display: "flex",
@@ -38,7 +60,8 @@ export const switch_container = style([
         selectors: {
             "&:hover": { backgroundColor: vars.dark_800_color },
             "&:active": { backgroundColor: vars.dark_875_color },
-            "&:focus-visible": { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: "-.3rem" },
+            // The kit's switch draws its own focus ring; in the icon rail, where it is hidden, the row draws it.
+            [`&.${is_compact_mode}:has([data-slot="switch"]:focus-visible)`]: { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: "-.3rem" },
             // On is seen at a glance, also in the icon rail: a blue tint on the row and
             // a blue icon. The switch, and in the rail the bar on the right, still say it.
             [`&.${is_active}`]: { backgroundColor: vars.vox_highlight_tint },
@@ -71,13 +94,11 @@ export const switch_container = style([
                 paddingRight: ".6rem",
             },
             [`&.${in_row}:not(:hover):not(:active)`]: { backgroundColor: "transparent" },
-            // The icon rail's switch the first-run setup leads to (#955), framed as the wide rail's row is.
-            "&[data-lead]": {
-                boxShadow: `inset 0 0 0 .1rem ${vars.primary_600_color}`,
-                backgroundColor: vars.vox_highlight_tint,
-                borderRadius: vars.vox_radius,
-            },
+            // The icon rail has no toggle in sight: the icon, which is pressed there, carries the
+            // ring (#955), a circle round it in the middle of the row.
+            "&[data-lead]::before": { ...leadRing, inset: 0, margin: "auto", width: "3.4rem", height: "3.4rem", padding: ".25rem", borderRadius: "50%" },
         },
+        "@media": stillUnderReducedMotion("&[data-lead]::before"),
     },
 ]);
 
@@ -90,41 +111,16 @@ export const switch_row = style({
     selectors: {
         [`&.${is_active}`]: { backgroundColor: vars.vox_highlight_tint },
         [`&.${is_unavailable}`]: { backgroundColor: vars.dark_925_color },
-        // The first-run setup leads here (#955): the lilac frame and tint of its lead on the first screen
-        // (#940), until the switch is turned on.
-        "&[data-lead]": {
-            boxShadow: `inset 0 0 0 .1rem ${vars.primary_600_color}`,
-            backgroundColor: vars.vox_highlight_tint,
-        },
     },
 });
 
-// Opens the feature's settings. The same size whatever the state, so nothing moves when the
-// engine's state arrives. 2.8rem square: a pointer target of at least 24 CSS pixels.
-// Drawn as a button at rest (the raised surface and hairline of the other plain buttons), not
-// only on hover or focus, so it reads as something to press beside the switch.
-export const settings_button = style({
-    flex: "none",
-    display: "flex",
-    justifyContent: "center",
-    alignItems: "center",
-    width: "2.8rem",
-    height: "2.8rem",
-    marginLeft: ".4rem",
-    padding: 0,
-    border: `.1rem solid ${vars.vox_border}`,
-    borderRadius: vars.vox_radius,
-    backgroundColor: vars.vox_surface,
-    color: "inherit",
-    cursor: "pointer",
-    selectors: {
-        "&:hover": { backgroundColor: vars.dark_800_color },
-        "&:active": { backgroundColor: vars.dark_875_color },
-        "&:focus-visible": { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: "-.2rem" },
-    },
-});
+// Opens the feature's settings: the kit's plain Button in its smallest square (icon-xs, 2.8rem,
+// decided on 2026-11-25), so the row keeps room for the switch's name. The same size whatever the
+// state, so nothing moves when the engine's state arrives. The row only places it.
+export const settings_button = style({ flex: "none", marginLeft: ".4rem" });
 
-// Read by screen readers as the description of a disabled switch; shown as its tooltip.
+// Read by screen readers as the description of a disabled switch; shown as its tooltip. The icon
+// rail's switch too: focused and read, its row drawn in its place.
 export const visually_hidden = style({
     position: "absolute",
     width: ".1rem",
@@ -136,11 +132,15 @@ export const visually_hidden = style({
     whiteSpace: "nowrap",
 });
 
+// The state's line (switch_status) is the only part that wraps; it sits right under the name, as
+// the short name in brackets does, so a row that keeps one line for it is as tall as a two-line
+// name's row.
 export const label_wrapper = style({
     display: "flex",
     justifyContent: "left",
     alignItems: "center",
-    gap: "0.8rem",
+    columnGap: "0.8rem",
+    rowGap: 0,
     minWidth: 0,
     flexWrap: "wrap",
 });
@@ -177,8 +177,13 @@ export const switch_label_abbr = style({
 
 // A state of the switch's own, such as the TTS server starting. Why no switch can be used (the
 // engine is gone) is not a line here: the rail says it once at its head (EngineReadout).
+// The switch's state in words, on a line of its own under its name (#1314, M-5): beside the name it
+// squeezed a short name onto two lines. A row that knows every state it may say keeps the lines the
+// longest of them needs, empty until then (statusWords, StableWords, #1364).
 export const switch_status = style({
+    flexBasis: "100%",
     fontSize: "1.2rem",
+    lineHeight: 1.3,
     color: PENDING_LABEL_COLOR,
     selectors: {
         [`&.${is_compact_mode}`]: { display: "none" },
@@ -214,42 +219,29 @@ export const switch_indicator = style({
 
 export const loader = style(loaderRule({ size: "2rem", lineWidth: "0.2rem", position: "left", positionAmount: "50%" }));
 
-export const toggle_control = style({
-    vars: {
-        "--toggle_width": "3.6rem",
-        "--toggle_height": "1.4rem",
-    },
+// Where the kit's switch sits, at the row's end. Off and cannot be turned on, it is drawn as the kit
+// draws a switch that cannot be used (half as strong), its focus ring too; it still takes focus so
+// that its reason is heard, so the slot draws the kit's ring again around it at full strength. In
+// the icon rail the slot is visually hidden and the row shows the focus.
+export const switch_slot = style({
+    position: "relative",
     display: "flex",
-    justifyContent: "end",
+    flex: "none",
     alignItems: "center",
+    borderRadius: "999rem",
     selectors: {
-        [`&.${is_compact_mode}`]: { display: "none" },
-        // Off and cannot be turned on: the switch fades with its row.
-        [`&.${is_unavailable}`]: { opacity: 0.5 },
+        '&:has(> [data-slot="switch"][data-disabled]:focus-visible)': focusRing,
+        // The toggle the first-run setup leads to (#955): the ring is .25rem outside the switch, inside
+        // the row's padding, and reaches under the switch's .1rem edge, so no seam shows between them.
+        "&[data-lead]::before": { ...leadRing, inset: "-.25rem", padding: ".35rem", borderRadius: "999rem" },
+        // Under keyboard focus the focus ring is drawn alone, so the two rings do not merge into one.
+        '&[data-lead]:has(> [data-slot="switch"]:focus-visible)::before': { display: "none" },
     },
+    "@media": stillUnderReducedMotion("&[data-lead]::before"),
 });
 
-// Under the switches: shows the ones the uses picked in settings leave out (#554, Q-10). Quieter
-// than a switch: no surface at rest, the secondary text, the same height as a row's icon button.
-export const more_features = style({
-    display: "flex",
-    alignItems: "center",
-    gap: ".8rem",
-    minHeight: "3.2rem",
-    padding: ".4rem 1.2rem",
-    borderRadius: vars.vox_radius,
-    color: vars.vox_secondary_text,
-    fontSize: "1.3rem",
-    textAlign: "left",
-    cursor: "pointer",
-    selectors: {
-        "&:hover": { backgroundColor: vars.dark_800_color },
-        "&:active": { backgroundColor: vars.dark_875_color },
-        "&:focus-visible": { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: "-.2rem" },
-        [`&.${is_compact_mode}`]: { justifyContent: "center", padding: ".4rem" },
-    },
-});
-
+// Under the switches: shows the ones the uses picked in settings leave out (#554, Q-10). The button
+// is the kit's compact Button; its chevron turns when the list is open.
 export const more_features_svg = style({
     width: "1rem",
     flex: "none",

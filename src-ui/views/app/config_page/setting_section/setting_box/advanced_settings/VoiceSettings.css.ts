@@ -1,6 +1,7 @@
-import { globalStyle, keyframes, style } from "@vanilla-extract/css";
+import { globalStyle, style } from "@vanilla-extract/css";
 import type { CSSProperties } from "@vanilla-extract/css";
 import { vars } from "../../../../../theme/vars.css.ts";
+import { leavesKit } from "./formSelectors.ts";
 
 // The forms' look. Most of it styles plain elements inside a form section (.container) and relies
 // on the order of rules of the same weight, as a stylesheet does: the classes are declared first
@@ -8,36 +9,31 @@ import { vars } from "../../../../../theme/vars.css.ts";
 export const container = style({});
 export const fields = style({});
 export const group = style({});
+// Everything of a group but its legend, in one box (SpeechServers.tsx, #1403).
+export const group_content = style({});
+// A part of the text-to-speech page under its subheading (#1266 ★17): the speech.cpp models on this
+// PC, or the external servers and engines; laid out as the forms' sections are.
+export const part = style({});
 export const quiet = style({});
 export const more = style({});
 export const problem_slot = style({});
 export const checkLabel = style({});
 export const fieldCheck = style({});
-export const dialog_text = style({});
+export const dialog_files = style({});
 export const actions = style({});
-export const stop = style({});
-export const is_stopping = style({});
-export const is_stopped = style({});
-export const is_idle = style({});
 export const count = style({});
 export const hinted = style({});
 export const control_column = style({});
-export const error_code = style({});
 export const download_entry = style({});
 export const catalog_group = style({});
 export const catalog_advice = style({});
 export const catalog = style({});
-export const card = style({});
-export const card_intro = style({});
 export const card_key = style({});
-export const card_spec = style({});
-export const card_foot = style({});
 export const card_head = style({});
 export const catalog_head = style({});
 export const section_head = style({});
 export const status = style({});
 export const card_badges = style({});
-export const badge = style({});
 export const warning_mark = style({});
 export const hardware_warning = style({});
 export const restriction = style({});
@@ -46,11 +42,11 @@ export const facts = style({});
 export const variant = style({});
 export const variant_choice = style({});
 export const link_button = style({});
-export const progress = style({});
 export const hardware = style({});
 
-// A rule inside a form section: each selector of the list under .container.
-const inForm = (...selectors: string[]) => selectors.map(selector => `${container} ${selector}`).join(", ");
+// A rule inside a form section: each selector of the list under .container, leaving the kit's
+// parts alone (formSelectors.ts).
+const inForm = (...selectors: string[]) => selectors.map(selector => `${container} ${leavesKit(selector)}`).join(", ");
 const BASE_SELECT = "(appearance: base-select)";
 // The value that lets the engine style a select's list. csstype does not list it yet, so the word
 // is read as a string and given the property's type.
@@ -66,14 +62,18 @@ globalStyle(container, {
     minWidth: 0,
     containerType: "inline-size",
     overflowWrap: "anywhere",
+    // The gap above, for the settings group's ground to start under the heading (SettingSection.css.ts).
+    vars: { "--settings_section_gap": "1.6rem" },
 });
 globalStyle(`${container}:has(> [data-section-label]:first-child)`, { paddingTop: 0 });
 globalStyle(container, {
     color: "var(--dark_200_color, #e5e7eb)",
-    borderBottom: ".1rem solid var(--dark_800_color, #34363b)",
+    borderBottom: ".1rem solid var(--settings_rule, var(--vox_border, #34363b))",
 });
 globalStyle(inForm("form", "fieldset"), { display: "grid", gap: "1.2rem", minWidth: 0, containerType: "inline-size" });
-globalStyle(inForm("fieldset"), { border: ".1rem solid var(--dark_800_color, #344662)", borderRadius: "var(--vox_radius, .8rem)", padding: "1.6rem" });
+// A part keeps the page's gap between what it holds (#1266).
+globalStyle(inForm(`div.${part}`), { display: "grid", gap: "1.6rem", minWidth: 0 });
+globalStyle(inForm("fieldset"), { border: ".1rem solid var(--vox_border, #344662)", borderRadius: "var(--vox_radius, .8rem)", padding: "1.6rem" });
 globalStyle(inForm(`fieldset.${fields}`), { border: 0, padding: 0, margin: 0 });
 // A group inside a section: space and a subheading, no frame. Frames stay for real units (one server).
 globalStyle(inForm(`fieldset.${group}`), { border: 0, padding: 0, margin: "1.2rem 0 0" });
@@ -81,6 +81,9 @@ globalStyle(inForm(`fieldset.${group}`), { border: 0, padding: 0, margin: "1.2re
 globalStyle(inForm("legend", "h3", "h4"), { fontSize: "1.5rem", fontWeight: 600, lineHeight: 1.4, color: vars.vox_secondary_text, textWrap: "balance" });
 globalStyle(inForm("legend"), { padding: "0 .4rem", maxWidth: "100%" });
 globalStyle(inForm(`fieldset.${group} > legend`), { padding: 0, marginBottom: ".8rem" });
+// The box holds what the group holds with the group's own grid and gap. It is no container, so what
+// is in it is measured against the group, as it was without the box.
+globalStyle(group_content, { display: "grid", gap: "1.2rem", minWidth: 0 });
 // Direct section children sit in a 16px grid gap: +8 above and -8 below give 24/8.
 globalStyle(`${container} > h3, ${container} > h4`, { margin: ".8rem 0 -.8rem" });
 globalStyle(inForm("h3", "h4"), { marginTop: ".8rem" });
@@ -98,7 +101,7 @@ globalStyle(inForm("label"), {
     "@container": { [STACKED]: { gridTemplateColumns: "minmax(0, 1fr)", gap: ".8rem" } },
     "@media": { [NARROW_WINDOW]: { gridTemplateColumns: "minmax(0, 1fr)", gap: ".8rem" } },
 });
-globalStyle(inForm("input", "select", "textarea", "button"), {
+globalStyle(inForm("input", "select", "button"), {
     boxSizing: "border-box",
     font: "inherit",
     fontWeight: 400,
@@ -107,7 +110,7 @@ globalStyle(inForm("input", "select", "textarea", "button"), {
     color: "inherit",
     borderRadius: "var(--vox_radius, .8rem)",
 });
-globalStyle(inForm("input", "select", "textarea"), {
+globalStyle(inForm("input", "select"), {
     width: "100%",
     minWidth: 0,
     background: "var(--vox_surface, #18253b)",
@@ -119,12 +122,27 @@ globalStyle(inForm("select option"), { color: "var(--dark_200_color, #e5e7eb)", 
 // Where the engine can style a select's list (WebView2), the list drops from the field and
 // settles like the shared dropdown, with the same rows. Elsewhere (WebKitGTK) the system list stays.
 globalStyle(inForm("select"), {
+    width: "fit-content",
+    minWidth: "min(20rem, 100%)",
+    maxWidth: "min(32rem, 100%)",
+    justifySelf: "end",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
     paddingRight: "3.6rem",
     backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4.25 6 8l4-3.75' fill='none' stroke='%239daec6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`,
     backgroundRepeat: "no-repeat",
     backgroundPosition: "right 1.4rem center",
     backgroundSize: "1.6rem",
     cursor: "pointer",
+});
+// The kit's Select in a form keeps the width of the form's own selects (DESIGN.md "Field widths",
+// #1096): its wrapper, which the kit's field fills, is compact and flush at the row's right end.
+// Only the wrapper's place and width are set here; the field and its open list are the kit's.
+globalStyle(`${container} [data-slot="native-select-wrapper"]`, {
+    width: "fit-content",
+    minWidth: "min(20rem, 100%)",
+    maxWidth: "min(32rem, 100%)",
+    justifySelf: "end",
 });
 globalStyle(inForm("select", "select::picker(select)"), { "@supports": { [BASE_SELECT]: { appearance: BASE_SELECT_APPEARANCE } } });
 globalStyle(inForm("select"), { "@supports": { [BASE_SELECT]: { display: "flex", alignItems: "center" } } });
@@ -153,8 +171,7 @@ globalStyle(inForm("option"), { "@supports": { [BASE_SELECT]: { minHeight: 0, pa
 globalStyle(inForm("option:hover", "option:focus-visible"), { "@supports": { [BASE_SELECT]: { background: vars.dark_800_color, outline: "none" } } });
 globalStyle(inForm("option:checked"), { "@supports": { [BASE_SELECT]: { color: vars.primary_200_color, fontWeight: 600 } } });
 globalStyle(inForm("option::checkmark"), { "@supports": { [BASE_SELECT]: { display: "none" } } });
-globalStyle(inForm("input::placeholder", "textarea::placeholder"), { color: vars.vox_description_text, opacity: 1 });
-globalStyle(inForm("textarea"), { resize: "vertical", minHeight: "8rem" });
+globalStyle(inForm("input::placeholder"), { color: vars.vox_description_text, opacity: 1 });
 globalStyle(inForm("button"), {
     width: "fit-content",
     maxWidth: "100%",
@@ -178,8 +195,9 @@ globalStyle(inForm("button.primary:active:enabled"), { background: vars.primary_
 globalStyle(inForm(":focus-visible"), { outline: ".2rem solid var(--primary_200_color, #80cbc4)", outlineOffset: ".3rem" });
 // A control that cannot be used is half as strong, as in shadcn/ui (disabled:opacity-50).
 globalStyle(inForm(":disabled"), { opacity: .5, cursor: "not-allowed" });
-// General description role: 1.2rem / 400 in the description color.
-globalStyle(inForm("p"), { fontSize: "1.2rem", lineHeight: 1.6, color: vars.vox_description_text, overflowWrap: "anywhere", textWrap: "pretty", maxWidth: "72ch" });
+// General description role: 1.2rem / 400 in the description color. Spans the form column (which
+// SettingSection already bounds) and prefers phrase-aware Japanese wrapping where supported (#1112).
+globalStyle(inForm("p"), { fontSize: "1.2rem", lineHeight: 1.6, color: vars.vox_description_text, overflowWrap: "anywhere", wordBreak: "auto-phrase", textWrap: "pretty" });
 // Links read as links (the same blue as the translation page's), not as the description around them.
 globalStyle(inForm("a"), { color: vars.primary_300_color, textDecoration: "underline" });
 globalStyle(inForm("a:hover"), { color: vars.primary_200_color });
@@ -210,28 +228,8 @@ globalStyle(inForm('input[type="checkbox"]'), {
 });
 // A checkbox among a form's fields is at least 24px high, like the other controls there.
 globalStyle(inForm(`input[type="checkbox"].${fieldCheck}`), { width: "2.4rem", height: "2.4rem", minHeight: "2.4rem", marginTop: 0 });
-// shadcn/ui's DialogContent: at most 51.2rem wide (sm:max-w-lg), 1.6rem between its parts (gap-4).
-globalStyle(inForm("dialog"), {
-    maxWidth: "min(51.2rem, calc(100vw - 3.2rem))",
-    maxHeight: "calc(100dvh - 3.2rem)",
-    overflowY: "auto",
-    padding: "2.4rem",
-    border: ".1rem solid var(--dark_600_color, #555d69)",
-    borderRadius: "1.2rem",
-    background: "var(--dark_875_color, #282a2e)",
-    color: "inherit",
-});
-// shadcn/ui's bg-black/50. Written as a colour, not a token: a ::backdrop takes custom properties
-// from its dialog only in newer engines (Safari 17.4, Chrome 122), and an older WebKitGTK would not dim.
-globalStyle(inForm("dialog::backdrop"), { background: "#00000080" });
-globalStyle(inForm("dialog button"), { margin: ".8rem .8rem 0 0" });
-// A consent dialog reads as a document: its title and facts are one part (dialog_text), a
-// fact a paragraph with air between them; the consent and the actions are parts of their own.
-globalStyle(inForm("dialog[open]"), { display: "grid", gap: "1.6rem", alignContent: "start" });
-globalStyle(inForm(`.${dialog_text}`), { display: "grid", gap: ".8rem", minWidth: 0 });
-globalStyle(inForm("dialog > h3", `.${dialog_text} > h3`), { margin: 0, fontSize: "1.8rem", lineHeight: 1.4, color: vars.dark_200_color });
-globalStyle(inForm(`.${dialog_text} > h3`), { marginBottom: ".4rem" });
-globalStyle(inForm("dialog > ul", `.${dialog_text} > ul`), {
+// The files a consent dialog downloads, under its facts.
+globalStyle(inForm(`ul.${dialog_files}`), {
     margin: 0,
     paddingLeft: "2rem",
     listStyle: "disc",
@@ -241,11 +239,6 @@ globalStyle(inForm("dialog > ul", `.${dialog_text} > ul`), {
 });
 // The consent breaks between phrases where the engine can, not inside a word.
 globalStyle(inForm(`dialog > label.${checkLabel}`), { padding: 0, fontSize: "1.4rem", lineHeight: 1.5, wordBreak: "auto-phrase" });
-// The two answers of a form's own leave confirmation (useSettingsDraft.tsx) are one row, as the
-// save bar's confirmation lays them out (Topbar.css.ts).
-globalStyle(inForm("dialog > [data-leave-actions]"), { display: "flex", flexWrap: "wrap", gap: ".8rem" });
-// A button in a row of actions keeps the row's gap only.
-globalStyle(inForm("dialog > [data-leave-actions] button", `dialog > .${actions} button`), { margin: 0 });
 // A range control looks like the shared Slider (6px groove filled up to the value, 18px Lilac
 // thumb), not a text field. Chromium and WebKit have no part for the filled length, so the
 // form sets --range-fill to the value's share and the groove paints it; the thumb, centred
@@ -279,42 +272,46 @@ globalStyle(inForm('input[type="range"]::-moz-range-progress'), { height: ".6rem
 globalStyle(inForm('input[type="range"]::-moz-range-thumb'), { width: "1.8rem", height: "1.8rem", border: 0, borderRadius: "50%", background: vars.primary_600_color });
 
 globalStyle(actions, { display: "flex", alignItems: "center", flexWrap: "wrap", gap: ".8rem" });
-// The TTS page's stop, drawn as the top bar's (#937): pressed, it sinks while the core answers and
-// flashes lilac once it has; with nothing to stop it is half-transparent.
-const stopAnswered = keyframes({ from: { background: vars.vox_highlight_tint } });
-globalStyle(`${stop}.${is_stopping}`, { background: vars.dark_925_color, cursor: "progress" });
-globalStyle(`${stop}.${is_stopped}`, {
-    color: vars.primary_200_color,
-    borderColor: vars.primary_600_color,
-    animation: `${stopAnswered} .8s ease-out`,
-    "@media": { "(prefers-reduced-motion: reduce)": { animation: "none" } },
-});
-globalStyle(`${stop}.${is_idle}, ${stop}.${is_idle}:hover, ${stop}.${is_idle}:active`, { opacity: .5, cursor: "not-allowed" });
 // How many characters a field holds, under it at its end, in the description's size and color.
 globalStyle(count, { justifySelf: "end", fontSize: "1.2rem", color: "var(--vox_description_text, #a3adc0)", fontVariantNumeric: "tabular-nums" });
 // A name that no shared row draws, such as a legend, with its hint mark on its line (#614).
 globalStyle(hinted, { display: "inline-flex", alignItems: "center", maxWidth: "100%" });
-// Buttons that belong to the fields above them start in the control column, where the
-// fields start (the label rows' 1fr / 1.6fr split with its 1.6rem gap), not under the labels (#473).
+// Buttons and notes that belong to the fields above them stay in the control column (the label
+// rows' 1fr / 1.6fr split with its 1.6rem gap) and align flush on the row's right end (#473, #1096).
 globalStyle(control_column, {
     marginInlineStart: "calc((100% - 1.6rem) / 2.6 + 1.6rem)",
     "@container": { [STACKED]: { marginInlineStart: 0 } },
     "@media": { [NARROW_WINDOW]: { marginInlineStart: 0 } },
 });
-globalStyle(error_code, { fontSize: "1.2rem", color: vars.dark_400_color, overflowWrap: "anywhere" });
+globalStyle(`${actions}.${control_column}`, { justifyContent: "flex-end" });
+globalStyle(`div.${control_column}:not(.${actions})`, {
+    display: "flex",
+    alignItems: "center",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: ".8rem",
+});
+globalStyle(`p.${control_column}`, { textAlign: "end", justifySelf: "end" });
 // One downloadable model: name, readout, a full-width progress bar, then its actions.
 globalStyle(download_entry, { display: "grid", gap: ".8rem", minWidth: 0 });
 // The model catalog: one group per use (a subheading and space, no frame), one card per model.
-// A card is a real unit (one model or engine), so it keeps a quiet frame (DESIGN.md, Roles).
-// What a card is, what state it is in and what it offers are read from where its parts sit
-// (#614): its name with its state at the end of that line, in the same place on every card; what
-// speaks for or against it and what it is under the name; its file and facts in one table whose
-// values start at one place on every card; then what runs and its actions, starting at the card's
-// edge. The card in use carries the active color on its frame and the lilac tint, as a switch that is on.
+// A card is a real unit (one model or engine), so it keeps a quiet frame (DESIGN.md, Roles): the
+// kit's Card (D-28), its parts named by their data-slot. What a card is, what state it is in and
+// what it offers are read from where its parts sit (#614): its name with its state at the end of
+// that line, in the same place on every card; what speaks for or against it and what it is under
+// the name; its file and facts in one table whose values start at one place on every card; then
+// what runs and its actions, starting at the card's edge. These rules lay the cards out; the cards'
+// own look is the kit's.
 globalStyle(catalog_group, { display: "grid", gap: ".8rem", minWidth: 0 });
 // What the GPU reading says for this use, a readout of this session, in one block under the heading.
 globalStyle(catalog_advice, { display: "grid", gap: ".2rem", minWidth: 0 });
 globalStyle(catalog, { display: "grid", gap: "1.2rem", margin: 0, padding: 0, listStyle: "none", minWidth: 0 });
+// A catalog's card and its parts.
+const card = `${catalog} > [data-slot="card"]`;
+const HEADER = '[data-slot="card-header"]', CONTENT = '[data-slot="card-content"]', FOOTER = '[data-slot="card-footer"]';
+// The facts' terms take one width on every card, so their values start at one place down the list.
+// 14rem holds the longest Japanese term with its hint mark; a longer English one wraps.
+globalStyle(card, { vars: { "--catalog_term": "14rem" } });
 // The grid layout of a catalog (catalogLayout.tsx): the cards side by side, as many as fit at
 // 26rem or more, each read down in three parts: what the model is (its name, state and words), its
 // details in a fold, then what runs and its actions; a model's card has its size and hardware
@@ -323,20 +320,21 @@ globalStyle(catalog, { display: "grid", gap: "1.2rem", margin: 0, padding: 0, li
 // the same lines across a row. A card is not a container (containment would end the subgrid): its
 // fold is (catalogLayout.css.ts), so the facts in it stack as in a narrow window.
 const grid = `${catalog}[data-layout="grid"]`;
+const gridCard = `${grid} > [data-slot="card"]`;
 globalStyle(grid, { gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 26rem), 1fr))" });
-globalStyle(`${grid} > ${card}:has(> ${card_foot})`, { gridRow: "span 3", gridTemplateRows: "subgrid", rowGap: "1.2rem" });
+globalStyle(`${gridCard}:has(> ${FOOTER})`, { gridRow: "span 3", gridTemplateRows: "subgrid", rowGap: "1.2rem" });
 // A model's card has a fourth part, its size and hardware, between what it is and its fold.
-globalStyle(`${grid} > ${card}:has(> ${card_key})`, { gridRow: "span 4" });
+globalStyle(`${gridCard}:has(> ${card_key})`, { gridRow: "span 4" });
 // A part shorter than the row it shares keeps its lines at the top, not spread over the row.
-globalStyle(`${grid} > ${card} > ${card_intro}, ${grid} > ${card} > ${card_key}, ${grid} > ${card} > ${card_foot}`, { alignContent: "start" });
+globalStyle(`${gridCard} > ${HEADER}, ${gridCard} > ${card_key}, ${gridCard} > ${FOOTER}`, { alignContent: "start" });
 // The size and the hardware on the card: each term over its value, in the card's width.
-globalStyle(`${grid} > ${card} > ${card_key}`, { gridTemplateColumns: "minmax(0, 1fr)", rowGap: ".1rem" });
-globalStyle(`${grid} > ${card} > ${card_key} dd`, { marginBottom: ".4rem" });
+globalStyle(`${gridCard} > ${card_key}`, { gridTemplateColumns: "minmax(0, 1fr)", rowGap: ".1rem" });
+globalStyle(`${gridCard} > ${card_key} dd`, { marginBottom: ".4rem" });
 // The name's line is the name and the state, the state at the top right of every card: a long
 // name wraps in its own column.
 globalStyle(`${grid} ${card_head}`, { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", alignItems: "start" });
 // A card of a name alone (an entry the app ships) is one row; the cards of a row are as tall as each other.
-globalStyle(`${grid} > ${card}:not(:has(> ${card_foot}))`, { alignContent: "start" });
+globalStyle(`${gridCard}:not(:has(> ${FOOTER}))`, { alignContent: "start" });
 // A catalog's heading and its layout buttons on one line; the buttons go under it where they do
 // not fit beside it.
 globalStyle(catalog_head, { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: ".8rem 1.6rem", minWidth: 0 });
@@ -345,29 +343,11 @@ globalStyle(catalog_head, { display: "flex", flexWrap: "wrap", alignItems: "cent
 globalStyle(`${catalog_head}.${section_head}`, { alignItems: "flex-end" });
 globalStyle(`${catalog_head}.${section_head} > [data-section-label]`, { flex: "1 1 auto" });
 globalStyle(`${catalog_head}.${section_head} > :last-child`, { marginBottom: "1.2rem" });
-globalStyle(card, {
-    display: "grid",
-    gap: "1.2rem",
-    minWidth: 0,
-    padding: "1.6rem",
-    // The facts' terms take one width on every card, so their values start at one place down the list.
-    // 14rem holds the longest Japanese term with its hint mark; a longer English one wraps.
-    vars: { "--catalog_term": "14rem" },
-    border: ".1rem solid var(--dark_800_color, #344662)",
-    borderRadius: "var(--vox_radius, .8rem)",
-});
-globalStyle(`${card}:focus-visible`, { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: ".3rem" });
-globalStyle(`${card} > strong, ${card} ${card_head} > strong`, { fontSize: "1.5rem", fontWeight: 600, color: vars.dark_200_color });
-globalStyle(`${card}[data-status="in_use"]`, { borderColor: "var(--vox_state_active, #b797f8)", background: vars.vox_highlight_tint });
-// The name's line and what the model is, read as one; the file and its facts; the actions and
-// what they started. Each block is tight inside and apart from the next.
-globalStyle(card_intro, { display: "grid", gap: ".4rem", minWidth: 0 });
-globalStyle(`${card_spec}, ${card_foot}`, { display: "grid", gap: ".8rem", minWidth: 0 });
 // A wide card is read across, not down: what the model is and what can be done on the left, the
 // file and its facts on the right. A narrow one (a narrow window, the translation review) keeps
 // the one column.
 const WIDE_CARD = "(min-width: 80rem)";
-const wideCard = `${card}:has(> ${card_spec})`;
+const wideCard = `${card}:has(> ${CONTENT})`;
 globalStyle(wideCard, {
     "@container": {
         [WIDE_CARD]: {
@@ -378,77 +358,20 @@ globalStyle(wideCard, {
         },
     },
 });
-globalStyle(`${wideCard} > ${card_intro}`, { "@container": { [WIDE_CARD]: { gridArea: "intro" } } });
-globalStyle(`${wideCard} > ${card_spec}`, { "@container": { [WIDE_CARD]: { gridArea: "spec", alignContent: "start" } } });
-globalStyle(`${wideCard} > ${card_foot}`, { "@container": { [WIDE_CARD]: { gridArea: "foot", alignContent: "start" } } });
+globalStyle(`${wideCard} > ${HEADER}`, { "@container": { [WIDE_CARD]: { gridArea: "intro" } } });
+globalStyle(`${wideCard} > ${CONTENT}`, { "@container": { [WIDE_CARD]: { gridArea: "spec", alignContent: "start" } } });
+globalStyle(`${wideCard} > ${FOOTER}`, { "@container": { [WIDE_CARD]: { gridArea: "foot", alignContent: "start" } } });
 // A warning under what the model is, with the space of the next block above it.
-globalStyle(`${card_intro} > ${hardware_warning}`, { marginTop: ".8rem" });
+globalStyle(`${HEADER} > ${hardware_warning}`, { marginTop: ".8rem" });
+// The name's line: the name, then the badges, the state last.
 globalStyle(card_head, { display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".6rem 1rem", minWidth: 0 });
-// The state badge ends the name's line, so the states of all cards are read down one edge.
+// The state badge (CatalogState, catalogLayout.tsx) ends the name's line, so the states of all
+// cards are read down one edge.
 globalStyle(status, { marginInlineStart: "auto" });
 // What speaks for or against a model (recommended, fits the memory, may be too heavy), under its name.
 globalStyle(card_badges, { display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".6rem", minWidth: 0 });
-// A word on a card's head. Its words say the state; the color only repeats them.
-globalStyle(badge, {
-    display: "inline-block",
-    padding: ".1rem .8rem",
-    border: ".1rem solid var(--dark_700_color, #4a5d7c)",
-    borderRadius: ".4rem",
-    fontSize: "1.2rem",
-    fontWeight: 500,
-    lineHeight: 1.6,
-    color: vars.vox_secondary_text,
-    whiteSpace: "normal",
-    overflowWrap: "anywhere",
-});
-const tone = (...names: string[]) => names.map(name => `${badge}[data-tone="${name}"]`).join(", ");
-globalStyle(tone("recommended"), { borderColor: vars.primary_500_color, color: vars.primary_200_color });
-globalStyle(tone("in_use", "connected", "ready"), { borderColor: "var(--vox_state_active, #80acff)", color: "var(--vox_state_active, #80acff)" });
-globalStyle(tone("downloaded"), { color: vars.dark_200_color });
-globalStyle(tone("working", "checking", "not_connected", "changed"), { borderColor: "var(--vox_state_warning, #cb944f)", color: "var(--vox_state_warning, #cb944f)" });
-globalStyle(tone("url_invalid", "missing"), { borderColor: "var(--vox_state_failed, #f08a85)", color: "var(--vox_state_failed, #f08a85)" });
-// A model the user registered (#403): set apart from the reviewed catalog by a dashed edge.
-globalStyle(tone("own"), { borderStyle: "dashed", color: vars.dark_200_color });
-globalStyle(tone("hardware_warning"), {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: ".5rem",
-    borderColor: "var(--vox_state_warning, #cb944f)",
-    color: "var(--vox_state_warning, #cb944f)",
-});
-// A card's state at the end of its name's line: whether the model is on the PC is told by the
-// badge's shape and mark as well as its words, in both layouts and every catalog. On the PC
-// (downloaded, in use, checked and ready, an entry that can be used): a filled badge with a check.
-// The words of a filled badge are dark on its light fill.
-// Not yet (not downloaded, an API without its key): an outline with an empty ring, its words
-// quieter. The marks are drawn here, so they are never part of the words read out or searched.
-const state = (...names: string[]) => names.map(name => `${badge}.${status}[data-tone="${name}"]`);
-const marked = state("not_downloaded", "not_set", "downloaded", "in_use", "ready");
-globalStyle(marked.join(", "), { display: "inline-flex", alignItems: "center", gap: ".5rem" });
-globalStyle(marked.map(selector => `${selector}::before`).join(", "), {
-    content: '""',
-    flex: "none",
-    width: "1.2rem",
-    height: "1.2rem",
-    backgroundColor: "currentColor",
-    WebkitMask: "var(--status_mark) center / contain no-repeat",
-    mask: "var(--status_mark) center / contain no-repeat",
-});
-globalStyle(state("not_downloaded", "not_set").join(", "), {
-    vars: { "--status_mark": `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.6' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E")` },
-    background: "transparent",
-    borderColor: "var(--dark_700_color, #4a5d7c)",
-    color: "var(--vox_description_text, #a3adc0)",
-});
-globalStyle(state("downloaded", "in_use", "ready").join(", "), {
-    vars: { "--status_mark": `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm3.4 5.3-4.1 4.2a.8.8 0 0 1-1.1 0L4.6 8.9a.8.8 0 1 1 1.1-1.1l1 1 3.6-3.6a.8.8 0 0 1 1.1 1.1z'/%3E%3C/svg%3E")` },
-});
-// On the PC: a solid light badge; in use: solid in the active color the card's frame has;
-// checked and ready to apply, or an entry that can be used: the active outline, tinted.
-globalStyle(state("downloaded").join(", "), { background: "var(--dark_300_color, #e0dbe6)", borderColor: "var(--dark_300_color, #e0dbe6)", color: "var(--dark_950_color, #1c0f27)" });
-globalStyle(state("in_use").join(", "), { background: "var(--vox_state_active, #b797f8)", borderColor: "var(--vox_state_active, #b797f8)", color: "var(--dark_950_color, #1c0f27)" });
-globalStyle(state("ready").join(", "), { background: vars.vox_highlight_tint });
-// The "!" of a model that may be too heavy for the user's PC. The words beside it say the same.
+// The "!" of the notes below, a model that may be too heavy for the user's PC and what a license
+// restricts. The words beside it say the same. The badge's is the kit Badge's (mark="alert").
 globalStyle(warning_mark, {
     display: "inline-flex",
     flex: "none",
@@ -518,25 +441,20 @@ globalStyle(variants.join(", "), {
     "@container": { [NARROW_FACTS]: { gridTemplateColumns: "minmax(0, 1fr)" } },
 });
 globalStyle(variants.map(selector => `${selector} > :last-child`).join(", "), { fontSize: "1.3rem", color: vars.dark_200_color });
-globalStyle(variants.map(selector => `${selector} select`).join(", "), { width: "auto", maxWidth: "100%" });
+// The choice of the file is the kit's Select: its wrapper, which the field fills, takes the
+// column's width in place of the form's compact one.
+globalStyle(variants.map(selector => `${selector} [data-slot="native-select-wrapper"]`).join(", "), { width: "auto", minWidth: 0, maxWidth: "100%", justifySelf: "auto" });
 // An official site, opened like the buttons beside it.
 globalStyle(link_button, { display: "inline-flex", alignItems: "center", minHeight: "4rem" });
-globalStyle(progress, {
-    width: "100%",
-    height: ".6rem",
-    appearance: "none",
-    WebkitAppearance: "none",
-    border: 0,
-    borderRadius: ".3rem",
-    overflow: "hidden",
-    background: vars.dark_825_color,
-});
-globalStyle(`${progress}::-webkit-progress-bar`, { background: vars.dark_825_color, borderRadius: ".3rem" });
-globalStyle(`${progress}::-webkit-progress-value`, { background: vars.primary_500_color, borderRadius: ".3rem" });
-globalStyle(`${progress}::-moz-progress-bar`, { background: vars.primary_500_color, borderRadius: ".3rem" });
 // The shared GPU and memory group: space and a subheading, no frame.
 globalStyle(hardware, { display: "grid", gap: ".8rem", minWidth: 0, containerType: "inline-size" });
-// The select list's first frame (see the base-select rules for the form's select).
-globalStyle(`${container} select:open::picker(select)`, {
+// The select list's first frame (see the base-select rules for the form's select). The kit's
+// select has its own (kit/Field.css.ts).
+globalStyle(inForm("select:open::picker(select)"), {
     "@supports": { [BASE_SELECT]: { "@starting-style": { opacity: 0, transform: "translateY(-.6rem) scaleY(.94)" } } },
 });
+
+// A field for a short value of known length (a number) keeps its short width, at most 14rem, at
+// the row's right end (DESIGN.md "Field widths", #1266 R-3).
+export const short_field = style({});
+globalStyle(`${container} ${short_field}`, { width: "min(14rem, 100%)", justifySelf: "end" });

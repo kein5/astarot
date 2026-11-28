@@ -2,8 +2,6 @@ import { globalStyle, style } from "@vanilla-extract/css";
 import type { StyleRule } from "@vanilla-extract/css";
 import { vars } from "../../../../../theme/vars.css.ts";
 
-export const is_selected = style({});
-export const is_started = style({});
 export const is_disabled = style({});
 export const up = style({});
 
@@ -36,35 +34,9 @@ export const wrapper = style({
     gap: "4rem",
 });
 
+// The kit's ToggleGroup that picks which settings are shown (Vr.tsx): placed under what is above it.
 export const controller_type_switch = style({
     marginTop: "2rem",
-    display: "flex",
-    border: `0.1rem solid ${vars.dark_600_color}`,
-    borderRadius: "var(--vox_radius, 0.8rem)",
-    overflow: "hidden",
-    width: "80%",
-    maxWidth: "44.8rem",
-    alignItems: "center",
-    justifyContent: "center",
-    cursor: "pointer",
-    color: vars.dark_600_color,
-    selectors: {
-        "&:hover": { color: vars.dark_400_color },
-    },
-});
-export const controller_type_switcher = style({
-    width: "100%",
-    textAlign: "center",
-    selectors: {
-        [`&.${is_selected}`]: { backgroundColor: vars.dark_850_color },
-    },
-});
-export const controller_switcher_label = style({
-    padding: "1rem",
-    fontSize: "1.4rem",
-    selectors: {
-        [`${controller_type_switcher}.${is_selected} &`]: { color: vars.dark_200_color },
-    },
 });
 
 // The position and rotation row (#568): the label and its description in the label column,
@@ -79,12 +51,12 @@ const axisRow = `.${axis_row}.${axis_row}`;
 globalStyle(`${axisRow}, .${sample_row}.${sample_row}`, { width: "100%" });
 globalStyle(axisRow, {
     paddingBlock: "2rem",
-    borderBottom: `solid .1rem ${vars.dark_800_color}`,
+    borderBottom: `solid .1rem var(--settings_rule, ${vars.vox_border})`,
     "@container": { "(max-width: 72rem)": { gridTemplateColumns: "minmax(0, 1fr)", gap: ".8rem" } },
 });
 globalStyle(`${axisRow} > :last-child`, { justifyItems: "stretch" });
 globalStyle(`${axisRow} [role=group]`, { flexDirection: "column", alignItems: "center" });
-globalStyle(`${axis_row} ${controller_type_switch}`, { width: "100%", marginTop: 0 });
+globalStyle(`${axis_row} ${controller_type_switch}`, { marginTop: 0 });
 
 export const position_rotation_controls_box = style({
     marginBlock: "8rem 7rem",
@@ -95,32 +67,19 @@ export const position_rotation_controls_box = style({
     transform: "translate(-10%)",
 });
 
-// The sample text has its own row; the button sits where the fields start.
+// The sample text has its own row; the button and its hint align flush at the row's right end.
 export const sample_text_button_wrapper = style({
     display: "flex",
-    alignItems: "center",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: ".6rem",
 });
-export const sample_text_button = style({
-    display: "inline-flex",
-    alignItems: "center",
-    gap: ".8rem",
-    minHeight: "4rem",
-    padding: ".9rem 1.2rem",
-    fontSize: "1.4rem",
-    fontWeight: 500,
-    color: vars.dark_200_color,
-    backgroundColor: vars.dark_850_color,
-    border: ".1rem solid transparent",
-    borderRadius: vars.vox_radius,
-    cursor: "pointer",
-    selectors: {
-        "&:focus-visible": { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: ".2rem" },
-        "&:hover": { backgroundColor: vars.dark_800_color },
-        "&:active": { backgroundColor: vars.dark_925_color },
-        [`&.${is_started}`]: { backgroundColor: vars.primary_600_color, color: vars.vox_on_primary },
-        [`&.${is_started}:hover`]: { backgroundColor: vars.primary_500_color },
-        [`&.${is_started}:active`]: { backgroundColor: vars.primary_700_color },
-    },
+export const sample_text_hint = style({
+    margin: 0,
+    fontSize: "1.2rem",
+    lineHeight: 1.5,
+    color: vars.dark_400_color,
+    textAlign: "end",
 });
 export const sample_text_button_triangle_svg = style({
     width: "1.4rem",
@@ -259,22 +218,8 @@ export const common_label = style({
     fontSize: "1.4rem",
 });
 
-// The same secondary button as the other settings forms (VoiceSettings).
-// Last in 「詳細設定」, centred under the overlay editor like it.
+// The kit's plain button, last in 「詳細設定」, centred under the overlay editor.
 export const restore_default_settings_button = style({
     justifySelf: "center",
     marginTop: "6rem",
-    fontSize: "1.4rem",
-    fontWeight: 500,
-    minHeight: "4rem",
-    padding: ".9rem 1.2rem",
-    color: vars.dark_200_color,
-    background: vars.dark_850_color,
-    border: ".1rem solid transparent",
-    borderRadius: vars.vox_radius,
-    cursor: "pointer",
-    selectors: {
-        "&:hover": { background: vars.dark_600_color },
-        "&:focus-visible": { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: ".2rem" },
-    },
 });

@@ -11,6 +11,8 @@ type Handler = (event: { payload: unknown }) => void;
 interface StubState {
     ready: boolean;
     settings: boolean;
+    // The settings window shows the Hotkeys page (#1236).
+    hotkeysPage?: boolean;
     updating: boolean;
     actions: string[];
     notices: unknown[][];
@@ -150,7 +152,7 @@ async function setup() {
     const imports = {
         react,
         jotai: { getDefaultStore: () => ({ get: (atom: string) => ({ data: Reflect.get(state, atom) }) }) },
-        "@store": { store, Atom_IsOpenedConfigPage: "settings", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
+        "@store": { store, Atom_IsOpenedConfigPage: "settings", Atom_IsHotkeysPageOpen: "hotkeysPage", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
             useStore_Hotkeys: () => ({ currentHotkeys: { data: state.hotkeys },
                 updateHotkeys: (value: Record<string, string[] | null>) => { state.hotkeys = value; },
                 pendingHotkeys: () => { state.events.push("pending"); } }) },
@@ -435,11 +437,32 @@ async function owner(platform = "native") {
             useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: subject.state.updating } }),
             useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: subject.state.settings } }),
         },
+        "@store": { useStore_IsHotkeysPageOpen: () => ({ currentIsHotkeysPageOpen: { data: subject.state.hotkeysPage === true } }) },
     });
     return { ...subject, runtime, render: async () => { runtime.render(GlobalHotKeyController); await flush(); },
         // The hook's answer from the last draw; there is one once the controller has drawn.
         hook: () => { assert.ok(latest); return latest; } };
 }
+
+// Nothing pauses while the settings window is open (#1236, decided on 2026-11-26), but the keys
+// wait while it shows the Hotkeys page: a key pressed there is being recorded, not run.
+test("the keys wait while the settings window shows the Hotkeys page, and come back after it", async () => {
+    const subject = await owner();
+    subject.state.hotkeys = { toggle_translation: ["Ctrl", "T"] };
+    await subject.render();
+    assert.deepEqual([...subject.state.registered.keys()], ["Control+T"]);
+    const callback = subject.state.registered.get("Control+T");
+    assert.ok(callback);
+    subject.state.hotkeysPage = true;
+    await subject.render();
+    assert.deepEqual([...subject.state.registered.keys()], []);
+    // A press that was on its way when the page came does nothing.
+    await callback({ state: "Pressed" });
+    assert.deepEqual(subject.state.actions, []);
+    subject.state.hotkeysPage = false;
+    await subject.render();
+    assert.deepEqual([...subject.state.registered.keys()], ["Control+T"]);
+});
 
 for (const [action, oldKeys, newKeys] of [
     ["open_quick_chat", ["Ctrl", "Q"], ["Ctrl", "W"]],
@@ -775,6 +798,40 @@ test("a failed bind whose previous keys could not be bound again says no hotkey 
     subject.notRestored();
     assert.deepEqual(state.notices, [["quick_chat.portal_errors.portal_cancelled", { hide_duration: 8000 }],
         ["quick_chat.portal_not_restored", { hide_duration: 10000 }]]);
+});
+
+// #1051: a failed bind leaves the keys in force before it, which Rust binds again
+// (Restore::Restored). The desktop sends their presses, and they do what they are for, as they
+// did before: GNOME 51 when its dialog is cancelled, KDE Plasma 6.8 when it is left to time out.
+for (const code of ["portal_cancelled", "portal_timeout"]) {
+    test(`after a failed bind (${code}), a press of a key the desktop has again does what it is for`, async () => {
+        const subject = await setup(), gate = deferred(), { state } = subject;
+        state.bind = () => gate.promise;
+        const hook = await subject.load(), registration = hook.registerShortcuts();
+        await flush();
+        // While the desktop has not answered, the keys stay paused.
+        subject.emit();
+        assert.deepEqual(state.actions, []);
+        gate.reject(code);
+        await registration;
+        assert.deepEqual(state.notices, [[`quick_chat.portal_errors.${code}`, { hide_duration: 8000 }]]);
+        subject.emit();
+        assert.deepEqual(state.actions, ["quick-chat"]);
+    });
+}
+
+test("a failed bind of a registration that was paused meanwhile leaves the keys paused", async () => {
+    const subject = await setup(), gate = deferred(), { state } = subject;
+    state.bind = () => gate.promise;
+    const hook = await subject.load(), registration = hook.registerShortcuts();
+    await flush();
+    // Settings open while the desktop asks; the registration that comes when they close decides.
+    const pause = hook.unregisterAll();
+    gate.reject("portal_cancelled");
+    await Promise.all([registration, pause]);
+    subject.emit();
+    assert.deepEqual(state.actions, []);
+    assert.deepEqual(state.notices, []);
 });
 
 test("a report of keys not bound again after the shortcuts were paused says nothing", async () => {
@@ -1268,10 +1325,10 @@ test("asking for the hotkeys marks them pending and asks the backend", async () 
     assert.deepEqual(state.events, ["pending", "/get/data/hotkeys"]);
 });
 
-test("an acknowledged save is kept and said", async () => {
+test("an acknowledged save is kept without raising the saved notice", async () => {
     const subject = await setup(), { state } = subject;
     const hook = await subject.load();
     hook.setSuccessHotkeys({ open_quick_chat: ["Ctrl", "W"] });
     assert.deepEqual(state.hotkeys, { open_quick_chat: ["Ctrl", "W"] });
-    assert.deepEqual(state.events, ["saved"]);
+    assert.deepEqual(state.events, []);
 });

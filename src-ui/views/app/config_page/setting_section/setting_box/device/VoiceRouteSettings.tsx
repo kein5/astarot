@@ -12,6 +12,7 @@ import { PageLinkButton } from "../_components/page_pointer/PagePointer";
 import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
+import { Button, Select, SelectOption } from "../../../../../kit/index.ts";
 
 // The route the saved settings name: "external" or "managed", as the core sends it.
 const routingOf = (settings: VoiceSettings): string | undefined => typeof settings.routing === "string" ? settings.routing : undefined;
@@ -39,11 +40,12 @@ export const VoiceRouteControls = () => {
     return <>
         {renamed && <div role="status">
             <p>{t("voice_ui.managed_route_renamed")}</p>
-            <button type="button" onClick={() => send("/set/disable/managed_route_rename_notice")}>{t("common.close_button_label")}</button>
+            <Button onClick={() => send("/set/disable/managed_route_rename_notice")}>{t("common.close_button_label")}</Button>
         </div>}
         <FormRow group label={t("voice_ui.mute_row")} description={t("voice_ui.mute_row_description", { scope: t(route.managed ? "voice.mute_scope_managed" : route.covers_direct ? "voice.mute_scope_device" : "voice.mute_scope_external") })}>
-            <button type="button" onClick={() => send("/run/mute_voice")}>{t("voice.mute")}</button>
-            <button type="button" disabled={!route.ready || !!route.pending || !route.requested_muted} onClick={() => send("/run/resume_voice")}>{t("voice.resume")}</button>
+            {/* The kit's plain Buttons; the form's rules for its own buttons leave them alone (VoiceSettings.css.ts). */}
+            <Button onClick={() => send("/run/mute_voice")}>{t("voice.mute")}</Button>
+            <Button disabled={!route.ready || !!route.pending || !route.requested_muted} onClick={() => send("/run/resume_voice")}>{t("voice.resume")}</Button>
         </FormRow>
         <EnvReadout tone={route.error ? "failed" : route.preparing || route.pending || !route.ready || route.observed_muted == null ? "neutral" : route.observed_muted ? "warning" : "active"}>
             {/* A device route has no OS gate to read back, so it cannot say "confirmed". */}
@@ -62,22 +64,22 @@ export const VoiceRouteSettings = ({ subheading = false }: { subheading?: boolea
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping || !directState.observation_id;
     // With patch, a write sends the changed fields, never an empty draft.
     const write = (value: DraftWriteValue<VoiceSettings>) => send("/set/data/voice_settings", value ?? undefined);
-    const form = useSettingsDraft(settings, error, updateError, { label: ([key]) => t(`voice.${key}`, { defaultValue: key }),
+    // The route is a choice: it saves at once (#1111, decided 3).
+    const form = useSettingsDraft(settings, error, updateError, {
         write, canSave: !busy, patch: true });
     useEffect(() => { send("/get/data/voice_settings"); }, [send]);
     return <section className={styles.container} aria-label={t("voice.routing")} data-setting-id="voice_route">
         {/* What the route is shared by and when it can change: the heading's line, or its hint on a page reviewed against #614. */}
         <SectionLabelComponent sub={subheading} label={t("voice.routing")} desc={t(usesOutputDevice(directState) ? "voice_ui.route_hint_device" : "voice_ui.route_hint")} />
-        {form.draft && <form onSubmit={e => { e.preventDefault(); if (!busy && form.dirty) form.submit(write); }}>
-            <label>{t("voice.routing")}<select aria-label={t("voice.routing")} value={routingOf(form.draft)} disabled={busy || form.saving}
+        {form.draft && <form {...form.groupProps} aria-busy={form.saving} onSubmit={e => { e.preventDefault(); form.commit(); }}>
+            <label>{t("voice.routing")}<Select aria-label={t("voice.routing")} value={routingOf(form.draft)} disabled={busy}
                 onChange={e => form.setDraft({ ...form.draft, routing: e.target.value })}>
-                <option value="external">{t("voice.routing_external")}</option>
-                {!usesOutputDevice(directState) && <option value="managed">{t("voice.routing_managed")}</option>}
-            </select></label>
+                <SelectOption value="external">{t("voice.routing_external")}</SelectOption>
+                {!usesOutputDevice(directState) && <SelectOption value="managed">{t("voice.routing_managed")}</SelectOption>}
+            </Select></label>
             {/* What to do in VRChat stays in view; how the microphone is prepared is its hint (#614). */}
             {form.draft.routing === "managed" && <Lead text={t("voice.managed_lead")} details={t("voice.managed_details")} />}
         </form>}
-        {form.navigationDialog}
         <VoiceRouteControls />
     </section>;
 };

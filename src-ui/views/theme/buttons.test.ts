@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 
-// The app's buttons are still drawn rule by rule in each screen's styles, not by one component.
-// These tests hold what the shadcn/ui alignment (docs/design/components/shadcn-alignment.md)
+// Most of the app's buttons are still drawn rule by rule in each screen's styles, not by one
+// component. These tests hold what the shadcn/ui alignment (docs/design/components/shadcn-alignment.md)
 // made the same for all of them, so a new copy of a button rule does not bring the old values back.
+// A button replaced by the kit's Button leaves these lists: kit.test.ts holds the kit's own rules
+// (docs/design/components/hand-built-inventory.md records which ones were replaced).
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const views = "../";
 const box = views + "app/config_page/setting_section/setting_box/";
@@ -37,32 +39,13 @@ const ownDeclarations = (path: string, ...given: string[]) => {
 const mediumButtons = [
     [box + "advanced_settings/VoiceSettings.css.ts", 'globalStyle(inForm("button"), {'],
     [box + "_components/connection_check_button/ConnectionCheckButton.css.ts", "export const button = style({"],
-    [box + "hotkeys/Hotkeys.css.ts", "export const open_quick_chat = style({"],
-    [box + "translation/Translation.css.ts", "globalStyle(`$" + "{license_actions} button`, {"],
-    [box + "updater/Updater.css.ts", "export const install_button = style({"],
-    [box + "vr/Vr.css.ts", "export const sample_text_button = style({"],
-    [box + "vr/Vr.css.ts", "export const restore_default_settings_button = style({"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "globalStyle(`$" + "{leave_actions} button`, {"],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const update_button = style({"],
-    [views + "app/others/modal_controller/ModalController.css.ts", "export const close_button = style({"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "const saveButton = {"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const back = style({"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const stop = style({"],
-    [views + "app/main_page/main_section/top_bar/TopBar.css.ts", "export const stop = style({"],
     [box + "_components/page_pointer/PagePointer.css.ts", "globalStyle(button, {"],
     [box + "_components/_atoms/_download_button/_DownloadButton.css.ts", "export const download_button = style({"],
-    [box + "_components/word_filter/WordFilter.css.ts", "export const add_button = style({"],
-    [box + "ocr/Ocr.css.ts", "export const resetButton = style({"],
-    [box + "updater/Updater.css.ts", "export const check_button = style({"],
     [box + "updater/Updater.css.ts", "export const refresh_button = style({"],
     [views + "app/others/startup/StartupFailedDialog.css.ts", "globalStyle(`$" + "{actions} button`, {"],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const copy_error_message_button = style({"],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const status_link_button = style({"],
-    [views + "quick_chat/QuickChat.css.ts", "globalStyle(`$" + "{container} button`, {"],
-    [views + "app/main_page/main_section/message_container/log_box/LogBox.css.ts", "globalStyle(`$" + "{setup} button`, {"],
-    [views + "app/main_page/main_section/io_flow_panel/IoFlowPanel.css.ts", "export const close = style({"],
-    [views + "app/main_page/main_section/realtime_controls/RealtimeControls.css.ts", "globalStyle(`$" + "{container} button`, {"],
-    [views + "app/main_page/main_section/language_selector/language_selector_top_bar/LanguageSelectorTopBar.css.ts", "export const go_back_button_wrapper = style({"],
 ];
 
 test("buttons set their words in medium weight, as shadcn/ui's Button does", () => {
@@ -81,18 +64,8 @@ test("buttons set their words in medium weight, as shadcn/ui's Button does", () 
 const halfDisabled = [
     [box + "advanced_settings/VoiceSettings.css.ts", 'globalStyle(inForm(":disabled"), {'],
     [box + "_components/connection_check_button/ConnectionCheckButton.css.ts", "export const button = style({", '"&:disabled": {'],
-    [box + "ocr/Ocr.css.ts", "export const resetButton = style({", '"&:disabled": {'],
-    [box + "ocr/Ocr.css.ts", "globalStyle(`$" + "{sharedActions} $" + "{resetButton}[aria-disabled=\"true\"]`, {"],
-    [box + "updater/Updater.css.ts", "export const install_button = style({", '"&:disabled": {'],
-    [box + "updater/Updater.css.ts", "export const check_button = style({", '"&:disabled": {'],
     [box + "updater/Updater.css.ts", "export const refresh_button = style({", '"&:disabled": {'],
-    [box + "translation/Translation.css.ts", "globalStyle(`$" + "{license_actions} button:disabled`, {"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const discard = style({", '"&:disabled": {'],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const save = style({", '"&:disabled": {'],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const stop = style({", '"&:disabled": {'],
-    [views + "app/main_page/main_section/top_bar/TopBar.css.ts", "export const stop = style({", '"&:disabled": {'],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const update_button = style({", '"&:disabled": {'],
-    [views + "quick_chat/QuickChat.css.ts", "globalStyle(`$" + "{container} button:disabled`, {"],
 ];
 
 test("a button or form control that cannot be used is half as strong, as in shadcn/ui", () => {
