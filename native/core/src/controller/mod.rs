@@ -21,6 +21,7 @@ mod languages;
 pub mod legacy_weights;
 mod lifecycle;
 pub mod messages;
+mod microphone;
 mod routes;
 mod services;
 mod settings;
@@ -215,6 +216,8 @@ pub struct Core {
     /// Which update channel's start-up check may still report ([`updates`], #1017).
     update_checks: Arc<updates::UpdateChecks>,
     talk_ai: Mutex<talk_ai::Session>,
+    /// Who has the microphone: the recognition or a Talk AI conversation ([`microphone`]).
+    microphone: Arc<microphone::MicrophoneArbiter>,
 }
 
 impl Core {
@@ -251,6 +254,7 @@ impl Core {
             gpu_check: gpu_check::GpuCheck::default(),
             update_checks: Arc::default(),
             talk_ai: Mutex::default(),
+            microphone: Arc::default(),
         })
     }
 
@@ -455,6 +459,7 @@ mod shutdown_duties {
         ("gpu_check", Stops(&["close_gpu_check"])),
         ("update_checks", Nothing("a counter; the checks read shutdown_requested before they report")),
         ("talk_ai", Stops(&["stop_talk_ai"])),
+        ("microphone", Nothing("who holds the microphone; stopping Talk AI lets it go")),
     ];
 
     /// Calls in `shutdown` that stop no field: its own bookkeeping.

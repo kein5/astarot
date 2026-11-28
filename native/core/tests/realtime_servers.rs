@@ -278,3 +278,87 @@ fn the_end_of_the_run_does_not_wait_for_a_switch_that_waits_for_its_server() {
     assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
     run.ui.stop();
 }
+
+/// A local Talk AI service that says it is ready and then listens until the run ends.
+fn talk_service() -> String {
+    use tungstenite::Message;
+    let listen = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listen.accept() else { return };
+        let Ok(mut socket) = tungstenite::accept(stream) else { return };
+        let _ = socket.send(Message::text(r#"{"type":"session.created","session":{}}"#));
+        let _ = socket.read();
+        let _ = socket.send(Message::text(r#"{"type":"session.updated","session":{}}"#));
+        while socket.read().is_ok_and(|message| !message.is_close()) {}
+    });
+    address
+}
+
+// #1344: Talk AI takes the microphone from Mic input's switch while the switch still waits for its
+// server, without waiting for that wait (the talk lock used to be held across it, up to the
+// server's start timeout). The switch gives up, the recognition stays refused while the
+// conversation holds the microphone, and the end of the run does not wait for either.
+#[test]
+fn talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let address = talk_service();
+    run.ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true })));
+    run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let session = run.ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+    );
+    common::net::eventually("the conversation is ready", || run.ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
+
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's server is launched", || run.ran("asr_gate"));
+    let asked = Instant::now();
+    let audio = run.ui.request(
+        "/set/enable/talk_ai_audio",
+        Some(json!({ "session_id": session["session_id"], "indicator_visible": true })),
+    );
+    assert_eq!(audio["status"], 200, "{audio}");
+    assert!(asked.elapsed() < Duration::from_secs(5), "Talk AI waited for the switch ({:?})", asked.elapsed());
+    // The switch goes back and says why, as when it is turned on during the conversation.
+    let switch = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!((switch["status"].clone(), error_code(&switch)), (json!(409), "talk_microphone_in_use"), "{switch}");
+    assert_eq!(run.ui.ok("/get/data/talk_ai_status", None)["sending_audio"], true);
+
+    let refused = run.ui.request(MIC, None);
+    assert_eq!((refused["status"].clone(), error_code(&refused)), (json!(409), "talk_microphone_in_use"), "{refused}");
+
+    let stopping = Instant::now();
+    assert!(run.ui.backend.kill_and_wait(Duration::from_secs(20)), "the end of the run waited ({:?})", stopping.elapsed());
+    run.ui.stop();
+}
+
+// #1344: the other way round. While a conversation holds the microphone, Mic input's switch is
+// refused at once; once the conversation ends, the switch starts its server again.
+#[test]
+fn the_switch_is_refused_while_talk_ai_holds_the_microphone_and_works_after() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let address = talk_service();
+    run.ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true })));
+    run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let session = run.ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+    );
+    common::net::eventually("the conversation is ready", || run.ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
+    run.ui.ok("/set/enable/talk_ai_audio", Some(json!({ "session_id": session["session_id"], "indicator_visible": true })));
+
+    let refused = run.ui.request(MIC, None);
+    assert_eq!(error_code(&refused), "talk_microphone_in_use", "{refused}");
+    assert!(!run.ran("asr_gate"), "a refused switch starts no server");
+
+    run.ui.ok("/set/disable/talk_ai", None);
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's server is launched", || run.ran("asr_gate"));
+    assert!(run.ui.backend.kill_and_wait(Duration::from_secs(20)));
+    let switch = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(switch["result"]["details"]["reason"], "realtime_stale_start", "{switch}");
+    run.ui.stop();
+}

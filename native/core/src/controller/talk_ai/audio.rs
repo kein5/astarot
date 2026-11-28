@@ -76,48 +76,71 @@ impl Audio {
     }
 }
 
+/// `/set/enable/talk_ai_audio`: the conversation takes the microphone and starts sending audio.
+///
+/// The microphone is claimed under the session lock, and the session lock is let go while the
+/// recognition stops on it (#1344): the stop may wait for a realtime session to end, and neither
+/// the end of the run nor another request waits behind it. The audio is placed under the session
+/// lock again, if the session is still the one that asked.
 pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
-    let session = core.talk_ai.lock().unwrap();
-    let (Some(state), Some(talk)) = (&session.state, &session.talk) else {
-        return Reply::conflict("talk_not_ready");
-    };
-    {
-        let state = state.lock().unwrap();
-        if state.phase != "ready" || data["session_id"].as_u64() != Some(state.id) {
+    let (state, lease, destination) = {
+        let session = core.talk_ai.lock().unwrap();
+        let (Some(state), Some(_)) = (&session.state, &session.talk) else {
             return Reply::conflict("talk_not_ready");
-        }
-        if state.audio.is_some() {
-            return Reply::conflict("talk_audio_already_running");
-        }
-    }
-    if data["indicator_visible"] != true {
-        return invalid("talk_indicator_required");
-    }
-    let destination = match &data["output"] {
-        Value::Null => Destination::Headphones(String::new()),
-        Value::String(device) if device.len() <= 1024 && !device.chars().any(char::is_control) => {
-            if astarot_audio_routing::graph::is_virtual_name(device)
-                || astarot_audio_routing::naming::is_virtual_cable(device)
-            {
-                if data["share_output"] != true {
-                    return invalid("talk_output_consent_required");
-                }
-                Destination::Virtual(device.clone())
-            } else {
-                Destination::Headphones(device.clone())
+        };
+        {
+            let state = state.lock().unwrap();
+            if state.phase != "ready" || data["session_id"].as_u64() != Some(state.id) {
+                return Reply::conflict("talk_not_ready");
+            }
+            if state.audio.is_some() {
+                return Reply::conflict("talk_audio_already_running");
             }
         }
-        _ => return invalid("talk_output_invalid"),
+        if data["indicator_visible"] != true {
+            return invalid("talk_indicator_required");
+        }
+        let destination = match &data["output"] {
+            Value::Null => Destination::Headphones(String::new()),
+            Value::String(device) if device.len() <= 1024 && !device.chars().any(char::is_control) => {
+                if astarot_audio_routing::graph::is_virtual_name(device)
+                    || astarot_audio_routing::naming::is_virtual_cable(device)
+                {
+                    if data["share_output"] != true {
+                        return invalid("talk_output_consent_required");
+                    }
+                    Destination::Virtual(device.clone())
+                } else {
+                    Destination::Headphones(device.clone())
+                }
+            }
+            _ => return invalid("talk_output_invalid"),
+        };
+        // Another start of this conversation's audio holds it already.
+        let Ok(lease) = core.microphone.claim_for_talk() else {
+            return Reply::conflict("talk_audio_already_running");
+        };
+        (Arc::clone(state), lease, destination)
     };
-    // Disable both the selected microphone recorder and any realtime session. The session lock
-    // serializes this handover with the ordinary microphone enable endpoint.
+    // The recognition gives the microphone up: the selected microphone's recorder and any
+    // realtime session. A recognition start in flight sees the claim where it would place what it
+    // started; this stop comes after it otherwise. Dropping the lease on a refusal lets the
+    // microphone go.
     core.set_disable_transcription(Source::Mic, &Value::Null);
     core.stop_realtime_for_recorder(Source::Mic);
     if !core.drain_realtime(Source::Mic) {
-        return Reply::conflict("talk_microphone_in_use");
+        return Reply::conflict(super::super::microphone::IN_USE);
     }
     core.run(200, "/set/disable/transcription_send", json!(false));
 
+    let session = core.talk_ai.lock().unwrap();
+    // The conversation may have ended, or another taken its place, while the recognition stopped.
+    let (Some(current), Some(talk)) = (&session.state, &session.talk) else {
+        return Reply::conflict("talk_not_ready");
+    };
+    if core.shutdown_requested() || !Arc::ptr_eq(current, &state) {
+        return Reply::conflict("talk_not_ready");
+    }
     let (output, chunks) = mpsc::sync_channel(64);
     let audio = Arc::new(Audio {
         stopped: AtomicBool::new(false),
@@ -132,27 +155,24 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             return Reply::conflict("talk_not_ready");
         }
         state.audio = Some(Arc::clone(&audio));
+        state.microphone = Some(lease);
     }
-    let (state, talk, core) = (
-        Arc::clone(state),
-        Arc::downgrade(talk),
-        Arc::downgrade(core),
-    );
+    let (talk_ref, core_ref) = (Arc::downgrade(talk), Arc::downgrade(core));
     let worker_state = Arc::clone(&state);
     let worker = std::thread::Builder::new()
         .name("talk-ai-audio".into())
         .spawn(move || {
-            let result = run(&core, &talk, &audio, destination, chunks);
+            let result = run(&core_ref, &talk_ref, &audio, destination, chunks);
             if let Err(code) = result {
                 fail(&worker_state, code);
-                if let Some(talk) = talk.upgrade() {
+                if let Some(talk) = talk_ref.upgrade() {
                     talk.cancel();
                 }
             }
         });
     if worker.is_err() {
         fail(&state, "talk_audio_worker");
-        session.talk.as_ref().unwrap().cancel();
+        talk.cancel();
     }
     ok(session.status())
 }

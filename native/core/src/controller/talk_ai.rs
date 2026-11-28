@@ -55,6 +55,9 @@ struct State {
     id: u64,
     local: bool,
     audio: Option<Arc<audio::Audio>>,
+    /// The hold on the microphone while the audio is sent ([`super::microphone`]): let go with
+    /// the audio.
+    microphone: Option<super::microphone::TalkLease>,
     screen: Option<Arc<screen::Screen>>,
     phase: &'static str,
     error: Option<&'static str>,
@@ -94,17 +97,10 @@ impl State {
         if let Some(audio) = self.audio.take() {
             audio.stop();
         }
+        self.microphone = None;
         if let Some(screen) = self.screen.take() {
             screen.stop();
         }
-    }
-}
-
-impl Session {
-    pub(super) fn owns_microphone(&self) -> bool {
-        self.state
-            .as_ref()
-            .is_some_and(|state| state.lock().unwrap().audio.is_some())
     }
 }
 
@@ -163,6 +159,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
         local,
         audio: None,
+        microphone: None,
         screen: None,
         phase: "connecting",
         error: None,

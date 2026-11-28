@@ -712,15 +712,21 @@ impl Core {
 
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, data: &Value) -> Reply {
-        let talk = (source == Source::Mic).then(|| self.talk_ai.lock().unwrap());
-        if talk.as_ref().is_some_and(|session| session.owns_microphone()) {
-            return Reply::conflict("talk_microphone_in_use");
-        }
+        // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
+        let Ok(microphone) = self.microphone.recognition(source) else {
+            return Reply::conflict(super::microphone::IN_USE);
+        };
         if self.realtime_toggles() {
-            return self.enable_realtime_toggle(source, data);
+            return self.enable_realtime_toggle(source, data, &microphone);
         }
         let key = flags(source).0;
         let guard = self.audio_devices().lock_source(source);
+        // Talk AI may have claimed the microphone while this start waited for the source. Its stop
+        // of the recorder takes the source's lock after its claim: it comes after this start
+        // otherwise.
+        if !microphone.current() {
+            return Reply::conflict(super::microphone::IN_USE);
+        }
         if self.config().get("SELECTED_TRANSCRIPTION_ENGINE").is_null() {
             return Reply::error(ErrorReply::new("TRANSCRIPTION_ENGINE_NOT_SELECTED", json!(false)));
         }
