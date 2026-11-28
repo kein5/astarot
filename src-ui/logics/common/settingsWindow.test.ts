@@ -447,12 +447,11 @@ test("the settings window joins the run, goes where it is asked once ready, and 
             "../../logics/common/backendCommand.ts": {},
             "../../logics/common/settingsWindow.ts": { ...settingsWindow, takeSettingsNavigation: async () => ({ page: "translation" }) },
             "../../logics/common/showSetting.ts": { showSetting: (target: unknown) => calls.push(["show", target]) },
-            "../app/_app_controllers": { KeyEventController: "keys", UiLanguageController: "language", UiSizeController: "size",
-                FontFamilyController: "font", ThemeController: "theme", TransparencyController: "transparency", CornerRadiusController: "corners" },
             "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({}) },
             "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
             "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
-            "../app/others": { WindowTitleBar: "title-bar", SnackbarController: "snackbar", AppErrorBoundary: "boundary" },
+            "../app/others": { WindowTitleBar: "title-bar" },
+            "../app/window_shell/WindowShell": { WindowShell: "shell" },
             "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         });
     const parts = await Promise.all(["SettingsBackendController", "SettingsNavigationController", "SharedWindowFollower"].map(async name => {
