@@ -226,6 +226,33 @@ test("the main window follows the settings window without pausing, and opens Qui
     context.onTestFinished(() => again.unmount());
 });
 
+// What the settings started ends with them: the check that runs, and only that one.
+test("closing the settings window stops the volume check it started, and only that one", async context => {
+    const runtime = hooks(), calls: unknown[] = [], listeners = new Map<string, (event: { payload: unknown }) => void>();
+    context.onTestFinished(() => runtime.unmount());
+    const { SettingsWindowController } = await loadModule<typeof import("../../views/app/_app_controllers/SettingsWindowController.tsx")>(
+        new URL("../../views/app/_app_controllers/SettingsWindowController.tsx", import.meta.url), runtime, {
+            "@tauri-apps/api/event": { listen: async (name: string, callback: (event: { payload: unknown }) => void) => {
+                listeners.set(name, callback);
+                return () => {};
+            } },
+            "../../../logics/common/settingsWindow.ts": { ...settingsWindow, settingsHaveAWindow: () => true, isSettingsWindowOpen: async () => true },
+            "@store": {
+                useStore_IsOpenedSettingsWindow: () => ({ updateIsOpenedSettingsWindow: () => {} }),
+                useStore_IsHotkeysPageOpen: () => ({ updateIsHotkeysPageOpen: () => {} }),
+            },
+            "@logics_common": { useVolume: () => ({
+                currentMicThresholdCheckStatus: { data: false }, volumeCheckStop_Mic: () => calls.push("stop mic check"),
+                currentSpeakerThresholdCheckStatus: { data: true }, volumeCheckStop_Speaker: () => calls.push("stop speaker check"),
+            }) },
+            "@logics_configs": { useHotkeys: () => ({ openQuickChat: async () => {} }), useOcrSharedWindow: () => ({ refresh: async () => {} }) },
+        });
+    runtime.render(SettingsWindowController);
+    await flush();
+    listeners.get(settingsWindow.SETTINGS_WINDOW_CHANGED)?.({ payload: false });
+    assert.deepEqual(calls, ["stop speaker check"]);
+});
+
 // The answers of the receive routes, as each window reads them (useReceiveRoutes.ts).
 const noticeRecorder = () => {
     const shown: unknown[] = [];
@@ -386,4 +413,74 @@ test("when the run ends the settings window keeps its page, out of reach, and sa
     state.ready = true;
     drawn = draw();
     assert.deepEqual([drawn.inert, drawn.readout, drawn.saved], [false, null, true]);
+});
+
+// The settings window's own controllers (#1236, #1337): it joins the main window's run and hears
+// when the next run starts, goes where it was asked when made and each time it is asked again
+// (once the settings have come), and keeps the window shared with chat reading up to date. Each
+// listener ends with the window.
+test("the settings window joins the run, goes where it is asked once ready, and follows the shared window", async () => {
+    const listeners = new Map<string, (event: { payload: unknown }) => unknown>(), ended: string[] = [], calls: unknown[] = [];
+    const state = { ready: false };
+    const store: Record<string, unknown> = {
+        backend_session: { phase: "stopped", retrying: false },
+        backend_session_owner: { attach: () => { calls.push("attach"); return () => calls.push("detach"); }, retry: async () => { calls.push("retry"); } },
+    };
+    // Each part on a runtime of its own, as React keeps each component's hooks apart.
+    const load = (runtime: ReturnType<typeof hooks>) => loadModule<typeof import("../../views/settings_window/SettingsWindowApp.tsx")>(
+        new URL("../../views/settings_window/SettingsWindowApp.tsx", import.meta.url), runtime, {
+            "@tauri-apps/api/core": { invoke: async () => null, Channel: class {} },
+            "@tauri-apps/api/event": { listen: async (name: string, callback: (event: { payload: unknown }) => unknown) => {
+                listeners.set(name, callback);
+                return () => ended.push(name);
+            } },
+            "@store": { store, useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
+                useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (page: unknown) => calls.push(["page", page]) }) },
+            "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },
+            "@useStdoutToPython": { useStdoutToPython: () => ({}) },
+            "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
+            "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready }, updateIsBackendReady: () => {} }),
+                useIsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: (open: unknown) => calls.push(["open", open]) }), WindowGeometryController: "geometry" },
+            "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }),
+                useOcrSharedWindow: () => ({ refresh: async () => { calls.push("refresh"); }, ended: () => calls.push("ended") }) },
+            "../../logics/common/sidecarSession.ts": {},
+            "../../logics/common/backendCommand.ts": {},
+            "../../logics/common/settingsWindow.ts": { ...settingsWindow, takeSettingsNavigation: async () => ({ page: "translation" }) },
+            "../../logics/common/showSetting.ts": { showSetting: (target: unknown) => calls.push(["show", target]) },
+            "../app/_app_controllers": { KeyEventController: "keys", UiLanguageController: "language", UiSizeController: "size",
+                FontFamilyController: "font", ThemeController: "theme", TransparencyController: "transparency", CornerRadiusController: "corners" },
+            "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({}) },
+            "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
+            "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
+            "../app/others": { WindowTitleBar: "title-bar", SnackbarController: "snackbar", AppErrorBoundary: "boundary" },
+            "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        });
+    const parts = await Promise.all(["SettingsBackendController", "SettingsNavigationController", "SharedWindowFollower"].map(async name => {
+        const runtime = hooks();
+        const { SettingsWindowApp } = await load(runtime);
+        return { runtime, component: componentOf(findIn(runtime.render(SettingsWindowApp), node => componentName(node) === name)) };
+    }));
+    const draw = () => { for (const { runtime, component } of parts) runtime.render(component); };
+    draw();
+    await flush();
+    assert.deepEqual(calls, ["attach", ["open", true], "refresh"]);
+    assert.deepEqual([...listeners.keys()].sort(), [settingsWindow.SETTINGS_BACKEND_RUN, settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
+    calls.length = 0;
+    // The place it was made for waits for the settings; asked again, it goes there too.
+    state.ready = true;
+    draw();
+    assert.deepEqual(calls, [["page", "translation"]]);
+    calls.length = 0;
+    await listeners.get(settingsWindow.SETTINGS_NAVIGATE)?.({ payload: { page: "tts", target: "voice" } });
+    draw();
+    assert.deepEqual(calls, [["page", "tts"], ["show", "voice"]]);
+    calls.length = 0;
+    // The main window starts the next run while this one has ended: the window joins it.
+    listeners.get(settingsWindow.SETTINGS_BACKEND_RUN)?.({ payload: null });
+    listeners.get("screencast-ended")?.({ payload: null });
+    await flush();
+    assert.deepEqual(calls, ["retry", "ended"]);
+    for (const { runtime } of parts) runtime.unmount();
+    assert.deepEqual(ended.sort(), [settingsWindow.SETTINGS_BACKEND_RUN, settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
+    assert.ok(calls.includes("detach"));
 });

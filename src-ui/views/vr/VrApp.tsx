@@ -156,7 +156,7 @@ const VrPointerHover = ({ atlasRef }: { atlasRef: RefObject<HTMLDivElement | nul
         hover.current = tracker;
         return () => {
             tracker.dispose();
-            if (hover.current === tracker) hover.current = null;
+            hover.current = null;
         };
     }, [atlasRef]);
     // A position or null (useVrPanelPointer), as the main window forwards it: declared, not checked.
