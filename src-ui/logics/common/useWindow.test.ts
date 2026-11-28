@@ -252,3 +252,34 @@ test("whether the window is maximized is read at the start and after each resize
     await settle();
     assert.equal(stopped, 1, "the resize listener is removed with the page");
 });
+
+// #1337: two resizes in a row (maximizing, then restoring) read the window twice, and the answers
+// can cross. The read asked for last has the last word: an older answer that comes after it does
+// not draw the button for a state the window has left.
+test("of maximized reads that cross, the one asked for last has the last word", async () => {
+    const runtime = hooks();
+    const answers: ((value: boolean) => void)[] = [];
+    let resized: (() => void) | undefined;
+    const appWindow = {
+        isMaximized: () => new Promise<boolean>(resolve => answers.push(resolve)),
+        onResized: async (listener: () => void) => { resized = listener; return () => {}; },
+    };
+    const { useWindowMaximized } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
+        "@tauri-apps/api/window": {},
+        "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
+    });
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const Probe = () => useWindowMaximized();
+    runtime.render(Probe);
+    await settle();
+    answers[0](false);
+    resized?.();
+    resized?.();
+    answers[2](false);
+    await settle();
+    answers[1](true);
+    await settle();
+    assert.equal(runtime.render(Probe), false);
+    runtime.unmount();
+});

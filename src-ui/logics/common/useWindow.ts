@@ -8,6 +8,9 @@ import { useAppearance } from "@logics_configs";
 import { store } from "@store";
 import { isSettingsWindow } from "./settingsWindow.ts";
 import { isNarrowWidth } from "./breakPoint.ts";
+import { useTauriListener } from "./useTauriListener.ts";
+import { useLatestAsync } from "./useLatestAsync.ts";
+import type { LatestAsync } from "./useLatestAsync.ts";
 
 // Time the backend gets to save the settings after /run/shutdown. Closing the
 // window ends the app, and the shell plugin then kills the backend.
@@ -24,6 +27,9 @@ const mainWindow = (appWindow: AppWindow | undefined): AppWindow => {
     if (!appWindow) throw new TypeError("The main window is not set (store.appWindow).");
     return appWindow;
 };
+
+// This page's window's events. Each is a function made once, so a listener to it is set up once.
+const windowResized = (handler: () => unknown) => mainWindow(store.appWindow).onResized(() => { handler(); });
 
 // Where a window's position and size are saved: the main window's, or the settings window's own (#1236).
 const geometryEndpoint = () => isSettingsWindow() ? "/set/data/settings_window_geometry" : "/set/data/main_window_geometry";
@@ -161,22 +167,15 @@ export const useWindow = () => {
 // Whether this page's window is maximized, kept in step with it: read when the page starts, and
 // again after each resize, which maximizing and restoring are. The title bar's button draws what
 // pressing it does from it (#1258), and the corners follow it (CornerRadiusController). A read the
-// window cannot answer (it is closing) leaves the last answer.
+// window cannot answer (it is closing) leaves the last answer, and of reads that cross, the last
+// one asked for has the last word.
+const readMaximized = (reads: LatestAsync, apply: (maximized: boolean) => void) =>
+    reads.run(() => mainWindow(store.appWindow).isMaximized(), apply, () => {});
 export const useWindowMaximized = (): boolean => {
     const [maximized, setMaximized] = useState(false);
-    useEffect(() => {
-        const appWindow = mainWindow(store.appWindow);
-        let live = true;
-        const read = () => {
-            appWindow.isMaximized().then(value => { if (live) setMaximized(value); }, () => {});
-        };
-        read();
-        const unlisten = appWindow.onResized(read);
-        return () => {
-            live = false;
-            unlisten.then(stop => stop());
-        };
-    }, []);
+    const reads = useLatestAsync();
+    useEffect(() => { void readMaximized(reads, setMaximized); }, [reads]);
+    useTauriListener(windowResized, () => readMaximized(reads, setMaximized));
     return maximized;
 };
 
