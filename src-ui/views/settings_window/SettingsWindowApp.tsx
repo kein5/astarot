@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 
 import { store, useStore_IsBreakPoint, useStore_SelectedConfigTabId } from "@store";
 import { useReceiveRoutes } from "@useReceiveRoutes";
@@ -14,6 +13,8 @@ import { createAttachedBackendCommand } from "../../logics/common/backendCommand
 import { createRunJoiner, layoutSettled, placeOf, SETTINGS_BACKEND_RUN, SETTINGS_NAVIGATE, takeSettingsNavigation } from "../../logics/common/settingsWindow.ts";
 import type { SettingsPlace } from "../../logics/common/settingsWindow.ts";
 import { showSetting } from "../../logics/common/showSetting.ts";
+import { useTauriListener } from "../../logics/common/useTauriListener.ts";
+import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 
 import {
     KeyEventController,
@@ -143,19 +144,10 @@ const SettingsBackendController = () => {
             clearInterval,
             rejoins: true,
         });
-        const detach = store.backend_session_owner.attach(() => handlersRef.current);
-        let disposed = false;
-        let unlisten: (() => void) | null = null;
-        listen(SETTINGS_BACKEND_RUN, () => joiner.current?.runStarted()).then(stop => {
-            if (disposed) stop();
-            else unlisten = stop;
-        }, error => console.error("The next run of the engine cannot be heard", error));
-        return () => {
-            disposed = true;
-            unlisten?.();
-            detach();
-        };
+        return store.backend_session_owner.attach(() => handlersRef.current);
     }, []);
+    useTauriListener(SETTINGS_BACKEND_RUN, () => runs.runStarted(),
+        { onError: error => console.error("The next run of the engine cannot be heard", error) });
     return null;
 };
 
@@ -175,19 +167,13 @@ const SettingsNavigationController = () => {
     // The settings page is what this window shows: it is open from the start.
     useEffect(() => { latest.current.updateIsOpenedConfigPage(true); }, []);
 
+    const taking = useLatestAsync();
     useEffect(() => {
-        let disposed = false, unlisten: (() => void) | null = null;
-        takeSettingsNavigation().then(taken => { if (!disposed && taken) setPlace(placeOf(taken)); },
+        void taking.run(takeSettingsNavigation, taken => { if (taken) setPlace(placeOf(taken)); },
             error => console.error("The settings window could not read where to go", error));
-        listen<unknown>(SETTINGS_NAVIGATE, ({ payload }) => setPlace(placeOf(payload))).then(stop => {
-            if (disposed) stop();
-            else unlisten = stop;
-        }, error => console.error("The settings window cannot be sent to a page", error));
-        return () => {
-            disposed = true;
-            unlisten?.();
-        };
-    }, []);
+    }, [taking]);
+    useTauriListener<unknown>(SETTINGS_NAVIGATE, ({ payload }) => setPlace(placeOf(payload)),
+        { onError: error => console.error("The settings window cannot be sent to a page", error) });
 
     useEffect(() => {
         if (!ready || !place) return;
@@ -203,20 +189,11 @@ const SettingsNavigationController = () => {
 // here it is only kept up to date.
 const SharedWindowFollower = () => {
     const { refresh, ended } = useOcrSharedWindow();
-    const latest = useRef({ refresh, ended });
-    latest.current = { refresh, ended };
-    useEffect(() => {
-        void latest.current.refresh();
-        let disposed = false, unlisten: (() => void) | null = null;
-        listen("screencast-ended", () => latest.current.ended()).then(stop => {
-            if (disposed) stop();
-            else unlisten = stop;
-        }, () => {});
-        return () => {
-            disposed = true;
-            unlisten?.();
-        };
-    }, []);
+    const latest = useRef({ refresh });
+    latest.current = { refresh };
+    useEffect(() => { void latest.current.refresh(); }, []);
+    // Not running inside the app (browser preview): there is no desktop to share from.
+    useTauriListener("screencast-ended", () => ended(), { onError: () => {} });
     return null;
 };
 
