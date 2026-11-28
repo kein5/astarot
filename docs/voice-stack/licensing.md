@@ -200,6 +200,14 @@ For `pathfinder_geometry` 0.5.1, the commit the package points to does not exist
 so the MPL-2.0 text published by Mozilla was used. If a crate without a license text and without a supplement is added, the tool fails and the build stops.
 The list shows license notices; it does not replace an audit that each condition has been met.
 
+### The list from one Cargo workspace (2026-11-29, #1353)
+
+From #1353 the Tauri app and the native crates are one Cargo workspace with one `Cargo.lock` at the root, and the tool reads that lock file.
+In a workspace, `cargo metadata` turns on the features of every member together. It also counts the features that development dependencies turn on, as it did before the workspace, so its graph reached crates that neither executable compiles.
+The tool now keeps only the crates that `cargo tree --edges normal` lists for each executable. `cargo tree` resolves the features of the executable's package alone, as its build does.
+Compared with the list the tool made from the same versions before the workspace (2026-11-29): `astarot` for Windows went from 399 crates to 380, `astarot` for Linux from 478 to 460, and `astarot-rvc-worker` from 40 to 33 on both.
+No crate was added. Each crate that left the list, such as `chrono`, `ndarray` and `zlib-rs`, was also missing from `cargo tree` of the executable before the workspace.
+
 ### RVC base models
 
 The approval record [rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json) was brought in line with the current download.
@@ -938,6 +946,14 @@ GPLとLGPLのクレートはない。MPL-2.0のクレートは改変していな
 `dwrote`と`selectors`は上流にライセンス文のファイルがなく、ソースの各ファイルにMPL-2.0の表示があるので、
 Mozillaが公開しているMPL-2.0の本文を使った。補いのないクレートでライセンス文がないものが加わると、ツールが失敗してビルドが止まる。
 一覧に載るのはライセンスの表示で、各条件を満たしたことの監査の代わりではない。
+
+### 1つのCargoのワークスペースからの一覧（2026-11-29、#1353）
+
+#1353 から、Tauriのアプリとnativeのクレートは、ルートに `Cargo.lock` を1つ持つ1つのCargoのワークスペースになり、ツールはそのロックファイルを読む。
+ワークスペースでは、`cargo metadata` はすべてのメンバーのフィーチャーをまとめて有効にする。開発用の依存が有効にするフィーチャーも、ワークスペースの前と同じく数える。そのため、`cargo metadata` のグラフは、どちらの実行ファイルもコンパイルしないクレートにまで届いていた。
+ツールは、各実行ファイルについて `cargo tree --edges normal` が挙げるクレートだけを残すようになった。`cargo tree` は、ビルドと同じく、その実行ファイルのパッケージだけのフィーチャーで解く。
+ワークスペースの前に同じ版から作った一覧と比べると（2026-11-29）、Windowsの `astarot` は399から380、Linuxの `astarot` は478から460、`astarot-rvc-worker` はどちらも40から33になった。
+増えたクレートはない。一覧から外れたクレート（`chrono`、`ndarray`、`zlib-rs` など）は、どれもワークスペースの前から、その実行ファイルの `cargo tree` に出ていなかった。
 
 ### RVCの基礎モデル
 

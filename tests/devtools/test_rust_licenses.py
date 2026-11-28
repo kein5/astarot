@@ -59,7 +59,7 @@ class CollectTest(unittest.TestCase):
 
     def load_for(self, graphs):
         def load(manifest, target, features, *, offline, cargo):
-            return graphs[manifest]
+            return rl.shipped_packages(graphs[manifest])
         return load
 
     def test_merges_the_executables_and_keeps_own_code_without_texts(self):

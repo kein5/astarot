@@ -208,7 +208,8 @@ executables for its platform, with each crate's license, in
 carries the license texts each crate publishes in
 `_internal/licenses/rust/<crate>-<version>/`. `tools/rust_licenses.py` makes
 the list from the lock file of the repository's Cargo workspace (`Cargo.lock`)
-when the package is built. The application
+when the package is built, with the crates that `cargo tree` lists for each
+executable. The application
 also contains the backend core and the crates it uses (`native/core`,
 `native/adapters`, `native/app-identity`, `native/audio-routing`, `native/ops`, `native/speech-server`,
 `native/translation`, `native/translate-onnx`, `native/tts`,
