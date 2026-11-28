@@ -102,6 +102,12 @@ async function load<M>(path: string, runtime: LocalRuntime, imports: Record<stri
     return loaded<M>(exports);
 }
 
+// The hooks the window's listeners and reads go through (#1337), loaded as the view is, on its runtime.
+const windowHooks = async (runtime: LocalRuntime) => ({
+    "./useTauriListener.ts": await load("../logics/common/useTauriListener.ts", runtime, { "@tauri-apps/api/event": {} }),
+    "./useLatestAsync.ts": await load("../logics/common/useLatestAsync.ts", runtime),
+});
+
 const button = (tree: unknown) => findIn(tree, node => node.type === "button");
 const switchNode = (tree: unknown) => findIn(tree, node => node.props?.role === "switch");
 // The kit's switch in a tree, drawn by its stand-in: the element it stands for.
@@ -440,7 +446,9 @@ test("the window geometry controller keeps its listeners and only sends layout c
         "@tauri-apps/api/window": {},
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
         "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
-        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },    });
+        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },
+        ...await windowHooks(runtime),
+    });
     const settle = () => new Promise(resolve => setTimeout(resolve));
     // A module-level component: re-rendering its parent must not remount it.
     for (let i = 0; i < 3; i++) runtime.render(WindowGeometryController);
@@ -473,7 +481,9 @@ test("while the engine starts, resizing updates the layout but does not save the
         "@tauri-apps/api/window": {},
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) }) },
         "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
-        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },    });
+        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
+        ...await windowHooks(runtime),
+    });
     const settle = () => new Promise(resolve => setTimeout(resolve, 250));
     runtime.render(WindowGeometryController, { saveGeometry: false });
     await settle();

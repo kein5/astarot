@@ -5,6 +5,8 @@ import type { CaptionOverlayBridge } from "../../logics/captionOverlay/bridge";
 import { isCaptionSnapshot, nextChange, visibleLines } from "../../logics/captionOverlay/lines";
 import type { CaptionFlowItem, CaptionSnapshot } from "../../logics/captionOverlay/lines";
 import { speakerColorIndex, speakerLabels } from "../../logics/common/speakerLabels";
+import { useTauriListener } from "../../logics/common/useTauriListener.ts";
+import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CaptionOverlay.css.ts";
 
 // The classes looked up by a name made at run time: a name with no class of its own gives none.
@@ -23,22 +25,15 @@ export const CaptionOverlay = ({ bridge = captionOverlayBridge, now = Date.now }
     const [snapshot, setSnapshot] = useState<CaptionSnapshot | null>(null);
     const [, setTick] = useState(0);
 
-    useEffect(() => {
-        let disposed = false, revision = 0;
-        const refresh = async () => {
-            const current = ++revision;
-            try {
-                const next = await bridge.snapshot();
-                if (disposed || current !== revision) return;
-                // Captions of another shape are not drawn; the words are not logged.
-                if (isCaptionSnapshot(next)) setSnapshot(next);
-                else console.warn("Caption overlay got captions it cannot read");
-            } catch (error) { console.warn("Caption overlay could not read its captions", error); }
-        };
-        const off = bridge.onChanged(refresh);
-        off.then(refresh, () => {});
-        return () => { disposed = true; off.then(stop => stop(), () => {}); };
-    }, [bridge]);
+    // Of reads that cross, the newest has the last word. The first read waits for the listener, so
+    // no change is missed in between.
+    const reads = useLatestAsync();
+    const refresh = () => reads.run(() => bridge.snapshot(), next => {
+        // Captions of another shape are not drawn; the words are not logged.
+        if (isCaptionSnapshot(next)) setSnapshot(next);
+        else console.warn("Caption overlay got captions it cannot read");
+    }, error => console.warn("Caption overlay could not read its captions", error));
+    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); }, onError: () => {} });
 
     useLayoutEffect(() => {
         if (!snapshot) return;
