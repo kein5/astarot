@@ -12,11 +12,11 @@ test("an API entry is added, used against its server and removed, and its key is
     try {
         const page = app.page;
         await app.openSettings("Translation");
-        const catalog = page.getByRole("region", { name: "Translation catalog" });
-        // The catalog's groups start closed, their bars reading out what they hold: the API group,
-        // where the entry is added and its card shown, is opened by its name first.
+        // The catalog's API group is in the page's API part (#1266 ★17). It starts closed, its bar
+        // reading out what it holds: it is opened by its name first, where the entry is added.
+        const catalog = page.getByRole("region", { name: "APIs you added" });
         const api = catalog.locator("[data-catalog-group=api]");
-        await api.getByRole("heading", { name: "APIs", exact: true }).click();
+        await api.getByRole("heading", { name: "APIs you added", exact: true }).click();
         await expect(api.locator(":scope > details")).toHaveJSProperty("open", true);
         const form = catalog.locator("[data-catalog-add=api]");
         await form.locator("summary").click();
@@ -45,7 +45,7 @@ test("an API entry is added, used against its server and removed, and its key is
         // Removing asks first; going back keeps it.
         await card.getByRole("button", { name: "Remove", exact: true }).click();
         const confirm = card.getByRole("group", { name: "Remove Home server" });
-        await expect(confirm).toContainText("The entry and its API key are removed from the app.");
+        await expect(confirm).toContainText("The entry and its API key will be removed from the app.");
         await confirm.getByRole("button", { name: "Back" }).click();
         await expect(card).toBeVisible();
         await card.getByRole("button", { name: "Remove", exact: true }).click();
@@ -60,9 +60,13 @@ test("an API entry is added, used against its server and removed, and its key is
 test("switching catalog layout persists without showing the saved toast, and so do settings that save by themselves", async ({ app }) => {
     const page = app.page;
     await app.openSettings("Translation");
-    const switcher = page.getByRole("group", { name: "Catalog layout" });
-    const listButton = switcher.getByRole("button", { name: "List", exact: true });
-    const gridButton = switcher.getByRole("button", { name: "Grid", exact: true });
+    // The layout is chosen at the top of the catalog's models, in the page's part for this PC
+    // (#1266 ★17): its fold is opened first.
+    await page.locator("[data-catalog-group=engine]").getByRole("heading", { name: "Model catalog", exact: true }).click();
+    // The kit's ToggleGroup: a radio group whose layout in use is checked.
+    const switcher = page.getByRole("radiogroup", { name: "Catalog layout" });
+    const listButton = switcher.getByRole("radio", { name: "List", exact: true });
+    const gridButton = switcher.getByRole("radio", { name: "Grid", exact: true });
 
     // Record every toast that opens so even a short 1 s save toast cannot slip past the check.
     await page.evaluate(() => {
@@ -82,11 +86,11 @@ test("switching catalog layout persists without showing the saved toast, and so 
     });
 
     await listButton.click();
-    await expect(listButton).toHaveAttribute("aria-pressed", "true");
+    await expect(listButton).toBeChecked();
     await expect.poll(() => app.settings().CATALOG_LAYOUT).toBe("list");
 
     await gridButton.click();
-    await expect(gridButton).toHaveAttribute("aria-pressed", "true");
+    await expect(gridButton).toBeChecked();
     await expect.poll(() => app.settings().CATALOG_LAYOUT).toBe("grid");
     // SnackbarController waits 100 ms before opening a toast; give it time to fire if it were going to.
     await page.waitForTimeout(250);
@@ -95,7 +99,7 @@ test("switching catalog layout persists without showing the saved toast, and so 
 
     // Immediate settings controls (such as toggles) also persist without raising the saved toast.
     await page.getByRole("button", { name: "Advanced", exact: true }).first().click();
-    const logToggle = page.getByRole("checkbox", { name: "Auto save message logs" });
+    const logToggle = page.getByRole("switch", { name: "Auto save message logs" });
     const wasChecked = await logToggle.isChecked();
     await logToggle.click();
     await expect.poll(() => app.settings().LOGGER_FEATURE).toBe(!wasChecked);

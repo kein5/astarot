@@ -7,12 +7,14 @@ import { asrApiRequest, asrEntryState } from "../../../../../../logics/transcrip
 import type { AsrApiForm, AsrApiItem } from "../../../../../../logics/transcription/transcriptionCatalog.ts";
 import { ENTRY_NAME_LIMIT } from "../../../../../../logics/translation/translationCatalog.ts";
 import { endpointNotices } from "../../../../../../logics/common/endpointPrivacy";
-import { CatalogFacts, CatalogList, useCatalogLayout } from "../advanced_settings/catalogLayout";
+import { CatalogFacts, CatalogList, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import type { CatalogLayout } from "../advanced_settings/catalogLayout";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import { Fold } from "../_components/fold/Fold";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent,
+    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
 
 const REGISTER = "/run/register_transcription_catalog_entry";
 
@@ -54,38 +56,41 @@ const EntryCard = ({ item, layout }: { item: AsrApiItem; layout: CatalogLayout }
     const id = useId();
     const state = asrEntryState(item);
     const busy = !!pending;
-    return <li className={styles.card} data-catalog-item={item.id} data-status={state} tabIndex={-1} role="group" aria-label={item.name}>
-        <div className={styles.card_intro}><div className={styles.card_head}>
-            <strong>{item.name}</strong>
-            {layout === "list" && <span className={styles.badge} data-tone="own">{t("translation_catalog.badge.user")}</span>}
-            <span className={`${styles.badge} ${styles.status}`} data-tone={state === "no_key" ? "missing" : state}>{t(`translation_catalog.state.${state}`)}</span>
+    return <Card as="li" data-catalog-item={item.id} active={state === "in_use"} data-status={state} tabIndex={-1} role="group" aria-label={item.name}>
+        <CardHeader><div className={styles.card_head}>
+            <CardTitle>{item.name}</CardTitle>
+            {layout === "list" && <Badge tone="strong" variant="dashed">{t("translation_catalog.badge.user")}</Badge>}
+            <CatalogState state={state === "no_key" ? "missing" : state}>{t(`translation_catalog.state.${state}`)}</CatalogState>
         </div>
-        {layout === "grid" && <div className={styles.card_badges}><span className={styles.badge} data-tone="own">{t("translation_catalog.badge.user")}</span></div>}
-        </div>
-        <CatalogFacts layout={layout}><dl className={`${styles.facts} ${styles.card_spec}`}>
+        {layout === "grid" && <div className={styles.card_badges}><Badge tone="strong" variant="dashed">{t("translation_catalog.badge.user")}</Badge></div>}
+        </CardHeader>
+        <CatalogFacts layout={layout}><dl className={styles.facts}>
             <div><dt>{t("translation_catalog.fact.url")}</dt><dd><code>{item.url}</code></dd></div>
             <div><dt>{t("translation_catalog.fact.model")}</dt><dd>{item.model || t("translation_catalog.model_first")}</dd></div>
             <div><dt>{t("translation_catalog.fact.key")}</dt><dd>{t(keyText(item))}</dd></div>
         </dl></CatalogFacts>
-        <div className={styles.card_foot}>
+        <CardFooter>
             {(state === "unsupported" || state === "no_key") && <p role="alert">{t(`translation_catalog.state_help.${state}`)}</p>}
             {item.key_in_memory && <p>{t("translation_catalog.key_memory_help")}</p>}
-            {removing ? <div className={styles.actions} role="group" aria-label={t("translation_catalog.remove_confirm_label", { name: item.name })}>
-                    <p>{t("config_page.transcription.api_entries.remove_confirm")}</p>
-                    <button type="button" autoFocus onClick={() => setRemoving(false)}>{t("translation_catalog.back")}</button>
-                    <button type="button" disabled={busy} onClick={() => {
-                        setRemoving(false); send("/run/remove_transcription_catalog_entry", { id: item.id });
-                    }}>{t("translation_catalog.remove_do")}</button>
-                </div>
-                : <div className={styles.actions}>
-                    {/* What Use changes is the button's description: the custom Whisper server, not the engine. */}
-                    {state !== "in_use" && <button type="button" className="primary" disabled={busy || state !== "ready"} aria-describedby={`${id}-use`}
-                        onClick={() => send("/run/use_transcription_catalog_entry", { id: item.id })}>{t("config_page.transcription.api_entries.use")}</button>}
-                    <button type="button" disabled={busy} onClick={() => setRemoving(true)}>{t("translation_catalog.remove")}</button>
-                    <span id={`${id}-use`} hidden>{t("config_page.transcription.api_entries.use_help")}</span>
-                </div>}
-        </div>
-    </li>;
+            {/* Removing asks first, in the card (the kit's InlineConfirm, H-07). */}
+            <InlineConfirm>
+                {removing ? <InlineConfirmContent aria-label={t("translation_catalog.remove_confirm_label", { name: item.name })}>
+                        <InlineConfirmDescription>{t("config_page.transcription.api_entries.remove_confirm")}</InlineConfirmDescription>
+                        <InlineConfirmCancel onClick={() => setRemoving(false)}>{t("translation_catalog.back")}</InlineConfirmCancel>
+                        <InlineConfirmAction disabled={busy} onClick={() => {
+                            setRemoving(false); send("/run/remove_transcription_catalog_entry", { id: item.id });
+                        }}>{t("translation_catalog.remove_do")}</InlineConfirmAction>
+                    </InlineConfirmContent>
+                    : <div className={styles.actions}>
+                        {/* What Use changes is the button's description: the custom Whisper server, not the engine. */}
+                        {state !== "in_use" && <Button tone="primary" disabled={busy || state !== "ready"} aria-describedby={`${id}-use`}
+                            onClick={() => send("/run/use_transcription_catalog_entry", { id: item.id })}>{t("config_page.transcription.api_entries.use")}</Button>}
+                        <InlineConfirmTrigger tone="danger" disabled={busy} onClick={() => setRemoving(true)}>{t("translation_catalog.remove")}</InlineConfirmTrigger>
+                        <span id={`${id}-use`} hidden>{t("config_page.transcription.api_entries.use_help")}</span>
+                    </div>}
+            </InlineConfirm>
+        </CardFooter>
+    </Card>;
 };
 
 // Clears the form once the answer to its own request came back without a refusal.
@@ -132,31 +137,31 @@ const AddForm = ({ protocols }: { protocols: readonly string[] }) => {
         <div role="group" aria-label={title} onKeyDown={onEnter(submit, busy)}>
             {!hints && <p>{t("config_page.transcription.api_entries.add_help")}</p>}
             <label>{t("translation_catalog.field.name")}
-                <input type="text" value={form.name} maxLength={ENTRY_NAME_LIMIT} disabled={busy} spellCheck={false}
+                <TextField value={form.name} maxLength={ENTRY_NAME_LIMIT} disabled={busy} spellCheck={false}
                     placeholder={t("config_page.transcription.api_entries.placeholder_name")} onChange={set("name")} />
             </label>
             <label>{t("translation_catalog.field.protocol")}
-                <select value={form.protocol} disabled={busy || protocols.length < 2} onChange={set("protocol")}>
+                <Select value={form.protocol} disabled={busy || protocols.length < 2} onChange={set("protocol")}>
                     {(protocols.length ? protocols : ["openai_compatible"]).map(protocol =>
-                        <option key={protocol} value={protocol}>{t(`config_page.transcription.api_entries.protocol.${protocol}`, { defaultValue: protocol })}</option>)}
-                </select>
+                        <SelectOption key={protocol} value={protocol}>{t(`config_page.transcription.api_entries.protocol.${protocol}`, { defaultValue: protocol })}</SelectOption>)}
+                </Select>
             </label>
             <label>{t("translation_catalog.field.url")}
-                <input type="url" value={form.url} maxLength={2048} disabled={busy} spellCheck={false}
+                <TextField mono type="url" value={form.url} maxLength={2048} disabled={busy} spellCheck={false}
                     placeholder="http://192.168.1.10:8000/v1" aria-describedby={[`${id}-url`, urlWarning ? `${id}-url-warning` : null].filter(Boolean).join(" ")} onChange={set("url")} />
             </label>
             <Lead id={`${id}-url`} text={t("config_page.transcription.api_entries.url_lead")} details={t("translation_catalog.url_details")} />
             {urlWarning && <p id={`${id}-url-warning`} role="note">{urlWarning}</p>}
             <label>{t("translation_catalog.field.model")}
-                <input type="text" value={form.model} maxLength={200} disabled={busy} spellCheck={false}
+                <TextField value={form.model} maxLength={200} disabled={busy} spellCheck={false}
                     placeholder={t("translation_catalog.placeholder.model")} onChange={set("model")} />
             </label>
             <label>{t("translation_catalog.field.key")}
-                <input type="password" value={form.auth_key} disabled={busy} autoComplete="off" spellCheck={false}
+                <TextField mono type="password" value={form.auth_key} disabled={busy} autoComplete="off" spellCheck={false}
                     aria-describedby={problem ? `${id}-problem` : undefined} onChange={set("auth_key")} />
             </label>
             <div className={`${styles.actions} ${styles.control_column}`}>
-                <button type="button" disabled={busy} onClick={submit}>{t("translation_catalog.add_do")}</button>
+                <Button disabled={busy} onClick={submit}>{t("translation_catalog.add_do")}</Button>
             </div>
             {/* The problem is said under the button, in a line kept for it, so nothing moves when it appears (#912). */}
             <div className={styles.problem_slot}>

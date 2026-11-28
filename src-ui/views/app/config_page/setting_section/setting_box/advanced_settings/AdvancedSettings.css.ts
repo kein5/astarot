@@ -32,7 +32,7 @@ export const log_destination_row = style({
     padding: "2rem 0",
     columnGap: "1.6rem",
     rowGap: ".8rem",
-    borderBottom: `solid 0.1rem ${vars.dark_800_color}`,
+    borderBottom: `solid 0.1rem var(--settings_rule, ${vars.vox_border})`,
     "@container": { "(max-width: 41.6rem)": stacked },
     "@media": { "(max-width: 700px)": stacked },
 });
@@ -57,26 +57,6 @@ export const log_destination_actions = style({
     alignItems: "center",
     gap: ".8rem",
     minWidth: 0,
-});
-
-// Secondary action buttons matching VoiceSettings / PageLinkButton at the row's right end.
-export const log_destination_button = style({
-    boxSizing: "border-box",
-    minHeight: "4rem",
-    padding: ".9rem 1.2rem",
-    fontSize: "1.4rem",
-    fontWeight: 500,
-    color: vars.dark_200_color,
-    backgroundColor: vars.dark_850_color,
-    border: ".1rem solid transparent",
-    borderRadius: vars.vox_radius,
-    cursor: "pointer",
-    selectors: {
-        "&:hover:enabled": { backgroundColor: vars.vox_secondary_hover },
-        "&:active:enabled": { backgroundColor: vars.dark_925_color },
-        "&:focus-visible": { outline: `.2rem solid ${vars.primary_200_color}`, outlineOffset: ".2rem" },
-        "&:disabled": { opacity: .5, cursor: "not-allowed" },
-    },
 });
 
 export const log_destination_error = style({

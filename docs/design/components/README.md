@@ -14,12 +14,21 @@ This is the record of an experiment that rebuilds the settings screen's componen
 
 | Component | What it has | Where its behavior comes from |
 |---|---|---|
-| `Button` | 4 looks (primary, plain, quiet, danger) and 3 sizes (regular, compact and icon, the last for icon-only buttons) | The native `<button>`. Defaults to `type="button"` |
+| `Button` | 4 looks (primary, plain, quiet, danger) and 4 sizes (regular, compact, and icon and icon-xs for icon-only buttons; icon-xs is a 2.8rem square for an icon button in a dense row, #1219) | The native `<button>`. Defaults to `type="button"` |
 | `TextField` | A text field. `invalid` gives it a red border when the value is not valid. Addresses and ports use `mono` for a monospaced font | The native `<input>` |
 | `Select` | A select field in the same frame as the text field. The arrow is an SVG. Options are written with `SelectOption` and `SelectOptGroup` | The native `<select>`, `<option>` and `<optgroup>` |
 | `Switch` | On and off. When on, a Dark Plum thumb sits on a Lilac track | Radix UI's Switch |
+| `Toggle`, `ToggleGroup` and `ToggleGroupItem` | A button that stays pressed (`tone` accent or warning, the warning being mute's amber; `size` regular, compact or icon), and a group of them of which one or several are on, drawn as the catalogs' layout switch (D-27) | Radix UI's Toggle and ToggleGroup |
+| `Popover` and its parts `PopoverTrigger`, `PopoverAnchor` and `PopoverContent` | A small panel that opens from a button, on the raised surface with the overlay's shadow (`inset` regular or tight). It is never modal (D-25) | Radix UI's Popover |
 | `Dialog` and its parts `DialogHeader`, `DialogFooter`, `DialogTitle` and `DialogDescription` | A modal dialog. The title and the description become the dialog's accessible name and description. Its owner decides whether it is open, through `open` and `onOpenChange` | The native `<dialog>` (`showModal()`) |
 | `SettingGroup` and `SettingRow` | A group with a heading, and one row in it | — |
+| `ItemGroup`, `Item` and its parts `ItemMedia`, `ItemContent`, `ItemTitle`, `ItemDescription` and `ItemActions` | A list of rows: a mark, a name over its words, and the row's actions under them. `attention` makes a row that needs the user a card in the warning's amber, and an `outline` group holds the quiet rows in one frame. The `compact` size puts the words beside the name, with `muted` and `removed` rows (#1188) | The native `<ul>` and `<li>` |
+| `Card` and its parts `CardHeader`, `CardTitle`, `CardDescription`, `CardContent` and `CardFooter` | One unit, such as a model, an engine or an entry, in a quiet frame with no fill and no shadow; `active` gives the one in use the active frame and tint, and `as="li"` makes the card an item of a list (D-28, #1204) | — |
+| `Badge` | A short word with square corners that says a state; `tone`, `variant` (outline, solid, tint, dashed) and `mark` (check, ring, alert) only repeat the words (D-29, #1204) | — |
+| `InlineConfirm` and its parts `InlineConfirmTrigger`, `InlineConfirmContent`, `InlineConfirmDescription`, `InlineConfirmCancel` and `InlineConfirmAction` | A delete confirmation inside the row it is about. Back takes the focus when it opens, and after Back the focus returns to the trigger. Its owner decides whether it is open (#1189) | The kit's `Button`, in parts named after AlertDialog's |
+| `ChoiceCard` | One choice of a group, drawn as a card: what it shows over its name. The choice in use has the accent frame and a check after its name. The screen gives it its width (#1177) | The native `<input type="radio">` inside a `<label>`. The cards with the same `name` are one group, so the arrow keys move the choice |
+| `Combobox` | A choice of one among many, found by typing (#1369). A button in the select field's look shows the choice and is as wide as the longest one. Pressing it, or Down or Up on it, opens a panel with a search field over the choices and their group headings. Down and Up move through the choices that can be chosen and Enter chooses. A search reads full-width letters, hiragana and katakana, and case as one. Escape, a press outside and a choice close it and return the focus to the button, as the kit's Popover does. `busy` keeps the button in place and in the Tab order while the value waits. A settings row uses it through `ComboboxContainer`, which takes the props of the grouped radio row (`RadioButtonContainer`) | The kit's `Popover` with a hand-built ARIA combobox inside: the search field points to the active option with `aria-activedescendant`. No new dependency (D-36). The parts are named after shadcn/ui's Combobox and Command |
+| `useAppear`, and the motion of `Dialog` and `Popover` | How the kit's surfaces come and go (#1378). A dialog fades in and rises into its place with its dimming, and closes at once. A popover comes from its button and goes back toward it, and takes no presses while it goes. A page that a screen shows itself, such as the settings window's pages, fades in through `useAppear`. With reduced motion they only fade. The screens take their motion from the kit and do not import Motion | [Motion](https://motion.dev/)'s `animate()` (`motion/mini`, on the Web Animations API), in `motion.ts` |
 
 To open the sample page, run `npx vite` and then open `http://localhost:1420/kit-lab.html`. The settings text is the real text from `locales/`. You can check switching between English and Japanese, and how the page looks in a narrow window.
 
@@ -47,7 +56,7 @@ The references were [Macaw UI](https://github.com/saleor/macaw-ui) (Saleor, CC B
 |---|---|---|
 | Express differences in look as variants of a vanilla-extract `recipe` | Macaw UI's `Button.css.ts` (`variant` and `size`) | `tone` and `size` of `button`, `kind` and `mono` of `field`, `layout` of `row` |
 | Refer to theme variables through a typed contract | Macaw UI's theme | Uses the existing `src-ui/views/theme/vars.css.ts` as it is |
-| Leave behavior to Radix and add only the look | Both | `Switch` |
+| Leave behavior to Radix and add only the look | Both | `Switch`, `Toggle`, `ToggleGroup`, `Popover` |
 | Tie the label, the description and the control together in one component | OptiAxiom's `field` | `SettingRow` passes `id` and `aria-describedby` to the control |
 
 ## What was kept as ASTAROT's own
@@ -88,7 +97,7 @@ The contrast of the color combinations is checked by `src-ui/views/theme/brandPa
 | ID | Question | Proposal in this experiment |
 |---|---|---|
 | K-01 | Whether to adopt these components, and if so, which page to replace first | Replace the pages that stages 1 and 2 of #554 rebuild, when they rebuild the settings screen. Decided on 2026-11-24: the screens use them now, before #554's rebuild, replacing the rows of the [hand-built inventory](hand-built-inventory.md) from the easiest (H-04) |
-| K-02 | Whether to make every on/off setting a switch (item 1 of #436) | Make them switches. Keep checkboxes only for confirming consent |
+| K-02 | Whether to make every on/off setting a switch (item 1 of #436) | Make them switches. Keep checkboxes only for confirming consent. Decided on 2026-11-25 as proposed |
 | K-03 | Whether to use the thin lines between rows on every page, or only space on pages with few items | Use them on every page |
 | K-04 | When to remove the existing components (`_DropdownMenu`, `FormRow`, the toggle in `mixins.ts`) | Remove them page by page, as each page's replacement is finished |
 | K-05 | How the native select field's list looks in WebKitGTK | Check on a real Linux machine |
@@ -109,12 +118,21 @@ The contrast of the color combinations is checked by `src-ui/views/theme/brandPa
 
 | 部品 | 中身 | 振る舞いの出どころ |
 |---|---|---|
-| `Button` | 4 つの見た目（primary、plain、quiet、danger）と 3 つの大きさ（regular、compact、アイコンだけの icon） | ネイティブの `<button>`。既定は `type="button"` |
+| `Button` | 4 つの見た目（primary、plain、quiet、danger）と 4 つの大きさ（regular、compact、アイコンだけの icon と icon-xs。icon-xs は、詰まった行の中のアイコンのボタン向けの 2.8rem の正方形、#1219） | ネイティブの `<button>`。既定は `type="button"` |
 | `TextField` | 入力欄。値が正しくないときは `invalid` で赤い枠。住所やポートは `mono` で等幅 | ネイティブの `<input>` |
 | `Select` | 入力欄と同じ枠の選択欄。矢印は SVG。選択肢は `SelectOption` と `SelectOptGroup` で書く | ネイティブの `<select>`、`<option>`、`<optgroup>` |
 | `Switch` | オンとオフ。オンでは Lilac の溝に Dark Plum のつまみ | Radix UI の Switch |
+| `Toggle`、`ToggleGroup`、`ToggleGroupItem` | 押したままになるボタン（`tone` は accent か warning で、warning はミュートの琥珀色。`size` は regular、compact、icon）と、そのうち 1 つか複数がオンになる集まり。集まりはカタログの並べ方の切り替えの形（D-27） | Radix UI の Toggle と ToggleGroup |
+| `Popover` と、そのパーツの `PopoverTrigger`、`PopoverAnchor`、`PopoverContent` | ボタンから開く小さいパネル。一段明るい面に重なりの影（`inset` は regular か tight）。モーダルにはしない（D-25） | Radix UI の Popover |
 | `Dialog` と、そのパーツの `DialogHeader`、`DialogFooter`、`DialogTitle`、`DialogDescription` | モーダルのダイアログ。題名と説明がダイアログの名前と説明になる。開くかどうかは `open` と `onOpenChange` で持ち主が決める | ネイティブの `<dialog>`（`showModal()`） |
 | `SettingGroup` と `SettingRow` | 見出し付きのまとまりと、その中の 1 行 | — |
+| `ItemGroup`、`Item` と、そのパーツの `ItemMedia`、`ItemContent`、`ItemTitle`、`ItemDescription`、`ItemActions` | 行の一覧。印、説明の上の名前、その下の行の操作。`attention` で対応が要る行を警告の琥珀色のカードにし、`outline` の一覧は控えめな行を 1 つの枠にまとめる。`compact` の大きさは名前の横に説明を置き、`muted` と `removed` の行がある（#1188） | ネイティブの `<ul>` と `<li>` |
+| `Card` と、そのパーツの `CardHeader`、`CardTitle`、`CardDescription`、`CardContent`、`CardFooter` | モデル、エンジン、項目のような 1 つの単位。塗りと影のない控えめな枠。`active` で使用中のものを使用中の枠と淡い塗りにし、`as="li"` で一覧の項目にする（D-28、#1204） | — |
+| `Badge` | 状態を示す、角の四角い短い言葉。`tone`、`variant`（outline、solid、tint、dashed）、`mark`（check、ring、alert）は言葉を繰り返すだけ（D-29、#1204） | — |
+| `InlineConfirm` と、そのパーツの `InlineConfirmTrigger`、`InlineConfirmContent`、`InlineConfirmDescription`、`InlineConfirmCancel`、`InlineConfirmAction` | 行の中に出す削除の確認。開くと「戻る」がフォーカスを受け、「戻る」のあとは開いたボタンにフォーカスを戻す。開くかどうかは持ち主が決める（#1189） | kit の `Button`。パーツの名前は AlertDialog に合わせた |
+| `ChoiceCard` | まとまりの中の 1 つの選択肢をカードとして描く。見せるものの下に名前。使っている選択肢には、アクセントの色の枠と、名前の後のチェック。幅は画面が決める（#1177） | `<label>` の中のネイティブの `<input type="radio">`。`name` が同じカードが 1 つのまとまりになり、矢印キーで選択が動く |
+| `Combobox` | 多くの中から 1 つを、文字を打って探して選ぶ（#1369）。選択欄の見た目のボタンが選んだものを示し、幅はいちばん長い選択肢に合わせる。押すか、ボタンの上で下か上の矢印キーを押すと、選択肢とグループの見出しの上に検索欄のあるパネルが開く。下と上の矢印キーは選べる選択肢の間を動き、Enter で選ぶ。検索は全角と半角、ひらがなとカタカナ、大文字と小文字を区別しない。Escape、外側を押す操作、選ぶ操作で閉じ、kit の Popover と同じくフォーカスをボタンに戻す。値が確定を待つ間は `busy` でボタンをその場所とタブの順に残す。設定の行では、グループ付きのラジオの行（`RadioButtonContainer`）と同じ props を受け取る `ComboboxContainer` から使う | kit の `Popover` の中に自作の ARIA の combobox。検索欄が `aria-activedescendant` で選択中の候補を指す。新しい依存は足していない（D-36）。パーツの名前は shadcn/ui の Combobox と Command に合わせた |
+| `useAppear` と、`Dialog` と `Popover` の動き | キットの面の出入り（#1378）。ダイアログは背景を暗くする層と一緒にフェードインしながら定位置へ上がり、閉じるときはすぐに閉じる。ポップオーバーはボタンから出てきてボタンの方へ戻り、戻っていく間は押せない。設定のウィンドウのページのように画面が自分で出すページは、`useAppear` でフェードインする。動きを減らす設定ではフェードだけにする。画面はキットから動きを受け取り、Motion を import しない | [Motion](https://motion.dev/) の `animate()`（`motion/mini`。Web Animations API の上で動く）。`motion.ts` にある |
 
 見本のページを開くには、`npx vite` を実行してから `http://localhost:1420/kit-lab.html` を開きます。設定の文言は `locales/` の実際の文言を使っています。英語と日本語の切り替えと、狭いウィンドウでの見え方を確かめられます。
 
@@ -142,7 +160,7 @@ The contrast of the color combinations is checked by `src-ui/views/theme/brandPa
 |---|---|---|
 | 見た目の違いを vanilla-extract の `recipe` の変種で表す | Macaw UI の `Button.css.ts`（`variant` と `size`） | `button` の `tone` と `size`、`field` の `kind` と `mono`、`row` の `layout` |
 | テーマの変数を型付きの契約で参照する | Macaw UI のテーマ | 既存の `src-ui/views/theme/vars.css.ts` をそのまま使う |
-| 振る舞いは Radix に任せ、見た目だけを付ける | 両方 | `Switch` |
+| 振る舞いは Radix に任せ、見た目だけを付ける | 両方 | `Switch`、`Toggle`、`ToggleGroup`、`Popover` |
 | 名前、説明、操作する部品を 1 つの部品で結び付ける | OptiAxiom の `field` | `SettingRow` が `id` と `aria-describedby` を操作する部品に渡す |
 
 ## ASTAROT 独自のものとして保ったもの
@@ -183,7 +201,7 @@ DESIGN.md の「Components」で、部品の設計、見た目、構造を shadc
 | ID | 問い | この実験での案 |
 |---|---|---|
 | K-01 | この部品を本採用するか。するなら、どのページから置き換えるか | #554 の段 1・段 2 で設定画面を組み直すときに、そのページから置き換える。2026-11-24 の決定で、#554 の組み直しを待たずに画面で使います。[手作りの部品の棚卸し](hand-built-inventory.md)の行を、易しいものから置き換えます（H-04） |
-| K-02 | 設定のオンとオフをすべてスイッチにそろえるか（#436 の 1） | スイッチにそろえる。チェックボックスは同意の確認だけに残す |
+| K-02 | 設定のオンとオフをすべてスイッチにそろえるか（#436 の 1） | スイッチにそろえる。チェックボックスは同意の確認だけに残す。2026-11-25 に案のとおり決まりました |
 | K-03 | 行の間の細い線は、すべてのページで使うか。項目が少ないページでは余白だけにするか | すべてのページで使う |
 | K-04 | 既存の部品（`_DropdownMenu`、`FormRow`、`mixins.ts` のトグル）をいつ消すか | 置き換えが終わったページから順に消す |
 | K-05 | WebKitGTK でネイティブの選択欄の一覧がどう見えるか | Linux の実機で確かめる |

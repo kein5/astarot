@@ -1,7 +1,7 @@
 {
   "name": "astarot",
   "private": true,
-  "version": "0.7.0-beta.2",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "build-resources": "bat\\build.bat",
@@ -33,7 +33,10 @@
   },
   "dependencies": {
     "@babel/standalone": "8.1.1",
+    "@radix-ui/react-popover": "1.3.1",
     "@radix-ui/react-switch": "1.4.1",
+    "@radix-ui/react-toggle": "1.2.1",
+    "@radix-ui/react-toggle-group": "1.2.1",
     "@radix-ui/react-visually-hidden": "1.2.13",
     "@tauri-apps/api": "2.12.4",
     "@tauri-apps/plugin-global-shortcut": "2.4.1",
@@ -45,6 +48,7 @@
     "jotai": "3.0.2",
     "js-base64": "3.9.6",
     "jszip": "3.10.2",
+    "motion": "14.14.0",
     "react": "19.3.1",
     "react-colorful": "5.8.1",
     "react-dom": "19.3.1",

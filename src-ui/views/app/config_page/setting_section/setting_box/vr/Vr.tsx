@@ -8,7 +8,7 @@ import { Slider } from "../_components";
 import { FormRow } from "../_components/form_row/FormRow";
 import {
     RadioButtonContainer,
-    CheckboxContainer,
+    SwitchContainer,
 } from "../_templates/Templates";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
@@ -19,6 +19,7 @@ import {
 } from "../_components";
 
 import { ResetButton } from "@common_components";
+import { Button, ToggleGroup, ToggleGroupItem } from "../../../../../kit/index.ts";
 
 import {
     useVr,
@@ -30,6 +31,7 @@ import TriangleSvg from "@images/triangle.svg?react";
 import { randomIntMinMax } from "@utils";
 import { DesktopCaptionOverlay } from "./DesktopCaptionOverlay";
 import { OverlayFontFamily } from "./OverlayFontFamily";
+import { SteamVrAutoLaunch } from "./SteamVrAutoLaunch";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
 import type { AtomState } from "@store";
 import type { StdoutResult } from "../../../../../../logics/common/useStdoutToPython.ts";
@@ -87,13 +89,13 @@ export const Vr = () => {
         <div className={styles.container}>
             <div>
                 <SectionLabelComponent label={t("config_page.vr.section_label_overlay")} />
-                <CheckboxContainer
+                <SwitchContainer
                     setting_id="overlay_small_log"
                     label={t("config_page.vr.overlay_enable_single")}
                     variable={currentIsEnabledOverlaySmallLog}
                     toggleFunction={toggleIsEnabledOverlaySmallLog}
                 />
-                <CheckboxContainer
+                <SwitchContainer
                     setting_id="overlay_large_log"
                     label={t("config_page.vr.overlay_enable_multi")}
                     variable={currentIsEnabledOverlayLargeLog}
@@ -101,6 +103,8 @@ export const Vr = () => {
                 />
             </div>
             <DesktopCaptionOverlay part="enable" />
+            {/* SteamVR starts ASTAROT with itself (#1384); only where SteamVR can start this build. */}
+            <SteamVrAutoLaunch />
             <AdvancedSection status={t("config_page.advanced_status.vr", {
                 only: onOff(currentOverlayShowOnlyTranslatedMessages), typing: onOff(currentVoiceTypingMode) })}>
             {/* The settings search leads here for the overlay's position, rotation, size and timing. */}
@@ -140,13 +144,13 @@ export const Vr = () => {
             </div>
             <DesktopCaptionOverlay part="details" />
             <CommonSettingsContainer />
-            <button
+            <Button
                 className={styles.restore_default_settings_button}
                 data-setting-id="restore_default_settings"
                 onClick={restoreDefaultSettings}
             >
                 {t("config_page.vr.restore_default_settings")}
-            </button>
+            </Button>
             </AdvancedSection>
             {/* The VR panel (VR UI) is on trial: it moved to the experimental features (#554, Q-05). */}
             <PagePointer label={t("config_page.vr.vr_panel_pointer.label")} description={t("config_page.vr.vr_panel_pointer.desc")}
@@ -297,30 +301,18 @@ type PageSwitcherContainerProps = {
     label_2: string;
 };
 
+// Which of two sets of settings is shown, as the kit's ToggleGroup (D-27, decided on 2026-11-25):
+// two radios, the half shown checked. They change what the page shows, not a setting. Each is a
+// stop of the Tab key, as the two halves were (rovingFocus off); choosing the half shown changes
+// nothing (Radix offers an empty value then).
 const PageSwitcherContainer = (props: PageSwitcherContainerProps) => {
-    const toggle_button_class_names__position = clsx(styles.controller_type_switcher, {
-        [styles.is_selected]: props.is_selected,
-    });
-    const toggle_button_class_names__rotation = clsx(styles.controller_type_switcher, {
-        [styles.is_selected]: !props.is_selected,
-    });
-
-    // Two pressable halves; choosing the shown half changes nothing.
-    const half = (selected: boolean, className: string, label: string) => {
-        const choose = () => { if (!selected) props.toggleFunction(); };
-        return (
-            <div className={className} role="button" tabIndex={0} aria-pressed={selected} onClick={choose}
-                onKeyDown={event => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); choose(); } }}>
-                <p className={styles.controller_switcher_label}>{label}</p>
-            </div>
-        );
-    };
-
+    const shown = props.is_selected ? "first" : "second";
     return (
-        <div className={styles.controller_type_switch}>
-            {half(props.is_selected, toggle_button_class_names__position, props.label_1)}
-            {half(!props.is_selected, toggle_button_class_names__rotation, props.label_2)}
-        </div>
+        <ToggleGroup type="single" rovingFocus={false} className={styles.controller_type_switch} value={shown}
+            onValueChange={value => { if (value && value !== shown) props.toggleFunction(); }}>
+            <ToggleGroupItem value="first">{props.label_1}</ToggleGroupItem>
+            <ToggleGroupItem value="second">{props.label_2}</ToggleGroupItem>
+        </ToggleGroup>
     );
 };
 
@@ -713,12 +705,12 @@ const CommonSettingsContainer = () => {
     return (
         <div className={styles.common_container}>
             <SectionLabelComponent sub label={t("config_page.vr.common_settings")} />
-            <CheckboxContainer
+            <SwitchContainer
                 label={t("config_page.vr.overlay_show_only_translated_messages.label")}
                 variable={currentOverlayShowOnlyTranslatedMessages}
                 toggleFunction={toggleOverlayShowOnlyTranslatedMessages}
             />
-            <CheckboxContainer
+            <SwitchContainer
                 label={t("config_page.vr.voice_typing_mode.label")}
                 desc={t("config_page.vr.voice_typing_mode.desc")}
                 variable={currentVoiceTypingMode}
@@ -770,13 +762,13 @@ const SendSampleTextToggleButton = () => {
         ? t("config_page.vr.sample_text_button.stop")
         : t("config_page.vr.sample_text_button.start");
 
-    // A plain button whose words say what pressing it does; the row beside it says why. It keeps the
-    // width of the longer words, so it does not shrink under the pointer when pressed (#912).
+    // The kit's plain button whose words say what pressing it does, Lilac (primary) while it sends;
+    // the row beside it says why. It keeps the width of the longer words, so it does not shrink
+    // under the pointer when pressed (#912).
     return (
         <div className={styles.sample_text_button_wrapper}>
-            <button
-                type="button"
-                className={clsx(styles.sample_text_button, { [styles.is_started]: is_sending })}
+            <Button
+                tone={is_sending ? "primary" : "plain"}
                 onClick={toggleFunction}
                 disabled={!has_enabled_overlay}
                 aria-label={label}
@@ -788,7 +780,7 @@ const SendSampleTextToggleButton = () => {
                     <TriangleSvg className={styles.sample_text_button_triangle_svg} aria-hidden="true" />
                 )}
                 <StableWords current={label} words={[t("config_page.vr.sample_text_button.start"), t("config_page.vr.sample_text_button.stop")]} />
-            </button>
+            </Button>
             {!has_enabled_overlay && (
                 <p id={note_id} className={styles.sample_text_hint}>
                     {t("config_page.vr.sample_text_button.needs_overlay")}

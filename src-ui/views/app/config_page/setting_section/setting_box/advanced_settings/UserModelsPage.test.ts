@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { find, findIn, hooks, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { find, findIn, hooks, kitStandIns, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import * as fileDrop from "../../../../../../logics/common/fileDrop.ts";
@@ -28,10 +28,13 @@ async function userModels(context: TestContext, models: unknown[] | null, option
         "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../../../../../../logics/common/fileDrop": fileDrop,
         "../_components/file_drop_zone/FileDropZone": { FileDropZone: "drop-zone" },
+        "../_components/form_row/FormRow": { FormRow: "row" }, "../_components/path_field/PathField": { PathField: "path-field" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../_components/hint/Hint": { useHintDescriptions: () => options.hints ?? false },
-        "./catalogLayout": { CatalogFacts: "catalog-facts" },
+        "./catalogLayout": { CatalogFacts: "catalog-facts", CatalogState: "catalog-state" },
         "./VoiceAudition": { AuditionButton: "audition-button", AuditionNote: "audition-note" },
+        "./InputChoice": { InputChoice: "input-choice" },
+        "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
     });
     const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", busy: false, ...props });
     const form = (props: Record<string, unknown> = {}) => runtime.render(module.UserModelRegistration, { target: "rvc", busy: false, ...props });
@@ -45,22 +48,32 @@ const textOf = (value: unknown): string => {
     const node = treeNode(value);
     return node ? textOf(node.props.children) : "";
 };
-const ofType = (tree: unknown, type: string) => nodesIn(tree).filter(node => node.type === type);
+// type: an element's tag, or a part of the kit (kitStandIns).
+const ofType = (tree: unknown, type: unknown) => nodesIn(tree).filter(node => node.type === type);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
 const cardsIn = (drawn: unknown) => [drawn].flat().map(item => treeNode(item)).filter((item): item is TreeNode => item !== null);
-const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => node.type === "button" && textOf(node) === words, `the button ${words}`);
+// A button by its words: the row's own, or one of the kit's confirmation inside the row.
+const BUTTONS: unknown[] = ["button", kitStandIns.InlineConfirmTrigger, kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction];
+const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => BUTTONS.includes(node.type) && textOf(node) === words, `the button ${words}`);
+const isConfirm = (node: TreeNode) => node.type === kitStandIns.InlineConfirmContent;
 const facts = (tree: unknown) => ofType(tree, "dl").map(list => ofType(list, "div").map(row => [textOf(findIn(row, node => node.type === "dt")), textOf(findIn(row, node => node.type === "dd"))]));
 
 test("a registered model's card says it is the user's, its state, its files and its size, in the list or in the grid", async context => {
     const u = await userModels(context, [own("a"), own("b", { status: "missing" }), own("c", { target: "japanese", paths: { model: "/c.gguf" } })]);
     const [card, missing, ...others] = cardsIn(u.cards({ expected: { rvc: { model: "/m/other.pth" } } }));
     assert.equal(others.length, 0, "only this use's models");
-    assert.deepEqual([card.type, card.props["data-user-model"], card.props.tabIndex, card.props.role, card.props["aria-label"], card.props["data-status"]],
-        ["li", true, -1, "group", "Voice a", "registered"]);
-    assert.deepEqual(ofType(card, "strong").map(textOf), ["Voice a"]);
-    const badges = (node: TreeNode) => ofType(node, "span").map(span => [span.props["data-tone"], textOf(span), classesOf(span).length]);
-    assert.deepEqual(badges(card), [["own", "user_models.badge", 1], ["downloaded", "user_models.status.registered", 2]]);
-    assert.deepEqual(badges(missing), [["own", "user_models.badge", 1], ["missing", "user_models.status.missing", 2]]);
+    // The kit's Card, an item of the catalog's list, not the one in use.
+    assert.deepEqual([card.type, card.props.as, card.props.active, card.props["data-user-model"], card.props.tabIndex, card.props.role,
+        card.props["aria-label"], card.props["data-status"]], [kitStandIns.Card, "li", false, true, -1, "group", "Voice a", "registered"]);
+    assert.deepEqual(ofType(card, kitStandIns.CardTitle).map(textOf), ["Voice a"]);
+    // The badges in their order: the user's own (the dashed edge), then the state, a registered model's drawn as downloaded.
+    const badges = (node: TreeNode) => nodesIn(node).filter(badge => badge.type === kitStandIns.Badge || badge.type === "catalog-state")
+        .map(badge => badge.type === "catalog-state" ? ["state", badge.props.state, textOf(badge)] : [`${badge.props.tone} ${badge.props.variant}`, textOf(badge)]);
+    assert.deepEqual(badges(card), [["strong dashed", "user_models.badge"], ["state", "downloaded", "user_models.status.registered"]]);
+    assert.deepEqual(badges(missing), [["strong dashed", "user_models.badge"], ["state", "missing", "user_models.status.missing"]]);
+    // The model in use carries the active frame.
+    const [used] = cardsIn(u.cards({ expected: { rvc: { model: "/m/a.pth" } } }));
+    assert.deepEqual([used.props["data-status"], used.props.active], ["in_use", true]);
     assert.equal(findIn(card, node => node.type === "catalog-facts").props.layout, "list");
     assert.deepEqual(facts(card), [[["user_models.file.model", "/m/a.pth"], ["user_models.file.index", "/m/a.index"], ["user_models.size", "2.00 GiB"]]]);
     assert.deepEqual(ofType(card, "code").map(code => code.props.style), [{ overflowWrap: "anywhere" }, { overflowWrap: "anywhere" }]);
@@ -69,9 +82,9 @@ test("a registered model's card says it is the user's, its state, its files and 
     assert.deepEqual(facts(single), [[["user_models.file.model", "/d.pth"], ["user_models.size", "2.00 GiB"]]]);
     // In the grid: the mark under the name, the size on the card, the files in the fold.
     const [grid] = cardsIn(u.cards({ layout: "grid" }));
-    assert.deepEqual(badges(grid), [["downloaded", "user_models.status.registered", 2], ["own", "user_models.badge", 1]]);
+    assert.deepEqual(badges(grid), [["state", "downloaded", "user_models.status.registered"], ["strong dashed", "user_models.badge"]]);
     assert.deepEqual(facts(grid), [[["user_models.size", "2.00 GiB"]], [["user_models.file.model", "/m/a.pth"], ["user_models.file.index", "/m/a.index"]]]);
-    assert.deepEqual(ofType(grid, "dl").map(list => classesOf(list).length), [2, 2], "each list of facts in its place on the card");
+    assert.deepEqual(ofType(grid, "dl").map(classesOf), [["facts", "card_key"], ["facts"]], "each list of facts in its place on the card");
     assert.equal(findIn(grid, node => node.type === "catalog-facts").props.layout, "grid");
     assert.deepEqual(cardsIn(u.cards({ target: "vad" })), []);
     assert.deepEqual(cardsIn((await userModels(context, null)).cards({})), [], "before the list arrives, no cards");
@@ -95,11 +108,17 @@ test("Use writes the model's paths over the saved ones when nothing else runs; t
         const button = find(card, node => node.type === "button" && textOf(node) === "user_models.use");
         return [card.props["aria-label"], button && [button.props.disabled, button.props.className]];
     }));
-    assert.deepEqual(use({}), { "Voice ok": [false, "primary"], "Voice used": null, "Voice gone": [true, "primary"] });
-    assert.deepEqual(use({ busy: true })["Voice ok"], [true, "primary"]);
-    assert.deepEqual(use({ blocked: "edited" })["Voice ok"], [true, "primary"]);
-    assert.deepEqual(use({ expected: {} })["Voice ok"], [true, "primary"], "without the saved paths it would replace");
-    const [ok] = cardsIn(u.cards({ expected }));
+    // A registered model's Use covers its card, pressed anywhere (#1254), also while it waits.
+    assert.deepEqual(use({}), { "Voice ok": [false, "primary press"], "Voice used": null, "Voice gone": [true, "primary"] });
+    assert.deepEqual(use({ busy: true })["Voice ok"], [true, "primary press"]);
+    assert.deepEqual(use({ blocked: "edited" })["Voice ok"], [true, "primary press"]);
+    assert.deepEqual(use({ expected: {} })["Voice ok"], [true, "primary press"], "without the saved paths it would replace");
+    const shown = cardsIn(u.cards({ expected }));
+    const [ok] = shown;
+    // Pressed anywhere on the card, named with the model (#1254); the card in use and a model whose
+    // files went press nothing.
+    assert.deepEqual(shown.map(card => card.props.className), ["pressable", undefined, undefined]);
+    assert.equal(buttonNamed(ok, "user_models.use").props["aria-label"], `model_catalog.use_named ${JSON.stringify({ name: "Voice ok" })}`);
     buttonNamed(ok, "user_models.use").props.onClick();
     assert.deepEqual(u.sent, [["/run/apply_user_model", { id: "ok", expected: expected.rvc }]]);
     const [used] = cardsIn(u.cards({ expected })).slice(1);
@@ -113,16 +132,18 @@ test("removing asks first in the card, and forgets only the registration", async
     assert.equal(ofType(first, "audition-note").length, 1);
     buttonNamed(first, "user_models.remove").props.onClick();
     [first, second] = cardsIn(u.cards({}));
-    const confirm = findIn(first, node => node.props?.role === "group" && node.type === "div");
+    // The kit's confirmation inside the card (H-07): a group named by what it removes.
+    const confirm = findIn(first, isConfirm);
     assert.equal(confirm.props["aria-label"], `user_models.remove_confirm_label {"name":"Voice a"}`);
-    assert.deepEqual(ofType(confirm, "p").map(textOf), ["user_models.remove_confirm"]);
+    assert.deepEqual(ofType(confirm, kitStandIns.InlineConfirmDescription).map(textOf), ["user_models.remove_confirm"]);
     assert.equal(ofType(first, "audition-note").length, 0, "no audition note while it asks");
-    assert.equal(find(second, node => node.props?.role === "group" && node.type === "div"), null, "only this card asks");
+    assert.equal(find(second, isConfirm), null, "only this card asks");
+    // The way back is the kit's, which takes the focus when the confirmation opens.
     const back = buttonNamed(confirm, "model_downloads.back");
-    assert.equal(back.props.autoFocus, true);
+    assert.equal(back.type, kitStandIns.InlineConfirmCancel);
     back.props.onClick();
     [first] = cardsIn(u.cards({}));
-    assert.equal(find(first, node => textOf(node) === "user_models.remove_confirm" && node.type === "p"), null);
+    assert.equal(find(first, isConfirm), null);
     assert.deepEqual(u.sent, []);
     buttonNamed(first, "user_models.remove").props.onClick();
     [first] = cardsIn(u.cards({ busy: true }));
@@ -131,8 +152,24 @@ test("removing asks first in the card, and forgets only the registration", async
     buttonNamed(first, "user_models.remove_do").props.onClick();
     assert.deepEqual(u.sent, [["/run/remove_user_model", { id: "a" }]]);
     [first] = cardsIn(u.cards({}));
-    assert.equal(find(first, node => node.type === "p" && textOf(node) === "user_models.remove_confirm"), null);
+    assert.equal(find(first, isConfirm), null);
     assert.equal(buttonNamed(cardsIn(u.cards({ busy: true }))[0], "user_models.remove").props.disabled, true);
+});
+
+test("the confirmation is the kit's: opened by the row's danger trigger, the way back plain, the removal danger", async context => {
+    const u = await userModels(context, [own("a")]);
+    let [card] = cardsIn(u.cards({}));
+    // The trigger is inside the confirmation's root, so the focus returns to it after the way back.
+    const root = findIn(card, node => node.type === kitStandIns.InlineConfirm, "the root");
+    const trigger = buttonNamed(root, "user_models.remove");
+    assert.deepEqual([trigger.type, trigger.props.tone, trigger.props.size], [kitStandIns.InlineConfirmTrigger, "danger", undefined]);
+    trigger.props.onClick();
+    [card] = cardsIn(u.cards({ busy: true }));
+    const confirm = findIn(findIn(card, node => node.type === kitStandIns.InlineConfirm), isConfirm);
+    assert.deepEqual(nodesIn(confirm).filter(node => BUTTONS.includes(node.type)).map(node => [node.type, textOf(node), node.props.disabled]), [
+        [kitStandIns.InlineConfirmCancel, "model_downloads.back", undefined],
+        [kitStandIns.InlineConfirmAction, "user_models.remove_do", true],
+    ]);
 });
 
 test("a model of one's own can be heard as a downloaded one: registered as downloaded, in use as in use, missing or changed not at all", async context => {
@@ -150,7 +187,11 @@ test("a model of one's own can be heard as a downloaded one: registered as downl
 });
 
 // The registration form's parts, as drawn.
-const fieldsOf = (tree: unknown) => ofType(tree, "input").map(input => input.props);
+// The name's input, then each file's path field (#1231), in order. A path field's change takes the
+// value itself; here it takes the event an input's does, so both are typed the same way.
+const fieldsOf = (tree: unknown) => nodesIn(tree).filter(node => node.type === "input" || node.type === "path-field")
+    .map(node => node.type === "input" ? node.props
+        : { ...node.props, onChange: (event: { target: { value: string } }) => node.props.onChange(event.target.value) });
 const groupOf = (tree: unknown) => findIn(tree, node => node.type === "div" && node.props.role === "group");
 
 test("the registration form names its use, says whose files they are, and takes a name and each file of the use", async context => {
@@ -159,11 +200,15 @@ test("the registration form names its use, says whose files they are, and takes 
     assert.deepEqual([tree.type, tree.props["data-user-model-register"], tree.props.summary, tree.props.hint], ["fold", true, "user_models.register_title", undefined]);
     assert.equal(groupOf(tree).props["aria-label"], `user_models.register_label {"group":"model_catalog.group.rvc"}`);
     assert.deepEqual(ofType(groupOf(tree), "p").map(textOf), ["user_models.register_help", "user_models.terms_help"]);
-    const labels = ofType(tree, "label").map(label => [label.props.children].flat()[0]);
+    const labels = [...ofType(tree, "label").map(label => [label.props.children].flat()[0]), ...ofType(tree, "row").map(row => row.props.label)];
     assert.deepEqual(labels, ["user_models.name", `user_models.file_field.model {"kind":".pth"}`, `user_models.file_field.index {"kind":".index"}`]);
-    assert.deepEqual(fieldsOf(tree).map(field => [field.type, field.value, field.maxLength, field.disabled, field.spellCheck, field.placeholder]), [
-        ["text", "", modelCatalog.USER_MODEL_NAME_LIMIT, false, false, "user_models.name_placeholder"],
-        ["text", "", 4096, false, false, undefined], ["text", "", 4096, false, false, undefined]]);
+    const [name, ...files] = fieldsOf(tree);
+    assert.deepEqual([name.type, name.value, name.maxLength, name.disabled, name.spellCheck, name.placeholder],
+        ["text", "", modelCatalog.USER_MODEL_NAME_LIMIT, false, false, "user_models.name_placeholder"]);
+    // Each file is typed, pasted or picked; the picker shows only the file's kind (#1231).
+    assert.deepEqual(files.map(field => [field.value, field.maxLength, field.disabled, field.pick, field.label]), [
+        ["", 4096, false, { kind: "file", extensions: ["pth"] }, `user_models.file_field.model {"kind":".pth"}`],
+        ["", 4096, false, { kind: "file", extensions: ["index"] }, `user_models.file_field.index {"kind":".index"}`]]);
     const drop = findIn(tree, node => node.type === "drop-zone").props;
     assert.deepEqual([drop.accept, drop.disabled, drop.hint], [[".pth", ".index"], false, "user_models.drop_hint"]);
     const register = buttonNamed(tree, "user_models.register");

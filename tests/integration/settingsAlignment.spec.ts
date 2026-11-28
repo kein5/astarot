@@ -1,10 +1,11 @@
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 
-// #1096: setting controls of every kind (checkboxes, standalone icon buttons, inputs,
-// compact dropdowns/selects, color inputs, sliders, radios, hotkeys, and FormRow/form action
+// #1096: setting controls of every kind (switches, standalone icon buttons, inputs,
+// compact selects, color inputs, sliders, radios, hotkeys, and FormRow/form action
 // buttons) align their right edge on one vertical column at the row's right end across every
-// settings page, and dropdowns/selects stay compact rather than stretching across the whole column.
+// settings page, and selects stay compact rather than stretching across the whole column. The
+// settings rows' select fields are the kit's Select, a native <select>, as the forms' are (D-14).
 test.use({
     viewport: { width: 1280, height: 800 },
     settings: {
@@ -30,7 +31,12 @@ const measureRowControls = (page: Page): Promise<RowControlMeasurement[]> =>
         });
         if (!scroller) return [];
 
-        const rowRightOf = (row: Element) => Math.round(row.getBoundingClientRect().right);
+        // The row's content edge: where its control ends, inside the padding and frame a row that
+        // is a group of its own has (#1233).
+        const rowRightOf = (row: Element) => {
+            const style = getComputedStyle(row);
+            return Math.round(row.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth));
+        };
 
         const results: RowControlMeasurement[] = [];
         const isVisible = (element: Element) =>
@@ -57,9 +63,9 @@ const measureRowControls = (page: Page): Promise<RowControlMeasurement[]> =>
                 ?? "").trim().replace(/\s+/g, " ").slice(0, 48);
 
             // Pick the rightmost primary visual edge in the field column.
-            const checkboxVisual = controlCell.querySelector<HTMLElement>('input[type="checkbox"] + span');
+            // The settings' on/off control is the kit's switch (K-02); one with its name beside it is not alone in its cell.
+            const switchVisual = controlCell.querySelector<HTMLElement>('[data-slot="switch"]');
             const entryBox = controlCell.querySelector<HTMLElement>('[data-slot="input"]')?.parentElement;
-            const dropdown = controlCell.querySelector<HTMLElement>('[role="combobox"]');
             const select = controlCell.querySelector<HTMLElement>("select");
             const sliderTrack = controlCell.querySelector<HTMLElement>('[role="slider"]')?.parentElement
                 ?? controlCell.querySelector<HTMLElement>('input[type="range"]');
@@ -70,9 +76,9 @@ const measureRowControls = (page: Page): Promise<RowControlMeasurement[]> =>
 
             let target: HTMLElement | null = null;
             let kind = "";
-            if (checkboxVisual && isVisible(checkboxVisual) && (checkboxVisual.closest("label")?.textContent ?? "").trim() === "") {
-                target = checkboxVisual;
-                kind = "checkbox";
+            if (switchVisual && isVisible(switchVisual) && (switchVisual.closest("label")?.textContent ?? "").trim() === "") {
+                target = switchVisual;
+                kind = "switch";
             } else if (entryBox && isVisible(entryBox) && rightmostButton) {
                 // ColorEntryWithSaveButton (input + swatch) or HotkeysEntry (input + delete button).
                 target = rightmostButton;
@@ -80,9 +86,6 @@ const measureRowControls = (page: Page): Promise<RowControlMeasurement[]> =>
             } else if (entryBox && isVisible(entryBox)) {
                 target = entryBox;
                 kind = "entry";
-            } else if (dropdown && isVisible(dropdown)) {
-                target = dropdown;
-                kind = "dropdown";
             } else if (select && isVisible(select)) {
                 target = select;
                 kind = "select";
@@ -136,7 +139,7 @@ const measureRowControls = (page: Page): Promise<RowControlMeasurement[]> =>
         return results;
     });
 
-test("settings controls of every kind share one right edge and keep dropdowns compact across every settings page", async ({ app }) => {
+test("settings controls of every kind share one right edge and keep selects compact across every settings page", async ({ app }) => {
     const assertPageRightAligned = (pageName: string, items: RowControlMeasurement[], minCount: number) => {
         expect(items.length, `${pageName}: measured rows`).toBeGreaterThanOrEqual(minCount);
         const topLevel = items.filter(item => !item.inFold);
@@ -146,7 +149,7 @@ test("settings controls of every kind share one right edge and keep dropdowns co
             if (!item.inFold) {
                 expect.soft(Math.abs(item.right - pageRight), `${pageName} "${item.label}" (${item.kind}): right=${item.right}, page right=${pageRight}`).toBeLessThanOrEqual(2);
             }
-            if (item.kind === "dropdown" || item.kind === "select") {
+            if (item.kind === "select") {
                 expect.soft(item.width, `${pageName} "${item.label}" (${item.kind}): width=${item.width} should stay compact (<= 325px)`).toBeLessThanOrEqual(325);
             }
         }
@@ -178,7 +181,7 @@ test("settings controls of every kind share one right edge and keep dropdowns co
         }
     }
 
-    for (const requiredKind of ["checkbox", "icon-button", "entry", "color", "dropdown", "select", "radio", "slider", "hotkey", "button"]) {
+    for (const requiredKind of ["switch", "icon-button", "entry", "color", "select", "radio", "slider", "hotkey", "button"]) {
         expect(seenKinds.has(requiredKind), `Measured at least one right-aligned ${requiredKind} across settings pages`).toBe(true);
     }
 
@@ -187,29 +190,41 @@ test("settings controls of every kind share one right edge and keep dropdowns co
     await app.page.waitForTimeout(250);
     const advancedItems = await measureRowControls(app.page);
     assertPageRightAligned("Advanced", advancedItems, 20);
-    for (const requiredKind of ["checkbox", "icon-button", "entry", "color", "dropdown"]) {
+    for (const requiredKind of ["switch", "icon-button", "entry", "color", "select"]) {
         expect(advancedItems.some(item => item.kind === requiredKind), `Advanced includes right-aligned ${requiredKind}`).toBe(true);
     }
 
-    // Voice changer (RVC): FormRow buttons (audio route, RVC switch, monitor), numeric inputs,
+    // Voice changer (RVC): FormRow buttons (audio route, RVC switch), numeric inputs,
     // compact input select + refresh button, Start/Stop buttons, and the disabled-start reason share one right edge.
     await app.page.getByRole("button", { name: "Voice changer (RVC)", exact: true }).click();
     await app.page.waitForTimeout(250);
+    // The paths of one's own files are folded after the downloads (#1266 ★5): opened, so their
+    // fields are measured too.
+    await app.page.locator('details[data-own-model="rvc"]').evaluate(node => { (node as HTMLDetailsElement).open = true; });
+    await app.page.waitForTimeout(100);
     const rvcRight = assertPageRightAligned("RVC", await measureRowControls(app.page), 6);
     const stopButtonRight = await app.page.getByRole("button", { name: "Stop input forwarding" }).evaluate(el => Math.round(el.getBoundingClientRect().right));
     expect(Math.abs(stopButtonRight - rvcRight), `RVC Stop button right=${stopButtonRight}, expected ${rvcRight}`).toBeLessThanOrEqual(2);
     const refreshButtonRight = await app.page.getByRole("button", { name: "Refresh inputs" }).evaluate(el => Math.round(el.getBoundingClientRect().right));
     expect(Math.abs(refreshButtonRight - rvcRight), `RVC Refresh inputs button right=${refreshButtonRight}, expected ${rvcRight}`).toBeLessThanOrEqual(2);
-    const monitorButtonRight = await app.page.locator('[data-setting-id="rvc_settings"] [data-page-pointer="tts"]').evaluate(el => Math.round(el.getBoundingClientRect().right));
-    expect(Math.abs(monitorButtonRight - rvcRight), `RVC Monitor link button right=${monitorButtonRight}, expected ${rvcRight}`).toBeLessThanOrEqual(2);
+    // The monitor is changed on the TTS page: the conversion's row is the first of the page's
+    // 「詳細設定」, before input forwarding's own, and both end at the fold's right edge (#1230).
+    await app.page.evaluate(() => {
+        for (const fold of document.querySelectorAll<HTMLDetailsElement>("details[data-advanced]")) fold.open = true;
+    });
+    const monitorRights = await app.page.locator('details[data-advanced] [data-page-pointer="tts"]')
+        .evaluateAll(buttons => buttons.map(button => Math.round(button.getBoundingClientRect().right)));
+    expect(monitorRights.length, "the conversion's and the forwarding's monitor rows").toBe(2);
+    expect(Math.abs(monitorRights[0] - monitorRights[1]), `RVC Monitor link buttons right=${monitorRights.join(", ")}`).toBeLessThanOrEqual(2);
+    expect(monitorRights[0], "inside the fold, not past the page's right edge").toBeLessThanOrEqual(rvcRight);
 
-    // Device: Auto select checkboxes and compact dropdowns align flush at the row's right end.
+    // Device: Auto select switches and compact selects align flush at the row's right end.
     await app.page.getByRole("button", { name: "Device", exact: true }).click();
     await app.page.waitForTimeout(250);
     const deviceRows = await app.page.locator('[data-setting-id="mic_host_device"], [data-setting-id="speaker_device"]').evaluateAll(rows =>
         rows.map(row => {
-            const label = row.querySelector<HTMLElement>('input[type="checkbox"]')?.closest<HTMLElement>("label");
-            const dropdown = row.querySelector<HTMLElement>('[role="combobox"]');
+            const label = row.querySelector<HTMLElement>('[data-slot="switch"]')?.closest<HTMLElement>("label");
+            const dropdown = row.querySelector<HTMLElement>("select");
             const rect = row.getBoundingClientRect();
             const dropdownRect = dropdown?.getBoundingClientRect();
             return {

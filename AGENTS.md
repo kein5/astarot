@@ -35,6 +35,16 @@ Reading only what is relevant is enough. You do not need to read everything ever
 | Linux builds, AppImage, GUI tests on a real machine | `docs/voice-stack/linux-build-pipeline.md`, `docs/voice-stack/appimage.md` |
 | Design decisions (ADRs) | `docs/adr/README.md` (the index, what the fields mean, how to write a new ADR) and each ADR. Check an ADR's state in the front matter at its top. |
 
+## English and Japanese
+
+For every document and every piece of agent reference material in this repository, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md`, `docs/` (the writing guidelines in `docs/writing/` included), `skills/`, and the issue, pull request and comment bodies that agents write. Where the two versions differ, the English prevails.
+
+- Make a change in the English version first. The Japanese version follows in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
+- A document keeps both versions in one file: the English version with a link to the Japanese version under its title, then a `---` line, then the Japanese version under `# <title>（日本語版）`. Section 3 of the `docs` skill describes the form.
+- `python tools/bilingual_docs.py --check`, which runs in `check --scope tooling` and in CI, checks that each bilingual file has both versions and that their headings match, in the same order. It cannot tell whether the two versions say the same thing. The rule above and review cover that.
+- Issue bodies that agents (sessions) write take the same split form as pull request bodies (the `pull-request` skill): every section in English first, then a `---` line, then the same sections in Japanese. Comments that agents write, such as records of decisions, take the same form. Issues and comments that people write may be in English or Japanese; they need not carry both. Reports that outside users file from the issue templates may also stay in one language, as before.
+- `NOTICE.md` and other legal texts stay in English only. The user guide (`site/`) keeps a page for each language, and the UI text in `locales/` has its own check (`tools/i18n_gate`).
+
 ## Entry points for development and verification
 
 The entry point is `python tools/dev.py`. The versions of Node, Rust, Python, uv and Cocogitto are pinned in `mise.toml`, and `mise install` installs them. Frequent steps are set up as mise tasks (`mise run doctor`, `mise run check`, `mise run check:voice` and others; `mise tasks` lists them), and they run the same `tools/dev.py`. The npm scripts do not carry these shortcuts. They keep only what does not work without npm (Vite, Tauri, Vitest and type checking, plus launching and building the app). Check the list of scopes, the setup steps and the exit codes in `docs/development.md` and with `--help`.
@@ -108,6 +118,9 @@ Skills that set out work procedures are in `skills/`. `.claude/skills` and `.age
 - `e2e`: running the native GUI acceptance tests (`tools/native_acceptance.py`) and the SERGULATH real-machine E2E suite, posting results, and connecting them to the test overview and E2E badge
 - `real-machine-check`: post-release verification on a real Windows PC, covering installer checks, placement and registry migration, user data preservation, SERGULATH update-channel checks, and `cua-driver` UI checks
 - `ci-triage`: triaging failing or warning CI checks on pull requests and develop, including Bencher Report alerts, flaky test tracking in Issue #1073, and rerun scope selection
+- `release-notes`: writing, revising and checking the release notes of a stable release or a beta, including the range of pull requests, UI text and settings locations, the English and Japanese versions, wording for users, and putting the notes into the draft
+- `docs`: deciding which documents a change has to update and updating them, including the generated spec lists, the English and Japanese versions in one file, dated records, and the user guide's pages and screenshots
+- `testing`: choosing the layer for a test, writing tests that do not flake, choosing which checks to run, and running and reporting mutation testing for changed code and at milestones (#550)
 
 In a clone set up not to create symbolic links (the default of Git on Windows), each link becomes a file that holds one line. In that case, read `skills/<name>/SKILL.md` directly. When a skill and another document disagree, do not decide mechanically that one of them is right; check, then fix it in the same pull request.
 
@@ -169,6 +182,16 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 | モデル取得の画面と同意 | `docs/voice-stack/model-downloads.md` |
 | Linux のビルド、AppImage、実機での GUI 試験 | `docs/voice-stack/linux-build-pipeline.md`、`docs/voice-stack/appimage.md` |
 | 設計判断（ADR） | `docs/adr/README.md`（索引、項目の意味、新しい ADR の書き方）と各 ADR。状態は冒頭の front matter で確かめる |
+
+## 英語と日本語
+
+このリポジトリのすべての文書とエージェントの参考情報は、英語版を正本とし、日本語版は英語版から作る副産物とします。対象は、ルートの `*.md`、`docs/`（`docs/writing/` の文章のガイドラインを含む）、`skills/`、エージェントが書く Issue、PR、コメントの本文です。2つの版が食い違うときは、英語版が優先します。
+
+- 変更は、まず英語版に入れます。日本語版は同じ PR で英語版に合わせます。日本語版だけを変える PR は、日本語を英語に合わせる翻訳の修正のときに限ります。
+- 文書は1つのファイルに両方の版を載せます。英語版の題の下に日本語版へのリンクを置き、`---` の行のあとに `# <題>（日本語版）` で日本語版を続けます。形は `docs` スキルの 3 にあります。
+- `python tools/bilingual_docs.py --check` が、2か国語のファイルに両方の版があることと、見出しが同じ順に一致することを確かめます。`check --scope tooling` と CI で動きます。2つの版が同じことを言っているかは確かめられません。そこは上の決まりとレビューで担います。
+- エージェント（セッション）が書く Issue の本文は、PR の本文（`pull-request` スキル）と同じ分割形で書きます。前半に英語ですべての節を書き、`---` の区切り線のあとに、同じ内容を日本語ですべての節に書きます。判断の記録など、エージェントが書くコメントも同じ形で書きます。人が書く Issue とコメントは、英語でも日本語でも構いません（2か国語は求めません）。外部の利用者が Issue のテンプレートから出す報告も、今までどおり片方の言語で構いません。
+- `NOTICE.md` などの法的な文書は、英語のみのままです。利用者ガイド（`site/`）は言語ごとのページのままで、画面の文言（`locales/`）には専用の検査（`tools/i18n_gate`）があります。
 
 ## 開発と検証の入口
 
@@ -240,6 +263,12 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 - `pull-request`: ブランチを切ってから develop にマージするまで。PR の本文、マージの条件、積み重ねた PR、main から切るホットフィックスを含む
 - `release`: 版上げ、リリースノート、下書き、公開、公開後の確認、main を develop へ戻す統合
 - `jp-writing`: 日本語の文章の執筆と推敲。リリースノートは毎回使う
+- `e2e`: 実機のGUIの受け入れ試験（`tools/native_acceptance.py`）とSERGULATHの実機のE2Eの実行、結果の報告、試験の概要とE2Eのシールドへのつなぎ方
+- `real-machine-check`: 公開のあとのWindowsの実機での確認。インストーラー、配置とレジストリの移行、利用者のデータの引き継ぎ、SERGULATHでの更新のチャンネルの確認、`cua-driver`での画面の確認
+- `ci-triage`: PRとdevelopのCIの失敗や警告の切り分け。Bencher Reportの警告、Issue #1073でのフレーキーな試験の記録、再実行の単位の選び方
+- `release-notes`: 正式版とベータ版のリリースノートの執筆、推敲、検査。範囲のPR、画面の文言と設定の場所、英語版と日本語版、利用者向けの言い回し、下書きへの反映
+- `docs`: 変更から直す文書を決めて直す手順。生成する仕様の一覧、1つのファイルに載せる英語版と日本語版、日付付きの記録、マニュアルのページと写真
+- `testing`: 試験の層の選び方、揺らがない試験の書き方、流す検査の選び方、変更した部分と節目の変異テストの回し方と報告（#550）
 
 シンボリックリンクを作らない設定の clone（Windows の Git の既定）では、リンクが中身 1 行のファイルになります。そのときは `skills/<名前>/SKILL.md` を直接読みます。スキルとほかの文書が食い違うときは、どちらかを機械的に正しいと決めず、確かめてから同じ PR で直します。
 

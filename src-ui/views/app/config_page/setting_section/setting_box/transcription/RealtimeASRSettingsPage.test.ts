@@ -6,6 +6,7 @@ import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHa
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
 import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
+import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
 
 // The realtime captions' form (RealtimeASRSettings.tsx) drawn with the real settings draft, which
 // saves the form by itself, and the real language names. The realtime ASR and speech server hooks
@@ -44,7 +45,10 @@ function closeWithTest(context: TestContext, runtime: HookRuntime) {
     context.onTestFinished(() => { for (const page of opened) page.unmount(); });
 }
 
-async function captionsForm(context: TestContext, given: Partial<Asr> = {}, options: { hints?: boolean; servers?: Record<string, unknown>; answer?: unknown } = {}) {
+// part: the captions' form in 「詳細設定」, or the server choice first in the page's speech.cpp part
+// (AsrServer, #1266), which edits the same settings.
+async function captionsForm(context: TestContext, given: Partial<Asr> = {},
+    options: { hints?: boolean; servers?: Record<string, unknown>; answer?: unknown; part?: "captions" | "server" } = {}) {
     const runtime = hooks(), sent: unknown[][] = [];
     closeWithTest(context, runtime);
     // The settings draft guards leaving a page with edits through the window.
@@ -69,7 +73,12 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {}, opti
     const module = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" }, ...ui,
         "../../../../../../logics/common/languageNames.ts": languageNames,
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
+        "../../../../../../logics/transcription/recognitionFix": recognitionFix,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: speech.state, send: hook.sendSpeech }) },
+        // Listening's own model (#1242): no model on the PC here; listeningModel.test.ts covers the choice.
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: null, state: { jobs: {}, downloaded: {} }, send: () => true }) },
+        "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
+        "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { name?: string }) => entry.name },
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/description/Description": { Description: "description" },
@@ -80,9 +89,23 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {}, opti
         "./VocabularyFiles.tsx": { VocabularyFiles: "vocabulary-files" },
         "./VocabularyList.tsx": { VocabularyList: "vocabulary-list" },
     });
-    const draw = () => runtime.render(module.RealtimeASRSettings);
-    // The first drawing makes the draft from the saved settings; the second shows it.
-    const open = () => { draw(); return draw(); };
+    const server = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, { ...ui,
+        "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
+        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
+        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
+        "../_components/form_row/FormRow": { FormRow: "form-row" },
+        "../_components/hint/HintCheck": { HintCheck: "hint-check" },
+        "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    });
+    // The first drawing makes the draft from the saved settings (the server part draws nothing
+    // before it); the second shows it, and every drawing after it.
+    let opened = false;
+    const draw = () => {
+        const tree = runtime.render(options.part === "server" ? server.AsrServer : module.RealtimeASRSettings);
+        if (opened) assert.ok(tree);
+        return tree as NonNullable<typeof tree>;
+    };
+    const open = () => { draw(); opened = true; return draw(); };
     return { runtime, asr, speech, hook, sent, draw, open };
 }
 
@@ -101,11 +124,12 @@ const selectNamed = (tree: unknown, name: string) => findIn(tree, node => node.t
 const optionsOf = (select: TreeNode) => ofType(select, "option").map(option => [option.props.value, textOf(option)]);
 const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => node.type === "button" && textOf(node) === words, `the button ${words}`);
 const fieldsetOf = (tree: unknown, source: string) => findIn(tree, node => node.type === "fieldset" && textOf(findIn(node, inner => inner.type === "legend")) === `realtime.${source}`, source);
-// The failure lines, drawn by the form's own part: the words and the code.
+// The failure lines, drawn by the form's own part: the words alone, never the raw code (#1266).
 const failures = (tree: unknown) => nodesIn(tree).filter(node => componentName(node) === "Failure").map(node => {
     const line = componentOf(node)(node.props);
     assert.equal(line.props.role, "alert");
-    return [textOf(line).trim(), textOf(findIn(line, inner => inner.type === "code"))];
+    assert.equal(nodesIn(line).some(inner => inner.type === "code"), false);
+    return textOf(line).trim();
 });
 
 test("the form asks for its settings, state, built-in terms, the server's state and both sources' devices, and again on a new connection", async context => {
@@ -147,16 +171,24 @@ test("the models are asked for when there is an address, and again when the serv
     f.speech.state = { asr: { state: "ready", base_url: "http://127.0.0.1:2", generation: 2 } };
     f.draw();
     assert.equal(asked(), 5);
-    findIn(f.draw(), node => node.type === "form-row" && node.props.label === "realtime.model").props.actions.props.onClick();
+    // The refresh is an external server's (#1308 ★4): the bundled server shows no ASR model field.
+    assert.equal(find(f.draw(), node => node.type === "form-row" && node.props.label === "realtime.model"), null);
+    f.asr.settings = settings;
+    f.draw();
     assert.equal(asked(), 6);
+    findIn(f.draw(), node => node.type === "form-row" && node.props.label === "realtime.model").props.actions.props.onClick();
+    assert.equal(asked(), 7);
 });
 
-test("the form names its part, says what the captions are and which server they use, and what a change stops", async context => {
+test("the form names its part, says what the captions are, and what a change stops", async context => {
     const f = await captionsForm(context);
     let tree = f.open();
     assert.deepEqual([tree.type, tree.props["data-setting-id"], tree.props["aria-label"], tree.props["data-unsaved"]], ["section", "realtime_asr", "realtime.title", undefined]);
     const label = findIn(tree, node => node.type === "section-label").props;
-    assert.deepEqual([label.sub, label.label, label.desc], [true, "realtime.title", "realtime.scope\nrealtime.server_help"]);
+    assert.deepEqual([label.sub, label.label, label.desc], [true, "realtime.title", "realtime.scope"]);
+    // The server is chosen first in the page's speech.cpp part (AsrServer, #1266), not here.
+    assert.equal(find(tree, node => node.props?.["aria-label"] === "speech_servers.asr_selection"), null);
+    assert.equal(find(tree, node => node.props?.["aria-label"] === "realtime.url"), null);
     selectNamed(tree, "realtime.model").props.onChange({ target: { value: "qwen" } });
     tree = f.draw();
     // The row marks went with the save bar (#1111): a choice saves at once.
@@ -164,16 +196,19 @@ test("the form names its part, says what the captions are and which server they 
     assert.deepEqual(ofType(tree, "description").map(node => node.props.text).at(-1), "realtime.save_help");
 });
 
-test("an external server needs its address; the bundled one asks whether a main switch may start it", async context => {
-    const f = await captionsForm(context, { settings: { ...settings, server: undefined } });
+// The server choice, first in the page's speech.cpp part under the engine choice (#1266): its own
+// section, named for the settings search, each field a settings row with its label.
+test("an external server needs its address; the bundled one asks nothing more", async context => {
+    const f = await captionsForm(context, { settings: { ...settings, server: undefined } }, { part: "server" });
     let tree = f.open();
-    const server = selectNamed(tree, "realtime.title".replace("realtime.title", "speech_servers.asr_selection"));
-    assert.deepEqual([server.props.value, optionsOf(server)], ["external", [["external", "speech_servers.external"], ["bundled", "speech_servers.bundled"]]]);
-    assert.equal([findIn(tree, node => node.type === "label" && find(node, inner => inner.props?.["aria-label"] === "speech_servers.asr_selection") !== null).props.children].flat()[0],
-        "speech_servers.asr_selection");
+    assert.deepEqual([tree.type, tree.props["data-setting-id"], tree.props["aria-label"]], ["section", "asr_server", "speech_servers.asr_selection"]);
+    const server = selectNamed(tree, "speech_servers.asr_selection");
+    assert.deepEqual([server.props.value, optionsOf(server)], ["external", [["bundled", "speech_servers.bundled"], ["external", "speech_servers.external"]]]);
+    const row = (name: string) => findIn(tree, node => node.type === "form-row" && find(node, inner => inner.props?.["aria-label"] === name) !== null).props;
+    assert.deepEqual([row("speech_servers.asr_selection").label, row("speech_servers.asr_selection").description], ["speech_servers.asr_selection", "realtime.server_help"]);
     const url = findIn(tree, node => node.type === "input" && node.props["aria-label"] === "realtime.url");
     assert.deepEqual([url.props.value, url.props.readOnly], ["http://asr.local", false]);
-    assert.equal([findIn(tree, node => node.type === "label" && find(node, inner => inner.props?.["aria-label"] === "realtime.url") !== null).props.children].flat()[0], "realtime.url");
+    assert.equal(row("realtime.url").label, "realtime.url");
     url.props.onChange({ target: { value: "http://other" } });
     assert.equal(findIn(f.draw(), node => node.type === "input" && node.props["aria-label"] === "realtime.url").props.value, "http://other");
     assert.equal(find(tree, node => node.type === "hint-check"), null);
@@ -181,13 +216,10 @@ test("an external server needs its address; the bundled one asks whether a main 
     tree = f.draw();
     assert.equal(selectNamed(tree, "speech_servers.asr_selection").props.value, "bundled");
     assert.equal(find(tree, node => node.props?.["aria-label"] === "realtime.url"), null);
-    const start = findIn(tree, node => node.type === "hint-check").props;
-    assert.deepEqual([start.label, start.description, start.checked], ["realtime.start_server", "realtime.start_server_help", true]);
-    // A choice stays usable while a save waits, so focus stays on it (#1111).
-    assert.equal(start.disabled, undefined);
-    start.onChange({ target: { checked: false } });
-    assert.equal(findIn(f.draw(), node => node.type === "hint-check").props.checked, false);
-    // The server saves at once with the address typed so far; the start switch waits for its answer.
+    // The main switches always start the bundled servers they need (#1396, decided on 2026-11-28):
+    // no choice about it is offered.
+    assert.equal(find(tree, node => node.type === "hint-check"), null);
+    // The server saves at once with the address typed so far.
     assert.deepEqual(saves(f).map(value => [fieldOf(value, "server"), fieldOf(value, "base_url")]), [["bundled", "http://other"]]);
 });
 
@@ -203,15 +235,16 @@ test("the model list offers the server's models only while they are the current 
     assert.deepEqual(await listed({ ...current, configured_url: "http://old" }), unavailable, "asked for another address");
     assert.deepEqual(await listed({ ...current, base_url: "http://old" }), unavailable);
     assert.deepEqual(await listed({ ...current, models: undefined }), [["", "realtime.select_model"], ["whisper", "whisper (realtime.unavailable)"]]);
-    // The bundled server: its models while it runs at the address it answered from, in this run.
+    // The bundled server loads the model its settings name: the field is an external server's
+    // alone, and is not shown for it, running or not, nor its list's failure (#1308 ★4).
     const bundled = { ...settings, server: "bundled" };
-    const fromBundled = { ...current, server: "bundled", base_url: "http://127.0.0.1:1", server_generation: 3 };
-    const running = { asr: { state: "ready", base_url: "http://127.0.0.1:1", generation: 3 } };
-    assert.deepEqual(await listed(fromBundled, { settings: bundled }, running), all);
-    assert.deepEqual(await listed(fromBundled, { settings: bundled }, { asr: { ...running.asr, state: "starting" } }), unavailable);
-    assert.deepEqual(await listed(fromBundled, { settings: bundled }, { asr: { ...running.asr, base_url: "http://127.0.0.1:2" } }), unavailable);
-    assert.deepEqual(await listed(fromBundled, { settings: bundled }, { asr: { ...running.asr, generation: 4 } }), unavailable);
-    assert.deepEqual(await listed(fromBundled, { settings: bundled }), unavailable, "no bundled server state yet");
+    const fromBundled = { ...current, server: "bundled", base_url: "http://127.0.0.1:1", server_generation: 3, error_code: "speech_server_not_ready" };
+    for (const servers of [{ asr: { state: "ready", base_url: "http://127.0.0.1:1", generation: 3 } }, undefined]) {
+        const f = await captionsForm(context, { models: fromBundled, settings: bundled }, { servers });
+        const tree = f.open();
+        assert.equal(find(tree, node => node.type === "form-row" && node.props.label === "realtime.model"), null);
+        assert.equal(find(tree, node => node.props?.role === "alert" && JSON.stringify(node.props.children ?? "").includes("speech_server_not_ready")), null);
+    }
     // No model saved: nothing marked unavailable.
     assert.deepEqual(await listed({ ...current, models: [] }, { settings: { ...settings, model: "" } }), [["", "realtime.select_model"]]);
     const f = await captionsForm(context);
@@ -222,12 +255,12 @@ test("the model list offers the server's models only while they are the current 
     assert.equal(selectNamed(f.draw(), "realtime.model").props.value, "qwen");
 });
 
-test("a failure to list the models, a device or a source is said in the toggles' words with its code, and the form's own error under it", async context => {
+test("a failure to list the models, a device or a source is said in the toggles' words, and the form's own error under it", async context => {
     const f = await captionsForm(context, { models: { ...current, error_code: "models_unreachable" }, error: "absent_code",
         endpoints: { mic: { endpoints: [], error_code: "mic_missing" }, speaker: { endpoints: [] } }, state: { mic: { state: "failed" }, speaker: { state: "failed", error_code: "speaker_failed" } } });
     const tree = f.open();
-    assert.deepEqual(failures(tree), [["realtime_toggle.models_unreachable models_unreachable", "models_unreachable"], ["realtime_toggle.mic_missing mic_missing", "mic_missing"],
-        ["realtime_toggle.speaker_failed speaker_failed", "speaker_failed"], ["absent_code", "absent_code"]]);
+    // A code without words says itself.
+    assert.deepEqual(failures(tree), ["realtime_toggle.models_unreachable", "realtime_toggle.mic_missing", "realtime_toggle.speaker_failed", "absent_code"]);
     const clean = await captionsForm(context);
     assert.deepEqual(failures(clean.open()), []);
 });
@@ -256,6 +289,8 @@ test("each source follows the system's device or one chosen, keeps a lost one na
     const f = await captionsForm(context, { settings: { ...settings, speaker: { endpoint: endpoint("Gone"), follow_default: false, language: "en" } } });
     let tree = f.open();
     const mic = fieldsetOf(tree, "mic");
+    // Where the Device page's rows lead (#1266 ★3).
+    assert.deepEqual([mic.props["data-setting-id"], fieldsetOf(tree, "speaker").props["data-setting-id"]], ["realtime_mic", "realtime_speaker"]);
     const micRow = findIn(mic, node => node.type === "form-row").props;
     assert.deepEqual([micRow.label, micRow.description], ["realtime.mic_input", "realtime.follow_default_help"]);
     const micList = selectNamed(mic, "realtime.mic_input");
@@ -330,6 +365,23 @@ test("Start waits for a saved form, a device, a model, a language it reads and a
     buttonNamed(mic, "realtime.stop_mic").props.onClick();
     buttonNamed(fieldsetOf(tree, "speaker"), "realtime.stop_speaker").props.onClick();
     assert.deepEqual(f.sent.slice(-3), [["/run/start_realtime_asr", { source: "mic" }], ["/run/stop_realtime_asr", { source: "mic" }], ["/run/stop_realtime_asr", { source: "speaker" }]]);
+});
+
+// #1396 ★3 (decided on 2026-11-28): with the bundled server, the main window's and the tray's
+// switches are the one way to start captions, and they start the servers they need. Each input
+// then has no start and no stop of its own here; its state and failure stay in sight. A server of
+// one's own keeps both, as above.
+test("each input's start and stop are a server of one's own's; with the bundled server only the state stays", async context => {
+    const words = ["start", "stop"].flatMap(action => ["mic", "speaker"].map(source => `realtime.${action}_${source}`));
+    const buttons = (tree: unknown) => nodesIn(tree).filter(node => node.type === "button").map(textOf).filter(text => words.includes(text));
+    const external = await captionsForm(context);
+    assert.deepEqual(buttons(external.open()).sort(), [...words].sort());
+    const bundled = await captionsForm(context, { settings: { ...settings, server: "bundled" }, state: { mic: { state: "ready", requested: true }, speaker: { state: "failed", error_code: "realtime_session_failed" } } });
+    const tree = bundled.open();
+    assert.deepEqual(buttons(tree), []);
+    assert.deepEqual(["mic", "speaker"].map(source => textOf(findIn(fieldsetOf(tree, source), node => node.type === "readout"))),
+        ["realtime.state_ready", "realtime.state_failed"]);
+    assert.deepEqual(failures(fieldsetOf(tree, "speaker")).length, 1, "the failure stays under its input");
 });
 
 test("each source's state is read out with the tone of that state", async context => {

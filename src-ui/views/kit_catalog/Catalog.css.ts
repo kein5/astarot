@@ -70,3 +70,43 @@ export const narrowBox = style({ width: "min(20rem, 100%)" });
 
 // An icon inside a kit button: shadcn/ui's size-4, drawn in the button's text colour.
 export const icon = style({ width: "1.6rem", height: "1.6rem", flexShrink: 0, fill: "currentColor" });
+
+// A card as wide as a catalog's card in a narrow window, and the name's line the catalogs give it:
+// the name, then the state at the line's end (the catalogs' own layout, VoiceSettings.css.ts).
+export const cardBox = style({ width: "min(48rem, 100%)" });
+export const nameLine = style({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".6rem 1rem", minWidth: 0 });
+export const lineEnd = style({ marginInlineStart: "auto" });
+
+// A box of a fixed height, as Quick Chat's window is: a Textarea with fill takes the room left in
+// it (flex: 1 is the screen's layout, not the kit's).
+export const fillBox = style({ display: "flex", flexDirection: "column", width: "min(48rem, 100%)", height: "12rem" });
+export const fillField = style({ flex: 1 });
+
+// A frame drawn by the screen, as the main window's composer draws one (MessageInputBox.css.ts):
+// its border, fill, 12px radius, focus color and size of words. A Textarea with inFrame sits in it.
+export const composerFrame = style({
+    boxSizing: "border-box",
+    width: "min(48rem, 100%)",
+    height: "10rem",
+    padding: "1.2rem 1.4rem",
+    backgroundColor: vars.vox_surface,
+    border: `.1rem solid ${vars.dark_750_color}`,
+    borderRadius: "1.2rem",
+    fontSize: "1.6rem",
+    selectors: { "&:focus-within": { borderColor: vars.primary_300_color } },
+});
+export const composerField = style({ height: "100%" });
+
+// A choice card takes the width its screen gives it: the theme tiles of Settings → Appearance.
+export const choiceCard = style({ width: "10.4rem" });
+
+// What a theme card shows here: its base and its accent side by side, for the picture the
+// Appearance page draws (ThemePicker.tsx). The colours are the theme's, set on the element.
+export const themeSwatch = style({
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    height: "4.4rem",
+    borderRadius: ".4rem",
+    overflow: "hidden",
+    border: `.1rem solid ${vars.dark_1000_color_66}`,
+});

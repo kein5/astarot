@@ -10,13 +10,14 @@ import { Description } from "../_components/description/Description";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { TelemetryContents } from "../_components/telemetry/TelemetryContents";
 import { GpuCheck } from "./GpuCheck.tsx";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
 import { parsePortInput, PORT_INPUT_LIMITS } from "../../../../../../logics/configs/networkPortInput";
 import { rvcBlockChoiceId, rvcBlockChoices } from "../../../../../../logics/configs/rvcBlockChoices";
-import type { DropdownSelection } from "../_components/_atoms/_dropdown_menu/_DropdownMenu";
+import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
 import { logDirectoryErrorKey, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
-import { awaitInlineAnswer, refusalKeys, settleInlineAnswer } from "../../../../../../logics/configs/fieldErrors.ts";
+import { awaitInlineAnswer, refusalKeys } from "../../../../../../logics/configs/fieldErrors.ts";
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
@@ -32,7 +33,7 @@ import {
 } from "@logics_configs";
 
 import {
-    CheckboxContainer,
+    SwitchContainer,
     ActionButtonContainer,
     DropdownMenuContainer,
     EntryWithSaveButtonContainer,
@@ -45,6 +46,7 @@ import {
     SectionLabelComponent,
 } from "../_components";
 import { _Entry } from "../_components/_atoms/_entry/_Entry";
+import { PathPickButton } from "../_components/path_field/PathField";
 
 import OpenFolderSvg from "@images/open_folder.svg?react";
 import CopyThinSvg from "@images/copy_thin.svg?react";
@@ -210,7 +212,7 @@ const OscQueryContainer = () => {
     const { currentEnableOscQuery, toggleEnableOscQuery } = useAdvancedSettings();
 
     return (
-        <CheckboxContainer
+        <SwitchContainer
             setting_id="osc_query"
             label={t("config_page.advanced_settings.osc_query.label")}
             desc={t("config_page.advanced_settings.osc_query.desc")}
@@ -343,24 +345,20 @@ export const LogDestinationContainer = () => {
                     onBlur={handleBlur}
                 />
                 <div className={styles.log_destination_actions}>
-                    <button
-                        type="button"
-                        className={styles.log_destination_button}
+                    <Button
                         data-skip-blur-commit="true"
                         disabled={busy}
                         onClick={() => chooseFolder()}
                     >
                         {t("config_page.others.auto_export_message_logs.choose_folder")}
-                    </button>
-                    <button
-                        type="button"
-                        className={styles.log_destination_button}
+                    </Button>
+                    <Button
                         data-skip-blur-commit="true"
                         disabled={busy}
                         onClick={() => resetFolder()}
                     >
                         {t("config_page.others.auto_export_message_logs.reset_folder")}
-                    </button>
+                    </Button>
                     <ActionButton
                         label={label}
                         action_label={t("config_page.others.auto_export_message_logs.open_folder")}
@@ -413,10 +411,10 @@ const TelemetryContainer = () => {
 
     return (
         <>
-            <CheckboxContainer
+            <SwitchContainer
                 setting_id="telemetry"
                 label={t("config_page.advanced_settings.telemetry.label")}
-                // What leaves the PC is read before the box is ticked: one sentence stays on screen,
+                // What leaves the PC is read before it is turned on: one sentence stays on screen,
                 // and what goes with it and what is never sent are the label's hint.
                 lead={t("config_page.advanced_settings.telemetry.lead")}
                 desc={t("config_page.advanced_settings.telemetry.desc")}
@@ -459,7 +457,7 @@ const EnableWebsocketContainer = () => {
     }
 
     return (
-        <CheckboxContainer
+        <SwitchContainer
             label={t("config_page.advanced_settings.enable_websocket.label")}
             variable={currentEnableWebsocket}
             toggleFunction={toggleEnableWebsocket}
@@ -511,10 +509,10 @@ const WebsocketTlsContainer = () => {
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
     const write = async (value: DraftWriteValue<TlsPaths>) => {
         // The refusal of this save is said under the pair, not as a notice too (fieldErrors.ts).
-        awaitInlineAnswer(TLS_ENDPOINT);
+        const settle = awaitInlineAnswer(TLS_ENDPOINT);
         const response = await setWebsocketTls(value);
         const answer = answerOf(response);
-        if (!(answer?.status && answer.status !== 200)) settleInlineAnswer(TLS_ENDPOINT);
+        if (!(answer?.status && answer.status !== 200)) settle();
         if (answer?.status !== 200) {
             const code = errorCodeOf(answer?.result);
             updateError(code || "save_unconfirmed");
@@ -522,8 +520,9 @@ const WebsocketTlsContainer = () => {
         }
         return response;
     };
-    // Saves by itself as a pair (#1111, decided 3): when focus leaves both fields, or on Enter,
-    // once both paths are given or both are empty. The core takes the two only together.
+    // Saves by itself as a pair (#1111, decided 3): when focus leaves the pair (both fields and
+    // their pickers, #1231), or on Enter, once both paths are given or both are empty. The core
+    // takes the two only together.
     const form = useSettingsDraft(saved, error, updateError, { });
     // The pair's rows, to tell focus moving between the two from focus leaving the pair.
     const group = useRef<TargetHolder>(null);
@@ -535,25 +534,33 @@ const WebsocketTlsContainer = () => {
         setProblem(refused ? t(refused) : null);
         if (!refused) return form.submit(write);
     };
+    const pending = form.saving || currentWebsocketTls.state === "pending";
+    const change = (name: TlsField) => (value: string) => {
+        setProblem(null);
+        form.setDraft(previous => previous && ({ ...previous, [name]: value }));
+    };
     const field = (name: TlsField) => ({
         setting_id: `websocket_tls_${name}`,
         label: label(name),
         desc: t(`config_page.advanced_settings.websocket_tls_${name}.desc`),
         variable: draft[name],
-        state: form.saving || currentWebsocketTls.state === "pending" ? "pending" : "ok",
-        onChangeFunction: (value: string) => {
-            setProblem(null);
-            form.setDraft(previous => previous && ({ ...previous, [name]: value }));
-        },
+        state: pending ? "pending" : "ok",
+        onChangeFunction: change(name),
         saveFunction: commit,
-        // Leaving one field for the other saves nothing yet: the group saves when focus leaves it.
-        leaveFunction: (event?: FocusEvent<HTMLInputElement>) => {
-            if (event?.relatedTarget && group.current?.contains(event.relatedTarget)) return;
-            return commit();
-        },
+        // Leaving a field saves nothing by itself: the pair saves when focus leaves it (below).
+        leaveFunction: () => undefined,
         onRevert: () => { form.discard(); setProblem(null); },
+        // A PEM file of any name: the picker shows every file (#1231). A picked path is as if typed.
+        trailing: <PathPickButton pick={{ kind: "file" }} label={label(name)} current={draft[name]} disabled={pending}
+            onPicked={change(name)} onUnavailable={code => setProblem(t(`path_picker.${code}`))} />,
     });
-    return <div className={styles.field_group} ref={element => { group.current = element; }}>
+    // Leaving one field or picker for the other saves nothing yet: the pair saves when focus leaves it.
+    const leave = (event: FocusEvent<HTMLDivElement>) => {
+        if (event.relatedTarget && group.current?.contains(event.relatedTarget)) return;
+        if (pending) return;
+        return commit();
+    };
+    return <div className={styles.field_group} ref={element => { group.current = element; }} onBlur={leave}>
         <EntryWithSaveButtonContainer {...field("cert_file")} remove_border_bottom={true} />
         {/* The pair's problem is said once, under the pair. */}
         <EntryWithSaveButtonContainer {...field("key_file")} error={problem} />
@@ -644,18 +651,18 @@ const WebsocketTokenContainer = () => {
             IconComponent={RefreshSvg}
             onclickFunction={() => setOpen(true)}
         />
+        {/* Named by its title, without a description, as before the kit (D-23, D-43). */}
         {open && <div className={`${voiceStyles.container} ${dialogStyles.host}`}>
-            <dialog ref={dialog} className={dialogStyles.dialog} aria-label={key("confirm_title")}
-                onCancel={event => { event.preventDefault(); cancel(); }}>
-                <div className={voiceStyles.dialog_text}>
-                    <h3>{key("confirm_title")}</h3>
+            <Dialog ref={dialog} open={open} onOpenChange={cancel} aria-describedby={undefined}>
+                <DialogHeader>
+                    <DialogTitle>{key("confirm_title")}</DialogTitle>
                     <p>{key("confirm_body")}</p>
-                </div>
-                <div className={voiceStyles.actions}>
-                    <button type="button" autoFocus onClick={cancel}>{key("confirm_cancel")}</button>
-                    <button type="button" onClick={regenerate}>{key("confirm_ok")}</button>
-                </div>
-            </dialog>
+                </DialogHeader>
+                <DialogFooter>
+                    <Button autoFocus onClick={cancel}>{key("confirm_cancel")}</Button>
+                    <Button onClick={regenerate}>{key("confirm_ok")}</Button>
+                </DialogFooter>
+            </Dialog>
         </div>}
     </>;
 };
@@ -685,7 +692,7 @@ const EnableObsBrowserSourceContainer = () => {
     const { currentEnableObsBrowserSource, toggleEnableObsBrowserSource } = useAdvancedSettings();
 
     return (
-        <CheckboxContainer
+        <SwitchContainer
             label={t("config_page.advanced_settings.enable_obs_browser_source.label")}
             desc={t("config_page.advanced_settings.enable_obs_browser_source.desc")}
             variable={currentEnableObsBrowserSource}

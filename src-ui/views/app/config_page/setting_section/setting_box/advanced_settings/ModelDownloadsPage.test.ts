@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { componentName, componentOf, find, findIn, hooks, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { componentName, componentOf, find, findIn, hooks, kitStandIns, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
@@ -92,10 +92,12 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
         "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => options.hints ?? false },
         "./catalogHeading": { catalogHeading: (...args: unknown[]) => createElement("catalog-heading", { args }) },
         "./catalogLayout": { useCatalogLayout: () => options.layout ?? "list", CatalogList: "catalog-list", CatalogFacts: "catalog-facts",
-            CatalogLayoutSwitch: "catalog-layout-switch", CatalogSection: "catalog-section" },
+            CatalogLayoutSwitch: "catalog-layout-switch", CatalogSection: "catalog-section", CatalogState: "catalog-state" },
         "./EngineCatalog": { EngineCatalog: "engine-catalog" },
         "./UserModels": { UserModelCards: "user-model-cards", UserModelRegistration: "user-model-registration" },
         "./VoiceAudition": { AuditionButton: "audition-button", AuditionNote: "audition-note" },
+        "./InputChoice": { InputChoice: "input-choice" },
+        "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
     });
     type Props = Parameters<typeof module.ModelDownloads>[0];
     let props: Props = { targets: ["asr"] };
@@ -114,12 +116,18 @@ const textOf = (value: unknown): string => {
     const node = treeNode(value);
     return node ? textOf(node.props.children) : "";
 };
-const ofType = (tree: unknown, type: string) => nodesIn(tree).filter(node => node.type === type);
-const texts = (tree: unknown, type: string) => ofType(tree, type).map(textOf);
+// type: an element's tag, or a part of the kit (kitStandIns).
+const ofType = (tree: unknown, type: unknown) => nodesIn(tree).filter(node => node.type === type);
+const texts = (tree: unknown, type: unknown) => ofType(tree, type).map(textOf);
+// The words of a card's badges in the accent tone: what speaks for the model (recommended, fits the memory).
+const accentBadges = (tree: unknown) => ofType(tree, kitStandIns.Badge).filter(node => node.props.tone === "accent").map(textOf);
 const named = (tree: unknown, name: string) => nodesIn(tree).filter(node => componentName(node) === name);
 const cards = (tree: unknown) => nodesIn(tree).filter(node => node.props?.["data-model-download"] === true);
 const cardNamed = (tree: unknown, label: string) => findIn(tree, node => node.props?.["data-model-download"] === true && node.props["aria-label"] === label, `the card ${label}`);
-const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => node.type === "button" && textOf(node) === words, `the button ${words}`);
+// The page's own buttons, or the kit's Button of its review dialog (the kit's Dialog, D-23).
+const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => (node.type === "button" || node.type === kitStandIns.Button) && textOf(node) === words, `the button ${words}`);
+const isDialog = (node: TreeNode) => node.type === kitStandIns.Dialog;
+const ofPart = (tree: unknown, part: unknown) => nodesIn(tree).filter(node => node.type === part);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
 // A card's line that names the type of its only file: the word and the type.
 const variantLines = (card: TreeNode) => ofType(card, "p").filter(node => ofType(node, "span").length === 2).map(node => texts(node, "span"));
@@ -197,11 +205,11 @@ test("a speech output catalog keeps its GPU reading fresh every five seconds, an
 test("a speech output catalog asks how much memory to keep for VR, and its advice follows the choice", async context => {
     const voice = model("voice-a", { target: "multilingual", name: "Voice A · F16", guidance: checked(GiB) });
     const p = await catalogPage(context, { catalog: catalogOf([voice]), hardware: readyHardware([gpu("GPU0", 3 * GiB, 8 * GiB, "Card")]) });
-    const headroom = (tree: unknown) => findIn(tree, node => node.type === "select" && node.props["aria-label"] === "model_downloads.headroom");
+    const headroom = (tree: unknown) => findIn(tree, node => node.type === kitStandIns.Select && node.props["aria-label"] === "model_downloads.headroom");
     let tree = p.draw({ targets: ["multilingual"] });
     let select = headroom(tree);
     assert.equal(select.props.value, "vr");
-    assert.deepEqual(ofType(select, "option").map(option => [option.props.value, textOf(option)]),
+    assert.deepEqual(ofType(select, kitStandIns.SelectOption).map(option => [option.props.value, textOf(option)]),
         [["vr", "model_downloads.headroom_vr"], ["alone", "model_downloads.headroom_alone"]]);
     const label = findIn(tree, node => node.type === "label" && find(node, inner => inner.props?.["aria-label"] === "model_downloads.headroom") !== null);
     assert.equal([label.props.children].flat()[0], "model_downloads.headroom");
@@ -210,14 +218,14 @@ test("a speech output catalog asks how much memory to keep for VR, and its advic
     // 1 GiB and its 25% allowance, with 2 GiB kept for VR, do not fit in 3 GiB free.
     assert.deepEqual(advice(tree).slice(0, 3), ["GPU0: Card · model_downloads.hardware_free: 3.00 GiB / model_downloads.hardware_total: 8.00 GiB", measured,
         "model_downloads.advice_low_memory"]);
-    assert.equal(find(tree, node => node.props?.["data-tone"] === "recommended"), null);
+    assert.deepEqual(accentBadges(tree), []);
     select.props.onChange({ target: { value: "alone" } });
     tree = p.draw();
     select = headroom(tree);
     assert.equal(select.props.value, "alone");
     // With half a GiB kept they do: the model is suggested by name, and its card says it fits.
     assert.deepEqual(advice(tree).slice(2, 4), ["model_downloads.advice_fits", "model_downloads.recommended: Voice A · F16"]);
-    assert.equal(textOf(findIn(cardNamed(tree, "Voice A"), node => node.props?.["data-tone"] === "recommended")), "model_catalog.fits_memory");
+    assert.deepEqual(accentBadges(cardNamed(tree, "Voice A")), ["model_catalog.fits_memory"]);
 
     // The refresh and the memory boundary are the page's own while it reads the GPU itself.
     const refresh = buttonNamed(tree, "model_downloads.hardware_refresh");
@@ -246,13 +254,13 @@ test("a page that reads the GPU once for several catalogs passes its headroom do
     assert.ok(lines.includes("model_downloads.multiple_gpus"), "two GPUs: the reading says which one it used");
     const shared = p.draw({ reserve: "alone" });
     assert.deepEqual(texts(findIn(shared, node => node.type === "catalog-section"), "p").slice(0, 2), ["model_downloads.advice_fits", "model_downloads.recommended: Voice A · F16"]);
-    assert.equal(find(shared, node => node.type === "select"), null, "no headroom of its own");
+    assert.equal(find(shared, node => node.type === kitStandIns.Select), null, "no headroom of its own");
     assert.equal(find(shared, node => node.type === "fold" && node.props.summary === "model_downloads.memory_boundary_summary"), null);
     assert.deepEqual(texts(shared, "button"), ["model_downloads.review"]);
     // Speech recognition has no such advice.
     const asr = await catalogPage(context, { catalog: catalogOf([model("asr-a")]), hardware: readyHardware([gpu("GPU0", 3 * GiB, 8 * GiB)]) });
     const tree = asr.draw();
-    assert.equal(find(tree, node => node.type === "select" || node.props?.summary === "model_downloads.memory_boundary_summary"), null);
+    assert.equal(find(tree, node => node.type === kitStandIns.Select || node.props?.summary === "model_downloads.memory_boundary_summary"), null);
     assert.equal(texts(tree, "p").some(text => text.startsWith("model_downloads.advice_")), false);
 });
 
@@ -307,32 +315,35 @@ test("a model of several files offers them by type, size and state, and says whe
         state: { observation_id: "1", jobs: {}, downloaded: { "whisper-q8": { model: "/q8.gguf" } } } });
     let tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/other.gguf" } } });
     let card = cardNamed(tree, "Whisper");
-    const select = findIn(card, node => node.type === "select");
+    const select = findIn(card, node => node.type === kitStandIns.Select);
     assert.equal(select.props["aria-label"], `model_catalog.variant_of {"model":"Whisper"}`);
     assert.equal([findIn(card, node => node.type === "label").props.children].flat()[0], "model_catalog.variant");
     // The suggested file is shown first. The other is too heavy for an 8 GiB GPU: its option says so.
     assert.equal(select.props.value, "whisper-q8");
-    assert.deepEqual(texts(select, "option"), ["Q8_0 · 2.00 GiB · model_downloads.asr_type_default · model_catalog.status.downloaded",
+    assert.deepEqual(texts(select, kitStandIns.SelectOption), ["Q8_0 · 2.00 GiB · model_downloads.asr_type_default · model_catalog.status.downloaded",
         "Q4_K · 1.00 GiB · model_catalog.hardware_warning.option"]);
-    assert.deepEqual(ofType(select, "option").map(option => option.props.value), ["whisper-q8", "whisper-q4"]);
+    assert.deepEqual(ofType(select, kitStandIns.SelectOption).map(option => option.props.value), ["whisper-q8", "whisper-q4"]);
+    // D-14 (decided on 2026-11-25): the choice of the file is the kit's Select; the card draws no list of its own.
+    assert.deepEqual([...ofType(card, "select"), ...ofType(card, "option")], []);
     assert.deepEqual([card.props.tabIndex, card.props.role, card.props["data-status"]], [-1, "group", "downloaded"]);
     // Whom the model is for, from all its files; that it fits; its summary.
-    assert.deepEqual(ofType(card, "span").filter(node => node.props["data-tone"] === "recommended").map(textOf),
+    assert.deepEqual(accentBadges(card),
         [`model_catalog.recommended_for {"languages":"Japanese, English, and Korean"}`, "model_catalog.fits_memory"]);
-    assert.ok(texts(card, "p").includes("model_downloads.summary.whisper"));
+    // What the model is: the card's description.
+    assert.deepEqual(texts(card, kitStandIns.CardDescription), ["model_downloads.summary.whisper"]);
     assert.equal(texts(card, "p").includes("model_downloads.manual_choice"), false, "the suggested file is not a choice the user made");
     assert.equal(named(card, "WarningBadge").length, 0);
 
     select.props.onChange({ target: { value: "whisper-q4" } });
     tree = p.draw();
     card = cardNamed(tree, "Whisper");
-    assert.equal(findIn(card, node => node.type === "select").props.value, "whisper-q4");
+    assert.equal(findIn(card, node => node.type === kitStandIns.Select).props.value, "whisper-q4");
     assert.ok(texts(card, "p").includes("model_downloads.manual_choice"));
     // The file shown is too heavy: a mark on the head, and the note under it in the list.
     assert.equal(named(card, "WarningBadge").length, 1);
     assert.equal(named(card, "WarningNote").length, 1);
     assert.equal(card.props["data-status"], "not_downloaded");
-    findIn(card, node => node.type === "select").props.onChange({ target: { value: "whisper-q8" } });
+    findIn(card, node => node.type === kitStandIns.Select).props.onChange({ target: { value: "whisper-q8" } });
     assert.equal(texts(cardNamed(p.draw(), "Whisper"), "p").includes("model_downloads.manual_choice"), false, "back on the suggested file");
 });
 
@@ -346,7 +357,7 @@ test("a model of one file names its type unless the name is the type, and a grid
     const variant = variantLines;
     assert.deepEqual(variant(cardNamed(tree, "Moon")), [["model_catalog.variant", "F16"]]);
     assert.deepEqual(variant(cardNamed(tree, "Plain")), []);
-    assert.equal(find(cardNamed(tree, "Moon"), node => node.type === "select"), null);
+    assert.equal(find(cardNamed(tree, "Moon"), node => node.type === kitStandIns.Select), null);
     // In the list: the warning note under the name, and the facts beside the file.
     assert.equal(named(cardNamed(tree, "Heavy"), "WarningNote").length, 1);
     assert.deepEqual(named(cardNamed(tree, "Moon"), "ModelFacts").map(node => node.props.part), [undefined]);
@@ -356,9 +367,8 @@ test("a model of one file names its type unless the name is the type, and a grid
     tree = grid.draw();
     const moon = cardNamed(tree, "Moon");
     // Two languages are a count in the grid's short badge; one is named.
-    assert.deepEqual(ofType(moon, "span").filter(node => node.props["data-tone"] === "recommended").map(textOf), [`model_catalog.recommended_for_count {"count":2}`]);
-    assert.deepEqual(ofType(cardNamed(tree, "Plain"), "span").filter(node => node.props["data-tone"] === "recommended").map(textOf),
-        [`model_catalog.recommended_for {"languages":"Japanese"}`]);
+    assert.deepEqual(accentBadges(moon), [`model_catalog.recommended_for_count {"count":2}`]);
+    assert.deepEqual(accentBadges(cardNamed(tree, "Plain")), [`model_catalog.recommended_for {"languages":"Japanese"}`]);
     assert.deepEqual(named(moon, "ModelFacts").map(node => node.props.part), ["key", "rest"]);
     assert.equal(findIn(moon, node => node.type === "catalog-facts").props.summary, `model_catalog.layout.facts_of {"file":"F16"}`);
     assert.equal(findIn(cardNamed(tree, "Plain"), node => node.type === "catalog-facts").props.summary, undefined);
@@ -372,8 +382,8 @@ test("a model of one file names its type unless the name is the type, and a grid
 
 test("a model suggested for many languages names three and counts the rest", async context => {
     const p = await catalogPage(context, { catalog: catalogOf([model("many", { name: "Many · F16", profile: { summary: "many", recommended_for: ["ja", "en", "ko", "fr", "de"], cpu: "absent", gpu: "absent" } })]) });
-    const badge = findIn(cardNamed(p.draw(), "Many"), node => node.props?.["data-tone"] === "recommended");
-    assert.equal(textOf(badge), `model_catalog.recommended_for {"languages":"model_catalog.languages_more {\\"languages\\":\\"Japanese, English, and Korean\\",\\"count\\":2}"}`);
+    assert.deepEqual(accentBadges(cardNamed(p.draw(), "Many")),
+        [`model_catalog.recommended_for {"languages":"model_catalog.languages_more {\\"languages\\":\\"Japanese, English, and Korean\\",\\"count\\":2}"}`]);
 });
 
 test("the facts list the languages, the size, the hardware, the memory a translation needs and the terms, by the part asked for", async context => {
@@ -388,7 +398,8 @@ test("the facts list the languages, the size, the hardware, the memory a transla
     assert.deepEqual(facts(full), [
         ["model_catalog.languages", "Japanese and English"],
         ["model_catalog.size", "2.00 GiB"],
-        ["model_catalog.hardware", `model_catalog.tier.heavy · model_catalog.memory {"memory":"3.00 GiB","device":"RTX 4070"} · model_catalog.cpu.slow · model_catalog.gpu.recommended`],
+        // How heavy and how it runs; the measured memory and where are the term's hint (#1266, A-6).
+        ["model_catalog.hardware", "model_catalog.tier.heavy · model_catalog.cpu.slow · model_catalog.gpu.recommended"],
         ["model_catalog.terms", "Maker · Apache-2.0"],
     ]);
     assert.deepEqual(facts(full, { part: "key" }).map(row => row[0]), ["model_catalog.size", "model_catalog.hardware"]);
@@ -442,9 +453,10 @@ test("the languages are named in the UI's language, and in English when the UI h
 test("a card's state badge says the state of the file shown", async context => {
     const p = await catalogPage(context, { catalog: catalogOf([model("x")]) });
     const tree = p.draw();
+    // The catalogs' state badge (catalogLayout.tsx's CatalogState), which draws each state's look.
     for (const status of ["working", "ready", "in_use", "downloaded", "not_downloaded"]) {
         const badge = drawPart(tree, "StatusBadge", { status });
-        assert.deepEqual([badge.type, badge.props["data-tone"], textOf(badge), classesOf(badge).length], ["span", status, `model_catalog.status.${status}`, 2], status);
+        assert.deepEqual([badge.type, badge.props.state, textOf(badge)], ["catalog-state", status, `model_catalog.status.${status}`], status);
     }
 });
 
@@ -453,8 +465,9 @@ test("a hardware warning says why the model may be too heavy, on the GPU or in t
         hardware: readyHardware([gpu("GPU0", GiB, 2 * GiB)]) });
     const tree = p.draw();
     const badge = drawPart(tree, "WarningBadge", {});
-    assert.deepEqual([badge.props["data-tone"], textOf(badge)], ["hardware_warning", "model_catalog.hardware_warning.badge"]);
-    assert.equal(ofType(badge, "span")[1].props["aria-hidden"], "true");
+    // The kit's Badge in amber with the "!" mark, which it hides from assistive technology (kitParts.test.ts).
+    assert.deepEqual([badge.type, badge.props.tone, badge.props.variant, badge.props.mark, textOf(badge)],
+        [kitStandIns.Badge, "warning", undefined, "alert", "model_catalog.hardware_warning.badge"]);
     const note = (warning: object) => textOf(drawPart(tree, "WarningNote", { warning }));
     const reason = (key: string, values: object) => `model_catalog.hardware_warning.note ${JSON.stringify({ reason: `model_catalog.hardware_warning.${key} ${JSON.stringify(values)}` })}`;
     assert.equal(note({ reason: "low_memory", required: 3 * GiB, available: 2 * GiB, reserve: GiB, device: { kind: "gpu" } }),
@@ -477,7 +490,7 @@ test("a download's readout follows its phase, with its progress, its error and t
         Object.assign(p.downloads, { state: { observation_id: "1", jobs: { m: job } }, pending: null }, extra);
         const card = cardNamed(p.draw({ targets: ["asr"], expected: { asr: { model: "/m.gguf" } }, blocked: false, ...props }), "Model");
         const readout = findIn(card, node => node.type === "readout");
-        const progress = find(card, node => node.type === "progress");
+        const progress = find(card, node => node.type === kitStandIns.Progress);
         return { card, tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout),
             bar: progress && [progress.props["aria-label"], progress.props.value, progress.props.max], alerts: texts(card, "p").filter((_, i) => ofType(card, "p")[i].props.role === "alert"),
             buttons: ofType(card, "button").map(node => [textOf(node), node.props.disabled, node.props.className]), notes: texts(card, "p") };
@@ -520,7 +533,8 @@ test("a download's readout follows its phase, with its progress, its error and t
 
     const failed = view({ job_id: "j3", phase: "failed", error_code: "disk_full", received_bytes: 0, total_bytes: GiB });
     assert.deepEqual([failed.tone, failed.progress, failed.words, failed.bar, failed.alerts], ["failed", undefined, "model_downloads.phase_failed", null, ["model_downloads.errors.disk_full"]]);
-    assert.deepEqual(failed.buttons, [["model_downloads.review", false, undefined]], "no actions of the job");
+    // A failed download is reviewed again, pressed anywhere on its card (#1254).
+    assert.deepEqual(failed.buttons, [["model_downloads.review", false, "press"]], "no actions of the job");
     assert.deepEqual(view({ job_id: "j3", phase: "failed", error_code: "absent_reason" }).alerts, ["model_downloads.errors.download_failed"]);
     const applied = view({ job_id: "j4", phase: "applied", paths: { model: "/m.gguf" } });
     assert.deepEqual([applied.tone, applied.progress, applied.alerts], ["neutral", "done", []]);
@@ -533,14 +547,14 @@ test("a download of another file of the model stays in sight, named, while it ru
     const p = await catalogPage(context, { catalog: catalogOf(rows), state: { observation_id: "1", jobs: {
         "m-q4": { job_id: "a", phase: "downloading", received_bytes: GiB / 4, total_bytes: GiB }, "m-q2": { job_id: "b", phase: "failed", error_code: "disk_full" } } } });
     let card = cardNamed(p.draw(), "Model");
-    assert.equal(findIn(card, node => node.type === "select").props.value, "m-q8");
+    assert.equal(findIn(card, node => node.type === kitStandIns.Select).props.value, "m-q8");
     assert.deepEqual(texts(card, "readout"), ["Model · Q4_K: model_downloads.phase_downloading · 0.25 GiB / 1.00 GiB"]);
     p.downloads.state = { observation_id: "2", jobs: { "m-q4": { job_id: "a", phase: "ready" }, "m-q8": { job_id: "c", phase: "applied" } } };
     card = cardNamed(p.draw(), "Model");
     assert.deepEqual(texts(card, "readout"), ["model_downloads.phase_applied", "Model · Q4_K: model_downloads.phase_ready"]);
 });
 
-test("the review button offers a download, or a check of a file on the PC, and none for a model ready to use", async context => {
+test("a card offers a download's review, or the use of a model on the PC, and nothing for a model ready to use", async context => {
     const rows = [model("new", { name: "New" }), model("here", { name: "Here" }), model("used", { name: "Used" }),
         model("tr", { target: "translation", name: "Tr" }), model("tr-usable", { target: "translation", name: "Tr usable" })];
     const p = await catalogPage(context, { catalog: catalogOf(rows), state: { observation_id: "1", jobs: {},
@@ -548,13 +562,13 @@ test("the review button offers a download, or a check of a file on the PC, and n
     const tree = p.draw({ targets: ["asr", "translation"], expected: { asr: { model: "/used.gguf" } }, usable: ["tr-usable"], audition: { values: { pitch: 1 }, input: "mic" } as never });
     const buttons = (label: string) => texts(cardNamed(tree, label), "button");
     assert.deepEqual(buttons("New"), ["model_downloads.review"]);
-    assert.deepEqual(buttons("Here"), ["model_catalog.prepare"]);
+    assert.deepEqual(buttons("Here"), ["model_catalog.use"]);
     assert.deepEqual(buttons("Used"), []);
-    assert.deepEqual(buttons("Tr"), ["model_catalog.prepare"], "a translation model on the PC that the core does not count yet");
+    assert.deepEqual(buttons("Tr"), ["model_catalog.use"], "a translation model on the PC that the core does not count yet");
     assert.deepEqual(buttons("Tr usable"), []);
-    assert.ok(texts(cardNamed(tree, "Here"), "p").includes("model_catalog.prepare_hint"));
-    assert.equal(texts(cardNamed(tree, "New"), "p").includes("model_catalog.prepare_hint"), false);
-    assert.equal(texts(cardNamed(tree, "Used"), "p").includes("model_catalog.prepare_hint"), false);
+    assert.ok(texts(cardNamed(tree, "Here"), "p").includes("model_catalog.use_hint"));
+    assert.equal(texts(cardNamed(tree, "New"), "p").includes("model_catalog.use_hint"), false);
+    assert.equal(texts(cardNamed(tree, "Used"), "p").includes("model_catalog.use_hint"), false);
     const audition = findIn(cardNamed(tree, "Here"), node => node.type === "audition-button").props;
     assert.deepEqual([audition.target, audition.status, audition.entry, audition.values, audition.input], ["asr", "downloaded", "here", { pitch: 1 }, "mic"]);
     const note = findIn(cardNamed(tree, "Here"), node => node.type === "audition-note").props;
@@ -567,6 +581,22 @@ test("a download in any phase keeps every review closed until it ends", async co
         const p = await catalogPage(context, { catalog: catalogOf(rows), state: { observation_id: "1", jobs: { b: { job_id: "j", phase } } } });
         assert.equal(buttonNamed(cardNamed(p.draw(), "A"), "model_downloads.review").props.disabled, busy, phase);
     }
+});
+
+// #1266 (A-6): the memory speech.cpp measured for a file, and on what, is the hardware term's hint on
+// a page that keeps descriptions out of sight, and the card's fold elsewhere, never the value.
+test("a file's measured memory and where it was measured go to the hardware's hint or the card's fold", async context => {
+    const profile = { languages: ["ja"], tier: "medium", memory_bytes: 3 * GiB, memory_measured_on: "RTX 4070", cpu: "slow", gpu: "recommended", summary: "x", recommended_for: [] };
+    const memory = `model_catalog.memory {"memory":"3.00 GiB","device":"RTX 4070"}`;
+    const hinted = await catalogPage(context, { catalog: catalogOf([model("m", { name: "M", profile })]) }, { hints: true });
+    const facts = named(cardNamed(hinted.draw(), "M"), "ModelFacts").map(node => node.props.guidance);
+    assert.ok(facts.some(lines => JSON.stringify(lines) === JSON.stringify([memory])), "the hint's line");
+    const plain = await catalogPage(context, { catalog: catalogOf([model("m", { name: "M", profile })]) });
+    const fold = findIn(cardNamed(plain.draw(), "M"), node => node.type === "fold");
+    assert.deepEqual([fold.props.summary, ...texts(fold, "p")], ["model_downloads.guidance_summary", memory]);
+    // Without a figure, no line and no fold.
+    const none = await catalogPage(context, { catalog: catalogOf([model("m", { name: "M", profile: { ...profile, memory_bytes: null } })]) });
+    assert.equal(find(cardNamed(none.draw(), "M"), node => node.type === "fold"), null);
 });
 
 test("a model's guidance lines say the measured memory, where it was checked and what the check covered", async context => {
@@ -595,29 +625,39 @@ test("the review shows what the download is, where it goes and what it needs, an
     const p = await catalogPage(context, { catalog: catalogOf([row]) });
     buttonNamed(p.draw(), "model_downloads.review").props.onClick();
     let tree = p.draw();
-    let dialog = findIn(tree, node => node.type === "dialog");
-    assert.deepEqual([dialog.props.ref, dialog.props["aria-label"]], ["dialog", "model_downloads.warning_title"]);
+    let dialog = findIn(tree, isDialog);
+    // Shown while a model is under review, named by its title alone, as before (D-43).
+    assert.deepEqual([dialog.props.ref, dialog.props.open, "aria-describedby" in dialog.props, dialog.props["aria-describedby"]], ["dialog", true, true, undefined]);
     assert.deepEqual(p.consent.asked.at(-1), { open: true, fallback: tree.props.ref }, "focus goes back to the catalog when it closes");
-    assert.deepEqual(texts(dialog, "h3"), ["model_downloads.warning_title"]);
-    const lines = texts(findIn(dialog, node => node.type === "div"), "p");
-    assert.deepEqual(lines.slice(0, 2), ["Model · Q8_0 · Maker", `model_downloads.exact_bytes {"bytes":"1,073,741,824"} (1.00 GiB) · CC-BY-NC-4.0`]);
+    assert.deepEqual(ofPart(dialog, kitStandIns.DialogTitle).map(textOf), ["model_downloads.warning_title"]);
+    const header = findIn(dialog, node => node.type === kitStandIns.DialogHeader);
+    const lines = texts(header, "p");
+    // One line: the file, its license and its size (decided on 2026-11-27, #1266).
+    assert.equal(lines[0], "Model · Q8_0 · CC-BY-NC-4.0 · 1.00 GiB");
     // The restriction notes are drawn by their own part, between these lines.
-    assert.deepEqual(lines.slice(2), ["model_downloads.notice_general", "model_downloads.asr_requirements", "model_downloads.connection_notice", "model_downloads.no_start",
-        "model_downloads.source: org/repo", "model_downloads.license_links:  model_downloads.model_card  LICENSE-MIT  CC-BY-NC-4.0 (2) ", "model_downloads.destination: models/asr"]);
-    assert.deepEqual(texts(dialog, "li"), [`model.gguf · model_downloads.exact_bytes {"bytes":"1,073,741,824"} (1.00 GiB)`,
+    // The VAD's sentence went (M-4): a recognition model takes the VAD with it where one is needed (#1266).
+    assert.deepEqual(lines.slice(1, 3), ["model_downloads.notice_general", "model_downloads.connection_notice"]);
+    // The provider, the pages, where it goes, each file's exact size and what the download does not
+    // do are in the breakdown, closed (#1266).
+    const fold = findIn(header, node => node.type === "fold");
+    assert.deepEqual([fold.props.summary, fold.props.size, fold.props.open], ["model_downloads.breakdown", "link", undefined]);
+    assert.deepEqual(texts(fold, "p"), [`model_downloads.provider {"provider":"Maker"}`, "model_downloads.source: org/repo",
+        "model_downloads.license_links:  model_downloads.model_card  LICENSE-MIT  CC-BY-NC-4.0 (2) ", "model_downloads.destination: models/asr", "model_downloads.no_start"]);
+    assert.deepEqual(lines.slice(3), texts(fold, "p"), "nothing else follows the breakdown");
+    assert.deepEqual(texts(fold, "li"), [`model.gguf · model_downloads.exact_bytes {"bytes":"1,073,741,824"} (1.00 GiB)`,
         `vocab.json · model_downloads.exact_bytes {"bytes":"2,048"} (0.00 GiB)`]);
     assert.deepEqual(ofType(dialog, "code").map(node => [textOf(node), node.props.style]), [["models/asr", { overflowWrap: "anywhere" }]]);
     // Each restriction is a note, and a box of its own that points to it.
     const notes = named(dialog, "RestrictionNote").map(node => node.props);
     assert.deepEqual(notes.map(note => [note.kind, note.license]), [["non_commercial", "CC-BY-NC-4.0"], ["gemma_terms", "CC-BY-NC-4.0"]]);
-    const boxes = () => ofType(findIn(p.draw(), node => node.type === "dialog"), "input");
+    const boxes = () => ofType(findIn(p.draw(), isDialog), "input");
     assert.deepEqual(boxes().map(box => [box.props.type, box.props.checked, box.props["aria-describedby"]]),
         [["checkbox", false, undefined], ["checkbox", false, notes[0].id], ["checkbox", false, notes[1].id]]);
     assert.notEqual(notes[0].id, notes[1].id);
     assert.deepEqual(texts(dialog, "label"), ["model_downloads.consent", `model_downloads.restriction.non_commercial.acknowledge {"license":"CC-BY-NC-4.0"}`,
         `model_downloads.restriction.gemma_terms.acknowledge {"license":"CC-BY-NC-4.0"}`]);
-    const start = () => buttonNamed(findIn(p.draw(), node => node.type === "dialog"), "model_downloads.start");
-    assert.deepEqual([start().props.disabled, start().props.className], [true, "primary"]);
+    const start = () => buttonNamed(findIn(p.draw(), isDialog), "model_downloads.start");
+    assert.deepEqual([start().props.disabled, start().props.tone], [true, "primary"]);
     start().props.onClick();
     assert.equal(p.sent.filter(call => call[0] === "/run/start_model_download").length, 0, "a press of the disabled button does nothing");
     boxes()[0].props.onChange({ target: { checked: true } });
@@ -640,27 +680,67 @@ test("the review shows what the download is, where it goes and what it needs, an
     assert.deepEqual(p.sent.at(-1), ["/run/start_model_download", { id: "m", consent: true, catalog_version: "v7", acknowledged: ["non_commercial", "gemma_terms"] }]);
     assert.equal(p.consent.closed, 1);
     tree = p.draw();
-    assert.equal(find(tree, node => node.type === "dialog"), null);
+    assert.equal(find(tree, isDialog), null);
     // Opened again, nothing is ticked.
     buttonNamed(tree, "model_downloads.review").props.onClick();
-    dialog = findIn(p.draw(), node => node.type === "dialog");
+    dialog = findIn(p.draw(), isDialog);
     assert.deepEqual(boxes().map(box => box.props.checked), [false, false, false]);
     const back = buttonNamed(dialog, "model_downloads.back");
     assert.equal(back.props.autoFocus, true);
     back.props.onClick();
-    assert.equal(find(p.draw(), node => node.type === "dialog"), null);
+    assert.equal(find(p.draw(), isDialog), null);
     assert.equal(p.consent.closed, 2);
     buttonNamed(p.draw(), "model_downloads.review").props.onClick();
-    let prevented = 0;
-    findIn(p.draw(), node => node.type === "dialog").props.onCancel({ preventDefault: () => { prevented++; } });
-    assert.equal(prevented, 1);
-    assert.equal(find(p.draw(), node => node.type === "dialog"), null, "Escape closes it too");
+    // Escape: the kit's Dialog asks its owner to close it (Dialog.test.ts).
+    findIn(p.draw(), isDialog).props.onOpenChange(false);
+    assert.equal(find(p.draw(), isDialog), null, "Escape closes it too");
+    assert.equal(p.consent.closed, 3);
+});
+
+// #1266 T-3: the translation review asks about one model; the press that opened it asked for its
+// review, so the review opens at once rather than after a card's second 「取得内容を確認」.
+test("a caller asking about one model of one file gets its review at once, once, and hears whether its download started", async context => {
+    const row = model("t-int8", { name: "T · int8", target: "translation", notice: "general" });
+    const asked = { targets: ["translation"], only: ["t-int8"], reviewAtOnce: true };
+    const done: boolean[] = [];
+    const back = await catalogPage(context, { catalog: catalogOf([row]) });
+    back.draw({ ...asked, onReviewDone: started => { done.push(started); } });
+    let dialog = findIn(back.draw(), isDialog, "the review, at once");
+    assert.equal(texts(findIn(dialog, node => node.type === kitStandIns.DialogHeader), "p")[0], "T · int8 · MIT · 1.00 GiB");
+    buttonNamed(dialog, "model_downloads.back").props.onClick();
+    assert.equal(find(back.draw(), isDialog), null);
+    assert.deepEqual(done, [false], "Back is told, so the caller closes too");
+    assert.equal(find(back.draw(), isDialog), null, "not opened again");
+
+    const start = await catalogPage(context, { catalog: catalogOf([row]) });
+    done.length = 0;
+    start.draw({ ...asked, onReviewDone: started => { done.push(started); } });
+    dialog = findIn(start.draw(), isDialog);
+    ofType(dialog, "input")[0].props.onChange({ target: { checked: true } });
+    buttonNamed(findIn(start.draw(), isDialog), "model_downloads.start").props.onClick();
+    assert.deepEqual([start.sent.filter(call => call[0] === "/run/start_model_download").length, done], [1, [true]]);
+    assert.equal(find(start.draw(), isDialog), null);
+
+    // The card stays first: a model of several files, where the file is chosen; one on the PC or
+    // downloading; a caller that did not ask; a catalog of every model.
+    const cases: [string, Partial<Downloads>, object][] = [
+        ["several files", { catalog: catalogOf([row, model("t-f16", { name: "T · float16", target: "translation" })]) }, { only: ["t-int8", "t-f16"] }],
+        ["on the PC", { catalog: catalogOf([row]), state: { observation_id: "1", jobs: {}, downloaded: { "t-int8": { model: "x" } } } }, {}],
+        ["downloading", { catalog: catalogOf([row]), state: { observation_id: "1", jobs: { "t-int8": { job_id: "j", phase: "downloading" } } } }, {}],
+        ["not asked", { catalog: catalogOf([row]) }, { reviewAtOnce: false }],
+        ["every model", { catalog: catalogOf([row]) }, { only: undefined }],
+    ];
+    for (const [name, given, props] of cases) {
+        const p = await catalogPage(context, given);
+        p.draw({ ...asked, ...props });
+        assert.equal(find(p.draw(), isDialog), null, name);
+    }
 });
 
 test("a restriction the app has no words for is shown as another one, and keeps the download from starting", async context => {
     const p = await catalogPage(context, { catalog: catalogOf([model("m", { name: "M", restrictions: ["future_terms"] })]) });
     buttonNamed(p.draw(), "model_downloads.review").props.onClick();
-    const dialog = findIn(p.draw(), node => node.type === "dialog");
+    const dialog = findIn(p.draw(), isDialog);
     const [note] = named(dialog, "RestrictionNote");
     const drawn = componentOf(note)(note.props);
     assert.deepEqual([drawn.type, drawn.props.id], ["p", note.props.id]);
@@ -672,21 +752,19 @@ test("a restriction the app has no words for is shown as another one, and keeps 
     // No box for it: the consent alone never starts the download.
     assert.equal(ofType(dialog, "input").length, 1);
     ofType(dialog, "input")[0].props.onChange({ target: { checked: true } });
-    assert.equal(buttonNamed(findIn(p.draw(), node => node.type === "dialog"), "model_downloads.start").props.disabled, true);
+    assert.equal(buttonNamed(findIn(p.draw(), isDialog), "model_downloads.start").props.disabled, true);
 });
 
-test("the review of a file already on the PC prepares it, and says what each use needs", async context => {
+test("the review says what each use needs, and that the files come over the network", async context => {
     const rows = ["rvc", "vad", "diarization", "japanese"].map(target => model(target, { target, name: target, notice: "other" }));
-    const p = await catalogPage(context, { catalog: catalogOf(rows), hardware: readyHardware([gpu("GPU0", GiB, GiB)]),
-        state: { observation_id: "1", jobs: {}, downloaded: { vad: { model: "/vad.gguf" } } } });
+    const p = await catalogPage(context, { catalog: catalogOf(rows), hardware: readyHardware([gpu("GPU0", GiB, GiB)]) });
     p.draw({ targets: ["rvc", "vad", "diarization", "japanese"], reserve: "vr" });
     const review = (label: string) => {
-        const card = cardNamed(p.draw(), label);
-        findIn(card, node => node.type === "button" && node.props.disabled === false).props.onClick();
-        const dialog = findIn(p.draw(), node => node.type === "dialog");
-        const lines = texts(findIn(dialog, node => node.type === "div"), "p");
+        buttonNamed(cardNamed(p.draw(), label), "model_downloads.review").props.onClick();
+        const dialog = findIn(p.draw(), isDialog);
+        const lines = texts(findIn(dialog, node => node.type === kitStandIns.DialogHeader), "p");
         buttonNamed(dialog, "model_downloads.back").props.onClick();
-        return { lines, start: texts(dialog, "button")[1] };
+        return { lines, start: ofPart(dialog, kitStandIns.Button).map(textOf)[1] };
     };
     const rvc = review("rvc");
     assert.ok(rvc.lines.includes("model_downloads.rvc_requirements"));
@@ -694,14 +772,161 @@ test("the review of a file already on the PC prepares it, and says what each use
     assert.equal(rvc.lines.some(line => /asr_requirements|vad_requirements|diarization_requirements/.test(line)), false);
     const vad = review("vad");
     assert.ok(vad.lines.includes("model_downloads.vad_requirements"));
-    assert.ok(vad.lines.includes("model_catalog.prepare_notice"));
-    assert.equal(vad.lines.includes("model_downloads.connection_notice"), false, "nothing to fetch");
-    assert.equal(vad.start, "model_catalog.prepare_start");
+    assert.ok(vad.lines.includes("model_downloads.connection_notice"));
+    assert.equal(vad.start, "model_downloads.start");
     assert.ok(review("diarization").lines.includes("model_downloads.diarization_requirements"));
     const japanese = review("japanese");
     assert.equal(japanese.lines.some(line => line.endsWith("_requirements")), false);
     assert.equal(japanese.start, "model_downloads.start");
-    assert.equal(japanese.lines.includes("model_catalog.prepare_notice"), false);
+});
+
+// #1266 (decided on 2026-11-27): a recognition model taken from the catalog takes the VAD with it
+// while no VAD is set, as the first-run setup does: one review and one consent for both, the VAD's
+// download after the recognition model's, and the VAD applied once it is ready.
+const withVad = (downloaded: Record<string, Record<string, string>> = {}) => ({
+    catalog: catalogOf([model("asr", { name: "ASR · Q8_0" }), model("vad", { target: "vad", name: "VAD · F32", total_bytes: 1258291, destination: "models/vad",
+        artifacts: [{ filename: "vad.gguf", size: 1258291 }] })]),
+    state: { observation_id: "1", jobs: {}, downloaded } });
+const runsOf = (sent: unknown[][]) => sent.filter(([endpoint]) => typeof endpoint === "string" && endpoint.startsWith("/run/") && !endpoint.includes("hardware"));
+
+test("a recognition model takes the VAD with it: one review, one consent, then the VAD's download, applied when ready", async context => {
+    const p = await catalogPage(context, withVad());
+    const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
+    buttonNamed(cardNamed(p.draw(props), "ASR"), "model_downloads.review").props.onClick();
+    const dialog = findIn(p.draw(), isDialog);
+    const lines = texts(findIn(dialog, node => node.type === kitStandIns.DialogHeader), "p");
+    assert.deepEqual(lines.slice(0, 3), ["ASR · Q8_0 · MIT · 1.00 GiB", "VAD · F32 · MIT · 1.2 MiB", "model_downloads.with_vad"]);
+    const fold = findIn(dialog, node => node.type === "fold");
+    assert.deepEqual(texts(fold, "strong"), ["ASR · Q8_0", "VAD · F32"], "the breakdown names each file");
+    assert.equal(ofType(dialog, "input").length, 1, "one consent for both");
+    ofType(dialog, "input")[0].props.onChange({ target: { checked: true } });
+    buttonNamed(findIn(p.draw(), isDialog), "model_downloads.start").props.onClick();
+    assert.deepEqual(runsOf(p.sent), [["/run/start_model_download", { id: "asr", consent: true, catalog_version: "v7" }]]);
+    // The recognition model downloads; the VAD waits for it, one download at a time.
+    p.downloads.state = { ...p.downloads.state, jobs: { asr: { job_id: "a1", phase: "downloading", received_bytes: 1, total_bytes: 2 } } };
+    p.draw();
+    assert.equal(runsOf(p.sent).length, 1);
+    // Downloaded: it is applied, as no model is set (#1308 ★3), and the VAD's download starts with the
+    // consent given, only once.
+    p.downloads.state = { ...p.downloads.state, jobs: { asr: { job_id: "a1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    p.draw(); p.draw();
+    assert.deepEqual(runsOf(p.sent).slice(1), [["/run/apply_model_download", { id: "asr", job_id: "a1", expected: { model: "" } }],
+        ["/run/start_model_download", { id: "vad", consent: true, catalog_version: "v7" }]]);
+    // Its progress shows on the recognition model's card, where it was asked for.
+    p.downloads.state = { ...p.downloads.state, jobs: { ...p.downloads.state.jobs, vad: { job_id: "v1", phase: "downloading", received_bytes: 1, total_bytes: 2 } } };
+    assert.ok(texts(cardNamed(p.draw(), "ASR"), "p").some(line => line.startsWith("VAD · F32: model_downloads.phase_downloading")));
+    // Ready: the VAD is applied with the path the page holds.
+    p.downloads.state = { ...p.downloads.state, jobs: { ...p.downloads.state.jobs, vad: { job_id: "v1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    p.draw(); p.draw();
+    assert.deepEqual(runsOf(p.sent).slice(3), [["/run/apply_model_download", { id: "vad", job_id: "v1", expected: { model: "" } }]]);
+});
+
+test("a VAD on the PC is checked after the recognition model, a set one is left alone, and a stopped download takes none", async context => {
+    const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
+    const review = async (given: object, drawn: object = props) => {
+        const p = await catalogPage(context, given);
+        buttonNamed(cardNamed(p.draw(drawn), "ASR"), "model_downloads.review").props.onClick();
+        const dialog = findIn(p.draw(), isDialog);
+        ofType(dialog, "input")[0].props.onChange({ target: { checked: true } });
+        buttonNamed(findIn(p.draw(), isDialog), "model_downloads.start").props.onClick();
+        return { p, lines: texts(findIn(dialog, node => node.type === kitStandIns.DialogHeader), "p") };
+    };
+    // On the PC, not set: checked, not downloaded again.
+    const onPc = await review(withVad({ vad: { model: "/vad.gguf" } }));
+    assert.ok(onPc.lines.includes("VAD · F32 · MIT · 1.2 MiB"));
+    onPc.p.downloads.state = { ...onPc.p.downloads.state, jobs: { asr: { job_id: "a1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    onPc.p.draw(); onPc.p.draw();
+    assert.deepEqual(runsOf(onPc.p.sent).slice(1), [["/run/apply_model_download", { id: "asr", job_id: "a1", expected: { model: "" } }],
+        ["/run/check_model_download", { id: "vad", catalog_version: "v7" }]]);
+    // A VAD set already: the review is the recognition model's alone.
+    const set = await review(withVad(), { ...props, expected: { asr: { model: "" }, vad: { model: "/mine/vad.gguf" } } });
+    assert.ok(!set.lines.some(line => line.startsWith("VAD")) && !set.lines.includes("model_downloads.with_vad"));
+    // Stopped or failed: no VAD follows.
+    const stopped = await review(withVad());
+    stopped.p.downloads.state = { ...stopped.p.downloads.state, jobs: { asr: { job_id: "a1", phase: "cancelled", received_bytes: 1, total_bytes: 2 } } };
+    stopped.p.draw(); stopped.p.draw();
+    stopped.p.downloads.state = { ...stopped.p.downloads.state, jobs: { asr: { job_id: "a1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    stopped.p.draw();
+    assert.equal(runsOf(stopped.p.sent).length, 1, "only the recognition model's start");
+});
+
+// #1263: a model already on the PC is used from its card. Its files are checked, never downloaded,
+// with no review or consent in between, and it is applied once the check is ready.
+const onThePc = () => ({ catalog: catalogOf([model("here", { name: "Here" })]),
+    state: { observation_id: "1", jobs: {}, downloaded: { here: { model: "/here.gguf" } } } });
+const runs = (sent: unknown[][]) => sent.filter(([endpoint]) => typeof endpoint === "string" && endpoint.startsWith("/run/") && !endpoint.includes("hardware"));
+
+test("a model on the PC is checked and applied from its card, with no review in between", async context => {
+    const p = await catalogPage(context, onThePc());
+    const use = buttonNamed(cardNamed(p.draw({ targets: ["asr"], expected: { asr: { model: "/old.gguf" } } }), "Here"), "model_catalog.use");
+    assert.equal(use.props.className, "primary press", "pressed anywhere on its card (#1254)");
+    use.props.onClick();
+    assert.deepEqual(runs(p.sent), [["/run/check_model_download", { id: "here", catalog_version: "v7" }]]);
+    assert.equal(find(p.draw(), isDialog), null, "no review");
+    // Checking: nothing is applied yet.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: { job_id: "c1", phase: "verifying", received_bytes: 0, total_bytes: 1 } } };
+    p.draw();
+    assert.equal(runs(p.sent).length, 1);
+    // Checked: applied at once, with the path the page holds, and only once.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1, paths: { model: "/here.gguf" } } } };
+    p.draw();
+    p.draw();
+    assert.deepEqual(runs(p.sent).slice(1), [["/run/apply_model_download", { id: "here", job_id: "c1", expected: { model: "/old.gguf" } }]]);
+});
+
+// #1254: a card's main action is pressed anywhere on it, as the built-in translation models' are
+// (#1228): a model on the PC is used, one that is not has its download reviewed. The button that
+// does it carries the hit area and names the model; the card in use, and one being downloaded or
+// checked, have nothing to press.
+test("a model's card is pressed anywhere for its main action, named with the model; in use, downloading or checked, it presses nothing", async context => {
+    const p = await catalogPage(context, { catalog: catalogOf(["here", "away", "used", "fetching", "checked"].map(id => model(id, { name: id }))),
+        state: { observation_id: "1", downloaded: { here: { model: "/here.gguf" }, used: { model: "/used.gguf" } }, jobs: {
+            fetching: { job_id: "f1", phase: "downloading", received_bytes: 1, total_bytes: 2 },
+            checked: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1, paths: { model: "/checked.gguf" } } } } });
+    const tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/used.gguf" } } });
+    const main = (id: string) => find(cardNamed(tree, id), node => node.type === "button"
+        && ["model_catalog.use", "model_downloads.review"].includes(textOf(node)));
+    const view = (id: string) => {
+        const button = main(id);
+        return [cardNamed(tree, id).props.className, button && [textOf(button), button.props.className, button.props["aria-label"]]];
+    };
+    const named = (key: string, name: string) => `${key} ${JSON.stringify({ name })}`;
+    assert.deepEqual(view("here"), ["pressable", ["model_catalog.use", "primary press", named("model_catalog.use_named", "here")]]);
+    assert.deepEqual(view("away"), ["pressable", ["model_downloads.review", "press", named("model_catalog.review_named", "away")]]);
+    assert.deepEqual(view("used"), [undefined, null], "the card in use");
+    assert.equal(view("fetching")[0], undefined, "a download runs: its readout's Cancel is what it offers");
+    assert.equal(view("checked")[0], undefined, "checked: its readout's Apply is what it offers");
+    for (const id of ["fetching", "checked"]) assert.notEqual((view(id)[1] as unknown[] | null)?.[1], "press", id);
+});
+
+test("a check that finds the files changed says so, applies nothing, and offers the download's review", async context => {
+    const p = await catalogPage(context, onThePc());
+    buttonNamed(cardNamed(p.draw({ targets: ["asr"], expected: { asr: { model: "" } } }), "Here"), "model_catalog.use").props.onClick();
+    p.downloads.state = { ...p.downloads.state, jobs: { here: { job_id: "c1", phase: "failed", error_code: "model_files_changed", received_bytes: 0, total_bytes: 1 } } };
+    const card = cardNamed(p.draw(), "Here");
+    assert.ok(texts(card, "p").includes("model_downloads.errors.model_files_changed"));
+    assert.deepEqual(runs(p.sent).map(([endpoint]) => endpoint), ["/run/check_model_download"]);
+    // Getting the files again is a download: its review, with the consent.
+    buttonNamed(card, "model_downloads.review").props.onClick();
+    const dialog = findIn(p.draw(), isDialog);
+    assert.ok(texts(findIn(dialog, node => node.type === kitStandIns.DialogHeader), "p").includes("model_downloads.connection_notice"));
+    assert.equal(ofPart(dialog, kitStandIns.Button).map(textOf)[1], "model_downloads.start");
+});
+
+test("a model on the PC waits to be used while its field is edited, and a caller that goes on applies it itself", async context => {
+    const edited = await catalogPage(context, onThePc());
+    const card = cardNamed(edited.draw({ targets: ["asr"], expected: { asr: { model: "" } }, blocked: "edited" }), "Here");
+    assert.equal(buttonNamed(card, "model_catalog.use").props.disabled, true);
+    assert.ok(texts(card, "p").includes("model_downloads.blocked_edited"));
+    // The recognition fix (#1232) waits for the model and applies it: the catalog checks it only.
+    const started: string[] = [];
+    const fix = await catalogPage(context, onThePc());
+    buttonNamed(cardNamed(fix.draw({ targets: ["asr"], expected: { asr: { model: "" } }, onStart: id => { started.push(id); } }), "Here"),
+        "model_catalog.use").props.onClick();
+    fix.downloads.state = { ...fix.downloads.state, jobs: { here: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1, paths: { model: "/here.gguf" } } } };
+    fix.draw();
+    assert.deepEqual(started, ["here"]);
+    assert.deepEqual(runs(fix.sent).map(([endpoint]) => endpoint), ["/run/check_model_download"]);
 });
 
 test("the review warns about a model too heavy for the PC, and says nothing for one that fits", async context => {
@@ -709,7 +934,7 @@ test("the review warns about a model too heavy for the PC, and says nothing for 
     const p = await catalogPage(context, { catalog: catalogOf(rows), hardware: readyHardware([gpu("GPU0", 4 * GiB, 8 * GiB)]) });
     const warningsIn = (label: string) => {
         buttonNamed(cardNamed(p.draw(), label), "model_downloads.review").props.onClick();
-        const dialog = findIn(p.draw(), node => node.type === "dialog");
+        const dialog = findIn(p.draw(), isDialog);
         buttonNamed(dialog, "model_downloads.back").props.onClick();
         return named(dialog, "WarningNote").map(node => node.props.warning.reason);
     };
@@ -722,13 +947,13 @@ test("the review's links open in the system browser in the app, and one that fai
     const links = async (options: PageOptions) => {
         const p = await catalogPage(context, { catalog: catalogOf([row]) }, options);
         buttonNamed(p.draw(), "model_downloads.review").props.onClick();
-        const anchors = ofType(findIn(p.draw(), node => node.type === "dialog"), "a");
+        const anchors = ofType(findIn(p.draw(), isDialog), "a");
         assert.deepEqual(anchors.map(a => [a.props.href, a.props.target, a.props.rel]), [["https://example.com/source", "_blank", "noreferrer"],
             ...row.licenses as string[]].map(item => Array.isArray(item) ? item : [item, "_blank", "noreferrer"]));
         return { p, click: async (i: number) => {
             let prevented = 0;
-            await ofType(findIn(p.draw(), node => node.type === "dialog"), "a")[i].props.onClick({ preventDefault: () => { prevented++; } });
-            const alert = find(findIn(p.draw(), node => node.type === "dialog"), node => node.props?.role === "alert");
+            await ofType(findIn(p.draw(), isDialog), "a")[i].props.onClick({ preventDefault: () => { prevented++; } });
+            const alert = find(findIn(p.draw(), isDialog), node => node.props?.role === "alert");
             return { prevented, alert: alert && [texts(alert, "p"), ofType(alert, "code").map(code => [textOf(code), code.props.style])] };
         } };
     };
@@ -747,9 +972,9 @@ test("the review's links open in the system browser in the app, and one that fai
     assert.deepEqual(await failing.click(3), { prevented: 1, alert: null }, "a link that opens clears the error");
     fail = true;
     await failing.click(1);
-    buttonNamed(findIn(failing.p.draw(), node => node.type === "dialog"), "model_downloads.back").props.onClick();
+    buttonNamed(findIn(failing.p.draw(), isDialog), "model_downloads.back").props.onClick();
     buttonNamed(failing.p.draw(), "model_downloads.review").props.onClick();
-    assert.equal(find(findIn(failing.p.draw(), node => node.type === "dialog"), node => node.props?.role === "alert"), null, "closing clears it too");
+    assert.equal(find(findIn(failing.p.draw(), isDialog), node => node.props?.role === "alert"), null, "closing clears it too");
 });
 
 test("an error of the downloads or of the models of one's own is said in their words, or as a failed download", async context => {
@@ -808,14 +1033,14 @@ test("the shared GPU reading names the device, its free and total memory and whe
     let tree = readout();
     assert.deepEqual([tree.type, tree.props.role, tree.props["aria-label"]], ["div", "group", "model_downloads.hardware_title"]);
     assert.deepEqual(texts(tree, "h3"), ["model_downloads.hardware_title"]);
-    const select = findIn(tree, node => node.type === "select");
+    const select = findIn(tree, node => node.type === kitStandIns.Select);
     assert.deepEqual([select.props["aria-label"], select.props.value], ["model_downloads.headroom", "vr"]);
-    assert.deepEqual(ofType(select, "option").map(option => [option.props.value, textOf(option)]),
+    assert.deepEqual(ofType(select, kitStandIns.SelectOption).map(option => [option.props.value, textOf(option)]),
         [["vr", "model_downloads.headroom_vr"], ["alone", "model_downloads.headroom_alone"]]);
     assert.equal([findIn(tree, node => node.type === "label").props.children].flat()[0], "model_downloads.headroom");
     select.props.onChange({ target: { value: "alone" } });
     assert.deepEqual(chosen, ["alone"]);
-    assert.equal(findIn(readout("alone"), node => node.type === "select").props.value, "alone");
+    assert.equal(findIn(readout("alone"), node => node.type === kitStandIns.Select).props.value, "alone");
     tree = readout();
     const shown = findIn(tree, node => node.type === "readout");
     assert.equal(shown.props.live, false);
@@ -886,7 +1111,7 @@ test("each use is advised on its own models, and the local translation gets no G
     assert.ok(adviceOf(tree, "japanese").includes("model_downloads.recommended: Voice 2 · F16"));
     assert.equal(adviceOf(tree, "multilingual").some(line => line.startsWith("model_downloads.recommended")), false);
     assert.ok(adviceOf(tree, "multilingual").includes("model_downloads.advice_unverified"));
-    const fits = (label: string) => ofType(cardNamed(tree, label), "span").some(node => textOf(node) === "model_catalog.fits_memory");
+    const fits = (label: string) => accentBadges(cardNamed(tree, label)).includes("model_catalog.fits_memory");
     assert.deepEqual([fits("Voice 1"), fits("Voice 2"), fits("ASR"), fits("Tr")], [false, true, true, false]);
 });
 
@@ -898,19 +1123,19 @@ test("a model's file in use is shown first; the suggestion and another model's c
         state: { observation_id: "1", jobs: {}, downloaded: { "w-q4": { model: "/q4.gguf" } } } });
     let tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/q4.gguf" } } });
     let card = cardNamed(tree, "Whisper");
-    const select = findIn(card, node => node.type === "select");
+    const select = findIn(card, node => node.type === kitStandIns.Select);
     assert.equal(select.props.value, "w-q4", "the file in use, before the suggested one");
-    assert.deepEqual(texts(select, "option"), ["Q8_0 · 1.00 GiB · model_downloads.asr_type_default", "Q4_K · 1.00 GiB · model_catalog.status.in_use"]);
+    assert.deepEqual(texts(select, kitStandIns.SelectOption), ["Q8_0 · 1.00 GiB · model_downloads.asr_type_default", "Q4_K · 1.00 GiB · model_catalog.status.in_use"]);
     assert.equal(texts(card, "p").includes("model_downloads.manual_choice"), false, "the user chose nothing");
     assert.deepEqual(variantLines(card), [], "several files: their type is in the choice");
     assert.equal(findIn(tree, node => node.type === "catalog-section").props.readout, `model_catalog.group_readout {"count":2,"obtained":1}`);
     // The suggested model is Whisper: Moon's card neither fits nor says the user left the suggestion.
     card = cardNamed(tree, "Moon");
     assert.equal(ofType(card, "span").some(node => textOf(node) === "model_catalog.fits_memory"), false);
-    findIn(card, node => node.type === "select").props.onChange({ target: { value: "m-b" } });
+    findIn(card, node => node.type === kitStandIns.Select).props.onChange({ target: { value: "m-b" } });
     tree = p.draw();
     card = cardNamed(tree, "Moon");
-    assert.equal(findIn(card, node => node.type === "select").props.value, "m-b");
+    assert.equal(findIn(card, node => node.type === kitStandIns.Select).props.value, "m-b");
     assert.equal(texts(card, "p").includes("model_downloads.manual_choice"), false);
 });
 
@@ -946,4 +1171,170 @@ test("a translation model on the CPU is compared with the RAM, not with the spee
     const p = await catalogPage(context, { catalog: catalogOf([row]), hardware: readyHardware([{ name: "CPU", kind: "cpu", memory_total: 64 * GiB, memory_free: 32 * GiB },
         gpu("GPU0", 2 * GiB, 4 * GiB, "NVIDIA RTX")]) });
     assert.equal(named(cardNamed(p.draw({ targets: ["translation"], translationDevice: { device: "cpu", device_index: 0 } }), "NLLB"), "WarningBadge").length, 0);
+});
+
+test("a card's choice of the file keeps the column's width: the rule sizes the kit Select's wrapper, never the kit's field", async () => {
+    // The forms give the kit Select's wrapper a compact width; on a card the file's choice takes the
+    // facts' value column instead, as the card's own select did.
+    const css = (await import("node:fs")).readFileSync(new URL("./VoiceSettings.css.ts", import.meta.url), "utf8");
+    assert.match(css, /globalStyle\(variants\.map\(selector => `\$\{selector\} \[data-slot="native-select-wrapper"\]`\)\.join\(", "\), \{ width: "auto", minWidth: 0, maxWidth: "100%", justifySelf: "auto" \}\);/);
+    assert.doesNotMatch(css, /\$\{selector\} select`/);
+});
+
+// #1308 ★1 (decided on 2026-11-28): a speech recognition model is chosen for each input above the
+// catalog (SourceModels). Its card downloads it and says which inputs use it; it offers no "Use this
+// model", and a model on the PC is not pressed for one.
+test("a recognition model's card says which inputs use it, and points to the fields above for the choice", async context => {
+    const p = await catalogPage(context, { catalog: catalogOf(["mic", "own", "other", "away"].map(id => model(id, { name: id }))),
+        state: { observation_id: "1", jobs: {}, downloaded: { mic: { model: "/mic.gguf" }, own: { model: "/own.gguf" }, other: { model: "/other.gguf" } } } });
+    const props = { targets: ["asr"], expected: { asr: { model: "/mic.gguf" } }, chooseIn: ["asr"],
+        usedBy: { "/mic.gguf": ["mic"], "/own.gguf": ["speaker"] } } as const;
+    const tree = p.draw(props);
+    // The card's state badge, drawn with the props the card gives it.
+    const state = (id: string, drawn: unknown = tree) => {
+        const badge = findIn(cardNamed(drawn, id), node => componentName(node) === "StatusBadge");
+        return textOf(drawPart(drawn, "StatusBadge", badge.props));
+    };
+    assert.deepEqual(["mic", "own", "other", "away"].map(id => state(id)),
+        ["model_catalog.status.in_use_mic", "model_catalog.status.in_use_speaker", "model_catalog.status.downloaded", "model_catalog.status.not_downloaded"]);
+    const other = cardNamed(tree, "other");
+    assert.equal(find(other, node => node.props?.["data-use-model"] !== undefined), null, "no Use this model");
+    assert.equal(other.props.className, undefined, "not pressed for a choice");
+    assert.ok(texts(other, "p").includes("model_catalog.choose_above"));
+    // One not on the PC is still downloaded from its card.
+    assert.equal(cardNamed(tree, "away").props.className, "pressable");
+    // One model for both inputs.
+    assert.equal(state("mic", p.draw({ ...props, usedBy: { "/mic.gguf": ["mic", "speaker"] } })), "model_catalog.status.in_use_both");
+    // Elsewhere (the speech synthesis models), a model on the PC is used from its card, as before.
+    const plain = cardNamed(p.draw({ chooseIn: undefined, usedBy: undefined }), "other");
+    assert.ok(find(plain, node => node.props?.["data-use-model"] === "other"));
+});
+
+// #1308 ★3 (decided on 2026-11-28): a download taken here is applied once it is ready, as the
+// first-run setup's is. A recognition model is applied so only while Mic input has none: one set is
+// changed in its input's field, never by a download.
+test("a download taken here is applied once ready; a recognition model only while Mic input has none", async context => {
+    const download = async (given: object, props: object, id: string) => {
+        const p = await catalogPage(context, given);
+        buttonNamed(cardNamed(p.draw(props), id), "model_downloads.review").props.onClick();
+        ofType(findIn(p.draw(), isDialog), "input")[0].props.onChange({ target: { checked: true } });
+        buttonNamed(findIn(p.draw(), isDialog), "model_downloads.start").props.onClick();
+        p.downloads.state = { ...p.downloads.state, jobs: { [id]: { job_id: "j1", phase: "downloading", received_bytes: 1, total_bytes: 2 } } };
+        p.draw();
+        p.downloads.state = { ...p.downloads.state, jobs: { [id]: { job_id: "j1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+        p.draw(); p.draw();
+        return p;
+    };
+    const one = (id: string, target = "asr") => ({ catalog: catalogOf([model(id, { name: id, target })]), state: { observation_id: "1", jobs: {} } });
+    // A speech synthesis model replaces the one set.
+    const tts = await download(one("voice", "japanese"), { targets: ["japanese"], expected: { japanese: { model: "/old.gguf" } } }, "voice");
+    assert.deepEqual(runsOf(tts.sent).slice(1), [["/run/apply_model_download", { id: "voice", job_id: "j1", expected: { model: "/old.gguf" } }]]);
+    // A recognition model while Mic input has none becomes Mic input's.
+    const first = await download(one("asr"), { targets: ["asr"], expected: { asr: { model: "" } }, chooseIn: ["asr"], usedBy: {} }, "asr");
+    assert.deepEqual(runsOf(first.sent).slice(1), [["/run/apply_model_download", { id: "asr", job_id: "j1", expected: { model: "" } }]]);
+    // With one set, it is downloaded and left to the fields above: no apply, and no Apply button.
+    const asrProps = { targets: ["asr"], expected: { asr: { model: "/set.gguf" } }, chooseIn: ["asr"], usedBy: { "/set.gguf": ["mic", "speaker"] } } as const;
+    const another = await download(one("asr"), asrProps, "asr");
+    assert.equal(runsOf(another.sent).length, 1, "its download alone");
+    const card = cardNamed(another.draw(asrProps), "asr");
+    assert.ok(texts(card, "p").includes("model_catalog.choose_above"));
+    assert.equal(find(card, node => textOf(node) === "model_downloads.apply" && node.type === "button"), null);
+});
+
+// Reported on 0.7.0-beta.4: a recognition model's card did nothing when pressed, its choice was only
+// in Mic input's and Listening's fields above. With `inputs`, its "Use this model" asks which input
+// the model is for (InputChoice), then checks it and applies it for that input alone, with the
+// fields' check and apply (listeningModel.ts). The fields stay.
+const forInputs = () => ({ catalog: catalogOf(["mic", "own", "other", "away"].map(id => model(id, { name: id }))),
+    state: { observation_id: "1", jobs: {} as Record<string, Job>, downloaded: { mic: { model: "/mic.gguf" }, own: { model: "/own.gguf" }, other: { model: "/other.gguf" } } } });
+const inputProps = { targets: ["asr"], expected: { asr: { model: "/mic.gguf" } }, chooseIn: ["asr"],
+    usedBy: { "/mic.gguf": ["mic"], "/own.gguf": ["speaker"] }, inputs: { paths: { mic: "/mic.gguf", speaker: "/own.gguf" }, running: false } } as const;
+const inputChoice = (card: TreeNode) => find(card, node => node.type === "input-choice");
+
+test("a recognition model's card on the PC asks which input uses it, then checks it and applies it for that input alone", async context => {
+    const p = await catalogPage(context, forInputs());
+    const tree = p.draw(inputProps);
+    const other = cardNamed(tree, "other");
+    assert.equal(other.props.className, "pressable", "pressed anywhere on its card (#1254)");
+    const choice = inputChoice(other);
+    assert.ok(choice);
+    assert.deepEqual([choice.props.id, choice.props.name, choice.props.className, choice.props.used, choice.props.waiting, choice.props.disabled],
+        ["other", "other", "press", [], null, false]);
+    assert.ok(texts(other, "p").includes("model_catalog.choose_input"));
+    // A model one input uses can still be chosen for the other; one not on the PC is downloaded.
+    assert.deepEqual(inputChoice(cardNamed(tree, "mic"))?.props.used, ["mic"]);
+    assert.equal(cardNamed(tree, "mic").props.className, "pressable");
+    assert.equal(inputChoice(cardNamed(tree, "away")), null);
+    assert.equal(cardNamed(tree, "away").props.className, "pressable");
+
+    // For Listening: checked, with no review in between, then applied with Listening's saved file.
+    choice.props.onChoose("speaker");
+    assert.deepEqual(runs(p.sent), [["/run/check_model_download", { id: "other", catalog_version: "v7" }]]);
+    assert.equal(find(p.draw(), isDialog), null, "no review");
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "verifying", received_bytes: 0, total_bytes: 1 } } };
+    p.draw();
+    assert.equal(runs(p.sent).length, 1, "nothing applied while it is checked");
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    p.draw(); p.draw();
+    assert.deepEqual(runs(p.sent).slice(1), [["/run/apply_model_download", { id: "other", job_id: "c1", expected: { model: "/own.gguf" }, source: "speaker" }]], "once");
+
+    // For Mic input: checked against Mic input's saved file, with no source.
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "applied", received_bytes: 1, total_bytes: 1 } } };
+    inputChoice(cardNamed(p.draw(), "other"))?.props.onChoose("mic");
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c2", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    p.draw(); p.draw();
+    assert.deepEqual(runs(p.sent).slice(2), [["/run/check_model_download", { id: "other", catalog_version: "v7" }],
+        ["/run/apply_model_download", { id: "other", job_id: "c2", expected: { model: "/mic.gguf" } }]]);
+});
+
+test("a recognition model both inputs use has nothing to press, and the menu says why the inputs wait", async context => {
+    const p = await catalogPage(context, forInputs());
+    const both = p.draw({ ...inputProps, usedBy: { "/mic.gguf": ["mic", "speaker"] } });
+    assert.equal(cardNamed(both, "mic").props.className, undefined, "the card in use");
+    assert.equal(inputChoice(cardNamed(both, "mic")), null);
+    // A recognition server keeps its model (the fields above wait too), or the page holds edits of the paths.
+    const waiting = (props: object) => inputChoice(cardNamed(p.draw({ ...inputProps, ...props }), "other"))?.props.waiting;
+    assert.equal(waiting({ inputs: { ...inputProps.inputs, running: true } }), "source_models.running");
+    assert.equal(waiting({ blocked: "edited" }), "model_downloads.blocked_edited");
+    assert.equal(waiting({ blocked: "busy" }), "model_downloads.blocked");
+    // A download that runs keeps the button from opening the menu, as the other catalogs' buttons wait.
+    p.downloads.state = { ...p.downloads.state, jobs: { away: { job_id: "d1", phase: "downloading", received_bytes: 1, total_bytes: 2 } } };
+    assert.equal(inputChoice(cardNamed(p.draw(inputProps), "other"))?.props.disabled, true);
+    // Without `inputs` (no caller that chooses), the card points to the fields alone, as before.
+    p.downloads.state = { ...p.downloads.state, jobs: {} };
+    const plain = cardNamed(p.draw({ ...inputProps, inputs: undefined }), "other");
+    assert.equal(inputChoice(plain), null);
+    assert.ok(texts(plain, "p").includes("model_catalog.choose_above"));
+});
+
+test("a recognition model downloaded and checked but not applied is chosen for an input from its card", async context => {
+    const p = await catalogPage(context, forInputs());
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "d1", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    const card = cardNamed(p.draw(inputProps), "other");
+    assert.equal(card.props["data-status"], "ready");
+    assert.equal(card.props.className, "pressable");
+    assert.ok(texts(card, "p").includes("model_catalog.choose_input"));
+    assert.equal(find(card, node => node.type === "button" && textOf(node) === "model_downloads.review"), null, "no second download");
+    inputChoice(card)?.props.onChoose("mic");
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    p.draw(); p.draw();
+    assert.deepEqual(runs(p.sent), [["/run/check_model_download", { id: "other", catalog_version: "v7" }],
+        ["/run/apply_model_download", { id: "other", job_id: "c1", expected: { model: "/mic.gguf" } }]]);
+});
+
+test("a check from a recognition model's card that finds the files changed applies nothing, and its card offers the review", async context => {
+    const p = await catalogPage(context, forInputs());
+    inputChoice(cardNamed(p.draw(inputProps), "other"))?.props.onChoose("speaker");
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "failed", error_code: "model_files_changed", received_bytes: 0, total_bytes: 1 } } };
+    p.draw();
+    const card = cardNamed(p.draw(), "other");
+    assert.deepEqual(runs(p.sent).map(([endpoint]) => endpoint), ["/run/check_model_download"]);
+    assert.ok(texts(card, "p").includes("model_downloads.errors.model_files_changed"));
+    assert.equal(inputChoice(card), null);
+    const review = buttonNamed(card, "model_downloads.review");
+    assert.equal(review.props.className, "press", "the review is the card's main action now");
+    // A later check of the same model is its own: the one that failed does not apply it.
+    p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    p.draw(); p.draw();
+    assert.equal(runs(p.sent).length, 1);
 });

@@ -1154,6 +1154,30 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "toggle_enable_disable",
         base_endpoint_name: "clipboard",
     },
+    {
+        // Whether SteamVR can start this build (#1384): the Windows package's manifest is beside
+        // the executable. It is in the start-up's answers, so the VR page knows from its first
+        // draw whether it has the switch's row, and nothing moves when SteamVR answers (#912).
+        Category: "Vr",
+        Base_Name: "SteamVrAutoLaunchSupported",
+        default_value: false,
+        ui_template_id: "custom",
+        logics_template_id: "get_only",
+        base_endpoint_name: "steamvr_auto_launch_supported",
+    },
+    {
+        // SteamVR starting ASTAROT with itself (#1384). SteamVR keeps the flag, and its own startup
+        // settings change it too: each answer is what SteamVR holds now, or why nothing can be
+        // shown ({ available, reason, enabled }). The VR page asks when it opens; the core tells
+        // when SteamVR comes or goes. The switch says whether it is on by `enabled`.
+        Category: "Vr",
+        Base_Name: "SteamVrAutoLaunch",
+        default_value: null,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        add_endpoint_run_array: ["from_backend"],
+        base_endpoint_name: "steamvr_auto_launch",
+    },
 
     // Others
     {
@@ -1271,7 +1295,7 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "auto_download_models",
     },
     {
-        // Usage events (the app started; an error by its code) go to VRCT-VOX's receiver unless this is off.
+        // Usage events (the app started; an error by its code) go to ASTAROT's receiver unless this is off.
         Category: "Others",
         Base_Name: "Telemetry",
         default_value: true,
@@ -1516,6 +1540,50 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "toggle",
         logics_template_id: "get_set",
         base_endpoint_name: "tray_companion_wheel_hint_shown",
+    },
+
+    // Talk AI (#388, experimental feature talk_ai). Changing one of these ends a conversation in
+    // progress (the core stops it), so the page offers them only while none runs.
+    {
+        Category: "TalkAi",
+        Base_Name: "TalkAiProvider",
+        default_value: "openai",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_provider",
+    },
+    {
+        // The user's vLLM-Omni server: ws:// or wss:// on this PC or in the LAN.
+        Category: "TalkAi",
+        Base_Name: "TalkAiLocalUrl",
+        default_value: "ws://127.0.0.1:8000/v1/realtime",
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_local_url",
+    },
+    {
+        Category: "TalkAi",
+        Base_Name: "TalkAiScreenIntervalMs",
+        default_value: 1000,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_screen_interval_ms",
+    },
+    {
+        Category: "TalkAi",
+        Base_Name: "TalkAiScreenLongEdge",
+        default_value: 1024,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_screen_long_edge",
+    },
+    {
+        Category: "TalkAi",
+        Base_Name: "TalkAiScreenDetail",
+        default_value: "auto",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_screen_detail",
     },
 
     // The usage presets the user picked (usagePresets.ts, #554). null until the engine answers:

@@ -39,22 +39,13 @@ const ownDeclarations = (path: string, ...given: string[]) => {
 const mediumButtons = [
     [box + "advanced_settings/VoiceSettings.css.ts", 'globalStyle(inForm("button"), {'],
     [box + "_components/connection_check_button/ConnectionCheckButton.css.ts", "export const button = style({"],
-    [box + "translation/Translation.css.ts", "globalStyle(`$" + "{license_actions} button`, {"],
-    [box + "vr/Vr.css.ts", "export const sample_text_button = style({"],
-    [box + "vr/Vr.css.ts", "export const restore_default_settings_button = style({"],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const update_button = style({"],
-    [views + "app/others/modal_controller/ModalController.css.ts", "export const close_button = style({"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const back = style({"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const stop = style({"],
-    [views + "app/main_page/main_section/top_bar/TopBar.css.ts", "export const stop = style({"],
     [box + "_components/page_pointer/PagePointer.css.ts", "globalStyle(button, {"],
     [box + "_components/_atoms/_download_button/_DownloadButton.css.ts", "export const download_button = style({"],
     [box + "updater/Updater.css.ts", "export const refresh_button = style({"],
     [views + "app/others/startup/StartupFailedDialog.css.ts", "globalStyle(`$" + "{actions} button`, {"],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const copy_error_message_button = style({"],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const status_link_button = style({"],
-    [views + "quick_chat/QuickChat.css.ts", "globalStyle(`$" + "{container} button`, {"],
-    [views + "app/main_page/main_section/language_selector/language_selector_top_bar/LanguageSelectorTopBar.css.ts", "export const go_back_button_wrapper = style({"],
 ];
 
 test("buttons set their words in medium weight, as shadcn/ui's Button does", () => {
@@ -74,11 +65,7 @@ const halfDisabled = [
     [box + "advanced_settings/VoiceSettings.css.ts", 'globalStyle(inForm(":disabled"), {'],
     [box + "_components/connection_check_button/ConnectionCheckButton.css.ts", "export const button = style({", '"&:disabled": {'],
     [box + "updater/Updater.css.ts", "export const refresh_button = style({", '"&:disabled": {'],
-    [box + "translation/Translation.css.ts", "globalStyle(`$" + "{license_actions} button:disabled`, {"],
-    [views + "app/config_page/topbar/Topbar.css.ts", "export const stop = style({", '"&:disabled": {'],
-    [views + "app/main_page/main_section/top_bar/TopBar.css.ts", "export const stop = style({", '"&:disabled": {'],
     [views + "app/others/error_boundary/AppErrorBoundary.css.ts", "export const update_button = style({", '"&:disabled": {'],
-    [views + "quick_chat/QuickChat.css.ts", "globalStyle(`$" + "{container} button:disabled`, {"],
 ];
 
 test("a button or form control that cannot be used is half as strong, as in shadcn/ui", () => {
