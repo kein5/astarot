@@ -609,6 +609,7 @@ mod shutdown_duties {
         // The local model's server; the providers are asked request by request.
         ("translation", Stops(&["close_local_translation"])),
         ("messages", Stops(&["stop_conversation_log"])),
+        ("speaker_names", Nothing("the names in memory; they are not saved")),
         ("audio", Stops(&["stop_audio_devices"])),
         ("vr", Stops(&["stop_overlay"])),
         ("steamvr", Stops(&["stop_steamvr_watch"])),

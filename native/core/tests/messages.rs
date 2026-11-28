@@ -754,7 +754,8 @@ fn a_diarized_caption_tells_the_websocket_who_spoke_and_the_names_only_when_chos
             "vocabulary": { "builtin": false, "terms": [] },
         },
     });
-    let ui = Ui::with(Setup { services, saved: Some(saved), ..Setup::default() });
+    // The realtime toggles are Linux's; on Windows they take the local engine chosen (vr_overlay.rs).
+    let ui = Ui::with(Setup { services, saved: Some(saved), platform: astarot_core::config::Platform::Linux, ..Setup::default() });
     // The setting is off by default, and the UI gets it with the others at startup.
     assert_eq!(ui.ready()["/get/data/websocket_speaker_names"], false);
     let (status, stream) = websocket("127.0.0.1", port, Some("test-token"));
