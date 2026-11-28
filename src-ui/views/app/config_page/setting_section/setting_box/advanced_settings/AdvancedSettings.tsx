@@ -455,7 +455,7 @@ const WebsocketSpeakerNamesContainer = () => {
     const { currentEnableWebsocketSpeakerNames, toggleEnableWebsocketSpeakerNames } = useAdvancedSettings();
 
     return (
-        <CheckboxContainer
+        <SwitchContainer
             setting_id="websocket_speaker_names"
             label={t("config_page.advanced_settings.websocket_speaker_names.label")}
             desc={t("config_page.advanced_settings.websocket_speaker_names.desc")}

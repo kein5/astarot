@@ -4,7 +4,7 @@ import { expect, test } from "./fixtures";
 // this on. It starts off, and the switch saves through the core at once.
 test("the switch for the names given to voices starts off and saves through the core", async ({ app }) => {
     await app.openSettings("Advanced");
-    const names = app.page.getByRole("checkbox", { name: "Send the names given to voices", exact: true });
+    const names = app.page.getByRole("switch", { name: "Send the names given to voices", exact: true });
     await app.unfold(names);
     await expect(names).not.toBeChecked();
     expect(app.settings().WEBSOCKET_SPEAKER_NAMES ?? false).toBe(false);
