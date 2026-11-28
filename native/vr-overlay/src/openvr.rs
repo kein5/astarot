@@ -19,10 +19,15 @@ use crate::runtime::{
 };
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::Path;
-use astarot_openvr_client::FnTable;
+use astarot_openvr_client::{FnTable, StringBuffer};
 
 /// `k_unMaxApplicationKeyLength`.
 const MAX_APPLICATION_KEY: usize = 128;
+/// The largest buffer an application's string property gets, however much SteamVR asks for.
+const MAX_PROPERTY_SIZE: usize = 65536;
+/// The buffer for a device's render model name (`k_unMaxPropertyStringSize` is 32 KiB; the names
+/// are short).
+const RENDER_MODEL_NAME_SIZE: usize = 256;
 /// `VRApplicationProperty_Name_String`.
 const PROPERTY_NAME: i32 = 0;
 /// `VRApplicationProperty_BinaryPath_String`.
@@ -428,14 +433,14 @@ impl Session for OpenVrSession {
         if process_id == 0 {
             return Ok(None);
         }
-        let mut key = [0 as c_char; MAX_APPLICATION_KEY];
+        let mut key = StringBuffer::new(MAX_APPLICATION_KEY);
         let error = call!(self.applications, applications::KEY_BY_PROCESS_ID, fn(u32, *mut c_char, u32) -> i32,
-            process_id, key.as_mut_ptr(), MAX_APPLICATION_KEY as u32);
+            process_id, key.as_mut_ptr(), key.size());
         if error != 0 {
             // A scene process SteamVR has no manifest for.
             return Ok(None);
         }
-        let key = unsafe { CStr::from_ptr(key.as_ptr()) }.to_owned();
+        let key = key.c_str().ok_or_else(|| VrError("getApplicationKeyByProcessId: the key does not end within its buffer".into()))?.to_owned();
         let name = property_string(self.applications, &key, PROPERTY_NAME)
             .map_err(|error| VrError(format!("getApplicationPropertyString: VRApplicationError {error}")))?;
         Ok(Some(SceneApp { key: key.to_string_lossy().into_owned(), name, process_id }))
@@ -464,18 +469,20 @@ impl Session for OpenVrSession {
 
     fn tip_offset(&mut self, device: Device) -> Option<Mat4> {
         let render_models = self.render_models?;
-        let mut name = [0u8; 256];
+        let mut name = StringBuffer::new(RENDER_MODEL_NAME_SIZE);
         let mut error = 0i32;
-        let length = call!(self.system, system::STRING_PROPERTY, fn(u32, i32, *mut u8, u32, *mut i32) -> u32,
-            device, PROP_RENDER_MODEL_NAME, name.as_mut_ptr(), name.len() as u32, &mut error);
-        if error != 0 || length <= 1 || length as usize > name.len() {
+        let length = call!(self.system, system::STRING_PROPERTY, fn(u32, i32, *mut c_char, u32, *mut i32) -> u32,
+            device, PROP_RENDER_MODEL_NAME, name.as_mut_ptr(), name.size(), &mut error);
+        if error != 0 || length <= 1 || length > name.size() {
             return None;
         }
+        // Handed back to the runtime, so it must end within the buffer.
+        let name = name.c_str()?;
         let state = self.controller_bytes(device)?;
         let tip = CString::new("tip").expect("no NUL");
         let mode = [0u8; 4]; // RenderModel_ControllerMode_State_t { bScrollWheelVisible: false }
         let mut component = ComponentState::default();
-        let found = call!(render_models, render_models::COMPONENT_STATE, fn(*const u8, *const c_char, *const u64, *const u8, *mut ComponentState) -> bool,
+        let found = call!(render_models, render_models::COMPONENT_STATE, fn(*const c_char, *const c_char, *const u64, *const u8, *mut ComponentState) -> bool,
             name.as_ptr(), tip.as_ptr(), state.as_ptr(), mode.as_ptr(), &mut component);
         let _ = component.tracking_to_render_model;
         let _ = component.properties;
@@ -536,22 +543,23 @@ fn application_result(error: i32) -> Result<(), ApplicationError> {
 }
 
 /// A string property of the application `key` (`GetApplicationPropertyString`), with a buffer
-/// as large as SteamVR asks for; the `EVRApplicationError` when it refuses.
+/// as large as SteamVR asks for (up to [`MAX_PROPERTY_SIZE`]); the `EVRApplicationError` when it
+/// refuses. A value that does not end within the buffer is cut at its end.
 fn property_string(applications: *const *const c_void, key: &CStr, property: i32) -> Result<String, i32> {
-    let mut value = vec![0 as c_char; 256];
+    let mut value = StringBuffer::new(256);
     loop {
         let mut error = 0i32;
         let needed = call!(applications, applications::PROPERTY_STRING,
             fn(*const c_char, i32, *mut c_char, u32, *mut i32) -> u32,
-            key.as_ptr(), property, value.as_mut_ptr(), value.len() as u32, &mut error);
-        if (needed as usize) > value.len() && value.len() < 65536 {
-            value = vec![0 as c_char; needed as usize];
+            key.as_ptr(), property, value.as_mut_ptr(), value.size(), &mut error);
+        if needed > value.size() && (value.size() as usize) < MAX_PROPERTY_SIZE {
+            value.resize((needed as usize).min(MAX_PROPERTY_SIZE));
             continue;
         }
         if error != 0 {
             return Err(error);
         }
-        return Ok(unsafe { CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned());
+        return Ok(value.text());
     }
 }
 
@@ -646,6 +654,48 @@ mod tests {
             .as_array()
             .unwrap_or_else(|| panic!("no {interface} in the reference: add it to native/openvr-client/reference/dump_reference.py"));
         names.iter().map(|name| name.as_str().unwrap().to_owned()).collect()
+    }
+
+    /// A function table with only `function` at `index`, as the runtime's tables are called.
+    fn table_with(index: usize, function: *const c_void) -> Vec<*const c_void> {
+        let mut table = vec![std::ptr::null(); index + 1];
+        table[index] = function;
+        table
+    }
+
+    /// `getApplicationPropertyString` that asks for 300 bytes, then fills all of them with no NUL.
+    unsafe extern "system" fn property_not_ended(_: *const c_char, _: i32, value: *mut c_char, size: u32, error: *mut i32) -> u32 {
+        unsafe {
+            *error = 0;
+            if size >= 300 {
+                std::ptr::write_bytes(value.cast::<u8>(), b'a', size as usize);
+            }
+        }
+        300
+    }
+
+    /// One that asks for more than any buffer and fills what it is given.
+    unsafe extern "system" fn property_too_long(_: *const c_char, _: i32, value: *mut c_char, size: u32, error: *mut i32) -> u32 {
+        unsafe {
+            *error = 0;
+            std::ptr::write_bytes(value.cast::<u8>(), b'b', size as usize);
+        }
+        u32::MAX
+    }
+
+    /// One that refuses (`VRApplicationError_PropertyNotSet`).
+    unsafe extern "system" fn property_not_set(_: *const c_char, _: i32, _: *mut c_char, _: u32, error: *mut i32) -> u32 {
+        unsafe { *error = PROPERTY_NOT_SET };
+        0
+    }
+
+    #[test]
+    fn a_property_is_read_only_within_the_buffer_the_runtime_was_given() {
+        let key = c"steam.app.438100";
+        let read = |function: *const c_void| property_string(table_with(applications::PROPERTY_STRING, function).as_ptr(), key, PROPERTY_NAME);
+        assert_eq!(read(property_not_ended as *const c_void), Ok("a".repeat(300)), "grown once, cut at its end");
+        assert_eq!(read(property_too_long as *const c_void).map(|value| value.len()), Ok(MAX_PROPERTY_SIZE), "never larger than the cap");
+        assert_eq!(read(property_not_set as *const c_void), Err(PROPERTY_NOT_SET));
     }
 
     #[test]
