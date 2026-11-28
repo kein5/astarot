@@ -66,11 +66,11 @@ These are the steps for when a published version has a bug to fix urgently and d
 1. Set the version in `package.json` to the format of the branch you release from, and run `npm run update-version` to carry it into `src-tauri/tauri.conf.json`, `pyproject.toml` and `uv.lock`. The same command regenerates the spec list that shows the version (`docs/spec/reference/config-keys.md`).
    For a stable release only, then run `npm run changelog` to write this version's section in `CHANGELOG.md`. Commit it together with the version change as `chore(release): version X.Y.Z`. The grouping and the steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases).
    For a stable release, merging the `release/X.Y.Z` PR into `main` runs steps 2 to 4 below and [Make the draft](#make-the-draft) automatically. For a beta, or when the automatic run stopped and you continue by hand, go on from step 2.
-2. Run "VRCT-VOX Linux candidate (no publication)" in GitHub Actions by hand on `main` (stable) or `develop` (beta). From 0.5.0 it builds one candidate that holds both the CPU and the Vulkan builds of speech.cpp, so there is nothing to choose. The file names are `ASTAROT-<version>-linux-x64-release` followed by `.tar.gz`, `.AppImage`, `.deb` or `.rpm` (`VRCT-VOX-<version>-…` up to 0.6.x, and `linux-x64-vulkan` or `linux-x64-cpu` up to 0.4).
-3. Run "Validate VRCT-VOX distribution" by hand on the same commit to build the Windows candidate. This workflow also runs on PRs into main, but only the result of a manual run can be used for a draft.
+2. Run "ASTAROT Linux candidate (no publication)" in GitHub Actions by hand on `main` (stable) or `develop` (beta). From 0.5.0 it builds one candidate that holds both the CPU and the Vulkan builds of speech.cpp, so there is nothing to choose. The file names are `ASTAROT-<version>-linux-x64-release` followed by `.tar.gz`, `.AppImage`, `.deb` or `.rpm` (`VRCT-VOX-<version>-…` up to 0.6.x, and `linux-x64-vulkan` or `linux-x64-cpu` up to 0.4).
+3. Run "Validate ASTAROT distribution" by hand on the same commit to build the Windows candidate. This workflow also runs on PRs into main, but only the result of a manual run can be used for a draft.
 4. When both runs succeed, note their run IDs. Candidates are kept for 7 days.
 
-A candidate is stored only after its checks pass: on Linux, the GUI tests of the relocated archive and of the AppImage; on Windows, the check for files that must not be distributed inside the ZIP and the NSIS installer. The Linux candidate has four files: tar.gz, AppImage, deb and rpm (eight for 0.7.x, with their copies under the names used up to 0.6.x; see "Copies under the old names" below). The deb and rpm put the same files as the tar.gz under `/opt/astarot` (`tools/linux_packages.py`). They are checked by installing each with its own package manager, without recommended packages, into Ubuntu 24.04, Debian 13 and Fedora 44 containers pinned by digest (`tools/ci/check_linux_package.sh`). The check confirms that the main executable's libraries resolve, that the bundled speech engine starts and that removal leaves nothing behind. From 0.5.0 the backend is inside the main executable, and nothing else is started separately. Whether the window displays is not checked. Each candidate's `candidate-manifest.json` records the repository, commit, version, file names, sizes and SHA-256. `SHA256SUMS` and a `.sha256` for each release file are included too. The installer's `.sha256` is saved as 64 ASCII characters with no newline.
+A candidate is stored only after its checks pass: on Linux, the GUI tests of the relocated archive and of the AppImage; on Windows, the check for files that must not be distributed inside the ZIP and the NSIS installer. The Linux candidate has four files: tar.gz, AppImage, deb and rpm (eight for 0.7.x, with their copies under the names used up to 0.6.x; see "Copies under the old names" below). The deb and rpm put the same files as the tar.gz under `/opt/astarot` (`tools/linux_packages.py`). They are checked by installing each with its own package manager, without recommended packages, into Ubuntu 24.04, Debian 13 and Fedora 44 containers pinned by digest (`tools/ci/check_linux_package.sh`). The check confirms that the main executable's libraries resolve, that the bundled speech engine starts and that removal leaves nothing behind. From 0.5.0 the backend is inside the main executable, and nothing else is started separately. Whether the window displays is not checked. Each candidate's `candidate-manifest.json` records the repository, commit, version, file names, sizes and SHA-256. `SHA256SUMS` lists every release file; an individual `.sha256` sidecar is kept only for Windows ZIP packages (`ASTAROT.zip`, and `VRCT-VOX.zip` while legacy copies are carried), saved as 64 ASCII characters with no newline for the NSIS installer.
 
 For the Windows candidate, the build job makes `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x) and the installer. Up to 0.5 it also made a CUDA ZIP (`VRCT-VOX_cuda.zip`), but from 0.5.0 its contents were the same, so #288 dropped it ([One Windows package](single-package.md)). The installer has the ZIP's SHA-256 built in (`src-tauri/nsis/package-hashes.nsh`, written by `tools/installer_package_hashes.py` and not committed). The installer checks a ZIP of its own version against this built-in hash. Even if both the ZIP and its `.sha256` are replaced on the release page, it does not unpack that ZIP. When `/VERSION` installs another version, and in an installer built without the hash, it checks against the `.sha256` next to the ZIP as before. When a version is installed with `/VERSION`, that version is also written as the version shown in the list of apps (`DisplayVersion` in the registry). The page that compares with an existing installation also compares against the version about to be installed, not the installer's own version. The candidate job checks that the built-in hash matches the ZIP it stores.
 
@@ -82,7 +82,7 @@ A successful candidate build does not mean that everything about the release fil
 
 ### Handling candidates
 
-- Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Validate VRCT-VOX distribution" run on a PR into main cannot be used ([Build the candidates](#build-the-candidates)).
+- Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Validate ASTAROT distribution" run on a PR into main cannot be used ([Build the candidates](#build-the-candidates)).
 - Candidates are kept for 7 days. After that, build them again.
 - The Linux and Windows candidates are built from the same commit on the same branch. If the branch moves to a new commit, build both again ([Make the draft](#make-the-draft)).
 - The candidate build neither downloads nor bundles speech.cpp or RVC models. If OCR weights or Mia2026 material are in the release files, the checks stop the build. The Linux check looks at paths and file types, so it cannot recognize weights under a changed name ([Linux build](linux-build-pipeline.md#acceptance-and-exclusions), [AppImage](appimage.md#acceptance-and-limits)).
@@ -141,7 +141,7 @@ The Windows setup is copied to `ASTAROT_setup.exe` when the candidate is built. 
 
 From 0.7.0 the release file names start with `ASTAROT`; up to 0.6.x they started with `VRCT-VOX` (2.10 of ADR-014). To keep links posted elsewhere, such as `releases/latest/download/VRCT-VOX_setup.exe`, working, 0.7.x releases carry every release file together with a copy under its name up to 0.6.x (`VRCT-VOX.zip`, `VRCT-VOX_setup.exe`, `VRCT-VOX-<version>-linux-x64-release.*`).
 
-- The copies are made when the candidate is built (`tools/release_candidate.py stage`). Their contents are the same as the original files, they have their own `.sha256`, lines in `SHA256SUMS` and entries in `candidate-manifest.json`, and they get build provenance too. The candidate check confirms that both the new names and the copies are present and that each copy's contents are the same as the original file.
+- The copies are made when the candidate is built (`tools/release_candidate.py stage`). Their contents are the same as the original files, they have lines in `SHA256SUMS` and entries in `candidate-manifest.json` (plus a `.sha256` sidecar for `VRCT-VOX.zip`), and they get build provenance too. The candidate check confirms that both the new names and the copies are present and that each copy's contents are the same as the original file.
 - How long the copies are carried is set in one place, `LEGACY_COPIES_UNTIL` in `tools/release_candidate.py`. It is now versions before 0.8.0 (the 0.8.0 betas are not included).
 - The copies get no signature, and `latest.json` points only to the new names.
 - The download list on the user site does not show a copy when the file under the new name exists (`site/theme/lib/releases.mjs`).
@@ -226,8 +226,8 @@ python tools/native_acceptance.py --appimage <absolute path of the AppImage> --v
 
 | Group | What it checks | What it needs |
 |---|---|---|
-| `appimage` | Starting through FUSE and by extraction, drawing, shutdown, using the settings screen, mute after a restart | AppImage |
-| `ui` | The main screen and the settings screen (display scale 100% and 150%) | `xwininfo` (for the test of the desktop subtitle window; the `xorg-xwininfo` package on CachyOS and Arch Linux, `x11-utils` on Ubuntu and Debian) |
+| `appimage` | Starting through FUSE and by extraction, drawing, shutdown, using the settings screen | AppImage |
+| `ui` | The main screen and the settings screen (display scale 100% and 150%). Unmuting the managed route turns the screen to "Voice enabled (confirmed)", and after a restart the route is muted again (#838) | `xwininfo` (for the test of the desktop subtitle window; the `xorg-xwininfo` package on CachyOS and Arch Linux, `x11-utils` on Ubuntu and Debian), the gate helper built with `python tools/build_voice_gate.py` (for the managed route test) |
 | `vrchat` | A sentence typed in the app appears in a real VRChat chatbox bubble and can be read back with chat reading | `--vrchat`, the OCR models |
 | `vrchat-voice` | One typed sentence appears in a real VRChat bubble and is heard exactly once through the managed virtual microphone. Mute stops only the voice, and after the app exits the microphone is silent (#746) | `--vrchat`, the OCR models, a prepared managed route, `pw-record` |
 | `quick_chat` | The Quick Chat hotkey brings up the input window above a fullscreen window and gives it focus without bringing back the main window. The text being written is kept and goes once each to translation, OSC and text to speech. Actions from other windows are refused. On Wayland, it shows that the shortcut is registered through the desktop portal, and the button opens the window | KDE (X11 or XWayland), `xdotool` and `xprop`, `python3` with GTK. The one Wayland case runs only with a development build on a Wayland desktop |
@@ -302,14 +302,15 @@ After publishing, check these four points.
    curl -sL "$url" | jq -r .version
    ```
 
-4. The number and names of the assets match the candidates. The release assets are the assets listed in each candidate's `candidate-<platform>.json` and their `.sha256`, the `candidate-<platform>.json` and `SHA256SUMS-<platform>` of each platform, and `latest.json` (`tools/prepare_release.py` and `prepare-release.yml`). The expected count is "2 × (the sum of the `assets` counts of the two candidates) + 5".
+4. The number and names of the assets match the candidates. The release assets are the assets listed in each candidate's `candidate-<platform>.json`, the `.sha256` sidecars for the Windows ZIP packages, the `candidate-<platform>.json` and `SHA256SUMS-<platform>` of each platform, and `latest.json` (`tools/prepare_release.py` and `prepare-release.yml`). The expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5".
 
    ```bash
    d=$(mktemp -d)
    gh release download v<version> -p 'candidate-*.json' -D "$d"
    gh api repos/{owner}/{repo}/releases/tags/v<version> --jq '[.assets[].name]' > "$d/published.json"
    jq -s --slurpfile pub "$d/published.json" '
-     ([.[] | .assets[].name | ., . + ".sha256"]
+     ([.[] | .assets[].name]
+      + [.[] | select(.platform == "windows") | .assets[].name | select(endswith(".zip")) | . + ".sha256"]
       + [.[] | "candidate-\(.platform).json", "SHA256SUMS-\(.platform)"]
       + ["latest.json"]) as $want
      | {want: ($want | length), published: ($pub[0] | length),
@@ -484,11 +485,11 @@ flowchart TD
 1. `package.json`の版をリリースするブランチの形式にし、`npm run update-version`で`src-tauri/tauri.conf.json`、`pyproject.toml`、`uv.lock`へ反映します。版が載る仕様の一覧（`docs/spec/reference/config-keys.md`）も同じコマンドで作り直します。
    正式版のときだけ、続けて`npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。版の変更と一緒に`chore(release): version X.Y.Z`でコミットします。分類と手順は[CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases)にあります。
    正式版では`release/X.Y.Z`のPRを`main`へマージすると、次の2〜4と[下書きを作る](#下書きを作る)が自動で進みます。ベータ版のときと、自動の実行が止まって手で続けるときは、2から進めます。
-2. GitHub Actionsの「VRCT-VOX Linux candidate (no publication)」を`main`（正式版）または`develop`（ベータ版）で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
-3. 「Validate VRCT-VOX distribution」を同じコミットで手動実行し、Windows候補を作ります。このワークフローはmain宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
+2. GitHub Actionsの「ASTAROT Linux candidate (no publication)」を`main`（正式版）または`develop`（ベータ版）で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
+3. 「Validate ASTAROT distribution」を同じコミットで手動実行し、Windows候補を作ります。このワークフローはmain宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
 4. 両方の実行が成功したら、run IDを控えます。候補の保存期間は7日です。
 
-Linuxでは再配置したアーカイブとAppImageのGUI試験、WindowsではZIP・NSIS内の配布禁止ファイル検査が成功した後に、候補を保存します。Linuxの候補は、tar.gz、AppImage、deb、rpmの4つです（0.7.xは、その0.6.xまでの名前の写しを合わせて8つ。下の「旧名の写し」）。debとrpmはtar.gzと同じファイルを`/opt/astarot`に入れるもので（`tools/linux_packages.py`）、ダイジェストで固定したUbuntu 24.04、Debian 13、Fedora 44のコンテナに、それぞれのパッケージマネージャーで推奨パッケージなしに入れて確かめます（`tools/ci/check_linux_package.sh`）。確かめるのは、メインの実行ファイルのライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないことです。0.5.0からバックエンドはメインの実行ファイルの中にあり、別に起動するものはありません。画面の表示は確かめません。各候補の`candidate-manifest.json`にはリポジトリ、コミット、版、ファイル名、容量、SHA-256を記録します。`SHA256SUMS`と、各配布物の`.sha256`も同梱します。インストーラー用の`.sha256`は改行なしの64 ASCII文字で保存します。
+Linuxでは再配置したアーカイブとAppImageのGUI試験、WindowsではZIP・NSIS内の配布禁止ファイル検査が成功した後に、候補を保存します。Linuxの候補は、tar.gz、AppImage、deb、rpmの4つです（0.7.xは、その0.6.xまでの名前の写しを合わせて8つ。下の「旧名の写し」）。debとrpmはtar.gzと同じファイルを`/opt/astarot`に入れるもので（`tools/linux_packages.py`）、ダイジェストで固定したUbuntu 24.04、Debian 13、Fedora 44のコンテナに、それぞれのパッケージマネージャーで推奨パッケージなしに入れて確かめます（`tools/ci/check_linux_package.sh`）。確かめるのは、メインの実行ファイルのライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないことです。0.5.0からバックエンドはメインの実行ファイルの中にあり、別に起動するものはありません。画面の表示は確かめません。各候補の`candidate-manifest.json`にはリポジトリ、コミット、版、ファイル名、容量、SHA-256を記録します。`SHA256SUMS`に全配布物を載せ、個別の`.sha256`ファイルはWindowsのZIP（`ASTAROT.zip`、旧名の写しがある間は`VRCT-VOX.zip`も）だけに同梱し、NSISインストーラー向けに改行なしの64 ASCII文字で保存します。
 
 Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラーを作ります（0.6.xまでは`VRCT-VOX.zip`）。0.5まではCUDA版のZIP（`VRCT-VOX_cuda.zip`）も作っていましたが、0.5.0から中身が同じだったので、#288でやめました（[Windowsの配布物の一本化](single-package.md)）。インストーラーにはZIPのSHA-256を組み込みます（`tools/installer_package_hashes.py`が書く`src-tauri/nsis/package-hashes.nsh`。コミットしません）。インストーラーは自分と同じ版のZIPを、この組み込みのハッシュで照合します。リリースのページでZIPと`.sha256`を一緒に差し替えられても、そのZIPは展開しません。`/VERSION`で別の版を入れるときと、ハッシュを組み込まずに作ったインストーラーでは、従来どおりZIPの隣の`.sha256`で照合します。`/VERSION`で入れたときは、アプリの一覧に出す版（レジストリの`DisplayVersion`）にもその版を書きます。既存のインストールと比べるページも、インストーラー自身の版ではなく、これから入れる版で比べます。候補のジョブは、組み込んだハッシュと保存するZIPが一致するかを確かめます。
 
@@ -500,7 +501,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ### 候補の扱い
 
-- 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。main宛てのPRで動いた「Validate VRCT-VOX distribution」の結果は使えません（[候補を作る](#候補を作る)）。
+- 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。main宛てのPRで動いた「Validate ASTAROT distribution」の結果は使えません（[候補を作る](#候補を作る)）。
 - 候補の保存期間は7日です。過ぎたら作り直します。
 - LinuxとWindowsの候補は、同じブランチの同じコミットから作ります。コミットが進んだら、両方を作り直します（[下書きを作る](#下書きを作る)）。
 - 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。Linuxの検査はパスとファイルの種類で調べるもので、名前を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#acceptance-and-exclusions)、[AppImage](appimage.md#acceptance-and-limits)）。
@@ -559,7 +560,7 @@ Windowsのsetupは、候補を作る際に`ASTAROT_setup.exe`へコピーしま�
 
 0.7.0から配布物の名前は`ASTAROT`で始まり、0.6.xまでは`VRCT-VOX`でした（ADR-014の2.10）。0.7.xのリリースは、外に貼られた`releases/latest/download/VRCT-VOX_setup.exe`のようなリンクを生かすために、どの配布物も0.6.xまでの名前の写しと一緒に載せます（`VRCT-VOX.zip`、`VRCT-VOX_setup.exe`、`VRCT-VOX-<version>-linux-x64-release.*`）。
 
-- 写しは候補を作るとき（`tools/release_candidate.py stage`）に作ります。中身は元のファイルと同じで、`.sha256`と`SHA256SUMS`の行と`candidate-manifest.json`の項目を持ち、ビルドの来歴も付きます。候補の検査は、新しい名前と写しがそろい、写しの中身が元のファイルと同じことを確かめます。
+- 写しは候補を作るとき（`tools/release_candidate.py stage`）に作ります。中身は元のファイルと同じで、`SHA256SUMS`の行と`candidate-manifest.json`の項目（`VRCT-VOX.zip`には個別の`.sha256`も）を持ち、ビルドの来歴も付きます。候補の検査は、新しい名前と写しがそろい、写しの中身が元のファイルと同じことを確かめます。
 - 写しを載せる期間は`tools/release_candidate.py`の`LEGACY_COPIES_UNTIL`の1か所で決めます。いまは0.8.0より前の版（0.8.0のベータ版を含まない）です。
 - 写しには署名を付けず、`latest.json`は新しい名前だけを指します。
 - 利用者向けのサイトのダウンロードの一覧は、新しい名前のファイルがある写しを出しません（`site/theme/lib/releases.mjs`）。
@@ -644,8 +645,8 @@ python tools/native_acceptance.py --appimage <AppImageの絶対パス> --vrchat
 
 | グループ | 確かめること | 要るもの |
 |---|---|---|
-| `appimage` | FUSEと展開の両方式での起動、描画、終了、設定画面の操作。管理対象の経路のミュートを解除すると画面が「Voice enabled (confirmed)」になり、再起動のあとはミュートに戻ること（#838） | AppImage、`python tools/build_voice_gate.py`で組んだゲートの補助 |
-| `ui` | 基本画面と設定画面（表示倍率100%と150%） | `xwininfo`（デスクトップの字幕の窓の試験。CachyOSとArch Linuxでは `xorg-xwininfo`、UbuntuとDebianでは `x11-utils` のパッケージ） |
+| `appimage` | FUSEと展開の両方式での起動、描画、終了、設定画面の操作 | AppImage |
+| `ui` | 基本画面と設定画面（表示倍率100%と150%）。管理対象の経路のミュートを解除すると画面が「Voice enabled (confirmed)」になり、再起動のあとはミュートに戻ること（#838） | `xwininfo`（デスクトップの字幕の窓の試験。CachyOSとArch Linuxでは `xorg-xwininfo`、UbuntuとDebianでは `x11-utils` のパッケージ）、`python tools/build_voice_gate.py`で組んだゲートの補助（管理対象の経路の試験） |
 | `vrchat` | アプリで入力した文が実際のVRChatの吹き出しに出て、チャット読み取りで読み戻せること | `--vrchat`、OCRのモデル |
 | `vrchat-voice` | 入力した1つの文が、実際のVRChatの吹き出しに出て、管理対象の仮想マイクで1回だけ聞こえること。ミュートで声だけが止まり、アプリを終了したあとはマイクが無音になること（#746） | `--vrchat`、OCRのモデル、準備済みの管理対象の経路、`pw-record` |
 | `quick_chat` | Quick Chatのショートカットで、入力の窓が全画面の窓の上に出てフォーカスを取り、メインの窓を戻さないこと。下書きを保ち、翻訳、OSC、読み上げへ1回ずつ流れること。ほかの窓からの操作を断ること。Waylandではショートカットをデスクトップのポータルで登録すると示し、ボタンで開けること | KDE（X11かXWayland）、`xdotool`と`xprop`、GTKの入った`python3`。Waylandの1件は、Waylandのデスクトップで開発用のビルドを使うときだけ流れる |
@@ -720,14 +721,15 @@ gh api repos/{owner}/{repo}/releases/<id> \
    curl -sL "$url" | jq -r .version
    ```
 
-4. 資産の件数と名前が候補と合うこと。リリースの資産は、各候補の`candidate-<platform>.json`にある資産とその`.sha256`、プラットフォームごとの`candidate-<platform>.json`と`SHA256SUMS-<platform>`、`latest.json`です（`tools/prepare_release.py`と`prepare-release.yml`）。期待する件数は「2 ×（2つの候補の`assets`の数の合計）+ 5」です。
+4. 資産の件数と名前が候補と合うこと。リリースの資産は、各候補の`candidate-<platform>.json`にある資産、WindowsのZIPの`.sha256`、プラットフォームごとの`candidate-<platform>.json`と`SHA256SUMS-<platform>`、`latest.json`です（`tools/prepare_release.py`と`prepare-release.yml`）。期待する件数は「（2つの候補の`assets`の数の合計）+（WindowsのZIPの件数）+ 5」です。
 
    ```bash
    d=$(mktemp -d)
    gh release download v<version> -p 'candidate-*.json' -D "$d"
    gh api repos/{owner}/{repo}/releases/tags/v<version> --jq '[.assets[].name]' > "$d/published.json"
    jq -s --slurpfile pub "$d/published.json" '
-     ([.[] | .assets[].name | ., . + ".sha256"]
+     ([.[] | .assets[].name]
+      + [.[] | select(.platform == "windows") | .assets[].name | select(endswith(".zip")) | . + ".sha256"]
       + [.[] | "candidate-\(.platform).json", "SHA256SUMS-\(.platform)"]
       + ["latest.json"]) as $want
      | {want: ($want | length), published: ($pub[0] | length),

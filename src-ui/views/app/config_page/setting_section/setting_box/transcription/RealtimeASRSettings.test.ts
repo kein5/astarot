@@ -6,6 +6,8 @@ import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
 import * as vocabularyTerms from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { RealtimeAsrSettings } from "../../../../../../logics/transcription/useRealtimeASR.ts";
 import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
+import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
+import { readLocale, textAt } from "../../../../../../logics/test/locales.ts";
 
 // The settings the page writes, read back as far as the tests read them: a source for each input,
 // and the vocabulary's terms when it is there.
@@ -30,8 +32,17 @@ interface Listener {
 }
 type Reply = (answer: { status: number; result: unknown }) => void;
 
-// hints: whether the page keeps descriptions out of sight (#614).
-async function fixture(context: TestContext, { hints = false }: { hints?: boolean } = {}) {
+// hints: whether the page keeps descriptions out of sight (#614). part: the captions' form in
+// 「詳細設定」, or the server choice first in the page's speech.cpp part (AsrServer, #1266), which
+// edits the same settings and holds the address.
+// models: the recognition models on the PC and the speech servers' settings, for Listening's model
+// (#1242, #1298); none by default.
+interface Models {
+    catalog: unknown;
+    downloaded: Record<string, Record<string, string>>;
+    asr: { model: string; listening_model: string };
+}
+async function fixture(context: TestContext, { hints = false, part = "captions", models }: { hints?: boolean; part?: "captions" | "server"; models?: Models } = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), calls: [string, unknown][] = [], listeners: Listener[] = [], responses: Reply[] = [];
     const window = {
@@ -58,12 +69,18 @@ async function fixture(context: TestContext, { hints = false }: { hints?: boolea
         },
         updateError: error => { asr.error = error; },
     };
-    const speech = { state: {}, send: () => {} };
+    const speech = { settings: models && { profiles: { asr: models.asr } }, state: {}, send: () => {} };
     const { RealtimeASRSettings } = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
+        "../../../../../../logics/transcription/recognitionFix": recognitionFix,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => speech },
+        // Listening's own model (#1242): no model on the PC unless given; listeningModel.test.ts covers the choice.
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: models?.catalog ?? null,
+            state: { jobs: {}, downloaded: models?.downloaded ?? {} }, send: () => true }) },
+        "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
+        "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { name?: string }) => entry.name },
         "../../../../../../logics/voice/useSettingsDraft": draftHooks,
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/description/Description": { Description: "description" },
@@ -75,7 +92,23 @@ async function fixture(context: TestContext, { hints = false }: { hints?: boolea
         "./VocabularyList.tsx": { VocabularyList: "vocabulary-list" },
         "../../../../../../logics/transcription/vocabularyTerms.ts": vocabularyTerms,
     });
-    const render = () => { runtime.render(RealtimeASRSettings); return runtime.render(RealtimeASRSettings); };
+    const { AsrServer } = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
+        "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
+        "../../../../../../logics/voice/useSettingsDraft": draftHooks,
+        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
+        "../_components/form_row/FormRow": { FormRow: "form-row" },
+        "../_components/hint/HintCheck": { HintCheck: "hint-check" },
+        "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    });
+    const component = part === "server" ? AsrServer : RealtimeASRSettings;
+    // The first drawing makes the draft; the server part draws nothing before it.
+    const render = () => {
+        runtime.render(component);
+        const tree = runtime.render(component);
+        assert.ok(tree);
+        return tree;
+    };
     const field = (label: string) => findIn(render(), node => node.type === "input" && node.props["aria-label"] === label).props;
     const changeURL = () => { field("realtime.url").onChange({ target: { value: "http://localhost:9090" } }); render(); };
     // #1111: the form saves when focus leaves it, on Enter in the address, and a choice at once.
@@ -131,8 +164,8 @@ test("the dictionary is one list, with the built-in terms the page asked for", a
     s.runtime.unmount();
 });
 
-test("the captions save by themselves: the address when focus leaves the form, not while it moves inside", async context => {
-    const s = await fixture(context);
+test("the server's address saves by itself when focus leaves the form, not while it moves inside", async context => {
+    const s = await fixture(context, { part: "server" });
     s.changeURL();
     assert.deepEqual(s.writes(), [], "typing never submits");
     // Focus moving from the address to another field of the form saves nothing yet.
@@ -173,7 +206,7 @@ test("a dictionary file read in saves at once, as a term added in the list does"
 
 test("leaving the page with an edit asks nothing first, and Escape puts the saved address back", async context => {
     // #1111, decided 4: an edit not saved yet goes with the page.
-    const s = await fixture(context);
+    const s = await fixture(context, { part: "server" });
     s.changeURL();
     for (const type of ["vrct:settings-leave", "beforeunload"]) {
         const event = { defaultPrevented: false, detail: { proceed() {} }, preventDefault() { this.defaultPrevented = true; } };
@@ -188,7 +221,7 @@ test("leaving the page with an edit asks nothing first, and Escape puts the save
 
 for (const method of ["Enter", "leaving"]) {
     test(`${method} saves the address once and waits for its answer without starting audio`, async context => {
-        const s = await fixture(context);
+        const s = await fixture(context, { part: "server" });
         s.changeURL();
         const save = () => {
             if (method === "Enter") s.field("realtime.url").onKeyDown({ key: "Enter", preventDefault() {} });
@@ -226,7 +259,7 @@ test("canonical vocabulary acknowledgement enables realtime Start", async contex
 });
 
 test("rejected and unconfirmed saves keep edits visible and say so under the form; refresh does not erase them", async context => {
-    const s = await fixture(context);
+    const s = await fixture(context, { part: "server" });
     s.changeURL();
     s.asr.settings = { ...s.asr.settings, model: "refreshed-model" };
     s.render();
@@ -308,15 +341,16 @@ for (const hints of [false, true]) test(`${hints ? "hints" : "no hints"}: the ca
     const tree = s.render();
     const heading = findIn(tree, node => node.type === "section-label");
     assert.equal(heading.props.sub, true);
-    assert.equal(heading.props.desc, "realtime.scope\nrealtime.server_help");
+    assert.equal(heading.props.desc, "realtime.scope");
     const row = (label: string) => findIn(tree, node => node.type === "form-row" && node.props.label === label).props;
-    assert.equal(row("realtime.model").description, "realtime.auto_help");
+    // The ASR model is an external server's: not shown for the bundled one (#1308 ★4).
+    assert.equal(find(tree, node => node.type === "form-row" && node.props.label === "realtime.model"), null);
     assert.equal(row("realtime.silence").description, "realtime.silence_help");
     // Following the system's default says what that does; the game audio says which output to pick.
     assert.equal(row("realtime.mic_input").description, "realtime.follow_default_help");
     assert.equal(row("realtime.speaker_input").description, "realtime.speaker_help\nrealtime.follow_default_help");
-    const check = findIn(tree, node => node.type === "hint-check").props;
-    assert.deepEqual([check.label, check.description], ["realtime.start_server", "realtime.start_server_help"]);
+    // The server and whether a main switch starts it are chosen in the page's speech.cpp part (#1266).
+    assert.equal(find(tree, node => node.type === "hint-check"), null);
     const descriptions: unknown[] = [];
     find(tree, node => { if (node.type === "description") descriptions.push(node.props.text); return false; });
     // Saving before Start is what the disabled Start waits for: it stays in sight.
@@ -327,5 +361,42 @@ for (const hints of [false, true]) test(`${hints ? "hints" : "no hints"}: the ca
     if (hints) {
         assert.ok(mark);
         assert.deepEqual([mark.props.text, mark.props.focusable], ["realtime.vocabulary_help", true]);
+    }
+});
+
+// #1298: on the bundled server, each input's languages are those of the model it uses, as the
+// catalog lists them (Mic input's too, decided on 2026-11-28): there while the server is stopped and
+// the listed models are none, with "auto" for a model that tells the language. Listening's is its own
+// model, or Mic input's when it shares it.
+test("each input's languages come from the model it uses while the server is stopped", async context => {
+    const row = (id: string, languages: string[], detects: boolean) =>
+        ({ id, target: "asr", name: id, speech: { name: id, label: id, type: "q8_0", default: true, languages, detects } });
+    const catalog = { catalog_version: "v7", models: [row("reazon-q8", ["ja"], false), row("qwen-q8", ["ja", "en"], true)] };
+    const downloaded = { "reazon-q8": { model: "/m/reazon.gguf" }, "qwen-q8": { model: "/m/qwen.gguf" } };
+    const languagesOf = async (asr: Models["asr"], server = "bundled") => {
+        const s = await fixture(context, { models: { catalog, downloaded, asr } });
+        s.asr.settings = { ...s.asr.settings, server };
+        const tree = s.render();
+        const options = (source: string) => nodesIn(findIn(tree, node => node.type === "select" && node.props["aria-label"] === `realtime.${source}_language`))
+            .filter(node => node.type === "option").map(node => node.props.value);
+        return { mic: options("mic"), speaker: options("speaker") };
+    };
+    // One model for both.
+    assert.deepEqual(await languagesOf({ model: "/m/qwen.gguf", listening_model: "" }), { mic: ["auto", "ja", "en"], speaker: ["auto", "ja", "en"] });
+    // Listening's own, beside Mic input's that cannot tell the language: no "auto" for Mic input,
+    // whose saved language is still shown.
+    assert.deepEqual(await languagesOf({ model: "/m/reazon.gguf", listening_model: "/m/qwen.gguf" }), { mic: ["ja"], speaker: ["auto", "ja", "en"] });
+    assert.deepEqual(await languagesOf({ model: "/m/reazon.gguf", listening_model: "" }), { mic: ["ja"], speaker: ["ja"] });
+    // A server of one's own lists its models itself: nothing comes from the catalog (none listed here).
+    assert.deepEqual(await languagesOf({ model: "/m/qwen.gguf", listening_model: "" }, "external"), { mic: ["ja"], speaker: ["ja"] });
+});
+
+// #1299: since #1242 Listening may have a model of its own. The texts on which model the inputs use
+// lead to the row where it is chosen, in both languages, instead of saying one model serves both.
+test("the texts on the inputs' model lead to Listening's model, in both languages", () => {
+    for (const language of ["en", "ja"]) {
+        const locale = readLocale(language);
+        const row = textAt(locale, "realtime.listening_model");
+        for (const key of ["realtime.auto_help", "model_downloads.asr_choice"]) assert.ok(textAt(locale, key).includes(row), `${language} ${key}`);
     }
 });

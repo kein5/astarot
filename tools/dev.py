@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VRCT-VOX developer commands. Python 3.11+, standard library only.
+"""ASTAROT developer commands. Python 3.11+, standard library only.
 
 doctor/check never install dependencies or enable native/model/audio tests.
 setup is the explicit dependency installation boundary; it does not install
@@ -60,7 +60,8 @@ LINT_PATHS = [
     "tools/check_voice_distribution.py", "tools/release_candidate.py", "tools/native_acceptance.py",
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
     "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/app_resources.py",
-    "tools/adr_catalog.py", "tools/rvc_worker_bench.py", "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
+    "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/rvc_worker_bench.py",
+    "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
 ]
 
 
@@ -165,6 +166,16 @@ def scopes(args):
     return GROUPS.get(args.scope, (args.scope,))
 
 
+def feature_binaries(root, crate):
+    """The binaries of a crate that build only with features (`required-features`), with those
+    features. A run of the crate without them skips these binaries and their tests (#1270)."""
+    manifest = root / crate / "Cargo.toml"
+    if not manifest.is_file():
+        return []
+    targets = tomllib.loads(manifest.read_text(encoding="utf-8")).get("bin", [])
+    return [(target["name"], target["required-features"]) for target in targets if target.get("required-features")]
+
+
 def checks_plan(args, root):
     steps = []
     selected = scopes(args)
@@ -230,6 +241,12 @@ def checks_plan(args, root):
                 # so a crate with a library runs them with cargo test --doc as before.
                 steps.append(Step(f"Cargo nextest {crate}", ["cargo", "nextest", "run", "--locked", "--offline",
                     "--manifest-path", f"{crate}/Cargo.toml", "--no-tests", "pass"]))
+                # That run skips a binary that needs features, so its tests run on their own with
+                # the features (the RVC worker, #1270). CI runs them the same way (voice-tests.yml).
+                for binary, features in feature_binaries(root, crate):
+                    steps.append(Step(f"Cargo nextest {crate} {binary}", ["cargo", "nextest", "run", "--locked",
+                        "--offline", "--manifest-path", f"{crate}/Cargo.toml", "--features", ",".join(features),
+                        "--bin", binary]))
                 if (root / crate / "src/lib.rs").is_file():
                     steps.append(Step(f"Cargo doctests {crate}", ["cargo", "test", "--doc", "--locked", "--offline",
                         "--manifest-path", f"{crate}/Cargo.toml"]))

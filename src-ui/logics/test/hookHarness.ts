@@ -6,6 +6,9 @@ import type { JSX, ReactElement } from "react";
 import * as jsx from "react/jsx-runtime";
 import clsx from "clsx";
 import { atom, createStore } from "jotai/vanilla";
+import * as settingsWindowModule from "../common/settingsWindow.ts";
+import * as noticeScopeModule from "../common/noticeScope.ts";
+import * as breakPointModule from "../common/breakPoint.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -175,6 +178,11 @@ export const kitStandIns = {
     Switch: ({ checked = false, ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type: "button", role: "switch", "aria-checked": checked, "data-state": checked ? "checked" : "unchecked",
             "data-slot": "switch", ...rest }),
+    // The kit's select is a native <select> named data-slot="native-select"; aria-invalid only while the value is wrong.
+    Select: ({ invalid = false, ...rest }: Record<string, unknown>) =>
+        jsx.jsx("select", { "data-slot": "native-select", "aria-invalid": invalid || undefined, ...rest }),
+    SelectOption: (props: Record<string, unknown>) => jsx.jsx("option", { "data-slot": "native-select-option", ...props }),
+    SelectOptGroup: (props: Record<string, unknown>) => jsx.jsx("optgroup", { "data-slot": "native-select-optgroup", ...props }),
     // The kit's toggle is Radix's: a <button> whose aria-pressed and data-state follow pressed; the
     // accent tone and the regular size unless asked.
     Toggle: ({ pressed = false, tone = "accent", size = "regular", ...rest }: Record<string, unknown>) =>
@@ -188,12 +196,130 @@ export const kitStandIns = {
     PopoverAnchor: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "popover-anchor", ...props }),
     PopoverContent: ({ portal: _portal, inset: _inset, ...rest }: Record<string, unknown>) =>
         jsx.jsx("div", { "data-slot": "popover-content", ...rest }),
+    // The kit's progress bar is the system's <progress> named data-slot="progress"; no value, no amount (indeterminate).
+    Progress: (props: Record<string, unknown>) => jsx.jsx("progress", { "data-slot": "progress", ...props }),
+    // The kit's Item list: a <ul> of <li> rows, each with the look it asked for (data-variant,
+    // data-size); a mark drawn for a state is hidden from screen readers, as its words say it.
+    ItemGroup: ({ variant = "default", size = "default", ...rest }: Record<string, unknown>) =>
+        jsx.jsx("ul", { "data-slot": "item-group", "data-variant": variant, "data-size": size, ...rest }),
+    Item: ({ variant = "default", size = "default", ...rest }: Record<string, unknown>) =>
+        jsx.jsx("li", { "data-slot": "item", "data-variant": variant, "data-size": size, ...rest }),
+    ItemMedia: ({ state, ...rest }: Record<string, unknown>) =>
+        jsx.jsx("div", { "data-slot": "item-media", "data-state": state, "aria-hidden": state ? "true" : undefined, ...rest }),
+    ItemContent: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "item-content", ...props }),
+    ItemTitle: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "item-title", ...props }),
+    ItemDescription: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "item-description", ...props }),
+    ItemActions: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "item-actions", ...props }),
+    // The kit's card: a <div>, or an <li> when it is one item of a list; the one in use asks for the active look.
+    Card: ({ as, active = false, ...rest }: Record<string, unknown>) =>
+        jsx.jsx(as === "li" ? "li" : "div", { "data-slot": "card", "data-active": active, ...rest }),
+    CardHeader: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "card-header", ...props }),
+    CardTitle: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "card-title", ...props }),
+    CardDescription: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "card-description", ...props }),
+    CardContent: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "card-content", ...props }),
+    CardFooter: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "card-footer", ...props }),
+    // The kit's badge: a <span> with its words, a neutral outline unless it asks for another look.
+    Badge: ({ tone = "neutral", variant = "outline", mark, ...rest }: Record<string, unknown>) =>
+        jsx.jsx("span", { "data-slot": "badge", "data-tone": tone, "data-variant": variant, "data-mark": mark, ...rest }),
+    // The kit's confirmation inside a row: the root draws only what it holds; the trigger is a
+    // Button in the row's look; the content a named group; the way back a plain Button that takes
+    // the focus; the removal a danger Button.
+    InlineConfirm: ({ children }: Record<string, unknown>) => children,
+    InlineConfirmTrigger: ({ tone = "plain", size = "regular", type = "button", ...rest }: Record<string, unknown>) =>
+        jsx.jsx("button", { type, "data-slot": "button", "data-tone": tone, "data-size": size, ...rest }),
+    InlineConfirmContent: (props: Record<string, unknown>) => jsx.jsx("div", { role: "group", "data-slot": "inline-confirm-content", ...props }),
+    InlineConfirmDescription: (props: Record<string, unknown>) => jsx.jsx("p", { "data-slot": "inline-confirm-description", ...props }),
+    InlineConfirmCancel: ({ size = "regular", type = "button", ...rest }: Record<string, unknown>) =>
+        jsx.jsx("button", { type, autoFocus: true, "data-slot": "button", "data-tone": "plain", "data-size": size, ...rest }),
+    InlineConfirmAction: ({ size = "regular", type = "button", ...rest }: Record<string, unknown>) =>
+        jsx.jsx("button", { type, "data-slot": "button", "data-tone": "danger", "data-size": size, ...rest }),
+    // The kit's textarea is a <textarea> named data-slot="textarea", marked as the text field is, in a form's shape unless it fills its
+    // screen, with a frame of its own unless it sits in its screen's frame.
+    Textarea: ({ invalid = false, mono = false, fill = false, inFrame = false, ...rest }: Record<string, unknown>) =>
+        jsx.jsx("textarea", { "data-slot": "textarea", "aria-invalid": invalid || undefined, "data-mono": mono, "data-fill": fill,
+            "data-in-frame": inFrame, ...rest }),
+    // The kit's choice card: a <label> round a native radio, what the card shows and the choice's name.
+    ChoiceCard: ({ title, children, className, ...input }: Record<string, unknown>) =>
+        jsx.jsxs("label", { "data-slot": "field-label", className, children: [
+            jsx.jsx("input", { "data-slot": "radio-group-item", ...input, type: "radio" }), children,
+            jsx.jsx("span", { "data-slot": "field-title", children: title })] }),
+    // The kit's searchable choice (#1369): its button, a combobox named data-slot="combobox-trigger",
+    // usable and not waiting unless told; its choices, its value and what it calls back stay among
+    // its props, read by a test from the element the screen draws.
+    Combobox: ({ busy = false, disabled = false, ...rest }: Record<string, unknown>) =>
+        jsx.jsx("button", { type: "button", role: "combobox", "data-slot": "combobox-trigger", busy, disabled, ...rest }),
+    // The kit's dialog is a <dialog> named data-slot="dialog-content"; open and onOpenChange are the
+    // owner's, read by a test from the element the screen draws, and do not reach the <dialog>.
+    Dialog: ({ open: _open, onOpenChange: _onOpenChange, ...rest }: Record<string, unknown>) =>
+        jsx.jsx("dialog", { "data-slot": "dialog-content", ...rest }),
+    DialogHeader: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "dialog-header", ...props }),
+    DialogTitle: (props: Record<string, unknown>) => jsx.jsx("h2", { "data-slot": "dialog-title", ...props }),
+    DialogDescription: (props: Record<string, unknown>) => jsx.jsx("p", { "data-slot": "dialog-description", ...props }),
+    DialogFooter: (props: Record<string, unknown>) => jsx.jsx("div", { "data-slot": "dialog-footer", ...props }),
+    // The kit's entrance of a surface a screen shows itself: nothing moves without a page, and it
+    // keeps no hook of its own, so a screen's own hooks keep their places. A test that reads which
+    // surface a screen asks for hands in its own.
+    useAppear: () => undefined,
+};
+
+// A module as the harness builds it: a function of require and exports (harnessModules.ts).
+const buildModule = async (url: URL): Promise<(...args: unknown[]) => unknown> => {
+    const built: unknown = Reflect.get(await import(/* @vite-ignore */ `${url.href}?${HARNESS_QUERY}`), "default");
+    if (typeof built !== "function") throw new TypeError(`${url.pathname} did not build into a function`);
+    return built as (...args: unknown[]) => unknown;
+};
+const run = (built: (...args: unknown[]) => unknown, require: (name: string) => unknown) => {
+    const exports: Record<string, unknown> = {};
+    Reflect.apply(built, undefined, [require, exports]);
+    return exports;
+};
+
+// The settings openers every window shares (#1236), unless the test hands in its own. Outside the
+// app the settings open in-page, so the real modules are used: settingsWindow.ts and noticeScope.ts
+// as they are, and useOpenSettings with its showSetting built here on the test's own stand-ins (its
+// @store, and a revealSetting or useOcrSetup it gave under any path), so a test of a module that
+// opens the settings sees the tab, the page and the setting as before.
+const settingsOpeners = (async () => ({
+    useOpenSettings: await buildModule(new URL("../common/useOpenSettings.ts", import.meta.url)),
+    useIsOpenedConfigPage: await buildModule(new URL("../common/useIsOpenedConfigPage.ts", import.meta.url)),
+    showSetting: await buildModule(new URL("../common/showSetting.ts", import.meta.url)),
+}))();
+const named = (name: string, module: string) => new RegExp(`(^|/)${module}(\\.[jt]sx?)?$`).test(name);
+const sharedModule = (name: string, dependencies: Record<string, unknown>,
+    openers: Awaited<typeof settingsOpeners>): unknown => {
+    if (named(name, "settingsWindow")) return settingsWindowModule;
+    if (named(name, "noticeScope")) return noticeScopeModule;
+    if (named(name, "breakPoint")) return breakPointModule;
+    if (!named(name, "useOpenSettings") && !named(name, "showSetting")) return undefined;
+    // A stand-in the test gave for a module of that name, wherever it imported it from.
+    const given = (module: string) => Object.entries(dependencies).find(([key]) => named(key, module))?.[1];
+    const record = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null ? { ...value } : {};
+    const require = (dependency: string): unknown => {
+        // The test's @store; a test that does not look at the settings' tab gives none.
+        if (dependency === "@store") return { useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: () => {} }),
+            ...record(dependencies["@store"]) };
+        if (named(dependency, "settingsWindow")) return settingsWindowModule;
+        if (named(dependency, "useIsOpenedConfigPage")) {
+            // The test's own, when it gave one in @logics_common; else the real one over its @store.
+            const common = record(dependencies["@logics_common"]).useIsOpenedConfigPage;
+            if (typeof common !== "function") return run(openers.useIsOpenedConfigPage, require);
+            return { useIsOpenedConfigPage: () => {
+                const hook = record(common());
+                return { ...hook, setIsOpenedConfigPage: hook.setIsOpenedConfigPage ?? hook.updateIsOpenedConfigPage };
+            } };
+        }
+        if (named(dependency, "showSetting")) return given("showSetting") ?? run(openers.showSetting, require);
+        if (named(dependency, "revealSetting")) return { revealSetting: () => {}, ...record(given("revealSetting")) };
+        if (named(dependency, "useOcrSetup")) return { OCR_MODELS_SETTING_ID: "ocr_models", focusOcrModels: () => {}, ...record(given("useOcrSetup")) };
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    };
+    return run(named(name, "useOpenSettings") ? openers.useOpenSettings : openers.showSetting, require);
 };
 
 export async function loadModule<M = Record<string, unknown>>(url: URL, runtime: HookRuntime, imports: Record<string, unknown> = {}): Promise<M> {
     // Vite builds the source into a function of require and exports (harnessModules.ts).
-    const built: unknown = Reflect.get(await import(/* @vite-ignore */ `${url.href}?${HARNESS_QUERY}`), "default");
-    if (typeof built !== "function") throw new TypeError(`${url.pathname} did not build into a function`);
+    const built = await buildModule(url);
+    const openers = await settingsOpeners;
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) }, [HOT_DEPENDENCY]: undefined, ...imports };
@@ -213,11 +339,11 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         const base = name.replace(/\.[jt]sx?$/, "");
         const alias = [base, `${base}.js`, `${base}.jsx`, `${base}.ts`, `${base}.tsx`].find(key => key in dependencies);
         if (alias !== undefined && /^\.\.?\//.test(name)) return dependencies[alias];
+        const shared = /^\.\.?\//.test(name) ? sharedModule(name, dependencies, openers) : undefined;
+        if (shared !== undefined) return shared;
         throw new Error(`Unexpected dependency: ${name}`);
     };
-    const exports: Record<string, unknown> = {};
-    Reflect.apply(built, undefined, [require, exports]);
-    return loaded<M>(exports);
+    return loaded<M>(run(built, require));
 }
 
 // A value a test gives the code under test without the declared type: test data with only the
