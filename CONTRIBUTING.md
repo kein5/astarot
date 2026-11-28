@@ -114,10 +114,12 @@ CI checks the commits of every pull request, and the commits pushed to `develop`
 
 [`CHANGELOG.md`](CHANGELOG.md) is the record of what each stable release changed. A stable section covers everything since the previous stable release, its betas included, so betas get no section of their own; their changes are in their GitHub pre-release notes. The section is written once, when the stable release is prepared, not on every commit. Do not edit it in a feature branch.
 
+`CHANGELOG.md` is in English only, and so are the release notes from 0.7.0 (decision of 2026-11-29). The notes up to 0.6.0 keep their Japanese versions as they are.
+
 ### Preparing a release
 
 1. Set the version in `package.json` (`X.Y.Z-beta.N` on `develop`, `X.Y.Z` on a `release/X.Y.Z` branch) and run `npm run update-version`.
-2. For a stable release only, run `npm run changelog` (`python tools/changelog.py write`). It reads the commits since the previous stable release tag through Cocogitto and adds the version's section at the top of `CHANGELOG.md`, naming the betas it includes. Read the section; if a line is unclear, fix it in the file. In the Japanese version of the file it also adds a frame of the same section: the headings and the fixed sentences are in Japanese, and the summaries and notes stay in English for you to translate. Remove the comment at the top of the frame when the translation is done. A Japanese section that is already there is never replaced, even with `--force`; add the lines of new commits to it by hand. The tool will not overwrite a section that differs from what it would write unless you pass `--force`. For a beta, skip this step; `write` refuses a beta.
+2. For a stable release only, run `npm run changelog` (`python tools/changelog.py write`). It reads the commits since the previous stable release tag through Cocogitto and adds the version's section at the top of `CHANGELOG.md`, naming the betas it includes. Read the section; if a line is unclear, fix it in the file. The tool will not overwrite a section that differs from what it would write unless you pass `--force`. For a beta, skip this step; `write` refuses a beta.
 3. Commit as `chore(release): version X.Y.Z` and open the pull request. Release pull requests to `main` fail if the section is missing.
 4. For a stable release, merging the release pull request into `main` starts "Start ASTAROT release draft": it builds the Linux and Windows candidates at the merge commit (or uses successful manual ones already there) and then runs "Prepare verified ASTAROT release draft" with them, which checks them as before and makes a draft only. For a beta, build the candidates and run "Prepare verified ASTAROT release draft" by hand, or run "Start ASTAROT release draft" on `develop` ([release candidates](docs/voice-stack/release-candidates.md#下書きを作る)). A stable draft's notes are made from its CHANGELOG section; a beta's from its commits since the previous release tag. Run `python tools/changelog.py print` or `release-notes` to see them beforehand.
 5. Before publishing the draft, check that its tag is `vX.Y.Z` and that it targets the commit the candidates were built from, and replace its body with the release notes in `docs/release-notes/X.Y.Z.md` ([format](docs/release-notes/README.md)). Publishing creates the `vX.Y.Z` tag, which cannot be moved afterwards. To start that file, run `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`): it lays out the headings of the format and lists the pull requests merged since the previous stable release, sorted as in the CHANGELOG section, for you to rewrite. It never overwrites an existing file.
@@ -156,7 +158,7 @@ Release commits (`chore(release): ...`) and merge commits are left out. The same
 
 ### GitHub Releases
 
-The CHANGELOG section is the full list of a stable release; the GitHub release helps users decide whether to update. Its text is written by hand in `docs/release-notes/X.Y.Z.md`. From 0.5.0 it opens with two to four sentences on the biggest change, then gives each change that matters to users its own heading (one emoji and a short title), written in plain paragraphs with lists only where they help; the upgrade notes and known issues come last among these. It ends with one heading for internal changes, a short list in technical terms with the pull request number on each line. The format is in [docs/release-notes/README.md](docs/release-notes/README.md). The draft that `tools/changelog.py` starts (Highlights, Upgrade Notes, Known Issues and the changes) is replaced with these notes before publishing. Keep the two consistent: change the CHANGELOG first, then the release text.
+The CHANGELOG section is the full list of a stable release; the GitHub release helps users decide whether to update. Its text is written by hand in `docs/release-notes/X.Y.Z.md`, in English only from 0.7.0. From 0.5.0 it opens with two to four sentences on the biggest change, then gives each change that matters to users its own heading (one emoji and a short title), written in plain paragraphs with lists only where they help; the upgrade notes and known issues come last among these. It ends with one heading for internal changes, a short list in technical terms with the pull request number on each line. The format is in [docs/release-notes/README.md](docs/release-notes/README.md). The draft that `tools/changelog.py` starts (Highlights, Upgrade Notes, Known Issues and the changes) is replaced with these notes before publishing. Keep the two consistent: change the CHANGELOG first, then the release text.
 
 ### Troubleshooting
 
@@ -297,10 +299,12 @@ CI はすべての PR のコミットと、`develop` と `main` に push した�
 
 [`CHANGELOG.md`](CHANGELOG.md) は正式版ごとに何が変わったかの記録です。正式版の節には前の正式版からの変更を、その間のベータの分も含めてすべて載せます。そのためベータには自分の節がなく、ベータの変更は GitHub のプレリリースのノートにあります。節はコミットのたびに書くのではなく正式版を準備するときに一度だけ書きます。機能のブランチでは編集しません。
 
+`CHANGELOG.md` は英語だけで書きます。リリースノートも 0.7.0 から英語だけです（2026-11-29 の決定）。0.6.0 までのノートの日本語版は、そのまま残します。
+
 ### リリースの準備
 
 1. `package.json` の版を設定し（`develop` では `X.Y.Z-beta.N`、`release/X.Y.Z` ブランチでは `X.Y.Z`）、`npm run update-version` を実行します。
-2. 正式版のときだけ `npm run changelog`（`python tools/changelog.py write`）を実行します。このコマンドは前の正式版のタグからのコミットを Cocogitto で読み、その版の節を `CHANGELOG.md` の先頭に足します。節には含まれるベータの名前も入ります。足された節を読み、分かりにくい行があればファイルの中で直します。ファイルの日本語版には、同じ節の枠も足します。見出しと決まった文は日本語で、要約と注記は英語のままなので、日本語に訳します。訳し終えたら、枠の先頭のコメントを消します。すでにある日本語の節は、`--force` を付けても置き換えません。足したコミットの行は手で足します。道具は自分が書く内容と違う節を `--force` を付けない限り上書きしません。ベータではこの手順を飛ばします。`write` はベータを拒否します。
+2. 正式版のときだけ `npm run changelog`（`python tools/changelog.py write`）を実行します。このコマンドは前の正式版のタグからのコミットを Cocogitto で読み、その版の節を `CHANGELOG.md` の先頭に足します。節には含まれるベータの名前も入ります。足された節を読み、分かりにくい行があればファイルの中で直します。道具は自分が書く内容と違う節を `--force` を付けない限り上書きしません。ベータではこの手順を飛ばします。`write` はベータを拒否します。
 3. `chore(release): version X.Y.Z` としてコミットし、PR を開きます。`main` へのリリースの PR は節がないと失敗します。
 4. 正式版ではリリースの PR を `main` に統合すると「Start ASTAROT release draft」が始まります。このワークフローはマージコミットで Linux と Windows の候補をビルドし（手で動かして成功した候補がすでにあればそれを使います）、その候補で「Prepare verified ASTAROT release draft」を実行します。「Prepare verified ASTAROT release draft」は、これまでと同じように候補を検査し、下書きだけを作ります。ベータでは候補をビルドして「Prepare verified ASTAROT release draft」を手で実行するか、`develop` で「Start ASTAROT release draft」を実行します（[配布候補とリリース下書き](docs/voice-stack/release-candidates.md#下書きを作る)）。正式版の下書きのノートはその CHANGELOG の節から、ベータのノートは前のリリースのタグからのコミットから作ります。前もって見るときは `python tools/changelog.py print` か `release-notes` を実行します。
 5. 下書きを公開する前に、タグが `vX.Y.Z` であることと、候補をビルドしたコミットを指していることを確かめます。そして本文を `docs/release-notes/X.Y.Z.md` のリリースノートに置き換えます（[書式](docs/release-notes/README.md)）。公開すると `vX.Y.Z` のタグができ、あとから動かせません。このファイルを書き始めるときは `python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）を実行します。このコマンドは書式の見出しを並べ、前の正式版から統合した PR を CHANGELOG の節と同じ分け方で一覧にします。それを書き直します。このコマンドは既存のファイルを決して上書きしません。
@@ -339,7 +343,7 @@ CI はすべての PR のコミットと、`develop` と `main` に push した�
 
 ### GitHub のリリース
 
-CHANGELOG の節は正式版の変更をすべて並べた一覧で、GitHub のリリースは利用者が更新するかどうかを決める助けになります。その文章は `docs/release-notes/X.Y.Z.md` に手で書きます。0.5.0 からはいちばん大きな変更についての 2〜4 文で始めます。続いて、利用者にとって意味のある変更ごとに見出し（絵文字 1 つと短い題）を立て、普通の段落で書きます。箇条書きは役に立つところでだけ使います。これらの見出しの最後には更新するときの注意と既知の問題を置きます。最後に内部の変更の見出しを 1 つ置き、技術の言葉で短い一覧を書きます。一覧の各行には PR の番号を付けます。書式は [docs/release-notes/README.md](docs/release-notes/README.md) にあります。`tools/changelog.py` が作り始める下書き（Highlights、Upgrade Notes、Known Issues と変更）は、公開の前にこのノートで置き換えます。2 つは食い違わないようにします。先に CHANGELOG を直し、次にリリースの文章を直します。
+CHANGELOG の節は正式版の変更をすべて並べた一覧で、GitHub のリリースは利用者が更新するかどうかを決める助けになります。その文章は `docs/release-notes/X.Y.Z.md` に手で書き、0.7.0 からは英語だけで書きます。0.5.0 からはいちばん大きな変更についての 2〜4 文で始めます。続いて、利用者にとって意味のある変更ごとに見出し（絵文字 1 つと短い題）を立て、普通の段落で書きます。箇条書きは役に立つところでだけ使います。これらの見出しの最後には更新するときの注意と既知の問題を置きます。最後に内部の変更の見出しを 1 つ置き、技術の言葉で短い一覧を書きます。一覧の各行には PR の番号を付けます。書式は [docs/release-notes/README.md](docs/release-notes/README.md) にあります。`tools/changelog.py` が作り始める下書き（Highlights、Upgrade Notes、Known Issues と変更）は、公開の前にこのノートで置き換えます。2 つは食い違わないようにします。先に CHANGELOG を直し、次にリリースの文章を直します。
 
 ### うまくいかないとき
 
