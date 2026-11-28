@@ -31,28 +31,29 @@ astarot-app-identity = { path = "../app-identity" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-17"] }
 # The process's one ONNX Runtime library and environment, shared with local translation.
 astarot-onnx-runtime = { path = "../onnx-runtime", default-features = false }
-png = "0.18"
-serde = { version = "1", features = ["derive"] }
+png = "=0.18.1"
+serde = { version = "=1.0.229", features = ["derive"] }
 # Only `ocr-read` writes JSON. The tests parse the reference floats exactly (below); the
 # feature stays out of normal builds so that an application using this crate keeps its own
 # float parsing.
-serde_json = "1"
-sha2 = "0.10"
-caseless = "0.2"
-thiserror = "2"
+serde_json = "=1.0.154"
+sha2 = "=0.10.9"
+caseless = "=0.2.2"
+thiserror = "=2.0.21"
 # python-bidi 0.6.11 (what RapidOCR reorders Arabic with) wraps this exact version.
 unicode-bidi = "=0.3.15"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", default-features = false, features = ["randr"] }
-libloading = "0.8"
+x11rb = { version = "=0.13.2", default-features = false, features = ["randr"] }
+# The version `ort` loads ONNX Runtime with (#1353).
+libloading = "=0.9.1"
 astarot-openvr-client = { path = "../openvr-client" }
 
 [target.'cfg(windows)'.dependencies]
-libloading = "0.8"
+libloading = "=0.9.1"
 # The process's one OpenVR connection, shared with the VR overlay.
 astarot-openvr-client = { path = "../openvr-client" }
-windows = { version = "0.62", features = [
+windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Direct3D",
@@ -66,7 +67,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 
 [profile.dev]
 opt-level = 2
