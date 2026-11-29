@@ -466,7 +466,7 @@ impl Log {
 
     /// A failure by its code and why it happened (#1350): `CODE: origin: reason (detail)`. A
     /// cause holds fixed names and numbers only, never the text or the value that caused it.
-    pub fn diagnostic(&self, code: crate::errors::UiErrorCode, cause: &crate::errors::DiagnosticCause) {
+    pub fn diagnostic(&self, code: impl std::fmt::Display, cause: &crate::errors::DiagnosticCause) {
         self.error(&format!("{code}: {cause}"));
     }
 }

@@ -189,6 +189,7 @@ name = "astarot-audio-routing"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-error-codes",
  "astarot-ops",
  "libc",
  "pipewire",

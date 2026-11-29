@@ -143,7 +143,7 @@ pub struct Voice {
 struct Token<'a>(&'a CancelToken);
 
 fn speech_error(error: SpeechError) -> astarot_audio_routing::Error {
-    astarot_audio_routing::Error::speech(error.code())
+    astarot_audio_routing::Error::reported_speech(error.code())
 }
 
 impl PlaybackToken for Token<'_> {
@@ -170,7 +170,7 @@ impl PlaybackToken for Token<'_> {
 }
 
 fn tts_error(error: astarot_audio_routing::Error) -> TtsError {
-    if error.kind == astarot_audio_routing::Kind::Speech { TtsError::Speech(SpeechError::from_code(&error.code)) } else { TtsError::Output }
+    if error.kind() == astarot_audio_routing::Kind::Speech { TtsError::Speech(SpeechError::from_code(error.code())) } else { TtsError::Output }
 }
 
 /// A device output as the speech bus's sink.
@@ -971,7 +971,7 @@ impl Voice {
             self.direct.stop();
         }
         if let Err(error) = self.route.configure(settings.routing == "managed", Duration::from_secs(3), self.gate_suppresses_direct(&settings)) {
-            return refused(409, &error.code);
+            return refused(409, error.code());
         }
         self.apply_direct_policy(&settings);
         let _ = core.config().set(SETTINGS_KEY, settings.to_value());
@@ -1089,7 +1089,7 @@ impl Voice {
     fn resume(&self) -> Reply {
         match self.route.resume() {
             Ok(()) => ok(self.route_status()),
-            Err(error) => refused(409, &error.code),
+            Err(error) => refused(409, error.code()),
         }
     }
 }

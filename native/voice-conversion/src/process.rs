@@ -20,6 +20,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use astarot_audio_routing::{Code, Group};
 use astarot_audio_routing::graph::Endpoint;
 use astarot_audio_routing::managed_vc::{self, ManagedVcDevices};
 use astarot_audio_routing::monitor::{MonitorFactory, MonitorOptions, MonitorSpec, MonitorTee};
@@ -98,10 +99,10 @@ impl VcRoute for DeviceRoute {
         astarot_audio_routing::windows_route::INPUT_BLOCKS
     }
     fn bind(&self, source: &Endpoint, wait: bool) -> Result<Endpoint, String> {
-        self.route.bind(source, wait).map_err(|e| e.code)
+        self.route.bind(source, wait).map_err(|e| e.code().to_owned())
     }
     fn output(&self, sink: &Endpoint) -> Result<Box<dyn Output>, String> {
-        Ok(Box::new(self.route.output(sink).map_err(|e| e.code)?))
+        Ok(Box::new(self.route.output(sink).map_err(|e| e.code().to_owned())?))
     }
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
         self.devices.capture(source, callbacks)
@@ -142,10 +143,10 @@ impl VcRoute for ManagedRoute {
         managed_vc::INPUT_BLOCKS
     }
     fn bind(&self, source: &Endpoint, wait: bool) -> Result<Endpoint, String> {
-        self.devices.bind(source, wait).map_err(|e| e.code)
+        self.devices.bind(source, wait).map_err(|e| e.code().to_owned())
     }
     fn output(&self, sink: &Endpoint) -> Result<Box<dyn Output>, String> {
-        self.devices.open_output(sink).map_err(|e| e.code)
+        self.devices.open_output(sink).map_err(|e| e.code().to_owned())
     }
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
         self.devices.capture(source, callbacks)
@@ -765,7 +766,7 @@ impl Deadline<'_> {
 impl PlaybackToken for Deadline<'_> {
     fn check(&self) -> astarot_audio_routing::Result<()> {
         self.token.check()?;
-        self.fresh().map_err(astarot_audio_routing::Error::speech)
+        self.fresh().map_err(astarot_audio_routing::Error::reported_speech)
     }
     fn is_set(&self) -> bool {
         self.token.is_set()
@@ -834,22 +835,28 @@ fn offer_monitor(shared: &Arc<Shared>, converted: &[u8], start_ns: i64) {
 /// `_capture_failed`: how a capture's failure ends the conversion. One of the capture's fixed
 /// codes is shown as it is, as Python showed it (the settings explain some of them); a code it
 /// does not know, or its generic `asr_capture_failed`, is `vc_capture_failed`. A conversion's own
-/// code (`vc_*`) is kept.
+/// code ([`Group::Conversion`]) is kept. The code is what the capture said, read back against the
+/// route's table of codes.
 fn capture_failure(code: &str) -> String {
-    if code.starts_with("vc_") {
-        return code.to_owned();
-    }
-    match astarot_audio_routing::windows_route::capture_code(code) {
-        "asr_capture_failed" => "vc_capture_failed".to_owned(),
-        known => known.to_owned(),
+    match Code::from_wire(code) {
+        Some(own) if own.group() == Group::Conversion => own.as_str().to_owned(),
+        _ => match astarot_audio_routing::windows_route::capture_code(code) {
+            "asr_capture_failed" => "vc_capture_failed".to_owned(),
+            known => known.to_owned(),
+        },
     }
 }
 
+/// How an output's failure ends the conversion: a code of the conversion, the source bridge or
+/// the output is shown as it is; any other is `vc_worker_failed`, with the output's own code left
+/// in the diagnostic log.
 fn code_of(error: astarot_audio_routing::Error) -> String {
-    if error.code.starts_with("vc_") || error.code.starts_with("source_bridge_") || error.code.starts_with("output_") {
-        error.code
-    } else {
-        "vc_worker_failed".into()
+    match error.group() {
+        Group::Conversion | Group::SourceBridge | Group::Output => error.code().to_owned(),
+        Group::Capture | Group::Other => {
+            astarot_audio_routing::report::shown_as("voice_conversion.output", "vc_worker_failed", &error);
+            "vc_worker_failed".into()
+        }
     }
 }
 
@@ -947,7 +954,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         }
     }
     cancelled(shared)?;
-    lock(&capture).start().map_err(|e| capture_failure(&e.code))?;
+    lock(&capture).start().map_err(|e| capture_failure(e.code()))?;
     {
         let mut state = lock(&shared.state);
         cancelled(shared)?;
@@ -1079,7 +1086,7 @@ mod tests {
             unreachable!("a session without a sink captures nothing")
         }
         fn monitor_factory(&self) -> astarot_audio_routing::monitor::MonitorFactory {
-            std::sync::Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::speech("monitor_output_missing")))
+            std::sync::Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::reported_speech("monitor_output_missing")))
         }
     }
 
@@ -1195,6 +1202,23 @@ mod tests {
         assert!(end <= arrived, "the block ends {} ns in the future", end - arrived);
         assert_eq!(end - start, 40_000_000);
         crate::protocol::require_fresh(end, arrived, crate::protocol::DEVICE_MAX_AGE_NS).expect("the block is fresh when it is queued");
+    }
+
+    #[test]
+    fn an_output_failure_keeps_a_code_of_the_conversion_the_bridge_or_the_output_only() {
+        use astarot_audio_routing::{Code, Error};
+        for (error, shown) in [
+            (Error::new(Code::VcOutputFailed), "vc_output_failed"),
+            (Error::new(Code::SourceBridgeOutputFailed), "source_bridge_output_failed"),
+            (Error::new(Code::OutputDisconnected), "output_disconnected"),
+            // The playback token's own code, reported through the route's error.
+            (Error::reported_speech("vc_block_expired"), "vc_block_expired"),
+            (Error::new(Code::ManagedSetupTimeout), "vc_worker_failed"),
+            (Error::new(Code::AsrCaptureStalled), "vc_worker_failed"),
+            (Error::reported_speech("request_timeout"), "vc_worker_failed"),
+        ] {
+            assert_eq!(super::code_of(error.clone()), shown, "{error}");
+        }
     }
 
     #[test]

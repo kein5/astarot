@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::monitor::MonitorTee;
 use crate::sync::{lock, monotonic, monotonic_ns, Event};
 
@@ -44,7 +45,8 @@ type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
 struct TokenState {
     started: bool,
-    reason: String,
+    /// Why the token was cancelled: this crate's code, or the reason another crate gave.
+    reason: Error,
 }
 
 /// Cancellation with an optional start deadline.
@@ -69,33 +71,35 @@ impl CancelToken {
     }
 
     pub fn with_clock(start_deadline: Option<f64>, clock: Clock) -> Self {
-        Self { event: Event::new(), state: Mutex::new(TokenState { started: false, reason: "cancelled".into() }), start_deadline, clock }
+        Self { event: Event::new(), state: Mutex::new(TokenState { started: false, reason: Error::new(Code::Cancelled) }), start_deadline, clock }
     }
 
     pub fn cancel(&self) {
-        self.cancel_with("cancelled");
+        let mut state = lock(&self.state);
+        self.cancel_locked(&mut state, Error::new(Code::Cancelled));
     }
 
+    /// Cancels with another crate's reason, a fixed code of its own (`voice_audition_timeout`).
     pub fn cancel_with(&self, reason: &str) {
         let mut state = lock(&self.state);
-        self.cancel_locked(&mut state, reason);
+        self.cancel_locked(&mut state, Error::reported_speech(reason));
     }
 
-    fn cancel_locked(&self, state: &mut TokenState, reason: &str) {
+    fn cancel_locked(&self, state: &mut TokenState, reason: Error) {
         if !self.event.is_set() {
-            state.reason = reason.to_owned();
+            state.reason = reason;
             self.event.set();
         }
     }
 
     fn expire_start_locked(&self, state: &mut TokenState) {
         if !state.started && self.start_deadline.is_some_and(|deadline| (self.clock)() >= deadline) {
-            self.cancel_locked(state, "speech_expired");
+            self.cancel_locked(state, Error::new(Code::SpeechExpired));
         }
     }
 
     pub fn reason(&self) -> String {
-        lock(&self.state).reason.clone()
+        lock(&self.state).reason.code().to_owned()
     }
 }
 
@@ -104,7 +108,7 @@ impl PlaybackToken for CancelToken {
         let mut state = lock(&self.state);
         self.expire_start_locked(&mut state);
         if self.event.is_set() {
-            return Err(Error::speech(state.reason.clone()));
+            return Err(state.reason.clone());
         }
         Ok(())
     }
@@ -138,7 +142,7 @@ impl PlaybackToken for CancelToken {
                 let result = write();
                 if let Ok(count) = result {
                     if count == 0 || count > pcm.len() {
-                        return Err(Error::speech("output_write_invalid"));
+                        return Err(Error::new(Code::OutputWriteInvalid));
                     }
                     // Only written audible bytes end the start deadline.
                     if pcm[..count].iter().any(|&b| b != 0) {
@@ -166,7 +170,7 @@ pub type OutputFactory = Box<dyn Fn(&str, u32, u16) -> Result<Box<dyn Output>> +
 /// The OS output for `device`; an empty device is refused, never the default.
 pub fn open_output(device: &str, rate: u32, channels: u16) -> Result<Box<dyn Output>> {
     if device.is_empty() {
-        return Err(Error::speech("output_not_selected"));
+        return Err(Error::new(Code::OutputNotSelected));
     }
     // Decision 62 (c): speech that cannot keep up with the output plays silence where it ran dry
     // and goes on, instead of ending with `output_underflow` (Python's PortAudio
@@ -182,7 +186,7 @@ pub fn open_output(device: &str, rate: u32, channels: u16) -> Result<Box<dyn Out
     #[cfg(not(any(windows, all(target_os = "linux", feature = "pipewire"))))]
     {
         let _ = (rate, channels);
-        Err(Error::speech("unsupported_platform"))
+        Err(Error::new(Code::UnsupportedPlatform))
     }
 }
 
@@ -214,7 +218,7 @@ impl AudioRouter {
                 token.check()?;
                 let current = (frame.sample_rate, frame.channels);
                 if format.is_some_and(|format| format != current) {
-                    return Err(Error::speech("format_changed"));
+                    return Err(Error::new(Code::FormatChanged));
                 }
                 let output = match &mut sink {
                     Some(output) => output,

@@ -18,6 +18,7 @@ use windows::Win32::System::Com::CLSCTX_ALL;
 
 use super::{enumerator, find_by_identity, Com};
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::sync::{audio_op_lock, Worker};
 use crate::windows_route::{Capture, CaptureCallbacks};
 
@@ -49,10 +50,10 @@ fn open(identity: &str) -> Result<Stream> {
     let device = {
         let _lock = audio_op_lock().lock();
         let enumerator = enumerator()?;
-        find_by_identity(&enumerator, eCapture, identity).map_err(|_| Error::runtime("source_bridge_capture_failed"))?
+        find_by_identity(&enumerator, eCapture, identity).map_err(|_| Error::new(Code::SourceBridgeCaptureFailed))?
     };
     let format = WAVEFORMATEX { wFormatTag: WAVE_FORMAT_PCM as u16, nChannels: 1, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 2, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
-    let failed = |_| Error::runtime("source_bridge_capture_failed");
+    let failed = |_| Error::new(Code::SourceBridgeCaptureFailed);
     unsafe {
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(failed)?;
         client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, BUFFER_DURATION, 0, &format, None).map_err(failed)?;
@@ -63,7 +64,7 @@ fn open(identity: &str) -> Result<Stream> {
 }
 
 fn read(stream: &Stream, on_audio: &mut dyn FnMut(&[u8]) -> bool) -> Result<bool> {
-    let failed = |_| Error::runtime("source_bridge_capture_failed");
+    let failed = |_| Error::new(Code::SourceBridgeCaptureFailed);
     unsafe {
         loop {
             let packet = stream.reader.GetNextPacketSize().map_err(failed)?;
@@ -143,16 +144,16 @@ fn open_device(target: &DeviceTarget, loopback: bool) -> Result<DeviceStream> {
     let device = {
         let _lock = audio_op_lock().lock();
         let enumerator = enumerator()?;
-        let missing = |_| Error::runtime("asr_capture_endpoint_missing");
+        let missing = |_| Error::new(Code::AsrCaptureEndpointMissing);
         match target {
             DeviceTarget::EndpointId(id) => unsafe { enumerator.GetDevice(&HSTRING::from(id.as_str())) }.map_err(missing)?,
             DeviceTarget::Identity(identity) => {
                 let flow = if loopback { windows::Win32::Media::Audio::eRender } else { eCapture };
-                find_by_identity(&enumerator, flow, identity).map_err(|_| Error::runtime("asr_capture_endpoint_missing"))?
+                find_by_identity(&enumerator, flow, identity).map_err(|_| Error::new(Code::AsrCaptureEndpointMissing))?
             }
         }
     };
-    let failed = |_| Error::runtime("asr_capture_stream_create_failed");
+    let failed = |_| Error::new(Code::AsrCaptureStreamCreateFailed);
     unsafe {
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(failed)?;
         let mix = client.GetMixFormat().map_err(failed)?;
@@ -179,7 +180,7 @@ fn open_device(target: &DeviceTarget, loopback: bool) -> Result<DeviceStream> {
 }
 
 fn read_device(stream: &DeviceStream, on_audio: &mut dyn FnMut(&[u8]) -> bool) -> Result<Option<bool>> {
-    let failed = |_| Error::runtime("asr_capture_stream_disconnected");
+    let failed = |_| Error::new(Code::AsrCaptureStreamDisconnected);
     let block = usize::from(stream.format.channels) * 2;
     let mut delivered = false;
     unsafe {
@@ -223,7 +224,7 @@ impl DeviceCapture {
         let (opened, started) = std::sync::mpsc::channel();
         let worker = Worker::spawn("astarot-asr-capture", move || {
             let Ok(_com) = Com::init() else {
-                let _ = opened.send(Err(Error::runtime("asr_capture_failed")));
+                let _ = opened.send(Err(Error::new(Code::AsrCaptureFailed)));
                 return;
             };
             let stream = match open_device(&target, loopback) {
@@ -255,7 +256,7 @@ impl DeviceCapture {
                     Ok(None) => break,
                     Err(error) => {
                         if !flag.load(Ordering::SeqCst) {
-                            on_error(&error.code);
+                            on_error(error.code());
                         }
                         break;
                     }
@@ -265,14 +266,14 @@ impl DeviceCapture {
             let _lock = audio_op_lock().lock();
             let _ = unsafe { stream.client.Stop() };
         })
-        .map_err(|_| Error::runtime("asr_capture_failed"))?;
+        .map_err(|_| Error::new(Code::AsrCaptureFailed))?;
         let capture = Self { stop: stop.clone(), worker: Some(worker) };
         match started.recv_timeout(open_timeout) {
             Ok(Ok(format)) => Ok((capture, format)),
             Ok(Err(error)) => Err(error),
             Err(_) => {
                 stop.store(true, Ordering::SeqCst);
-                Err(Error::runtime("asr_capture_start_timeout"))
+                Err(Error::new(Code::AsrCaptureStartTimeout))
             }
         }
     }
@@ -296,12 +297,12 @@ impl Drop for DeviceCapture {
 
 impl Capture for WasapiCapture {
     fn start(&mut self) -> Result<()> {
-        let Some(mut callbacks) = self.callbacks.take() else { return Err(Error::runtime("source_bridge_capture_failed")) };
+        let Some(mut callbacks) = self.callbacks.take() else { return Err(Error::new(Code::SourceBridgeCaptureFailed)) };
         let (stop, identity) = (self.stop.clone(), self.identity.clone());
         let (opened, started) = std::sync::mpsc::channel();
         let worker = Worker::spawn("astarot-windows-capture", move || {
             let Ok(_com) = Com::init() else {
-                let _ = opened.send(Err(Error::runtime("source_bridge_capture_failed")));
+                let _ = opened.send(Err(Error::new(Code::SourceBridgeCaptureFailed)));
                 return;
             };
             let stream = match open(&identity) {
@@ -319,7 +320,7 @@ impl Capture for WasapiCapture {
                     Ok(true) => std::thread::sleep(Duration::from_millis(10)),
                     Ok(false) => break,
                     Err(error) => {
-                        (callbacks.on_error)(&error.code);
+                        (callbacks.on_error)(error.code());
                         break;
                     }
                 }
@@ -327,13 +328,13 @@ impl Capture for WasapiCapture {
             let _lock = audio_op_lock().lock();
             let _ = unsafe { stream.client.Stop() };
         })
-        .map_err(|_| Error::runtime("source_bridge_capture_failed"))?;
+        .map_err(|_| Error::new(Code::SourceBridgeCaptureFailed))?;
         self.worker = Some(worker);
         started.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| {
             // The open is still waiting (a permission question, a driver that does not answer).
             // Tell the thread to close the stream as soon as it opens instead of reading it.
             self.request_stop();
-            Err(Error::runtime("source_bridge_capture_failed"))
+            Err(Error::new(Code::SourceBridgeCaptureFailed))
         })
     }
 
