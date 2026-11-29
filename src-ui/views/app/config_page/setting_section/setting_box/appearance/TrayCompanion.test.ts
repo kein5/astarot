@@ -52,7 +52,7 @@ const flat = (tree: TreeNode | null): TreeNode[] => {
 // The edge and monitor choosers, which are components of their own under the switch.
 const choosers = (tree: TreeNode) => flat(tree).filter(item => typeof item.type === "function");
 
-test("the section says the app lives in the tray, and the hexagram's switch keeps the sentence about the captions on screen, off until the backend says on", async context => {
+test("the section says the app lives in the tray, and the hexagram's switch has its description as a hint, off until the backend says on", async context => {
     const s = await load(context);
     const section = s.render(s.props({ state: "ok", data: false }));
     const [heading, toggle, ...rest] = flat(section);
@@ -61,7 +61,8 @@ test("the section says the app lives in the tray, and the hexagram's switch keep
     assert.equal(heading.props.desc, "config_page.appearance.tray_section_desc");
     assert.equal(toggle.type, "switch");
     assert.deepEqual([toggle.props.setting_id, toggle.props.label, toggle.props.lead, toggle.props.desc, toggle.props.keep_desc],
-        ["tray_companion_hexagram", "config_page.appearance.tray_companion_hexagram.label", "config_page.appearance.tray_companion_hexagram.lead",
+        // No sentence stays on screen: the switch changes nothing beyond the hexagram (#355, 2026-11-29).
+        ["tray_companion_hexagram", "config_page.appearance.tray_companion_hexagram.label", undefined,
             "config_page.appearance.tray_companion_hexagram.desc", undefined]);
     assert.deepEqual(toggle.props.variable, { state: "ok", data: false });
     assert.deepEqual(rest, [], "off: no edge or monitor to choose");

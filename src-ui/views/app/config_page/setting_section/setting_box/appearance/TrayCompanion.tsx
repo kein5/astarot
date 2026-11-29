@@ -40,9 +40,9 @@ export const TrayCompanion = () => {
 };
 
 // The section, with the tray described in its heading's hint; the hexagram's switch, and while it is
-// on, where the hexagram hides and on which monitor. The switch shows the desktop captions too, which
-// is read before it is turned on: that sentence stays on screen (#614), and how the hexagram is used
-// is the hint.
+// on, where the hexagram hides and on which monitor. The switch changes nothing beyond the hexagram
+// (the captions follow their own setting), so it keeps no sentence on screen; how the hexagram is
+// used is the hint (#614).
 export const TrayCompanionSettings = ({ current, toggle, edge, monitor }: SettingsProps) => {
     const { t } = useI18n();
     const key = "config_page.appearance.tray_companion_hexagram";
@@ -54,7 +54,6 @@ export const TrayCompanionSettings = ({ current, toggle, edge, monitor }: Settin
             <SwitchContainer
                 setting_id="tray_companion_hexagram"
                 label={t(`${key}.label`)}
-                lead={t(`${key}.lead`)}
                 desc={t(`${key}.desc`)}
                 variable={{ state: current.state, data: on }}
                 toggleFunction={toggle}

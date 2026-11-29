@@ -731,7 +731,6 @@ config_page:
         tray_section_desc: "ASTAROT stays in the system tray. It starts there without opening the main window, and stays there when the main window is closed. The control panel and the main window open from the tray icon."
         tray_companion_hexagram:
             label: "Show the hexagram at the screen edge"
-            lead: "While it is on, captions show on the desktop even with \"Show captions on the desktop\" off."
             desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Turn it with the wheel, hover a triangle, and press the label that comes out to switch that feature. The control panel also opens from the hexagram's middle."
         tray_companion_edge:
             label: "Screen edge for the hexagram"
