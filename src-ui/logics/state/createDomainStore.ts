@@ -39,9 +39,11 @@ export interface DomainStoreOptions<O> {
 export type DomainPollOptions<S> = {
     // The fields busy reads: a change of any of them reads it again (and starts a wait again).
     fields: readonly (keyof S)[];
+    // Another domain's atoms busy reads as well.
+    watch?: readonly Atom<unknown>[];
     busy: () => boolean;
     ask: () => unknown;
-} & ({ every: number } | { after: number });
+} & ({ every: number; now?: boolean } | { after: number });
 
 export interface DomainStore<S extends object, O extends keyof S = never> {
     readonly name: string;
@@ -111,11 +113,11 @@ export const createDomainStore = <S extends object, O extends ObservedField<S> =
         },
         lifecycle: handlers => registerDomainLifecycle(store(), name, handlers),
         receive: handlers => registerReceivers(store(), name, handlers),
-        poll: ({ fields: read, ...poll }) => {
+        poll: ({ fields: read, watch = [], ...poll }) => {
             const target = store();
             registerDomainPoll(target, `${name}.${polls++}`, { ...poll,
                 subscribe: changed => {
-                    const unsubscribe = read.map(field => target.sub(atoms[field], changed));
+                    const unsubscribe = [...read.map(field => atoms[field]), ...watch].map(atom => target.sub(atom, changed));
                     return () => { for (const stop of unsubscribe) stop(); };
                 } });
         },
