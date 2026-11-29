@@ -5,6 +5,7 @@ import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
+import type { ModelCatalogRow } from "../../../../../../logics/voice/useModelDownloads";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
 import * as styles from "./Ocr.css.ts";
 import * as cardPress from "../advanced_settings/catalogLayout.css.ts";
@@ -19,28 +20,8 @@ const megabytes = (value: number) => `${(Number(value) / 1048576).toFixed(1)} MB
 // A byte count of a download's job, for its progress bar.
 const bytesOf = (value: unknown) => typeof value === "number" ? value : undefined;
 
-// What this page reads of a model in /get/data/model_download_catalog (the catalog of the core,
-// native/ops/src/downloads/manager.rs). Declared, not checked, like the hook's catalog.
-interface OcrCatalogModel {
-    id: string;
-    target: string;
-    name: string;
-    provider: string;
-    license: string;
-    licenses: readonly string[];
-    notice: string;
-    artifacts: readonly { filename: string; size: number }[];
-    total_bytes: number;
-    destination: string;
-    source: string;
-    sources?: readonly string[];
-}
-interface OcrCatalog {
-    catalog_version?: string;
-    models?: readonly OcrCatalogModel[];
-}
 // The model whose terms the dialog shows, with the catalog it came from.
-type ReviewedModel = OcrCatalogModel & { catalog_version: string | undefined };
+type ReviewedModel = ModelCatalogRow & { catalog_version: string | undefined };
 
 type OcrModelsProps = {
     // The models the page needs, and those of them not installed yet.
@@ -78,7 +59,7 @@ type OcrModelsProps = {
 export const OcrModels = ({ ids, missing, onChanged, title, desc, note, settingId, checking = false, required = false, inFix = false, onStart }: OcrModelsProps) => {
     const { t } = useI18n();
     const { catalog: downloadCatalog, state, error, pending, send } = useModelDownloads();
-    const catalog: OcrCatalog | null = downloadCatalog;
+    const catalog = downloadCatalog;
     const [selected, setSelected] = useState<ReviewedModel | null>(null), [consent, setConsent] = useState(false);
     const [linkError, setLinkError] = useState<string | null>(null);
     const section = useRef<HTMLElement>(null);
@@ -106,7 +87,7 @@ export const OcrModels = ({ ids, missing, onChanged, title, desc, note, settingI
 
     const chosenLayout = useCatalogLayout();
     const layout = inFix ? "list" : chosenLayout;
-    const installedOf = (entry: OcrCatalogModel) => !missing.includes(entry.id) || state.jobs[entry.id]?.phase === "ready";
+    const installedOf = (entry: ModelCatalogRow) => !missing.includes(entry.id) || state.jobs[entry.id]?.phase === "ready";
     const obtained = entries.filter(installedOf).length;
     return <section ref={section} tabIndex={-1} className={`${voiceStyles.container} ${styles.models}`} aria-label={title} data-setting-id={settingId}>
         <CatalogSection level={3} title={title} help={desc ? [desc] : []} fold={!inFix} needed={required && !checking && missing.length > 0}

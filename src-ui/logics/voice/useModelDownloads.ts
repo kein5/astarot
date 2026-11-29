@@ -7,7 +7,8 @@ import type { CatalogEntry, UserModel } from "./modelCatalog.ts";
 import type { HardwareState, ModelGuidance, ModelValidation } from "./modelHardwareAdvice.ts";
 
 // The model download replies of the core (docs/voice-stack/model-downloads.md), as far as this
-// hook reads them. They are not checked here; the pages read the other fields.
+// hook reads them. The catalog is checked in this shape where it comes in (logics/ipc/codecs,
+// #1334); the pages read the other fields.
 
 // A model's measured guidance as the catalog sends it: always with its validation
 // (native/ops/src/downloads/guidance.rs).
@@ -28,6 +29,8 @@ export interface ModelCatalogRow extends CatalogEntry {
     readonly license: string;
     readonly licenses: readonly string[];
     readonly source: string;
+    // Every place the files can be fetched from, the first being source.
+    readonly sources?: readonly string[];
     readonly repo: string;
     readonly destination: string;
     readonly notice: string;

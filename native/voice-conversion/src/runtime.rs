@@ -564,13 +564,6 @@ pub fn onnx_runtime_library(target: Target) -> &'static str {
     }
 }
 
-/// The files of a runtime's `lib/` to load before ONNX Runtime itself: NVIDIA's libraries for
-/// the CUDA provider, DirectML for the DirectML build. The loader does not look beside the
-/// library for them.
-pub fn dependencies(runtime: &Runtime) -> Vec<String> {
-    runtime.libraries[1..].iter().flat_map(|l| l.members.iter().map(|(_, name)| name.clone())).collect()
-}
-
 /// Whether `folder` holds a finished setup of one of `runtimes`: its receipt names the version
 /// and every library and network is in place.
 fn set_up(folder: &Path, runtimes: &[Runtime]) -> bool {
@@ -1892,8 +1885,9 @@ mod tests {
             assert!(own.assets.is_empty() && own.device == "cuda");
             assert_ne!(version_of(&own), version_of(&rvc));
             assert_eq!(own.download_bytes, rvc.libraries.iter().map(|l| l.size).sum::<u64>());
-            // What is loaded before ONNX Runtime: NVIDIA's libraries, not ONNX Runtime's own.
-            let first = dependencies(&own);
+            // Past ONNX Runtime's own archive, NVIDIA's libraries only: what the app and the RVC
+            // worker load first (astarot_onnx_runtime::Build::Cuda; native/core checks the names).
+            let first: Vec<&str> = own.libraries[1..].iter().flat_map(|l| l.members.iter().map(|(_, name)| name.as_str())).collect();
             assert!(!first.is_empty() && first.iter().all(|name| !name.contains("onnxruntime")), "{first:?}");
             assert!(names(&own).contains(&onnx_runtime_library(target).to_string()));
         }
@@ -1910,8 +1904,8 @@ mod tests {
         assert_eq!(runtime.libraries[0].url, "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg");
         assert_eq!(runtime.libraries[1].url, "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg");
         assert_eq!(names(&runtime), ["onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll"]);
+        // What the app loads before the DirectML build (astarot_onnx_runtime::Build::DirectMl).
         assert_eq!(runtime.libraries[1].members, [("bin/x64-win/DirectML.dll".to_string(), "DirectML.dll".to_string())]);
-        assert_eq!(dependencies(&runtime), ["DirectML.dll"]);
         assert_eq!(runtime.download_bytes, 12458649 + 202292617);
         assert!(runtime.licenses.iter().all(|url| url.starts_with("https://www.nuget.org/packages/")));
     }
