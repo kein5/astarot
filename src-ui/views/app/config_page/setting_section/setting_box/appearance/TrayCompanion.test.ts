@@ -25,6 +25,8 @@ async function load(context: TestContext) {
     context.onTestFinished(() => runtime.unmount());
     const toggles: number[] = [];
     const module = await loadModule<typeof import("./TrayCompanion.tsx")>(new URL("./TrayCompanion.tsx", import.meta.url), runtime, {
+        // The words' keys, and the values a text is filled with.
+        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key }) },
         "@tauri-apps/api/core": { invoke: async () => [] },
         "@logics_configs": { useTrayCompanion: () => ({}) },
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
@@ -80,12 +82,19 @@ test("while it is on, the edge its hexagram hides at can be chosen under its swi
     const dropdown = draw(chooser);
     assert.equal(dropdown.type, "dropdown");
     assert.equal(dropdown.props.setting_id, "tray_companion_edge");
+    assert.equal(dropdown.props.label, "config_page.appearance.tray_companion_edge.label");
     assert.equal(dropdown.props.selected_id, "right");
     assert.deepEqual(Object.keys(dropdown.props.list), ["right", "left", "top", "bottom"]);
     assert.equal(dropdown.props.list.top, "config_page.appearance.tray_companion_edge.top");
     assert.equal(dropdown.props.desc, "config_page.appearance.tray_companion_edge.desc");
     dropdown.props.selectFunction({ selected_id: "top" });
     assert.deepEqual(edges, ["top"]);
+    // A value that is not an edge's name, or none yet: the default, the right edge.
+    for (const data of [undefined, null, 3]) {
+        const [other] = choosers(s.render(s.props({ state: "ok", data: true }, { edge: { current: { state: "ok", data }, set: () => {} } })));
+        assert.ok(other);
+        assert.equal(draw(other).props.selected_id, "right", String(data));
+    }
 });
 
 test("the monitor is chosen under the edge: the primary one by default, one connected now, or one unplugged", async context => {
@@ -113,8 +122,15 @@ test("the monitor is chosen under the edge: the primary one by default, one conn
     let dropdown = drawWith(s.runtime, item);
     assert.equal(dropdown.type, "dropdown");
     assert.equal(dropdown.props.setting_id, "tray_companion_monitor");
+    assert.deepEqual([dropdown.props.label, dropdown.props.desc],
+        ["config_page.appearance.tray_companion_monitor.label", "config_page.appearance.tray_companion_monitor.desc"]);
     assert.equal(dropdown.props.selected_id, "@primary", "nothing chosen: the primary monitor");
     assert.deepEqual(Object.keys(dropdown.props.list), ["@primary", "\\\\.\\DISPLAY2", "\\\\.\\DISPLAY1"]);
+    assert.equal(dropdown.props.list["@primary"], "config_page.appearance.tray_companion_monitor.primary");
+    // Each monitor is named by its number and size; only the primary one says so.
+    assert.match(dropdown.props.list["\\\\.\\DISPLAY2"], /"number":1,"width":1920,"height":1080/);
+    assert.doesNotMatch(dropdown.props.list["\\\\.\\DISPLAY2"], /is_primary/);
+    assert.match(dropdown.props.list["\\\\.\\DISPLAY1"], /"number":2,"width":2560,"height":1600/);
     assert.match(dropdown.props.list["\\\\.\\DISPLAY1"], /is_primary/);
     dropdown.props.selectFunction({ selected_id: "\\\\.\\DISPLAY2" });
     dropdown.props.selectFunction({ selected_id: "@primary" });
@@ -128,6 +144,29 @@ test("the monitor is chosen under the edge: the primary one by default, one conn
     dropdown = drawWith(s.runtime, item);
     assert.equal(dropdown.props.selected_id, "\\\\.\\DISPLAY3");
     assert.equal(dropdown.props.list["\\\\.\\DISPLAY3"], "config_page.appearance.tray_companion_monitor.missing");
+    // A saved value that is not a name: the primary monitor.
+    item = chooser({ ...monitor(""), current: { state: "ok", data: 7 } });
+    dropdown = drawWith(s.runtime, item);
+    assert.equal(dropdown.props.selected_id, "@primary");
+    assert.deepEqual(Object.keys(dropdown.props.list), ["@primary", "\\\\.\\DISPLAY2", "\\\\.\\DISPLAY1"]);
+});
+
+test("the monitor list is read no more once the chooser is gone", async context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const s = await load(context);
+    let reads = 0;
+    const monitor = { current: { state: "ok", data: "" }, set: () => {}, list: async () => { reads++; return []; } };
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[1];
+    assert.ok(item);
+    drawWith(s.runtime, item);
+    await flush();
+    vi.advanceTimersByTime(s.module.MONITORS_EVERY_MS);
+    const before = reads;
+    assert.ok(before >= 2, String(before));
+    s.runtime.unmount();
+    vi.advanceTimersByTime(s.module.MONITORS_EVERY_MS * 3);
+    assert.equal(reads, before);
 });
 
 test("before the monitor list arrives, the chosen monitor is not called unplugged", async context => {

@@ -252,7 +252,7 @@ Talk AI was the experimental feature `talk_ai` and graduated by the decision of 
 
 `/run/talk_ai_status` notifies when the session has connected and when it ended. It carries the same `session_id` as the responses.
 
-From stage 4, after the `phase: "ready"` response, the screen shows the indicator that the voice is being sent. Then the current `session_id` and `indicator_visible: true` are passed to `/set/enable/talk_ai_audio`. The answer's voice goes to the system's output by default. Another output is named in `output`; to send it to a virtual microphone, `share_output: true` is passed as well. Microphone transcription stops during the conversation. After the conversation ends, the user can turn transcription back on.
+From stage 4, after the `phase: "ready"` response, the screen shows the indicator that the voice is being sent. Then the current `session_id` and `indicator_visible: true` are passed to `/set/enable/talk_ai_audio`. The answer's voice goes to the system's output by default. Another output is named in `output`; to send it to a virtual microphone, `share_output: true` is passed as well. Microphone transcription stops during the conversation. While the voice is being sent, the microphone's `/set/enable/transcription_send` and `/run/start_realtime_asr` answer 409 with `talk_microphone_in_use`. A microphone transcription start still in progress when `/set/enable/talk_ai_audio` arrives gives way to the conversation and answers the same, and the conversation does not wait for it. After the conversation ends, the user can turn transcription back on.
 
 `/set/data/talk_ai_interrupt` stops the playback of the answer. To end the user's turn on vLLM-Omni, `/set/data/talk_ai_end_turn` is called. Both take the current `session_id`.
 
@@ -518,7 +518,7 @@ OpenAI のキーは `/set/data/talk_ai_auth_key` に文字列を渡して登録�
 
 `/run/talk_ai_status` はセッションの接続完了と切断を通知する。応答と同じ `session_id` が入る。
 
-段階4では、`phase: "ready"` の応答を受けてから、画面に音声の送信表示を出す。その後、現在の `session_id` と `indicator_visible: true` を `/set/enable/talk_ai_audio` へ渡す。応答音声は既定でシステムの再生先へ出す。別の再生先は `output` に指定し、仮想マイクに送るときは `share_output: true` も渡す。対話中はマイクの文字起こしを止める。対話の終了後に、利用者が文字起こしを再開できる。
+段階4では、`phase: "ready"` の応答を受けてから、画面に音声の送信表示を出す。その後、現在の `session_id` と `indicator_visible: true` を `/set/enable/talk_ai_audio` へ渡す。応答音声は既定でシステムの再生先へ出す。別の再生先は `output` に指定し、仮想マイクに送るときは `share_output: true` も渡す。対話中はマイクの文字起こしを止める。声を送っている間、マイクの `/set/enable/transcription_send` と `/run/start_realtime_asr` は 409 の `talk_microphone_in_use` を返す。`/set/enable/talk_ai_audio` が届いたときに始める途中だったマイクの文字起こしは対話に譲って同じ答えを返し、対話はその開始を待たない。対話の終了後に、利用者が文字起こしを再開できる。
 
 `/set/data/talk_ai_interrupt` は応答の再生を止める。vLLM-Omni で利用者の発話を区切るには `/set/data/talk_ai_end_turn` を呼ぶ。両方に現在の `session_id` を渡す。
 

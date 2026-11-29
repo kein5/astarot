@@ -996,7 +996,7 @@ impl Core {
             if spec.clipboard && config.get_bool("ENABLE_CLIPBOARD") && current() {
                 let text = format_message(&snapshot.format_parts, &translations, message);
                 if current() && self.config().get_bool("ENABLE_CLIPBOARD") {
-                    (self.services().clipboard)(&text);
+                    (self.services().messages.clipboard)(&text);
                 }
             }
 
@@ -1155,7 +1155,7 @@ impl Core {
         let tokenizer = self
             .messages()
             .readings
-            .get_or_init(|| (self.services().transliteration)(self.config().environment()))
+            .get_or_init(|| (self.services().messages.transliteration)(self.config().environment()))
             .clone();
         match astarot_translation::transliteration::convert(tokenizer.as_ref(), text, snapshot.hiragana, snapshot.romaji) {
             Ok(readings) => Value::Array(readings),

@@ -122,7 +122,7 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
     fake_capture.set_default(Source::Mic, Some("talk-mic"));
     let fake_voice = FakeVoice::new();
     let mut setup = Setup::default();
-    setup.services.transcription_capture = fake_capture.factory();
+    setup.services.transcription.capture = fake_capture.factory();
     setup.services.voice = fake_voice.platform();
     let ui = Ui::with(setup);
     ui.ready();
@@ -253,8 +253,8 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     });
     let opened = Arc::new(AtomicUsize::new(0));
     let mut setup = Setup::default();
-    setup.services.talk_cloud_url = Box::leak(address.clone().into_boxed_str());
-    setup.services.talk_screen = {
+    setup.services.talk_ai.cloud_url = Box::leak(address.clone().into_boxed_str());
+    setup.services.talk_ai.screen = {
         let opened = Arc::clone(&opened);
         Arc::new(move |source, _| {
             assert_eq!(source, "monitor");

@@ -498,10 +498,6 @@ impl Core {
         }
         self.gpu_check.status()
     }
-
-    pub(crate) fn close_gpu_check(&self) {
-        self.gpu_check.close();
-    }
 }
 
 /// `{state, run}`: what a start or a stop answers. The report comes only with the polled state,

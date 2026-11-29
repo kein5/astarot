@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, PARAMETER_MUTE_SELF, decode_packet};
 use astarot_audio_routing::manager::Topology;
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_transcription::capture::Source;
 
 const VRCHAT: &str = "127.0.0.1";
@@ -62,14 +61,13 @@ fn start_waiting(saved: Value, lists: astarot_audio_routing::snapshot::RawLists,
     saved["OSC_IP_ADDRESS"] = json!(VRCHAT);
     saved["OSC_PORT"] = json!(chatbox.local_addr().unwrap().port());
     let (osc, opened) = common::fake_osc::factory(false);
-    let services = Services {
-        osc,
-        audio: audio.platform(),
-        transcription_capture: capture.factory(),
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        recorder_stop_wait: stop_wait,
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = osc;
+        s.audio = audio.platform();
+        s.transcription.capture = capture.factory();
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        s.transcription.recorder_stop_wait = stop_wait;
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Windows, ..Setup::default() });
     ui.ready();
     Run { ui, capture, asr, audio, chatbox, osc: opened }
