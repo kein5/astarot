@@ -4,10 +4,10 @@ import { test, vi } from "vitest";
 import { loadBridgeRoutes, loadBridgeSettings, loadBridgeStore, settingAtom } from "./test/bridgeHarness.ts";
 import { settingRoutes } from "./configs/config_page_setter/settingAnswers.ts";
 import { loadModule } from "./test/hookHarness.ts";
-import * as ioFlow from "./flow/ioFlow.ts";
 import * as realtimeCaptions from "./transcription/realtimeCaptionState.ts";
 import { keepRecentLogs } from "./common/messageLogLimit.ts";
 import { atom } from "jotai/vanilla";
+import type { Atom } from "jotai/vanilla";
 import { NONE, RECEIVE_ONLY, notices, receivers, requests, uiOnly } from "./test/ipcReference.ts";
 import { loadRecordedRoutes } from "./test/routeRecorder.ts";
 import { coreAnswerOf } from "./test/coreAnswers.ts";
@@ -152,19 +152,78 @@ test("the weight's get and set answers reach its settings hook", async () => {
 
 // The routes only the UI has, through their real hooks: the flow panel's traces and the realtime
 // captions in the message log.
+// The parts of every window that take the core's answers on their own (#1326), through the real
+// routes: each answer becomes the state the pages read.
+test("the answers of the start, the version, the LLM servers and the VR panel become their state", async () => {
+    const s = await loadBridgeRoutes();
+    const cases: [string, unknown, Atom<{ data: unknown }>, unknown][] = [
+        ["/run/initialization_progress", 50, s.stores.Atom_InitProgress, 50],
+        ["/run/enable_ai_models", false, s.stores.Atom_IsVrctAvailable, false],
+        ["/get/data/compute_mode", "cuda", s.stores.Atom_ComputeMode, "cuda"],
+        ["/get/data/connected_lmstudio", true, s.stores.Atom_IsLMStudioConnected, true],
+        ["/run/ollama_connection", true, s.stores.Atom_IsOllamaConnected, true],
+        ["/get/data/version", "9.0.0", s.stores.Atom_SoftwareVersion, "9.0.0"],
+        ["/run/software_update_info", { is_update_available: true, new_version: "9.1.0" }, s.stores.Atom_LatestSoftwareVersionInfo,
+            { is_update_available: true, new_version: "9.1.0" }],
+        // A notice without a version keeps the one known.
+        ["/run/software_update_info", { is_update_available: false }, s.stores.Atom_LatestSoftwareVersionInfo,
+            { is_update_available: false, new_version: "9.1.0" }],
+        ["/run/vr_panel_log_out_of_view", true, s.stores.Atom_VrPanelLogOutOfView, true],
+        ["/run/vr_panel_launcher_intro", "playing", s.stores.Atom_VrPanelLauncherIntro, "playing"],
+    ];
+    for (const [endpoint, result, target, expected] of cases) {
+        s.receiveRoutes({ endpoint, status: 200, result });
+        assert.deepEqual(s.runtime.store.get(target), { state: "ok", data: expected }, endpoint);
+    }
+});
+
+test("the flow panel's map and the GPUs' memory are kept, and an unchanged one is not set again", async () => {
+    const s = await loadBridgeRoutes();
+    const flow = { voice: { on: true }, chat: { on: false } };
+    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: flow });
+    const kept = s.runtime.store.get(s.stores.Atom_IoFlow);
+    assert.deepEqual(kept, { state: "ok", data: flow });
+    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: { ...flow } });
+    assert.equal(s.runtime.store.get(s.stores.Atom_IoFlow), kept);
+    // A map without both lanes is not one.
+    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: { voice: { on: false } } });
+    assert.equal(s.runtime.store.get(s.stores.Atom_IoFlow), kept);
+
+    const gpu = { name: "Test GPU", total: 8 * 1024 ** 3, used: 3 * 1024 ** 3, app: { speech: 1024 ** 3, conversion: 0, other: 0 }, app_shared: 0 };
+    s.receiveRoutes({ endpoint: "/get/data/gpu_memory", status: 200, result: { state: "ready", gpus: [gpu], age_ms: 300 } });
+    const memory = s.runtime.store.get(s.stores.Atom_GpuMemory);
+    assert.deepEqual(memory, { state: "ok", data: { state: "ready", gpus: [gpu], age_ms: 300 } });
+    // Only the state and the numbers decide: a newer age alone sets nothing.
+    s.receiveRoutes({ endpoint: "/get/data/gpu_memory", status: 200, result: { state: "ready", gpus: [gpu], age_ms: 900 } });
+    assert.equal(s.runtime.store.get(s.stores.Atom_GpuMemory), memory);
+    s.receiveRoutes({ endpoint: "/get/data/gpu_memory", status: 200, result: { state: "busy" } });
+    assert.equal(s.runtime.store.get(s.stores.Atom_GpuMemory), memory);
+    s.receiveRoutes({ endpoint: "/get/data/gpu_memory", status: 200, result: { state: "ready", gpus: [{ ...gpu, used: 4 * 1024 ** 3 }], age_ms: 900 } });
+    assert.equal(s.runtime.store.get(s.stores.Atom_GpuMemory).data?.gpus[0].used, 4 * 1024 ** 3);
+});
+
+test("the names the core accepted for a session's voices become the session's names", async () => {
+    const s = await loadBridgeRoutes();
+    s.receiveRoutes({ endpoint: "/set/data/speaker_names", status: 200, result: { namespace: "session", names: { A: "Alice", B: "" } } });
+    assert.deepEqual(s.runtime.store.get(s.stores.Atom_SpeakerNames), { state: "ok", data: { session: { A: "Alice" } } });
+});
+
+test("a lost network and a folder the core opened are said as notices", async () => {
+    const s = await loadBridgeRoutes();
+    s.receiveRoutes({ endpoint: "/run/connected_network", status: 200, result: false });
+    for (const endpoint of ["/run/open_filepath_logs", "/run/open_filepath_vocabulary_exports", "/run/open_filepath_config_file"]) {
+        s.receiveRoutes({ endpoint, status: 200, result: true });
+    }
+    const opened = { type: "success", key: "config_page.notifications.opened_folder",
+        options: { category_id: "opened_folder", hide_duration: 2000, to_hide_progress_bar: true } };
+    assert.deepEqual(s.notices, [{ type: "error", key: "network_privacy.disconnected", options: { hide_duration: 8000 } }, opened, opened, opened]);
+});
+
 test("a trace of the flow panel reaches the panel's traces", async () => {
-    let read = () => [] as unknown;
-    const r = await loadRecordedRoutes({ hooks: async runtime => {
-        const { stores } = await loadBridgeStore(runtime);
-        const { useIoFlow } = await loadModule<typeof import("./flow/useIoFlow.ts")>(new URL("./flow/useIoFlow.ts", import.meta.url), runtime, {
-            "@store": stores, jotai: { ...runtime.jotai, getDefaultStore: () => runtime.store }, "./ioFlow.ts": ioFlow,
-        });
-        read = () => runtime.store.get(stores.Atom_IoTraces).data;
-        return { useIoFlow };
-    } });
+    const s = await loadBridgeRoutes();
     const trace = { id: "trace-1", input: "voice", text: "hello", stages: {}, outputs: {} };
-    r.receive("/run/io_trace", 200, trace);
-    assert.deepEqual(read(), [trace]);
+    s.receiveRoutes({ endpoint: "/run/io_trace", status: 200, result: trace });
+    assert.deepEqual(s.runtime.store.get(s.stores.Atom_IoTraces).data, [trace]);
 });
 
 test("a realtime caption reaches the message log", async () => {

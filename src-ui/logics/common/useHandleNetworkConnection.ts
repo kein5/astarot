@@ -1,21 +1,18 @@
+import { getDefaultStore } from "jotai";
+import i18next from "i18next";
 import { isNetworkDisconnected } from "./endpointPrivacy";
-import { useNotificationStatus } from "@logics_common";
-import { useI18n } from "@useI18n";
+import { notices } from "./useNotificationStatus.ts";
+import { registerReceivers } from "../state/domainReceivers.ts";
 
-export const useHandleNetworkConnection = () => {
-    const { t } = useI18n();
-    const { showNotification_Error } = useNotificationStatus();
-
-    // /run/connected_network: whether the network is reachable.
-    const handleNetworkConnection = (is_network_connected: unknown) => {
+// Whether the network is reachable (/run/connected_network), registered for the network
+// connection (domainReceivers.ts, #1326).
+export const networkConnection = {
+    handleNetworkConnection: (is_network_connected: unknown) => {
         if (isNetworkDisconnected(is_network_connected)) {
-            showNotification_Error(t("network_privacy.disconnected"), {
+            notices.error(i18next.t("network_privacy.disconnected"), {
                 hide_duration: 8000,
             });
         }
-    };
-
-    return {
-        handleNetworkConnection,
-    };
+    },
 };
+registerReceivers(getDefaultStore(), "handleNetworkConnection", { "/run/connected_network": networkConnection.handleNetworkConnection });

@@ -6,12 +6,13 @@ import * as endpointPrivacy from "./endpointPrivacy.ts";
 
 test("a lost network connection is told in the UI language, and only when it is known to be lost", async () => {
     const runtime = hooks(), shown: [unknown, unknown][] = [];
-    const { useHandleNetworkConnection } = await loadModule<typeof import("./useHandleNetworkConnection.ts")>(new URL("./useHandleNetworkConnection.ts", import.meta.url), runtime, {
+    const { networkConnection } = await loadModule<typeof import("./useHandleNetworkConnection.ts")>(new URL("./useHandleNetworkConnection.ts", import.meta.url), runtime, {
         "./endpointPrivacy": endpointPrivacy,
-        "@logics_common": { useNotificationStatus: () => ({ showNotification_Error: (message: unknown, options: unknown) => shown.push([message, options]) }) },
-        "@useI18n": { useI18n: () => ({ t: (key: string) => `t:${key}` }) },
+        "./useNotificationStatus.ts": { notices: { error: (message: unknown, options: unknown) => shown.push([message, options]) } },
+        i18next: { t: (key: string) => `t:${key}` },
     });
-    const { handleNetworkConnection } = runtime.render(useHandleNetworkConnection);
+    // The routes hand it the answer of /run/connected_network (domainReceivers.ts, #1326).
+    const { handleNetworkConnection } = networkConnection;
     handleNetworkConnection(null);
     handleNetworkConnection(true);
     assert.deepEqual(shown, []);

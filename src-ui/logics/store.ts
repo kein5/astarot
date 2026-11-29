@@ -267,11 +267,11 @@ export const { atomInstance: Atom_IsBackendReady, useHook: useStore_IsBackendRea
 export const { atomInstance: Atom_BackendStartupState, useHook: useStore_BackendStartupState } = createAtomWithHook(initial<BackendStartupState>("starting"), "BackendStartupState");
 // Why the last start failed ({ kind: "spawn" | "exit", ... }, see startupPhase.ts); read only while BackendStartupState is "failed".
 export const { atomInstance: Atom_BackendStartupFailure, useHook: useStore_BackendStartupFailure } = createAtomWithHook(initial<StartupFailure | null>(null), "BackendStartupFailure");
-export const { atomInstance: Atom_IsVrctAvailable, useHook: useStore_IsVrctAvailable } = createAtomWithHook(true, "IsVrctAvailable");
-export const { atomInstance: Atom_IsOscAvailable, useHook: useStore_IsOscAvailable } = createAtomWithHook(false, "IsOscAvailable");
+export const { atomInstance: Atom_IsVrctAvailable, useHook: useStore_IsVrctAvailable, update: updateStore_IsVrctAvailable } = createAtomWithHook(true, "IsVrctAvailable");
+export const { atomInstance: Atom_IsOscAvailable, useHook: useStore_IsOscAvailable, update: updateStore_IsOscAvailable } = createAtomWithHook(false, "IsOscAvailable");
 // Why it is unavailable: "remote_destination" (VRChat is on another machine) or "setup_failed". null while available or unknown.
-export const { atomInstance: Atom_OscUnavailableReason, useHook: useStore_OscUnavailableReason } = createAtomWithHook(initial<string | null>(null), "OscUnavailableReason");
-export const { atomInstance: Atom_ComputeMode, useHook: useStore_ComputeMode } = createAtomWithHook("cpu", "ComputeMode");
+export const { atomInstance: Atom_OscUnavailableReason, useHook: useStore_OscUnavailableReason, update: updateStore_OscUnavailableReason } = createAtomWithHook(initial<string | null>(null), "OscUnavailableReason");
+export const { atomInstance: Atom_ComputeMode, useHook: useStore_ComputeMode, update: updateStore_ComputeMode } = createAtomWithHook("cpu", "ComputeMode");
 export const { atomInstance: Atom_IsOpenedConfigPage, useHook: useStore_IsOpenedConfigPage } = createAtomWithHook(false, "IsOpenedConfigPage");
 // The main window's view of the settings window (#1236). Nothing pauses while it is open (decided on
 // 2026-11-26): the VR panel's settings follow it, and the hotkeys wait only while it shows the
@@ -298,21 +298,21 @@ export const { atomInstance: Atom_MainFunctionsStateMemory, useHook: useStore_Ma
     transcription_receive: false,
 }), "MainFunctionsStateMemory");
 export const { atomInstance: Atom_OpenedQuickSetting, useHook: useStore_OpenedQuickSetting } = createAtomWithHook("", "OpenedQuickSetting");
-export const { atomInstance: Atom_LatestSoftwareVersionInfo, useHook: useStore_LatestSoftwareVersionInfo } = createAtomWithHook({
+export const { atomInstance: Atom_LatestSoftwareVersionInfo, useHook: useStore_LatestSoftwareVersionInfo, update: updateStore_LatestSoftwareVersionInfo } = createAtomWithHook({
     is_update_available: false,
     new_version: "0.0.0",
 }, "LatestSoftwareVersionInfo");
-export const { atomInstance: Atom_InitProgress, useHook: useStore_InitProgress } = createAtomWithHook(0, "InitProgress");
+export const { atomInstance: Atom_InitProgress, useHook: useStore_InitProgress, update: updateStore_InitProgress } = createAtomWithHook(0, "InitProgress");
 export const { atomInstance: Atom_IsBreakPoint, useHook: useStore_IsBreakPoint } = createAtomWithHook(false, "IsBreakPoint");
 export const { atomInstance: Atom_IsSoftwareUpdating, useHook: useStore_IsSoftwareUpdating } = createAtomWithHook(false, "IsSoftwareUpdating");
-export const { atomInstance: Atom_NotificationStatus, useHook: useStore_NotificationStatus } = createAtomWithHook(initial<NotificationStatus>({
+export const { atomInstance: Atom_NotificationStatus, useHook: useStore_NotificationStatus, update: updateStore_NotificationStatus } = createAtomWithHook(initial<NotificationStatus>({
     status: "",
     is_open: false,
     key: 0,
     message: "",
 }), "NotificationStatus");
-export const { atomInstance: Atom_IsLMStudioConnected, useHook: useStore_IsLMStudioConnected } = createAtomWithHook(false, "IsLMStudioConnected");
-export const { atomInstance: Atom_IsOllamaConnected, useHook: useStore_IsOllamaConnected } = createAtomWithHook(false, "IsOllamaConnected");
+export const { atomInstance: Atom_IsLMStudioConnected, useHook: useStore_IsLMStudioConnected, update: updateStore_IsLMStudioConnected } = createAtomWithHook(false, "IsLMStudioConnected");
+export const { atomInstance: Atom_IsOllamaConnected, useHook: useStore_IsOllamaConnected, update: updateStore_IsOllamaConnected } = createAtomWithHook(false, "IsOllamaConnected");
 
 // Main Page
 // Common
@@ -351,7 +351,7 @@ export const { atomInstance: Atom_SelectableLanguageList, useHook: useStore_Sele
 // Message Container
 export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(initial<MessageLogRow[]>([]), "MessageLogs");
 // The names the user gave the voices of the latest realtime sessions (#447); not saved.
-export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames } = createAtomWithHook(initial<SpeakerNames>({}), "SpeakerNames", { is_state_ok: true });
+export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames, update: updateStore_SpeakerNames } = createAtomWithHook(initial<SpeakerNames>({}), "SpeakerNames", { is_state_ok: true });
 // export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(generateTestConversationData(20), "MessageLogs"); // For testing
 // The core's default (MESSAGE_BOX_RATIO, docs/spec/reference/config-keys.md), so a new settings folder draws the
 // composer at the height the core then confirms: nothing moves at start (#912).
@@ -362,7 +362,7 @@ export const { atomInstance: Atom_MessageInputValue, useHook: useStore_MessageIn
 
 // Config Page
 // Common
-export const { atomInstance: Atom_SoftwareVersion, useHook: useStore_SoftwareVersion } = createAtomWithHook("-", "SoftwareVersion");
+export const { atomInstance: Atom_SoftwareVersion, useHook: useStore_SoftwareVersion, update: updateStore_SoftwareVersion } = createAtomWithHook("-", "SoftwareVersion");
 // Settings open on the first page of their menu (logics/configs/settingsMenu.ts, FIRST_SETTINGS_TAB).
 export const { atomInstance: Atom_SelectedConfigTabId, useHook: useStore_SelectedConfigTabId } = createAtomWithHook("translation", "SelectedConfigTabId");
 export const { atomInstance: Atom_SettingBoxScrollPosition, useHook: useStore_SettingBoxScrollPosition } = createAtomWithHook(0, "SettingBoxScrollPosition");
@@ -374,9 +374,9 @@ export const { atomInstance: Atom_SpeakerVolume, useHook: useStore_SpeakerVolume
 
 export const { atomInstance: Atom_MicThresholdCheckStatus, useHook: useStore_MicThresholdCheckStatus } = createAtomWithHook(false, "MicThresholdCheckStatus", {is_state_ok: true});
 // VR UI のログウィンドウが視線から外れているか (ランチャーのボタンを「呼び戻す」にする)
-export const { atomInstance: Atom_VrPanelLogOutOfView, useHook: useStore_VrPanelLogOutOfView } = createAtomWithHook(false, "VrPanelLogOutOfView", {is_state_ok: true});
+export const { atomInstance: Atom_VrPanelLogOutOfView, useHook: useStore_VrPanelLogOutOfView, update: updateStore_VrPanelLogOutOfView } = createAtomWithHook(false, "VrPanelLogOutOfView", {is_state_ok: true});
 // VR UI のランチャーの起動演出 ("idle" 通常 / "pending" 最初に出すのを待つ / "playing" 演出中)。atom なので VR ウィンドウへも同期される
-export const { atomInstance: Atom_VrPanelLauncherIntro, useHook: useStore_VrPanelLauncherIntro } = createAtomWithHook(initial<"idle" | "pending" | "playing">("idle"), "VrPanelLauncherIntro", {is_state_ok: true});
+export const { atomInstance: Atom_VrPanelLauncherIntro, useHook: useStore_VrPanelLauncherIntro, update: updateStore_VrPanelLauncherIntro } = createAtomWithHook(initial<"idle" | "pending" | "playing">("idle"), "VrPanelLauncherIntro", {is_state_ok: true});
 export const { atomInstance: Atom_SpeakerThresholdCheckStatus, useHook: useStore_SpeakerThresholdCheckStatus } = createAtomWithHook(false, "SpeakerThresholdCheckStatus", {is_state_ok: true});
 
 // The fonts the system has, each under its own name (arrayToObject).

@@ -95,6 +95,19 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": {}, "./realtimeCaptionState": realtimeCaptionState }],
     // The hotkeys register the answers of their keys (#1326); the rest of the module is not used here.
     ["./configs/config_page_setter/hotkeys/useHotkeys", "../configs/config_page_setter/hotkeys/useHotkeys.ts", HOTKEYS_DEPENDENCIES],
+    // The parts of every window that take the core's answers on their own (#1326).
+    ["./common/useInitProgress", "../common/useInitProgress.ts", { "@store": {} }],
+    ["./common/useIsVrctAvailable", "../common/useIsVrctAvailable.ts", { "@store": {} }],
+    ["./common/useComputeMode", "../common/useComputeMode.ts", { "@store": {} }],
+    ["./common/useSoftwareVersion", "../common/useSoftwareVersion.ts", { "@store": {} }],
+    ["./common/useOpenFolder", "../common/useOpenFolder.ts", { i18next: {}, "./useNotificationStatus.ts": {} }],
+    ["./common/useHandleNetworkConnection", "../common/useHandleNetworkConnection.ts", { i18next: {}, "./useNotificationStatus.ts": {}, "./endpointPrivacy": {} }],
+    ["./common/useHandleOscQuery", "../common/useHandleOscQuery.ts", { "@store": {}, "./useNotificationStatus.ts": {}, "./TranslatedNotice": {} }],
+    ["./common/useLLMConnection", "../common/useLLMConnection.ts", { "@store": {} }],
+    ["./common/useVrPanelPointer", "../common/useVrPanelPointer.ts", { "@store": {}, "@tauri-apps/api/event": {} }],
+    ["./common/useSpeakerNames", "../common/useSpeakerNames.ts", { "@store": {}, "./speakerNames.ts": {} }],
+    ["./flow/useIoFlow", "../flow/useIoFlow.ts", { "@store": {}, "./ioFlow.ts": {} }],
+    ["./flow/useGpuMemory", "../flow/useGpuMemory.ts", { "@store": {}, "./gpuMemory.ts": {} }],
 ];
 // A recorder under the name of the function it stands in for, so the route table names it so too.
 const named = <F extends (...args: never[]) => unknown>(name: string, fn: F): F => Object.defineProperty(fn, "name", { value: name });
@@ -168,7 +181,6 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "@useStdoutToPython": { useStdoutToPython: () => recorder("useStdoutToPython") },
         "@logics_common": namespace(), "@logics_main": namespace(), "@logics_configs": namespace(),
         ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
-        "./flow/useIoFlow": namespace(), "./flow/useGpuMemory": namespace(),
         "./_useBackendErrorHandling": { _useBackendErrorHandling: () => recorder("_useBackendErrorHandling") },
         "./configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },
         "./common/pendingRequestRecovery.ts": { pendingRequestRecovery: recovery, featureResyncReads },
