@@ -16,7 +16,9 @@
 
 use super::routes::{Builder, OPEN, WAIT};
 use super::settings::switch;
-use super::{Core, error, ok, ok_true, python_float, python_round};
+use super::{Core, error, ok, ok_true};
+use crate::config::round_decimal;
+use crate::protocol::input::Float;
 use crate::config::schema::default_launcher;
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
@@ -461,21 +463,22 @@ impl Core {
             return vr.engine.vr_layout();
         }
         let settings = self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS);
-        let size = |key: &str, default: i64| python_float(&settings[key]).unwrap_or(default as f64);
+        // Whole numbers after their check.
+        let size = |key: &str, default: i64| settings[key].as_f64().unwrap_or(default as f64);
         let (width, height) = clamp_panel_size(size("width", PANEL_DEFAULT_SIZE.0), size("height", PANEL_DEFAULT_SIZE.1));
         engine::layout_json(&astarot_vr_overlay::layout::VrLayout::for_panel(width as u32, height as u32), 0)
     }
 
-    fn set_vr_panel_opacity(&self, data: &Value) -> Reply {
+    fn set_vr_panel_opacity(&self, Float(opacity): Float) -> Reply {
         let current = || self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS)["opacity"].clone();
-        let opacity = match python_float(data) {
+        let opacity = match opacity {
             Some(value) if (0.2..=1.0).contains(&value) => value,
             _ => return error(UiErrorCode::ValidationConfigValueInvalid, current()),
         };
         {
             let _guard = self.vr_window_lock.lock().unwrap();
             let mut settings = self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS);
-            settings["opacity"] = json!(python_round(opacity, 2));
+            settings["opacity"] = json!(round_decimal(opacity, 2));
             if self.config().write_json(keys::OVERLAY_VR_PANEL_SETTINGS, settings).is_err() {
                 return Reply::status(500, "Internal error");
             }
@@ -800,7 +803,7 @@ impl Core {
     }
 
     fn on_overlay_position(&self, surface: Surface, mut position: Value) {
-        let clamp = |value: f64| python_round(value.clamp(0.4, 2.0), 2);
+        let clamp = |value: f64| round_decimal(value.clamp(0.4, 2.0), 2);
         let merge = |key: Setting<Value>, position: &Value| {
             let mut settings = self.config().read(key);
             if let (Some(settings), Some(position)) = (settings.as_object_mut(), position.as_object()) {
@@ -874,7 +877,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             reply
         });
     }
-    b.with("/set/data/overlay_vr_panel_opacity", OPEN, |core, data| core.set_vr_panel_opacity(data));
+    b.command("/set/data/overlay_vr_panel_opacity", OPEN, |core, opacity| core.set_vr_panel_opacity(opacity));
     b.with("/set/data/overlay_small_log_settings", OPEN, |core, data| core.set_log_settings(keys::OVERLAY_SMALL_LOG_SETTINGS, Surface::Small, data));
     b.with("/set/enable/overlay_vr_panel", OPEN, |core, _| core.enable_vr_panel());
     b.with("/set/disable/overlay_vr_panel", OPEN, |core, _| core.disable_vr_panel());

@@ -1,4 +1,4 @@
-//! The messages between the UI and the backend (`docs/spec/ipc-protocol.md`).
+//! The line format between the UI and the core (`docs/spec/ipc-protocol.md`).
 //!
 //! A request is one line of JSON: `{"endpoint": "/set/data/osc_port", "data": "<base64>"}`, where
 //! `data` is the value as `JSON.stringify` wrote it, in Base64. An answer or a notification is one
@@ -8,6 +8,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use super::coerce::truthy;
 use serde_json::{Map, Value, json};
 
 /// The longest `request_id` a request may carry. A longer one is not repeated in the answer.
@@ -124,43 +125,4 @@ pub fn response_line_for(status: u16, endpoint: Option<&str>, result: &Value, to
         }
     }
     line.to_string()
-}
-
-/// Python's truth value of a JSON value.
-pub fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
-/// What a handler answers: a status and a result (`{"status": ..., "result": ...}` in Python).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Reply {
-    pub status: u16,
-    pub result: Value,
-}
-
-impl Reply {
-    pub fn ok(result: impl Into<Value>) -> Self {
-        Self { status: 200, result: result.into() }
-    }
-
-    pub fn status(status: u16, result: impl Into<Value>) -> Self {
-        Self { status, result: result.into() }
-    }
-
-    /// A 400 answer with the error body.
-    pub fn error(error: crate::errors::ErrorReply) -> Self {
-        Self { status: 400, result: error.into_body() }
-    }
-
-    /// The answer of a voice endpoint that cannot act in the current state: 409 and a code.
-    pub fn conflict(code: &str) -> Self {
-        Self { status: 409, result: json!({ "error_code": code }) }
-    }
 }

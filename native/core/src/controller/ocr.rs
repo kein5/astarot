@@ -14,8 +14,9 @@
 
 pub use super::messages::Guard;
 use super::routes::{Builder, OPEN, WAIT};
-use super::settings::{python_str, store, switch};
-use super::{Core, error, ok, python_float, python_int, python_round, run_endpoint};
+use super::settings::{store, switch};
+use super::{Core, error, ok, run_endpoint};
+use crate::protocol::input::{FromRequest, Region, Text, Trimmed};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use astarot_ocr_runtime::capture::SharedState;
@@ -25,7 +26,7 @@ use astarot_ocr_runtime::pipeline::{
     CaptureFactory, CaptureStatus, Detector, Message, OcrPipeline, PipelineCore, PipelineHandle, PipelineOptions, ReaderFactory,
     RuntimeStatus, Settings, StartError,
 };
-use serde_json::{Map, Number, Value, json};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -213,10 +214,10 @@ fn stopped() -> RuntimeStatus {
     RuntimeStatus { state: "stopped", stage: None, error_code: None, detector: None }
 }
 
-/// A region as the settings hold it (`{"x", "y", "width", "height"}`); anything else reads the
-/// whole view, as `normalizeRegion` did.
+/// A region as the settings hold it (`{"x", "y", "width", "height"}`, numbers after their
+/// check); anything else reads the whole view, as `normalizeRegion` did.
 fn region_value(value: &Value) -> RegionValue {
-    let part = |key: &str| value.get(key).and_then(python_float);
+    let part = |key: &str| value.get(key).and_then(Value::as_f64);
     match (part("x"), part("y"), part("width"), part("height")) {
         (Some(x), Some(y), Some(w), Some(h)) => RegionValue::Values([x, y, w, h]),
         _ => RegionValue::Invalid,
@@ -307,15 +308,16 @@ impl Core {
         }
         let detector = self.ocr_detector();
         let detector_key = detector.as_ref().map(|d| d.settings());
+        let saved = config.ocr();
         let options = PipelineOptions {
             source_language: language,
-            window_title: config.read(keys::OCR_WINDOW_TITLE),
-            poll_interval_ms: python_int(&config.read_json(keys::OCR_POLL_INTERVAL_MS)).unwrap_or(750),
-            min_confidence: python_float(&config.read_json(keys::OCR_MIN_CONFIDENCE)).unwrap_or(0.85),
-            min_text_length: python_int(&config.read_json(keys::OCR_BUBBLE_MIN_TEXT_LENGTH)).unwrap_or(2),
+            window_title: saved.window_title,
+            poll_interval_ms: saved.poll_interval_ms,
+            min_confidence: saved.min_confidence,
+            min_text_length: saved.bubble_min_text_length,
             model_root: Some(self.ocr_model_root().to_string_lossy().into_owned()),
-            region: region_value(&config.read_json(keys::OCR_CAPTURE_REGION)),
-            chatbox_filter: config.read(keys::OCR_CHATBOX_FILTER),
+            region: region_value(&saved.capture_region),
+            chatbox_filter: saved.chatbox_filter,
         };
         let weak = Arc::downgrade(self);
         let callback = Box::new(move |message: &Message| Ok(weak.upgrade().is_some_and(|core| core.ocr_message(message))));
@@ -379,14 +381,14 @@ impl Core {
             running.detector = key;
             Some(detector)
         };
-        let config = self.config();
+        let saved = self.config().ocr();
         let settings = Settings {
-            window_title: Some(config.read(keys::OCR_WINDOW_TITLE)),
-            poll_interval_ms: python_int(&config.read_json(keys::OCR_POLL_INTERVAL_MS)),
-            min_confidence: python_float(&config.read_json(keys::OCR_MIN_CONFIDENCE)),
-            min_text_length: python_int(&config.read_json(keys::OCR_BUBBLE_MIN_TEXT_LENGTH)),
+            window_title: Some(saved.window_title),
+            poll_interval_ms: Some(saved.poll_interval_ms),
+            min_confidence: Some(saved.min_confidence),
+            min_text_length: Some(saved.bubble_min_text_length),
             regions: Some(self.ocr_regions()),
-            chatbox_filter: Some(config.read(keys::OCR_CHATBOX_FILTER)),
+            chatbox_filter: Some(saved.chatbox_filter),
             detector,
             ..Settings::default()
         };
@@ -515,16 +517,6 @@ impl Core {
     }
 }
 
-/// Python's `round(value, 4)` for a float; other values are left as they are.
-fn round4(value: &Value) -> Value {
-    match value {
-        Value::Number(n) if n.is_f64() => {
-            n.as_f64().and_then(|f| Number::from_f64(python_round(f, 4))).map_or_else(|| value.clone(), Value::Number)
-        }
-        other => other.clone(),
-    }
-}
-
 /// A handler whose success reaches the running pipeline (`model.updateOCRCaptureSettings()`
 /// after the setting is stored).
 fn then_update(core: &Arc<Core>, handler: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
@@ -542,10 +534,7 @@ fn then_update(core: &Arc<Core>, handler: impl Fn(&Value) -> Reply + Send + Sync
 fn region(core: &Arc<Core>, key: Setting<Value>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let value = match data {
-            Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), round4(v))).collect::<Map<_, _>>()),
-            other => other.clone(),
-        };
+        let Region(value) = Region::from_request(data);
         match core.config().write_json(key, value) {
             Ok(value) => ok(value),
             Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(key)),
@@ -558,7 +547,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     let title = {
         let core = Arc::clone(core);
         move |data: &Value| {
-            let title = python_str(data).trim().to_string();
+            let Trimmed(title) = Trimmed::from_request(data);
             match core.config().write_json(keys::OCR_WINDOW_TITLE, json!(title)) {
                 Ok(value) => ok(value),
                 Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OCR_WINDOW_TITLE)),
@@ -607,9 +596,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         ok(core.config().read_json(keys::ENABLE_OCR_CAPTURE))
     });
     // `setOcrSourceLanguage`
-    b.with("/set/data/ocr_source_language", OPEN, |core, data| {
+    b.command("/set/data/ocr_source_language", OPEN, |core, Text(language)| {
         let previous = core.config().read_json(keys::OCR_SOURCE_LANGUAGE);
-        let language = python_str(data);
         if !astarot_ocr_runtime::languages::selectable_languages().contains(&language.as_str()) {
             return error(UiErrorCode::ValidationConfigValueInvalid, previous);
         }
@@ -628,21 +616,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{region_value, round4};
+    use super::region_value;
     use astarot_ocr_runtime::detection::RegionValue;
     use serde_json::json;
 
     #[test]
-    fn floats_are_rounded_like_python() {
-        assert_eq!(round4(&json!(0.123456789)), json!(0.1235));
-        assert_eq!(round4(&json!(0.5)), json!(0.5));
-        assert_eq!(round4(&json!(1)), json!(1));
-        assert_eq!(round4(&json!("x")), json!("x"));
-    }
-
-    #[test]
     fn regions_are_read_from_the_settings_shape() {
-        assert_eq!(region_value(&json!({ "x": 0.1, "y": 0, "width": "0.5", "height": 1 })), RegionValue::Values([0.1, 0.0, 0.5, 1.0]));
+        // A saved region passed its check (`ocr_region`), which takes numbers only.
+        assert_eq!(region_value(&json!({ "x": 0.1, "y": 0, "width": 0.5, "height": 1 })), RegionValue::Values([0.1, 0.0, 0.5, 1.0]));
         assert_eq!(region_value(&json!({ "x": 0.1 })), RegionValue::Invalid);
         assert_eq!(region_value(&json!([0, 0, 1, 1])), RegionValue::Invalid);
     }

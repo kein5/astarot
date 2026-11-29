@@ -21,6 +21,7 @@ use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::Trimmed;
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -867,7 +868,7 @@ impl Core {
 
     /// `_setTranscriptionCredential`: checks a key with its service, then saves it with the
     /// models it lists.
-    fn set_transcription_key(self: &Arc<Self>, engine: &'static str, data: &Value, base_url: String) -> Reply {
+    fn set_transcription_key(self: &Arc<Self>, engine: &'static str, Trimmed(key): Trimmed, base_url: String) -> Reply {
         self.step(&format!("Set {engine} Auth Key"));
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
@@ -875,7 +876,6 @@ impl Core {
                 core.config().read_json(keys::TRANSCRIPTION_AUTH_KEYS)[engine].clone(),
             ))
         };
-        let key = super::settings::python_str(data).trim().to_string();
         if key.is_empty() {
             return refused(self);
         }
@@ -1186,22 +1186,22 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.with(&format!("/set/enable/check_{s}_threshold"), OPEN, move |core, _| core.set_enable_check(source));
         b.with(&format!("/set/disable/check_{s}_threshold"), OPEN, move |core, _| core.set_disable_check(source));
     }
-    b.with("/set/data/groq_whisper_auth_key", OPEN, |core, data| {
+    b.command("/set/data/groq_whisper_auth_key", OPEN, |core, key| {
         let base = core.services().transcription.endpoints.groq.clone();
-        core.set_transcription_key("Groq_Whisper", data, base)
+        core.set_transcription_key("Groq_Whisper", key, base)
     });
-    b.with("/set/data/openai_whisper_auth_key", OPEN, |core, data| {
+    b.command("/set/data/openai_whisper_auth_key", OPEN, |core, key| {
         let base = core.services().transcription.endpoints.openai.clone();
-        core.set_transcription_key("OpenAI_Whisper", data, base)
+        core.set_transcription_key("OpenAI_Whisper", key, base)
     });
-    b.with("/set/data/custom_whisper_auth_key", OPEN, |core, data| {
+    b.command("/set/data/custom_whisper_auth_key", OPEN, |core, key| {
         let base = core.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
-        core.set_transcription_key("Custom_Whisper", data, base)
+        core.set_transcription_key("Custom_Whisper", key, base)
     });
     b.with("/set/data/custom_whisper_auth_key_and_url", OPEN, |core, data| core.set_custom_whisper_key_and_url(data));
-    b.with("/set/data/deepgram_auth_key", OPEN, |core, data| {
+    b.command("/set/data/deepgram_auth_key", OPEN, |core, key| {
         let base = core.services().transcription.endpoints.deepgram.clone();
-        core.set_transcription_key("Deepgram", data, base)
+        core.set_transcription_key("Deepgram", key, base)
     });
     super::realtime_asr::add(b);
 }

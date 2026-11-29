@@ -368,39 +368,6 @@ impl Core {
     }
 }
 
-/// Python's `int(value)`: an integer, a finite float cut toward zero, `True` and `False`, or a
-/// string of a whole number. `None` where Python raises.
-pub fn python_int(value: &Value) -> Option<i64> {
-    match value {
-        Value::Bool(b) => Some(i64::from(*b)),
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.is_finite() && f.abs() < 9.2e18).map(|f| f.trunc() as i64)),
-        Value::String(s) => {
-            let text = s.trim().replace('_', "");
-            if s.trim().starts_with('_') || s.trim().ends_with('_') || s.contains("__") {
-                return None;
-            }
-            text.parse::<i64>().ok()
-        }
-        _ => None,
-    }
-}
-
-/// Python's `float(value)` for the values the UI sends.
-pub fn python_float(value: &Value) -> Option<f64> {
-    match value {
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok(),
-        _ => None,
-    }
-}
-
-/// Python's `round(value, digits)` for a finite float: the nearest decimal of the exact binary
-/// value, as Python rounds it (not `(value * 10^digits).round()`, which differs at some ties).
-pub fn python_round(value: f64, digits: usize) -> f64 {
-    format!("{value:.digits$}").parse().unwrap_or(value)
-}
-
 /// `{"status": 200, "result": value}`.
 pub fn ok(value: impl Into<Value>) -> Reply {
     Reply::ok(value)

@@ -25,6 +25,7 @@ use super::{Core, ok};
 use crate::config::Kept;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
+use crate::protocol::input::{Text, WeightChoice};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
@@ -309,7 +310,7 @@ impl Core {
             if self.config().read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT)[&weight] != true {
                 return failure(UNUSABLE);
             }
-            if self.set_weight_type(&json!(weight)).status != 200 {
+            if self.set_weight_type(WeightChoice { weight: weight.to_string(), accepted: false }).status != 200 {
                 return failure(USE_FAILED);
             }
             return ok(self.translation_catalog_view());
@@ -328,7 +329,7 @@ impl Core {
         // The connection chose a model already (the saved one if listed, else the first); the
         // entry's model replaces it when the endpoint lists it.
         let model = entry["model"].as_str().unwrap_or_default();
-        let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, &json!(model)).status == 200;
+        let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, Text(model.to_string())).status == 200;
         let mut view = self.translation_catalog_view();
         if !listed {
             view["warning"] = json!(MODEL_NOT_LISTED);

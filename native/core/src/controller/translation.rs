@@ -25,7 +25,7 @@
 
 use super::languages::LOCAL_ENGINE;
 use super::routes::{Builder, OPEN, WAIT};
-use super::settings::python_str;
+use crate::protocol::input::{Text, Trimmed, WeightChoice};
 use super::{error, ok, Core};
 use crate::errors::{DiagnosticCause, ErrorReply, UiErrorCode};
 use crate::net_policy::validate_api_url;
@@ -638,9 +638,8 @@ impl Core {
     // ------------------------------------------------------------ keys and models
 
     /// `setDeeplAuthKey`.
-    fn set_deepl_key(&self, data: &Value) -> Reply {
+    fn set_deepl_key(&self, Text(key): Text) -> Reply {
         let engine = "DeepL_API";
-        let key = python_str(data);
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if ![36, 39].contains(&key.chars().count()) {
             return error(UiErrorCode::AuthDeeplLength, current());
@@ -662,9 +661,8 @@ impl Core {
 
     /// Google Cloud Translation (core only): checked like DeepL's key, saved when accepted. A key
     /// is any text without spaces; its format is Google's to change.
-    fn set_google_cloud_key(&self, data: &Value) -> Reply {
+    fn set_google_cloud_key(&self, Trimmed(key): Trimmed) -> Reply {
         let engine = Provider::GoogleCloud.engine();
-        let key = python_str(data).trim().to_string();
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if key.is_empty() || key.chars().any(char::is_whitespace) {
             return error(UiErrorCode::AuthGoogleCloudInvalid, current());
@@ -710,9 +708,8 @@ impl Core {
     }
 
     /// Papago's Client Secret (core only), checked with the saved Client ID.
-    fn set_papago_key(&self, data: &Value) -> Reply {
+    fn set_papago_key(&self, Trimmed(secret): Trimmed) -> Reply {
         let engine = Provider::Papago.engine();
-        let secret = python_str(data).trim().to_string();
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         let client_id = self.config().read(keys::PAPAGO_CLIENT_ID);
         if secret.is_empty() || secret.chars().any(char::is_whitespace) || client_id.is_empty() {
@@ -737,9 +734,8 @@ impl Core {
     }
 
     /// `_setTranslationEngineAuthKey`.
-    fn set_registry_key(&self, spec: &KeySpec, data: &Value) -> Reply {
+    fn set_registry_key(&self, spec: &KeySpec, Text(key): Text) -> Reply {
         let engine = spec.provider.engine();
-        let key = python_str(data);
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if !key.starts_with(spec.prefix) || key.chars().count() < spec.min_length {
             return error(spec.invalid, current());
@@ -769,9 +765,8 @@ impl Core {
     }
 
     /// `_setTranslationEngineModel` (and `setOpenAICompatibleModel`).
-    pub(super) fn set_model(&self, provider: Provider, data: &Value) -> Reply {
+    pub(super) fn set_model(&self, provider: Provider, Text(model): Text) -> Reply {
         let (_, selected, invalid) = model_keys(provider).expect("a provider with models");
-        let model = python_str(data);
         let Some(mut session) = self.translation.session(provider) else {
             return error(invalid, self.config().read_json(selected));
         };
@@ -785,9 +780,8 @@ impl Core {
     }
 
     /// `setOpenAICompatibleAuthKey`.
-    fn set_compatible_key(&self, data: &Value) -> Reply {
+    fn set_compatible_key(&self, Trimmed(key): Trimmed) -> Reply {
         let engine = "OpenAI_Compatible";
-        let key = python_str(data).trim().to_string();
         let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if key.is_empty() {
             return error(UiErrorCode::AuthOpenaiCompatibleInvalid, current());
@@ -1050,14 +1044,7 @@ impl Core {
 
     /// `setCtranslate2WeightType`: a weight under a non-commercial licence needs the user's
     /// confirmation, unless it is already the selected one.
-    pub(super) fn set_weight_type(&self, data: &Value) -> Reply {
-        let (weight, accepted) = match data {
-            Value::Object(object) => (
-                object.get("weight_type").map_or_else(|| "None".to_string(), python_str),
-                object.get("accept_non_commercial_license") == Some(&json!(true)),
-            ),
-            other => (python_str(other), false),
-        };
+    pub(super) fn set_weight_type(&self, WeightChoice { weight, accepted }: WeightChoice) -> Reply {
         let config = self.config();
         let selected = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
         if !accepted && super::lifecycle::non_commercial(&weight) && weight != selected {
@@ -1602,21 +1589,21 @@ impl Core {
 // ------------------------------------------------------------------------- endpoints
 
 pub(crate) fn add(b: &mut Builder<'_>) {
-    b.with("/set/data/deepl_auth_key", WAIT, |core, data| core.set_deepl_key(data));
+    b.command("/set/data/deepl_auth_key", WAIT, |core, key| core.set_deepl_key(key));
     for (index, spec) in KEY_PROVIDERS.iter().enumerate() {
-        b.with(&format!("/set/data/{}_auth_key", spec.name), spec.wait, move |core, data| {
-            core.set_registry_key(&KEY_PROVIDERS[index], data)
+        b.command(&format!("/set/data/{}_auth_key", spec.name), spec.wait, move |core, key| {
+            core.set_registry_key(&KEY_PROVIDERS[index], key)
         });
         let provider = spec.provider;
-        b.with(&format!("/set/data/selected_{}_model", spec.name), spec.wait, move |core, data| {
-            core.set_model(provider, data)
+        b.command(&format!("/set/data/selected_{}_model", spec.name), spec.wait, move |core, model| {
+            core.set_model(provider, model)
         });
     }
 
     // The official machine translation APIs (core only, #277).
-    b.with("/set/data/google_cloud_auth_key", OPEN, |core, data| core.set_google_cloud_key(data));
+    b.command("/set/data/google_cloud_auth_key", OPEN, |core, key| core.set_google_cloud_key(key));
     b.with("/set/data/papago_client_id", OPEN, |core, data| core.set_papago_client_id(data));
-    b.with("/set/data/papago_auth_key", OPEN, |core, data| core.set_papago_key(data));
+    b.command("/set/data/papago_auth_key", OPEN, |core, secret| core.set_papago_key(secret));
 
     b.with("/get/data/connected_lmstudio", OPEN, |core, _| {
         ok(json!(core.translation.lmstudio_connected.load(Ordering::SeqCst)))
@@ -1625,14 +1612,12 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/selectable_lmstudio_model_list", OPEN, |core, _| {
         ok(json!(core.local_server_models(Provider::LmStudio)))
     });
-    b.with("/set/data/selected_lmstudio_model", OPEN, |core, data| core.set_model(Provider::LmStudio, data));
+    b.command("/set/data/selected_lmstudio_model", OPEN, |core, model| core.set_model(Provider::LmStudio, model));
     b.with("/set/data/lmstudio_url", OPEN, |core, data| core.set_server_url(Provider::LmStudio, data));
 
-    b.with("/set/data/openai_compatible_auth_key", OPEN, |core, data| core.set_compatible_key(data));
+    b.command("/set/data/openai_compatible_auth_key", OPEN, |core, key| core.set_compatible_key(key));
     b.with("/set/data/openai_compatible_auth_key_and_url", OPEN, |core, data| core.set_compatible_key_and_url(data));
-    b.with("/set/data/selected_openai_compatible_model", OPEN, |core, data| {
-        core.set_model(Provider::OpenAiCompatible, data)
-    });
+    b.command("/set/data/selected_openai_compatible_model", OPEN, |core, model| core.set_model(Provider::OpenAiCompatible, model));
 
     b.with("/get/data/connected_ollama", OPEN, |core, _| {
         ok(json!(core.translation.ollama_connected.load(Ordering::SeqCst)))
@@ -1641,11 +1626,11 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/selectable_ollama_model_list", OPEN, |core, _| {
         ok(json!(core.local_server_models(Provider::Ollama)))
     });
-    b.with("/set/data/selected_ollama_model", OPEN, |core, data| core.set_model(Provider::Ollama, data));
+    b.command("/set/data/selected_ollama_model", OPEN, |core, model| core.set_model(Provider::Ollama, model));
     // Core only: where Ollama runs (Python always used localhost:11434).
     b.with("/set/data/ollama_url", OPEN, |core, data| core.set_server_url(Provider::Ollama, data));
 
-    b.with("/set/data/selected_ctranslate2_weight_type", OPEN, |core, data| core.set_weight_type(data));
+    b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());
 }
 

@@ -16,7 +16,7 @@
 use super::{Adapters, port_of};
 use crate::config::schema::{is_valid_port, is_valid_websocket_host};
 use crate::controller::routes::{Builder, OPEN};
-use crate::controller::settings::python_str;
+use crate::protocol::input::Trimmed;
 use crate::controller::{error, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
@@ -102,12 +102,12 @@ pub(super) fn add(b: &mut Builder<'_>) {
             with(core, |a| a.set_obs_number(key, setting, code, message, data))
         });
     }
-    b.with("/set/data/obs_browser_source_font_color", OPEN, |core, data| {
-        with(core, |a| a.set_obs_color(keys::OBS_BROWSER_SOURCE_FONT_COLOR, UiErrorCode::ObsBrowserSourceFontColorInvalid, data))
+    b.command("/set/data/obs_browser_source_font_color", OPEN, |core, color: Trimmed| {
+        with(core, |a| a.set_obs_color(keys::OBS_BROWSER_SOURCE_FONT_COLOR, UiErrorCode::ObsBrowserSourceFontColorInvalid, &color))
     });
-    b.with("/set/data/obs_browser_source_font_outline_color", OPEN, |core, data| {
+    b.command("/set/data/obs_browser_source_font_outline_color", OPEN, |core, color: Trimmed| {
         with(core, |a| {
-            a.set_obs_color(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR, UiErrorCode::ObsBrowserSourceFontOutlineColorInvalid, data)
+            a.set_obs_color(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR, UiErrorCode::ObsBrowserSourceFontOutlineColorInvalid, &color)
         })
     });
 }
@@ -121,9 +121,7 @@ fn available(host: &str, port: &Value) -> bool {
 }
 
 /// `^#[0-9a-fA-F]{6}$` after `str(data).strip()`.
-fn hex_color(data: &Value) -> Option<String> {
-    let text = python_str(data);
-    let color = text.trim();
+fn hex_color(Trimmed(color): &Trimmed) -> Option<String> {
     let valid = color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit());
     valid.then(|| color.to_ascii_uppercase())
 }
@@ -599,8 +597,8 @@ impl Adapters {
         ok(self.config.read_json(key))
     }
 
-    fn set_obs_color(&self, key: Setting<String>, code: UiErrorCode, data: &Value) -> Reply {
-        let stored = hex_color(data).and_then(|color| self.config.write_json(key, json!(color)).ok());
+    fn set_obs_color(&self, key: Setting<String>, code: UiErrorCode, color: &Trimmed) -> Reply {
+        let stored = hex_color(color).and_then(|color| self.config.write_json(key, json!(color)).ok());
         if stored.is_none() {
             return error(code, self.config.read_json(key));
         }

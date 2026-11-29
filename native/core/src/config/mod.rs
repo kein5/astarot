@@ -138,6 +138,13 @@ pub struct Config {
     store_lock: Mutex<()>,
 }
 
+/// A decimal rounded to `places` as the saved settings always were (Python's `round(value, places)`):
+/// the nearest decimal of the exact binary value, which differs from `(value * 10^places).round()`
+/// at some ties. For a finite value.
+pub fn round_decimal(value: f64, places: usize) -> f64 {
+    format!("{value:.places$}").parse().unwrap_or(value)
+}
+
 /// `secrets.token_urlsafe(32)`.
 pub fn new_token() -> String {
     let mut bytes = [0u8; 32];

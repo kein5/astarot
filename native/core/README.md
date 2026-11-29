@@ -14,7 +14,7 @@ Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.c
 |---|---|
 | [`mainloop.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py) の `Main`（受信、キュー、ワーカー、ロック） | `dispatch` |
 | [`mainloop.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py) の `run_mapping` | `controller::RUN_MAPPING` |
-| [`utils.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py) の `encodeBase64`、`printResponse` の形式 | `protocol` |
+| [`utils.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py) の `encodeBase64`、`printResponse` の形式、各ハンドラーの `str(data)`、`int(data)`、`float(data)` | `protocol`（行の形式は `protocol::wire`、値の読み方は `protocol/coerce.rs`、エンドポイントが受け取る型付きの入力は `protocol::input`） |
 | [`utils.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py) の `printLog`、`printResponse` のログ、伏せる規則 | `log` |
 | [`errors.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/errors.py) の `ErrorCode`、`ERROR_METADATA`、`VRCTError` | `errors` |
 | [`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py) の `Config` | `config`（キーと検査は `config::schema`。型付きの読み書きは `config::keys` の各キーと群ごとの構造体（`Config::audio()` など）。`config.json` とキーの保管場所への保存は `config/persistence.rs`、起動前の読み手は `config::bootstrap`） |
