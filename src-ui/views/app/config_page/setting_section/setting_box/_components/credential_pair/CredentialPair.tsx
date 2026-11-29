@@ -6,7 +6,8 @@ import type { DraftState, DraftWriteValue } from "../../../../../../../logics/vo
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
 import { AuthKeyContainer, EntryWithSaveButtonContainer } from "../../_templates/Templates";
 import { useHintDescriptions } from "../hint/Hint";
-import { awaitInlineAnswer, refusalKeys } from "../../../../../../../logics/configs/fieldErrors.ts";
+import { resolveErrorText } from "../../../../../../../logics/errors/errorText.ts";
+import { INLINE } from "../../../../../../../logics/errors/inlineSave.ts";
 import * as styles from "./CredentialPair.css.ts";
 
 // The endpoint and its key, saved together.
@@ -68,11 +69,9 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             endpoint = `/${value.auth_key ? "set" : "delete"}/data/${provider}_auth_key`;
             data = value.auth_key || undefined;
         }
-        // The refusal of this save is said under the pair, not as a notice too (fieldErrors.ts).
-        const settle = awaitInlineAnswer(endpoint);
-        const response = await asyncStdoutToPython(endpoint, data);
+        // The refusal of this save is said under the pair, not as a notice too (#1328).
+        const response = await asyncStdoutToPython(endpoint, data, undefined, undefined, INLINE);
         const reply = typeof response === "object" && response !== null ? response : null;
-        if (!(reply?.status && reply.status !== 200)) settle();
         if (reply?.status !== 200) {
             updateError((isAnswer(reply?.result) ? reply.result.error_code : undefined) || "save_unconfirmed");
             return response;
@@ -120,7 +119,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
         remove_border_bottom: true,
     });
     // A save the core refused, said under the pair in the words of its code.
-    const problem = form.saveState === "save_failed" && typeof error === "string" ? t(refusalKeys(error)) : null;
+    const problem = form.saveState === "save_failed" && typeof error === "string" ? resolveErrorText(t, error, "setting") : null;
     // On a page that keeps descriptions out of sight (#614) the URL's description is its hint,
     // and the warning about plain HTTP on the LAN stays under the label as a warning.
     const urlDescription = t(`config_page.${section}.${provider}_url.desc`);

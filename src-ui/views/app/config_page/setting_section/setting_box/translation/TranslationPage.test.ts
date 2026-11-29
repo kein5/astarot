@@ -23,8 +23,8 @@ const ok = (data: unknown): Setting => ({ state: "ok", data });
 
 // What a text field gave its save logic.
 interface SaveRequest {
-    variable: unknown; state?: string; label?: string; setFunction: (value: unknown) => unknown; deleteFunction?: () => unknown;
-    endpoint?: string; validate?: (value: string) => string | null; credential?: boolean;
+    variable: unknown; state?: string; label?: string; setFunction: (value: unknown, write?: unknown) => unknown; deleteFunction?: () => unknown;
+    validate?: (value: string) => string | null; credential?: boolean;
 }
 interface Engine { id: string; label?: string; is_available?: unknown }
 interface PageOptions {
@@ -739,7 +739,12 @@ const saveOf = (p: Awaited<ReturnType<typeof translationPage>>, name: string): S
 
 test("each field saves itself to its own setting, and Papago's client ID is kept as a credential", async () => {
     const p = await translationPage();
-    for (const [name, setting] of AUTO_SAVE_FIELDS) assert.equal(saveOf(p, name).endpoint, `/set/data/${setting}`, name);
+    // Each field's write is its own setting's setter, which it gives what the write says of itself.
+    for (const [name] of AUTO_SAVE_FIELDS) {
+        p.calls.length = 0;
+        saveOf(p, name).setFunction("value", { errorPolicy: "inline" });
+        assert.deepEqual(p.calls, [[`set${name.replace(/_Box$/, "")}`, "value", { errorPolicy: "inline" }]], name);
+    }
     // It has nothing the core can delete, but is a credential all the same (#1111).
     assert.equal(saveOf(p, "PapagoClientID_Box").credential, true);
 });

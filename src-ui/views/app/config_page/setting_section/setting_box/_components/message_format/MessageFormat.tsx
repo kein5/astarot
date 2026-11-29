@@ -16,7 +16,7 @@ import type { ChangeEvent } from "react";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
 import { Button } from "../../../../../../kit/index.ts";
 import { FieldProblem } from "../field_problem/FieldProblem";
-import { saveSaidInline } from "../../../../../../../logics/configs/fieldErrors.ts";
+import { saveInline } from "../../../../../../../logics/errors/inlineSave.ts";
 import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { DraftWrite } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { MessageFormatParts } from "../../../../../../../logics/configs/config_page_setter/settingTypes";
@@ -53,7 +53,7 @@ export const MessageFormat = (props: MessageFormatProps) => {
     const [problem, setProblem] = useState<string[] | null>(null);
     const problemId = useId();
     const write = (value: DraftWriteValue<MessageFormatParts>) =>
-        saveSaidInline(`/set/data/${props.format_id}_message_format_parts`, () => props.setFunction(value), setProblem);
+        saveInline(write => props.setFunction(value, write), setProblem);
     const form = useSettingsDraft(props.variable.data, error, setError, {
         write,
     });
