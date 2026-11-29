@@ -909,7 +909,7 @@ fn the_default_catalog_validates_and_names_each_remote() {
     let entries = catalog::catalog();
     catalog::validate_catalog(&entries).unwrap();
     let ocr = entries.iter().find(|m| m.id == "ppocrv6-small").unwrap();
-    assert_eq!(ocr.artifacts[0].remote, Some(Remote { repo: "PaddlePaddle/PP-OCRv6_small_det_onnx".into(), revision: catalog::OCR_DET_REV.into(), path: "inference.onnx".into() }));
+    assert_eq!(ocr.artifacts[0].remote, Some(Remote { repo: "PaddlePaddle/PP-OCRv6_small_det_onnx".into(), revision: astarot_model_catalog::OCR_DET_REV.into(), path: "inference.onnx".into() }));
     let mut bad = entries.clone();
     bad[0].artifacts[0].filename = "../x.gguf".into();
     assert_eq!(catalog::validate_catalog(&bad), Err("catalog_invalid"));

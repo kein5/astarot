@@ -18,6 +18,7 @@ members = [
     "native/browser-core-bridge",
     "native/core",
     "native/error-codes",
+    "native/model-catalog",
     "native/net-transport",
     "native/ocr-runtime",
     "native/onnx-runtime",

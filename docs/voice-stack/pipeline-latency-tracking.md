@@ -136,7 +136,7 @@ The names differ from the CI testbeds (`ubuntu-latest`, `windows-latest`), so th
 Every PC uses the same inputs and the same models, checked with SHA-256 after they are copied.
 
 - The inputs are seven Japanese WAVE files (`clip0.wav` to `clip6.wav`; synthesized speech made with Irodori-TTS v4.1, 48 kHz, 16 bit) and `texts.txt`, which holds the correct sentences. The first one is a warm-up and is not counted. They are not in the repository; the maintainer copies them to each PC. `pipeline_latency` outputs only times, counts and the character error rate, not the text or the audio.
-- Get the models from the app's model download screen, after checking their license and size. They are saved in `downloaded_models/<ID>/<revision>/` in the settings folder. Compare their SHA-256 with the values in the app's catalog (`native/ops/data/speechcpp_models.json`, `native/ops/src/downloads/catalog.rs`, `native/ops/data/translation_models.json`).
+- Get the models from the app's model download screen, after checking their license and size. They are saved in `downloaded_models/<ID>/<revision>/` in the settings folder. Compare their SHA-256 with the values in the app's catalog (`native/ops/data/speechcpp_models.json`, `native/model-catalog/src/entries.rs`, `native/ops/data/translation_models.json`).
 
   | Use | Name in the app | File |
   |---|---|---|
@@ -381,7 +381,7 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
 どのPCでも同じ入力と同じモデルを使い、写したあとにSHA-256で確かめます。
 
 - 入力は、日本語の7つのWAVE（`clip0.wav`〜`clip6.wav`。Irodori-TTS v4.1で作った合成音声、48 kHz、16 bit）と、正解の文の`texts.txt`です。最初の1つは慣らしで、数えません。リポジトリには入れず、保守担当者が各PCに写します。`pipeline_latency`が出すのは時間、件数、文字誤り率だけで、文と音声は出しません。
-- モデルは、アプリのモデルの取得の画面から、ライセンスと容量を確かめて取得します。保存先は設定のフォルダーの`downloaded_models/<ID>/<revision>/`です。SHA-256は、アプリのカタログ（`native/ops/data/speechcpp_models.json`、`native/ops/src/downloads/catalog.rs`、`native/ops/data/translation_models.json`）の値と比べます。
+- モデルは、アプリのモデルの取得の画面から、ライセンスと容量を確かめて取得します。保存先は設定のフォルダーの`downloaded_models/<ID>/<revision>/`です。SHA-256は、アプリのカタログ（`native/ops/data/speechcpp_models.json`、`native/model-catalog/src/entries.rs`、`native/ops/data/translation_models.json`）の値と比べます。
 
   | 用途 | アプリでの名前 | ファイル |
   |---|---|---|
