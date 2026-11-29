@@ -2,6 +2,7 @@ export { useSoftwareVersion } from "./useSoftwareVersion";
 export { useIsBackendReady } from "./useIsBackendReady";
 export { useWindow, useWindowMaximized, WindowGeometryController, WindowCloseController } from "./useWindow";
 export { useIsOpenedConfigPage } from "./useIsOpenedConfigPage";
+export { useSettingsOpen } from "./useSettingsOpen";
 export { useIsSoftwareUpdating } from "./useIsSoftwareUpdating";
 export { useNotificationStatus } from "./useNotificationStatus";
 export { useOpenFolder } from "./useOpenFolder";

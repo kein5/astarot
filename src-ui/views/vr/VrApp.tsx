@@ -4,10 +4,10 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 
-import { dynamicStoreRegistry, useStore_IsOpenedSettingsWindow } from "@store";
+import { dynamicStoreRegistry } from "@store";
 import type { AtomState, RegisteredStoreHook } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
-import { useIsOpenedConfigPage } from "@logics_common";
+import { useSettingsOpen } from "@logics_common";
 
 import {
     UiLanguageController,
@@ -109,9 +109,7 @@ export const VrApp = () => {
         sendToMain("vr-panel-config-page", is_settings_open).catch(console.error);
     }, [is_settings_open]);
     // デスクトップ側で設定画面 (アプリでは設定のウィンドウ、#1236) が閉じられたら、VR設定ウィンドウも閉じる
-    const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
-    const { currentIsOpenedSettingsWindow } = useStore_IsOpenedSettingsWindow();
-    const is_desktop_settings_open = currentIsOpenedConfigPage.data === true || currentIsOpenedSettingsWindow.data === true;
+    const { settingsOpen: is_desktop_settings_open } = useSettingsOpen();
     const was_config_page_open = useRef(false);
     useEffect(() => {
         if (was_config_page_open.current && !is_desktop_settings_open) {

@@ -20,14 +20,14 @@ flowchart LR
   main -- "backend_write: request (one line of JSON)" --> side
   side -- "Channel: responses and notifications (one line of JSON)" --> main
   settings -- "backend_write: request, origin settings" --> side
-  side -- "Channel (backend_attach): every response and notification" --> settings
+  side -- "settings_view_open: the snapshot, then the lines that change what it shows and its own answers, numbered" --> settings
   vr -- "Tauri command vr_panel_send (vr-panel-stdout)" --> main
   qc -- "Tauri command quick_chat_submit" --> main
 ```
 
 - The `main` window starts, feeds and stops the sidecar. The VR UI and Quick Chat go through `main` ([External interfaces](external-interfaces.md#ウィンドウ間の連携)).
-- The `settings` window (#1236) joins the run that `main` started with `backend_attach`: from then on its channel gets every response and notification too, in the same order, and the end of the run. It writes requests with `backend_write`, which sets their `origin` to `settings` whatever the page wrote. It does not start, feed or stop a run. When the run ends, the shell sends the end to its channel and detaches it, and a run that has ended cannot be joined (`backend_not_running`). The settings window stays: its page is out of reach under a readout that says the engine is disconnected (decided on 2026-11-26). `main` says why the run ended and starts it again; when a new run starts, the shell tells the settings window (`settings-backend-run`), which joins it and asks for `/run/settings_snapshot` again.
-- When it opens, the settings window asks for `/run/settings_snapshot` (waits for the work in progress, like a setting). Its `result` is the same map of the `/get/data/…` reads as `/run/initialization_complete`, read now, and the settings window takes it as the main window takes the start-up's. The main window passes over it.
+- The `settings` window (#1236) shows what the core holds; it does not handle the run (#1325). When its page opens it calls `settings_view_open` with a channel. The shell answers the session of the run `main` started and the core's snapshot (`Backend::ui_snapshot`): the same map of the `/get/data/…` reads as `/run/initialization_complete`, read now, at a generation, and only once the core is ready. From then on the shell sends the channel, numbered with the same generations, each line of the run with status 200 (an answer or a notification, whoever asked) and each line that answers the settings window's own requests (`origin` `settings`), as `{kind: "line", generation, line}`. It sends no other line: the refusals of `main`'s requests and the core's notices of another status are `main`'s. It also sends `{kind: "run", session}` when a new run has started and can be written to, and `{kind: "ready", generation, ready}` when the core is ready or the run has ended. The settings window takes the snapshot as the main window takes the start-up's, passes over the lines up to its generation, and takes the ones after it.
+- The settings window writes requests with `backend_write`, which sets their `origin` to `settings` whatever the page wrote, to the session it was told last. It does not start, feed or stop a run, and it asks nothing again that a line calls for, polls nothing and does not share the chat-reading window again: `main` does that for every line, the settings window's answers too. When the run ends, the settings window stays: its page is out of reach under a readout that says the engine is disconnected (decided on 2026-11-26). `main` says why the run ended and starts it again; the new run's `/run/initialization_complete` reaches the settings window as any line of 200 does, and its page comes back.
 - The backend is started with `backend_start` (`src-tauri/src/backend_host.rs`), and the UI handles it through `backendCommand.ts` in the same shape as the `Command.sidecar` of 0.4 and earlier (`src-ui/views/app/_app_controllers/StartPythonController.tsx`). Requests go through `backend_write` and shutdown through `backend_kill`, and responses and notifications arrive on a channel that keeps their order. The line format and rules are the same as up to 0.4 ([Core integration](../voice-stack/core-integration.md)). Below, "stdin" and "stdout" mean these two directions, requests and responses.
 - The shell reads what it draws itself straight from the core, without lines: the tray, the control panel, the hexagram, Quick Chat and the theme of each window's first paint (#1352). It starts each run with an observer (`Options::ui_observer`). Each line the core sends, and the end of the start-up and of the run, is a change numbered with a generation that only grows, across runs too, and the observer hears the changes in that order (`native/core/src/ui_snapshot.rs`). The shell keeps the typed slices of the last change (`src-tauri/src/ui_state.rs`; before the first run, those of the saved settings) and can read the whole state at a generation with `Backend::ui_snapshot`. The lines between the core and the windows do not change.
 
@@ -66,7 +66,7 @@ flowchart LR
 | `origin` | String (optional) | The request's `origin`, when it had one (#1236). Notifications have none |
 | `request_id` | String (optional) | The request's `request_id`, when it had one (#1327). Notifications have none |
 
-Each window shows the notices of the answers to its own requests: the settings window those with `origin` `settings`, the main window every other line, the notifications among them (`noticesHere` in `src-ui/logics/common/settingsWindow.ts`). Both windows still read every line, so a setting changed in one is changed in the other.
+Each window shows the notices of the answers to its own requests: the settings window those with `origin` `settings`, the main window every other line, the notifications among them (`noticesHere` in `src-ui/logics/common/settingsWindow.ts`). The main window reads every line, and the settings window every line of 200 and the answers to its own requests (#1325), so a setting changed in one is changed in the other.
 
 Responses and notifications have the same shape. A notification is not a response to a request: the sidecar sends it on its own, like a "Notification" in LSP or JSON-RPC (the UI does not reply).
 
@@ -288,14 +288,14 @@ flowchart LR
   main -- "backend_write: 要求（1行のJSON）" --> side
   side -- "Channel: 応答と通知（1行のJSON）" --> main
   settings -- "backend_write: 要求（origin は settings）" --> side
-  side -- "Channel（backend_attach）: すべての応答と通知" --> settings
+  side -- "settings_view_open: スナップショットと、表示を変える行と自分への応答（番号付き）" --> settings
   vr -- "Tauriコマンド vr_panel_send（vr-panel-stdout）" --> main
   qc -- "Tauriコマンド quick_chat_submit" --> main
 ```
 
 - サイドカーを起動し、ウォッチドッグに餌をやり、止めるのは`main`ウィンドウである。VRパネルとQuick Chatは`main`を経由する（[外部インターフェース](external-interfaces.md#ウィンドウ間の連携)）。
-- `settings`ウィンドウ（#1236）は、`main`が起動した実行に`backend_attach`で加わる。それ以降、そのチャネルにもすべての応答と通知が同じ順序で届き、実行の終わりも届く。要求は`backend_write`で書き、シェルはページが何を書いても`origin`を`settings`にする。実行の起動、餌やり、停止はしない。実行が終わると、シェルは終わりをそのチャネルに送って外す。終わった実行には加われない（`backend_not_running`）。設定ウィンドウは残り、ページは操作できなくなり、その上にエンジンとの接続が切れたことを示す表示が出る（2026-11-26 の決定）。理由を伝えて実行をやり直すのは`main`である。新しい実行が始まると、シェルは設定ウィンドウに知らせ（`settings-backend-run`）、設定ウィンドウはそれに加わって`/run/settings_snapshot`をもう一度求める。
-- 設定ウィンドウは開くと`/run/settings_snapshot`を求める（設定と同じく、処理中の作業を待つ）。`result`は`/run/initialization_complete`と同じ`/get/data/…`の読み取りの表で、その時点の値である。設定ウィンドウはこれを、メインウィンドウが起動時のものを受け取るのと同じように受け取る。メインウィンドウは読み飛ばす。
+- `settings`ウィンドウ（#1236）は中核が持つものを表示するだけで、実行は扱わない（#1325）。ページが開くと、チャネルを渡して`settings_view_open`を呼ぶ。シェルは、`main`が起動した実行のセッションと、中核のスナップショット（`Backend::ui_snapshot`）を返す。スナップショットは`/run/initialization_complete`と同じ`/get/data/…`の読み取りの表をその時点で読んだもので、世代番号が付き、中核の準備ができてからだけ含まれる。それ以降、シェルはそのチャネルに、同じ世代番号を付けて、実行の状態200の行（誰の要求への応答でも、通知でも）と、設定ウィンドウ自身の要求への応答の行（`origin`が`settings`）を`{kind: "line", generation, line}`として送る。ほかの行は送らない。`main`の要求への拒否と、状態200でない中核の通知は`main`のものである。新しい実行が始まって書き込めるようになると`{kind: "run", session}`を、中核の準備ができたときと実行が終わったときに`{kind: "ready", generation, ready}`を送る。設定ウィンドウは、スナップショットをメインウィンドウが起動時のものを受け取るのと同じように受け取り、その世代番号までの行は読み飛ばし、それより後の行を受け取る。
+- 設定ウィンドウは要求を`backend_write`で、最後に知らされたセッションに書く。シェルはページが何を書いても`origin`を`settings`にする。実行の起動、餌やり、停止はせず、行が求める読み直し、定期問い合わせ、チャット読み取りのウィンドウの共有のやり直しもしない。これらは`main`が、設定ウィンドウへの応答を含むすべての行について行う。実行が終わっても設定ウィンドウは残り、ページは操作できなくなり、その上にエンジンとの接続が切れたことを示す表示が出る（2026-11-26 の決定）。理由を伝えて実行をやり直すのは`main`である。新しい実行の`/run/initialization_complete`は状態200の行として設定ウィンドウにも届き、ページが戻る。
 - 起動は`backend_start`（`src-tauri/src/backend_host.rs`）で、UIは`backendCommand.ts`を通して0.4までの`Command.sidecar`と同じ形で扱う（`src-ui/views/app/_app_controllers/StartPythonController.tsx`）。要求は`backend_write`、終了は`backend_kill`で、応答と通知は順序を保つチャネルで届く。行の形式と規則は0.4までと変わらない（[中核の統合](../voice-stack/core-integration.md)）。下で「stdin」「stdout」と書くのは、この要求と応答の向きのことである。
 - シェルが自分で描くものは、行を介さずに中核から直接読む。トレイ、コントロールパネル、六芒星、Quick Chat、各ウィンドウの最初の描画のテーマである（#1352）。シェルは各実行を観測者（`Options::ui_observer`）付きで起動する。中核が送る行の1つ1つと、起動の終わりと実行の終わりは、増える一方の世代番号の付いた変更で、番号は実行をまたいでも増え続ける。観測者はその順に変更を聞く（`native/core/src/ui_snapshot.rs`）。シェルは最後の変更の型付きスライスを持ち（`src-tauri/src/ui_state.rs`。最初の実行の前は保存済みの設定のもの）、ある世代での状態の全体を`Backend::ui_snapshot`で読める。中核とウィンドウの間の行は変わらない。
 
@@ -334,7 +334,7 @@ flowchart LR
 | `origin` | 文字列（省略可） | 要求に`origin`があったときの、その値（#1236）。通知にはない |
 | `request_id` | 文字列（省略可） | 要求に`request_id`があったときの、その値（#1327）。通知にはない |
 
-各ウィンドウは、自分の要求への応答の知らせだけを出す。設定ウィンドウは`origin`が`settings`のもの、メインウィンドウはそれ以外のすべての行で、通知もこちらに入る（`src-ui/logics/common/settingsWindow.ts`の`noticesHere`）。両方のウィンドウがすべての行を読むので、一方で変えた設定はもう一方にも反映される。
+各ウィンドウは、自分の要求への応答の知らせだけを出す。設定ウィンドウは`origin`が`settings`のもの、メインウィンドウはそれ以外のすべての行で、通知もこちらに入る（`src-ui/logics/common/settingsWindow.ts`の`noticesHere`）。メインウィンドウはすべての行を、設定ウィンドウは状態200のすべての行と自分の要求への応答を読む（#1325）ので、一方で変えた設定はもう一方にも反映される。
 
 応答と通知は同じ形である。通知は要求に対する応答ではなく、サイドカーが自分から送るもので、LSPやJSON-RPCの「Notification」にあたる（UIは返事をしない）。
 

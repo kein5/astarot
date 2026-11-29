@@ -64,8 +64,6 @@ import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
 import type { InitializationRoutes } from "./common/initializationFields.ts";
 
 const INIT_FIELD_VALIDATORS = createInitializationValidators(SETTINGS_ARRAY);
-// What the settings window asks for when it opens (#1236): the settings as the start-up sends them.
-const SETTINGS_SNAPSHOT = "/run/settings_snapshot";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 // A field of a value the backend sent, read as `value?.[name]` reads it.
@@ -150,8 +148,6 @@ export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
     // The settings window's own place, applied the same way when it is made (#1236).
     "/get/data/settings_window_geometry",
     "/set/data/settings_window_geometry",
-    // The settings window's snapshot, read like the start-up's (receiveLine).
-    "/run/settings_snapshot",
 
     // Typing in the message box: the answers need no handling.
     "/run/typing_message_box",
@@ -191,17 +187,42 @@ const TRANSLATION_CATALOG_READS = ["/get/data/selectable_ctranslate2_weight_type
     "/get/data/openai_compatible_url", "/get/data/openai_compatible_auth_key",
     "/get/data/selectable_openai_compatible_model_list", "/get/data/selected_openai_compatible_model"];
 
-export const useReceiveRoutes = () => {
+// How a window handles the core's lines (#1325). `view`: the settings window's, which shows what
+// the core sends and what its own requests met, and asks nothing again; the main window handles
+// every line.
+export interface LineHandlingOptions {
+    view: boolean;
+}
+
+// What the settings window gives for a read that a line asks again: it asks nothing.
+const quiet = async (..._args: unknown[]): Promise<true> => true;
+
+export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const { showNotification_Error, showNotification_Warning, showNotification_Success, dismissNotification } = common.useNotificationStatus();
     const { t, i18n } = useI18n();
-    const { errorHandling_Backend } = _useBackendErrorHandling();
-    // The polls the domains keep while they are busy (the voice once its settings came, a speech
-    // server that runs, a download under way, a caption session), for as long as the routes are
-    // drawn in this window.
-    useEffect(() => startDomainPolls(getDefaultStore(), () => sessionRegistry.backend_stopped === true), []);
+    const { errorHandling_Backend } = _useBackendErrorHandling({ view });
     const { updateIsBackendReady } = common.useIsBackendReady();
     const { updateIsSoftwareUpdating } = common.useIsSoftwareUpdating();
     const { asyncStdoutToPython } = useStdoutToPython();
+    // What a line makes the UI ask again: the main window's alone. It hears every line, the settings
+    // window's answers too, so the settings window asks nothing again (#1325).
+    const readAgain = view ? quiet : asyncStdoutToPython;
+    const voiceRead: (endpoint: string) => unknown = view ? quiet : sendVoice;
+    const speechRead: (endpoint: string) => unknown = view ? quiet : sendSpeech;
+    const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
+    const catalogRead: (endpoint: string) => unknown = view ? quiet : sendTranslationCatalog;
+    // A read a line asks again. When it does not go out while the core runs, what the window shows
+    // may be old, so it says the request was not sent, as ipcClient.ts does for a request whose
+    // control it gives back; one that failed on the way is logged too. With the core stopped nothing
+    // is said: the stop says it.
+    const askAgain = (endpoint: string) => {
+        const notSent = (error?: unknown) => {
+            if (error !== undefined) console.error("A read the core's answer called for could not be sent", endpoint, error);
+            if (sessionRegistry.backend_stopped === true) return;
+            showNotification_Error(t("common_error.request_send_failed"), { category_id: "request_send_failed" });
+        };
+        Promise.resolve(readAgain(endpoint)).then(sent => { if (sent === false) notSent(); }, notSent);
+    };
 
     const handleInvalidEndpoint = (parsed_data: { endpoint: string; result?: unknown }) => {
         console.error(`Invalid endpoint: ${parsed_data.endpoint}\nresult: ${JSON.stringify(parsed_data.result)}`);
@@ -223,18 +244,35 @@ export const useReceiveRoutes = () => {
     // Speech that waited too long is skipped without any other sign, so warn when
     // the backend's count rises. The first reading and a restarted backend do not.
     const noticeExpiredSpeech = (expired: unknown) => {
-        if (typeof expired !== "number" || !Number.isSafeInteger(expired)) return;
+        // The main window says it; the settings window only shows the settings.
+        if (view || typeof expired !== "number" || !Number.isSafeInteger(expired)) return;
         if (expiredSpeech.count !== null && expired > expiredSpeech.count)
             showNotification_Warning(t("voice_ui.speech_expired"), { category_id: "speech_expired" });
         expiredSpeech.count = expired;
     };
 
-    // Both the main window and the settings window read every line (#1236): each shows the
-    // notices of the lines that answer it, and the settings window takes the settings it opens with
-    // from its own snapshot, which the main window passes over.
-    const settingsWindow = isSettingsWindow();
+    // The main window reads every line, and the settings window those that change what it shows
+    // and those that answer it (#1236, #1325): each shows the notices of the lines that answer it.
+    const settingsWindow = view || isSettingsWindow();
     const receiveRoutes = (message: unknown) =>
         withNotices(noticesHere(fieldOf(message, "origin"), settingsWindow), () => receiveLine(message));
+
+    // The settings the core sent at its start (/run/initialization_complete), or those the settings
+    // window read when it opened (its snapshot, settingsView.ts): every domain goes back to how it
+    // was before any answer and asks once for what it shows, and the settings are taken in.
+    const applyStart = (result: unknown) => {
+        readyDomains(getDefaultStore());
+        const failedFields = applyInitializationFields(result, routes, INIT_FIELD_VALIDATORS, handleInvalidEndpoint);
+        updateIsBackendReady(true);
+        resetLanguageMutations();
+        if (failedFields.length > 0) {
+            // The UI language from this same result is applied later by an effect.
+            const language = fieldOf(result, "/get/data/ui_language");
+            const translate = typeof language === "string" && i18n?.getFixedT ? i18n.getFixedT(language) : t;
+            showNotification_Warning(translate("common_warning.startup_degraded"),
+                { hide_duration: null, category_id: "startup_degraded" });
+        }
+    };
 
     const receiveLine = (message: unknown) => {
         const parsed_data = readBackendResponse(message);
@@ -244,18 +282,17 @@ export const useReceiveRoutes = () => {
         // request whose caller says it under its field, or says nothing, raises no notice as well (#1328).
         const errorPolicy = receiveReply(parsed_data);
         const saidInline = errorPolicy === "inline" || errorPolicy === "silent";
-        if (endpoint === SETTINGS_SNAPSHOT && !settingsWindow) return;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
             if (isBackendUpdate(endpoint)) updateIsSoftwareUpdating(false);
         }
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
-        pendingRequestRecovery.receive(parsed_data, asyncStdoutToPython);
+        pendingRequestRecovery.receive(parsed_data, readAgain);
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
             failSentMessageLog(fieldOf(result, "data") ?? result);
         }
-        if (status === 500 && featureResyncReads[endpoint]) asyncStdoutToPython(featureResyncReads[endpoint]);
+        if (status === 500 && featureResyncReads[endpoint]) askAgain(featureResyncReads[endpoint]);
         if (status !== 200 && endpoint.includes("vc_runtime")) {
             updateRuntimeError(errorCodeOf(result) || "vc_runtime_failed");
             return;
@@ -270,7 +307,7 @@ export const useReceiveRoutes = () => {
         }
         // An entry was used: the custom Whisper server's address, key and models changed with it.
         if (status === 200 && endpoint === TRANSCRIPTION_CATALOG_USE) {
-            for (const read of TRANSCRIPTION_CATALOG_READS) asyncStdoutToPython(read);
+            for (const read of TRANSCRIPTION_CATALOG_READS) askAgain(read);
         }
         // The dictionary could not be written out: the button that asked says so (#792).
         if (status !== 200 && endpoint === "/run/export_vocabulary") return;
@@ -290,50 +327,50 @@ export const useReceiveRoutes = () => {
         // An entry came, went or was used: the local models and the OpenAI-compatible engine
         // the settings show may have changed with it.
         if (status === 200 && TRANSLATION_CATALOG_CHANGES.includes(endpoint)) {
-            for (const read of TRANSLATION_CATALOG_READS) asyncStdoutToPython(read);
+            for (const read of TRANSLATION_CATALOG_READS) askAgain(read);
         }
         // The translation model in use changed, from the model list or a catalog card, or a model
         // came to be on the PC (a download of the model catalog, which the core applied and
         // counts as downloaded): the catalog's cards say which one is in use and which can be used,
         // so they are read again (#1228). Without the second, a model downloaded from its card
         // stayed "Not downloaded" there, and pressing the card opened its review again.
-        if (status === 200 && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) sendTranslationCatalog("/get/data/translation_catalog");
+        if (status === 200 && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) catalogRead("/get/data/translation_catalog");
         if (status !== 200 && (endpoint.includes("model_download") || endpoint.includes("user_model"))) {
             updateDownloadError(errorCodeOf(result) || "download_failed", endpoint);
             return;
         }
         // Enabling OBS also starts the WebSocket server it depends on.
-        if (status === 200 && endpoint === "/set/enable/obs_browser_source") asyncStdoutToPython("/get/data/websocket_server");
+        if (status === 200 && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
         // On Linux the Device page Mic choice is the default RVC input (`preferred`).
         if (status === 200 && ["/set/data/selected_mic_host", "/set/data/selected_mic_device",
             "/run/selected_mic_host", "/run/selected_mic_device"].includes(endpoint)) {
-            sendVoice("/get/data/direct_voice_sources");
+            voiceRead("/get/data/direct_voice_sources");
         }
         if (status === 200 && ["/run/apply_model_download", "/run/apply_user_model"].includes(endpoint)) {
-            sendSpeech("/get/data/speech_server_settings");
-            sendVoice("/get/data/direct_voice_state");
+            speechRead("/get/data/speech_server_settings");
+            voiceRead("/get/data/direct_voice_state");
         }
         // Saving the speech settings stops what is being read and starts a new TTS generation
         // (native/tts/src/scheduler.rs). The switch sends the generation it knows, so it must
         // learn the new one now: at the next poll, a press made before it would be refused.
-        if (status === 200 && endpoint === "/set/data/voice_settings") sendVoice("/get/data/voice_status");
+        if (status === 200 && endpoint === "/set/data/voice_settings") voiceRead("/get/data/voice_status");
         // The main TTS toggle can start or stop a bundled server; keep Settings in step.
-        if (["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) sendSpeech("/get/data/speech_server_state");
+        if (["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) speechRead("/get/data/speech_server_state");
         if (status !== 200 && ["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) {
             updateTtsError(errorCodeOf(result) || "voice_request_failed", endpoint, status);
-            sendVoice("/get/data/voice_status");
+            voiceRead("/get/data/voice_status");
             return;
         }
         if (status !== 200 && endpoint.includes("speech_server")) {
             updateSpeechError(errorCodeOf(result) || "speech_server_request_failed");
-            if (endpoint !== "/get/data/speech_server_state") sendSpeech("/get/data/speech_server_state");
+            if (endpoint !== "/get/data/speech_server_state") speechRead("/get/data/speech_server_state");
             return;
         }
         // On Linux these switches drive realtime ASR and may start or stop the
         // bundled ASR server; keep Settings in step with them.
         if (TRANSCRIPTION_TOGGLES.includes(endpoint)) {
-            sendSpeech("/get/data/speech_server_state");
-            sendRealtime("/get/data/realtime_asr_state");
+            speechRead("/get/data/speech_server_state");
+            realtimeRead("/get/data/realtime_asr_state");
         }
         if (status !== 200 && endpoint === "/run/virtual_mic_test") {
             failVirtualMicCheck(fieldOf(result, "error_code"));
@@ -346,7 +383,7 @@ export const useReceiveRoutes = () => {
             return;
         }
         // The address of the local entry is in the catalog; a new one is read with it.
-        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) asyncStdoutToPython("/get/data/talk_ai_catalog");
+        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog");
         // The microphone is Talk AI's while it talks (#969, decision 9): turning recognition on
         // then is refused, and the switch goes back. Say why where the user pressed it.
         if (status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {
@@ -367,7 +404,7 @@ export const useReceiveRoutes = () => {
         }
         if (status !== 200 && endpoint.includes("direct_voice")) {
             updateDirectError(errorCodeOf(result) || "source_bridge_request_failed", endpoint, status);
-            if ([404, 423, 500].includes(status) && endpoint !== "/get/data/direct_voice_state") sendVoice("/get/data/direct_voice_state");
+            if ([404, 423, 500].includes(status) && endpoint !== "/get/data/direct_voice_state") voiceRead("/get/data/direct_voice_state");
             return;
         }
         if (status !== 200 && (endpoint.includes("/voice_") || STOP_ACTIONS.includes(endpoint))) {
@@ -384,19 +421,8 @@ export const useReceiveRoutes = () => {
             return;
         }
 
-        if (endpoint === "/run/initialization_complete" || (endpoint === SETTINGS_SNAPSHOT && status === 200)) {
-            // Every domain goes back to how it was before any answer, and asks for what it shows.
-            readyDomains(getDefaultStore());
-            const failedFields = applyInitializationFields(result, routes, INIT_FIELD_VALIDATORS, handleInvalidEndpoint);
-            updateIsBackendReady(true);
-            resetLanguageMutations();
-            if (failedFields.length > 0) {
-                // The UI language from this same result is applied later by an effect.
-                const language = fieldOf(result, "/get/data/ui_language");
-                const translate = typeof language === "string" && i18n?.getFixedT ? i18n.getFixedT(language) : t;
-                showNotification_Warning(translate("common_warning.startup_degraded"),
-                    { hide_duration: null, category_id: "startup_degraded" });
-            }
+        if (endpoint === "/run/initialization_complete") {
+            applyStart(result);
             return;
         }
 
@@ -437,7 +463,7 @@ export const useReceiveRoutes = () => {
             return;
         }
 
-        if (status !== 200) receiveLanguageMutation(parsed_data, asyncStdoutToPython);
+        if (status !== 200) receiveLanguageMutation(parsed_data, readAgain);
 
         switch (status) {
             case 200:
@@ -456,7 +482,7 @@ export const useReceiveRoutes = () => {
                 } else {
                     handleInvalidEndpoint(parsed_data);
                 }
-                receiveLanguageMutation(parsed_data, asyncStdoutToPython);
+                receiveLanguageMutation(parsed_data, readAgain);
                 break;
 
             case 400: {
@@ -507,6 +533,17 @@ export const useReceiveRoutes = () => {
         resetLanguageMutations();
         stopDomains(getDefaultStore());
     };
+    return { receiveRoutes, backendStopped, applyStart };
+};
+
+// The main window's (#1325): it owns the core's run, so it handles every line, asks again what a
+// line calls for, and keeps the polls the domains need while they are busy (the voice once its
+// settings came, a speech server that runs, a download under way, a caption session), for as long
+// as the routes are drawn. The settings window does none of this: it shows what the core sends
+// (settingsView.ts).
+export const useReceiveRoutes = () => {
+    useEffect(() => startDomainPolls(getDefaultStore(), () => sessionRegistry.backend_stopped === true), []);
+    const { receiveRoutes, backendStopped } = useLineHandling({ view: false });
     return { receiveRoutes, backendStopped };
 };
 

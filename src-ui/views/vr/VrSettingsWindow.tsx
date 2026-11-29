@@ -4,9 +4,9 @@ import type { ComponentType, SVGProps } from "react";
 import clsx from "clsx";
 
 import { useI18n } from "@useI18n";
-import { useIsOpenedConfigPage, useIsOscAvailable, useVolume } from "@logics_common";
+import { useIsOscAvailable, useSettingsOpen, useVolume } from "@logics_common";
 import { useAppearance, useDevice, useOcr, useOthers, useTranscription, useTranslation, useVr } from "@logics_configs";
-import { useStore_IsOpenedSettingsWindow, useStore_MicVolume, useStore_SelectableFontFamilyList, useStore_SpeakerVolume, useStore_VrCustomTranslationModelNames } from "@store";
+import { useStore_MicVolume, useStore_SelectableFontFamilyList, useStore_SpeakerVolume, useStore_VrCustomTranslationModelNames } from "@store";
 import { ui_configs } from "@ui_configs";
 import { settingsHaveAWindow } from "../../logics/common/settingsWindow.ts";
 
@@ -100,8 +100,7 @@ const labelIn = (list: unknown, id: unknown): string | undefined => {
 export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
     const { t, i18n } = useI18n();
     const names = createLanguageNames(i18n.language);
-    const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
-    const { currentIsOpenedSettingsWindow } = useStore_IsOpenedSettingsWindow();
+    const { settingsOpen } = useSettingsOpen();
     const [category, setCategory] = useState("device");
     // 選択肢の一覧を開いているとき: { title, options, selected_id, onPick }
     const [picker, setPicker] = useState<PickerState | null>(null);
@@ -126,10 +125,10 @@ export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
         }
     }, [picker, category]);
 
-    // The rows wait until the desktop shows the settings they open with (#1371). In the app that is
-    // the settings window (IsOpenedSettingsWindow): since #1236 the main window opens it, and never
-    // its settings page. In a browser it is the settings page, which has paused the main functions by then.
-    const is_ready = currentIsOpenedSettingsWindow.data === true || currentIsOpenedConfigPage.data === true;
+    // The rows wait until the desktop shows the settings they open with (#1371): in the app the
+    // settings window, which the main window opens, and in a browser the settings page, which has
+    // paused the main functions by then. One state says both (settingsOpen, #1325).
+    const is_ready = settingsOpen;
     // The strip says the functions are paused only where they are: where the settings are a page.
     const pauses_main_functions = !settingsHaveAWindow();
     const openPicker: OpenPicker = (title, options, selected_id, onPick, languageKind) => {
