@@ -24,6 +24,7 @@ import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
 import { useStdoutToPython } from "@useStdoutToPython";
 import { pendingRequestRecovery, featureResyncReads } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
+import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply } from "./common/ipcClient.ts";
@@ -770,7 +771,14 @@ export const useReceiveRoutes = () => {
         switch (status) {
             case 200:
                 if (endpoint in routes) {
-                    routes[endpoint](result);
+                    // An answer the UI checks (logics/ipc/codecs) is applied only in its shape:
+                    // one of another shape leaves what the UI had, and says only where it differs.
+                    const answer = decodeAnswer(endpoint, result);
+                    if (!answer.ok) {
+                        console.error("An answer of another shape was not applied", endpoint, answer.error);
+                        break;
+                    }
+                    routes[endpoint](answer.value);
                     // The top bar's stop (#937): its answer, the voice status above, also says the
                     // core has stopped, which the button shows.
                     if (endpoint === "/run/stop_voice") stopVoiceAnswered();

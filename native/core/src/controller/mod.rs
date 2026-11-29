@@ -282,7 +282,7 @@ impl Default for Services {
     fn default() -> Self {
         // OpenVR has one connection per process: the overlays and the clipboard share it.
         let vr: Arc<dyn astarot_vr_overlay::runtime::Vr> = Arc::new(astarot_vr_overlay::shared::SharedVr::new(Arc::new(
-            astarot_vr_overlay::openvr::OpenVr::new(Vec::new()),
+            astarot_vr_overlay::openvr::OpenVr::new(),
         )));
         Self {
             translation_weight_available: Arc::new(|_| false),

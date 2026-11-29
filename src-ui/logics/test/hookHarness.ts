@@ -11,6 +11,7 @@ import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -309,6 +310,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
+    if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
     if (named(name, "useTauriListener") || named(name, "useLatestAsync")) {
         const built = named(name, "useTauriListener") ? hooksOfWindows.useTauriListener : hooksOfWindows.useLatestAsync;
         return run(built, dependency => {

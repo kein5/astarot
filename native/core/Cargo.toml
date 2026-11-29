@@ -24,7 +24,7 @@ image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
 # The names the app goes by outside its code (ADR-014): the saved keys, the package folder.
 astarot-app-identity = { path = "../app-identity" }
 base64 = { workspace = true }
-getrandom = "=0.3.4"
+getrandom = "=0.4.3"
 # Local times in file names and the conversation log (src/local_time.rs). The newest release that
 # had been out for 14 days (2026-11-21, #879; docs/development.md); chrono is unmaintained.
 jiff = { workspace = true }

@@ -460,7 +460,9 @@ astarot-rvc-worker --runtime <dir> --probe [--device cuda|directml|cpu|auto]   #
   580 or later; the provider has kernels for sm_75 to sm_120, Turing and later). Without
   one: only ONNX Runtime's CPU build. `assets/` holds `hubert_base` and `rmvpe.onnx`. The
   worker loads the CUDA libraries from `lib/` itself, then ONNX Runtime, so nothing depends
-  on the system's library path.
+  on the system's library path. The list of those libraries is the app's own
+  (`astarot_onnx_runtime::Build`, #1347), so the worker and the app's translation load the
+  same files.
 - **DirectML folder** (Windows, `--directml`): the `lib/` of the app's "ONNX Runtime ·
   DirectML" runtime, shared with the local translation (`onnxruntime-directml`: ONNX Runtime
   1.24.4, the last DirectML build, and DirectML 1.15.4, from NuGet after consent). The owner
