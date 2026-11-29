@@ -17,8 +17,8 @@ use astarot_net_transport::connection::{open_url, OpenError};
 use astarot_net_transport::http::{read_response as read_answer, send_request};
 use astarot_net_transport::url::InvalidUrl;
 use crate::proxy::Proxy;
-use std::io::{self, Read, Write};
-use std::net::{IpAddr, TcpStream};
+use std::io::{self, Read};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,101 +34,6 @@ pub use astarot_net_transport::Stream;
 
 /// The most a response body may have. A model list or a translation is far smaller.
 const MAX_BODY: usize = 16 * 1024 * 1024;
-
-/// How often a cancellable wait of [`Watched`] looks at its [`Cancel`].
-const POLL: Duration = Duration::from_millis(20);
-
-/// A connected TCP stream whose reads a [`Cancel`] can end. With a cancel, each read waits at
-/// most `limit`, in slices of 20 ms, and fails with `ConnectionAborted` once cancelled; the
-/// stream must stay blocking then. Without one it reads as the stream does, with the stream's
-/// own read timeout. Writes are the stream's.
-///
-/// Only the realtime recognition's WebSocket (`astarot-transcription`) still reads through it;
-/// the last step of #1343 moves it onto `astarot_net_transport::Socket`, and this goes.
-#[derive(Debug)]
-pub struct Watched {
-    stream: TcpStream,
-    cancel: Option<Cancel>,
-    limit: Option<Duration>,
-}
-
-impl Watched {
-    /// `limit` is how long one read may wait; `None` waits without end.
-    pub fn new(stream: TcpStream, cancel: Option<Cancel>, limit: Option<Duration>) -> Watched {
-        Watched { stream, cancel, limit }
-    }
-
-    /// From now on the reads are the stream's own, with `limit` as its read timeout: the cancel
-    /// no longer ends them.
-    pub fn release(&mut self) -> io::Result<()> {
-        self.cancel = None;
-        self.stream.set_read_timeout(self.limit)
-    }
-
-    /// How long one read may wait from now on; `None` waits without end.
-    pub fn set_limit(&mut self, limit: Option<Duration>) -> io::Result<()> {
-        self.limit = limit;
-        if self.cancel.is_none() {
-            self.stream.set_read_timeout(limit)?;
-        }
-        Ok(())
-    }
-}
-
-impl std::ops::Deref for Watched {
-    type Target = TcpStream;
-
-    fn deref(&self) -> &TcpStream {
-        &self.stream
-    }
-}
-
-impl std::ops::DerefMut for Watched {
-    fn deref_mut(&mut self) -> &mut TcpStream {
-        &mut self.stream
-    }
-}
-
-impl Read for Watched {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let Some(cancel) = &self.cancel else { return self.stream.read(buf) };
-        let deadline = self.limit.map(|limit| Instant::now() + limit);
-        loop {
-            if cancel.is_cancelled() {
-                return Err(astarot_net_transport::socket::cancelled());
-            }
-            let wait = match deadline {
-                None => POLL,
-                Some(deadline) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Err(io::ErrorKind::TimedOut.into());
-                    }
-                    left.min(POLL)
-                }
-            };
-            self.stream.set_read_timeout(Some(wait))?;
-            match self.stream.read(buf) {
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
-                    ) => {}
-                other => return other,
-            }
-        }
-    }
-}
-
-impl Write for Watched {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.stream.write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
-    }
-}
 
 /// Why a request failed. Nothing of the request is in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,6 +294,7 @@ impl Deadline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::net::SocketAddr;
     use std::sync::mpsc;
 
