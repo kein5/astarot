@@ -17,6 +17,7 @@ import * as polledStateModule from "../common/polledState.ts";
 import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
 import * as domainPollsModule from "../state/domainPolls.ts";
+import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -347,6 +348,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "domainLifecycle")) return domainLifecycleModule;
     if (named(name, "domainReceivers")) return domainReceiversModule;
     if (named(name, "domainPolls")) return domainPollsModule;
+    // The answers a setting takes, made from its template (#1326): pure, so every module a test
+    // loads uses the real ones.
+    if (named(name, "settingAnswers")) return settingAnswersModule;
     const state = WINDOW_STATE.find(module => named(name, module));
     if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
     if (named(name, "createDomainStore")) {

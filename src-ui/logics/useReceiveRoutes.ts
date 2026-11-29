@@ -11,13 +11,15 @@ import { fail as failAudition } from "./voice/useVoiceAudition";
 import { answered as stopVoiceAnswered, failed as stopVoiceFailed } from "./voice/useStopVoice";
 import { fail as failGpuCheck } from "./support/useGpuCheck";
 import "./setup/useFirstRunSetup";
+// The settings register the answers they take where they are made (ui_config_setter.ts, imported
+// below), and the hotkeys theirs.
+import "./configs/config_page_setter/hotkeys/useHotkeys";
 import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
 import { startDomainPolls } from "./state/domainPolls.ts";
 import * as common from "@logics_common";
 import * as main from "@logics_main";
-import * as configs from "@logics_configs";
 import { send as sendVoice, updateDirectError, updateError as updateVoiceError, updateTtsError } from "./voice/useVoice";
 import { send as sendSpeech, updateError as updateSpeechError } from "./voice/useSpeechServers";
 import { updateError as updateDownloadError } from "./voice/useModelDownloads";
@@ -55,8 +57,6 @@ interface RouteMeta {
     ns: RouteNamespace | null;
     hook_name: string | null;
     method_name: string | null;
-    // An answer that carries an auth key and its URL: the URL goes to this function.
-    url_method_name?: string;
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
@@ -71,8 +71,7 @@ const errorCodeOf = (result: unknown): string | undefined => {
 // A hook, or one of the functions a hook returns, that the route table names.
 type Callable = (...args: unknown[]) => unknown;
 
-// The route table names the hook and its function as strings, and the routes made from the
-// settings build those names (buildRouteMetaList), so TypeScript can follow neither. The result
+// The route table names the hook and its function as strings, so TypeScript cannot follow them. The result
 // goes to the named function as the backend sent it, unchecked (docs/spec/ipc-protocol.md):
 // the function's own parameter type is the declaration of the shape the core sends. This guard
 // is the one place that says so. It checks only that the field is a function, as the routes
@@ -115,24 +114,12 @@ const isAudioDeviceSwitch = (result: unknown): result is AudioDeviceSwitch => {
         && typeof fieldOf(fieldOf(result, "new_device"), "name") === "string";
 };
 
-// The fields of a SETTINGS_ARRAY entry that its routes are made from.
-interface RoutedSetting {
-    Category: string;
-    Base_Name: string;
-    base_endpoint_name: string;
-    logics_template_id: string;
-    ui_template_id: string;
-    add_endpoint_run_array?: readonly string[];
-}
-
 // The count of skipped speech the core last reported (/get/data/voice_status), for this window.
 const expiredSpeech: { count: number | null } = { count: null };
 
 const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "load_failed"];
 
 export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
-    { endpoint: "/set/data/openai_compatible_auth_key_and_url", ns: configs, hook_name: "useTranslation", method_name: "setSuccessOpenAICompatibleAuthKey", url_method_name: "updateOpenAICompatibleURL" },
-    { endpoint: "/set/data/custom_whisper_auth_key_and_url", ns: configs, hook_name: "useTranscription", method_name: "setSuccessCustomWhisperAuthKey", url_method_name: "updateCustomWhisperURL" },
     { endpoint: "/run/realtime_caption", ns: common, hook_name: "useMessage", method_name: "updateRealtimeCaption" },
     // Names for the voices speaker diarization tells apart (#447).
     { endpoint: "/set/data/speaker_names", ns: common, hook_name: "useSpeakerNames", method_name: "updateNames" },
@@ -278,15 +265,6 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/set/data/message_box_ratio", ns: main, hook_name: "useMessageInputBoxRatio", method_name: "updateMessageInputBoxRatio" },
 
 
-    // // Config Page
-    // Hotkeys
-    // Saved after sharing a window, not from a settings control: no "saved" notice.
-    { endpoint: "/set/data/ocr_portal_restore_token", ns: configs, hook_name: "useOcr", method_name: "updateFromBackendOcrPortalRestoreToken" },
-    { endpoint: "/get/data/hotkeys", ns: configs, hook_name: "useHotkeys", method_name: "updateHotkeys" },
-    // A new WebSocket and OBS token; the settings page says so where the button is.
-    { endpoint: "/run/regenerate_websocket_auth_token", ns: configs, hook_name: "useAdvancedSettings", method_name: "updateFromBackendWebsocketAuthToken" },
-    { endpoint: "/set/data/hotkeys", ns: configs, hook_name: "useHotkeys", method_name: "setSuccessHotkeys" },
-
     // // Not Implemented.
     { endpoint: "/run/shutdown", ns: null, hook_name: null, method_name: null }, // Not implemented on UI.
     // The update channels are the two the settings offer (#466); the list adds nothing.
@@ -354,13 +332,9 @@ export const useReceiveRoutes = () => {
 
     // The route table's receivers, and those the domains registered (state/domainReceivers.ts).
     const routes: InitializationRoutes = Object.fromEntries([
-        ...ROUTE_META_LIST.map(({ endpoint, hook_name, method_name, url_method_name }): [string, (value: unknown) => void] => {
+        ...ROUTE_META_LIST.map(({ endpoint, hook_name, method_name }): [string, (value: unknown) => void] => {
             const result_obj = (hook_name === null ? undefined : hook_results[hook_name]) || {};
             const fn = method_name === null ? undefined : fieldOf(result_obj, method_name);
-            if (url_method_name) return [endpoint, value => {
-                callable(fieldOf(result_obj, url_method_name), `${hook_name}.${url_method_name}`)(fieldOf(value, "url"));
-                callable(fn, `${hook_name}.${method_name}`)(fieldOf(value, "auth_key"));
-            }];
             if (fn === undefined && method_name !== null) {
                 console.error("Method not found.", { endpoint, hook_name, method_name, result_obj, fn });
             }
@@ -667,180 +641,6 @@ export const useReceiveRoutes = () => {
 
 
 
-// Automatically set 'configs' for now.(This is only used in config)
-const buildRouteMetaList = () => {
-    const namespace_module = configs;
-    const generated: RouteMeta[] = [];
-    const settings: readonly RoutedSetting[] = SETTINGS_ARRAY;
-
-    for (const s of settings) {
-        const category = s.Category;
-        const base = s.Base_Name;
-        const ep = s.base_endpoint_name;
-        const hookName = `use${category}`;
-        const setSuccessMethodName = `setSuccess${base}`;
-        const deleteSuccessMethodName = `deleteSuccess${base}`;
-        const updateFromBackendMethodName = `updateFromBackend${base}`;
-
-
-        if (s.add_endpoint_run_array?.includes("from_backend")) {
-            generated.push({
-                endpoint: `/run/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: updateFromBackendMethodName,
-            });
-        }
-
-
-
-        generated.push({
-            endpoint: `/get/data/${ep}`,
-            ns: namespace_module,
-            hook_name: hookName,
-            method_name: updateFromBackendMethodName,
-        });
-
-        if (s.logics_template_id === "get_set_delete") {
-            generated.push({
-                endpoint: `/delete/data/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: deleteSuccessMethodName,
-            });
-        }
-
-        if (s.logics_template_id !== "get_list" && s.logics_template_id !== "get_only") {
-            generated.push({
-                endpoint: `/set/data/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: setSuccessMethodName,
-            });
-        }
-
-        if (s.logics_template_id === "toggle_enable_disable" || s.ui_template_id === "toggle") {
-            generated.push({
-                endpoint: `/set/enable/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: setSuccessMethodName,
-            });
-            generated.push({
-                endpoint: `/set/disable/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: setSuccessMethodName,
-            });
-        }
-
-        if (s.logics_template_id === "weight_download_status") {
-            generated.push({
-                endpoint: `/get/data/selectable_${ep}_type_dict`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: `updateDownloaded${base}`,
-            });
-
-            generated.push({
-                endpoint: `/set/data/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: setSuccessMethodName,
-            });
-
-            generated.push({
-                endpoint: `/run/download_progress_${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: `updateDownloadProgress${base}`,
-            });
-
-            generated.push({
-                endpoint: `/run/downloaded_${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: `downloaded${base}`,
-            });
-            generated.push({
-                endpoint: `/run/pending_${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: `pending${base}`,
-            });
-            generated.push({
-                endpoint: `/run/download_${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: `downloaded${base}`,
-            });
-            generated.push({
-                endpoint: `/get/data/${ep}`,
-                ns: namespace_module,
-                hook_name: hookName,
-                method_name: updateFromBackendMethodName,
-            });
-            continue;
-        }
-    }
-
-    const mergedMap = new Map<string, RouteMeta>();
-
-    for (const item of STATIC_ROUTE_META_LIST) {
-        if (!item?.endpoint) continue;
-        mergedMap.set(item.endpoint, {
-            endpoint: item.endpoint,
-            ns: item.ns ?? null,
-            hook_name: item.hook_name ?? null,
-            method_name: item.method_name ?? null,
-            url_method_name: item.url_method_name,
-        });
-    }
-
-    for (const gen of generated) {
-        const ep = gen.endpoint;
-        const existing = mergedMap.get(ep);
-        if (!existing) {
-            mergedMap.set(ep, { ...gen });
-            continue;
-        }
-
-        const merged = {
-            endpoint: ep,
-            ns: existing.ns ?? gen.ns ?? null,
-            hook_name: existing.hook_name ?? gen.hook_name ?? null,
-            method_name: existing.method_name ?? gen.method_name ?? null,
-        };
-        mergedMap.set(ep, merged);
-    }
-
-    const mergedList: RouteMeta[] = [];
-
-
-    for (const item of STATIC_ROUTE_META_LIST) {
-        if (!item?.endpoint) continue;
-        const merged = mergedMap.get(item.endpoint);
-        if (merged) {
-            mergedList.push(merged);
-            mergedMap.delete(item.endpoint);
-        }
-    }
-
-    for (const gen of generated) {
-        const ep = gen.endpoint;
-        const merged = mergedMap.get(ep);
-        if (merged) {
-            mergedList.push(merged);
-            mergedMap.delete(ep);
-        }
-    }
-
-    for (const remaining of mergedMap.values()) {
-        mergedList.push(remaining);
-    }
-
-    return mergedList;
-};
-
-// Every route: the static ones above and the ones the settings definitions make. Exported for its tests.
-export const ROUTE_META_LIST = buildRouteMetaList();
+// The routes of the table above; the settings and the domains register theirs (domainReceivers.ts).
+// Exported for its tests.
+export const ROUTE_META_LIST: readonly RouteMeta[] = STATIC_ROUTE_META_LIST;

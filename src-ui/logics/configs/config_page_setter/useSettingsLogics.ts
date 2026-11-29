@@ -4,14 +4,12 @@ import type { AtomState, UpdateOptions } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
 import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { useI18n } from "@useI18n";
-import { deviceOptionsToObject, arrayToObject, arrayToIdLabel, transformToIndexedArray } from "@utils";
-import type { DeviceOption } from "@utils";
 import type { SaveState } from "../../voice/useSettingsDraft.tsx";
 import { errorCodeOf, resolveErrorText } from "../../errors/errorText.ts";
 import { INLINE } from "../../errors/inlineSave.ts";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
-import type { ConfigFunctions, CustomWeightStatus, DownloadedWeights, SettingResponseTransform, SettingRunDirection,
-    WeightDownloadProgress, WeightDownloaded, WeightTypeStatus } from "./settingTypes.ts";
+import type { ConfigFunctions, SettingResponseTransform, SettingRunDirection, WeightTypeStatus } from "./settingTypes.ts";
+import { settingAnswers } from "./settingAnswers.ts";
 
 // The fields of a SETTINGS_ARRAY entry this hook reads.
 export interface SettingLogicsEntry {
@@ -34,39 +32,6 @@ type WeightList = AtomState<readonly WeightTypeStatus[]>;
 const isAction = (value: unknown): value is () => void => typeof value === "function";
 const isUpdate = (value: unknown): value is Update => typeof value === "function";
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
-
-const isDeviceOption = (value: unknown): value is DeviceOption => isRecord(value)
-    && (typeof value.id === "string" || typeof value.id === "number") && typeof value.label === "string";
-const isPropertyKey = (value: unknown): value is PropertyKey => typeof value === "string" || typeof value === "number" || typeof value === "symbol";
-
-// The backend's list, checked before a transform reads it. A list is all the backend sends here.
-const listOf = <T>(payload: unknown, isItem: (item: unknown) => item is T, transformName: string): T[] => {
-    if (!Array.isArray(payload)) throw new TypeError(`[transformResponse] ${transformName} expects a list.`);
-    const items: T[] = [];
-    for (const item of payload) {
-        if (!isItem(item)) throw new TypeError(`[transformResponse] ${transformName} got an item it cannot read.`);
-        items.push(item);
-    }
-    return items;
-};
-const isAnything = (item: unknown): item is unknown => true;
-
-const transformResponse = (transformName: SettingResponseTransform | null, payload: unknown): unknown => {
-    if (!transformName) return payload;
-
-    switch (transformName) {
-        case "deviceOptionsToObject":
-            return deviceOptionsToObject(listOf(payload, isDeviceOption, transformName));
-        case "arrayToObject":
-            return arrayToObject(listOf(payload, isPropertyKey, transformName));
-        case "arrayToIdLabel":
-            return arrayToIdLabel(listOf(payload, isAnything, transformName));
-        case "transformToIndexedArray":
-            return transformToIndexedArray(listOf(payload, isAnything, transformName));
-        default:
-            throw new Error(`[transformResponse] Unknown transform name: "${String(transformName)}". Please add it to the switch in useSettingsLogics.ts.`);
-    }
-};
 
 export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], Category: string): { settings: SettingFields } => {
     const { asyncStdoutToPython } = useStdoutToPython();
@@ -102,13 +67,10 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
 
         const currentExportName = `current${base}`;
         const updateExportName = `update${base}`;
-        const updateFromBackendExportName = `updateFromBackend${base}`;
         const getExportName = `get${base}`;
         const setExportName = `set${base}`;
         const deleteExportName = `delete${base}`;
         const toggleExportName = `toggle${base}`;
-        const setSuccessExportName = `setSuccess${base}`;
-        const deleteSuccessExportName = `deleteSuccess${base}`;
 
         const runExportName = `runSuccess${base}`;
 
@@ -144,26 +106,14 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
         };
 
 
-        // To use a response from backend------------------------------------
-        // Every setting saves by itself without a "saved" notice (#1111).
-        const buildSuccessHandler = (transformName: SettingResponseTransform | null) => {
-            return (payload: unknown) => {
-                const transformed = transformResponse(transformName, payload);
-                if (updateValue) updateValue(transformed);
-            };
-        };
-
-        const buildUpdateFromBackend = (transformName: SettingResponseTransform | null) => {
-            return (payload: unknown) => {
-                const transformed = transformResponse(transformName, payload);
-                if (updateValue) updateValue(transformed);
-            };
-        };
-
+        // The functions that take the core's answers (settingAnswers.ts), as the routes give them to the
+        // settings' own (ui_config_setter.ts), here through the store hook's update. A store hook
+        // without one takes no answers.
+        const answers = settingAnswers(s, (payload, options) => { if (updateValue) updateValue(payload, options); }, updateList);
 
         result[currentExportName] = current;
         result[updateExportName] = update;
-        result[updateFromBackendExportName] = buildUpdateFromBackend(s.response_transform ?? null);
+        Object.assign(result, answers);
 
         if (s.add_endpoint_run_array?.includes("to_backend")) {
             result[runExportName] = buildRun();
@@ -183,16 +133,13 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
         if (s.logics_template_id === "get_set") {
             result[getExportName] = buildGet();
             result[setExportName] = buildSet();
-            result[setSuccessExportName] = buildSuccessHandler(s.response_transform ?? null);
             continue;
         }
 
         if (s.logics_template_id === "get_set_delete") {
             result[getExportName] = buildGet();
             result[setExportName] = buildSet();
-            result[setSuccessExportName] = buildSuccessHandler(s.response_transform ?? null);
             result[deleteExportName] = buildDelete();
-            result[deleteSuccessExportName] = buildSuccessHandler(s.response_transform ?? null);
             continue;
         }
 
@@ -210,61 +157,10 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
                     asyncStdoutToPython(`/set/enable/${s.base_endpoint_name}`);
                 }
             };
-
-            result[setSuccessExportName] = buildSuccessHandler(s.response_transform ?? null);
             continue;
         }
 
         if (s.logics_template_id === "weight_download_status") {
-            result[setSuccessExportName] = buildSuccessHandler(s.response_transform ?? null);
-
-            result[`updateDownloadProgress${base}`] = (payload: WeightDownloadProgress) => {
-                updateList((old_status) => {
-                    return old_status.data.map((item) =>
-                        payload.weight_type === item.id && item.is_pending
-                            ? { ...item, job_id: payload.job_id, progress: payload.progress * 100 }
-                            : item
-                    );
-                });
-            };
-            result[`updateDownloaded${base}`] = (downloaded_weight_type_status: DownloadedWeights) => {
-                updateList((old_status) => {
-                    // Models the user added to the local translation (a translation catalog
-                    // entry, "user:<id>") are known only to the backend: they are listed after
-                    // the built-in ones, and leave when the backend drops them.
-                    const users = (id: string) => id.startsWith("user:");
-                    const known = old_status.data
-                        .filter((item) => !users(item.id) || item.id in (downloaded_weight_type_status ?? {}))
-                        .map((item) => ({
-                            ...item,
-                            is_downloaded: downloaded_weight_type_status[item.id] ?? item.is_downloaded,
-                        }));
-                    const added = Object.entries(downloaded_weight_type_status ?? {})
-                        .filter(([id]) => users(id) && !known.some(item => item.id === id))
-                        .map(([id, is_downloaded]): CustomWeightStatus => ({ id, is_custom: true, is_downloaded: is_downloaded === true }));
-                    return [...known, ...added];
-                });
-            };
-            result[`pending${base}`] = (id: string) => {
-                updateList((old_status) => {
-                    return old_status.data.map((item) =>
-                        id === item.id
-                            ? { ...item, is_pending: true, job_id: null }
-                            : item
-                    );
-                });
-            };
-            result[`downloaded${base}`] = (payload: WeightDownloaded) => {
-                const id = typeof payload === "string" ? payload : payload?.weight_type;
-                updateList((old_status) => {
-                    return old_status.data.map((item) =>
-                        id === item.id && (typeof payload === "string" || payload?.downloaded === true)
-                            ? { ...item, is_downloaded: true, is_pending: false, progress: null }
-                            : item
-                    );
-                });
-            };
-
             result[`download${base}`] = (weight_type: unknown) => {
                 asyncStdoutToPython(`/run/download_${s.base_endpoint_name}`, weight_type);
             };

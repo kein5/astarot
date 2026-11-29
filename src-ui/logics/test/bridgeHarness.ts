@@ -26,6 +26,7 @@ import * as routeStateModule from "../voice/routeState.ts";
 import * as pendingVoiceRequestModule from "../voice/pendingVoiceRequest.ts";
 import * as realtimeCaptionStateModule from "../transcription/realtimeCaptionState.ts";
 import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
+import { allReceivers, receiverName } from "../state/domainReceivers.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -38,7 +39,8 @@ export const deferred = <T = unknown>() => {
 };
 export const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
-export const loadBridgeStore = async (runtime: HookRuntime = hooks()) => {
+// imports: modules of the store to use in place of the stand-ins below.
+export const loadBridgeStore = async (runtime: HookRuntime = hooks(), imports: Record<string, unknown> = {}) => {
     const subscriptions: Atom<unknown>[] = [];
     const jotai = { atom, getDefaultStore: () => runtime.store,
         useAtomValue: <T>(target: Atom<T>) => { subscriptions.push(target); return runtime.store.get(target); },
@@ -52,6 +54,7 @@ export const loadBridgeStore = async (runtime: HookRuntime = hooks()) => {
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/meterValue.ts": meterValue,
         "./common/initializationFields.ts": initialization,
+        ...imports,
     });
     return { runtime, stores, jotai, subscriptions };
 };
@@ -219,6 +222,12 @@ export const loadBridgeRoutes = async (
         "../common/ipcClient.ts": { sendCommand: send },
         "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
     });
+    // The hotkeys, which take the answers of their keys (#1326).
+    const hotkeys = await loadModule<typeof import("../configs/config_page_setter/hotkeys/useHotkeys.ts")>(
+        new URL("../configs/config_page_setter/hotkeys/useHotkeys.ts", import.meta.url), localRuntime, {
+        "@store": stores, "@logics_common": common, "@logics_main": main, "@tauri-apps/plugin-global-shortcut": {},
+        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../useExperimentalFeature.ts": {},
+    });
     // The requests that wait for their answer, which the routes settle first (ipcClient.ts).
     const requests = createInFlightRequests();
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
@@ -234,6 +243,7 @@ export const loadBridgeRoutes = async (
         "./flow/useGpuMemory": { useGpuMemory: () => feature({}) },
         "./_useBackendErrorHandling": errors,
         "./configs/config_page_setter/ui_config_setter": settings,
+        "./configs/config_page_setter/hotkeys/useHotkeys": hotkeys,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
@@ -241,7 +251,13 @@ export const loadBridgeRoutes = async (
         "./common/ipcClient.ts": { receiveReply: requests.receive },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
-    return { ...subject, notices, reads, requests, routeTable: routes.ROUTE_META_LIST, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
+    // The route table the routes run with: the table's own routes, and the receivers the settings and
+    // the domains registered, named as the IPC reference names them.
+    const routeTable = [...routes.ROUTE_META_LIST, ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
+        const [hook_name, method_name] = receiverName(owner, handler).split(".");
+        return { endpoint, ns: null, hook_name, method_name };
+    })];
+    return { ...subject, notices, reads, requests, routeTable, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
         voice: () => localRuntime.render(voice.useVoice), speechServers: () => localRuntime.render(speech.useSpeechServers),
         realtimeASR: () => localRuntime.render(realtime.useRealtimeASR),
         modelDownloads: () => localRuntime.render(downloads.useModelDownloads),

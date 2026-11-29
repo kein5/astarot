@@ -289,7 +289,7 @@ test("a list answer becomes id and label pairs, and a transform the logic does n
     assert.deepEqual(pairs.updates, [[{ id: "a", label: "a" }, { id: 2, label: 2 }, { id: null, label: null }]]);
     assert.throws(() => run(settings, "updateFromBackendPairs", "a"), { name: "TypeError", message: "[transformResponse] arrayToIdLabel expects a list." });
     assert.throws(() => run(settings, "updateFromBackendOdd", []),
-        { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in useSettingsLogics.ts." });
+        { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in settingAnswers.ts." });
 });
 
 test("a switch whose value is not a record of the store reads as off", async () => {

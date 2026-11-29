@@ -18,6 +18,6 @@ test("route_manifest.json lists the routes the UI receives on, each with its rec
     const text = `${JSON.stringify({ routes }, null, 2)}\n`;
     if (process.env.VRCT_UI_ROUTES_WRITE === "1") writeFileSync(FILE, text);
     assert.equal(readFileSync(FILE, "utf8"), text, "src-ui/logics/ipc/route_manifest.json is not the UI's routes; run `mise run spec`");
-    // The settings make most routes; a table that lost them would still be written.
+    // The settings take most answers; a table that lost them would still be written.
     assert.ok(Object.keys(routes).length > 400, String(Object.keys(routes).length));
 });

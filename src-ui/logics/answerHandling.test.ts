@@ -745,13 +745,6 @@ test("a device switch or a device fallback that failed goes to the error handlin
 
 test("a route whose hook lacks the function it names stops with a TypeError that names it", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const answer = { url: "http://127.0.0.1:1234/v1", auth_key: "sk-test" };
-    const noUrl = await loadRecordedRoutes({ hooks: async () => ({ useTranslation: () => ({}) }) });
-    assert.throws(() => noUrl.receive("/set/data/openai_compatible_auth_key_and_url", 200, answer),
-        { name: "TypeError", message: "useTranslation.updateOpenAICompatibleURL is not a function" });
-    const noKey = await loadRecordedRoutes({ hooks: async () => ({ useTranslation: () => ({ updateOpenAICompatibleURL: () => {} }) }) });
-    assert.throws(() => noKey.receive("/set/data/openai_compatible_auth_key_and_url", 200, answer),
-        { name: "TypeError", message: "useTranslation.setSuccessOpenAICompatibleAuthKey is not a function" });
     const noLog = await loadRecordedRoutes({ hooks: async () => ({ useMessage: () => ({}) }) });
     assert.throws(() => noLog.backendStopped(), { name: "TypeError", message: "useMessage.failSentMessageLog is not a function" });
 });

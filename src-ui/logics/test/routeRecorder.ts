@@ -39,7 +39,7 @@ export type HookValues = Record<string, Record<string, unknown>>;
 export interface RecorderOptions {
     // Values for the hooks; those given replace the defaults below, which keep every poll idle.
     values?: HookValues;
-    // The real settings list (ui_config_setter.ts), which makes most routes; without it, none.
+    // The real settings list (ui_config_setter.ts), whose settings take most answers; without it, none.
     settings?: boolean;
     // Whether an endpoint is a language mutation (languageMutations.ts).
     isLanguageMutation?: (endpoint: string) => boolean;
@@ -72,6 +72,10 @@ export const ACTIVE_SETUP_PHASES = ["queued", "verifying"];
 // before it.
 type DomainDependencies = Record<string, unknown>
     | ((runtime: HookRuntime, loaded: Readonly<Record<string, Record<string, unknown>>>) => Promise<Record<string, unknown>>);
+// What the hotkeys' module reads as it loads, besides the store: nothing of the desktop.
+const HOTKEYS_DEPENDENCIES = { "@store": {}, "@logics_common": {}, "@logics_main": {}, "@tauri-apps/plugin-global-shortcut": {},
+    "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../useExperimentalFeature.ts": {} };
+
 const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useModelDownloads", "../voice/useModelDownloads.ts", {}],
     ["./translation/useTranslationCatalog", "../translation/useTranslationCatalog.ts", async runtime => ({
@@ -89,6 +93,8 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     // The speech servers read the voice status (the TTS switch starting a bundled server).
     ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],
     ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": {}, "./realtimeCaptionState": realtimeCaptionState }],
+    // The hotkeys register the answers of their keys (#1326); the rest of the module is not used here.
+    ["./configs/config_page_setter/hotkeys/useHotkeys", "../configs/config_page_setter/hotkeys/useHotkeys.ts", HOTKEYS_DEPENDENCIES],
 ];
 // A recorder under the name of the function it stands in for, so the route table names it so too.
 const named = <F extends (...args: never[]) => unknown>(name: string, fn: F): F => Object.defineProperty(fn, "name", { value: name });
@@ -139,6 +145,9 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         domains[module] = await loadModule(new URL(file, import.meta.url), runtime,
             { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand"), sendOrRequest: record("ipcClient.sendOrRequest") }, ...given });
     }
+    // The real settings list, on the routes' store: the settings register the answers they take
+    // (ui_config_setter.ts), and are replaced by recorders below as the domains are.
+    const settings = options.settings ? (await loadBridgeSettings(await loadBridgeStore(runtime))).SETTINGS_ARRAY : [];
     for (const [endpoint, { owner, handler }] of allReceivers(runtime.store)) {
         registerReceivers(runtime.store, owner, { [endpoint]: named(handler.name, recorded(receiverName(owner, handler))) });
     }
@@ -151,7 +160,6 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     const store: RoutesStore = {
         backend_subprocess: null, backend_session: null,
     };
-    const settings = options.settings ? (await loadBridgeSettings(await loadBridgeStore())).SETTINGS_ARRAY : [];
     const recovery = createPendingRequestRecovery(), requests = createInFlightRequests();
     const exists = options.exists ?? (() => false);
     const module = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
@@ -185,7 +193,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     // registered, named as the hook's functions are.
     const routeTable = [...module.ROUTE_META_LIST, ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
         const [hook_name, method_name] = receiverName(owner, handler).split(".");
-        return { endpoint, ns: null, hook_name, method_name, url_method_name: undefined };
+        return { endpoint, ns: null, hook_name, method_name };
     })];
     // The endpoints whose receivers the domains registered: each is told the endpoint it answers.
     const domainRoutes = new Set(allReceivers(runtime.store).keys());
