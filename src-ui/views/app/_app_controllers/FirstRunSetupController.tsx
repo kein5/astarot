@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
+import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranscription, useTranslation, useSettingValue, useUsagePresets } from "@logics_configs";
@@ -890,7 +891,7 @@ const RecognitionSetup = ({ plan, view, run, catalogReady }: RecognitionSetupPro
 // A failure in words: the download's own message when it has one, else a general one.
 const failureText = (t: TFunction, code: string | undefined) => {
     if (code === "stopped" || code === "cancelled") return t("first_run_setup.recognition.state_stopped");
-    return t([`model_downloads.errors.${code}`, "first_run_setup.recognition.state_failed"]);
+    return resolveErrorText(t, code, "model_download", { fallback: "first_run_setup.recognition.state_failed" });
 };
 
 const OpenSettings = ({ tab, label, onLeave }: { tab: string; label: string; onLeave: () => void }) => {
