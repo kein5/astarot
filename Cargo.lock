@@ -329,6 +329,7 @@ name = "astarot-speech-server"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "astarot-ops",
  "serde_json",
  "sha2 0.11.1",
@@ -371,14 +372,12 @@ dependencies = [
 name = "astarot-translation"
 version = "0.0.0"
 dependencies = [
+ "astarot-net-transport",
  "astarot-translation",
  "httparse",
  "memmap2",
- "rustls",
  "serde_json",
  "sudachi",
- "webpki-roots",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -386,6 +385,7 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "libc",
  "serde",
  "serde_json",

@@ -161,7 +161,7 @@ fn open_socket(service: &Service, gemini: bool, network: Network, wait: Duration
         HandshakeError::Failure(tungstenite::Error::Io(_)) | HandshakeError::Interrupted(_) => OpenError::Broken,
         HandshakeError::Failure(_) => OpenError::Refused,
     })?;
-    socket.get_mut().set_read_limit(Some(poll)).map_err(|_| OpenError::Broken)?;
+    socket.get_mut().socket_mut().set_read_wait(Some(poll));
     Ok(socket)
 }
 

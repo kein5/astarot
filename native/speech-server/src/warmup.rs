@@ -93,7 +93,7 @@ fn transcribe(port: u16, model: &str, cancel: &Cancel, deadline: Instant) -> boo
 /// Whether a warm-up ran. Other profiles have no voice known to be accepted.
 pub fn warm_up(profile: Profile, port: u16, models: &[Value], cancel: &Cancel, limit: Option<Duration>) -> bool {
     let Some(limit) = limit.filter(|limit| !limit.is_zero()) else { return false };
-    if cancel.is_set() {
+    if cancel.is_cancelled() {
         return false;
     }
     let deadline = Instant::now() + limit;

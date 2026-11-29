@@ -9,6 +9,10 @@
 //! - [`tls`]: [`client_config`] and [`Stream`], a socket in the clear or under TLS.
 //! - [`http`]: a request written as given, and a response read with its body framed by
 //!   `Content-Length`, chunked transfer coding or the connection's end.
+//! - [`url`] and [`connection`]: the URLs the crates connect to and the network policy for them
+//!   (plain HTTP only to this PC and the LAN), and [`open_url`], which connects under it,
+//!   through a [`proxy`] when one is given.
+//! - [`proxy`]: the proxy of the environment or of Windows' Internet Settings, and `CONNECT`.
 //!
 //! Why reads wait this way: on Windows, shutting a socket down from another thread does not end
 //! a read blocked on it (#884), and a read or write that its own socket timeout cut short leaves
@@ -17,15 +21,20 @@
 //! Windows, and a child process the app started while a connection was open kept it open
 //! (#1073).
 //!
-//! No proxy is used, nothing follows a redirect by itself, and nothing here logs or puts into an
-//! error a URL, a header or a body.
+//! No proxy is used unless one is given, nothing follows a redirect by itself, and nothing here
+//! logs or puts into an error a URL, a header or a body.
 
+pub mod connection;
 pub mod http;
+pub mod proxy;
 pub mod socket;
 pub mod tls;
+pub mod url;
 
-pub use socket::{connect, Cancel, Socket};
+pub use connection::{open_url, OpenError, Timeouts};
+pub use socket::{connect, connect_address, Cancel, Socket};
 pub use tls::{client_config, open, Stream};
+pub use url::Url;
 
 /// The TLS client settings type of [`client_config`] and [`open`], for a caller that keeps one.
 pub use rustls::ClientConfig;
