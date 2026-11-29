@@ -269,6 +269,10 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/hotkeys", OPEN, "HOTKEYS");
     let hotkeys = store(core, "HOTKEYS", "VALIDATION_CONFIG_VALUE_INVALID");
     b.add("/set/data/hotkeys", OPEN, hotkeys);
+    // The avatar link (#382, controller/avatar.rs): it reads the setting as it runs.
+    b.get("/get/data/avatar_parameters", OPEN, "AVATAR_PARAMETERS");
+    let avatar = store(core, "AVATAR_PARAMETERS", "VALIDATION_CONFIG_VALUE_INVALID");
+    b.add("/set/data/avatar_parameters", OPEN, avatar);
     b.get("/get/data/experimental_features", OPEN, "EXPERIMENTAL_FEATURES");
     let experimental = store(core, "EXPERIMENTAL_FEATURES", "VALIDATION_CONFIG_VALUE_INVALID");
     b.with("/set/data/experimental_features", OPEN, move |core, data| {
@@ -493,6 +497,7 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::ocr::add,
     super::overlay::add,
     super::steamvr::add,
+    super::avatar::add,
     super::speakers::add,
     super::files::add,
     super::gpu_check::add,

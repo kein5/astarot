@@ -47,6 +47,12 @@ pub const OSC_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 pub const OSC_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 pub const LOOPBACK: &str = "127.0.0.1";
 pub const PARAMETER_MUTE_SELF: &str = "/avatar/parameters/MuteSelf";
+/// Where VRChat's avatar parameters are (#382): a parameter `Name` is `/avatar/parameters/Name`.
+pub const AVATAR_PARAMETERS: &str = "/avatar/parameters/";
+/// A target that ends with this receives every address that starts with what comes before it
+/// (#382). It is not advertised: VRChat sends a service the avatar parameters once its tree has
+/// one of them, such as `MuteSelf`.
+pub const ANY_BELOW: char = '*';
 pub const CHATBOX_TYPING: &str = "/chatbox/typing";
 pub const CHATBOX_INPUT: &str = "/chatbox/input";
 /// The name the receiver is advertised under, before `:<nanoseconds>`. Up to 0.5.x it was `VRCT`;
@@ -145,7 +151,7 @@ impl Receiver {
                 let Ok(messages) = decode_packet(&buffer[..size]) else { continue };
                 for message in messages {
                     for (address, target) in &targets {
-                        if pattern_matches(&message.address, address) {
+                        if listens(address, &message.address) {
                             let called = catch_unwind(AssertUnwindSafe(|| target(&message.address, &message.args)));
                             if called.is_err() {
                                 log::line("OSC: a receive handler failed");
@@ -169,6 +175,16 @@ impl Receiver {
 impl Drop for Receiver {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Whether the target at `listened` receives a message to `address`: an address that matches it
+/// as an OSC pattern, or, for a target that ends with [`ANY_BELOW`], any address that starts with
+/// what comes before it.
+pub fn listens(listened: &str, address: &str) -> bool {
+    match listened.strip_suffix(ANY_BELOW) {
+        Some(prefix) => address.starts_with(prefix),
+        None => pattern_matches(address, listened),
     }
 }
 
@@ -569,6 +585,16 @@ impl OscHandler {
         Ok(())
     }
 
+    /// Sends one avatar parameter's value to `address` (#382), as VRChat takes a value its OSC
+    /// sets.
+    pub fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()> {
+        let _gate = self.gate.acquire(None);
+        if self.is_shut_down() {
+            return Ok(());
+        }
+        self.state().client.send(&OscMessage::new(address, vec![value]))
+    }
+
     pub fn send_typing(&self, flag: bool) -> io::Result<()> {
         let _gate = self.gate.acquire(None);
         if self.is_shut_down() {
@@ -762,7 +788,7 @@ impl OscHandler {
         }
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let service = QueryService::start(&format!("{OSC_QUERY_SERVICE_NAME}:{nanos}"), osc_port)?;
-        for (address, _) in &targets {
+        for (address, _) in targets.iter().filter(|(address, _)| !address.ends_with(ANY_BELOW)) {
             service.advertise_endpoint(address);
         }
         {

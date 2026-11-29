@@ -471,6 +471,95 @@ fn credentials(name: &'static str) -> Check {
     })
 }
 
+/// The avatar link's parameters (#382, `AVATAR_PARAMETERS.names`): what each part is called in the
+/// avatar, below `/avatar/parameters/`, by default. The two languages are prefixes: a language's
+/// button is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`).
+pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
+    ("speaking", "ASTAROT/Speaking"),
+    ("emotion", "ASTAROT/Emotion"),
+    ("translating", "ASTAROT/Translating"),
+    ("rvc", "ASTAROT/RVC"),
+    ("toggle_translation", "ASTAROT/Toggle/Translation"),
+    ("toggle_tts", "ASTAROT/Toggle/TTS"),
+    ("toggle_captions", "ASTAROT/Toggle/Captions"),
+    ("your_language", "ASTAROT/Lang/Mine"),
+    ("target_language", "ASTAROT/Lang/Theirs"),
+];
+
+/// The avatar link's switches: the whole link, then what it sends of speech, what it sends of the
+/// app's state and whether the avatar's buttons work the app.
+const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 4] = [("enabled", false), ("speech", true), ("state", true), ("controls", true)];
+
+/// The longest avatar parameter name, in characters.
+pub const AVATAR_PARAMETER_MAX_CHARS: usize = 64;
+
+/// A parameter name the avatar link can use: empty (that part sends or hears nothing), or up to
+/// [`AVATAR_PARAMETER_MAX_CHARS`] of ASCII letters, digits, `_`, `-`, `.` and `/`, with no `/` at
+/// either end and no empty step. OSC's pattern characters and spaces are left out.
+pub fn is_valid_avatar_parameter_name(name: &str) -> bool {
+    name.is_empty()
+        || (name.len() <= AVATAR_PARAMETER_MAX_CHARS
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+            && !name.starts_with('/')
+            && !name.ends_with('/')
+            && !name.contains("//"))
+}
+
+fn avatar_parameters_default() -> Value {
+    let mut value: Map<String, Value> = AVATAR_PARAMETER_SWITCHES.iter().map(|(part, on)| (part.to_string(), json!(on))).collect();
+    let names: Map<String, Value> = AVATAR_PARAMETER_NAMES.iter().map(|(part, name)| (part.to_string(), json!(name))).collect();
+    value.insert("names".into(), Value::Object(names));
+    Value::Object(value)
+}
+
+/// `AVATAR_PARAMETERS` (#382): `{enabled, speech, state, controls, names: {part: name}}`. A request
+/// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
+/// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
+/// A saved file keeps what it can read.
+fn avatar_parameters() -> Check {
+    validated(|value, ctx| {
+        let value = value.as_object()?;
+        let current = ctx.get("AVATAR_PARAMETERS");
+        let default = avatar_parameters_default();
+        let kept = |field: &str| current.get(field).filter(|v| v.is_boolean()).cloned().unwrap_or_else(|| default[field].clone());
+        let mut new = Map::new();
+        for (part, _) in AVATAR_PARAMETER_SWITCHES {
+            new.insert(part.to_string(), kept(part));
+        }
+        let mut names = Map::new();
+        for (part, name) in AVATAR_PARAMETER_NAMES {
+            let current = current.get("names").and_then(|names| names.get(part)).and_then(Value::as_str);
+            let name = current.filter(|name| is_valid_avatar_parameter_name(name)).unwrap_or(name);
+            names.insert(part.to_string(), json!(name));
+        }
+        for (field, given) in value {
+            if field == "names" {
+                let Some(given) = given.as_object() else {
+                    if ctx.loading {
+                        continue;
+                    }
+                    return None;
+                };
+                for (part, name) in given {
+                    let valid = AVATAR_PARAMETER_NAMES.iter().any(|(known, _)| known == part)
+                        && name.as_str().is_some_and(is_valid_avatar_parameter_name);
+                    if valid {
+                        names.insert(part.clone(), name.clone());
+                    } else if !ctx.loading {
+                        return None;
+                    }
+                }
+            } else if AVATAR_PARAMETER_SWITCHES.iter().any(|(known, _)| known == field) && given.is_boolean() {
+                new.insert(field.clone(), given.clone());
+            } else if !ctx.loading {
+                return None;
+            }
+        }
+        new.insert("names".into(), Value::Object(names));
+        Some(Value::Object(new))
+    })
+}
+
 fn hotkeys() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
@@ -660,6 +749,8 @@ pub fn keys() -> Vec<Key> {
         key("MIC_NO_SPEECH_PROB", num_in(0.0, 1.0)),
         immediate("HOTKEYS", hotkeys()),
         immediate("EXPERIMENTAL_FEATURES", experimental_features()),
+        // Core only (#382): the avatar parameters the app sends to VRChat and hears from it.
+        immediate("AVATAR_PARAMETERS", avatar_parameters()),
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
         key("TALK_AI_SCREEN_DETAIL", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("auto" | "low" | "high")))),
@@ -944,6 +1035,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
             "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null,
         })),
         ("EXPERIMENTAL_FEATURES", experimental_features_default()),
+        ("AVATAR_PARAMETERS", avatar_parameters_default()),
         ("TALK_AI_PROVIDER", json!("openai")),
         ("TALK_AI_SCREEN_INTERVAL_MS", json!(1000)),
         ("TALK_AI_SCREEN_LONG_EDGE", json!(1024)),

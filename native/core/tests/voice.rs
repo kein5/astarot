@@ -2006,3 +2006,47 @@ fn realtime_recognition_refuses_the_cable_the_voice_plays_into() {
     assert_eq!((answer["status"].clone(), answer["result"]["error_code"].clone()), (json!(400), json!("realtime_endpoint_feedback")));
     run.ui.stop();
 }
+
+#[test]
+fn the_avatar_hears_speech_with_the_emotion_of_its_emoji() {
+    // #382: while text to speech is heard, the avatar's `speaking` is on and `emotion` is the
+    // number of the text's first Irodori-TTS emoji (😊 is 32); both go back once it ends.
+    let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
+    vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let port = vrchat.local_addr().unwrap().port();
+    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "AVATAR_PARAMETERS": { "enabled": true, "state": false } });
+    let run = start(saved, Platform::Windows);
+    let server = FakeTts::speechcpp(8.0);
+    speaking(&run, &server);
+    let heard = Arc::new(Mutex::new(Vec::<(String, astarot_adapters::osc::OscArg)>::new()));
+    let listening = Arc::new(AtomicBool::new(true));
+    let reader = {
+        let (heard, listening) = (Arc::clone(&heard), Arc::clone(&listening));
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            while listening.load(Ordering::SeqCst) {
+                let Ok((size, _)) = vrchat.recv_from(&mut buffer) else { continue };
+                for message in astarot_adapters::osc::decode_packet(&buffer[..size]).unwrap() {
+                    if let Some(name) = message.address.strip_prefix("/avatar/parameters/") {
+                        heard.lock().unwrap().push((name.to_string(), message.args[0].clone()));
+                    }
+                }
+            }
+        })
+    };
+    use astarot_adapters::osc::OscArg;
+    let seen = |name: &str, value: OscArg| heard.lock().unwrap().iter().any(|(n, v)| n == name && *v == value);
+    eventually("the avatar starts quiet", || seen("ASTAROT/Speaking", OscArg::Bool(false)) && seen("ASTAROT/Emotion", OscArg::Int(0)));
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "やった😊" })));
+    eventually("the avatar hears the speech", || seen("ASTAROT/Speaking", OscArg::Bool(true)) && seen("ASTAROT/Emotion", OscArg::Int(32)));
+    eventually("the bus counts it", || run.status()["completed"] == 1);
+    eventually("the avatar is quiet again", || {
+        let heard = heard.lock().unwrap();
+        let last = |name: &str| heard.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        last("ASTAROT/Speaking") == Some(OscArg::Bool(false)) && last("ASTAROT/Emotion") == Some(OscArg::Int(0))
+    });
+    listening.store(false, Ordering::SeqCst);
+    reader.join().unwrap();
+    assert!(!run.process_log().contains("やった"), "the text reached the log");
+    run.ui.stop();
+}

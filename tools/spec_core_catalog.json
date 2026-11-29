@@ -507,6 +507,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/avatar_parameters",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/avatar_parameters",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/experimental_features",
       "wait_for_init": false,
       "immediate": false
@@ -2970,6 +2980,10 @@
     {
       "name": "steamvr_auto_launch",
       "endpoint": "/run/steamvr_auto_launch"
+    },
+    {
+      "name": "avatar_parameter_control",
+      "endpoint": "/run/avatar_parameter_control"
     }
   ],
   "sensitive_markers": [
@@ -4257,6 +4271,27 @@
       "default": {
         "tray_companion": false,
         "talk_ai": false
+      }
+    },
+    {
+      "key": "AVATAR_PARAMETERS",
+      "kind": "immediate",
+      "default": {
+        "enabled": false,
+        "speech": true,
+        "state": true,
+        "controls": true,
+        "names": {
+          "speaking": "ASTAROT/Speaking",
+          "emotion": "ASTAROT/Emotion",
+          "translating": "ASTAROT/Translating",
+          "rvc": "ASTAROT/RVC",
+          "toggle_translation": "ASTAROT/Toggle/Translation",
+          "toggle_tts": "ASTAROT/Toggle/TTS",
+          "toggle_captions": "ASTAROT/Toggle/Captions",
+          "your_language": "ASTAROT/Lang/Mine",
+          "target_language": "ASTAROT/Lang/Theirs"
+        }
       }
     },
     {

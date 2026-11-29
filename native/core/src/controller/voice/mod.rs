@@ -328,9 +328,13 @@ impl Voice {
         options.on_first_audio = Some(Arc::new(move |event, timestamp, converted, asked| {
             // The flow panel: when this message became audible, how long its synthesis took,
             // and by which path.
-            if let Some(voice) = started.upgrade().and_then(|core| core.voice().cloned()) {
-                let conversion = if converted { voice.direct.health().round_trip_ms } else { None };
-                voice.traces.speech_started(&event.event_id, timestamp, converted, conversion, Some(timestamp - asked));
+            if let Some(core) = started.upgrade() {
+                // The avatar link (#382): speech is heard now, with its text's emotion.
+                core.avatar_speech_heard(&event.original_text, event.translated_text.as_deref());
+                if let Some(voice) = core.voice().cloned() {
+                    let conversion = if converted { voice.direct.health().round_trip_ms } else { None };
+                    voice.traces.speech_started(&event.event_id, timestamp, converted, conversion, Some(timestamp - asked));
+                }
             }
         }));
         let bus = Arc::new(VoiceEventBus::new(settings.clone(), options));
@@ -436,6 +440,16 @@ impl Voice {
 
     fn waiting(&self) -> bool {
         self.owner.lock().unwrap().waiting > 0
+    }
+
+    /// A speech is in progress (made or heard): the avatar link's `speaking` (#382).
+    pub(crate) fn speech_active(&self) -> bool {
+        self.bus.status().active
+    }
+
+    /// The voice changer converts the microphone now: the avatar link's `rvc` (#382).
+    pub(crate) fn conversion_active(&self) -> bool {
+        self.direct.health().active
     }
 
     fn status(&self) -> Value {
