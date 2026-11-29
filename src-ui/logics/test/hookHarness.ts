@@ -13,6 +13,8 @@ import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
+import * as polledStateModule from "../common/polledState.ts";
+import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -116,13 +118,19 @@ export function hooks() {
         useMemo: memo, useCallback: <F>(fn: F, deps: Deps) => memo(() => fn, deps),
         useEffect: effect(passiveEffects), useLayoutEffect: effect(layoutEffects),
     };
+    const setterOf = <T>(target: PrimitiveAtom<T>): ((value: T) => void) => {
+        if (!setters.has(target)) setters.set(target, { value: (value: T) => store.set(target, value) });
+        return held<(value: T) => void>(setters.get(target) ?? {});
+    };
+    // The app has no Provider, so a hook's store (useStore) is the window's (getDefaultStore): both
+    // are the test's store.
     const jotai = {
         atom: <T>(initial: T): PrimitiveAtom<T> => { const target = atom(initial); targets.push(target); return target; },
         useStore: () => store,
-        useAtom: <T>(target: PrimitiveAtom<T>): [T, (value: T) => void] => {
-            if (!setters.has(target)) setters.set(target, { value: (value: T) => store.set(target, value) });
-            return [store.get(target), held<(value: T) => void>(setters.get(target) ?? {})];
-        },
+        getDefaultStore: () => store,
+        useAtom: <T>(target: PrimitiveAtom<T>): [T, (value: T) => void] => [store.get(target), setterOf(target)],
+        useAtomValue: <T>(target: Atom<T>): T => store.get(target),
+        useSetAtom: setterOf,
     };
     // Draws a component, or runs a hook, once: as React would for one render of it.
     function render<R>(component: () => R): R;
@@ -293,10 +301,16 @@ const settingsOpeners = (async () => ({
 // window's listeners through the listen it gave, as when the window called listen itself.
 // Built when a test first loads a module, not when a test file imports the harness: a file that
 // ends before building them would leave them loading after its environment is gone.
-let windowHooksBuilt: Promise<{ useTauriListener: Awaited<ReturnType<typeof buildModule>>; useLatestAsync: Awaited<ReturnType<typeof buildModule>> }> | null = null;
+// The domain store factory (#1331) is built the same way, on the test's jotai: its atoms are the
+// test's (runtime.targets) and its store is the test's store. The domains' lifecycles it records
+// (domainLifecycle.ts) are the real module's, kept per store, so the modules a test loads on one
+// store share them, as the app's modules do.
+type Built = Awaited<ReturnType<typeof buildModule>>;
+let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built }> | null = null;
 const windowHooks = () => windowHooksBuilt ??= (async () => ({
     useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
     useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
+    createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
 }))();
 // A test that gave no Tauri events: a listener to an event by its name cannot be set up, and says so
 // as one that Tauri refused does.
@@ -316,6 +330,18 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
     // publishes (savedPhraseActions), which a test sets itself.
     if (named(name, "savedPhrases")) return savedPhrasesModule;
+    // The checks of polled snapshots (polledState.ts) and the domains' lifecycles: pure, and kept per
+    // store, so every module a test loads uses the real ones.
+    if (named(name, "polledState")) return polledStateModule;
+    if (named(name, "domainLifecycle")) return domainLifecycleModule;
+    if (named(name, "createDomainStore")) {
+        return run(hooksOfWindows.createDomainStore, dependency => {
+            if (dependency === "jotai") return dependencies.jotai;
+            if (named(dependency, "polledState")) return polledStateModule;
+            if (named(dependency, "domainLifecycle")) return domainLifecycleModule;
+            throw new Error(`Unexpected dependency: ${dependency}`);
+        });
+    }
     if (named(name, "useTauriListener") || named(name, "useLatestAsync")) {
         const built = named(name, "useTauriListener") ? hooksOfWindows.useTauriListener : hooksOfWindows.useLatestAsync;
         return run(built, dependency => {
