@@ -51,7 +51,7 @@ class UiLanguagePageTests(unittest.TestCase):
         self.assertEqual(reader.count("Push $"), reader.count("Pop $"))
 
     def test_the_line_it_looks_for_is_the_line_the_settings_have(self):
-        # The app writes json.dump(..., indent=4) (native/core/src/config/mod.rs, to_python_json;
+        # The app writes json.dump(..., indent=4) (native/core/src/config/persistence.rs, to_python_json;
         # native/core/tests/config_versions.rs checks the saved file): the key on its own line.
         text = json.dumps({"MESSAGE_FORMAT": "ja \"en\"", "UI_LANGUAGE": "ja", "UI_SCALING": 100}, indent=4, ensure_ascii=False)
         lines = [line for line in text.splitlines() if '"UI_LANGUAGE"' in line]

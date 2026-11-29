@@ -17,7 +17,7 @@ Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.c
 | [`utils.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py) の `encodeBase64`、`printResponse` の形式 | `protocol` |
 | [`utils.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py) の `printLog`、`printResponse` のログ、伏せる規則 | `log` |
 | [`errors.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/errors.py) の `ErrorCode`、`ERROR_METADATA`、`VRCTError` | `errors` |
-| [`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py) の `Config` | `config`（キーと検査は `config::schema`） |
+| [`config.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py) の `Config` | `config`（キーと検査は `config::schema`。型付きの読み書きは `config::keys` の各キーと群ごとの構造体（`Config::audio()` など）。`config.json` とキーの保管場所への保存は `config/persistence.rs`、起動前の読み手は `config::bootstrap`） |
 | [`models/network_policy.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/network_policy.py) の URL の検査 | `net_policy` |
 | [`models/transcription/realtime_settings.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/realtime_settings.py)、[`asr_vocabulary.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/asr_vocabulary.py) の正規化 | `voice_settings` |
 | [`models/voice_conversion/settings.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/settings.py) の `DirectSettings` | `voice_settings` |

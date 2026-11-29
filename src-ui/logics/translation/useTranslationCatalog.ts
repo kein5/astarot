@@ -55,7 +55,12 @@ translationCatalog.receive({
     "/run/remove_translation_catalog_entry": acknowledge,
     "/run/use_translation_catalog_entry": acknowledge,
 });
-translationCatalog.lifecycle({ backendReady: ready });
+// The core stopped: a change that waited for its answer will get none. The buttons work again, and
+// the change's group says why (#1326).
+const backendStopped = () => {
+    if (translationCatalog.get("pending")) fail("backend_unavailable");
+};
+translationCatalog.lifecycle({ backendStopped, backendReady: ready });
 
 export const useTranslationCatalog = () => {
     const error = translationCatalog.useValue("error"), changedGroup = translationCatalog.useValue("changedGroup");

@@ -524,7 +524,8 @@ test("a stopped backend settles every request still waiting", async () => {
     r.backendStopped();
     assert.equal(restored, 1);
     assert.deepEqual(r.calls, [call("useMessage.failSentMessageLog", undefined), call("languageMutations.resetLanguageMutations"),
-        call("useModelDownloads.backendStopped"), call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
+        call("useModelDownloads.backendStopped"), call("useTranslationCatalog.backendStopped"), call("useTranscriptionCatalog.backendStopped"),
+        call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
         call("useVoiceAudition.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
         call("useTalkAiSession.backendStopped"), call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"),
         call("useRealtimeASR.backendStopped")]);
