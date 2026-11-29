@@ -2,14 +2,14 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getStoreHook } from "@store";
 import type { AtomState, UpdateOptions } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { useI18n } from "@useI18n";
 import { deviceOptionsToObject, arrayToObject, arrayToIdLabel, transformToIndexedArray } from "@utils";
 import type { DeviceOption } from "@utils";
 import type { SaveState } from "../../voice/useSettingsDraft.tsx";
-import { awaitInlineAnswer, errorCodeOf, refusalKeys } from "../fieldErrors.ts";
+import { errorCodeOf, resolveErrorText } from "../../errors/errorText.ts";
+import { INLINE } from "../../errors/inlineSave.ts";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
-import type { AwaitedSettingsWrite } from "../../common/settingsWriteResponses.ts";
 import type { ConfigFunctions, CustomWeightStatus, DownloadedWeights, SettingResponseTransform, SettingRunDirection,
     WeightDownloadProgress, WeightDownloaded, WeightTypeStatus } from "./settingTypes.ts";
 
@@ -120,17 +120,20 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
             };
         };
 
+        // `write`: what the write says of itself, which a field that says its own refusal passes on (#1328).
         const buildSet = () => {
-            return (value?: unknown): Promise<StdoutResult> => {
+            return (value?: unknown, write?: WriteOptions): Promise<StdoutResult> => {
                 if (isAction(pending)) pending();
-                return asyncStdoutToPython(`/set/data/${s.base_endpoint_name}`, value);
+                const endpoint = `/set/data/${s.base_endpoint_name}`;
+                return write ? asyncStdoutToPython(endpoint, value, undefined, undefined, write) : asyncStdoutToPython(endpoint, value);
             };
         };
 
         const buildDelete = () => {
-            return (value?: unknown): Promise<StdoutResult> => {
+            return (value?: unknown, write?: WriteOptions): Promise<StdoutResult> => {
                 if (isAction(pending)) pending();
-                return asyncStdoutToPython(`/delete/data/${s.base_endpoint_name}`, value);
+                const endpoint = `/delete/data/${s.base_endpoint_name}`;
+                return write ? asyncStdoutToPython(endpoint, value, undefined, undefined, write) : asyncStdoutToPython(endpoint, value);
             };
         };
 
@@ -442,9 +445,12 @@ export interface SaveButtonLogicOptions {
     // The saved value; after a save, the value the backend answered with.
     variable: unknown;
     state?: string;
-    setFunction: (value: unknown) => Promise<StdoutResult> | StdoutResult;
+    // The write, given INLINE: the field says a refusal of its save under it, so the receive routes
+    // raise no notice for it as well (#1111, #1328). A function of its own passes `write` on to
+    // the setting's setter.
+    setFunction: (value: unknown, write: WriteOptions) => Promise<StdoutResult> | StdoutResult;
     // Saves an empty field by deleting the value (credentials).
-    deleteFunction?: () => Promise<StdoutResult> | StdoutResult;
+    deleteFunction?: (value: undefined, write: WriteOptions) => Promise<StdoutResult> | StdoutResult;
     // What is wrong with a value and what kind of value would do, said beside the field; null when
     // the value may be saved. A value it refuses is never sent.
     validate?: (value: string) => string | null;
@@ -452,10 +458,6 @@ export interface SaveButtonLogicOptions {
     // saved value and puts it back; only Enter on the empty field deletes it (or clears it).
     // Taken as true when the field has a deleteFunction.
     credential?: boolean;
-    // The set endpoint `setFunction` sends to: a refusal of the field's own save is said under the
-    // field only, not as a notice too. It is one whose answer the write waits for
-    // (settingsWriteResponses.ts); without that answer the field would say the save failed (#1323).
-    endpoint?: AwaitedSettingsWrite;
 }
 
 export const useSaveButtonLogic = ({
@@ -465,7 +467,6 @@ export const useSaveButtonLogic = ({
     deleteFunction,
     validate,
     credential = typeof deleteFunction === "function",
-    endpoint,
 }: SaveButtonLogicOptions) => {
     const { t } = useI18n();
     const [input_value, setInputValue] = useState<unknown>(variable);
@@ -474,10 +475,7 @@ export const useSaveButtonLogic = ({
     const [problem, setProblem] = useState<string | null>(null);
     // A refused save is said in the words its code has (the notice it no longer raises), or as
     // "could not be saved" without one.
-    const saveFailed = (result?: unknown) => {
-        const code = errorCodeOf(result);
-        setProblem(code ? t(refusalKeys(code)) : t("config_page.auto_save.save_failed"));
-    };
+    const saveFailed = (result?: unknown) => setProblem(resolveErrorText(t, errorCodeOf(result), "setting"));
     const submitted = useRef<{ value: unknown } | null>(null);
     const previous = useRef<unknown>(variable);
     const same = (a: unknown, b: unknown) => String(a ?? "") === String(b ?? "");
@@ -494,13 +492,10 @@ export const useSaveButtonLogic = ({
         setSaveState("saving");
         const empty = input_value === "" || input_value === null;
         const deleting = empty && typeof deleteFunction === "function";
-        // Only the field's own set is awaited: its refusal is said under the field (fieldErrors.ts).
-        const settle = endpoint && !deleting ? awaitInlineAnswer(endpoint) : null;
         try {
-            const response = await (deleting ? deleteFunction() : setFunction(empty ? "" : input_value));
+            // The field's own save waits for its answer and says its refusal under the field.
+            const response = await (deleting ? deleteFunction(undefined, INLINE) : setFunction(empty ? "" : input_value, INLINE));
             const reply = typeof response === "object" && response !== null ? response : null;
-            // An answer with another status ends the wait where it is received (fieldErrors.ts).
-            if (settle && !(reply?.status && reply.status !== 200)) settle();
             if (submitted.current !== request) return response;
             if (reply?.status === 200) {
                 setInputValue((value: unknown) => same(value, request.value) ? reply.result : value);
@@ -514,7 +509,6 @@ export const useSaveButtonLogic = ({
             }
             return response;
         } catch {
-            settle?.();
             if (submitted.current === request) {
                 setSaveState("save_failed");
                 submitted.current = null;

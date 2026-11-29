@@ -51,7 +51,7 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 
 - Escape in a text field puts the saved value back (in a group, the group's saved values).
 - An API key or another credential left empty keeps the saved value; only Enter on the empty field deletes it.
-- A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice.
+- A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice. The field's save says so of itself: it is sent with `errorPolicy: "inline"` and names itself with its `request_id` (`requestCommand` in `src-ui/logics/common/ipcClient.ts`, #1328), so only the answer to that save is taken as the field's. The words come from one resolver with one order of keys (`src-ui/logics/errors/errorText.ts`).
 - A field or group confirms a save on a success response to the request it sent. A send failure, a rejection or a response timeout does not confirm it: the edit stays and can be fixed and saved again, or put back with Escape. A failed edit does not overwrite a confirmed value. A word filter whose save failed goes back to the saved list and says so.
 - A field stays usable while a save waits; an edit made meanwhile is saved once that save ends.
 - No "saved" notice is shown. Leaving a page or closing Settings with a refused or unsaved value drops it, and nothing asks first.
@@ -323,7 +323,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 - 文字の欄でEscを押すと、保存してある値に戻す（組では組の保存してある値）。
 - APIキーなどの認証情報は、空のまま欄を離れても保存してある値を残す。消すのは空の欄でEnterを押したときだけ。
-- 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。
+- 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。欄の保存は、自分でそう名乗る。`errorPolicy: "inline"`を付け、`request_id`で自分を名指して送る（`src-ui/logics/common/ipcClient.ts`の`requestCommand`、#1328）ので、その保存への応答だけを欄のものとして扱う。文は、キーの順が1つに決まった1つの引き方から取る（`src-ui/logics/errors/errorText.ts`）。
 - 欄と組は、送った要求への成功応答で保存を確定する。送信失敗・拒否・応答待ちの期限切れでは確定せず、編集内容を残して直してから保存し直すか、Escで戻せる。確定済みの値は失敗した編集で上書きしない。保存に失敗した単語フィルターは保存してある一覧に戻し、そのことを伝える。
 - 保存を待つ間も欄は使え、その間の変更は待っている保存が終わってから保存する。
 - 「保存しました」の通知は出さない。断られた値や保存していない値のままページを移るか設定を閉じると、その値は捨て、先に何も聞かない。

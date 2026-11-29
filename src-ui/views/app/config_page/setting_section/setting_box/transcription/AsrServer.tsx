@@ -4,7 +4,7 @@ import { useRealtimeASR } from "../../../../../../logics/transcription/useRealti
 import type { RealtimeAsrSettings } from "../../../../../../logics/transcription/useRealtimeASR";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
-import { saveSaidInline } from "../../../../../../logics/configs/fieldErrors.ts";
+import { saveInline } from "../../../../../../logics/errors/inlineSave.ts";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import { FormRow } from "../_components/form_row/FormRow";
 import { FieldProblem } from "../_components/field_problem/FieldProblem";
@@ -23,8 +23,8 @@ export const AsrServer = () => {
     const { t } = useI18n();
     const { settings, error, send, updateError } = useRealtimeASR();
     const [problem, setProblem] = useState<string[] | null>(null);
-    const write = (value: DraftWriteValue<RealtimeAsrSettings>) => saveSaidInline("/set/data/realtime_asr_settings",
-        () => send("/set/data/realtime_asr_settings", value), setProblem);
+    const write = (value: DraftWriteValue<RealtimeAsrSettings>) => saveInline(
+        write => send("/set/data/realtime_asr_settings", value, write), setProblem);
     const form = useSettingsDraft(settings, error, updateError, { write });
     const { draft, change: setDraft, saving } = form;
     useEffect(() => { send("/get/data/realtime_asr_settings"); }, [send]);

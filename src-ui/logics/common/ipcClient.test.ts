@@ -84,15 +84,15 @@ test("a settings write gives its own answer, never a matching read or another wr
     const saving = subject.send(endpoint, { vocabulary: { terms: ["a = b"] } }).then((response: unknown) => { completed = true; return response; });
     await Promise.resolve();
     const { request_id } = subject.answer(writes[0], 200, {});
-    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id: "elsewhere" }), false);
-    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {} }), false, "an answer without a request_id is not this write's");
-    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {}, request_id: "another-write" }), false);
-    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id }), false,
+    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id: "elsewhere" }), null);
+    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {} }), null, "an answer without a request_id is not this write's");
+    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {}, request_id: "another-write" }), null);
+    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id }), null,
         "the request_id with another endpoint answers something else");
     await Promise.resolve();
     assert.equal(completed, false);
     const reply = subject.answer(writes[0], 200, { vocabulary: { terms: ["a=b"] } });
-    assert.equal(subject.client.receiveReply(reply), true);
+    assert.equal(subject.client.receiveReply(reply), "notify");
     assert.deepEqual(await saving, { endpoint, status: 200, result: reply.result });
     assert.deepEqual(Object.keys(JSON.parse(writes[0])), ["endpoint", "data", "request_id"], "the line only adds its request_id");
     assert.equal(typeof request_id, "string");
@@ -145,9 +145,9 @@ test("an uncertain settings write restores its pending control and does not bloc
     const next = subject.send(endpoint, { toggle_translation: ["Ctrl", "N"] });
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(writes.length, 2);
-    assert.equal(subject.client.receiveReply(subject.answer(writes[0], 200, { late: true })), false);
+    assert.equal(subject.client.receiveReply(subject.answer(writes[0], 200, { late: true })), null);
     const reply = subject.answer(writes[1], 200, { toggle_translation: ["Ctrl", "N"] });
-    assert.equal(subject.client.receiveReply(reply), true);
+    assert.equal(subject.client.receiveReply(reply), "notify");
     assert.deepEqual(await next, { endpoint, status: 200, result: reply.result });
 });
 
@@ -352,9 +352,9 @@ test("requestCommand settles with the answer that repeats its request_id, whatev
     const asking = subject.client.requestCommand("/run/open_filepath_logs", { path: "x" });
     await new Promise(resolve => setTimeout(resolve, 0));
     const refusal = subject.answer(writes[0], 400, { error_code: "PATH_INVALID" });
-    assert.equal(subject.client.receiveReply(refusal), true);
+    assert.equal(subject.client.receiveReply(refusal), "notify");
     assert.deepEqual(await asking, { ok: false, reason: "refused", endpoint: "/run/open_filepath_logs", status: 400, result: refusal.result });
-    assert.equal(subject.client.receiveReply(refusal), false, "an answer settles its request once");
+    assert.equal(subject.client.receiveReply(refusal), null, "an answer settles its request once");
 });
 
 test("requestCommand says how a request that got no answer ended", async () => {
@@ -393,4 +393,21 @@ test("a request that could not be sent says so only where its notices are shown"
 test("the hook gives the callers that have not moved the same adapter", async () => {
     const subject = await setup();
     assert.equal(subject.useStdoutToPython().asyncStdoutToPython, subject.send);
+});
+
+// #1328: a write that says who says its refusal waits for its answer, whatever the endpoint, and
+// its answer gives that policy to the receive routes.
+test("a write with an error policy waits for its answer, and its answer gives the policy", async () => {
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    const saving = subject.send("/set/data/ui_language", "ja", undefined, undefined, { errorPolicy: "inline" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(typeof JSON.parse(writes[0]).request_id, "string", "not a write the adapter waits for by its list");
+    const refusal = subject.answer(writes[0], 400, { error_code: "X" });
+    assert.equal(subject.client.receiveReply(refusal), "inline");
+    assert.deepEqual(await saving, { endpoint: "/set/data/ui_language", status: 400, result: { error_code: "X" } });
+    const asked = subject.client.requestCommand("/run/x", undefined, { errorPolicy: "silent" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(subject.client.receiveReply(subject.answer(writes[1], 500, null)), "silent");
+    assert.equal((await asked).ok, false);
 });

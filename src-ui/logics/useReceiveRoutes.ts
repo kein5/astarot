@@ -27,7 +27,6 @@ import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } f
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply } from "./common/ipcClient.ts";
-import { takeInlineRefusal } from "./configs/fieldErrors.ts";
 import { voiceErrorText } from "./voice/voiceErrorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
@@ -545,8 +544,10 @@ export const useReceiveRoutes = () => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
-        // request first; the routes below still handle the line as any other.
-        receiveReply(parsed_data);
+        // request first; the routes below still handle the line as any other. A refusal of a request
+        // whose caller says it under its field, or says nothing, raises no notice as well (#1328).
+        const errorPolicy = receiveReply(parsed_data);
+        const saidInline = status !== 200 && (errorPolicy === "inline" || errorPolicy === "silent");
         if (endpoint === SETTINGS_SNAPSHOT && !settingsWindow) return;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
@@ -555,10 +556,6 @@ export const useReceiveRoutes = () => {
         }
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
         pendingRequestRecovery.receive(parsed_data, asyncStdoutToPython);
-        // A field that says the refusal of its own save waits for this answer (fieldErrors.ts). Any
-        // answer that is not a success ends that wait here, whatever its status, so it never
-        // outlives the save and keeps a later notice back (#1324); the field ends it on a success.
-        const saidInline = status !== 200 && takeInlineRefusal(endpoint);
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
             failSentMessageLog(fieldOf(result, "data") ?? result);
         }

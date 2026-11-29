@@ -9,6 +9,8 @@ import { atom, createStore } from "jotai/vanilla";
 import * as settingsWindowModule from "../common/settingsWindow.ts";
 import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
+import * as errorTextModule from "../errors/errorText.ts";
+import * as inlineSaveModule from "../errors/inlineSave.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -290,6 +292,10 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
+    // The words for error codes and the saves that say their own refusal (#1328): pure, so every
+    // module a test loads uses the real ones.
+    if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
+    if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
     if (!named(name, "useOpenSettings") && !named(name, "showSetting")) return undefined;
     // A stand-in the test gave for a module of that name, wherever it imported it from.
     const given = (module: string) => Object.entries(dependencies).find(([key]) => named(key, module))?.[1];

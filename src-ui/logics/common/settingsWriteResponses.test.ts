@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
 import { test } from "vitest";
 import { isAwaitedSettingsWrite } from "./settingsWriteResponses.ts";
 
@@ -28,34 +27,4 @@ test("the two runs whose button says the answer wait for it, and other runs do n
     assert.equal(isAwaitedSettingsWrite("/run/export_vocabulary"), true);
     assert.equal(isAwaitedSettingsWrite("/run/send_message_box"), false);
     assert.equal(isAwaitedSettingsWrite("/set/enable/translation"), false);
-});
-
-// The UI's own code, tests left out.
-const sources = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
-    entry.isDirectory() ? sources(new URL(`${entry.name}/`, dir))
-        : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [new URL(entry.name, dir)] : []);
-// The object that starts at `start` (an opening brace), up to the brace that closes it.
-const objectAt = (text: string, start: number) => {
-    let depth = 0;
-    for (let index = start; index < text.length; index++) {
-        if (text[index] === "{") depth++;
-        else if (text[index] === "}" && --depth === 0) return text.slice(start, index + 1);
-    }
-    assert.fail(`no end to the object at ${start}`);
-};
-
-test("every field that saves by itself names an endpoint whose answer it waits for (#1323)", () => {
-    // The field's endpoint is typed as one of the writes answered here (AwaitedSettingsWrite), so
-    // naming another one fails the type check. A field that names none would escape that, so each
-    // one has to; a plain name is checked here as well.
-    const fields = sources(new URL("../../", import.meta.url)).flatMap(file => {
-        const text = readFileSync(file, "utf8");
-        return [...text.matchAll(/useSaveButtonLogic\(\{/g)].map(match => ({ file: file.pathname, options: objectAt(text, (match.index ?? 0) + match[0].length - 1) }));
-    });
-    assert.ok(fields.length > 0, "the fields are found");
-    for (const { file, options } of fields) {
-        const endpoint = /\bendpoint:\s*(?:"([^"]+)"|`)/.exec(options);
-        assert.ok(endpoint, `a field in ${file} names no endpoint`);
-        if (endpoint[1]) assert.ok(isAwaitedSettingsWrite(endpoint[1]), `${endpoint[1]} (${file}) is answered`);
-    }
 });
