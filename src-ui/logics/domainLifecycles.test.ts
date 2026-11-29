@@ -95,9 +95,10 @@ test("a stopped core fails the downloads and setups under way, and a started one
     const runtimes = s.vcRuntimes();
     assert.deepEqual([runtimes.pending, runtimes.error], [false, "backend_unavailable"]);
     assert.deepEqual(runtimes.state.jobs.rvc, { job_id: "setup", phase: "failed", error_code: "backend_unavailable" });
-    // The catalogs have no stop of their own: their change still waits (#1326).
-    assert.deepEqual(s.translationCatalog().pending, { endpoint: "/run/register_translation_catalog_entry", id: null, group: "api" });
-    assert.deepEqual(s.transcriptionCatalog().pending, { endpoint: "/run/register_transcription_catalog_entry", id: "asr" });
+    // The catalogs' changes will get no answer: their buttons work again, and each says why (#1326).
+    assert.deepEqual([s.translationCatalog().pending, s.translationCatalog().error, s.translationCatalog().errorGroup],
+        [null, "backend_unavailable", "api"]);
+    assert.deepEqual([s.transcriptionCatalog().pending, s.transcriptionCatalog().error], [null, "backend_unavailable"]);
 
     s.reads.length = 0;
     s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200, result: {} });
@@ -117,6 +118,16 @@ test("a stopped core fails the downloads and setups under way, and a started one
     s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
         result: { observation_id: "1", jobs: { model: { job_id: "next", phase: "queued" } } } });
     assert.deepEqual([s.modelDownloads().state.observation_id, s.modelDownloads().state.jobs.model?.job_id], ["1", "next"]);
+});
+
+// A catalog with no change under way says nothing when the core stops.
+test("a stopped core leaves the catalogs as they were when no change waited", async () => {
+    const s = await loadBridgeRoutes();
+    s.receiveRoutes({ endpoint: "/get/data/translation_catalog", status: 200, result: { engine: [], api: [] } });
+    const before = s.translationCatalog().catalog;
+    s.backendStopped();
+    assert.deepEqual([s.translationCatalog().error, s.transcriptionCatalog().error], [null, null]);
+    assert.equal(s.translationCatalog().catalog, before);
 });
 
 // The voice, the speech servers and realtime recognition (#1326).
