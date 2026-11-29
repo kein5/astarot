@@ -111,9 +111,10 @@ voice:
     # What the user does, in view; how the microphone is prepared, as its hint (#614).
     managed_lead: "VRChatの入力にASTAROT Managed Virtual Microphoneを選び、「ミュートを解除」を押してください。"
     managed_details: "PipeWireとsystemdを使うLinuxでは、保存時に仮想マイクを自動で準備します。ASTAROT終了後も残ります。"
-    mute_scope_managed: "この仮想マイクを通るTTSとVCをまとめてミュートします。"
-    mute_scope_external: "ASTAROTのテキスト読み上げだけをミュートします。"
-    mute_scope_device: "TTSと、選んだ出力デバイスへ送る音声をミュートします。"
+    # 仮想マイクへ流すおしゃべりAIの応答も、ミュートで止まる（PR #1497 の ★5、#1499）。
+    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。"
+    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。"
+    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。"
     mute: "ミュートする"
     resume: "ミュートを解除"
     gate_pending: "ミュート状態を確認しています…"

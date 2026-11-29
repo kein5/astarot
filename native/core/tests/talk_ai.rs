@@ -394,3 +394,110 @@ fn the_status_says_when_the_answer_goes_into_the_virtual_microphone() {
     server.join().unwrap();
     ui.stop();
 }
+
+/// Into the virtual microphone, Talk AI's answer follows the voice's Mute, as speech does; Stop
+/// speech is for text to speech only (#1499, decided on 2026-11-29 in PR #1497 ★5).
+#[test]
+fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() {
+    use astarot_transcription::capture::Source;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    const VIRTUAL: &str = "astarot.managed.tts";
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (answer, answers) = mpsc::channel::<&'static str>();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket
+            .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+            .unwrap();
+        let mut updated = false;
+        loop {
+            match socket.read() {
+                Ok(message) if message.is_close() => break,
+                Ok(message) => {
+                    let event: Value = serde_json::from_str(message.to_text().unwrap_or("{}")).unwrap_or_default();
+                    if !updated && event["type"] == "session.update" {
+                        updated = true;
+                        socket
+                            .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+                            .unwrap();
+                    }
+                }
+                Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+            match answers.try_recv() {
+                Ok(item) => socket
+                    .send(Message::text(format!(r#"{{"type":"response.output_audio.delta","response_id":"r-{item}","item_id":"{item}","delta":"AQACAA=="}}"#)))
+                    .unwrap(),
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    });
+
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    let fake_voice = FakeVoice::new();
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = fake_voice.platform();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/run/mute_voice", None);
+    ui.ok(
+        "/set/enable/talk_ai_audio",
+        Some(json!({
+            "session_id": started["session_id"], "indicator_visible": true, "output": VIRTUAL, "share_output": true
+        })),
+    );
+    let played = || fake_voice.played().iter().filter(|output| output.device == VIRTUAL).map(|output| output.bytes.len()).sum::<usize>();
+    answer.send("muted").unwrap();
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(played(), 0, "nothing reaches the virtual microphone while muted");
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "ready", "the conversation goes on");
+    // Unmuted (once the route has confirmed the mute), the next answer is heard.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let route = ui.ok("/get/data/voice_route", None);
+        if route["requested_muted"] == true && route["pending"] == false && route["ready"] == true {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the mute is confirmed");
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/run/resume_voice", None);
+    answer.send("heard").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while played() == 0 {
+        assert!(Instant::now() < deadline, "the answer plays after the voice is unmuted");
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/set/disable/talk_ai", None);
+    drop(answer);
+    server.join().unwrap();
+    ui.stop();
+}

@@ -111,9 +111,10 @@ voice:
     # What the user does, in view; how the microphone is prepared, as its hint (#614).
     managed_lead: "Select ASTAROT Managed Virtual Microphone in VRChat, then press \"Unmute\"."
     managed_details: "Saving automatically prepares the virtual microphone on Linux with PipeWire and systemd. It stays available when ASTAROT closes."
-    mute_scope_managed: "Mute applies to TTS and VC sent through this managed microphone."
-    mute_scope_external: "Mute applies to ASTAROT text-to-speech only."
-    mute_scope_device: "Mute applies to TTS and to the voice sent to the selected output device."
+    # Talk AI's answer played into the virtual microphone goes quiet with Mute too (PR #1497 ★5, #1499).
+    mute_scope_managed: "Mute applies to TTS and VC sent through this managed microphone, and to Talk AI's answer played into it."
+    mute_scope_external: "Mute applies to ASTAROT text-to-speech and to Talk AI's answer played into the virtual microphone."
+    mute_scope_device: "Mute applies to TTS, to Talk AI's answer played into the virtual microphone and to the voice sent to the selected output device."
     mute: "Mute now"
     resume: "Unmute"
     gate_pending: "Waiting for mute state confirmation…"
