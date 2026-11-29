@@ -41,7 +41,7 @@ use super::routes::{Builder, OPEN};
 use super::{Core, error, ok, run_endpoint};
 use crate::config::Config;
 use crate::dispatch::Output;
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::log::Log;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
@@ -427,8 +427,8 @@ impl AudioDevices {
     /// `/run/error_device` with `DEVICE_NO_MIC` or `DEVICE_NO_SPEAKER`.
     pub fn notify_device_missing(&self, source: Source) {
         let code = match source {
-            Source::Mic => "DEVICE_NO_MIC",
-            Source::Speaker => "DEVICE_NO_SPEAKER",
+            Source::Mic => UiErrorCode::DeviceNoMic,
+            Source::Speaker => UiErrorCode::DeviceNoSpeaker,
         };
         if !self.closed.load(Ordering::SeqCst) {
             self.output.answer(400, Some(run_endpoint("error_device")), &ErrorReply::new(code, Value::Null).into_body());
@@ -517,7 +517,7 @@ impl AudioDevices {
     // Choosing
 
     fn rollback(&self, key: &str) -> Reply {
-        error("VALIDATION_CONFIG_VALUE_INVALID", self.config.get(key))
+        error(UiErrorCode::ValidationConfigValueInvalid, self.config.get(key))
     }
 
     /// `setSelectedMicHost`: the saved name under the new host, else its first device.

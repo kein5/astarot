@@ -574,6 +574,8 @@ const BUILT_IN_CODE: Readonly<Record<string, Built>> = {
     ...Object.fromEntries(["stop_voice", "toggle_voice_mute"].map(id => [id,
         [["hotkeys/Hotkeys.tsx", [`["${id}", t("config_page.hotkeys.${id}.label")]`, "hotkey_id={hotkey_id}"]]]])),
     toggle_tts: [["hotkeys/Hotkeys.tsx", ['{[["toggle_tts", "main_page.tts"], ["toggle_rvc", "main_page.rvc"]].map(([hotkey_id, name]) =>', "hotkey_id={hotkey_id}"]]],
+    // The saved phrases' slots, one per id (#445): their name and their key lead to the first one.
+    saved_phrase_1: [["saved_phrases/SavedPhrases.tsx", ["{SAVED_PHRASE_IDS.map(id => <SavedPhraseSlot key={id} id={id} />)}", "setting_id={id}"]]],
     ...Object.fromEntries(["cert_file", "key_file"].map(name => [`websocket_tls_${name}`,
         [["advanced_settings/AdvancedSettings.tsx", [`setting_id: \`websocket_tls_\${name}\``, `{...field("${name}")}`]]]])),
     ...Object.fromEntries(CLOUD_TRANSCRIPTION_ENGINES.flatMap(engine => [

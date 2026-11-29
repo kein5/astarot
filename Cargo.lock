@@ -166,6 +166,7 @@ name = "astarot-adapters"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "futures-util",
  "if-addrs",
  "rcgen",
@@ -177,7 +178,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "windows-sys 0.61.2",
- "x11rb",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
@@ -219,6 +220,7 @@ dependencies = [
  "astarot-adapters",
  "astarot-app-identity",
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
@@ -248,6 +250,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-error-codes"
+version = "0.0.0"
+
+[[package]]
+name = "astarot-net-transport"
+version = "0.0.0"
+dependencies = [
+ "httparse",
+ "libc",
+ "rcgen",
+ "rustls",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "astarot-ocr-runtime"
 version = "0.1.0"
 dependencies = [
@@ -264,7 +282,7 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-bidi",
  "windows",
- "x11rb",
+ "x11rb 0.14.0",
 ]
 
 [[package]]
@@ -287,16 +305,14 @@ name = "astarot-ops"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
- "httparse",
+ "astarot-net-transport",
  "jiff 1.0.0",
  "libc",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "uuid",
- "webpki-roots",
  "windows-sys 0.61.2",
 ]
 
@@ -319,6 +335,7 @@ name = "astarot-speech-server"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "astarot-ops",
  "serde_json",
  "sha2 0.11.1",
@@ -328,7 +345,7 @@ dependencies = [
 name = "astarot-talk-ai"
 version = "0.0.0"
 dependencies = [
- "astarot-translation",
+ "astarot-net-transport",
  "base64 0.23.1",
  "proptest",
  "serde_json",
@@ -340,6 +357,7 @@ name = "astarot-transcription"
 version = "0.0.0"
 dependencies = [
  "astarot-audio-routing",
+ "astarot-net-transport",
  "astarot-translation",
  "serde_json",
  "tungstenite",
@@ -361,14 +379,12 @@ dependencies = [
 name = "astarot-translation"
 version = "0.0.0"
 dependencies = [
+ "astarot-net-transport",
  "astarot-translation",
  "httparse",
  "memmap2",
- "rustls",
  "serde_json",
  "sudachi",
- "webpki-roots",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -376,6 +392,7 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "libc",
  "serde",
  "serde_json",
@@ -2280,7 +2297,7 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "windows-sys 0.59.0",
- "x11rb",
+ "x11rb 0.13.2",
  "xkeysym",
 ]
 
@@ -7178,7 +7195,18 @@ checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
 dependencies = [
  "gethostname",
  "rustix",
- "x11rb-protocol",
+ "x11rb-protocol 0.13.2",
+]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol 0.14.0",
 ]
 
 [[package]]
@@ -7186,6 +7214,12 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "x509-parser"

@@ -303,9 +303,10 @@ fn the_remaining_switches_and_choices() {
 fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
     // with made-up ids in src/config/schema.rs.
-    // None is on trial now (#355 and #388 graduated): every saved id is dropped.
-    let off = json!({});
-    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true } })), ..Setup::default() });
+    // The tray companion and Talk AI graduated (#355, #388): every id saved for them is dropped.
+    // The saved phrases (#445) are the one feature on trial.
+    let off = json!({ "saved_phrases": false });
+    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true, "tray_companion": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/experimental_features"], off, "an id no longer listed is dropped");
     assert_eq!(ui.ok("/get/data/experimental_features", None), off);
@@ -313,11 +314,13 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     let answer = ui.request("/set/data/experimental_features", Some(json!("on")));
     assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
     assert_eq!(answer["result"]["data"], off);
-    // The hexagram overlay and Talk AI graduated (#355, #388): their old ids are not features any more.
+    // The tray companion and Talk AI graduated (#355, #388): their old ids are not features any more.
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "tray_companion": true }))), off);
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), off);
+    let on = json!({ "saved_phrases": true });
+    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true }))), on);
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], off);
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], on);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], false, "the old id turns nothing on");
     ui.stop();
 }
@@ -434,7 +437,7 @@ fn the_tray_companions_hexagram_is_a_switch_of_its_own_and_starts_off() {
     assert_eq!(ui.ok("/get/data/tray_companion_hexagram", None), json!(true));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({}));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false }));
     ui.stop();
 }
 
@@ -446,10 +449,10 @@ fn a_tray_companion_turned_on_while_it_was_experimental_keeps_its_hexagram() {
     let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(true));
-    assert_eq!(snapshot["/get/data/experimental_features"], json!({}));
+    assert_eq!(snapshot["/get/data/experimental_features"], json!({ "saved_phrases": false }));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({}));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false }));
     ui.stop();
 
     // Off there, absent, or a file that names the setting itself: nothing is carried over.
@@ -524,5 +527,59 @@ fn speaker_names_are_checked_answered_kept_out_of_the_log_and_not_saved() {
     assert!(logs.contains("/set/data/speaker_names"));
     assert!(!logs.contains("ミカ"), "a name reached the log");
     assert!(!ui.saved().to_string().contains("ミカ"), "a name was saved");
+    ui.stop();
+}
+
+#[test]
+fn saved_phrases_change_the_slots_named_are_checked_saved_and_kept_out_of_the_log() {
+    // #445: eight slots, each a phrase the UI sends as typed text from its hotkey.
+    let empty = json!({ "text": "" });
+    let ui = Ui::with(Setup {
+        saved: Some(json!({ "SAVED_PHRASES": {
+            "saved_phrase_1": { "text": "こんにちは" },
+            "saved_phrase_2": { "text": 3 },
+            "saved_phrase_9": { "text": "from a newer version" },
+        } })),
+        ..Setup::default()
+    });
+    let snapshot = ui.ready();
+    let phrases = &snapshot["/get/data/saved_phrases"];
+    assert_eq!(phrases.as_object().map(|slots| slots.len()), Some(8), "{phrases}");
+    assert_eq!(phrases["saved_phrase_1"], json!({ "text": "こんにちは" }), "a readable slot is kept");
+    assert_eq!(phrases["saved_phrase_2"], empty, "an unreadable slot loads empty");
+    assert!(phrases.get("saved_phrase_9").is_none(), "an unknown slot is left out");
+    assert_eq!(snapshot["/get/data/hotkeys"]["saved_phrase_1"], Value::Null);
+
+    let stored = ui.ok("/set/data/saved_phrases", Some(json!({ "saved_phrase_3": { "text": "マイクないです、文字で話します" } })));
+    assert_eq!(stored["saved_phrase_3"], json!({ "text": "マイクないです、文字で話します" }));
+    assert_eq!(stored["saved_phrase_1"], json!({ "text": "こんにちは" }), "the other slots are kept");
+    let cleared = ui.ok("/set/data/saved_phrases", Some(json!({ "saved_phrase_1": { "text": "" } })));
+    assert_eq!(cleared["saved_phrase_1"], empty);
+    let longest = "あ".repeat(astarot_core::config::schema::SAVED_PHRASE_MAX_CHARS);
+    assert_eq!(ui.ok("/set/data/saved_phrases", Some(json!({ "saved_phrase_8": { "text": longest } })))["saved_phrase_8"]["text"], json!(longest));
+    for bad in [
+        json!({ "saved_phrase_9": { "text": "x" } }),
+        json!({ "saved_phrase_4": { "text": "a\nb" } }),
+        json!({ "saved_phrase_4": { "text": "x".repeat(astarot_core::config::schema::SAVED_PHRASE_MAX_CHARS + 1) } }),
+        json!({ "saved_phrase_4": "x" }),
+        json!({ "saved_phrase_4": { "text": "x" }, "saved_phrase_5": { "text": 1 } }),
+        json!(["x"]),
+    ] {
+        let answer = ui.request("/set/data/saved_phrases", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+        assert_eq!(answer["result"]["data"]["saved_phrase_4"], empty, "a refused request changes no slot: {bad}");
+    }
+    // A slot's key is a hotkey like the others.
+    let keys = ui.ok("/set/data/hotkeys", Some(json!({ "saved_phrase_3": ["Ctrl", "Alt", "3"] })));
+    assert_eq!(keys["saved_phrase_3"], json!(["Ctrl", "Alt", "3"]));
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    assert_eq!(saved["SAVED_PHRASES"]["saved_phrase_3"], json!({ "text": "マイクないです、文字で話します" }));
+    assert_eq!(saved["HOTKEYS"]["saved_phrase_3"], json!(["Ctrl", "Alt", "3"]));
+    let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
+    assert!(logs.contains("/set/data/saved_phrases"));
+    for text in ["こんにちは", "マイクないです"] {
+        assert!(!logs.contains(text), "a phrase reached the log");
+    }
     ui.stop();
 }

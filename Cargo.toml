@@ -17,6 +17,8 @@ members = [
     "native/audio-routing",
     "native/browser-core-bridge",
     "native/core",
+    "native/error-codes",
+    "native/net-transport",
     "native/ocr-runtime",
     "native/onnx-runtime",
     "native/openvr-client",
@@ -56,10 +58,9 @@ tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tungstenite = { version = "=0.30.0", default-features = false }
 uuid = "=1.29.2"
-webpki-roots = "=1.0.12"
 windows = "=0.62.2"
 windows-sys = "=0.61.2"
-x11rb = { version = "=0.13.2", default-features = false }
+x11rb = { version = "=0.14.0", default-features = false }
 zbus = "=6.3.0"
 
 # The profiles the crates below had when each was a workspace of its own. Cargo reads profiles

@@ -12,9 +12,11 @@ export type SettingsMenuGroup = { readonly id: string; readonly tabs: readonly s
 export const SETTINGS_MENU_GROUPS: readonly SettingsMenuGroup[] = Object.freeze([
     // What a first conversation needs: translation, speech recognition, VRChat and the captions.
     { id: "conversation", tabs: Object.freeze(["translation", "transcription", "vrchat", "vr"]) },
-    // The features that speak, change the voice or read the chatbox, and Talk AI, which listens,
-    // answers by voice and can be shown the screen (#388).
-    { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "talk_ai"]) },
+    // The features that speak, change the voice or read the chatbox, the phrases saved to send with
+    // one key (#445), and Talk AI, which listens, answers by voice and can be shown the screen
+    // (#388). The saved phrases are in the menu only while their experimental feature is on
+    // (FEATURE_TABS); Talk AI graduated with no switch.
+    { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]) },
     // Set once and seldom changed. The devices are chosen at the first start (#557).
     { id: "comfort", tabs: Object.freeze(["device", "appearance", "hotkeys"]) },
     // The app itself: always in the menu, whatever the usage presets show.
@@ -36,9 +38,9 @@ export const visibleMenuGroups = (isShown: (tab: string) => boolean): SettingsMe
 
 // Pages that exist only while an experimental feature is on (#969, decision 2): the page, and the
 // feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings
-// (SidebarSection.tsx, SettingBox.tsx). None now: Talk AI's page was one until it graduated with no
-// switch (#388); the next feature on trial with a page of its own goes here.
-export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({});
+// (SidebarSection.tsx, SettingBox.tsx). Talk AI's page was one until it graduated with no switch
+// (#388).
+export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({ saved_phrases: "saved_phrases" });
 
 // `tabs` is the table above; tests give made-up ones.
 export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean,

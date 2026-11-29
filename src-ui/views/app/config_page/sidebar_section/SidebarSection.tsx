@@ -22,6 +22,7 @@ import RefreshSvg from "@images/refresh.svg?react";
 import ChatTranscribeSvg from "@images/chat_transcribe.svg?react";
 import DocumentScannerSvg from "@images/mui_document_scanner.svg?react";
 import TalkAiSvg from "@images/talk_ai.svg?react";
+import SendMessageSvg from "@images/send_message.svg?react";
 
 import vrct_vox_icon from "@images/brand/icon-small.svg";
 
@@ -116,6 +117,8 @@ export const TabIcon = ({ tab_id, className }: TabIconProps) => {
         case "talk_ai": return <TalkAiSvg className={clsx(className, styles.mui_icon)} />;
         case "vr": return <HMDSvg className={clsx(className, styles.mui_icon)} />;
         case "hotkeys": return <KeyboardAltSvg className={clsx(className, styles.mui_icon)} />;
+        // The saved phrases (#445) are sent as the main screen's send button sends.
+        case "saved_phrases": return <SendMessageSvg className={className} />;
         case "advanced_settings": return <CodeBlocksSvg className={clsx(className, styles.mui_icon)} />;
         case "experimental_features": return <ScienceSvg className={clsx(className, styles.mui_icon)} />;
         case "updater": return <RefreshSvg className={clsx(className, styles.updater_icon)} />;

@@ -3,9 +3,12 @@
 //! events on a WebSocket. OpenAI speaks them, and so does vLLM-Omni's `/v1/realtime` on the
 //! user's own machine. The app runs no conversation model.
 //!
-//! - [`protocol`]: the events sent and read, as plain values.
-//! - [`conversation`]: what the conversation is doing and what each event asks of it, without
-//!   I/O: whose turn it is, and where an answer the user cut into is cut.
+//! - [`conversation`]: what the conversation is doing and what each thing that happens asks of
+//!   it, whichever service it is with and without I/O: whose turn it is, where an answer the user
+//!   cut into is cut, and that nothing goes before the settings were taken or after the stop. It
+//!   hears the service as [`ProviderEvent`]s and asks of it [`ProviderCommand`]s.
+//! - [`protocol`]: OpenAI Realtime's events, as plain values, and [`protocol::OpenAi`], which reads
+//!   and writes them as the conversation's.
 //! - [`connection`]: opening the WebSocket under the network policy, through the system proxy.
 //! - [`talk`]: one conversation on a thread of its own, and the right to stop it.
 //!
@@ -19,6 +22,6 @@ pub mod protocol;
 pub mod talk;
 
 pub use connection::{Key, Network, OpenError, Service};
-pub use conversation::Event;
-pub use protocol::{SessionSettings, Status, Turns};
+pub use conversation::{Event, ProviderCommand, ProviderEvent, Status, TurnTaking};
+pub use protocol::{SessionSettings, Turns};
 pub use talk::{Closed, Failure, Options, Talk, Update};

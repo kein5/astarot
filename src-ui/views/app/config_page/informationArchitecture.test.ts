@@ -209,7 +209,8 @@ test("the design and hotkeys pages keep a first start's settings in sight and fo
     const hotkeys = pageParts(read("hotkeys/Hotkeys.tsx"), "Hotkeys");
     // That hotkeys are paused while settings are open is said by a readout, before the rows (#614).
     assert.deepEqual(hotkeys.outside, ["EnvReadout", "StopHotkeysContainer"]);
-    assert.deepEqual(hotkeys.fold, ["QuickChatHotkeyContainer", "ToggleHotkeysContainer"]);
+    // The saved phrases' keys are beside the phrases; the fold ends with the row that leads there (#445).
+    assert.deepEqual(hotkeys.fold, ["QuickChatHotkeyContainer", "ToggleHotkeysContainer", "PagePointer"]);
     const source = read("hotkeys/Hotkeys.tsx");
     // Every hotkey still has its row: stop and mute in sight, the others in the fold.
     for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility", "toggle_translation",

@@ -16,6 +16,7 @@ import type { ExperimentalFeature, ExperimentalFeatureValues } from "../../../..
 import { ActionButtonContainer, SwitchContainer, DropdownMenuContainer } from "../_templates/Templates";
 import { SectionLabelComponent } from "../_components";
 import { HintDescriptions } from "../_components/hint/Hint";
+import { PagePointer } from "../_components/page_pointer/PagePointer";
 
 type Current = { state?: string; data?: unknown };
 
@@ -79,6 +80,10 @@ export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel,
                                 variable={{ state: current.state, data: enabled }}
                                 toggleFunction={() => setValues(experimentalFeatureRequest(id, !enabled))}
                             />
+                            {/* The page it adds is in another group of the menu: a row leads there
+                                (DESIGN.md "Roles in settings", #1266 K-4). */}
+                            {id === "saved_phrases" && enabled && <PagePointer label={t("config_page.experimental_features.items.saved_phrases.page.label")}
+                                description={t("config_page.experimental_features.items.saved_phrases.page.desc")} tab="saved_phrases" />}
                         </div>
                     );
                 })}

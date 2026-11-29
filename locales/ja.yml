@@ -613,6 +613,7 @@ config_page:
         ocr: "チャット読み取り（OCR）"
         vr: "字幕とVR"
         talk_ai: "おしゃべりAI"
+        saved_phrases: "定型文"
 
     # A button that opens another settings page names the page and what is done there (#537).
     # page is the tab's name above; action says what is done there (「音声経路を変更」).
@@ -1297,6 +1298,28 @@ config_page:
             label: "ミュートの切り替え"
         toggle_voice_switch:
             label: "「{{name}}」オン/オフの切り替え"
+        # 定型文のホットキーは定型文のページにある（#445）。この行はそこへ案内する。
+        saved_phrases_pointer:
+            label: "定型文"
+            desc: "定型文を送るホットキーは、その文のそばで設定します。"
+            action: "ホットキーを設定"
+
+    # 定型文（#445）: 8つの枠。それぞれをホットキーか六芒星のオーバーレイのパネルから送る。
+    saved_phrases:
+        lead: "登録した文を、ホットキーか六芒星のオーバーレイのパネルから、入力して送るときと同じように送ります。"
+        lead_details: "翻訳、チャットボックスへの送信、読み上げは、メイン画面から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。"
+        section_label: "文とホットキー"
+        # 枠の2つの行は番号で呼び、欄ごとに違う名前にする。
+        slot:
+            label: "定型文{{number}}"
+        hotkey:
+            label: "定型文{{number}}のホットキー"
+        errors:
+            too_long: "定型文が長すぎます。{{max}}文字までにしてください。"
+            line_break: "定型文は1行で書きます。改行とタブを取り除いてください。"
+        # ホットキーでの枠の名前（ホットキーのお知らせで使う）と、文のない枠を送ろうとしたときの知らせ。
+        hotkey_action: "定型文{{number}}を送る"
+        empty_notice: "定型文{{number}}は空です。「設定」→「定型文」で文を書いてください。"
 
     experimental_features:
         notice: "ここにあるのは試験中の機能です。どれも最初はオフで、オンにした機能だけが動きます。今後の版で変わることや、なくなることもあります。調子が悪いときはオフに戻してください。"
@@ -1305,6 +1328,13 @@ config_page:
         # src-ui/logics/configs/experimentalFeatures.ts の機能ごとに1つ:
         # <id>: { label: "...", desc: "何をするか。実験中であること…" }
         items:
+            saved_phrases:
+                label: "定型文"
+                lead: "設定に「定型文」のページが加わります。8つまでの文を書き、それぞれにホットキーを付けます。"
+                desc: "よく使う文を、キー1つか六芒星のオーバーレイのパネルから送ります。入力した文と同じように、翻訳し、チャットボックスへ送り、読み上げます。試験中の機能です。"
+                page:
+                    label: "定型文のページ"
+                    desc: "メニューの「声と読み取り」に加わるページです。文とそのホットキーを書きます。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"
@@ -2111,6 +2141,7 @@ voice_ui:
     rvc_highpass_on: "あり"
     rvc_highpass_off: "なし"
     rvc_index_required: "検索結果の混合率が0より大きい場合は、検索インデックス（.index）が必要です。"
+
 quick_chat:
     label: "チャット入力の小窓を開く"
     message: "メッセージ"
@@ -3204,6 +3235,9 @@ companion:
     open_settings: "設定を開く"
     close: "閉じる"
     handle: "コントロールパネルを開く"
+    # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
+    saved_phrases: "定型文"
+    saved_phrase_send: "定型文{{number}}を送る: {{text}}"
     # The tray menu reads on its own (#1234): the main switch it turns on and off, by its name there.
     menu_start: "マイク入力をオンにする"
     menu_stop: "マイク入力をオフにする"

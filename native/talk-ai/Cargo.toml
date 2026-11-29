@@ -14,9 +14,9 @@ name = "astarot_talk_ai"
 # Audio and pictures go as base64 inside the events.
 base64 = { workspace = true }
 serde_json = { workspace = true }
-# The WebSocket. TLS, the network policy and the proxy come from astarot-translation's connection.
+# The WebSocket. TLS, the network policy and the proxy come from the shared transport (#1343).
 tungstenite = { workspace = true, features = ["handshake"] }
-astarot-translation = { path = "../translation" }
+astarot-net-transport = { path = "../net-transport" }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

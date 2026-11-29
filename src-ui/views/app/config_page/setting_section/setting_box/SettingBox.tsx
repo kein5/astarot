@@ -18,6 +18,7 @@ import {
     Updater,
     ExperimentalFeatures,
     TalkAi,
+    SavedPhrases,
 } from "@setting_box";
 
 export const SettingBox = () => {
@@ -45,6 +46,8 @@ const settingPage = (tab: unknown) => {
             return <Vr />;
         case "hotkeys":
             return <Hotkeys />;
+        case "saved_phrases":
+            return <FeaturePage feature="saved_phrases"><SavedPhrases /></FeaturePage>;
         case "advanced_settings":
             return <AdvancedSettings />;
         case "experimental_features":

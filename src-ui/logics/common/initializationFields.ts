@@ -1,4 +1,5 @@
 import { ANSWER_CODECS } from "../ipc/codecs/index.ts";
+import { SAVED_PHRASE_IDS } from "../savedPhrases/savedPhrases.ts";
 
 // How a setting of SETTINGS_ARRAY (ui_config_setter.ts) talks to the backend.
 export type SettingLogicsTemplateId =
@@ -69,7 +70,7 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         virtual_mic_status: record,
         hotkeys: value => record(value) && ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
             "toggle_transcription_send", "toggle_transcription_receive",
-            "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc"].every(key =>
+            "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc", ...SAVED_PHRASE_IDS].every(key =>
             value[key] === null || (Array.isArray(value[key]) && value[key].every(string))),
         // The usage presets: ids the UI filters itself (usagePresets.ts, pickedPresets).
         usage_presets: value => Array.isArray(value) && value.every(string),

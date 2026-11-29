@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（`useReceiveRoutes.ts`の静的ルートと`ui_config_setter.ts`の定義から生成）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（523件: 削除 13、取得 231、実行 54、有効化 48、無効化 50、設定 127）
+## 要求（525件: 削除 13、取得 232、実行 54、有効化 48、無効化 50、設定 128）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -117,6 +117,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | 取得 | 可 | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | 設定 | 可 | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/saved_phrases` | 取得 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
+| `/set/data/saved_phrases` | 設定 | 可 | useSavedPhrases.setSuccessSavedPhrases | ログで伏せる |
 | `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
 | `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
 | `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |

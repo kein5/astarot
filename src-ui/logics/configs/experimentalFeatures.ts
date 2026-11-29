@@ -4,9 +4,11 @@
 // checks, and waits here until it graduates into a normal setting. Each one is off until the
 // user turns it on in the "Experimental features" page, and its code runs only while it is on.
 //
-// The core lists the same ids in native/core/src/config/schema.rs (EXPERIMENTAL_FEATURE_IDS); a
-// feature that graduates leaves both lists, and gets a setting of its own that the core carries a
-// saved value over to. Each entry here is { id }, and its name and description are the locale keys
+// The ids are also listed in native/core/src/config/schema.rs (EXPERIMENTAL_FEATURE_IDS), and
+// experimentalFeatures.test.ts keeps the two lists equal. Up to 0.5 the Python backend had a third
+// list (src-python/models/experimental_features.py), which went with it in 0.6.0. A feature that
+// graduates leaves both lists, and a switch it keeps gets a setting of its own that the core carries
+// a saved value over to. Each entry here is { id }, and its name and description are the locale keys
 // config_page.experimental_features.items.<id>.label and .desc (in en.yml and ja.yml).
 //
 // No hooks here: the settings page and the code a feature gates read the same helpers.
@@ -16,11 +18,15 @@ export type ExperimentalFeature = { readonly id: string };
 // What the backend answers for /get/data/experimental_features: { feature_id: bool }.
 export type ExperimentalFeatureValues = Readonly<Record<string, boolean>>;
 
-// None is on trial now: the list stays for the next one, and the page says that there is nothing
-// to try. Graduated: the tray companion (tray_companion, #355) is always on, and its hexagram is the
+// Graduated: the tray companion (tray_companion, #355) is always on, and its hexagram is the
 // setting TRAY_COMPANION_HEXAGRAM on the appearance page; Talk AI (talk_ai, #388) is a page of the
 // settings that needs no switch (its conversations ask for consent each time).
-export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.freeze([]);
+export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.freeze([
+    // Saved phrases (#445): eight phrases, each sent as typed text with its own hotkey or from the
+    // tray companion's control panel. On, settings gain its page (FEATURE_TABS), and its hotkeys
+    // are bound; off, none of them is, and nothing is sent.
+    { id: "saved_phrases" },
+]);
 
 const KNOWN_IDS: ReadonlySet<string> = new Set(EXPERIMENTAL_FEATURES.map(feature => feature.id));
 
@@ -38,9 +44,9 @@ export const isExperimentalFeatureEnabled = (values: unknown, id: string): boole
 export const experimentalFeatureLabelKey = (id: string): string => `config_page.experimental_features.items.${id}.label`;
 export const experimentalFeatureDescKey = (id: string): string => `config_page.experimental_features.items.${id}.desc`;
 // What turning a feature on changes beyond the feature, in a sentence that stays on screen
-// (#614). The hexagram overlay's (the app starts in the tray) and Talk AI's (a settings page) went
-// with them when they graduated.
-const FEATURES_WITH_LEAD: readonly string[] = [];
+// (#614): the saved phrases add a settings page. The tray companion's (the app starts in the tray)
+// and Talk AI's (a settings page) went with them when they graduated.
+const FEATURES_WITH_LEAD: readonly string[] = ["saved_phrases"];
 export const experimentalFeatureLeadKey = (id: string): string | null =>
     FEATURES_WITH_LEAD.includes(id) ? `config_page.experimental_features.items.${id}.lead` : null;
 

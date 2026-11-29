@@ -4,6 +4,7 @@ import { createAtomWithHook } from "@store";
 import type { AtomState } from "@store";
 import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
+import { EMPTY_SAVED_PHRASES } from "../../savedPhrases/savedPhrases.ts";
 
 import {
     ctranslate2_weight_type_status,
@@ -1619,6 +1620,17 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "select",
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_screen_detail",
+    },
+
+    // The saved phrases (#445, logics/savedPhrases/savedPhrases.ts): eight slots, each sent from its
+    // hotkey or the tray companion's control panel. A set names the slots it changes.
+    {
+        Category: "SavedPhrases",
+        Base_Name: "SavedPhrases",
+        default_value: EMPTY_SAVED_PHRASES,
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "saved_phrases",
     },
 
     // The usage presets the user picked (usagePresets.ts, #554). null until the engine answers:

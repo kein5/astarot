@@ -44,6 +44,7 @@ async function load(context: TestContext, registryModule: typeof registry = regi
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
     });
     const render = (props: ListProps): TreeNode => inside(runtime.render(module.ExperimentalFeatureList, props));
     return { module, runtime, render, writes, current, vrPanel, vrPanelToggles, sent };
@@ -115,17 +116,39 @@ test("every listed feature has a name and a description in English and Japanese"
     }
 });
 
-// #355 and #388: the hexagram overlay and Talk AI graduated. No feature is on trial now; the page
-// keeps the VR panel and the update channel, so it is not empty.
-test("no feature is on trial now: the page lists no feature switch, but the VR panel and the update channel", async context => {
+// #355 and #388: the tray companion and Talk AI graduated. The saved phrases (#445) are the one
+// feature on trial; the page keeps the VR panel and the update channel too.
+test("the saved phrases are listed and stay off until the user turns them on; the graduated features are not", async context => {
     const s = await load(context);
-    assert.deepEqual(registry.EXPERIMENTAL_FEATURES, []);
+    assert.deepEqual(registry.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }]);
     const list = inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})));
-    assert.equal(children(list).some(item => item.type === "switch"), false, "no feature's switch");
-    assert.equal(children(list).some(item => item.props?.children === "config_page.experimental_features.empty"), false);
+    const switches = children(list).filter(item => item.type === "switch");
+    assert.deepEqual(switches.map(item => item.props.setting_id), ["experimental_features.saved_phrases"]);
+    assert.equal(switches[0].props.label, "config_page.experimental_features.items.saved_phrases.label");
+    assert.deepEqual(switches.map(item => item.props.variable.data), [false]);
+    switches[0].props.toggleFunction();
+    // The switch asks for its own feature only; the core keeps the others as they are.
+    assert.deepEqual(s.writes, [{ saved_phrases: true }]);
     const rows = flat(list).filter(node => typeof node.type === "function");
     assert.equal(rows.length, 2, "the VR panel and the update channel");
-    assert.equal(children(list).some(item => item.type === "page-pointer"), false, "no row to a feature's page");
+    assert.equal(children(list).some(item => item.type === "page-pointer"), false, "off: no row to a feature's page");
+});
+
+// #445: the saved phrases' page is in another group of the menu; while they are on, a row under
+// their switch leads there.
+test("while the saved phrases are on, a row under their switch opens their page", async context => {
+    const s = await load(context);
+    const features = [{ id: "saved_phrases" }];
+    const pointer = (on: boolean) => children(s.render({ features, current: { state: "ok", data: { saved_phrases: on } }, setValues: () => {} }))
+        .find(item => item.type === "page-pointer");
+    assert.equal(pointer(false), undefined, "off: no page to open");
+    const row = pointer(true);
+    assert.ok(row);
+    assert.deepEqual([row.props.label, row.props.description, row.props.tab],
+        ["config_page.experimental_features.items.saved_phrases.page.label", "config_page.experimental_features.items.saved_phrases.page.desc", "saved_phrases"]);
+    // Talk AI graduated (#388): its switch and its row are gone with it.
+    const talk = children(s.render({ features: [{ id: "talk_ai" }], current: { state: "ok", data: { talk_ai: true } }, setValues: () => {} }));
+    assert.equal(talk.some(item => item.type === "page-pointer"), false);
 });
 
 test("#554 (Q-05): the VR panel is listed with the features on trial and keeps its own saved switch", async context => {
@@ -194,8 +217,14 @@ test("the page is not empty while the VR panel is listed", async context => {
 });
 
 // #614: the features' descriptions are their labels' hints. A feature that changes something beyond
-// itself would keep one sentence on screen (experimentalFeatureLeadKey); none listed now does.
-test("the features' descriptions are left to become hints, with no sentence kept on screen", async context => {
+// itself keeps one sentence on screen (experimentalFeatureLeadKey): the saved phrases add a settings
+// page (#445). The graduated features' sentences went with them.
+test("the features' descriptions are left to become hints; the saved phrases keep the sentence about their page on screen", async context => {
+    const real = await load(context);
+    const phrases = "config_page.experimental_features.items.saved_phrases";
+    const rows = children(inside(draw(real.runtime.render(real.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
+    assert.deepEqual(rows.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
+        [["experimental_features.saved_phrases", `${phrases}.lead`, `${phrases}.desc`, undefined]]);
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))
         .filter(item => item.type === "switch");

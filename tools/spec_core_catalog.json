@@ -507,6 +507,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/saved_phrases",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/saved_phrases",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/experimental_features",
       "wait_for_init": false,
       "immediate": false
@@ -3000,7 +3010,8 @@
     "translation_catalog",
     "transcription_catalog",
     "vocabulary",
-    "speaker_names"
+    "speaker_names",
+    "saved_phrases"
   ],
   "errors": [
     {
@@ -4263,13 +4274,53 @@
         "stop_voice": null,
         "toggle_voice_mute": null,
         "toggle_tts": null,
-        "toggle_rvc": null
+        "toggle_rvc": null,
+        "saved_phrase_1": null,
+        "saved_phrase_2": null,
+        "saved_phrase_3": null,
+        "saved_phrase_4": null,
+        "saved_phrase_5": null,
+        "saved_phrase_6": null,
+        "saved_phrase_7": null,
+        "saved_phrase_8": null
+      }
+    },
+    {
+      "key": "SAVED_PHRASES",
+      "kind": "immediate",
+      "default": {
+        "saved_phrase_1": {
+          "text": ""
+        },
+        "saved_phrase_2": {
+          "text": ""
+        },
+        "saved_phrase_3": {
+          "text": ""
+        },
+        "saved_phrase_4": {
+          "text": ""
+        },
+        "saved_phrase_5": {
+          "text": ""
+        },
+        "saved_phrase_6": {
+          "text": ""
+        },
+        "saved_phrase_7": {
+          "text": ""
+        },
+        "saved_phrase_8": {
+          "text": ""
+        }
       }
     },
     {
       "key": "EXPERIMENTAL_FEATURES",
       "kind": "immediate",
-      "default": {}
+      "default": {
+        "saved_phrases": false
+      }
     },
     {
       "key": "TALK_AI_SCREEN_INTERVAL_MS",

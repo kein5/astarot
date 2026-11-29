@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useI18n } from "@useI18n";
 import { companionBridge, type CompanionBridge } from "../../logics/companion/bridge.ts";
-import { actionFor, MAIN_SCREEN_ORDER, panelState, switchLabelKey, type CompanionStatus, type Switch as SwitchState } from "../../logics/companion/status.ts";
+import { actionFor, MAIN_SCREEN_ORDER, panelState, switchLabelKey, type CompanionStatus, type PhraseButton, type Switch as SwitchState } from "../../logics/companion/status.ts";
+import { savedPhraseNumber } from "../../logics/savedPhrases/savedPhrases.ts";
 import { applyThemeTokens, themeSetting, themeTokens } from "../../logics/theme/themes.ts";
 import { startupTheme } from "../../logics/theme/startupTheme.ts";
 import { on, useTauriListeners } from "../../logics/common/useTauriListener.ts";
@@ -11,14 +12,15 @@ import { Button, Switch } from "../kit/index.ts";
 
 // The tray companion's control panel (Issue #355), there in every run: the main
 // screen's feature switches, in its order and under its names (#1235), opened from the tray or from
-// the handle beside the captions. The hidden main window owns the state; this page only shows it
-// and asks. A switch the main window cannot turn on brings it forward to say why or to set it up
-// (CompanionController), as the hexagram's labels do.
+// the handle beside the captions, and under them the saved phrases with words in them (#445). The
+// hidden main window owns the state; this page only shows it and asks. A switch the main window
+// cannot turn on brings it forward to say why or to set it up (CompanionController), as the
+// hexagram's labels do. A phrase goes out as text typed in the main window does.
 export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: CompanionBridge }) => {
     const { t, i18n } = useI18n();
     const [status, setStatus] = useState<CompanionStatus | null>(null);
     const first = useRef<HTMLButtonElement>(null);
-    const titleId = useId(), switchId = useId();
+    const titleId = useId(), switchId = useId(), phrasesId = useId();
     // Until the main window's report comes, the theme the shell gave the page (#1259).
     const savedTheme = JSON.stringify(status?.theme ?? startupTheme() ?? null);
 
@@ -60,10 +62,20 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                     {t(`companion.state_${state}`)}
                 </p>
             </header>
-            <div className={styles.switches}>
-                {MAIN_SCREEN_ORDER.map((feature, index) => <SwitchRow key={feature} id={`${switchId}-${feature}`}
-                    buttonRef={index === 0 ? first : undefined} label={t(switchLabelKey(feature))} value={status?.[feature]}
-                    disabled={!ready} onClick={() => ask(actionFor(feature))} t={t} />)}
+            <div className={styles.body}>
+                <div className={styles.switches}>
+                    {MAIN_SCREEN_ORDER.map((feature, index) => <SwitchRow key={feature} id={`${switchId}-${feature}`}
+                        buttonRef={index === 0 ? first : undefined} label={t(switchLabelKey(feature))} value={status?.[feature]}
+                        disabled={!ready} onClick={() => ask(actionFor(feature))} t={t} />)}
+                </div>
+                {!!status?.phrases?.length && <section className={styles.phrases} aria-labelledby={phrasesId}>
+                    <h2 id={phrasesId} className={styles.phrasesTitle}>{t("companion.saved_phrases")}</h2>
+                    <ul className={styles.phraseList}>
+                        {status.phrases.map(phrase => <li key={phrase.id}>
+                            <PhraseRow phrase={phrase} disabled={!ready} onClick={() => ask(phrase.id)} t={t} />
+                        </li>)}
+                    </ul>
+                </section>}
             </div>
             <footer className={styles.footer}>
                 <Button size="compact" onClick={() => ask("open_main")}>{t("companion.open_main")}</Button>
@@ -71,6 +83,26 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                 <Button size="compact" onClick={() => bridge.hide().catch(() => {})}>{t("companion.close")}</Button>
             </footer>
         </main>
+    );
+};
+
+type PhraseRowProps = {
+    phrase: PhraseButton;
+    disabled: boolean;
+    onClick: () => void;
+    t: (key: string, options?: Record<string, unknown>) => string;
+};
+
+// A saved phrase (#445): its slot's number and its words, cut to one line. Its name says what
+// pressing it does, with the whole label, since the line may be cut.
+const PhraseRow = ({ phrase, disabled, onClick, t }: PhraseRowProps) => {
+    const number = savedPhraseNumber(phrase.id);
+    return (
+        <Button size="compact" className={styles.phrase} disabled={disabled} onClick={onClick}
+            aria-label={t("companion.saved_phrase_send", { number, text: phrase.label })} title={phrase.label}>
+            <span className={styles.phraseNumber} aria-hidden="true">{number}</span>
+            <span className={styles.phraseLabel} aria-hidden="true">{phrase.label}</span>
+        </Button>
     );
 };
 

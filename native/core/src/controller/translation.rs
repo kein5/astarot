@@ -27,7 +27,7 @@ use super::languages::LOCAL_ENGINE;
 use super::routes::{Builder, OPEN, WAIT};
 use super::settings::python_str;
 use super::{error, ok, Core};
-use crate::errors::ErrorReply;
+use crate::errors::{DiagnosticCause, ErrorReply, UiErrorCode};
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
@@ -65,6 +65,21 @@ pub enum LocalError {
     Unsupported,
     /// Nothing loaded, or the translation failed.
     Failed,
+}
+
+impl LocalError {
+    /// Why a load or a translation failed, for the diagnostic log: the variant's name, never the
+    /// description an out-of-memory failure holds.
+    pub fn cause(&self) -> DiagnosticCause {
+        let reason = match self {
+            LocalError::Missing => "missing",
+            LocalError::LoadFailed => "load_failed",
+            LocalError::OutOfMemory(_) => "out_of_memory",
+            LocalError::Unsupported => "unsupported",
+            LocalError::Failed => "failed",
+        };
+        DiagnosticCause::new("core.translation.local", reason)
+    }
 }
 
 /// Where the loaded model runs. Fixed names only.
@@ -234,9 +249,9 @@ struct KeySpec {
     /// `auth_validate`: a prefix and a minimum length in characters.
     prefix: &'static str,
     min_length: usize,
-    invalid: &'static str,
-    failed: &'static str,
-    model_invalid: &'static str,
+    invalid: UiErrorCode,
+    failed: UiErrorCode,
+    model_invalid: UiErrorCode,
     list: &'static str,
     selected: &'static str,
 }
@@ -248,9 +263,9 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         wait: WAIT,
         prefix: "",
         min_length: 72,
-        invalid: "AUTH_PLAMO_LENGTH",
-        failed: "AUTH_PLAMO_FAILED",
-        model_invalid: "MODEL_PLAMO_INVALID",
+        invalid: UiErrorCode::AuthPlamoLength,
+        failed: UiErrorCode::AuthPlamoFailed,
+        model_invalid: UiErrorCode::ModelPlamoInvalid,
         list: "SELECTABLE_PLAMO_MODEL_LIST",
         selected: "SELECTED_PLAMO_MODEL",
     },
@@ -260,9 +275,9 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         wait: OPEN,
         prefix: "",
         min_length: 39,
-        invalid: "AUTH_GEMINI_LENGTH",
-        failed: "AUTH_GEMINI_FAILED",
-        model_invalid: "MODEL_GEMINI_INVALID",
+        invalid: UiErrorCode::AuthGeminiLength,
+        failed: UiErrorCode::AuthGeminiFailed,
+        model_invalid: UiErrorCode::ModelGeminiInvalid,
         list: "SELECTABLE_GEMINI_MODEL_LIST",
         selected: "SELECTED_GEMINI_MODEL",
     },
@@ -272,9 +287,9 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         wait: OPEN,
         prefix: "sk-",
         min_length: 164,
-        invalid: "AUTH_OPENAI_INVALID",
-        failed: "AUTH_OPENAI_FAILED",
-        model_invalid: "MODEL_OPENAI_INVALID",
+        invalid: UiErrorCode::AuthOpenaiInvalid,
+        failed: UiErrorCode::AuthOpenaiFailed,
+        model_invalid: UiErrorCode::ModelOpenaiInvalid,
         list: "SELECTABLE_OPENAI_MODEL_LIST",
         selected: "SELECTED_OPENAI_MODEL",
     },
@@ -284,9 +299,9 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         wait: OPEN,
         prefix: "gsk",
         min_length: 40,
-        invalid: "AUTH_GROQ_INVALID",
-        failed: "AUTH_GROQ_FAILED",
-        model_invalid: "MODEL_GROQ_INVALID",
+        invalid: UiErrorCode::AuthGroqInvalid,
+        failed: UiErrorCode::AuthGroqFailed,
+        model_invalid: UiErrorCode::ModelGroqInvalid,
         list: "SELECTABLE_GROQ_MODEL_LIST",
         selected: "SELECTED_GROQ_MODEL",
     },
@@ -296,16 +311,16 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         wait: OPEN,
         prefix: "",
         min_length: 20,
-        invalid: "AUTH_OPENROUTER_INVALID",
-        failed: "AUTH_OPENROUTER_FAILED",
-        model_invalid: "MODEL_OPENROUTER_INVALID",
+        invalid: UiErrorCode::AuthOpenrouterInvalid,
+        failed: UiErrorCode::AuthOpenrouterFailed,
+        model_invalid: UiErrorCode::ModelOpenrouterInvalid,
         list: "SELECTABLE_OPENROUTER_MODEL_LIST",
         selected: "SELECTED_OPENROUTER_MODEL",
     },
 ];
 
 /// The model list, the selection and the model error of a provider (`_resolveEngineSpec`).
-fn model_keys(provider: Provider) -> Option<(&'static str, &'static str, &'static str)> {
+fn model_keys(provider: Provider) -> Option<(&'static str, &'static str, UiErrorCode)> {
     if let Some(spec) = KEY_PROVIDERS.iter().find(|s| s.provider == provider) {
         return Some((spec.list, spec.selected, spec.model_invalid));
     }
@@ -313,12 +328,12 @@ fn model_keys(provider: Provider) -> Option<(&'static str, &'static str, &'stati
         Provider::OpenAiCompatible => Some((
             "SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST",
             "SELECTED_OPENAI_COMPATIBLE_MODEL",
-            "MODEL_OPENAI_COMPATIBLE_INVALID",
+            UiErrorCode::ModelOpenaiCompatibleInvalid,
         )),
         Provider::LmStudio => {
-            Some(("SELECTABLE_LMSTUDIO_MODEL_LIST", "SELECTED_LMSTUDIO_MODEL", "MODEL_LMSTUDIO_INVALID"))
+            Some(("SELECTABLE_LMSTUDIO_MODEL_LIST", "SELECTED_LMSTUDIO_MODEL", UiErrorCode::ModelLmstudioInvalid))
         }
-        Provider::Ollama => Some(("SELECTABLE_OLLAMA_MODEL_LIST", "SELECTED_OLLAMA_MODEL", "MODEL_OLLAMA_INVALID")),
+        Provider::Ollama => Some(("SELECTABLE_OLLAMA_MODEL_LIST", "SELECTED_OLLAMA_MODEL", UiErrorCode::ModelOllamaInvalid)),
         _ => None,
     }
 }
@@ -613,12 +628,12 @@ impl Core {
         let key = python_str(data);
         let current = || self.config().get("AUTH_KEYS")[engine].clone();
         if ![36, 39].contains(&key.chars().count()) {
-            return error("AUTH_DEEPL_LENGTH", current());
+            return error(UiErrorCode::AuthDeeplLength, current());
         }
         let base = fixed_url(&self.translation.endpoints, Provider::DeepL, &key);
         let Ok(connected) = self.connect(Provider::DeepL, &base, Some(&key), None) else {
             self.step("DeepL: the key was not accepted");
-            return error("AUTH_DEEPL_FAILED", current());
+            return error(UiErrorCode::AuthDeeplFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
@@ -637,12 +652,12 @@ impl Core {
         let key = python_str(data).trim().to_string();
         let current = || self.config().get("AUTH_KEYS")[engine].clone();
         if key.is_empty() || key.chars().any(char::is_whitespace) {
-            return error("AUTH_GOOGLE_CLOUD_INVALID", current());
+            return error(UiErrorCode::AuthGoogleCloudInvalid, current());
         }
         let base = fixed_url(&self.translation.endpoints, Provider::GoogleCloud, &key);
         let Ok(connected) = self.connect(Provider::GoogleCloud, &base, Some(&key), None) else {
             self.step("Google Cloud Translation: the key was not accepted");
-            return error("AUTH_GOOGLE_CLOUD_FAILED", current());
+            return error(UiErrorCode::AuthGoogleCloudFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
@@ -660,10 +675,10 @@ impl Core {
         let current = || self.config().get("PAPAGO_CLIENT_ID");
         let id = match data {
             Value::String(text) => text.trim().to_string(),
-            _ => return error("AUTH_PAPAGO_INVALID", current()),
+            _ => return error(UiErrorCode::AuthPapagoInvalid, current()),
         };
         if id.is_empty() || id.chars().any(char::is_whitespace) {
-            return error("AUTH_PAPAGO_INVALID", current());
+            return error(UiErrorCode::AuthPapagoInvalid, current());
         }
         let _guard = self.credential_lock.lock().unwrap();
         if current() == json!(id) {
@@ -671,10 +686,10 @@ impl Core {
         }
         let secret = &self.config().get("AUTH_KEYS")[Provider::Papago.engine()];
         if secret.as_str().is_some_and(|s| !s.is_empty()) {
-            return error("CREDENTIAL_REENTRY_REQUIRED", current());
+            return error(UiErrorCode::CredentialReentryRequired, current());
         }
         if self.config().set("PAPAGO_CLIENT_ID", json!(id)).is_err() {
-            return error("AUTH_PAPAGO_INVALID", current());
+            return error(UiErrorCode::AuthPapagoInvalid, current());
         }
         ok(current())
     }
@@ -686,16 +701,16 @@ impl Core {
         let current = || self.config().get("AUTH_KEYS")[engine].clone();
         let client_id = self.config().get_str("PAPAGO_CLIENT_ID");
         if secret.is_empty() || secret.chars().any(char::is_whitespace) || client_id.is_empty() {
-            return error("AUTH_PAPAGO_INVALID", current());
+            return error(UiErrorCode::AuthPapagoInvalid, current());
         }
         let base = fixed_url(&self.translation.endpoints, Provider::Papago, &secret);
         let Ok(connected) = self.translation.connect(Provider::Papago, &base, Some(&secret), Some(&client_id), None) else {
             self.step("Papago: the Client ID and secret were not accepted");
-            return error("AUTH_PAPAGO_FAILED", current());
+            return error(UiErrorCode::AuthPapagoFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().get_str("PAPAGO_CLIENT_ID") != client_id {
-            return error("AUTH_PAPAGO_FAILED", current());
+            return error(UiErrorCode::AuthPapagoFailed, current());
         }
         if self.config().update_credential("AUTH_KEYS", engine, Some(&secret)).is_err() {
             return Reply::status(500, "Internal error");
@@ -759,19 +774,19 @@ impl Core {
         let key = python_str(data).trim().to_string();
         let current = || self.config().get("AUTH_KEYS")[engine].clone();
         if key.is_empty() {
-            return error("AUTH_OPENAI_COMPATIBLE_INVALID", current());
+            return error(UiErrorCode::AuthOpenaiCompatibleInvalid, current());
         }
         let url = self.config().get_str("OPENAI_COMPATIBLE_URL");
         let previous = self.config().get("SELECTED_OPENAI_COMPATIBLE_MODEL");
         let Ok(connected) = self.connect(Provider::OpenAiCompatible, &url, Some(&key), previous.as_str()) else {
             self.step("OpenAI-compatible endpoint: the key was not accepted");
-            return error("AUTH_OPENAI_COMPATIBLE_FAILED", current());
+            return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().get_str("OPENAI_COMPATIBLE_URL") != url
             || self.config().get("SELECTED_OPENAI_COMPATIBLE_MODEL") != previous
         {
-            return error("AUTH_OPENAI_COMPATIBLE_FAILED", current());
+            return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         }
         if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
@@ -798,7 +813,7 @@ impl Core {
     pub(super) fn set_compatible_key_and_url(&self, data: &Value) -> Reply {
         let engine = "OpenAI_Compatible";
         let current_key = || self.config().get("AUTH_KEYS")[engine].clone();
-        let failed = || error("AUTH_OPENAI_COMPATIBLE_FAILED", current_key());
+        let failed = || error(UiErrorCode::AuthOpenaiCompatibleFailed, current_key());
         let Some(object) =
             data.as_object().filter(|o| o.len() == 2 && o.contains_key("url") && o.contains_key("auth_key"))
         else {
@@ -806,10 +821,10 @@ impl Core {
         };
         let url = match &object["url"] {
             Value::String(text) => text.trim().to_string(),
-            _ => return error("CONNECTION_OPENAI_COMPATIBLE_URL_INVALID", self.config().get("OPENAI_COMPATIBLE_URL")),
+            _ => return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().get("OPENAI_COMPATIBLE_URL")),
         };
         if validate_api_url(&url, false).is_err() {
-            return error("CONNECTION_OPENAI_COMPATIBLE_URL_INVALID", self.config().get("OPENAI_COMPATIBLE_URL"));
+            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().get("OPENAI_COMPATIBLE_URL"));
         }
         let key = match &object["auth_key"] {
             Value::Null => None,
@@ -933,7 +948,7 @@ impl Core {
     /// `_checkTranslationEngineConnection`, at the saved address.
     fn check_local_server(&self, provider: Provider) -> Reply {
         let code =
-            if provider == Provider::LmStudio { "CONNECTION_LMSTUDIO_FAILED" } else { "CONNECTION_OLLAMA_FAILED" };
+            if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioFailed } else { UiErrorCode::ConnectionOllamaFailed };
         let base = self.config().get_str(url_key(provider).expect("a server the user runs"));
         if self.connect_local_server(provider, &base) && self.local_server_connected(provider) {
             return ok(json!(true));
@@ -947,7 +962,7 @@ impl Core {
     fn set_server_url(&self, provider: Provider, data: &Value) -> Reply {
         let key = url_key(provider).expect("a server the user runs");
         let code =
-            if provider == Provider::LmStudio { "CONNECTION_LMSTUDIO_URL_INVALID" } else { "CONNECTION_OLLAMA_URL_INVALID" };
+            if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioUrlInvalid } else { UiErrorCode::ConnectionOllamaUrlInvalid };
         let invalid = |core: &Core| error(code, core.config().get(key));
         let url = match data {
             Value::String(text) => text.trim().to_string(),
@@ -1030,7 +1045,7 @@ impl Core {
         let selected = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
         if !accepted && super::lifecycle::non_commercial(&weight) && weight != selected {
             return error(
-                "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED",
+                UiErrorCode::WeightCtranslate2LicenseConsentRequired,
                 json!({ "weight_type": weight, "selected": selected }),
             );
         }
@@ -1073,19 +1088,20 @@ impl Core {
                 self.step("Translation: the GPU ran out of memory while loading the model");
                 self.notify_error(
                     super::run_endpoint("error_translation_enable_vram_overflow"),
-                    ErrorReply::new("TRANSLATION_VRAM_ENABLE", json!(message)),
+                    ErrorReply::new(UiErrorCode::TranslationVramEnable, json!(message)),
                 );
                 let _ = config.set("ENABLE_TRANSLATION", json!(false));
                 self.notify_error(
                     super::run_endpoint("enable_translation"),
-                    ErrorReply::new("TRANSLATION_DISABLED_VRAM", json!(false)),
+                    ErrorReply::new(UiErrorCode::TranslationDisabledVram, json!(false)),
                 );
                 let _ = self.load_local();
             }
-            Err(LocalError::Missing) => return error("TRANSLATION_MODEL_MISSING", json!(false)),
-            Err(_) => {
+            Err(LocalError::Missing) => return error(UiErrorCode::TranslationModelMissing, json!(false)),
+            Err(failure) => {
                 self.step("Translation: the local model could not be loaded");
-                return error("TRANSLATION_MODEL_LOAD_FAILED", json!(false));
+                self.log().diagnostic(UiErrorCode::TranslationModelLoadFailed, &failure.cause());
+                return error(UiErrorCode::TranslationModelLoadFailed, json!(false));
             }
         }
         ok(config.get("ENABLE_TRANSLATION"))

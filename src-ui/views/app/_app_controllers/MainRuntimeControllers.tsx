@@ -3,6 +3,7 @@ import { useIsSoftwareUpdating, WindowCloseController } from "@logics_common";
 import { StartPythonController } from "./StartPythonController";
 import { GlobalHotKeyController } from "./GlobalHotKeyController";
 import { QuickChatController } from "./QuickChatController";
+import { SavedPhrasesController } from "./SavedPhrasesController";
 import { CaptionOverlayController } from "./CaptionOverlayController";
 import { CompanionController } from "./CompanionController";
 import { IoFlowController } from "./IoFlowController";
@@ -18,7 +19,8 @@ import { VrVoiceControlsController } from "./VrVoiceControlsController";
 
 // What runs the app, and only in the main window (#1335), apart from the shell every window shares
 // (WindowShell) and from what the window shows. None of it draws anything:
-// - from the first frame: the engine's process, the window's close, the hotkeys, the other windows
+// - from the first frame: the engine's process, the window's close, the hotkeys and the saved
+//   phrases they send, the other windows
 //   (Quick Chat, the captions, the tray companion, the VR panel, the settings window), the input
 //   and output flow, the pause while the settings page is open, the window shared with chat
 //   reading and the update check;
@@ -35,6 +37,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <WindowCloseController />
             <GlobalHotKeyController />
             <QuickChatController />
+            <SavedPhrasesController />
             <CaptionOverlayController />
             <CompanionController />
             <IoFlowController />

@@ -172,7 +172,7 @@ def render_errors() -> str:
                      "要" if entry["user_action_required"] else "", "あり" if entry["code"] in handled else ""])
 
     out = [HEADER, "# エラーコード一覧\n",
-           "中核のコードの表（`native/core/src/errors/table.rs`）から、`tools/spec_core_catalog.json`を通して生成した。"
+           "コードの表（`native/error-codes/src/codes.rs`）から、エラーの本体で答えるコードを`tools/spec_core_catalog.json`を通して一覧にした。"
            "応答の形とUIでの見せ方は[横断的な振る舞い](../cross-cutting.md#エラーの扱い)にある。\n",
            "- 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。",
            "- UIの個別処理: `_useBackendErrorHandling.ts`に専用の分岐（値の巻き戻しや翻訳した文言の表示）がある。"

@@ -1,8 +1,10 @@
 import { isEdge, type Edge } from "./hexagram.ts";
 import { themeSetting, type ThemeSetting } from "../theme/themes.ts";
+import { filledSavedPhrases, isSavedPhraseId, savedPhraseLabel, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
 
 // The tray companion (Issue #355), with its hexagram's setting TRAY_COMPANION_HEXAGRAM. The main window
-// reports only the switches and the words the tray menu needs; never what was said or typed.
+// reports only the switches, the words the tray menu needs and the saved phrases' buttons (#445),
+// whose words the user wrote in the settings; never what was said or typed in a conversation.
 // The shapes match `Status` in src-tauri/src/companion.rs.
 
 const LANGUAGES = ["en", "ja", "ko", "zh-Hans", "zh-Hant"] as const;
@@ -27,6 +29,9 @@ export type Feature = (typeof FEATURES)[number];
 // the control panel shows them so, under the main screen's names (#1235).
 export const MAIN_SCREEN_ORDER: readonly Feature[] = ["translation", "mic", "listening", "ocr", "tts", "rvc"];
 
+// A saved phrase the control panel offers (#445): its slot, and its words on one line.
+export type PhraseButton = { id: SavedPhraseId; label: string };
+
 export type CompanionStatus = {
     ready: boolean;
     language: Language;
@@ -41,6 +46,8 @@ export type CompanionStatus = {
     hinted: boolean | null;
     // The app's theme (#965, #1105), for the control panel; null means the default theme.
     theme: ThemeSetting | null;
+    // The saved phrases with words in them, in their order (#445).
+    phrases: PhraseButton[];
 } & Record<Feature, Switch>;
 
 // A store value as the main window's hooks hand it over: { state: "ok" | "pending", data }.
@@ -54,7 +61,8 @@ export type EdgeAction = `edge_${Edge}`;
 export type MonitorAction = `monitor:${string}`;
 // The hexagram has told, the first time it came out, that the wheel turns it (#536).
 export const WHEEL_HINT_SEEN = "wheel_hint_seen";
-export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | typeof WHEEL_HINT_SEEN;
+// A saved phrase's slot (#445): the main window sends its phrase as typed text.
+export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | typeof WHEEL_HINT_SEEN | SavedPhraseId;
 export const actionFor = (feature: Feature): ToggleAction => `toggle_${feature}`;
 // Each feature's main switch (switch_id in MainFunctionSwitch and logics/main/switchBlocks.ts).
 export const SWITCH_IDS: Record<Feature, string> = {
@@ -72,7 +80,7 @@ const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.d
 
 const isLanguage = (value: unknown): value is Language => (LANGUAGES as readonly unknown[]).includes(value);
 
-export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, rvc, blocked = {}, edge, monitor, hinted, theme, language, t }: {
+export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, rvc, blocked = {}, edge, monitor, hinted, theme, phrases, language, t }: {
     ready: unknown;
     mic: StoreValue;
     translation: StoreValue;
@@ -87,6 +95,8 @@ export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, 
     monitor?: unknown;
     hinted?: unknown;
     theme?: unknown;
+    // SAVED_PHRASES as the settings hold it (#445).
+    phrases?: unknown;
     language: unknown;
     t: (key: string) => string;
 }): CompanionStatus => ({
@@ -102,6 +112,7 @@ export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, 
     monitor: typeof monitor === "string" ? monitor : "",
     hinted: typeof hinted === "boolean" ? hinted : null,
     theme: themeSetting(theme),
+    phrases: filledSavedPhrases(phrases).map(({ id, text }) => ({ id, label: savedPhraseLabel(text) })),
     menu: {
         start: t("companion.menu_start"),
         stop: t("companion.menu_stop"),
@@ -137,11 +148,14 @@ export type Toggles = {
     // True when the feature's switch cannot be turned on now (its main switch is greyed out
     // with a reason); the caller tells the user why, and the toggle is not run.
     refuse?: (feature: Feature) => boolean;
+    // Sends a saved phrase as typed text (#445, savedPhraseActions); false when nothing went out.
+    sendSavedPhrase?: ((id: SavedPhraseId) => boolean) | null;
 };
 
 // Requests the panel, the handle and the tray may queue; anything else is ignored. Each one
 // runs the same toggle as the main window's switch, so its consents and checks still apply.
 export const runAction = (action: unknown, toggles: Toggles): boolean => {
+    if (isSavedPhraseId(action)) return toggles.sendSavedPhrase?.(action) === true;
     if (action === WHEEL_HINT_SEEN) {
         if (!toggles.setHinted) return false;
         toggles.setHinted();

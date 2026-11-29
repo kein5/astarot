@@ -120,8 +120,9 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // backend's UI had one look. SETTINGS_WINDOW_GEOMETRY (#1236) too: the Python backend's settings
 // were a page of the main window. WEBSOCKET_SPEAKER_NAMES (#1035) too: the Python backend's
 // WebSocket messages named no speaker. START_SPEECH_SERVERS_AT_LAUNCH (#1154) too: the Python
-// backend started a server only from Settings or a switch.
-const CORE_ONLY_KEYS: [&str; 22] = [
+// backend started a server only from Settings or a switch. SAVED_PHRASES (#445) too, and the
+// hotkeys of its slots: the Python backend had no saved phrases.
+const CORE_ONLY_KEYS: [&str; 23] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -144,6 +145,7 @@ const CORE_ONLY_KEYS: [&str; 22] = [
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
+    "SAVED_PHRASES",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).
@@ -158,8 +160,15 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
     let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
+        // The saved phrases (#445) are the core's own feature on trial; Talk AI graduated (#388).
+        features.shift_remove("saved_phrases");
         if let Some(on) = tray_companion {
             features.insert("tray_companion".into(), on);
+        }
+    }
+    if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
+        for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
+            hotkeys.shift_remove(slot);
         }
     }
     if let Some(Value::Object(keys)) = saved.get_mut("AUTH_KEYS") {
