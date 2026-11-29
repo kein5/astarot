@@ -1,7 +1,7 @@
-import { useAtomValue } from "jotai";
+import { getDefaultStore, useAtomValue } from "jotai";
 import type { Atom } from "jotai";
 import { createAtomWithHook } from "@store";
-import type { AtomState } from "@store";
+import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
 import { EMPTY_SAVED_PHRASES } from "../../savedPhrases/savedPhrases.ts";
@@ -16,6 +16,9 @@ import {
     useConfigFunctions,
 } from "./useSettingsLogics";
 import type { SettingFields, SettingLogicsEntry } from "./useSettingsLogics";
+import { settingAnswers, settingRoutes } from "./settingAnswers.ts";
+import type { SettingAnswer, SettingUpdate } from "./settingAnswers.ts";
+import { registerReceivers } from "../../state/domainReceivers.ts";
 import type { AnySettingDefinition, CategoryApi, ConfigFunctions, SettingCategory, SettingName, SettingValues } from "./settingTypes.ts";
 
 
@@ -1647,10 +1650,68 @@ export const SETTINGS_ARRAY = [
 ] satisfies readonly AnySettingDefinition[];
 
 
+// A setting's update takes the value the core sent, as the routes always handed it on
+// (docs/spec/ipc-protocol.md): the entry's transform checks a list, and nothing checks the rest.
+// This overload is the one place that says so.
+function asSettingUpdate<T>(update: (payload: AtomPayload<T>, options?: UpdateOptions) => void): SettingUpdate;
+function asSettingUpdate(update: unknown): unknown {
+    return update;
+}
+
 const settingAtoms = new Map<SettingName, Atom<unknown>>();
+const settingUpdates = new Map<SettingName, SettingUpdate>();
 for (const setting_data of SETTINGS_ARRAY) {
-    const { atomInstance } = createAtomWithHook(setting_data.default_value, setting_data.Base_Name, { pending_control: settingPendingControl(setting_data) });
+    const { atomInstance, update } = createAtomWithHook(setting_data.default_value, setting_data.Base_Name, { pending_control: settingPendingControl(setting_data) });
     settingAtoms.set(setting_data.Base_Name, atomInstance);
+    settingUpdates.set(setting_data.Base_Name, asSettingUpdate(update));
+}
+
+// A setting's update outside React, by its name.
+const updateOf = (baseName: SettingName): SettingUpdate => {
+    const update = settingUpdates.get(baseName);
+    if (!update) throw new TypeError(`No setting is named ${baseName}`);
+    return update;
+};
+
+// The answers of the core each category's settings take (#1326), registered for the category as
+// its hook is named without "use" (useTranslation's are translation's, domainReceivers.ts): the
+// routes of each setting's template (settingAnswers.ts), and the answers that set two settings or
+// come from a button. A route whose function the setting's template does not have stops here, as
+// the settings are made.
+const answersOf = new Map<SettingName, Readonly<Record<string, SettingAnswer>>>();
+const answerOf = (baseName: SettingName, name: string): SettingAnswer => {
+    const answer = answersOf.get(baseName)?.[name];
+    if (!answer) throw new TypeError(`${baseName} has no ${name}`);
+    return answer;
+};
+const categoryAnswers = new Map<SettingCategory, Record<string, SettingAnswer>>();
+for (const setting of SETTINGS_ARRAY) {
+    answersOf.set(setting.Base_Name, settingAnswers(setting, updateOf(setting.Base_Name)));
+    const handlers = categoryAnswers.get(setting.Category) ?? {};
+    for (const [endpoint, name] of settingRoutes(setting)) handlers[endpoint] ??= answerOf(setting.Base_Name, name);
+    categoryAnswers.set(setting.Category, handlers);
+}
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
+const fieldOf = (value: unknown, name: string): unknown => isRecord(value) ? value[name] : undefined;
+// The URL of an OpenAI-compatible server or a custom Whisper server is saved with its auth key
+// (#413): the answer carries both, and each goes to its setting, the URL first.
+const saveWithUrl = { setSuccessOpenAICompatibleAuthKey: (value: unknown) => {
+    updateOf("OpenAICompatibleURL")(fieldOf(value, "url"));
+    updateOf("OpenAICompatibleAuthKey")(fieldOf(value, "auth_key"));
+}, setSuccessCustomWhisperAuthKey: (value: unknown) => {
+    updateOf("CustomWhisperURL")(fieldOf(value, "url"));
+    updateOf("CustomWhisperAuthKey")(fieldOf(value, "auth_key"));
+} };
+const otherAnswers: Partial<Record<SettingCategory, Readonly<Record<string, SettingAnswer>>>> = {
+    Translation: { "/set/data/openai_compatible_auth_key_and_url": saveWithUrl.setSuccessOpenAICompatibleAuthKey },
+    Transcription: { "/set/data/custom_whisper_auth_key_and_url": saveWithUrl.setSuccessCustomWhisperAuthKey },
+    // Saved after sharing a window, not from a settings control: no "saved" notice.
+    Ocr: { "/set/data/ocr_portal_restore_token": answerOf("OcrPortalRestoreToken", "updateFromBackendOcrPortalRestoreToken") },
+    // A new WebSocket and OBS token; the settings page says so where the button is.
+    AdvancedSettings: { "/run/regenerate_websocket_auth_token": answerOf("WebsocketAuthToken", "updateFromBackendWebsocketAuthToken") },
+};
+for (const [category, handlers] of categoryAnswers) {
+    registerReceivers(getDefaultStore(), `${category.charAt(0).toLowerCase()}${category.slice(1)}`, { ...otherAnswers[category], ...handlers });
 }
 
 // Read-only views subscribe to the setting they display, rather than every

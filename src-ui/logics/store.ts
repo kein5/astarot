@@ -73,6 +73,9 @@ export type StoreHook<T, N extends string> = () => StoreHookFields<T, N>;
 export interface AtomWithHook<T, N extends string> {
     atomInstance: PrimitiveAtom<AtomState<T>>;
     useHook: StoreHook<T, N>;
+    // The hook's update, on the window's store, for a function outside React (a receive handler,
+    // #1326): it leaves the atom as the hook's update does.
+    update: (payload: AtomPayload<T>, options?: UpdateOptions) => void;
 }
 
 // A hook as the registry keeps it, for the settings whose names are known only at run time.
@@ -131,6 +134,29 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
     };
     pendingRequestRecovery.register({ ...staticPendingControl(base_name), ...options?.pending_control, restore, stop: () => restore(undefined, true, true) });
 
+    // What an update leaves: the new value, "ok" unless the options say otherwise.
+    const updated = (currentValue: AtomState<T>, payload: AtomPayload<T>, options: UpdateOptions): AtomState<T> => {
+        const new_state: AtomStatus = options.set_state ?? "ok";
+        const updated_data = isUpdater(payload)
+            ? payload(currentValue)
+            : payload;
+
+        if (base_name === "VrPanelLayout" &&
+            keepNewestVrLayout(currentValue.data, updated_data) === currentValue.data) return currentValue;
+
+        if (base_name === "MicVolume" || base_name === "SpeakerVolume") {
+            return updateMeterValue(currentValue, updated_data, new_state);
+        }
+
+        return {
+            state: new_state,
+            data: updated_data,
+        };
+    };
+    const update = (payload: AtomPayload<T>, options: UpdateOptions = {}): void => {
+        getDefaultStore().set(atomInstance, currentValue => updated(currentValue, payload, options));
+    };
+
     const useHook = (): StoreHookFields<T, N> => {
         const currentAtom = useAtomValue(atomInstance);
         const setAtom = useSetAtom(atomInstance);
@@ -143,25 +169,7 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         };
 
         const updateAtom = (payload: AtomPayload<T>, options: UpdateOptions = {}): void => {
-            const new_state: AtomStatus = options.set_state ?? "ok";
-
-            setAtom((currentValue) => {
-                const updated_data = isUpdater(payload)
-                    ? payload(currentValue)
-                    : payload;
-
-                if (base_name === "VrPanelLayout" &&
-                    keepNewestVrLayout(currentValue.data, updated_data) === currentValue.data) return currentValue;
-
-                if (base_name === "MicVolume" || base_name === "SpeakerVolume") {
-                    return updateMeterValue(currentValue, updated_data, new_state);
-                }
-
-                return {
-                    state: new_state,
-                    data: updated_data,
-                };
-            });
+            setAtom((currentValue) => updated(currentValue, payload, options));
         };
 
         const errorAtom = () => {
@@ -188,7 +196,7 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         console.warn("dynamic registration failed for", base_name, e);
     }
 
-    return { atomInstance, useHook };
+    return { atomInstance, useHook, update };
 };
 
 
@@ -384,7 +392,7 @@ export const { atomInstance: Atom_MessageFormat_ExampleViewFilter, useHook: useS
 
 
 // Hotkeys
-export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys } = createAtomWithHook(initial<Hotkeys>({
+export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys, update: updateStore_Hotkeys } = createAtomWithHook(initial<Hotkeys>({
     open_quick_chat: null,
     toggle_vrct_visibility: null,
     toggle_translation: null,

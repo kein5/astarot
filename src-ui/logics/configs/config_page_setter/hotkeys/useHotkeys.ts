@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
-import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
+import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
 import { AWAIT_ANSWER, useStdoutToPython } from "@useStdoutToPython";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
@@ -15,6 +15,18 @@ import { voiceActions } from "../../../voice/voiceActions.ts";
 import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
 import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
+import { registerReceivers } from "../../../state/domainReceivers.ts";
+
+// The keys the core keeps (/get/data/hotkeys) and the ones it saved (/set/data/hotkeys), registered
+// for the hotkeys (domainReceivers.ts, #1326).
+const hotkeyAnswers = {
+    updateHotkeys: (hotkeys: Hotkeys) => { updateStore_Hotkeys(hotkeys); },
+    setSuccessHotkeys: (hotkeys: Hotkeys) => { updateStore_Hotkeys(hotkeys); },
+};
+registerReceivers(getDefaultStore(), "hotkeys", {
+    "/get/data/hotkeys": hotkeyAnswers.updateHotkeys,
+    "/set/data/hotkeys": hotkeyAnswers.setSuccessHotkeys,
+});
 
 // What quick_chat_shortcut_platform answers (quick_chat.rs).
 type ShortcutPlatform = "wayland" | "xwayland" | "native";

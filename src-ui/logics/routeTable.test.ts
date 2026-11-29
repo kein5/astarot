@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { test, vi } from "vitest";
-import { loadBridgeRoutes, loadBridgeStore, settingAtom } from "./test/bridgeHarness.ts";
+import { loadBridgeRoutes, loadBridgeSettings, loadBridgeStore, settingAtom } from "./test/bridgeHarness.ts";
+import { settingRoutes } from "./configs/config_page_setter/settingAnswers.ts";
 import { loadModule } from "./test/hookHarness.ts";
 import * as ioFlow from "./flow/ioFlow.ts";
 import * as realtimeCaptions from "./transcription/realtimeCaptionState.ts";
@@ -25,16 +26,14 @@ test("every route the UI listens on is an endpoint of the IPC reference", async 
     assert.deepEqual(unknown, []);
 });
 
-test("every route of the settings reaches a method of its settings hook", async () => {
-    // A route whose hook or method the settings do not have logs it and does nothing.
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+test("every route of a setting's template reaches the setting's function, registered for its category", async () => {
     const { routeTable } = await loadBridgeRoutes();
-    const missing = [...errors.mock.calls, ...warnings.mock.calls]
-        .filter(([message]) => message === "Method not found." || String(message).startsWith("Hook not found on namespace"));
-    assert.deepEqual(missing, []);
-    // The settings make most routes; each names a hook of a settings category.
-    assert.ok(routeTable.filter(route => route.hook_name?.startsWith("use")).length > 300);
+    const { SETTINGS_ARRAY } = await loadBridgeSettings(await loadBridgeStore());
+    const routed = new Map(routeTable.map(({ endpoint, hook_name, method_name }) => [endpoint, `${hook_name}.${method_name}`]));
+    const routes = SETTINGS_ARRAY.flatMap(setting => settingRoutes(setting).map(([endpoint, name]) => [endpoint, `use${setting.Category}.${name}`]));
+    // The settings take most answers; a template that lost its routes would pass below.
+    assert.ok(routes.length > 400, String(routes.length));
+    assert.deepEqual(routes.filter(([endpoint, receiver]) => routed.get(endpoint) !== receiver), []);
 });
 
 test("every endpoint of the reference is routed to the receiver the reference names, or not routed", async () => {
@@ -46,7 +45,7 @@ test("every endpoint of the reference is routed to the receiver the reference na
     const differing = [...receivers].filter(([endpoint, receiver]) => (routed.get(endpoint) ?? NONE) !== receiver)
         .map(([endpoint, receiver]) => `${endpoint}: ${routed.get(endpoint) ?? NONE}, the reference ${receiver}`);
     assert.deepEqual(differing, []);
-    // The routes only the UI has (the flow panel's traces, the realtime captions and routes the settings make).
+    // The routes only the UI has (the flow panel's traces, the realtime captions and answers the settings take).
     assert.deepEqual([...uiOnly].filter(endpoint => !routed.has(endpoint)), []);
 });
 
@@ -60,8 +59,8 @@ test("an answer of 200 goes to its route's receiver with its result", async () =
     const r = await loadRecordedRoutes({ settings: true });
     const missed: string[] = [];
     let routed = 0;
-    for (const { endpoint, hook_name, method_name, url_method_name } of r.routeTable) {
-        if (hook_name === null || method_name === null || url_method_name !== undefined) continue;
+    for (const { endpoint, hook_name, method_name } of r.routeTable) {
+        if (hook_name === null || method_name === null) continue;
         routed++;
         r.clear();
         // An answer the UI checks (logics/ipc/codecs) has the core's shape; any other is passed as it is.
@@ -115,6 +114,28 @@ for (const [endpoint, url, key] of [
     s.receiveRoutes({ endpoint, status: 200, result: { url: "http://127.0.0.1:1234/v1", auth_key: "sk-test" } });
     assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, url)).data, "http://127.0.0.1:1234/v1");
     assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, key)).data, "sk-test");
+});
+
+// The hotkeys take the keys the core keeps and the ones it saved (#1326).
+test("the hotkeys' answers reach the hotkeys", async () => {
+    const s = await loadBridgeRoutes();
+    const keys = s.runtime.store.get(s.stores.Atom_Hotkeys).data;
+    // Before the core's answer every action is listed, with no key.
+    assert.ok(Object.keys(keys).length > 10 && Object.values(keys).every(key => key === null), JSON.stringify(keys));
+    for (const [endpoint, quickChat] of [["/get/data/hotkeys", ["Ctrl", "Q"]], ["/set/data/hotkeys", ["Ctrl", "Shift", "Q"]]] as const) {
+        s.receiveRoutes({ endpoint, status: 200, result: { ...keys, open_quick_chat: quickChat } });
+        assert.deepEqual(s.runtime.store.get(s.stores.Atom_Hotkeys), { state: "ok", data: { ...keys, open_quick_chat: quickChat } }, endpoint);
+    }
+});
+
+// An answer of the pair that is not a record leaves both settings without a value, as before.
+test("an answer of an auth key and its URL that is not a record leaves both without a value", async () => {
+    const s = await loadBridgeRoutes();
+    s.receiveRoutes({ endpoint: "/set/data/openai_compatible_auth_key_and_url", status: 200, result: { url: "http://127.0.0.1:1234/v1", auth_key: "sk-test" } });
+    s.receiveRoutes({ endpoint: "/set/data/openai_compatible_auth_key_and_url", status: 200, result: null });
+    for (const name of ["Atom_OpenAICompatibleURL", "Atom_OpenAICompatibleAuthKey"]) {
+        assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, name)), { state: "ok", data: undefined }, name);
+    }
 });
 
 // The downloadable weight's template makes its get and set routes twice; the one route left of each
