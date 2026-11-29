@@ -118,13 +118,15 @@ test("production realtime and message hooks preserve logs on polls and handle ca
         useStore_MessageLogs: () => ({ currentMessageLogs: runtime.store.get(Atom_MessageLogs),
             updateMessageLogs(update: (value: MessageLogs) => MessageLogRow[]) { runtime.store.set(Atom_MessageLogs, value => ({ ...value, data: update(value) })); } }),
         useStore_MessageInputValue: () => ({ currentMessageInputValue: { data: "" }, updateMessageInputValue() {} }),
+        // The log's answers update it outside React (#1326).
+        updateStore_MessageLogs(update: (value: MessageLogs) => MessageLogRow[]) { runtime.store.set(Atom_MessageLogs, value => ({ ...value, data: update(value) })); },
     };
     const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
         "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendOrRequest: async () => true },
     });
     const { useMessage } = await loadModule<typeof import("../common/useMessage.ts")>(new URL("../common/useMessage.ts", import.meta.url), runtime, {
         "@store": storeImports, "../transcription/useRealtimeASR": realtime,
-        "../transcription/realtimeCaptionState": captions, "./messageLogLimit": { keepRecentLogs },
+        "../transcription/realtimeCaptionState": captions, "./messageLogLimit": { keepRecentLogs }, i18next: {},
     });
     const render = () => runtime.render(() => ({ asr: realtime.useRealtimeASR(), messages: useMessage() }));
     const logs = () => runtime.store.get(Atom_MessageLogs);
