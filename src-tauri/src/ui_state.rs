@@ -11,11 +11,42 @@
 //! `quick-chat-context-changed`, the control panel and the hexagram `companion-changed`, and the
 //! tray's menu is redrawn. The pages then read what they need through their own commands, which
 //! check the window's label; the events carry nothing.
+//!
+//! The settings window shows every setting (#1325). While it is open it has a view of the core:
+//! it reads the core's snapshot when it opens (`settings_window::settings_view_open`), and is sent,
+//! numbered, each line of the run that changed what the windows show (status 200) and each that
+//! answers its own requests ([`for_view`]), when a run starts and when the core is ready or the
+//! run has ended ([`ViewMessage`]). It is sent no other line: the main window handles those.
 
 use astarot_core::config::bootstrap::BootstrapConfig;
-use astarot_core::ui_snapshot::{Changed, Observer, Slices, UiChange};
+use astarot_core::dispatch::SETTINGS_WINDOW_ORIGIN;
+use astarot_core::ui_snapshot::{Changed, Observer, Slices, UiChange, UiLine};
+use serde::Serialize;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Manager, Runtime};
+
+/// What the settings window's view is sent (#1325).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ViewMessage {
+    /// A line of the run, as the UI reads it: one that changed what the windows show, or one that
+    /// answers the settings window.
+    Line { generation: u64, line: String },
+    /// A run started: the session its requests name.
+    Run { session: String },
+    /// The core is ready (true), or the run has ended (false).
+    Ready { generation: u64, ready: bool },
+}
+
+/// Where the settings window's view goes. Called while the core holds the order of its lines, so
+/// it must only pass the message on.
+pub type ViewSink = Box<dyn Fn(ViewMessage) + Send + Sync>;
+
+/// Whether the settings window is sent `line`: one of status 200, which may change what it shows,
+/// or one that answers its own request.
+pub fn for_view(line: &UiLine) -> bool {
+    line.status == 200 || line.origin.as_deref() == Some(SETTINGS_WINDOW_ORIGIN)
+}
 
 pub struct UiState {
     inner: Mutex<Inner>,
@@ -27,12 +58,14 @@ struct Inner {
     slices: Slices,
     /// The session of the run whose changes are taken.
     run: Option<String>,
+    /// The settings window's view, while it is open.
+    view: Option<ViewSink>,
 }
 
 impl UiState {
     /// At launch: the slices the saved settings hold.
     pub fn from_saved(saved: &BootstrapConfig) -> Self {
-        Self { inner: Mutex::new(Inner { generation: 0, slices: saved.ui_slices().clone(), run: None }) }
+        Self { inner: Mutex::new(Inner { generation: 0, slices: saved.ui_slices().clone(), run: None, view: None }) }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -53,9 +86,33 @@ impl UiState {
         inner.generation
     }
 
-    /// Keeps `change` when it is of the run being taken and newer than the last one kept. Answers
-    /// what it changed of the slices kept, with what the core says it changed; `None` when it is
-    /// not taken.
+    /// The run of `session` has been stored and may be written to: the settings window's view hears
+    /// it, and names it in its requests from now on.
+    pub fn announce_run(&self, session: &str) {
+        let inner = self.lock();
+        if inner.run.as_deref() == Some(session) {
+            if let Some(view) = &inner.view {
+                view(ViewMessage::Run { session: session.to_string() });
+            }
+        }
+    }
+
+    /// The settings window opened its view: it is sent the changes from now on, in place of a view
+    /// opened before. Answers the session of the run being taken.
+    pub fn open_view(&self, view: ViewSink) -> Option<String> {
+        let mut inner = self.lock();
+        inner.view = Some(view);
+        inner.run.clone()
+    }
+
+    /// The settings window went away.
+    pub fn close_view(&self) {
+        self.lock().view = None;
+    }
+
+    /// Keeps `change` when it is of the run being taken and newer than the last one kept, and
+    /// sends the settings window's view what it is sent of it. Answers what it changed of the slices
+    /// kept, with what the core says it changed; `None` when it is not taken.
     fn take(&self, session: &str, change: &UiChange) -> Option<Changed> {
         let mut inner = self.lock();
         if inner.run.as_deref() != Some(session) || change.generation <= inner.generation {
@@ -64,6 +121,14 @@ impl UiState {
         let changed = change.changed | change.slices.changed_from(&inner.slices);
         inner.generation = change.generation;
         inner.slices = change.slices.clone();
+        if let Some(view) = &inner.view {
+            let generation = change.generation;
+            match &change.line {
+                Some(line) if for_view(line) => view(ViewMessage::Line { generation, line: line.text.clone() }),
+                Some(_) => {}
+                None => view(ViewMessage::Ready { generation, ready: change.slices.status.ready }),
+            }
+        }
         Some(changed)
     }
 }
@@ -111,6 +176,51 @@ fn tell_windows(app: &AppHandle, changed: Changed) {
 mod tests {
     use super::*;
     use astarot_core::ui_snapshot::UiLine;
+
+    fn line(status: u16, origin: Option<&str>) -> UiLine {
+        UiLine { text: format!("{{\"status\": {status}}}"), status, endpoint: Some("/set/data/osc_ip_address".into()), origin: origin.map(str::to_owned) }
+    }
+
+    #[test]
+    fn the_settings_window_is_sent_what_changes_what_it_shows_and_what_answers_it() {
+        assert!(for_view(&line(200, None)), "the main window's answer of 200");
+        assert!(for_view(&line(200, Some("vr_panel"))), "the VR panel's");
+        assert!(for_view(&line(400, Some("settings"))), "a refusal of its own request");
+        assert!(!for_view(&line(400, None)), "the main window's refusal is the main window's");
+        assert!(!for_view(&line(423, Some("vr_panel"))));
+    }
+
+    #[test]
+    fn the_view_hears_the_runs_lines_in_order_and_the_runs_start_and_end() {
+        let heard: Arc<Mutex<Vec<ViewMessage>>> = Arc::default();
+        let state = UiState::from_saved(&BootstrapConfig::default());
+        let keep = Arc::clone(&heard);
+        assert_eq!(state.open_view(Box::new(move |message| keep.lock().unwrap().push(message))), None, "no run yet");
+        state.begin_run("a");
+        state.announce_run("a");
+        let mut slices = state.slices();
+        let numbered = |generation, line: Option<UiLine>, slices: &Slices| UiChange { generation, changed: Changed::NOTHING, slices: slices.clone(), line };
+        state.take("a", &numbered(1, Some(line(200, None)), &slices));
+        state.take("a", &numbered(2, Some(line(400, None)), &slices));
+        state.take("a", &numbered(3, Some(line(404, Some("settings"))), &slices));
+        slices.status.ready = true;
+        state.take("a", &numbered(4, None, &slices));
+        // A run replaced says nothing more; a run not announced is not named.
+        state.announce_run("old");
+        state.take("old", &numbered(9, Some(line(200, None)), &slices));
+        assert_eq!(*heard.lock().unwrap(), vec![
+            ViewMessage::Run { session: "a".into() },
+            ViewMessage::Line { generation: 1, line: line(200, None).text },
+            ViewMessage::Line { generation: 3, line: line(404, Some("settings")).text },
+            ViewMessage::Ready { generation: 4, ready: true },
+        ]);
+        // Reopened, it is told the run being taken; closed, it hears nothing.
+        assert_eq!(state.open_view(Box::new(|_| {})), Some("a".into()));
+        state.close_view();
+        let count = heard.lock().unwrap().len();
+        state.take("a", &numbered(5, Some(line(200, None)), &slices));
+        assert_eq!(heard.lock().unwrap().len(), count);
+    }
 
     fn change(generation: u64, slices: &Slices) -> UiChange {
         UiChange {

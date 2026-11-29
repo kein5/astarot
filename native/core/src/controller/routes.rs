@@ -486,15 +486,12 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         ok_true()
     });
 
-    // Each wired area adds its endpoints here, in its own module.
+    // Each wired area adds its endpoints here, in its own module. The settings window, opened after
+    // the start-up, reads what the start-up told the main window through the core's snapshot
+    // (`ui_snapshot`, `Backend::ui_snapshot`, #1352), not through an endpoint.
     for add in AREAS {
         add(&mut b);
     }
-    // The settings window, opened after the start-up, asks for what the start-up told the main
-    // window: the same answers as `/run/initialization_complete`, read now (#1236). It reads the
-    // routes added above; a `/run/` endpoint is never part of the snapshot itself.
-    let readable = b.routes.clone();
-    b.with("/run/settings_snapshot", WAIT, move |core, _| ok(Value::Object(core.snapshot_of(&readable))));
     b.routes
 }
 

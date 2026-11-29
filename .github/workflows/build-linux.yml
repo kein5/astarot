@@ -9,9 +9,11 @@ on:
       - 'src-tauri/**'
       - 'src-ui/**'
       - 'locales/**'
-      - '*.html'
       - 'vite.config.js'
       - 'native/**'
+      # The root Cargo workspace (#1353): a dependency update changes only these two.
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'config/pipewire/**'
       - 'mise.toml'
       - 'mise.lock'

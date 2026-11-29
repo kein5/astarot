@@ -4,19 +4,22 @@
 //!   at a page or a setting then sends it there (`settings-navigate`).
 //! - The main window opens it (its settings button and every link to a setting), and so do the
 //!   tray menu and the tray's control panel.
-//! - It joins the main window's run of the backend (`backend_host::backend_attach`), so the two
-//!   windows read the same answers.
+//! - It shows what the core holds (#1325): when its page opens it reads the core's snapshot
+//!   ([`settings_view_open`]), and from then on the shell sends it, numbered, the lines of the main
+//!   window's run that change what it shows and those that answer its own requests (`ui_state`). It
+//!   writes its requests to that run (`backend_host::backend_write`). The main window keeps the
+//!   run and every other line.
 //! - Closing it destroys it; the settings save by themselves (#1111), so nothing asks first. It
 //!   has no "Go back": the main window is beside it. The main window hears whether it is open
 //!   (`settings-window-changed`); nothing pauses while it is (decided on 2026-11-26).
-//! - When the run it joined ends, it stays and joins the next one the main window starts
-//!   (`settings-backend-run`).
+//! - When the run ends it stays, and is told when the main window starts the next one.
 //! - It remembers its own place and size, as the main window does (`SETTINGS_WINDOW_GEOMETRY`,
 //!   saved by the page; `window_placement`). The first time, it is centred on the main window's
 //!   monitor, at the main window's first size.
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow};
 
 pub const LABEL: &str = "settings";
@@ -24,8 +27,6 @@ pub const LABEL: &str = "settings";
 pub const CHANGED_EVENT: &str = "settings-window-changed";
 /// What an open settings window hears when it is asked to show a page or a setting.
 pub const NAVIGATE_EVENT: &str = "settings-navigate";
-/// What the settings window hears when the main window has started a run of the backend.
-pub const RUN_EVENT: &str = "settings-backend-run";
 
 // Its size before it goes to its place: the main window's own default (tauri.conf.json).
 const DEFAULT_SIZE: (f64, f64) = (870.0, 654.0);
@@ -110,9 +111,9 @@ pub fn open(app: &AppHandle, navigation: Navigation, focus: bool) -> Result<(), 
     Ok(())
 }
 
-/// The settings window went away: it reads no more lines, and the main window hears it.
+/// The settings window went away: its view is sent nothing more, and the main window hears it.
 pub fn closed(app: &AppHandle) {
-    app.state::<crate::backend_host::BackendHost>().detach();
+    app.state::<crate::ui_state::UiState>().close_view();
     *app.state::<SettingsWindowState>().pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     let _ = app.emit_to("main", CHANGED_EVENT, false);
 }
@@ -170,12 +171,40 @@ pub async fn settings_window_close(window: WebviewWindow, app: AppHandle) -> Res
     Ok(())
 }
 
-/// The main window has started a run: an open settings window joins it, when the run it read has
-/// ended.
-pub fn run_started(app: &AppHandle) {
-    if app.get_webview_window(LABEL).is_some() {
-        let _ = app.emit_to(LABEL, RUN_EVENT, ());
+/// What the settings window reads when its page opens (#1325): the session of the main window's run,
+/// which its requests name, and the core's snapshot with every read its pages show. Both are `None`
+/// before the main window has started a run; the snapshot has no reads until the core is ready.
+#[derive(Debug, Serialize)]
+pub struct ViewOpened {
+    session: Option<String>,
+    snapshot: Option<astarot_core::ui_snapshot::UiSnapshot>,
+}
+
+/// The settings window's page opens its view of the core: from now on `updates` is sent, numbered,
+/// what changes what it shows (`ui_state::ViewMessage`), in place of a view opened before. Answers
+/// the snapshot, read after the view was opened, so no change between the two is missed: a change
+/// up to the snapshot's generation is in it already. Async, so that the reads are made off the
+/// main thread.
+#[tauri::command]
+pub async fn settings_view_open(
+    window: WebviewWindow,
+    app: AppHandle,
+    updates: Channel<crate::ui_state::ViewMessage>,
+) -> Result<ViewOpened, String> {
+    if window.label() != LABEL {
+        return Err("settings_window_forbidden".into());
     }
+    let session = app.state::<crate::ui_state::UiState>().open_view(Box::new(move |message| {
+        let _ = updates.send(message);
+    }));
+    let target = app.clone();
+    let read = tauri::async_runtime::spawn_blocking(move || target.state::<crate::backend_host::BackendHost>().snapshot(true))
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(match read {
+        Some((run, snapshot)) => ViewOpened { session: Some(run), snapshot: Some(snapshot) },
+        None => ViewOpened { session, snapshot: None },
+    })
 }
 
 /// What the settings window may hand to the main window, which runs Quick Chat and the hotkeys:

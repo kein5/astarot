@@ -2620,11 +2620,6 @@
       "endpoint": "/get/data/gpu_memory",
       "wait_for_init": false,
       "immediate": false
-    },
-    {
-      "endpoint": "/run/settings_snapshot",
-      "wait_for_init": true,
-      "immediate": false
     }
   ],
   "notifications": [

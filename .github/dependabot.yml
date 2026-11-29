@@ -71,7 +71,10 @@ updates:
     commit-message:
       prefix: build(deps)
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows ("/" stands for .github/workflows) and this repository's own composite
+    # actions, through which release.yml builds the Windows package. With "/" alone, #490
+    # bumped jdx/mise-action in the workflows and left .github/actions/windows-package behind.
+    directories: ["/", "/.github/actions/*"]
     target-branch: develop
     schedule:
       interval: weekly

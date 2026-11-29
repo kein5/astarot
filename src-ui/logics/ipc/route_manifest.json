@@ -332,7 +332,6 @@
     "/run/selected_your_languages": "useLanguageSettings.updateSelectedYourLanguages",
     "/run/send_message_box": "useMessage.updateSentMessageLogById",
     "/run/send_text_overlay": null,
-    "/run/settings_snapshot": null,
     "/run/shutdown": null,
     "/run/software_update_info": "useSoftwareVersion.updateSoftwareVersionInfo",
     "/run/start_direct_voice": "useVoice.updateDirectState",

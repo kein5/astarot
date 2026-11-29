@@ -10,6 +10,9 @@ on:
       - '.github/workflows/app-tests-windows.yml'
       - 'src-tauri/**'
       - 'native/**'
+      # The root Cargo workspace (#1353): a dependency update changes only these two.
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'locales/**'
       - 'mise.toml'
       - 'mise.lock'
