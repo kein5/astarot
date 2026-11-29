@@ -359,7 +359,7 @@ fn main() {
             };
             let mut options = Options::new(environment);
             let platform = player.clone();
-            options.services.transcription_capture = Arc::new(move |_| Arc::new(platform.clone()) as Arc<dyn CapturePlatform>);
+            options.services.transcription.capture = Arc::new(move |_| Arc::new(platform.clone()) as Arc<dyn CapturePlatform>);
             let backend = Backend::start(options, sink);
             let core = backend.core().clone();
             std::thread::spawn(move || {

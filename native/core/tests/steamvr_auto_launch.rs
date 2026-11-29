@@ -9,7 +9,6 @@ use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use astarot_core::controller::Services;
 use astarot_core::controller::steamvr::{Unregistered, unregister};
 use astarot_core::vr_overlay::registration::Install;
 use astarot_core::vr_overlay::runtime::Vr;
@@ -39,7 +38,7 @@ fn start(fake: FakeVr, with_manifest: bool) -> Run {
     let folder = tempfile::tempdir().unwrap();
     let install = with_manifest.then(|| install_in(&folder.path().join("ASTAROT")));
     let base = Setup::default().services;
-    let services = Services { vr: Arc::new(fake.clone()) as Arc<dyn Vr>, steamvr_install: install.clone(), ..base };
+    let services = base.with(|s| { s.vr.runtime = Arc::new(fake.clone()) as Arc<dyn Vr>; s.vr.steamvr_install = install.clone(); });
     let ui = Ui::with(Setup { services, ..Setup::default() });
     ui.ready();
     Run { ui, fake, install, _folder: folder }

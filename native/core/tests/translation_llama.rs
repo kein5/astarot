@@ -10,7 +10,6 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use astarot_core::config::{Environment, Platform};
-use astarot_core::controller::Services;
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::translation_llama::{self, Routed};
 use astarot_ops::downloads::translation_catalog::{TranslationCatalog, FILE_NAME};
@@ -185,7 +184,7 @@ fn the_end_of_the_run_stops_the_server_of_a_translation_llm() {
     let inner = Arc::new(Inner::default());
     let routed = Arc::new(Routed::new(&env, inner.clone()));
     let local = Arc::clone(&routed);
-    let services = Services { local_translation: Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>));
     let ui = Ui::with(Setup { services, ..Setup::default() });
     ui.ready();
     routed.load(&setup(&weight)).unwrap();

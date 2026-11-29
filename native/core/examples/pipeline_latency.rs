@@ -599,14 +599,14 @@ fn main() {
     let mut options = Options::new(environment);
     // No UI feeds the watchdog here.
     options.watchdog = None;
-    options.services.transcription_capture = {
+    options.services.transcription.capture = {
         let mic = mic.clone();
         Arc::new(move |_| Arc::new(mic.clone()) as Arc<dyn CapturePlatform>)
     };
     options.services.voice = Arc::new(Voice { native: NativeVoice, speaker: speaker.clone() });
     options.services.audio = Arc::new(Audio(astarot_audio_routing::platform::NativePlatform));
-    options.services.translation_weight_available = Arc::new(|weight| weight == "m2m100_418M-ct2-int8");
-    options.services.telemetry_forced_off = Arc::new(|| true);
+    options.services.translation.weight_available = Arc::new(|weight| weight == "m2m100_418M-ct2-int8");
+    options.services.ops.telemetry_forced_off = Arc::new(|| true);
     astarot_core::resources::use_development_checkout(args.app_dir.clone());
     let started = Instant::now();
     let backend = Backend::start(options, sink);

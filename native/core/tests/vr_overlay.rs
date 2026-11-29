@@ -8,7 +8,6 @@ use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use astarot_core::controller::Services;
 use astarot_core::protocol::encode_data;
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_core::vr_overlay::runtime::{ControllerState, GRIP_MASK, Session, TRIGGER_MASK, Vr, VrError};
@@ -51,11 +50,10 @@ impl Vr for NoLibrary {
 fn with_vr(vr: Arc<dyn Vr>, page: bool, saved: Option<Value>) -> Ui {
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services {
-        vr,
-        vr_panel_surface: page.then(|| Arc::new(FakePage) as Arc<dyn PanelSurface>),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.vr.runtime = vr;
+        s.vr.panel_surface = page.then(|| Arc::new(FakePage) as Arc<dyn PanelSurface>);
+    });
     Ui::with(Setup { services, saved, ..Setup::default() })
 }
 
@@ -365,11 +363,10 @@ fn the_controllers_hover_click_and_move_the_log_and_the_place_is_saved() {
     let fake = FakeVr::running();
     let page = Arc::new(PointedPage::default());
     let base = Setup::default();
-    let services = Services {
-        vr: Arc::new(fake.clone()),
-        vr_panel_surface: Some(Arc::clone(&page) as Arc<dyn PanelSurface>),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.vr.runtime = Arc::new(fake.clone());
+        s.vr.panel_surface = Some(Arc::clone(&page) as Arc<dyn PanelSurface>);
+    });
     // The log 1 m in front of the headset (at the origin, looking down -Z), 0.4 m wide.
     let panel = json!({
         "width": 900, "height": 700, "x_pos": 0.0, "y_pos": 0.0, "z_pos": 1.0, "x_rotation": 0.0, "y_rotation": 0.0, "z_rotation": 0.0,
@@ -454,10 +451,9 @@ fn the_subtitle_font_is_chosen_from_the_system_and_checked() {
     std::fs::write(folder.path().join("example.ttf"), name_only_font("Example Sans")).unwrap();
     let fonts_folder = folder.path().to_path_buf();
     let base = Setup::default();
-    let services = Services {
-        overlay_fonts: Arc::new(move |_| Arc::new(astarot_core::vr_overlay::fonts::FontLibrary::only(vec![fonts_folder.clone()]))),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.vr.fonts = Arc::new(move |_| Arc::new(astarot_core::vr_overlay::fonts::FontLibrary::only(vec![fonts_folder.clone()])));
+    });
     let ui = Ui::with(Setup { services, ..Setup::default() });
     let ready = ui.ready();
     assert_eq!(ready["/get/data/overlay_font_family"], "", "automatic by default");
@@ -519,7 +515,7 @@ fn a_diarized_caption_names_its_speakers_and_the_large_log_draws_their_names() {
     let fake = FakeVr::running();
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services { vr: Arc::new(fake.clone()), transcription_capture: capture.factory(), ..base.services };
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
     let saved = json!({
         "OVERLAY_LARGE_LOG": true,
         "OSC_IP_ADDRESS": "127.0.0.2",
@@ -629,7 +625,7 @@ fn the_game_audio_s_realtime_finals_reach_the_small_log_under_who_spoke() {
     let fake = FakeVr::running();
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services { vr: Arc::new(fake.clone()), transcription_capture: capture.factory(), ..base.services };
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
     let saved = json!({
         "OVERLAY_SMALL_LOG": true,
         "OSC_IP_ADDRESS": "127.0.0.2",
@@ -710,7 +706,7 @@ fn a_slow_small_log_picture_does_not_keep_the_final_past_its_expiry() {
     let fake = FakeVr::running();
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services { vr: Arc::new(fake.clone()), transcription_capture: capture.factory(), ..base.services };
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
     let saved = json!({
         "OVERLAY_SMALL_LOG": true,
         "OSC_IP_ADDRESS": "127.0.0.2",

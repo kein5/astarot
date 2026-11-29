@@ -1767,7 +1767,7 @@ fn translating(voice: FakeVoice) -> (Run, astarot_translation::fake::FakeProvide
     fake.key("/deepl-free", &key);
     let mut setup = Setup { saved: Some(json!({ "AUTH_KEYS": { "DeepL_API": key } })), platform: Platform::Windows, ..Setup::default() };
     setup.services.voice = voice.platform();
-    setup.services.translation_endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
+    setup.services.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
     let ui = Ui::with(setup);
     ui.ready();
     let mut engines = ui.ok("/get/data/selected_translation_engines", None);
@@ -1904,8 +1904,8 @@ fn realtime_speaking(mic_name: &str) -> (Run, common::fake_asr::FakeAsr, common:
     let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
     let voice = FakeVoice::new();
     setup.services.voice = voice.platform();
-    setup.services.translation_endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
-    setup.services.transcription_capture = capture.factory();
+    setup.services.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
+    setup.services.transcription.capture = capture.factory();
     let ui = Ui::with(setup);
     ui.ready();
     let mut engines = ui.ok("/get/data/selected_translation_engines", None);

@@ -327,12 +327,12 @@ fn start_run(
     let mut options = Options::new(environment(&executable, app.package_info().version.to_string()));
     // A run started again keeps the failed run's record in process.log.
     options.continue_logs = continue_logs;
-    options.services.retire_legacy_translation_weights = CORE_IS_DEFAULT;
+    options.services.translation.retire_legacy_weights = CORE_IS_DEFAULT;
     // The update endpoints use the update page's updater (app_update.rs; decision 20).
     options.services.software_updates = std::sync::Arc::new(crate::app_update::CoreUpdates::new(app.clone()));
     #[cfg(target_os = "linux")]
     {
-        options.services.talk_screen = std::sync::Arc::new(crate::portal_screencast::open_talk_screen);
+        options.services.talk_ai.screen = std::sync::Arc::new(crate::portal_screencast::open_talk_screen);
     }
     let backend = Backend::start(options, sink);
     let host = app.state::<BackendHost>();
