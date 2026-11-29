@@ -9,8 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use astarot_speech_server::llama::{codes, list_devices, Device, LlamaServer, Listed, Options};
-use astarot_speech_server::server::State;
+use astarot_llama_server::{codes, list_devices, Device, LlamaServer, Listed, Options, State};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-llama");
 

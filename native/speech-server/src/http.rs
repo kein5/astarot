@@ -6,6 +6,9 @@
 //! of 20 ms and look at the [`Cancel`] between them, so a cancel ends a blocked read on Windows
 //! too, where shutting the socket down would not (#884). Bodies are never logged or put into an
 //! error.
+//!
+//! The servers the app owns are asked with it: the speech.cpp servers here, and llama.cpp's server
+//! of a translation LLM in `astarot-llama-server`.
 
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -17,14 +20,14 @@ use astarot_net_transport::{connect_address, Socket};
 /// Stops a request that is in flight, and any request begun after it.
 pub use astarot_net_transport::Cancel;
 
-pub(crate) enum Body {
+pub enum Body {
     /// Keep the body; one longer than this many bytes is an error.
     Keep(usize),
     /// Read the body to its end and throw it away.
     Discard,
 }
 
-pub(crate) struct Response {
+pub struct Response {
     pub status: u16,
     pub body: Vec<u8>,
 }
@@ -39,7 +42,7 @@ fn left(deadline: Instant) -> io::Result<Duration> {
 }
 
 /// One request to `127.0.0.1:port`. `content` is the content type and the body to send.
-pub(crate) fn request(
+pub fn request(
     port: u16,
     method: &str,
     path: &str,

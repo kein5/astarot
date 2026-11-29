@@ -69,7 +69,7 @@ The ONNX Runtime and the two networks that the RVC worker loads, the app's ONNX 
 | Check (the worker or llama.cpp actually loads them) | After all stages are done, `receipt.json` is written with a temporary file and a replacement | `vc_runtime_check_failed`. No receipt is written, so the runtime is not treated as usable | `a_failed_runtime_setup_names_its_step` |
 | After a stop partway | The setup continues from the stages already done (`.steps.json`, `lib.part/.archives.json`). If it stopped between the two renames, the previous `lib` is restored at startup | If the receipt cannot be read, or files listed in the receipt are missing, the runtime is not treated as usable | `libraries_a_stopped_repair_moved_aside_come_back_at_start` |
 
-The translation LLM (`llamacpp` entries, ADR-015) runs on the llama.cpp server. When the server cannot start (it cannot load the model, runs out of memory, or times out), translation cannot be turned on, and running out of memory gives the same notice as running out of GPU memory. If the server ends while in use, the next translation starts it again once, and if it still does not work, that translation is reported as failed. The server stops with the app and does not stay behind even if the app crashes (a job on Windows, a signal delivered when the parent exits on Linux). The audio route and the other translation engines are not touched (`native/core/tests/translation_llama.rs`, `native/speech-server/tests/llama.rs`).
+The translation LLM (`llamacpp` entries, ADR-015) runs on the llama.cpp server. When the server cannot start (it cannot load the model, runs out of memory, or times out), translation cannot be turned on, and running out of memory gives the same notice as running out of GPU memory. If the server ends while in use, the next translation starts it again once, and if it still does not work, that translation is reported as failed. The server stops with the app and does not stay behind even if the app crashes (a job on Windows, a signal delivered when the parent exits on Linux). The audio route and the other translation engines are not touched (`native/core/tests/translation_llama.rs`, `native/llama-server/tests/llama.rs`).
 
 ## App updates
 
@@ -162,7 +162,7 @@ RVC の worker が読む ONNX Runtime と 2 つのネットワーク、アプリ
 | 確認（worker か llama.cpp が実際に読み込む） | すべての段階が終わってから `receipt.json` を一時ファイルと置き換えで書く | `vc_runtime_check_failed`。受領書を書かないので、使えるものとして扱わない | `a_failed_runtime_setup_names_its_step` |
 | 途中で止まった後 | 終わった段階（`.steps.json`、`lib.part/.archives.json`）から続ける。2 つの名前の変更のあいだで止まったときは、起動のときに前の `lib` を戻す | 受領書が読めない、または受領書にあるファイルが欠けていれば、使えるものとして扱わない | `libraries_a_stopped_repair_moved_aside_come_back_at_start` |
 
-翻訳の LLM（`llamacpp` の項目、ADR-015）は llama.cpp のサーバーで動く。サーバーが起動できない（モデルを読めない、メモリー不足、時間切れ）ときは翻訳を有効にできず、メモリー不足は GPU のメモリー不足と同じ知らせになる。使っているあいだにサーバーが終わったら、次の翻訳で一度だけ起動し直し、それでも動かなければその翻訳を失敗として知らせる。サーバーはアプリと一緒に止まり、アプリが異常終了しても残らない（Windows はジョブ、Linux は親の終了で届くシグナル）。音声の経路とほかの翻訳エンジンには触れない（`native/core/tests/translation_llama.rs`、`native/speech-server/tests/llama.rs`）。
+翻訳の LLM（`llamacpp` の項目、ADR-015）は llama.cpp のサーバーで動く。サーバーが起動できない（モデルを読めない、メモリー不足、時間切れ）ときは翻訳を有効にできず、メモリー不足は GPU のメモリー不足と同じ知らせになる。使っているあいだにサーバーが終わったら、次の翻訳で一度だけ起動し直し、それでも動かなければその翻訳を失敗として知らせる。サーバーはアプリと一緒に止まり、アプリが異常終了しても残らない（Windows はジョブ、Linux は親の終了で届くシグナル）。音声の経路とほかの翻訳エンジンには触れない（`native/core/tests/translation_llama.rs`、`native/llama-server/tests/llama.rs`）。
 
 ## アプリの更新
 

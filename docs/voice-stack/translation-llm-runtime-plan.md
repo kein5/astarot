@@ -90,7 +90,7 @@ The stage was implemented with the recommended option (llama.cpp, (a) GitHub Rel
 |---|---|---|
 | 3-1 | Implemented | The `gemma_terms` acknowledgement. It applies only to translation entries, not to Irodori-TTS v4 Large (decision 4) |
 | 3-2 | Implemented | `llama-server` from llama.cpp b12125 (the Vulkan builds for Windows and Linux x64 only) is fetched from the GitHub Release after consent. `github.com` and `release-assets.githubusercontent.com` were added to the source hosts (decisions 2 and 5) |
-| 3-3 | Implemented | `llama` in `native/speech-server` owns the process. Tested with a fake server |
+| 3-3 | Implemented | `llama` in `native/speech-server` owns the process (since #1349, the crate `native/llama-server`). Tested with a fake server |
 | 3-4 | Implemented | `translategemma` in `native/translation` builds the template text and sends it to `/completion` |
 | 3-5 | Partly | `llamacpp` was added to the translation catalog's inference-engine group, and users can add their own GGUF file. The file path goes in the entry's `file` (`translation_catalog.json` is version 2 while such an entry exists). The built-in TranslateGemma entry is not listed until the (A) conversion is published (decision 3) |
 | 3-6 | Partly | Load time, memory and VRAM, time per utterance and translation quality were measured on one Windows PC ("Measurements for 3-6" below). Measurements alongside VRChat, speech recognition and TTS, and on Linux, are not done yet |
@@ -248,7 +248,7 @@ TranslateGemma をアプリの中で動かす LLM 用の実行基盤を選び、
 |---|---|---|
 | 3-1 | 実装した | `gemma_terms` の確認。翻訳の項目だけに付き、Irodori-TTS v4 Large には付かない（判断項目 4） |
 | 3-2 | 実装した | llama.cpp b12125 の `llama-server`（Windows と Linux x64 の Vulkan 版だけ）を、同意のあとで GitHub の Release から取得する。取得元のホストに `github.com` と `release-assets.githubusercontent.com` を足した（判断項目 2 と 5） |
-| 3-3 | 実装した | `native/speech-server` の `llama` がプロセスを所有する。偽のサーバーで試験した |
+| 3-3 | 実装した | `native/speech-server` の `llama` がプロセスを所有する（#1349 からはクレート `native/llama-server`）。偽のサーバーで試験した |
 | 3-4 | 実装した | `native/translation` の `translategemma` がテンプレートの文を組み立てて `/completion` に送る |
 | 3-5 | 一部 | 翻訳のカタログの推論エンジン系に `llamacpp` を足し、利用者が自分の GGUF のファイルを追加できる。ファイルのパスは項目の `file` に入れる（`translation_catalog.json` は、その項目があるあいだ版 2 になる）。組み込みの TranslateGemma の項目は、(A) の変換を公開するまで載せない（判断項目 3） |
 | 3-6 | 一部 | Windows の 1 台で、読み込みの時間、メモリーと VRAM、1発話の時間、訳の質を測った（下の「3-6 の計測」）。VRChat、音声認識、読み上げと同時の計測と Linux はまだ |

@@ -1,5 +1,6 @@
-//! Owns the bundled speech.cpp server processes: start, stop, restart and liveness; and
-//! llama.cpp's server for a translation LLM, which the app fetches after consent ([`llama`]).
+//! Owns the bundled speech.cpp server processes: start, stop, restart and liveness. llama.cpp's
+//! server for a translation LLM is hosted apart, by `astarot-llama-server` (#1349), with this
+//! crate's loopback client ([`http`]), start environment ([`devices::command`]) and device rules.
 //!
 //! Codename: Sargatanas (#689; the table is in `docs/voice-stack/project-rename.md`).
 //!
@@ -13,13 +14,11 @@
 //! [`check`]: a run of the command line hands its stdout (the recognized text) to the caller,
 //! which compares it and drops it.
 
-mod http;
-
 pub mod builds;
 pub mod bundle;
 pub mod check;
 pub mod devices;
-pub mod llama;
+pub mod http;
 pub mod server;
 pub mod servers;
 pub mod settings;

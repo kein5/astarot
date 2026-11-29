@@ -225,6 +225,8 @@ jobs:
       - run: cargo test --locked --manifest-path native/net-transport/Cargo.toml
       - run: cargo test --locked --manifest-path native/ops/Cargo.toml
       - run: cargo test --locked --manifest-path native/speech-server/Cargo.toml
+      # llama.cpp's server of a translation LLM, hosted apart from the speech.cpp servers (#1349).
+      - run: cargo test --locked --manifest-path native/llama-server/Cargo.toml
       - run: cargo test --locked --manifest-path native/adapters/Cargo.toml
       - run: cargo test --locked --manifest-path native/ocr-runtime/Cargo.toml
       - run: cargo test --locked --manifest-path native/rvc-runtime/Cargo.toml
