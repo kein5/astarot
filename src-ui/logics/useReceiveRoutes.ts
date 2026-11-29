@@ -14,6 +14,21 @@ import "./setup/useFirstRunSetup";
 // The settings register the answers they take where they are made (ui_config_setter.ts, imported
 // below), and the hotkeys theirs.
 import "./configs/config_page_setter/hotkeys/useHotkeys";
+// The parts of every window that take the core's answers on their own: the start's progress, the
+// version, the folders opened, the network and OSCQuery, the LLM servers, the VR panel, the
+// speakers' names and the flow panel.
+import "./common/useInitProgress";
+import "./common/useIsVrctAvailable";
+import "./common/useComputeMode";
+import "./common/useSoftwareVersion";
+import "./common/useOpenFolder";
+import "./common/useHandleNetworkConnection";
+import "./common/useHandleOscQuery";
+import "./common/useLLMConnection";
+import "./common/useVrPanelPointer";
+import "./common/useSpeakerNames";
+import "./flow/useIoFlow";
+import "./flow/useGpuMemory";
 import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
@@ -26,8 +41,6 @@ import { updateError as updateDownloadError } from "./voice/useModelDownloads";
 import { fail as failTranslationCatalog, send as sendTranslationCatalog } from "./translation/useTranslationCatalog";
 import { fail as failTranscriptionCatalog } from "./transcription/useTranscriptionCatalog";
 import { updateError as updateRuntimeError } from "./voice/useVcRuntimes";
-import * as flow from "./flow/useIoFlow";
-import * as gpuMemory from "./flow/useGpuMemory";
 import { _useBackendErrorHandling } from "./_useBackendErrorHandling";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
 import { useStdoutToPython } from "@useStdoutToPython";
@@ -121,20 +134,12 @@ const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "lo
 
 export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/run/realtime_caption", ns: common, hook_name: "useMessage", method_name: "updateRealtimeCaption" },
-    // Names for the voices speaker diarization tells apart (#447).
-    { endpoint: "/set/data/speaker_names", ns: common, hook_name: "useSpeakerNames", method_name: "updateNames" },
-    { endpoint: "/get/data/io_flow", ns: flow, hook_name: "useIoFlow", method_name: "updateIoFlow" },
-    { endpoint: "/run/io_trace", ns: flow, hook_name: "useIoFlow", method_name: "addIoTrace" },
-    { endpoint: "/get/data/gpu_memory", ns: gpuMemory, hook_name: "useGpuMemory", method_name: "updateGpuMemory" },
     // Talk AI (#388): stopping the answer and ending the user's turn answer true; the status says the
     // rest. Its other answers go to its domain (useTalkAiSession.ts).
     { endpoint: "/set/data/talk_ai_interrupt", ns: null, hook_name: null, method_name: null },
     { endpoint: "/set/data/talk_ai_end_turn", ns: null, hook_name: null, method_name: null },
     // Common
     { endpoint: "/run/feed_watchdog", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/initialization_progress", ns: common, hook_name: "useInitProgress", method_name: "updateInitProgress" },
-    { endpoint: "/run/enable_ai_models", ns: common, hook_name: "useIsVrctAvailable", method_name: "handleAiModelsAvailability" },
-    { endpoint: "/get/data/compute_mode", ns: common, hook_name: "useComputeMode", method_name: "updateComputeMode" },
 
     { endpoint: "/run/update_software", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/audio_device_switched", ns: null, hook_name: null, method_name: null },
@@ -151,13 +156,9 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/run/config_save_recovered", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
     { endpoint: "/run/translation_compute_device_fallback", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
 
-    // VR UI のポインタ位置 (ホバー表示用)。VR ウィンドウへ転送する
-    { endpoint: "/run/vr_panel_pointer", ns: common, hook_name: "useVrPanelPointer", method_name: "forwardVrPanelPointer" },
     // VR UI のウィンドウ開閉の応答 (VR画面が状態を持つので受け取るだけ)
     { endpoint: "/run/vr_panel_windows", ns: null, hook_name: null, method_name: null },
-    // ログウィンドウが視線から外れた・戻った / 呼び戻しの応答
-    { endpoint: "/run/vr_panel_log_out_of_view", ns: common, hook_name: "useVrPanelLogOutOfView", method_name: "updateVrPanelLogOutOfView" },
-    { endpoint: "/run/vr_panel_launcher_intro", ns: common, hook_name: "useVrPanelLauncherIntro", method_name: "updateVrPanelLauncherIntro" },
+    // ログウィンドウの呼び戻しの応答
     { endpoint: "/run/vr_panel_recall_log", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/vr_panel_layout_rendered", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/vr_panel_tooltip", ns: null, hook_name: null, method_name: null },
@@ -172,24 +173,6 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/set/data/settings_window_geometry", ns: null, hook_name: null, method_name: null },
     // The settings window's snapshot, read like the start-up's (receiveLine).
     { endpoint: "/run/settings_snapshot", ns: null, hook_name: null, method_name: null },
-
-    { endpoint: "/run/open_filepath_logs", ns: common, hook_name: "useOpenFolder", method_name: "openedFolder_MessageLogs" },
-    { endpoint: "/run/open_filepath_vocabulary_exports", ns: common, hook_name: "useOpenFolder", method_name: "openedFolder_VocabularyExports" },
-    { endpoint: "/run/open_filepath_config_file", ns: common, hook_name: "useOpenFolder", method_name: "openedFolder_ConfigFile" },
-
-    { endpoint: "/get/data/connected_lmstudio", ns: common, hook_name: "useLLMConnection", method_name: "setConnectionStatus_LMStudio" },
-    { endpoint: "/run/lmstudio_connection", ns: common, hook_name: "useLLMConnection", method_name: "setConnectionStatus_LMStudio" },
-
-    { endpoint: "/get/data/connected_ollama", ns: common, hook_name: "useLLMConnection", method_name: "setConnectionStatus_Ollama" },
-    { endpoint: "/run/ollama_connection", ns: common, hook_name: "useLLMConnection", method_name: "setConnectionStatus_Ollama" },
-
-    // Software Version
-    { endpoint: "/get/data/version", ns: common, hook_name: "useSoftwareVersion", method_name: "updateSoftwareVersion" },
-    // Latest Software Version Info
-    { endpoint: "/run/software_update_info", ns: common, hook_name: "useSoftwareVersion", method_name: "updateSoftwareVersionInfo" },
-
-    { endpoint: "/run/connected_network", ns: common, hook_name: "useHandleNetworkConnection", method_name: "handleNetworkConnection" },
-    { endpoint: "/run/enable_osc_query", ns: common, hook_name: "useHandleOscQuery", method_name: "handleOscQuery" },
 
     // Message (By typing)
     { endpoint: "/run/send_message_box", ns: common, hook_name: "useMessage", method_name: "updateSentMessageLogById" },

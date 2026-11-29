@@ -27,6 +27,10 @@ import * as pendingVoiceRequestModule from "../voice/pendingVoiceRequest.ts";
 import * as realtimeCaptionStateModule from "../transcription/realtimeCaptionState.ts";
 import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
 import { allReceivers, receiverName } from "../state/domainReceivers.ts";
+import * as endpointPrivacy from "../common/endpointPrivacy.ts";
+import * as speakerNames from "../common/speakerNames.ts";
+import * as ioFlow from "../flow/ioFlow.ts";
+import * as gpuMemory from "../flow/gpuMemory.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -75,7 +79,7 @@ interface BridgeOverrides {
 // A notice the routes showed: its text (a translation key, or an element such as TranslatedNotice)
 // and its options, as useNotificationStatus takes them.
 export interface Notice {
-    type: "error" | "warning";
+    type: "error" | "warning" | "success";
     key: ReactNode;
     options: NotificationOptions | undefined;
 }
@@ -161,7 +165,6 @@ export const loadBridgeRoutes = async (
         "./transcription/useRecognitionFix": recognitionFix,
         "./transcription/recognitionFix": recognitionFixes,
     });
-    const feature = (values: Record<string, unknown>) => stubApi({ send, reset: noop, backendStopped: noop, ...values });
     // The real hooks below get their own hook slots, on the same store, so a test can read them
     // without disturbing the routes' render. Their domains register their receivers, lifecycles and
     // polls on that store (state/), where the routes find them.
@@ -222,6 +225,27 @@ export const loadBridgeRoutes = async (
         "../common/ipcClient.ts": { sendCommand: send },
         "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
     });
+    // The parts of every window that take the core's answers on their own (#1326): the real
+    // modules, whose notices the test reads with the others.
+    const outsideNotices = { notices: {
+        error: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "error", key, options }),
+        warning: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "warning", key, options }),
+        success: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "success", key, options }),
+    } };
+    const translator = { t: (key: string) => i18n ? i18n.t(key) : key };
+    const answering: Record<string, unknown> = {};
+    for (const [module, dependencies] of [
+        ["./common/useInitProgress", {}], ["./common/useIsVrctAvailable", {}], ["./common/useComputeMode", {}],
+        ["./common/useSoftwareVersion", {}],
+        ["./common/useOpenFolder", { i18next: translator, "./useNotificationStatus.ts": outsideNotices }],
+        ["./common/useHandleNetworkConnection", { i18next: translator, "./useNotificationStatus.ts": outsideNotices, "./endpointPrivacy": endpointPrivacy }],
+        ["./common/useHandleOscQuery", { "./useNotificationStatus.ts": outsideNotices, "./TranslatedNotice": { TranslatedNotice: "translated-notice" } }],
+        ["./common/useLLMConnection", {}], ["./common/useVrPanelPointer", { "@tauri-apps/api/event": { emit: noop } }],
+        ["./common/useSpeakerNames", { "./speakerNames.ts": speakerNames }],
+        ["./flow/useIoFlow", { "./ioFlow.ts": ioFlow }], ["./flow/useGpuMemory", { "./gpuMemory.ts": gpuMemory }],
+    ] as const) {
+        answering[module] = await loadModule(new URL(`.${module}.ts`, import.meta.url), localRuntime, { "@store": stores, ...dependencies });
+    }
     // The hotkeys, which take the answers of their keys (#1326).
     const hotkeys = await loadModule<typeof import("../configs/config_page_setter/hotkeys/useHotkeys.ts")>(
         new URL("../configs/config_page_setter/hotkeys/useHotkeys.ts", import.meta.url), localRuntime, {
@@ -239,8 +263,7 @@ export const loadBridgeRoutes = async (
         "./voice/useStopVoice": stopVoice, "./talk_ai/useTalkAiSession": talkAi,
         "./voice/useSpeechServers": speech, "./voice/useModelDownloads": downloads, "./voice/useVcRuntimes": runtimes,
         "./translation/useTranslationCatalog": translationCatalog, "./transcription/useTranscriptionCatalog": transcriptionCatalog,
-        "./flow/useIoFlow": { useIoFlow: () => feature({}) },
-        "./flow/useGpuMemory": { useGpuMemory: () => feature({}) },
+        ...answering,
         "./_useBackendErrorHandling": errors,
         "./configs/config_page_setter/ui_config_setter": settings,
         "./configs/config_page_setter/hotkeys/useHotkeys": hotkeys,
