@@ -33,6 +33,7 @@ async function load(context: TestContext) {
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/lead/Lead": { Lead: "lead" },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const props = (current: Current, more: Partial<Props> = {}): Props => ({
@@ -41,6 +42,7 @@ async function load(context: TestContext) {
         monitor: { current: { state: "ok", data: "" }, set: () => {}, list: async () => [] },
         position: { current: { state: "ok", data: "center" }, set: () => {} },
         peek: async () => undefined,
+        supported: true,
         ...more,
     });
     const render = (given: Props): TreeNode => runtime.render(module.TrayCompanionSettings, given);
@@ -237,11 +239,12 @@ test("the section reads the switch, the edge and the monitor from the tray compa
     };
     const invoked: string[] = [];
     const module = await loadModule<typeof import("./TrayCompanion.tsx")>(new URL("./TrayCompanion.tsx", import.meta.url), runtime, {
-        "@tauri-apps/api/core": { invoke: async (command: string) => { invoked.push(command); return []; } },
+        "@tauri-apps/api/core": { invoke: async (command: string) => { invoked.push(command); return command === "companion_hexagram_supported" ? true : []; } },
         "@logics_configs": { useTrayCompanion: () => settings },
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/lead/Lead": { Lead: "lead" },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const tree = runtime.render(module.TrayCompanion, {});
@@ -254,7 +257,11 @@ test("the section reads the switch, the edge and the monitor from the tray compa
     props.position.set("start");
     await props.peek();
     assert.deepEqual(calls, ["toggle", "edge top", "monitor \\\\.\\DISPLAY2", "position start"]);
-    assert.deepEqual(invoked, ["companion_monitors", "companion_peek"]);
+    // The app is asked once whether the hexagram can come out here (#1503).
+    assert.deepEqual(invoked, ["companion_hexagram_supported", "companion_monitors", "companion_peek"]);
+    assert.equal(props.supported, null, "nothing is said before the app answers");
+    await flush();
+    assert.equal((runtime.render(module.TrayCompanion, {}).props as Props).supported, true);
     assert.equal(props.edge.current, settings.currentTrayCompanionEdge);
     assert.equal(props.monitor.current, settings.currentTrayCompanionMonitor);
     assert.equal(props.position.current, settings.currentTrayCompanionPosition);
@@ -296,4 +303,20 @@ test("while it is on, a button shows where the hexagram is", async context => {
     await button.props.onclickFunction();
     assert.equal(peeked, 1);
     assert.deepEqual(flat(s.render(s.props({ state: "ok", data: false }))).filter(item => typeof item.type === "function"), [], "off: nothing to show");
+});
+
+// #1503: where the hexagram cannot come out (native Wayland), a warning under the switch says so
+// and what still works, whether the switch is on or not; nothing is said until the app has said.
+test("where the hexagram cannot come out, a warning under its switch says so", async context => {
+    const s = await load(context);
+    for (const data of [false, true]) {
+        const [, toggle, readout] = flat(s.render(s.props({ state: "ok", data }, { supported: false })));
+        assert.equal(toggle.type, "switch");
+        assert.equal(readout.type, "readout");
+        assert.equal(readout.props.tone, "warning");
+        assert.equal(flat(readout)[0].props.children, "config_page.appearance.tray_companion_hexagram.unsupported");
+    }
+    for (const supported of [true, null]) {
+        assert.ok(!flat(s.render(s.props({ state: "ok", data: false }, { supported }))).some(item => item.type === "readout"), String(supported));
+    }
 });

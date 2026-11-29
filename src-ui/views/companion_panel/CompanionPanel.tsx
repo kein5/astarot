@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useI18n } from "@useI18n";
 import { companionBridge, type CompanionBridge } from "../../logics/companion/bridge.ts";
-import { actionFor, MAIN_SCREEN_ORDER, panelState, switchLabelKey, type CompanionStatus, type PhraseButton, type Switch as SwitchState } from "../../logics/companion/status.ts";
+import { actionFor, MAIN_SCREEN_ORDER, onCount, panelState, switchLabelKey, type CompanionStatus, type PhraseButton, type Switch as SwitchState } from "../../logics/companion/status.ts";
 import { savedPhraseNumber } from "../../logics/savedPhrases/savedPhrases.ts";
 import { applyThemeTokens, themeSetting, themeTokens } from "../../logics/theme/themes.ts";
 import { startupTheme } from "../../logics/theme/startupTheme.ts";
@@ -60,7 +60,7 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                 <h1 id={titleId} className={styles.title}>ASTAROT</h1>
                 <p role="status" className={styles.state} data-state={state}>
                     <span className={styles.dot} aria-hidden="true" />
-                    {t(`companion.state_${state}`)}
+                    {t(`companion.state_${state}`, { count: onCount(status) })}
                 </p>
             </header>
             {/* While a Talk AI conversation is open: what it sends, and how to end it (#1501). */}

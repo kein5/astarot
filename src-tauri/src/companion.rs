@@ -1133,9 +1133,123 @@ pub(crate) fn install_tray(app: &AppHandle) -> Result<(), String> {
 fn make_handle(app: &AppHandle) -> Result<(), String> {
     // The hexagram's window is made hidden; it shows only while the hexagram is out.
     if app.get_webview_window(HANDLE).is_none() {
-        build_handle(app).map_err(|error| error.to_string())?;
+        let handle = build_handle(app).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        windows_focus::keep_away(&handle);
+        #[cfg(not(windows))]
+        let _ = handle;
     }
     Ok(())
+}
+
+/// Whether the hexagram can come out on this desktop (#1503). It watches the pointer outside the
+/// app's windows, which native Wayland does not let a client read; there the settings say so, and
+/// the tray icon and the control panel work as everywhere. X11 and XWayland (the AppImage on a
+/// Wayland desktop) can, as Windows can.
+fn hexagram_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        !crate::quick_chat::native_wayland()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// The settings page asks whether the hexagram can come out here (#1503).
+#[tauri::command]
+pub fn companion_hexagram_supported(window: WebviewWindow) -> Result<bool, String> {
+    if !crate::settings_window::main_or_settings(window.label()) {
+        return Err("companion_forbidden".into());
+    }
+    Ok(hexagram_supported())
+}
+
+/// Windows: the hexagram is pressed without taking the keyboard from the game (#1503, Issue #355
+/// constraint 2). The window is made unfocusable, yet WebView2 activated it when it was pressed,
+/// and the game lost the keyboard. Its window now answers the press that would activate it with
+/// "do not activate", and should it be activated all the same (WebView2 handles the press in a
+/// window of its own), it gives the foreground back at once to the window that had it before the
+/// press. The control panel, the main window and the settings window, which a press of the
+/// hexagram opens, take the foreground as they did: they are other windows, and the hexagram only
+/// gives back a foreground it holds itself.
+#[cfg(windows)]
+mod windows_focus {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use tauri::WebviewWindow;
+
+    type Window = *mut c_void;
+    type SubclassProc = unsafe extern "system" fn(Window, u32, usize, isize, usize, usize) -> isize;
+
+    #[link(name = "comctl32")]
+    unsafe extern "system" {
+        fn SetWindowSubclass(window: Window, proc: SubclassProc, id: usize, data: usize) -> i32;
+        fn DefSubclassProc(window: Window, message: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetForegroundWindow() -> Window;
+        fn SetForegroundWindow(window: Window) -> i32;
+        fn PostMessageW(window: Window, message: u32, wparam: usize, lparam: isize) -> i32;
+        fn IsWindow(window: Window) -> i32;
+    }
+
+    const WM_ACTIVATE: u32 = 0x0006;
+    const WM_MOUSEACTIVATE: u32 = 0x0021;
+    const WA_INACTIVE: usize = 0;
+    const MA_NOACTIVATE: isize = 3;
+    /// Posted to itself when it was activated: give the foreground back once the press is handled.
+    const WM_GIVE_BACK: u32 = 0x8000 + 0x355;
+    const SUBCLASS_ID: usize = 0x355;
+
+    /// The window that had the foreground when the hexagram was last pressed: the game, as a rule.
+    static BEFORE: AtomicIsize = AtomicIsize::new(0);
+
+    pub(super) fn keep_away(handle: &WebviewWindow) {
+        if let Ok(window) = handle.hwnd() {
+            // SAFETY: the handle is this process's own live window, and the procedure outlives it
+            // (a function of the program). comctl32 version 6 is the app's, as Tauri's windows
+            // subclass theirs the same way.
+            unsafe { SetWindowSubclass(window.0, keep_away_proc, SUBCLASS_ID, 0) };
+        }
+    }
+
+    unsafe extern "system" fn keep_away_proc(window: Window, message: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+        match message {
+            WM_MOUSEACTIVATE => {
+                // Pressed: keep which window has the foreground, and do not take it.
+                // SAFETY: no precondition.
+                let before = unsafe { GetForegroundWindow() };
+                if !before.is_null() && before != window {
+                    BEFORE.store(before as isize, Ordering::Relaxed);
+                }
+                MA_NOACTIVATE
+            }
+            WM_ACTIVATE if wparam & 0xffff != WA_INACTIVE => {
+                // Activated all the same: give the foreground back after this message.
+                // SAFETY: the window is this procedure's own.
+                unsafe { PostMessageW(window, WM_GIVE_BACK, 0, 0) };
+                // SAFETY: the arguments are the ones this message came with.
+                unsafe { DefSubclassProc(window, message, wparam, lparam) }
+            }
+            WM_GIVE_BACK => {
+                let before = BEFORE.load(Ordering::Relaxed) as Window;
+                // Only a foreground the hexagram holds itself: a panel or window it opened keeps it.
+                // SAFETY: GetForegroundWindow and IsWindow have no precondition; SetForegroundWindow
+                // is given a window that still exists, and the app holds the foreground then.
+                unsafe {
+                    if GetForegroundWindow() == window && !before.is_null() && IsWindow(before) != 0 {
+                        SetForegroundWindow(before);
+                    }
+                }
+                0
+            }
+            // SAFETY: the arguments are the ones this message came with.
+            _ => unsafe { DefSubclassProc(window, message, wparam, lparam) },
+        }
+    }
 }
 
 /// The hexagram's window goes. Waits until it has gone, up to [`GONE_WITHIN`]: turned on again at

@@ -79,7 +79,8 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
 test("the panel shows the switches as the main window reports them, in its language", async context => {
     const s = await setup(context);
     assert.deepEqual(s.languages, ["ja"]);
-    assert.equal(s.stateText(), "companion.state_idle");
+    // Translation is on: the app is in use, though the microphone is off (#1503).
+    assert.equal(s.stateText(), "companion.state_active");
     assert.equal(s.row(MIC).value.on, false);
     assert.equal(s.row(TRANSLATION).value.on, true);
     assert.equal(s.row(MIC).disabled, false);
@@ -156,7 +157,36 @@ test("a switch asks the main window and changes only when the new state comes ba
     assert.ok(changed);
     await changed();
     assert.equal(s.row(MIC).value.on, true);
-    assert.equal(s.stateText(), "companion.state_listening");
+    assert.equal(s.stateText(), "companion.state_active");
+});
+
+// #1503: the panel's state says whether any of the six switches is on, not only the microphone.
+test("the panel says in use while any switch is on, and all off only when none is", async context => {
+    const s = await setup(context, { ...ready, translation: { on: false, pending: false } });
+    assert.equal(s.stateText(), "companion.state_idle");
+    s.set({ ...ready, translation: { on: false, pending: false }, listening: { on: true, pending: false } } as Status);
+    const changed = s.callbacks.changed;
+    assert.ok(changed);
+    await changed();
+    assert.equal(s.stateText(), "companion.state_active", "listening alone is in use");
+    const state = findIn(s.render(), node => node.props?.role === "status");
+    assert.equal(state.props["data-state"], "active");
+});
+
+// #1503: where a theme token is missing, the panel falls back to the brand's Dark Plum and Lilac,
+// the values of variables.css, not the navy of the palette before the brand; its corners are a
+// dialog's (12px, DESIGN.md rounded.dialog).
+test("the panel's fallback colours are the theme's own values, and its corners a dialog's", () => {
+    const css = readFileSync(new URL("./CompanionPanel.css.ts", import.meta.url), "utf8");
+    const tokens = readFileSync(new URL("../app/_index_css/variables.css", import.meta.url), "utf8");
+    const fallbacks = [...css.matchAll(/fallbackVar\(vars\.(\w+), "([^"]+)"\)/g)];
+    assert.ok(fallbacks.length >= 10);
+    for (const [, name, value] of fallbacks) {
+        const declared = new RegExp(`--${name}:\\s*([^;]+);`).exec(tokens)?.[1].trim();
+        assert.equal(value.toLowerCase(), declared?.toLowerCase(), name);
+    }
+    assert.match(css, /borderRadius: "12px"/);
+    assert.doesNotMatch(css, /#0f1622|#5b92ff|#1a2333|#3a4a63|#edf3ff|#bccde2/i);
 });
 
 test("until the backend is ready the switches cannot be used", async context => {

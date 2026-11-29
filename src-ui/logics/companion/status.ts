@@ -101,8 +101,10 @@ export const SWITCH_IDS: Record<Feature, string> = {
 export const switchLabelKey = (feature: Feature) => `main_page.${SWITCH_IDS[feature]}`;
 export const edgeAction = (edge: Edge): EdgeAction => `edge_${edge}`;
 
-// What the panel shows as the state of the app as a whole.
-export type PanelState = "starting" | "listening" | "idle";
+// What the panel shows as the state of the app as a whole: starting, some of the six switches on
+// (active), or all off (#1503). It said idle while the microphone was off, also with listening,
+// text to speech, the voice changer or chat reading on.
+export type PanelState = "starting" | "active" | "idle";
 
 const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.data === true, pending: value?.state === "pending", blocked });
 
@@ -146,8 +148,12 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
 });
 export const panelState = (status: CompanionStatus | null): PanelState => {
     if (!status?.ready) return "starting";
-    return status.mic.on ? "listening" : "idle";
+    return onCount(status) > 0 ? "active" : "idle";
 };
+
+// How many of the six switches are on: the panel says it beside its state (#1503).
+export const onCount = (status: CompanionStatus | null): number =>
+    status ? FEATURES.filter(feature => status[feature]?.on === true).length : 0;
 
 export type Toggles = {
     toggleTranscriptionSend: () => void;

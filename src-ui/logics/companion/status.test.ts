@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { actionFor, companionReport, edgeAction, FEATURES, NO_TALK_AI, panelState, runAction, SWITCH_IDS, TALK_AI_ACTIONS, TURN_ACTIONS, turnAction, WHEEL_HINT_SEEN } from "./status.ts";
+import { actionFor, companionReport, edgeAction, FEATURES, NO_TALK_AI, onCount, panelState, runAction, SWITCH_IDS, TALK_AI_ACTIONS, TURN_ACTIONS, turnAction, WHEEL_HINT_SEEN } from "./status.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
 const t = (key: string) => `t:${key}`;
@@ -39,13 +39,19 @@ test("a switch whose main switch is greyed out is reported as such, the others a
     assert.deepEqual(FEATURES.filter(feature => report[feature].blocked), ["mic", "tts"]);
 });
 
-test("the panel says starting until the backend is ready, then whether the microphone listens", () => {
+// #1503: in use while any of the six switches is on; it said idle while the microphone was off.
+test("the panel says starting until the backend is ready, then whether any switch is on", () => {
     assert.equal(panelState(null), "starting");
     // Test data: a state with only what the panel reads.
-    const state = (ready: boolean, on: boolean) => unchecked<Parameters<typeof panelState>[0]>({ ready, mic: { on } });
-    assert.equal(panelState(state(false, true)), "starting");
-    assert.equal(panelState(state(true, true)), "listening");
-    assert.equal(panelState(state(true, false)), "idle");
+    const state = (ready: boolean, on: Partial<Record<(typeof FEATURES)[number], boolean>>) =>
+        unchecked<Parameters<typeof panelState>[0]>({ ready, ...Object.fromEntries(FEATURES.map(feature => [feature, { on: on[feature] === true }])) });
+    assert.equal(panelState(state(false, { mic: true })), "starting");
+    assert.equal(panelState(state(true, { mic: true })), "active");
+    assert.equal(panelState(state(true, { listening: true })), "active", "listening with the microphone off");
+    assert.equal(panelState(state(true, { rvc: true, ocr: true })), "active");
+    assert.equal(panelState(state(true, {})), "idle");
+    assert.equal(onCount(state(true, { tts: true, rvc: true, ocr: true })), 3);
+    assert.equal(onCount(null), 0);
 });
 
 test("each of the six switches has its action, and only those run", () => {
