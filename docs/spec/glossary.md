@@ -27,6 +27,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Subtitle overlay | The display that shows the conversation in your VR view (single line, multiple lines) | `overlay_small_log`, `overlay_large_log` |
 | VR UI | The wrist launcher and windows you operate inside VR | `vr_panel` |
 | Quick Chat | An input-only window that opens with a hotkey | `quick_chat` |
+| Saved phrases | An experimental feature: eight slots of text, each sent as typed text from its hotkey or the hexagram overlay's control panel (#445) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8` |
 | OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `tinyoscquery` |
 | VRC mic mute sync | The feature that does not send microphone recognition results while you are muted in VRChat | `vrc_mic_mute_sync` |
 | Mic word filter | The feature that does not send recognition results containing words you listed | `mic_word_filter` |
@@ -60,6 +61,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 字幕オーバーレイ | VRの視界に会話を出す表示（一行・複数行） | `overlay_small_log`、`overlay_large_log` |
 | VR UI | VRの中で操作する手首のランチャーとウィンドウ | `vr_panel` |
 | チャット入力の小窓 | ホットキーで開く入力専用のウィンドウ | `quick_chat` |
+| 定型文 | 実験的機能。8つの文の枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから、入力と同じように送る（#445） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8` |
 | OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `tinyoscquery` |
 | VRCマイクミュート同期 | VRChatでミュートしている間、マイクの認識結果を送らない機能 | `vrc_mic_mute_sync` |
 | ワードフィルター | 指定した語を含む認識結果を送らない機能 | `mic_word_filter` |

@@ -471,6 +471,84 @@ fn credentials(name: &'static str) -> Check {
     })
 }
 
+/// The saved phrases' slots (#445). Each id is also the slot's action in `HOTKEYS` and in the
+/// tray companion's control panel; both speak and send the slot's phrase as typed text is.
+pub const SAVED_PHRASE_IDS: [&str; 8] = [
+    "saved_phrase_1",
+    "saved_phrase_2",
+    "saved_phrase_3",
+    "saved_phrase_4",
+    "saved_phrase_5",
+    "saved_phrase_6",
+    "saved_phrase_7",
+    "saved_phrase_8",
+];
+
+/// The longest saved phrase, in characters. The chatbox shows 144; the cap only keeps
+/// `config.json` small.
+pub const SAVED_PHRASE_MAX_CHARS: usize = 500;
+
+/// The hotkeys' actions: the fixed ones, then one per saved phrase (#445).
+const HOTKEY_ACTIONS: [&str; 9] = [
+    "open_quick_chat",
+    "toggle_vrct_visibility",
+    "toggle_translation",
+    "toggle_transcription_send",
+    "toggle_transcription_receive",
+    "stop_voice",
+    "toggle_voice_mute",
+    "toggle_tts",
+    "toggle_rvc",
+];
+
+fn hotkeys_default() -> Value {
+    Value::Object(HOTKEY_ACTIONS.iter().chain(SAVED_PHRASE_IDS.iter()).map(|id| (id.to_string(), Value::Null)).collect())
+}
+
+fn saved_phrases_default() -> Value {
+    Value::Object(SAVED_PHRASE_IDS.iter().map(|id| (id.to_string(), json!({ "text": "" }))).collect())
+}
+
+/// One slot of `SAVED_PHRASES`: `{"text": phrase}`, the phrase at most
+/// [`SAVED_PHRASE_MAX_CHARS`] characters without control characters (the field is one line).
+/// Empty is a slot with no phrase.
+fn saved_phrase(value: &Value) -> Option<Value> {
+    let text = value.as_object()?.get("text")?.as_str()?;
+    (text.chars().count() <= SAVED_PHRASE_MAX_CHARS && !text.chars().any(char::is_control)).then(|| json!({ "text": text }))
+}
+
+/// `SAVED_PHRASES`: `{slot id: {"text": phrase}}` (#445). A request changes the slots it names
+/// and keeps the others, as `HOTKEYS` does; a slot the core does not know or a phrase
+/// [`saved_phrase`] refuses refuses the whole request. A saved file keeps the slots it can read:
+/// a slot the core does not know is left out, and one it cannot read is empty.
+fn saved_phrases() -> Check {
+    validated(|value, ctx| {
+        let value = value.as_object()?;
+        let current = ctx.get("SAVED_PHRASES");
+        let mut new = Map::new();
+        for id in SAVED_PHRASE_IDS {
+            let kept = current.get(id).and_then(saved_phrase).unwrap_or_else(|| json!({ "text": "" }));
+            new.insert(id.to_string(), kept);
+        }
+        for (id, given) in value {
+            if !SAVED_PHRASE_IDS.contains(&id.as_str()) {
+                if ctx.loading {
+                    continue;
+                }
+                return None;
+            }
+            match saved_phrase(given) {
+                Some(phrase) => {
+                    new.insert(id.clone(), phrase);
+                }
+                None if ctx.loading => {}
+                None => return None,
+            }
+        }
+        Some(Value::Object(new))
+    })
+}
+
 fn hotkeys() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
@@ -488,11 +566,13 @@ fn hotkeys() -> Check {
     })
 }
 
-/// Experimental features the user turns on one by one ([`src-python/models/experimental_features.py`],
-/// Issue #361). The Python backend and the UI list the same ids; a backend test keeps them equal.
+/// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
+/// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
+/// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
+/// `saved_phrases` is #445.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai", "saved_phrases"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -659,6 +739,7 @@ pub fn keys() -> Vec<Key> {
         key("MIC_AVG_LOGPROB", num_in(-2.0, 0.0)),
         key("MIC_NO_SPEECH_PROB", num_in(0.0, 1.0)),
         immediate("HOTKEYS", hotkeys()),
+        immediate("SAVED_PHRASES", saved_phrases()),
         immediate("EXPERIMENTAL_FEATURES", experimental_features()),
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
@@ -938,11 +1019,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MIC_MAX_PHRASES", json!(10)),
         ("MIC_AVG_LOGPROB", json!(-0.8)),
         ("MIC_NO_SPEECH_PROB", json!(0.6)),
-        ("HOTKEYS", json!({
-            "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null,
-            "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null,
-            "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null,
-        })),
+        ("HOTKEYS", hotkeys_default()),
+        ("SAVED_PHRASES", saved_phrases_default()),
         ("EXPERIMENTAL_FEATURES", experimental_features_default()),
         ("TALK_AI_PROVIDER", json!("openai")),
         ("TALK_AI_SCREEN_INTERVAL_MS", json!(1000)),

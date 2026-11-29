@@ -31,9 +31,31 @@ export const dot = style({
 
 globalStyle(`${state}[data-state="listening"] ${dot}`, { background: fallbackVar(vars.primary_400_color, "#5b92ff") });
 
-// The main screen's six switches (#1235). The window is sized to hold them; should a font need more
-// room, the list scrolls and the buttons below stay in sight.
-export const switches = style({ display: "flex", flexDirection: "column", gap: ".6rem", flexShrink: 1, minHeight: 0, overflowY: "auto" });
+// The switches and the saved phrases under them. The window is sized to hold the six switches; the
+// phrases (#445), or a font that needs more room, make this part scroll, and the buttons below stay
+// in sight.
+export const body = style({ display: "flex", flexDirection: "column", gap: "1.2rem", flexShrink: 1, minHeight: 0, overflowY: "auto" });
+
+// The main screen's six switches (#1235).
+export const switches = style({ display: "flex", flexDirection: "column", gap: ".6rem" });
+
+// The saved phrases with words in them (#445), under their heading.
+export const phrases = style({ display: "flex", flexDirection: "column", gap: ".6rem" });
+
+export const phrasesTitle = style({
+    margin: 0, fontSize: "1.3rem", fontWeight: 600, color: fallbackVar(vars.dark_400_color, "#bccde2"),
+});
+
+export const phraseList = style({ display: "flex", flexDirection: "column", gap: ".6rem", margin: 0, padding: 0, listStyle: "none" });
+
+// One phrase: its number, then its words on one line, cut at the end.
+export const phrase = style({ display: "flex", alignItems: "center", gap: ".8rem", width: "100%", justifyContent: "flex-start", textAlign: "start" });
+
+export const phraseNumber = style({
+    flexShrink: 0, minWidth: "1.6rem", fontVariantNumeric: "tabular-nums", color: fallbackVar(vars.dark_400_color, "#bccde2"),
+});
+
+export const phraseLabel = style({ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" });
 
 // A row is the label of the kit's switch at its end: pressing anywhere on it presses the switch.
 // Its words dim as the switch does; the kit's switch dims itself while it cannot be used.

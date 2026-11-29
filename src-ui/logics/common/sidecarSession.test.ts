@@ -403,7 +403,7 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     let receive: () => Promise<unknown> = async () => { throw new TypeError("receive is not a function"); };
     let request: unknown;
     const hot = await loadModule<typeof import("../../views/app/_app_controllers/GlobalHotKeyController.tsx")>(new URL("../../views/app/_app_controllers/GlobalHotKeyController.tsx", import.meta.url), hotRuntime, {
-        "@logics_common": common, "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {} },
+        "@logics_common": common, "@logics_configs": { useExperimentalFeature: () => false, useHotkeys: () => ({ currentHotkeys: { data: {} },
             registerShortcuts: () => shortcuts.push("register"), unregisterAll: () => shortcuts.push("unregister") }) },
         "@store": { useStore_IsHotkeysPageOpen: () => ({ currentIsHotkeysPageOpen: { data: false } }) },
     });

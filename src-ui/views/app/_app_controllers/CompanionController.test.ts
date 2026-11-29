@@ -6,6 +6,7 @@ import { flush } from "../../../logics/test/bridgeHarness.ts";
 import * as status from "../../../logics/companion/status.ts";
 import * as voice from "../../../logics/voice/voiceActions.ts";
 import * as switchBlocks from "../../../logics/main/switchBlocks.ts";
+import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import type { CompanionStatus } from "../../../logics/companion/status.ts";
 
 // What the controller hands the native commands it calls.
@@ -32,6 +33,9 @@ interface State {
     hinted: boolean;
     hintedSaved: unknown[];
     theme: unknown;
+    // SAVED_PHRASES as the settings hold it, and whether their experimental feature is on (#445).
+    phrases: unknown;
+    phrasesOn: boolean;
     tray: boolean;
 }
 
@@ -40,7 +44,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         toggles: string[] = [], notices: [string, unknown][] = [];
     const state: State = { on, ready: false, mic: { state: "ok", data: false }, request: null, setup: null, blocks: {}, notice: null,
         startup: "running", queue: [], quits: 0, edge: "right", edgeSaved: [], monitor: "", monitorSaved: [],
-        hinted: false, hintedSaved: [], theme: null,
+        hinted: false, hintedSaved: [], theme: null, phrases: null, phrasesOn: false,
         // Whether the app has a tray icon to put the main window away in.
         tray: true };
     const store: { companion_hide?: () => Promise<void> } = {};
@@ -61,7 +65,8 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
             useWindow: () => ({ asyncQuitApp: () => { state.quits++; } }),
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
         "@logics_configs": { useAppearance: () => ({ currentTheme: { state: "ok", data: state.theme } }),
-            useExperimentalFeature: (id: string) => id === "tray_companion" && state.on,
+            useSavedPhrases: () => ({ currentSavedPhrases: { state: "ok", data: state.phrases } }),
+            useExperimentalFeature: (id: string) => (id === "tray_companion" && state.on) || (id === "saved_phrases" && state.phrasesOn),
             useExperimentalFeatures: () => ({ currentTrayCompanionEdge: { state: "ok", data: state.edge },
                 setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
                 currentTrayCompanionMonitor: { state: "ok", data: state.monitor },
@@ -301,4 +306,27 @@ test("a failed start asks for the main window even before the settings arrive", 
     await s.render();
     assert.equal(s.of("companion_show_main").length, 1);
     assert.deepEqual(s.of("companion_set"), []);
+});
+
+// #445: the panel offers the saved phrases with words in them, and a phrase pressed there is sent by
+// the main window's sender, as a hotkey's is. A phrase is not a switch: no answer is waited for.
+test("the saved phrases reach the panel by their words, and one pressed there is sent as typed text", async context => {
+    const s = await setup(context, { on: true });
+    s.state.ready = true;
+    s.state.phrases = { saved_phrase_1: { text: "  こんにちは \u3000 はじめまして " }, saved_phrase_2: { text: " " },
+        saved_phrase_4: { text: "マイクないです" } };
+    await s.render();
+    assert.deepEqual(s.published().phrases, [], "their experimental feature off: the panel offers none");
+    s.state.phrasesOn = true;
+    await s.render();
+    assert.deepEqual(s.published().phrases, [
+        { id: "saved_phrase_1", label: "こんにちは はじめまして" }, { id: "saved_phrase_4", label: "マイクないです" }]);
+    const sent: string[] = [];
+    savedPhraseActions.send = id => { sent.push(id); return true; };
+    context.onTestFinished(() => { savedPhraseActions.send = null; });
+    s.state.queue.push("saved_phrase_4", "saved_phrase_9");
+    await s.listener("companion-requested")();
+    assert.deepEqual(sent, ["saved_phrase_4"], "only a slot the app knows is asked for");
+    assert.deepEqual(s.toggles, []);
+    assert.deepEqual(s.of("companion_show_main"), [], "the main window stays where it is");
 });

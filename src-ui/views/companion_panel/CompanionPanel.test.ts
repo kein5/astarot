@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
-import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn } from "../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn, componentName, componentOf } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
@@ -21,6 +21,8 @@ const ready: {
     language: string;
     theme?: ThemeSetting | null;
     menu: { start: string; stop: string; panel: string; main: string; quit: string };
+    // The saved phrases with words in them (#445).
+    phrases?: { id: string; label: string }[];
 } = { ready: true, mic: { on: false, pending: false }, translation: { on: true, pending: false }, language: "ja", theme: null,
     menu: { start: "s", stop: "s", panel: "p", main: "m", quit: "q" } };
 
@@ -274,4 +276,34 @@ test("opening focuses the first switch, a change does not, and an older read nev
     answers[2].resolve(ready);
     await flush();
     assert.equal(focused, 1);
+});
+
+// #445: under the switches, the saved phrases with words in them; each button sends its phrase.
+test("the saved phrases are offered under the switches, and each asks the main window to send its own", async context => {
+    const phrases = [{ id: "saved_phrase_2", label: "こんにちは" }, { id: "saved_phrase_5", label: "マイクないです、文字で話します" }];
+    const s = await setup(context, { ...ready, phrases });
+    const rows = () => nodesIn(s.render()).filter(node => componentName(node) === "PhraseRow");
+    assert.deepEqual(rows().map(node => [node.props.phrase.id, node.props.disabled]), [["saved_phrase_2", false], ["saved_phrase_5", false]]);
+    const heading = findIn(s.render(), node => node.type === "h2");
+    assert.equal(heading.props.children, "companion.saved_phrases");
+    rows()[1].props.onClick();
+    await flush();
+    assert.deepEqual(s.requests, ["saved_phrase_5"]);
+    // The button is named by what it does with the whole phrase, and shows its slot's number.
+    const named = (key: string, options?: Record<string, unknown>) => `${key}:${JSON.stringify(options ?? {})}`;
+    const button = findIn(hooks().render(componentOf(rows()[0]), { ...rows()[0].props, t: named }), node => node.type === kitStandIns.Button);
+    assert.equal(button.props["aria-label"], "companion.saved_phrase_send:{\"number\":2,\"text\":\"こんにちは\"}");
+    assert.equal(button.props.title, "こんにちは");
+    assert.equal(button.props.children[0].props.children, 2);
+});
+
+test("without a saved phrase there is no heading for them", async context => {
+    const s = await setup(context, ready);
+    assert.equal(find(s.render(), node => node.type === "h2"), null);
+});
+
+test("until the backend is ready a saved phrase cannot be sent", async context => {
+    const s = await setup(context, { ...ready, ready: false, phrases: [{ id: "saved_phrase_1", label: "hi" }] });
+    const row = findIn(s.render(), node => componentName(node) === "PhraseRow");
+    assert.equal(row.props.disabled, true);
 });
