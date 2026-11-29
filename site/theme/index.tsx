@@ -80,6 +80,7 @@ const FOOTER = {
     message: 'ASTAROT (formerly VRCT-VOX) is an unofficial derivative of VRCT. It is not affiliated with VRChat Inc.',
     copyright: 'MIT License · The original VRCT copyright notice is retained',
     privacy: 'Privacy',
+    codeSigning: 'Code signing policy',
     license: 'License and credits',
     links: 'About the guide',
   },
@@ -87,6 +88,7 @@ const FOOTER = {
     message: 'ASTAROT（旧名VRCT-VOX）はVRCTの非公式な派生版です。VRChat Inc.とは関係ありません。',
     copyright: 'MIT License · 元のVRCTの著作権表示を保持しています',
     privacy: 'プライバシー',
+    codeSigning: 'コード署名のポリシー',
     license: 'ライセンスと謝辞',
     links: 'ガイドについて',
   },
@@ -99,6 +101,7 @@ function SiteFooter({ home = false }: { home?: boolean }) {
     <footer className="site-footer">
       <nav aria-label={words.links}>
         <a href={withBase(`/${lang}/guide/privacy`)}>{words.privacy}</a>
+        <a href={withBase(`/${lang}/guide/code-signing`)}>{words.codeSigning}</a>
         <a href={withBase(`/${lang}/guide/license`)}>{words.license}</a>
       </nav>
       {home && (
