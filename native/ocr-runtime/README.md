@@ -45,9 +45,11 @@ pixels; `Debug` output of words, messages and pictures shows sizes only.
 - X11 is spoken directly (`x11rb`) instead of through `libX11` with ctypes. A vanished
   window or a lost server is an error value; there is no Xlib error handler that could
   exit the process.
-- The OpenVR client library is loaded at run time: `ASTAROT_OPENVR_API` (or its legacy name `VRCT_OPENVR_API`), else
-  `openvr_api.dll` / `libopenvr_api.so` beside the executable, else by name. The
-  interface versions are those of pyopenvr 2.12.1401 (`IVRCompositor_029`,
+- The OpenVR client library is loaded at run time, from where `astarot-openvr-client` looks
+  for it for the whole process: `ASTAROT_OPENVR_API` (or its legacy name `VRCT_OPENVR_API`),
+  else `openvr_api.dll` / `libopenvr_api.so` beside the executable, else the library the app
+  ships (`_internal/openvr`), else by name. The check before reading loads it once and keeps
+  it (#1347). The interface versions are those of pyopenvr 2.12.1401 (`IVRCompositor_029`,
   `IVRSystem_023`). Their functions are called by position; each position is declared
   with its function's name (`astarot_openvr_client::fn_table!`) and checked against
   pyopenvr's tables (`native/openvr-client/tests/data/pyopenvr_fn_tables.json`).

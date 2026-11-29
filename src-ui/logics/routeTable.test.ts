@@ -9,6 +9,8 @@ import { keepRecentLogs } from "./common/messageLogLimit.ts";
 import { atom } from "jotai/vanilla";
 import { NONE, RECEIVE_ONLY, notices, receivers, requests, uiOnly } from "./test/ipcReference.ts";
 import { loadRecordedRoutes } from "./test/routeRecorder.ts";
+import { coreAnswerOf } from "./test/coreAnswers.ts";
+import { ANSWER_CODECS } from "./ipc/codecs/index.ts";
 
 test("the reference lists the requests, the notices and the UI's own routes", () => {
     // A heading or table that changes shape would empty a set and pass every route below.
@@ -62,7 +64,8 @@ test("an answer of 200 goes to its route's receiver with its result", async () =
         if (hook_name === null || method_name === null || url_method_name !== undefined) continue;
         routed++;
         r.clear();
-        const result = { answer: endpoint };
+        // An answer the UI checks (logics/ipc/codecs) has the core's shape; any other is passed as it is.
+        const result = Object.hasOwn(ANSWER_CODECS, endpoint) ? coreAnswerOf(endpoint) : { answer: endpoint };
         r.receive(endpoint, 200, result);
         // The model downloads' acknowledgements are told which request they answer.
         const expected = hook_name === "useModelDownloads" && method_name.startsWith("acknowledge") ? [result, endpoint] : [result];
@@ -70,6 +73,19 @@ test("an answer of 200 goes to its route's receiver with its result", async () =
     }
     assert.ok(routed > 300, String(routed));
     assert.deepEqual(missed, []);
+});
+
+// #1334: an answer the UI checks reaches its receiver only in its shape. One of another shape is
+// not applied, and the log says only where it differs, never the value.
+test("an answer of another shape is not handed to its receiver", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes({ settings: true });
+    r.receive("/get/data/speech_server_settings", 200, { profiles: { japanese: { model: "secret-path" } } });
+    assert.deepEqual(r.argsOf("useSpeechServers.updateSettings"), []);
+    assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/get/data/speech_server_settings",
+        "answer.profiles.japanese.vad_model is not a string"]]);
+    r.receive("/get/data/speech_server_settings", 200, coreAnswerOf("/get/data/speech_server_settings"));
+    assert.deepEqual(r.argsOf("useSpeechServers.updateSettings"), [[coreAnswerOf("/get/data/speech_server_settings")]]);
 });
 
 test("a route that only takes its answer hands the result to no hook and logs nothing", async () => {

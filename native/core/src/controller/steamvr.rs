@@ -294,8 +294,13 @@ pub fn unregister(vr: &dyn Vr, install: Option<&Install>) -> Unregistered {
 /// [`unregister`] for the executable that runs, over SteamVR itself: the uninstaller runs
 /// `astarot.exe --steamvr-unregister` before it removes the files.
 pub fn unregister_this_install() -> Unregistered {
-    let install = std::env::current_exe().ok().and_then(|executable| Install::beside(&executable));
-    let vr = astarot_vr_overlay::openvr::OpenVr::new(Vec::new());
+    let executable = std::env::current_exe().ok();
+    // No backend starts in this run, so nothing else registers the OpenVR library the app ships.
+    if let Some(app_dir) = executable.as_deref().and_then(std::path::Path::parent) {
+        crate::shipped_libraries::use_openvr_library(app_dir);
+    }
+    let install = executable.and_then(|executable| Install::beside(&executable));
+    let vr = astarot_vr_overlay::openvr::OpenVr::new();
     unregister(&vr, install.as_ref())
 }
 

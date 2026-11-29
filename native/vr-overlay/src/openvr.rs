@@ -7,10 +7,10 @@
 //! function's name, and the tests check every one against pyopenvr's tables
 //! ([`astarot_openvr_client::fn_table!`]).
 //!
-//! Where the library is looked for (the first that loads): `ASTAROT_OPENVR_API` (or
-//! `VRCT_OPENVR_API`), the folders the host gives, next to the executable, the Python bundle's
-//! copy (`_internal/openvr`), then the system's library path. Shipping it with the app is an
-//! open decision (`docs/voice-stack/core-integration.md`).
+//! The library is looked for where `astarot-openvr-client` looks for it for the whole process
+//! ([`astarot_openvr_client::candidates`]): `ASTAROT_OPENVR_API` (or `VRCT_OPENVR_API`), the
+//! file beside the executable, the one the app ships (`_internal/openvr`, which the core
+//! registers at start), then the system's library path.
 
 use crate::math::{Mat34, Mat4, Vec3};
 use crate::runtime::{
@@ -18,7 +18,7 @@ use crate::runtime::{
     TextureSlot, Vr, VrError,
 };
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use astarot_openvr_client::FnTable;
 
 /// `k_unMaxApplicationKeyLength`.
@@ -174,37 +174,14 @@ fn matrix(pose: &Mat34) -> Matrix34 {
 
 /// The real SteamVR.
 ///
-/// The connection is the process's one ([`astarot_openvr_client`]): the OCR capture holds it too,
-/// and closing the overlay's session leaves the OCR's connected.
-pub struct OpenVr {
-    folders: Vec<PathBuf>,
-}
+/// The connection and the client library are the process's one ([`astarot_openvr_client`]): the
+/// OCR capture holds them too, and closing the overlay's session leaves the OCR's connected.
+#[derive(Debug, Default)]
+pub struct OpenVr;
 
 impl OpenVr {
-    /// `folders` are searched for the library before the defaults.
-    pub fn new(folders: Vec<PathBuf>) -> Self {
-        Self { folders }
-    }
-
-    fn candidates(&self) -> Vec<PathBuf> {
-        let (name, bundled) = if cfg!(windows) {
-            ("openvr_api.dll", "libopenvr_api_64.dll")
-        } else {
-            ("libopenvr_api.so", "libopenvr_api_64.so")
-        };
-        let mut out = Vec::new();
-        if let Some(path) = astarot_app_identity::env::OPENVR_API.value_os() {
-            out.push(PathBuf::from(path));
-        }
-        for folder in &self.folders {
-            out.push(folder.join(name));
-        }
-        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-            out.push(dir.join(name));
-            out.push(dir.join("_internal").join("openvr").join(bundled));
-        }
-        out.push(PathBuf::from(name));
-        out
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -214,7 +191,7 @@ impl Vr for OpenVr {
     }
 
     fn connect(&self) -> Result<Box<dyn Session>, VrError> {
-        let lease = astarot_openvr_client::acquire(&self.candidates()).map_err(|error| VrError(error.to_string()))?;
+        let lease = astarot_openvr_client::acquire().map_err(|error| VrError(error.to_string()))?;
         let table = |wanted: &FnTable| -> Result<*const *const c_void, VrError> {
             let name = format!("FnTable:{}", wanted.interface);
             lease.interface(&name).map_err(|error| VrError(format!("interface {name} error {error}")))

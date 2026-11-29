@@ -18,8 +18,9 @@ export type DraftWrite<T> = (value: DraftWriteValue<T>) => Promise<StdoutResult>
 export interface SettingsDraftOptions<T> {
     write?: DraftWrite<T>;
     canSave?: boolean | ((draft: T) => unknown);
-    // Turns the backend's answer to a write into the saved value.
-    savedFromResponse?: (result: unknown) => T;
+    // Turns the backend's answer to a write into the saved value; undefined for an answer that is
+    // not of the saved shape (logics/ipc/codecs, #1334), which leaves the save unconfirmed.
+    savedFromResponse?: (result: unknown) => T | undefined;
     patch?: boolean;
 }
 
@@ -71,9 +72,10 @@ export interface SettingsDraft<T> {
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 
-// The saved value the backend answered a write with. Without savedFromResponse the answer is the
-// saved value itself; like the atoms' values it is declared here, not checked.
-function answeredValue<T>(result: unknown, savedFromResponse?: (result: unknown) => T): T;
+// The saved value the backend answered a write with, or undefined when savedFromResponse finds the
+// answer of another shape. Without savedFromResponse the answer is the saved value itself; like the
+// atoms' values it is declared here, not checked.
+function answeredValue<T>(result: unknown, savedFromResponse?: (result: unknown) => T | undefined): T | undefined;
 function answeredValue(result: unknown, savedFromResponse?: (result: unknown) => unknown): unknown {
     return savedFromResponse ? savedFromResponse(result) : result;
 }
@@ -128,6 +130,16 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
     const discard = () => { setDraft(saved); setSaving(false); setFailed(false); setAwaitingResponse(false); submitted.current = null; updateError(null);
         committing.current = false; again.current = false; };
     useEffect(() => () => { submitted.current = null; }, []);
+    // The save may or may not have been made: the write failed on its way, or the answer was not
+    // of the saved shape. The form keeps the draft and says so.
+    const unconfirmed = () => {
+        setSaving(false);
+        setFailed(true);
+        submitted.current = null;
+        setAwaitingResponse(false);
+        updateError("save_unconfirmed");
+        settled();
+    };
     const submit = async (send: DraftWrite<T>): Promise<void> => {
         if (saving) return;
         updateError(null);
@@ -149,6 +161,11 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
             const reply = typeof response === "object" && response !== null ? response : null;
             if (reply?.status === 200) {
                 const canonical = answeredValue(reply.result, savedFromResponse);
+                // An answer that is not of the saved shape: what was saved is not known.
+                if (canonical === undefined && savedFromResponse) {
+                    unconfirmed();
+                    return;
+                }
                 setDraft(value => rebaseDraft(request.draft, value, canonical));
                 previousSavedKey.current = JSON.stringify(canonical);
                 setSaving(false);
@@ -166,12 +183,7 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
             }
         } catch {
             if (submitted.current !== request) return;
-            setSaving(false);
-            setFailed(true);
-            submitted.current = null;
-            setAwaitingResponse(false);
-            updateError("save_unconfirmed");
-            settled();
+            unconfirmed();
         }
     };
     // #1111, decided 3: the group saves when focus leaves it, a choice at once, and an edit made
