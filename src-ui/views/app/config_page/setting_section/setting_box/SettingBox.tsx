@@ -1,4 +1,8 @@
+import type { ReactNode } from "react";
 import { useStore_SelectedConfigTabId } from "@store";
+import { useSettingValue } from "@logics_configs";
+import { isExperimentalFeatureEnabled } from "../../../../../logics/configs/experimentalFeatures.ts";
+import { FEATURE_TABS } from "../../../../../logics/configs/settingsMenu.ts";
 
 import {
     Device, Tts, Rvc,
@@ -18,7 +22,15 @@ import {
 
 export const SettingBox = () => {
     const { currentSelectedConfigTabId } = useStore_SelectedConfigTabId();
-    switch (currentSelectedConfigTabId.data) {
+    const tab = currentSelectedConfigTabId.data;
+    // A page of an experimental feature (settingsMenu.ts, FEATURE_TABS) is drawn only while it is on.
+    const feature = typeof tab === "string" ? FEATURE_TABS[tab] : undefined;
+    const page = settingPage(tab);
+    return feature === undefined ? page : <FeaturePage feature={feature}>{page}</FeaturePage>;
+};
+
+const settingPage = (tab: unknown) => {
+    switch (tab) {
         case "tts": return <Tts />;
         case "rvc": return <Rvc />;
         case "device":
@@ -55,4 +67,12 @@ export const SettingBox = () => {
         default:
             return null;
     }
+};
+
+// A page that exists only while its experimental feature is on (settingsMenu.ts, FEATURE_TABS).
+// Turned off, nothing of it is drawn; the menu then opens the experimental features page, where
+// its switch is (SidebarSection.tsx).
+const FeaturePage = ({ feature, children }: { feature: string; children: ReactNode }) => {
+    const { data } = useSettingValue("ExperimentalFeatures");
+    return isExperimentalFeatureEnabled(data, feature) ? children : null;
 };

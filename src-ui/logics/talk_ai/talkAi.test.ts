@@ -7,7 +7,7 @@ import {
 } from "./talkAi.ts";
 import { AUDIO, INITIAL_VIEW, SCREEN, START, answered, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
-import { SETTINGS_MENU_TABS } from "../configs/settingsMenu.ts";
+import { FEATURE_TABS, SETTINGS_MENU_TABS, isTabAvailable } from "../configs/settingsMenu.ts";
 import { ALWAYS_SHOWN_TABS, isTabShown } from "../configs/usagePresets.ts";
 import { EXPERIMENTAL_FEATURES, experimentalFeatureLeadKey } from "../configs/experimentalFeatures.ts";
 
@@ -139,6 +139,11 @@ test("the screen settings offer their choices, and a value saved outside them as
 test("the Talk AI page is in the menu whatever the usage presets, with no switch before it", () => {
     assert.ok(SETTINGS_MENU_TABS.includes("talk_ai"));
     assert.equal(EXPERIMENTAL_FEATURES.some(feature => feature.id === "talk_ai"), false);
+    // No feature gates its page any more; the table stays for the next feature on trial.
+    assert.equal(FEATURE_TABS.talk_ai, undefined);
+    assert.equal(isTabAvailable("talk_ai", () => false), true);
+    assert.equal(isTabAvailable("talk_ai", () => false, { talk_ai: "first_trial" }), false);
+    assert.equal(isTabAvailable("talk_ai", id => id === "first_trial", { talk_ai: "first_trial" }), true);
     assert.equal(experimentalFeatureLeadKey("talk_ai"), null);
     assert.ok(ALWAYS_SHOWN_TABS.includes("talk_ai"));
     for (const picked of [["basic"], ["nonverbal", "voice_changer"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));

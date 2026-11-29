@@ -50,7 +50,8 @@ export const ALL_PRESET_ID = "all";
 
 // Shown whatever the presets: the design, the hotkeys and the app's own pages, and Talk AI (#388).
 // Talk AI was shown whatever the presets while it was an experimental feature the user turned on;
-// it graduated with no switch, and stays shown so that nobody who used it loses its page.
+// it graduated with no switch, and stays shown so that nobody who used it loses its page. A page the
+// user adds by turning its experimental feature on (settingsMenu.ts, FEATURE_TABS) goes here too.
 export const ALWAYS_SHOWN_TABS: readonly string[] = Object.freeze(["appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct", "talk_ai"]);
 
 // The presets as saved, in the table's order, or null while they are not known (before the

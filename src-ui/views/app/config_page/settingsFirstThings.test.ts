@@ -9,6 +9,7 @@ import * as searchTargets from "../../../logics/configs/config_page_setter/_aux/
 import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 import * as settingsMenu from "../../../logics/configs/settingsMenu.ts";
 import * as usagePresets from "../../../logics/configs/usagePresets.ts";
+import * as experimentalFeatures from "../../../logics/configs/experimentalFeatures.ts";
 
 // The nodes of a tree the predicate picks, in the order find visits them.
 const all = (tree: unknown, predicate: (node: TreeNode) => unknown) => nodesIn(tree).filter(predicate);
@@ -23,10 +24,16 @@ test("chat reading has a page of its own, and search lists it there", async () =
     const pages = Object.fromEntries(["Device", "Tts", "Rvc", "Appearance", "Translation", "Transcription", "Vrchat", "Ocr",
         "AdvancedSettings", "Vr", "Hotkeys", "AboutVrct", "Updater", "TalkAi"].map(name => [name, name]));
     const opened: string[] = [];
-    const { SettingBox } = await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
+    let features: Record<string, boolean> = {};
+    const box = async (featureTabs: Record<string, string>) => (await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: tab }, updateSelectedConfigTabId: (id: string) => opened.push(id) }) },
         "@setting_box": pages,
-    });
+        "@logics_configs": { useSettingValue: () => ({ state: "ok", data: features }) },
+        "../../../../../logics/configs/experimentalFeatures.ts": { ...experimentalFeatures,
+            isExperimentalFeatureEnabled: (values: unknown, id: string) => experimentalFeatures.isFeatureEnabledAmong(new Set(["first_trial"]), values, id) },
+        "../../../../../logics/configs/settingsMenu.ts": { ...settingsMenu, FEATURE_TABS: featureTabs },
+    })).SettingBox;
+    const SettingBox = await box(settingsMenu.FEATURE_TABS);
     const ocr = runtime.render(SettingBox);
     assert.ok(ocr);
     assert.equal(ocr.type, "Ocr");
@@ -38,9 +45,21 @@ test("chat reading has a page of its own, and search lists it there", async () =
     }
     // Talk AI's page graduated with no switch before it (#388): it is always there.
     tab = "talk_ai";
+    assert.deepEqual(settingsMenu.FEATURE_TABS, {});
     const talk = runtime.render(SettingBox);
     assert.ok(talk);
     assert.equal(talk.type, "TalkAi");
+    // A page of a feature on trial is drawn only while its feature is on (#969, decision 2), as
+    // Talk AI's was. None is listed now, so a made-up one tries it.
+    const gated = await box({ talk_ai: "first_trial" });
+    features = { first_trial: true };
+    const on = runtime.render(gated);
+    assert.ok(on);
+    assert.equal(drawWith(runtime, on)?.type, "TalkAi");
+    features = {};
+    const off = runtime.render(gated);
+    assert.ok(off);
+    assert.equal(drawWith(runtime, off), null);
 
     const search = await loadModule<typeof import("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts")>(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_configs": {}, "@ui_configs": {}, "@root/locales/config.ts": {},
@@ -66,8 +85,8 @@ test("the side menu groups its pages in the order a conversation uses them, each
         "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
-        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }) },
-        "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
+        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: {} }) },
+        "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures, "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
     });
     const tree = runtime.render(sidebar.SidebarSection);
     const groups = all(tree, node => node.props?.group?.tabs).map(node => node.props.group);
@@ -114,8 +133,8 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
         "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
-        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }) },
-        "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
+        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: {} }) },
+        "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures, "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
     });
     const [tab] = menuTabs(runtime, runtime.render(sidebar.SidebarSection)).filter(node => node.props.tab_id === "transcription");
     const tree = drawWith(runtime, tab);

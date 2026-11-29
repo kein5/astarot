@@ -33,3 +33,16 @@ export const visibleMenuGroups = (isShown: (tab: string) => boolean): SettingsMe
     SETTINGS_MENU_GROUPS
         .map(group => ({ id: group.id, tabs: group.tabs.filter(isShown) }))
         .filter(group => group.tabs.length > 0);
+
+// Pages that exist only while an experimental feature is on (#969, decision 2): the page, and the
+// feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings
+// (SidebarSection.tsx, SettingBox.tsx). None now: Talk AI's page was one until it graduated with no
+// switch (#388); the next feature on trial with a page of its own goes here.
+export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({});
+
+// `tabs` is the table above; tests give made-up ones.
+export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean,
+    tabs: Readonly<Record<string, string>> = FEATURE_TABS): boolean => {
+    const feature = tabs[tab];
+    return feature === undefined || isFeatureOn(feature);
+};
