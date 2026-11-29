@@ -30,7 +30,7 @@ GROUPS = {"quick": ("tooling", "node", "lint"),
 NATIVE_CRATES = ("native/app-identity", "native/speech-server", "native/ops", "native/audio-routing", "native/adapters", "native/translation",
                  "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
-                 "native/talk-ai")
+                 "native/talk-ai", "native/error-codes")
 # The members of the root Cargo workspace (Cargo.toml, #1353), which share one Cargo.lock: the
 # Tauri app, the crates above and the integration tests' host (check --scope integration builds it).
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.

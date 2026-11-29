@@ -208,6 +208,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-error-codes"
+version = "0.0.0"
+
+[[package]]
 name = "astarot-ocr-runtime"
 version = "0.1.0"
 dependencies = [
