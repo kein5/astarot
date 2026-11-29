@@ -221,6 +221,8 @@ const stringsOf = (value: LocaleTree | undefined): string[] => value === undefin
 // Settings whose search adds more than their texts: language names, a section's description, or
 // the texts a label names.
 const ADDED = new Set(["ocr.source_language", "appearance.ui_language", "ocr.section_title", "appearance.tray_section_label",
+    // Talk AI's hotkeys (#1501): its heading is found by its hint too, as the tray's section is.
+    "hotkeys.talk_ai_section_label",
     "hotkeys.toggle_translation", "hotkeys.toggle_transcription_send", "hotkeys.toggle_transcription_receive", "hotkeys.toggle_voice_switch"]);
 
 test("a setting is searched by all its texts: in English once, in Japanese with the English ones after them", async () => {

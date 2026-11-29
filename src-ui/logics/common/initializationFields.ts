@@ -70,7 +70,8 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         virtual_mic_status: record,
         hotkeys: value => record(value) && ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
             "toggle_transcription_send", "toggle_transcription_receive",
-            "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc", ...SAVED_PHRASE_IDS].every(key =>
+            "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc", "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn",
+            ...SAVED_PHRASE_IDS].every(key =>
             value[key] === null || (Array.isArray(value[key]) && value[key].every(string))),
         // The usage presets: ids the UI filters itself (usagePresets.ts, pickedPresets).
         usage_presets: value => Array.isArray(value) && value.every(string),

@@ -19,12 +19,12 @@ test("a status the core did not send in its shape is no session, and nothing sho
     assert.deepEqual(readStatus(null), IDLE_STATUS);
     assert.deepEqual(readStatus({ phase: "talking", session_id: "1", sending_audio: "yes" }), IDLE_STATUS);
     const ready = readStatus({ session_id: 3, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", error: null,
-        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true });
+        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false });
     assert.deepEqual(ready, { session_id: 3, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", error: null,
-        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true });
+        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false });
     // A status from before the core named its partner: no name, and the answer is not shared.
-    const older = readStatus({ session_id: 3, phase: "ready", provider_name: 5, share_output: "yes" });
-    assert.deepEqual([older.provider_id, older.provider_name, older.share_output], [null, null, false]);
+    const older = readStatus({ session_id: 3, phase: "ready", provider_name: 5, share_output: "yes", manual_turns: 1 });
+    assert.deepEqual([older.provider_id, older.provider_name, older.share_output, older.manual_turns], [null, null, false, false]);
     assert.equal(isActive(ready), true);
     assert.equal(isActive(readStatus({ session_id: 3, phase: "connecting" })), true);
     assert.equal(isActive(readStatus({ session_id: 3, phase: "failed", error: "talk_unreachable" })), false);

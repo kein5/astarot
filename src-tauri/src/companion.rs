@@ -86,6 +86,7 @@ const ACTIONS: [&str; 11] = [
     "toggle_mic", "toggle_translation", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc",
     "edge_right", "edge_left", "edge_top", "edge_bottom", "wheel_hint_seen",
 ];
+// Talk AI's actions on an open conversation ([`talk_ai::ACTIONS`], #1501) are taken too.
 /// The saved phrases' slots (#445; SAVED_PHRASE_IDS in native/core/src/config/schema.rs). The
 /// main window sends the slot's phrase as typed text.
 const PHRASES: [&str; 8] = [
@@ -95,6 +96,7 @@ const PHRASES: [&str; 8] = [
 
 mod machine;
 use machine::{Generation, Hexagram, Machine, Move, Watch};
+mod talk_ai;
 
 /// How long a hexagram turned off may take to lose its window before it is turned on again: the
 /// new window takes the same label.
@@ -139,6 +141,9 @@ pub struct MenuLabels {
     display: String,
     #[serde(default = "default_missing_label")]
     missing: String,
+    /// Ends an open Talk AI conversation; the item is there only while one is open (#1501).
+    #[serde(default = "default_talk_ai_stop_label")]
+    talk_ai_stop: String,
 }
 
 fn default_monitor_label() -> String {
@@ -152,6 +157,9 @@ fn default_display_label() -> String {
 }
 fn default_missing_label() -> String {
     "Monitor not connected".into()
+}
+fn default_talk_ai_stop_label() -> String {
+    "End Talk AI".into()
 }
 
 /// A saved phrase the panel offers (#445): its slot and its words on one line, as the user wrote
@@ -174,6 +182,9 @@ pub struct Report {
     tts: Switch,
     rvc: Switch,
     menu: MenuLabels,
+    /// Talk AI's open conversation (#1501). A main window of an earlier build says none.
+    #[serde(default)]
+    talk_ai: talk_ai::TalkAi,
 }
 
 /// What the panel and the hexagram read ([`status_now`]): the main window's [`Report`], with the
@@ -202,6 +213,8 @@ pub struct Status {
     theme: Option<crate::quick_chat::ThemeSetting>,
     /// The saved phrases with words in them, in their order (#445).
     phrases: Vec<PhraseButton>,
+    /// Talk AI's open conversation (#1501): fixed flags and the service's name.
+    talk_ai: talk_ai::TalkAi,
 }
 
 impl Default for MenuLabels {
@@ -217,6 +230,7 @@ impl Default for MenuLabels {
             primary: default_primary_label(),
             display: default_display_label(),
             missing: default_missing_label(),
+            talk_ai_stop: default_talk_ai_stop_label(),
         }
     }
 }
@@ -232,8 +246,8 @@ fn valid_label(value: &str) -> bool {
 /// A report whose menu has a word that is empty, too long or more than one line is refused.
 fn validate(report: &Report) -> Result<(), String> {
     let menu = &report.menu;
-    let labels = [&menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display, &menu.missing];
-    if labels.iter().all(|label| valid_label(label)) { Ok(()) } else { Err("companion_invalid".into()) }
+    let labels = [&menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display, &menu.missing, &menu.talk_ai_stop];
+    if labels.iter().all(|label| valid_label(label)) && talk_ai::valid(&report.talk_ai) { Ok(()) } else { Err("companion_invalid".into()) }
 }
 
 /// The companion's one state: what the main window reported, what waits for it, the panel, the
@@ -289,7 +303,7 @@ impl Companion {
 /// words, with the settings and the readiness of the core's snapshot (`ui_state`, #1352).
 fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Status {
     let language = slices.appearance.language.as_str();
-    let Report { mic, translation, listening, ocr, tts, rvc, menu } = report.clone();
+    let Report { mic, translation, listening, ocr, tts, rvc, menu, talk_ai } = report.clone();
     Status {
         ready: slices.status.ready,
         mic,
@@ -305,6 +319,7 @@ fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Sta
         hinted: Some(slices.companion.wheel_hint_shown),
         theme: slices.appearance.theme.clone(),
         phrases: slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect(),
+        talk_ai,
     }
 }
 
@@ -362,7 +377,7 @@ fn request<R: Runtime>(app: &AppHandle<R>, action: &str) -> Result<(), String> {
     let monitor_ok = action
         .strip_prefix("monitor:")
         .is_some_and(|name| name.is_empty() || inner.displays.iter().any(|display| display.name == name));
-    if !ACTIONS.contains(&action) && !PHRASES.contains(&action) && !monitor_ok {
+    if !ACTIONS.contains(&action) && !PHRASES.contains(&action) && !talk_ai::ACTIONS.contains(&action) && !monitor_ok {
         return Err("companion_invalid".into());
     }
     if inner.actions.len() >= MAX_ACTIONS {
@@ -474,7 +489,8 @@ fn toggle_panel_by<R: Runtime>(
     let scale = monitor.scale_factor();
     let work = monitor.work_area();
     let phrases = crate::ui_state::with_slices(app, |slices| slices.companion.saved_phrases.len());
-    let height = (panel_height(phrases) * scale).round().min(f64::from(work.size.height));
+    // Talk AI's strip at the top, while a conversation is open (#1501).
+    let height = ((panel_height(phrases) + talk_ai::strip_height(app)) * scale).round().min(f64::from(work.size.height));
     let size = ((PANEL_SIZE.0 * scale).round() as u32, height as u32);
     let (x, y) = position(size, (work.position.x, work.position.y, work.size.width, work.size.height), scale);
     // Move first: a move to a monitor with another scale makes Windows rescale the window,
@@ -973,7 +989,7 @@ pub(crate) fn may_start_hidden(app: &AppHandle) -> bool {
 
 mod tray {
     use super::{hexagram_on, open_settings, pick, place_now, request, show_main, toggle_panel, Anchor, Companion, Status};
-    use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+    use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::{AppHandle, Emitter, Manager, Wry};
 
@@ -991,6 +1007,11 @@ mod tray {
         monitors: Submenu<Wry>,
         /// The monitor names behind the submenu's items, in their order ("monitor-<index>").
         names: Vec<String>,
+        /// The menu, and the item that ends an open Talk AI conversation with the line under it: at
+        /// the top only while one is open (#1501).
+        menu: Menu<Wry>,
+        talk_ai: MenuItem<Wry>,
+        talk_ai_line: PredefinedMenuItem<Wry>,
     }
 
     fn log(result: Result<(), String>, what: &str) {
@@ -1011,6 +1032,8 @@ mod tray {
         let settings = MenuItem::with_id(app, "settings", &labels.settings, true, None::<&str>)?;
         let quit = MenuItem::with_id(app, "quit", &labels.quit, true, None::<&str>)?;
         let monitors = Submenu::with_id(app, "monitors", &labels.monitor, hexagram_on(app))?;
+        let talk_ai = MenuItem::with_id(app, "talk_ai_stop", &labels.talk_ai_stop, true, None::<&str>)?;
+        let talk_ai_line = PredefinedMenuItem::separator(app)?;
         let menu = Menu::with_items(
             app,
             &[&main, &settings, &toggle, &PredefinedMenuItem::separator(app)?, &panel, &monitors,
@@ -1025,6 +1048,7 @@ mod tray {
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id().as_ref() {
                 "toggle" => log(request(app, "toggle_mic"), "toggle"),
+                "talk_ai_stop" => log(request(app, "talk_ai_stop"), "Talk AI"),
                 "panel" => open_panel_near_cursor(app),
                 "main" => log(show_main(app), "main window"),
                 "settings" => open_settings(app),
@@ -1051,7 +1075,7 @@ mod tray {
             builder = builder.icon(icon.clone());
         }
         builder.build(app)?;
-        Ok(Items { toggle, panel, main, settings, quit, monitors, names: Vec::new() })
+        Ok(Items { toggle, panel, main, settings, quit, monitors, names: Vec::new(), menu, talk_ai, talk_ai_line })
     }
 
     /// A monitor chosen in the submenu: the main window saves it as TRAY_COMPANION_MONITOR.
@@ -1162,6 +1186,15 @@ mod tray {
             let _ = items.settings.set_text(&menu.settings);
             let _ = items.quit.set_text(&menu.quit);
             let _ = items.monitors.set_text(&menu.monitor);
+            let _ = items.talk_ai.set_text(&menu.talk_ai_stop);
+            // "End Talk AI" at the top while a conversation is open (#1501), and gone after it.
+            let listed = items.menu.get(items.talk_ai.id()).is_some();
+            if status.talk_ai.active && !listed {
+                let _ = items.menu.insert_items(&[&items.talk_ai as &dyn IsMenuItem<Wry>, &items.talk_ai_line], 0);
+            } else if !status.talk_ai.active && listed {
+                let _ = items.menu.remove(&items.talk_ai);
+                let _ = items.menu.remove(&items.talk_ai_line);
+            }
             refresh_feature(app);
             refresh_monitors(app);
         });
@@ -1186,6 +1219,8 @@ pub fn companion_publish(window: WebviewWindow, state: State<Companion>, report:
     state.lock()?.report = report.clone();
     let app = window.app_handle();
     tray::refresh(app, &status_now(app, &report));
+    // While a Talk AI conversation is open, the pill watches whether a window shows its band (#1501).
+    talk_ai::follow(app);
     // The panel or the handle may not exist yet: they read the state when they open.
     let _ = app.emit_to(PANEL, "companion-changed", ());
     let _ = app.emit_to(HANDLE, "companion-changed", ());
@@ -1306,7 +1341,7 @@ mod linux_tray {
 }
 #[tauri::command]
 pub fn companion_status(window: WebviewWindow, state: State<Companion>) -> Result<Status, String> {
-    sender(&window, &[PANEL, HANDLE])?;
+    sender(&window, &[PANEL, HANDLE, talk_ai::PILL])?;
     let reported = state.lock()?.report.clone();
     Ok(status_now(window.app_handle(), &reported))
 }
@@ -1314,7 +1349,11 @@ pub fn companion_status(window: WebviewWindow, state: State<Companion>) -> Resul
 /// The panel or the handle asks for a switch to change, or for the main window.
 #[tauri::command]
 pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), String> {
-    sender(&window, &[PANEL, HANDLE])?;
+    sender(&window, &[PANEL, HANDLE, talk_ai::PILL])?;
+    // The Talk AI pill only ends the conversation it shows (#1501).
+    if window.label() == talk_ai::PILL && action != "talk_ai_stop" {
+        return Err("companion_forbidden".into());
+    }
     if action == "open_main" || action == "open_settings" {
         if window.label() == HANDLE {
             go_in_now(window.app_handle())?;
@@ -1509,6 +1548,7 @@ mod tests {
             Box::new(|r| r.menu.quit = "a\nb".into()),
             Box::new(|r| r.menu.panel = "あ".repeat(MAX_LABEL + 1)),
             Box::new(|r| r.menu.missing = String::new()),
+            Box::new(|r| r.menu.talk_ai_stop = "a\tb".into()),
         ];
         for change in cases {
             let mut report = Report::default();
@@ -1609,6 +1649,29 @@ mod tests {
         let status = status_of(&read, &astarot_core::ui_snapshot::Slices::default());
         assert_eq!(serde_json::to_value(&status).unwrap()["ocr"]["blocked"], true);
         assert!(ACTIONS.contains(&"wheel_hint_seen"));
+    }
+
+    #[test]
+    fn an_open_talk_ai_conversation_reaches_the_panel_and_its_actions_are_taken() {
+        // #1501: the main window reports it with the switches; a main window that says nothing of it
+        // reports none.
+        let mut report: Report = serde_json::from_value(serde_json::json!({
+            "mic": { "on": false }, "translation": { "on": false }, "listening": { "on": false }, "ocr": { "on": false },
+            "tts": { "on": false }, "rvc": { "on": false }, "menu": serde_json::to_value(MenuLabels::default()).unwrap(),
+        })).unwrap();
+        assert!(!report.talk_ai.active);
+        assert_eq!(report.menu.talk_ai_stop, "End Talk AI", "an earlier main window sends no such word");
+        report.talk_ai = serde_json::from_value(serde_json::json!({ "active": true, "ready": true, "sending_audio": true,
+            "provider_name": "OpenAI Realtime" })).unwrap();
+        assert!(validate(&report).is_ok());
+        let status = serde_json::to_value(status_of(&report, &astarot_core::ui_snapshot::Slices::default())).unwrap();
+        assert_eq!(status["talk_ai"]["active"], true);
+        assert_eq!(status["talk_ai"]["provider_name"], "OpenAI Realtime");
+        // Its actions end it, stop the answer and end the turn; none starts one, and none is a switch's.
+        assert_eq!(talk_ai::ACTIONS, ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]);
+        assert!(talk_ai::ACTIONS.iter().all(|action| !ACTIONS.contains(action) && !PHRASES.contains(action)));
+        report.talk_ai = serde_json::from_value(serde_json::json!({ "active": true, "provider_name": "a\nb" })).unwrap();
+        assert_eq!(validate(&report), Err("companion_invalid".into()));
     }
 
     fn display(name: &str, x: i32, primary: bool) -> Display {

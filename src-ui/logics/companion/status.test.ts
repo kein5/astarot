@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { actionFor, companionReport, edgeAction, FEATURES, panelState, runAction, SWITCH_IDS, WHEEL_HINT_SEEN } from "./status.ts";
+import { actionFor, companionReport, edgeAction, FEATURES, NO_TALK_AI, panelState, runAction, SWITCH_IDS, TALK_AI_ACTIONS, WHEEL_HINT_SEEN } from "./status.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
 const t = (key: string) => `t:${key}`;
@@ -8,7 +8,7 @@ const off = { on: false, pending: false, blocked: false };
 
 // #1352: the main window reports only what it works out itself; the shell adds the settings the
 // panel and the hexagram show, and whether the core is ready, from the core.
-test("the report holds only the six switches and the tray's words", () => {
+test("the report holds only the six switches, the tray's words and Talk AI's flags", () => {
     const report = companionReport({ mic: { state: "ok", data: true },
         translation: { state: "pending", data: false }, listening: { state: "ok", data: true },
         ocr: { state: "ok", data: false }, tts: { on: true, pending: false }, rvc: { on: false, pending: true }, t });
@@ -22,7 +22,9 @@ test("the report holds only the six switches and the tray's words", () => {
         menu: { start: "t:companion.menu_start", stop: "t:companion.menu_stop", panel: "t:companion.menu_panel",
             main: "t:companion.menu_main", settings: "t:companion.menu_settings", quit: "t:companion.menu_quit", monitor: "t:companion.menu_monitor",
             primary: "t:companion.menu_monitor_primary", display: "t:companion.menu_monitor_display",
-            missing: "t:companion.menu_monitor_missing" },
+            missing: "t:companion.menu_monitor_missing", talk_ai_stop: "t:companion.menu_talk_ai_stop" },
+        // No conversation: Talk AI says nothing is sent (#1501).
+        talk_ai: NO_TALK_AI,
     });
 });
 
@@ -108,4 +110,17 @@ test("a saved phrase's slot asks the sender, and says whether something went out
     assert.equal(runAction("saved_phrase_9", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), false);
     assert.equal(runAction("saved_phrase_1", { toggleTranscriptionSend() {}, toggleTranslation() {} }), false, "no sender yet");
     assert.deepEqual(asked, ["saved_phrase_1", "saved_phrase_2"]);
+});
+
+// Talk AI's actions (#1501): each runs the session's own handler, and none runs without one. None
+// starts a conversation: there is no such action.
+test("Talk AI's actions run the session's handlers, and only those", () => {
+    const ran: string[] = [];
+    const talkAi = { talk_ai_stop: () => ran.push("stop"), talk_ai_interrupt: () => ran.push("interrupt"), talk_ai_end_turn: () => ran.push("end") };
+    const toggles = { toggleTranscriptionSend: () => ran.push("mic"), toggleTranslation: () => ran.push("translation"), talkAi };
+    for (const action of TALK_AI_ACTIONS) assert.equal(runAction(action, toggles), true, action);
+    assert.deepEqual(ran, ["stop", "interrupt", "end"]);
+    assert.equal(runAction("talk_ai_stop", { toggleTranscriptionSend: () => {}, toggleTranslation: () => {} }), false, "no handler");
+    assert.equal(runAction("talk_ai_start", toggles), false);
+    assert.deepEqual(ran, ["stop", "interrupt", "end"]);
 });

@@ -12,6 +12,8 @@
 //   3. Screen sharing has a consent of its own, and the indicator shows it before the first frame
 //      (/set/enable/talk_ai_screen). Stopping it ends the conversation (#1099, decision 2).
 
+import type { TalkAiState } from "../companion/status.ts";
+
 export type TalkPhase = "idle" | "connecting" | "ready" | "failed";
 
 // /get/data/talk_ai_status, the answers of the start and stop requests, and /run/talk_ai_status.
@@ -28,11 +30,13 @@ export interface TalkStatus {
     sending_screen: boolean;
     screen_source: string | null;
     share_output: boolean;
+    // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
+    manual_turns: boolean;
 }
 
 export const IDLE_STATUS: TalkStatus = Object.freeze({
     session_id: null, provider_id: null, provider_name: null, phase: "idle", error: null, sending_audio: false, sending_screen: false,
-    screen_source: null, share_output: false,
+    screen_source: null, share_output: false, manual_turns: false,
 });
 
 const PHASES: readonly TalkPhase[] = ["idle", "connecting", "ready", "failed"];
@@ -55,6 +59,7 @@ export const readStatus = (value: unknown): TalkStatus => {
         sending_screen: value.sending_screen === true,
         screen_source: text(value.screen_source),
         share_output: value.share_output === true,
+        manual_turns: value.manual_turns === true,
     };
 };
 
@@ -62,6 +67,21 @@ export const readStatus = (value: unknown): TalkStatus => {
 // does the indicator stay above the pages.
 export const isActive = (status: TalkStatus): boolean =>
     status.session_id !== null && (status.phase === "connecting" || status.phase === "ready");
+
+// What the tray companion is told of the conversation (#1501, TalkAiState in
+// logics/companion/status.ts): fixed flags and the service's name, never what was said.
+export const companionTalkAi = (status: TalkStatus): TalkAiState => {
+    const active = isActive(status);
+    return {
+        active,
+        ready: active && status.phase === "ready",
+        sending_audio: active && status.sending_audio,
+        sending_screen: active && status.sending_screen,
+        share_output: active && status.share_output,
+        manual_turns: active && status.manual_turns,
+        provider_name: active ? status.provider_name ?? "" : "",
+    };
+};
 
 // An entry of /get/data/talk_ai_catalog: a service in the API family (cloud) or a server the user
 // runs on this PC or in the LAN (local). `vision`: it can be shown the screen.

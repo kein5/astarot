@@ -250,7 +250,7 @@ The OpenAI key is registered by passing a string to `/set/data/talk_ai_auth_key`
 
 Talk AI was the experimental feature `talk_ai` and graduated by the decision of 2026-11-29 (#388). No switch comes before a conversation any more; what gates it is the consent. To start a conversation, the user's consent to the destination and to sending the voice is obtained, and `provider`, `destination` and `consent: { audio: true }` are passed to `/set/enable/talk_ai`. The user consents at every connection. While the app is closing, a start is refused with `talk_disabled`. A change of the destination and quitting the app stop the conversation. `/set/disable/talk_ai` stops it too.
 
-`/get/data/talk_ai_status` returns `phase` (`idle`, `connecting`, `ready`, `failed`), `error` (a fixed code or `null`), `sending_audio` and `sending_screen`. At the stage that handles the connection and the consent, neither audio nor screen is captured, and both sending states are `false`. It also returns whom the conversation is with as `provider_id` and `provider_name` (the catalog's `id` and `name`), and as `share_output` whether the answer is being played into a virtual microphone. Without a conversation, these are `null`, `null` and `false`. Every window draws the sending state from these fields, whichever window started the conversation (#1498).
+`/get/data/talk_ai_status` returns `phase` (`idle`, `connecting`, `ready`, `failed`), `error` (a fixed code or `null`), `sending_audio` and `sending_screen`. At the stage that handles the connection and the consent, neither audio nor screen is captured, and both sending states are `false`. It also returns whom the conversation is with as `provider_id` and `provider_name` (the catalog's `id` and `name`), as `share_output` whether the answer is being played into a virtual microphone, and as `manual_turns` whether the user ends each turn with `/set/data/talk_ai_end_turn` (vLLM-Omni). Without a conversation, these are `null`, `null`, `false` and `false`. Every window draws the sending state from these fields, whichever window started the conversation (#1498).
 
 `/run/talk_ai_status` notifies when the session has connected and when it ended. It carries the same `session_id` as the responses.
 
@@ -520,7 +520,7 @@ OpenAI のキーは `/set/data/talk_ai_auth_key` に文字列を渡して登録�
 
 おしゃべりAIは実験的機能 `talk_ai` だったが、2026-11-29 の決定で卒業した（#388）。対話の前のスイッチはもうなく、対話を始めるかどうかは同意で決まる。対話を始めるには、接続先と音声の送信について利用者の同意を取り、`/set/enable/talk_ai` に `provider`、`destination`、`consent: { audio: true }` を渡す。利用者が接続のたびに同意する。アプリを終了している間は、`talk_disabled` で始めるのを断る。接続先の変更とアプリの終了で対話を停止する。`/set/disable/talk_ai` でも停止できる。
 
-`/get/data/talk_ai_status` は `phase`（`idle`、`connecting`、`ready`、`failed`）、`error`（固定コードまたは `null`）、`sending_audio`、`sending_screen` を返す。接続と同意を扱う段階では音声と画面を取り込まず、送信状態はどちらも `false`。対話の相手を `provider_id` と `provider_name`（カタログの `id` と `name`）で、応答の声を仮想マイクへ流しているかを `share_output` で返す。対話がないときは `null`、`null`、`false`。どのウィンドウが対話を始めたかによらず、各ウィンドウはこの項目から送信の状態を描く（#1498）。
+`/get/data/talk_ai_status` は `phase`（`idle`、`connecting`、`ready`、`failed`）、`error`（固定コードまたは `null`）、`sending_audio`、`sending_screen` を返す。接続と同意を扱う段階では音声と画面を取り込まず、送信状態はどちらも `false`。対話の相手を `provider_id` と `provider_name`（カタログの `id` と `name`）で、応答の声を仮想マイクへ流しているかを `share_output` で、利用者が発話のたびに `/set/data/talk_ai_end_turn` で区切るか（vLLM-Omni）を `manual_turns` で返す。対話がないときは `null`、`null`、`false`、`false`。どのウィンドウが対話を始めたかによらず、各ウィンドウはこの項目から送信の状態を描く（#1498）。
 
 `/run/talk_ai_status` はセッションの接続完了と切断を通知する。応答と同じ `session_id` が入る。
 

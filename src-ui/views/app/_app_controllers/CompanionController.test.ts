@@ -8,6 +8,7 @@ import * as voice from "../../../logics/voice/voiceActions.ts";
 import * as switchBlocks from "../../../logics/main/switchBlocks.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import type { CompanionReport } from "../../../logics/companion/status.ts";
+import * as talkAi from "../../../logics/talk_ai/talkAi.ts";
 
 // What the controller hands the native commands it calls.
 interface InvokeArgs {
@@ -30,6 +31,9 @@ interface State {
     monitorSaved: unknown[];
     hintedSaved: unknown[];
     tray: boolean;
+    // What the core last said of Talk AI (#1501), and what the tray and the panel asked of it.
+    talk: unknown;
+    talkAsked: string[];
 }
 
 async function setup(context: TestContext, { on = false }: { on?: boolean } = {}) {
@@ -38,7 +42,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
     const state: State = { on, ready: false, mic: { state: "ok", data: false }, request: null, setup: null, blocks: {}, notice: null,
         startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [],
         // Whether the app has a tray icon to put the main window away in.
-        tray: true };
+        tray: true, talk: null, talkAsked: [] };
     const store: { companion_hide?: () => Promise<void> } = {};
     const invoke = async (command: string, args?: InvokeArgs) => {
         calls.push([command, args]);
@@ -74,6 +78,10 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "../../../logics/companion/status.ts": status,
         "../../../logics/companion/dialogs.ts": { watchOpenDialogs: () => () => {} },
         "../../../logics/main/switchBlocks.ts": switchBlocks,
+        "../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: { status: talkAi.readStatus(state.talk) } }) },
+        "../../../logics/talk_ai/talkAi.ts": talkAi,
+        "../../../logics/talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn"]
+            .map(name => [name, () => { state.talkAsked.push(name); }])) },
     });
     const render = async () => { runtime.render(CompanionController); await flush(); };
     await render(); await render();
@@ -108,7 +116,8 @@ test("while the overlay feature is off it only serves the app's tray icon", asyn
     assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
     assert.equal(reported.menu.quit, "companion.menu_quit");
     // Only the switches and the words: the shell reads the settings from the core (#1352).
-    assert.deepEqual(Object.keys(reported).sort(), ["listening", "menu", "mic", "ocr", "rvc", "translation", "tts"]);
+    assert.deepEqual(Object.keys(reported).sort(), ["listening", "menu", "mic", "ocr", "rvc", "talk_ai", "translation", "tts"]);
+    assert.deepEqual(reported.talk_ai, status.NO_TALK_AI, "no conversation");
     // The tray's "start or stop recognition" and "quit" work.
     s.state.queue.push("toggle_mic");
     await s.listener("companion-requested")();
@@ -298,4 +307,24 @@ test("a saved phrase pressed on the panel is sent as typed text", async context 
     assert.deepEqual(sent, ["saved_phrase_4"], "only a slot the app knows is asked for");
     assert.deepEqual(s.toggles, []);
     assert.deepEqual(s.of("companion_show_main"), [], "the main window stays where it is");
+});
+
+// Talk AI (#1501): while a conversation is open the report says so with fixed flags and the
+// service's name only, and the tray menu, the panel and the pill end it, stop its answer or end the
+// user's turn through the session's own handlers.
+test("an open Talk AI conversation reaches the tray, which can end it, stop the answer and end the turn", async context => {
+    const s = await setup(context);
+    s.state.talk = { session_id: 3, provider_id: "vllm_omni", provider_name: "vLLM-Omni", phase: "ready", sending_audio: true,
+        sending_screen: false, share_output: true, manual_turns: true, error: null, screen_source: null };
+    await s.render();
+    assert.deepEqual(s.published().talk_ai, { active: true, ready: true, sending_audio: true, sending_screen: false, share_output: true,
+        manual_turns: true, provider_name: "vLLM-Omni" });
+    assert.equal(s.published().menu.talk_ai_stop, "companion.menu_talk_ai_stop");
+    s.state.queue.push("talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_stop");
+    await s.listener("companion-requested")();
+    assert.deepEqual(s.state.talkAsked, ["interrupt", "endTurn", "stop"]);
+    // The conversation ended: the report goes back to none.
+    s.state.talk = { session_id: null, phase: "idle" };
+    await s.render();
+    assert.deepEqual(s.published().talk_ai, status.NO_TALK_AI);
 });

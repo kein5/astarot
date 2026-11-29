@@ -1279,6 +1279,9 @@ config_page:
         section_label_quick_chat: "入力の小窓"
         section_label_toggles: "ウィンドウと機能の切り替え"
         section_label_stop: "停止とミュート"
+        # おしゃべりAIのホットキー（#1501）。対話を始めるものはない。始めるときは必ず先に同意を取る。
+        talk_ai_section_label: "おしゃべりAI"
+        talk_ai_section_desc: "開いている対話にだけ働きます。対話を始めるときは、おしゃべりAIのページで毎回同意を確かめます。"
         error_in_use: "「{{action_name}}」のホットキー（{{hotkey}}）は他で使用されているため登録できません。"
         error_failed_to_register_at_launch: "「{{action_name}}」のホットキー（{{hotkey}}）は他のアプリケーションで使用されているため利用できません。"
         error_failed_to_register_all: "ホットキーを登録できなかったため、どのホットキーも使えません。設定を開いて閉じると、もう一度登録します。"
@@ -1298,6 +1301,12 @@ config_page:
             label: "ミュートの切り替え"
         toggle_voice_switch:
             label: "「{{name}}」オン/オフの切り替え"
+        talk_ai_stop:
+            label: "おしゃべりAIの対話を終える"
+        talk_ai_interrupt:
+            label: "おしゃべりAIの応答を止める"
+        talk_ai_end_turn:
+            label: "話し終えた（vLLM-Omni）"
         # 定型文のホットキーは定型文のページにある（#445）。この行はそこへ案内する。
         saved_phrases_pointer:
             label: "定型文"
@@ -3251,6 +3260,18 @@ companion:
     menu_monitor_primary: "メインのモニター"
     menu_monitor_display: "ディスプレイ"
     menu_monitor_missing: "接続されていないモニター"
+    # 開いているおしゃべりAIの対話を終えるトレイメニューの項目。対話が開いている間だけある（#1501）。
+    menu_talk_ai_stop: "おしゃべりAIを終える"
+    # コントロールパネルの上と、ASTAROTのウィンドウが画面にないときの小さな表示に出す、開いている
+    # おしゃべりAIの対話（#1501）。送っているものと相手のサービスだけで、話した内容は出さない。
+    talk_ai:
+        connecting: "{{name}}に接続しています…"
+        talking: "{{name}}と対話しています"
+        voice: "声を送信中"
+        screen: "画面を送信中"
+        virtual_mic: "仮想マイクへ出力中"
+        # 読み上げソフト向けの、小さな表示の名前（相手のサービス付き）。
+        pill: "おしゃべりAIが{{name}}へ送っています"
     common:
         title: "共通の設定"
         edge: "隠す端"

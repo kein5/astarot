@@ -14,6 +14,9 @@ import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
+import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
+import { companionTalkAi } from "../../../logics/talk_ai/talkAi.ts";
+import { talkAiActions } from "../../../logics/talk_ai/talkAiActions.ts";
 
 // How long after a switch pressed in the tray, the hexagram or its panel an error notice is
 // taken as that switch's answer. The engine may wait about 20 s for a busy lock before it
@@ -28,6 +31,8 @@ const showMain = () => invoke("companion_show_main").catch(error => console.erro
 // forward when it needs the user (a dialog, the recognition consent, the translation model's
 // review). While the hexagram is on it also runs what it asks for. The hexagram itself follows its
 // setting as the core holds it: the shell turns it on and off (src-tauri/src/companion.rs, #1352).
+// While a Talk AI conversation is open it reports that too, so the panel, the tray menu and the
+// sending pill can show it and end it (#1501).
 export const CompanionController = () => {
     const { t, i18n } = useI18n();
     // The hexagram's edge, monitor and hint, which the tray, the panel and the hexagram save here. The
@@ -44,6 +49,8 @@ export const CompanionController = () => {
     const { currentSwitchBlocks } = useStore_SwitchBlocks();
     const { currentNotificationStatus } = useStore_NotificationStatus();
     const { showNotification_Error } = useNotificationStatus();
+    const talkAi = companionTalkAi(useTalkAiSession().view.status);
+    const talkAiKey = JSON.stringify(talkAi);
     // The TTS and voice changer switches, as the main page's own switches work them out.
     const [voiceStates, setVoiceStates] = useState<VoiceSwitchStates>(voiceSwitchStates.get());
     useEffect(() => {
@@ -128,7 +135,8 @@ export const CompanionController = () => {
                 const ran = runAction(action, { ...latest.current.main, toggleTts: voiceActions.toggleTts, toggleRvc: voiceActions.toggleRvc,
                     setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
                     setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), refuse: latest.current.refuse,
-                    sendSavedPhrase: id => savedPhraseActions.send?.(id) === true });
+                    sendSavedPhrase: id => savedPhraseActions.send?.(id) === true,
+                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn } });
                 if (ran && feature) asked.current = { at: Date.now(), feature, was };
             }
         } catch (error) { console.error("Companion request could not be taken", error); }
@@ -141,10 +149,10 @@ export const CompanionController = () => {
         currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;
     useEffect(() => {
         invoke("companion_publish", { report: companionReport({
-            mic, translation, listening, ocr, tts: voiceStates.tts, rvc: voiceStates.rvc, blocked, t,
+            mic, translation, listening, ocr, tts: voiceStates.tts, rvc: voiceStates.rvc, blocked, talkAi, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, voiceStates, blockedKey, i18n.language, t]);
+        ocr?.data, ocr?.state, voiceStates, blockedKey, talkAiKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.
