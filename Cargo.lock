@@ -344,6 +344,7 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "libc",
  "serde",
  "serde_json",
