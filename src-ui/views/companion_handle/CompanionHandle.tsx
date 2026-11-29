@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type SVGProps, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type PointerEvent, type SVGProps, type WheelEvent } from "react";
 import { useI18n } from "@useI18n";
 import { companionBridge, type CompanionBridge, type HandleLayout } from "../../logics/companion/bridge.ts";
 import { actionFor, edgeAction, FEATURES, switchLabelKey, WHEEL_HINT_SEEN, type CompanionStatus, type Feature } from "../../logics/companion/status.ts";
 import {
-    angleOf, baseRotation, centroid, dockAt, EDGES, facesInward, innerHexagon, inwardAngle, inwardSide, isEdge, pointTriangle, polygon, TURN,
-    type Edge,
+    angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, innerHexagon, insideConvex, inwardAngle, inwardSide,
+    isEdge, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, type Edge, type Placement, type Point,
 } from "../../logics/companion/hexagram.ts";
+import { MOTION_FAST, prefersReducedMotion } from "../kit/motion.ts";
 import MicSvg from "@images/mic.svg?react";
 import TranslationSvg from "@images/translation.svg?react";
 import TtsSpeakerSvg from "@images/tts_speaker.svg?react";
@@ -31,6 +32,9 @@ import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 // hexagram ever comes out, it says for a moment that the wheel turns it (#536).
 // Hovering the hexagon in the middle docks out the common settings (the edge to hide at, the main
 // window, the control panel). Hovering alone changes nothing. The window never takes the focus.
+// A label never lies over the plate and stays inside the window, on any edge (#1500). When the
+// pointer leaves, the hexagram slides back behind its edge as it came out, and its window hides
+// once it has gone; the pointer coming back meanwhile brings it out again (#1500).
 
 // The hexagram's size (CSS px); the window around it is the app's (OUT_BESIDE, OUT_ALONG).
 export const OPEN_RADIUS = 58;
@@ -40,8 +44,20 @@ export const TURN_EVERY_MS = 140;
 // The pointer must rest on a triangle or the middle this long before its dock opens: on the way
 // from the middle to the common settings it crosses a triangle, which must not take over.
 export const AIM_MS = 180;
+// While the common settings are open, a triangle on the way to them (the corridor, hexagram.ts)
+// takes over only after the pointer has rested on it this long: a pause on the way is not a choice
+// (#1500).
+export const CORRIDOR_AIM_MS = 600;
+// The plate's radius, and how far from the centre a docked label keeps (#1500).
+const PLATE_RADIUS = OPEN_RADIUS * PLATE_SCALE;
+const LABEL_CLEAR = PLATE_RADIUS + 4;
 // The common settings dock out beyond the plate.
-const MENU_DISTANCE = OPEN_RADIUS * 1.22 + 10;
+const MENU_DISTANCE = PLATE_RADIUS + 10;
+// The common settings' card is never wider than this.
+const MENU_WIDTH = 240;
+// How long the hexagram takes to slide back behind its edge (the kit's fast motion), after which it
+// tells the app that its window may hide (#1500).
+export const RETRACT_MS = MOTION_FAST * 1000;
 // How long a switch that turned on or off flashes in its triangle (#536).
 export const FLASH_MS = 800;
 // A pressed label says that it is switching until the main window answers, at most this long: a
@@ -71,6 +87,9 @@ export const FEATURE_ICONS: Record<Feature, ComponentType<SVGProps<SVGSVGElement
 };
 // The icon's size (CSS px): it stays inside its triangle's inscribed circle.
 export const ICON_SIZE = 13;
+// The dark rim around the plate (#1500), as far out as this many times the plate's radius.
+const HALO_ID = "companion-halo";
+const HALO_SCALE = 1.12;
 
 // The same words as the main window's switches.
 
@@ -98,10 +117,14 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         if (aimTimer.current !== null) clearTimeout(aimTimer.current);
         aimTimer.current = null;
     };
-    const aim = (target: Docked) => {
+    const aim = (target: Docked, wait = AIM_MS) => {
         unaim();
-        aimTimer.current = setTimeout(() => { aimTimer.current = null; setDocked(target); }, AIM_MS);
+        aimTimer.current = setTimeout(() => { aimTimer.current = null; setDocked(target); }, wait);
     };
+    // The common settings' card, while it is open, and where the pointer last was on the hexagon in
+    // the middle: the way between them is worked out from these (#1500).
+    const menuBox = useRef<HTMLDivElement | null>(null);
+    const lastOnCore = useRef<Point | null>(null);
     useEffect(() => () => {
         unaim();
         for (const timer of timers.current) clearTimeout(timer);
@@ -133,7 +156,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     }, error => console.warn("Companion hexagram could not read the state", error));
     const place = () => layoutReads.run(() => bridge.layout(), next => {
         setLayout(next);
-        if (!next.out) setDocked(null);
+        if (!next.out || next.leaving) setDocked(null);
     }, error => console.warn("Companion hexagram could not read its place", error));
     useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); }, onError: () => {} });
     useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); }, onError: () => {} });
@@ -171,6 +194,19 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         timers.current.add(timer);
     }, [out, untold, bridge]);
 
+    // Leaving (#1500): the hexagram slides back behind its edge, then tells the app that its window
+    // may hide. With reduced motion it does not slide, and tells at once; the app hides the window
+    // on its own should the page say nothing.
+    const leaving = out && layout?.leaving === true;
+    useEffect(() => {
+        if (!leaving) return undefined;
+        setHint(false);
+        const gone = () => { bridge.retracted().catch(error => console.warn("Companion hexagram could not go in", error)); };
+        if (prefersReducedMotion()) { gone(); return undefined; }
+        const timer = setTimeout(gone, RETRACT_MS);
+        return () => clearTimeout(timer);
+    }, [leaving, bridge]);
+
     if (!layout?.out) return null;
     const edge: Edge = isEdge(layout.edge) ? layout.edge : "right";
     const rotation = baseRotation(edge) + TURN * turns;
@@ -189,16 +225,31 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
 
     const feature = docked && docked !== "common" ? docked : null;
     const dockAngle = feature ? angleOf(FEATURES.indexOf(feature), rotation) : inwardAngle(edge);
-    const dock = feature ? dockAt(DOCK_DISTANCE, dockAngle, side) : null;
+    const dock = feature ? dockPlacement(DOCK_DISTANCE, dockAngle, edge, LABEL_CLEAR) : null;
+    // What a label or the card may take of the window (#1500): the app says the window's size; a
+    // label wraps its state under its name where one line does not fit.
+    const centre = { x: layout.x, y: layout.y };
+    const sized = layout.width > 0 && layout.height > 0;
+    const room = (placement: Placement) => sized ? roomFor(placement, centre, { width: layout.width, height: layout.height }) : null;
+    const dockRoom = dock ? room(dock) : null;
     const dockState = feature && status ? status[feature] : null;
     const waiting = (target: Feature) => status?.[target]?.pending === true || asking?.feature === target;
     const dockWord = !feature || !dockState ? "companion.off"
         : failed?.feature === feature ? "companion.failed"
-        : dockState.blocked ? "companion.unavailable"
+        : dockState.blocked ? "companion.unavailable_press"
         : waiting(feature) ? "companion.switching"
         : dockState.on ? "companion.on" : "companion.off";
     const menu = docked === "common" ? dockAt(MENU_DISTANCE, inwardAngle(edge), side) : null;
+    const menuRoom = menu ? room(menu) : null;
     const hintAt = dockAt(MENU_DISTANCE, inwardAngle(edge), side);
+    // While the common settings are open, a triangle on the way to them waits longer (#1500).
+    const aimWait = (event?: PointerEvent) => {
+        const card = menuBox.current?.getBoundingClientRect();
+        const from = lastOnCore.current;
+        if (docked !== "common" || !card || !from || !event) return AIM_MS;
+        return insideConvex({ x: event.clientX, y: event.clientY }, corridor(from, card)) ? CORRIDOR_AIM_MS : AIM_MS;
+    };
+    const onCore = (event?: PointerEvent) => { if (event) lastOnCore.current = { x: event.clientX, y: event.clientY }; };
     const slide = (angle: number) => ({
         // It slides out from the hexagram, along the direction it opens to.
         [FROM_X]: `${-Math.cos((angle * Math.PI) / 180) * 14}px`,
@@ -210,65 +261,79 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     const centreLabel = t("companion.handle");
 
     return (
-        <div className={styles.root} data-edge={edge} onWheel={turn}>
+        <div className={styles.root} data-edge={edge} data-leaving={leaving} onWheel={turn}>
             <svg className={styles.canvas} role="group" aria-label="ASTAROT">
+                <defs>
+                    {/* A dark rim just outside the plate, fading out: the circle keeps its edge over a
+                        bright game or a white window (#1500). A gradient, not a filter, so every
+                        webview draws it alike. */}
+                    <radialGradient id={HALO_ID}>
+                        <stop offset="0.86" stopColor={styles.HALO} stopOpacity="0" />
+                        <stop offset="0.9" stopColor={styles.HALO} stopOpacity="0.55" />
+                        <stop offset="1" stopColor={styles.HALO} stopOpacity="0" />
+                    </radialGradient>
+                </defs>
                 <g style={{ transform: `translate(${layout.x}px, ${layout.y}px)` }}>
-                    <g className={styles.arrive}>
-                        <circle className={styles.plate} r={OPEN_RADIUS * 1.22} />
-                        <circle className={styles.ring} r={OPEN_RADIUS * 1.18} />
-                        <circle className={styles.ring} r={OPEN_RADIUS * 1.06} />
-                        <g className={styles.star} style={{ transform: `rotate(${rotation}deg)` }}>
-                            {FEATURES.map((feature, index) => {
-                                const value = status?.[feature];
-                                const shown = facesInward(angleOf(index, rotation), edge);
-                                const triangle = pointTriangle(OPEN_RADIUS, index);
-                                const middle = centroid(triangle);
-                                const Icon = FEATURE_ICONS[feature];
-                                return (
-                                    <g key={feature}>
-                                        <polygon className={styles.point} points={polygon(triangle)}
-                                            data-on={value?.on === true} data-pending={waiting(feature)} data-blocked={value?.blocked === true}
-                                            data-docked={docked === feature} data-shown={shown} data-flash={flash[feature]?.to}
-                                            aria-label={t(switchLabelKey(feature))} aria-hidden={!shown}
-                                            onPointerEnter={() => { if (shown) aim(feature); }} onPointerLeave={unaim}
-                                            onClick={() => {
-                                                // A press switches it, as its label does, and docks the label to say so.
-                                                if (!shown) return;
-                                                unaim();
-                                                setDocked(feature);
-                                                if (ready && !waiting(feature)) press(feature, value?.blocked === true);
-                                            }} />
-                                        {/* What the triangle is, and whether it is on, without docking it out (#536). */}
-                                        <g transform={`translate(${middle.x} ${middle.y})`}>
-                                            <g className={styles.icon} data-feature={feature} data-on={value?.on === true}
-                                                data-pending={waiting(feature)} data-blocked={value?.blocked === true} data-shown={shown}
-                                                data-flash={flash[feature]?.to}
-                                                style={{ transform: `rotate(${-rotation}deg)` }}>
-                                                {/* The triangle carries the name; the picture adds nothing to read. */}
-                                                <Icon x={-ICON_SIZE / 2} y={-ICON_SIZE / 2} width={ICON_SIZE} height={ICON_SIZE} aria-hidden="true" focusable="false" />
+                    <g className={styles.retract}>
+                        <g className={styles.arrive}>
+                            <circle className={styles.halo} r={PLATE_RADIUS * HALO_SCALE} fill={`url(#${HALO_ID})`} />
+                            <circle className={styles.plate} r={PLATE_RADIUS} />
+                            <circle className={styles.ring} r={OPEN_RADIUS * 1.18} />
+                            <circle className={styles.ring} r={OPEN_RADIUS * 1.06} />
+                            <g className={styles.star} style={{ transform: `rotate(${rotation}deg)` }}>
+                                {FEATURES.map((feature, index) => {
+                                    const value = status?.[feature];
+                                    const shown = facesInward(angleOf(index, rotation), edge);
+                                    const triangle = pointTriangle(OPEN_RADIUS, index);
+                                    const middle = centroid(triangle);
+                                    const Icon = FEATURE_ICONS[feature];
+                                    return (
+                                        <g key={feature}>
+                                            <polygon className={styles.point} points={polygon(triangle)}
+                                                data-on={value?.on === true} data-pending={waiting(feature)} data-blocked={value?.blocked === true}
+                                                data-docked={docked === feature} data-shown={shown} data-flash={flash[feature]?.to}
+                                                aria-label={t(switchLabelKey(feature))} aria-hidden={!shown}
+                                                onPointerEnter={event => { if (shown) aim(feature, aimWait(event)); }} onPointerLeave={unaim}
+                                                onClick={() => {
+                                                    // A press switches it, as its label does, and docks the label to say so.
+                                                    if (!shown) return;
+                                                    unaim();
+                                                    setDocked(feature);
+                                                    if (ready && !waiting(feature)) press(feature, value?.blocked === true);
+                                                }} />
+                                            {/* What the triangle is, and whether it is on, without docking it out (#536). */}
+                                            <g transform={`translate(${middle.x} ${middle.y})`}>
+                                                <g className={styles.icon} data-feature={feature} data-on={value?.on === true}
+                                                    data-pending={waiting(feature)} data-blocked={value?.blocked === true} data-shown={shown}
+                                                    data-flash={flash[feature]?.to}
+                                                    style={{ transform: `rotate(${-rotation}deg)` }}>
+                                                    {/* The triangle carries the name; the picture adds nothing to read. */}
+                                                    <Icon x={-ICON_SIZE / 2} y={-ICON_SIZE / 2} width={ICON_SIZE} height={ICON_SIZE} aria-hidden="true" focusable="false" />
+                                                </g>
                                             </g>
                                         </g>
-                                    </g>
-                                );
-                            })}
-                            <polygon className={styles.core} points={polygon(innerHexagon(OPEN_RADIUS))} role="button"
-                                aria-label={centreLabel} aria-haspopup="menu"
-                                onPointerEnter={() => aim("common")} onPointerLeave={unaim} onClick={togglePanel}>
-                                <title>{centreLabel}</title>
-                            </polygon>
-                            {/* The outline of a switch that is on, drawn over the rest of the star: the hexagon in
-                                the middle and the neighbouring triangles draw their own outlines on the same lines,
-                                and no edge of a triangle that is on may show their colour (#536). Unnamed, it is
-                                not read; the triangle under it carries the name. */}
-                            {FEATURES.map((feature, index) => {
-                                const value = status?.[feature];
-                                return (
-                                    <polygon key={feature} className={styles.outline} points={polygon(pointTriangle(OPEN_RADIUS, index))}
-                                        data-outline={feature} data-on={value?.on === true} data-pending={waiting(feature)}
-                                        data-blocked={value?.blocked === true} data-docked={docked === feature}
-                                        data-shown={facesInward(angleOf(index, rotation), edge)} />
-                                );
-                            })}
+                                    );
+                                })}
+                                <polygon className={styles.core} points={polygon(innerHexagon(OPEN_RADIUS))} role="button"
+                                    aria-label={centreLabel} aria-haspopup="menu"
+                                    onPointerEnter={event => { onCore(event); aim("common"); }} onPointerMove={onCore} onPointerLeave={unaim}
+                                    onClick={togglePanel}>
+                                    <title>{centreLabel}</title>
+                                </polygon>
+                                {/* The outline of a switch that is on, drawn over the rest of the star: the hexagon in
+                                    the middle and the neighbouring triangles draw their own outlines on the same lines,
+                                    and no edge of a triangle that is on may show their colour (#536). Unnamed, it is
+                                    not read; the triangle under it carries the name. */}
+                                {FEATURES.map((feature, index) => {
+                                    const value = status?.[feature];
+                                    return (
+                                        <polygon key={feature} className={styles.outline} points={polygon(pointTriangle(OPEN_RADIUS, index))}
+                                            data-outline={feature} data-on={value?.on === true} data-pending={waiting(feature)}
+                                            data-blocked={value?.blocked === true} data-docked={docked === feature}
+                                            data-shown={facesInward(angleOf(index, rotation), edge)} />
+                                    );
+                                })}
+                            </g>
                         </g>
                     </g>
                 </g>
@@ -277,7 +342,8 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                 <button key={`${feature}-${rotation}`} type="button" className={styles.dock} data-side={dock.side}
                     aria-pressed={dockState?.on === true} disabled={!ready || waiting(feature)}
                     aria-disabled={dockState?.blocked === true || undefined} data-blocked={dockState?.blocked === true}
-                    style={{ left: `${layout.x + dock.at.x}px`, top: `${layout.y + dock.at.y}px`, ...slide(dockAngle) } as CSSProperties}
+                    style={{ left: `${layout.x + dock.at.x}px`, top: `${layout.y + dock.at.y}px`, ...slide(dockAngle),
+                        ...(dockRoom ? { maxWidth: `${dockRoom.width}px` } : {}) } as CSSProperties}
                     onClick={() => press(feature, dockState?.blocked === true)}>
                     <span className={styles.dockLabel}>{t(switchLabelKey(feature))}</span>
                     <span className={styles.dockState} data-failed={failed?.feature === feature}>{t(dockWord)}</span>
@@ -290,9 +356,10 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                 </p>
             )}
             {menu && (
-                <div key={`common-${edge}`} className={styles.menu} data-side={menu.side} role="group"
+                <div key={`common-${edge}`} ref={menuBox} className={styles.menu} data-side={menu.side} role="group"
                     aria-label={t("companion.common.title")}
-                    style={{ left: `${layout.x + menu.at.x}px`, top: `${layout.y + menu.at.y}px`, ...slide(inwardAngle(edge)) } as CSSProperties}>
+                    style={{ left: `${layout.x + menu.at.x}px`, top: `${layout.y + menu.at.y}px`, ...slide(inwardAngle(edge)),
+                        ...(menuRoom ? { maxWidth: `${Math.min(MENU_WIDTH, menuRoom.width)}px`, maxHeight: `${menuRoom.height}px` } : {}) } as CSSProperties}>
                     <p className={styles.menuTitle}>{t("companion.common.title")}</p>
                     <div className={styles.menuRow} role="group" aria-label={t("companion.common.edge")}>
                         <span className={styles.menuLabel}>{t("companion.common.edge")}</span>

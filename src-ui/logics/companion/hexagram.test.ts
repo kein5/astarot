@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { angleOf, baseRotation, centroid, dockAt, EDGES, facesInward, innerHexagon, inwardSide, pointAngle, pointTriangle, polygon, TURN } from "./hexagram.ts";
+import {
+    angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, hull, innerHexagon, insideConvex, inwardSide,
+    LABEL_HEIGHT, PLATE_SCALE, pointAngle, pointTriangle, polygon, roomFor, TURN,
+} from "./hexagram.ts";
+import type { Placement } from "./hexagram.ts";
 
 type Point = { x: number; y: number };
 
@@ -79,4 +83,79 @@ test("a triangle's middle is on the way to its tip, two thirds of the way out of
         // The tip at R and the two corners at R/√3, 30° to either side: (R + 2·R/√3·cos 30°) / 3 = 2R/3.
         assert.ok(Math.abs(distance - (2 * radius) / 3) < 1e-2, `${index}: ${distance}`);
     }
+});
+
+// #1500: a docked label of any width, one or two lines tall, lies off the plate wherever it docks.
+// At a top or bottom edge the two points beside the one facing the screen docked their labels
+// back over the plate.
+test("a docked label keeps off the plate at every edge, whichever way the hexagram has turned", () => {
+    const radius = 58, plate = radius * PLATE_SCALE;
+    const box = ({ at, side }: Placement, width: number, height: number) => {
+        const x = side === "right" ? [at.x, at.x + width] : side === "left" ? [at.x - width, at.x] : [at.x - width / 2, at.x + width / 2];
+        const y = side === "bottom" ? [at.y, at.y + height] : side === "top" ? [at.y - height, at.y] : [at.y - height / 2, at.y + height / 2];
+        return { x, y };
+    };
+    // The nearest point of a box to the centre.
+    const reach = ({ x, y }: { x: number[]; y: number[] }) => Math.hypot(Math.max(x[0], 0, -x[1]), Math.max(y[0], 0, -y[1]));
+    for (const edge of EDGES) {
+        for (let turns = -6; turns <= 6; turns++) {
+            const rotation = baseRotation(edge) + TURN * turns;
+            for (let index = 0; index < 6; index++) {
+                const angle = angleOf(index, rotation);
+                if (!facesInward(angle, edge)) continue;
+                const placement = dockPlacement(radius + 14, angle, edge, plate + 4);
+                for (const width of [40, 160, 320]) {
+                    for (const height of [32, LABEL_HEIGHT]) {
+                        assert.ok(reach(box(placement, width, height)) >= plate, `${edge}, ${turns} turns, point ${index}, ${width}×${height}`);
+                    }
+                }
+            }
+        }
+    }
+    // The point facing the screen docks as before, towards the middle of the screen.
+    assert.deepEqual(dockPlacement(72, 90, "top", 75), dockAt(72, 90, "bottom"));
+    // The two beside it at a top edge grow sideways, away from the centre.
+    assert.equal(dockPlacement(72, 30, "top", 75).side, "right");
+    assert.equal(dockPlacement(72, 150, "top", 75).side, "left");
+    // At a side edge every label grows into the screen.
+    assert.equal(dockPlacement(72, 120, "right", 75).side, "left");
+    assert.equal(dockPlacement(72, 60, "left", 75).side, "right");
+});
+
+test("a label is given the room it has inside the window", () => {
+    // The right edge: the window is 360 × 240 with the centre on its right side.
+    const centre = { x: 360, y: 120 }, size = { width: 360, height: 240 };
+    assert.deepEqual(roomFor({ at: { x: -72, y: 0 }, side: "left" }, centre, size, 6), { width: 282, height: 228 });
+    assert.deepEqual(roomFor({ at: { x: -66, y: 62 }, side: "left" }, centre, size, 6), { width: 288, height: 104 });
+    // The top edge: the window is 580 × 290 with the centre on its top side.
+    const top = { x: 290, y: 0 }, along = { width: 580, height: 290 };
+    assert.deepEqual(roomFor({ at: { x: 74, y: 36 }, side: "right" }, top, along, 6), { width: 210, height: 60 });
+    assert.deepEqual(roomFor({ at: { x: 0, y: 81 }, side: "bottom" }, top, along, 6), { width: 568, height: 203 });
+    // Nothing is less than none.
+    assert.deepEqual(roomFor({ at: { x: 400, y: 0 }, side: "right" }, top, along, 6), { width: 0, height: 0 });
+});
+
+test("the hull of points holds them all, and only what lies between them", () => {
+    const square = hull([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 5 }, { x: 10, y: 10 }, { x: 0, y: 10 }]);
+    assert.equal(square.length, 4, "the point inside is no corner");
+    assert.ok(insideConvex({ x: 5, y: 5 }, square));
+    assert.ok(insideConvex({ x: 0, y: 5 }, square), "the edge counts");
+    assert.ok(!insideConvex({ x: 11, y: 5 }, square));
+    assert.ok(insideConvex({ x: 5, y: 5 }, [...square].reverse()), "either way round");
+    assert.ok(!insideConvex({ x: 1, y: 1 }, [{ x: 0, y: 0 }, { x: 1, y: 1 }]), "two points hold nothing");
+});
+
+// #1500: on the way from the middle to the common settings the pointer crosses the triangle that
+// faces the screen; turned aside to a triangle beside it, it leaves the way.
+test("the way to the common settings covers where the pointer heads for the card, not where it turns aside", () => {
+    // The top edge, its centre at (290, 0); the card hangs below, 81 px down. The pointer was last
+    // on the hexagon just above its lower side.
+    const way = corridor({ x: 290, y: 25 }, { left: 180, top: 81, right: 400, bottom: 277 });
+    // Down into the point facing the screen (rvc at the top edge, unturned): on the way.
+    const middle = centroid(pointTriangle(58, 3));
+    assert.ok(insideConvex({ x: 290 + middle.x, y: middle.y }, way));
+    assert.ok(insideConvex({ x: 300, y: 60 }, way));
+    // Across into the triangle beside it: off the way.
+    assert.ok(!insideConvex({ x: 325, y: 30 }, way));
+    assert.ok(!insideConvex({ x: 255, y: 30 }, way));
 });

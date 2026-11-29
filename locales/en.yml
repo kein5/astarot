@@ -3235,6 +3235,8 @@ companion:
     "off": "Off"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.
     unavailable: "Needs setup"
+    # A hexagram label of such a switch (#1500): pressing it brings ASTAROT forward, which says why.
+    unavailable_press: "Needs setup · Press to open ASTAROT"
     # A hexagram label pressed, until the main window answers (#536).
     switching: "Switching…"
     # A hexagram label whose request could not be sent to the main window (#536).
