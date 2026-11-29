@@ -5,7 +5,7 @@
 //! Mic mute sync keeps the microphone held back while VRChat's `MuteSelf` is on. A `true` from
 //! VRChat holds it at once; a `false` (or an avatar change) is believed only once OSCQuery
 //! confirms it, one query at a time. Anything unknown keeps the microphone held back. The core
-//! tells the recognition through [`super::super::Services::vrc_mic_mute`].
+//! tells the recognition through [`super::MicMuteHooks`].
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
@@ -128,7 +128,7 @@ impl Adapters {
         }
         // The saved destination never opened: open the new one.
         let port = port.unwrap_or_else(|| port_of(&self.config.get("OSC_PORT")));
-        let osc = (self.services.osc)(ip, port).map_err(OscError::from)?;
+        let osc = (self.open_osc)(ip, port).map_err(OscError::from)?;
         if !self.config.get_bool("OSC_QUERY") {
             osc.set_query_allowed(false)?;
         }
@@ -295,7 +295,7 @@ impl Adapters {
         let (warn, stopped) = self.with_mute(|state| {
             if self.config.get_bool("VRC_MIC_MUTE_SYNC") {
                 self.invalidate(state);
-                (self.services.stop_mic_transcription)();
+                (self.mic_mute.sync_lost)();
                 self.run(200, "/set/disable/transcription_send", json!(false));
                 let _ = self.config.set("VRC_MIC_MUTE_SYNC", json!(false));
                 self.invalidate(state);
@@ -408,7 +408,7 @@ impl Adapters {
         let held = self.held_back(&state);
         if state.reported != Some(held) {
             state.reported = Some(held);
-            (self.services.vrc_mic_mute)(held);
+            (self.mic_mute.held_back)(held);
         }
         result
     }

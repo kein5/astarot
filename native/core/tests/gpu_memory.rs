@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::controller::Services;
 use astarot_core::gpu_memory::{AppUsage, Gpu, Reader, UNSUPPORTED};
 
 fn gpu() -> Gpu {
@@ -23,7 +22,7 @@ fn gpu() -> Gpu {
 
 fn start(reader: Reader) -> Ui {
     let setup = Setup::default();
-    Ui::with(Setup { services: Services { gpu_memory: reader, ..setup.services }, ..Setup::default() })
+    Ui::with(Setup { services: setup.services.with(|s| s.gpu_memory = reader), ..Setup::default() })
 }
 
 fn until(what: &str, ui: &Ui, done: impl Fn(&Value) -> bool) -> Value {

@@ -13,7 +13,7 @@
 //! to `Provider::check` and the others, which reach the provider's type with one `match` (as
 //! [`translation_translator.py`] chose the client). Google Cloud Translation and Papago (NAVER Cloud Platform) are core additions
 //! (#277); the Ollama URL is a core addition (`OLLAMA_URL`). The local translation is a
-//! [`LocalTranslation`] given by [`super::Services::local_translation`]: ONNX Runtime
+//! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: ONNX Runtime
 //! (`native/translate-onnx`) when the core is built with the `onnx-translation` feature, else
 //! nothing (see "判断が要ること" 1 and 2 in `docs/voice-stack/core-integration.md`).
 //!
@@ -149,7 +149,7 @@ impl LocalTranslation for NoLocalTranslation {
     }
 }
 
-/// Makes the local translation for a run (`Services::local_translation`).
+/// Makes the local translation for a run (`TranslationPorts::local`).
 pub type LocalTranslationSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn LocalTranslation> + Send + Sync>;
 
 /// The default: ONNX Runtime with the `onnx-translation` feature, else none; in front of it,
@@ -162,7 +162,7 @@ pub fn default_local_translation(env: &crate::config::Environment) -> Arc<dyn Lo
     Arc::new(super::translation_llama::Routed::new(env, inner))
 }
 
-/// Whether a weight's local model is on this PC (`Services::translation_weight_available`):
+/// Whether a weight's local model is on this PC (`TranslationPorts::weight_available`):
 /// for a translation LLM, also whether llama.cpp's server is set up.
 pub fn default_weight_available(env: &crate::config::Environment, weight: &str) -> bool {
     if super::translation_llama::weight_available(env, weight) {
@@ -477,15 +477,16 @@ pub(crate) struct Translators {
 }
 
 impl Translators {
-    pub(crate) fn new(services: &super::Services, env: &crate::config::Environment) -> Translators {
+    /// The translators of a run, from the translation's own port.
+    pub(crate) fn new(ports: &super::TranslationPorts, env: &crate::config::Environment) -> Translators {
         Translators {
-            transport: services.translation_transport.clone(),
-            endpoints: services.translation_endpoints.clone(),
+            transport: ports.transport.clone(),
+            endpoints: ports.endpoints.clone(),
             clients: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
             lmstudio_connected: AtomicBool::new(false),
             ollama_connected: AtomicBool::new(false),
-            local: (services.local_translation)(env),
+            local: (ports.local)(env),
             local_lock: Mutex::new(()),
             history: Mutex::new(History::default()),
         }
