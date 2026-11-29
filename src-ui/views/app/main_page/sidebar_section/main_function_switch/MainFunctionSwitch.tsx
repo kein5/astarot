@@ -3,15 +3,10 @@ import type { ComponentType, ReactNode, SVGProps } from "react";
 import type { TFunction } from "i18next";
 import type { AtomStatus } from "@store";
 import type { SwitchBlockAction, SwitchBlockId } from "../../../../../logics/main/switchBlocks";
-import { useVoice, sourceKey } from "../../../../../logics/voice/useVoice";
+import { useVoiceControls } from "../../../../../logics/voice/useVoiceControls.ts";
 import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeASR";
 import { CAPTION_SWITCH_STATUSES, captionSwitchStatus } from "../../../../../logics/transcription/realtimeCaptionState";
-import { directRouteReady, usesOutputDevice } from "../../../../../logics/voice/routeState";
-import { rvcStartOptions } from "../../../../../logics/voice/rvcStartOptions";
-import { useNotificationStatus } from "../../../../../logics/common/useNotificationStatus";
-import { voiceActions, voiceSwitchStates } from "../../../../../logics/voice/voiceActions.ts";
 import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts";
-import { voiceErrorText } from "../../../../../logics/voice/voiceErrorText.ts";
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
 import { activeSwitchBlock } from "../../../../../logics/main/switchBlocks";
@@ -21,7 +16,6 @@ import { useIsStartingUp } from "../../startupContext";
 import { useUsagePresets } from "@logics_configs";
 import { isSwitchShown, pickedPresets } from "../../../../../logics/configs/usagePresets.ts";
 import ArrowDownSvg from "@images/narrow_arrow_down.svg?react";
-import { sessionRegistry } from "@store";
 import clsx from "clsx";
 import * as styles from "./MainFunctionSwitch.css.ts";
 import TranslationSvg from "@images/translation.svg?react";
@@ -63,7 +57,7 @@ interface SwitchItem {
 }
 
 export const MainFunctionSwitch = () => {
-    const { t, i18n } = useI18n();
+    const { t } = useI18n();
     const { currentIsBackendReady } = useIsBackendReady();
     // While starting, the switches have no state yet: placeholders, not "disconnected".
     const starting = useIsStartingUp();
@@ -76,51 +70,15 @@ export const MainFunctionSwitch = () => {
     } = useMainFunction();
 
 
-    const voice = useVoice();
+    // Text to speech and the voice changer: their state and presses are the logic's, the same for the
+    // hotkeys, the tray and the VR panel (useVoiceControls.ts, #1329).
+    const voice = useVoiceControls();
     // Starting and failure of the caption switches, said under each (#1314, M-5).
     const { state: realtime } = useRealtimeASR();
     const captionStatus = (source: "mic" | "speaker") => { const key = captionSwitchStatus(realtime[source]); return key ? t(key) : null; };
     const captionStatusWords = CAPTION_SWITCH_STATUSES.map(key => t(key));
     const { blocks, prepare } = useSwitchBlocks();
-    const { showNotification_Error } = useNotificationStatus();
-    // Known codes get their next step; the code stays visible for support.
-    const notify = (code: string, page: string) => {
-        // After the engine stops, its own notice already says so.
-        if (code === "backend_unavailable" && !sessionRegistry.backend_subprocess) return;
-        showNotification_Error(voiceErrorText(code, page, t, key => i18n.exists(key)));
-    };
     const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
-    useEffect(() => { if (voice.ttsError) notify(voice.ttsError, ttsName); }, [voice.ttsError]);
-    useEffect(() => { if (voice.directError) notify(voice.directError, rvcName); }, [voice.directError]);
-    const rvcOwnsInput = voice.directOwner === "rvc";
-    useEffect(() => {
-        if (rvcOwnsInput && voice.directState.error) notify(String(voice.directState.error), rvcName);
-    }, [rvcOwnsInput, voice.directState.error]);
-    const toggleTts = () => {
-        if (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped) return;
-        if (voice.ttsPending?.intent === false) return;
-        if (voice.status.tts_enabled || voice.ttsPending?.intent) return voice.send("/run/disable_tts");
-        if (!Number.isSafeInteger(voice.status.tts_generation)) return notify(t("voice_ui.state_unknown"), ttsName);
-        voice.send("/run/enable_tts", { generation: voice.status.tts_generation });
-    };
-    const toggleRvc = () => {
-        if (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped) return;
-        if (rvcOwnsInput && voice.directPending?.intent === false) return;
-        if (rvcOwnsInput && (voice.directState.requested || voice.directState.pending || voice.directPending?.intent))
-            return voice.send("/run/stop_direct_voice");
-        if (voice.directPending || voice.directState.requested || voice.directState.pending || voice.directState.stopping)
-            return notify(t("voice_ui.input_conflict"), rvcName);
-        if (voice.directDraftBlocked) return notify(t("voice_ui.save_direct_first"), rvcName);
-        const cfg = voice.directState.settings;
-        const source = voice.directSources.sources?.find(item => sourceKey(item.id) === voice.selectedSource);
-        if (!directRouteReady(voice.settings, voice.directState) || !voice.directState.observation_id ||
-            voice.directSources.error || !source || cfg?.mode !== "converted" || cfg?.engine !== "rvc" ||
-            !cfg.rvc_runtime || !cfg.rvc_model)
-            return notify(t(usesOutputDevice(voice.directState) ? "voice_ui.rvc_not_ready_device" : "voice_ui.rvc_not_ready"), rvcName);
-        voice.send("/run/start_direct_voice", { source: source.id, mode: "converted", options: rvcStartOptions(cfg) });
-    };
-    // Hotkeys press the same switches, with today's state (logics/voice/voiceActions.js).
-    useEffect(() => { voiceActions.toggleTts = toggleTts; voiceActions.toggleRvc = toggleRvc; });
     const switch_items: SwitchItem[] = [
         {
             switch_id: "translation",
@@ -154,12 +112,11 @@ export const MainFunctionSwitch = () => {
             currentState: currentOcrCaptureStatus,
             toggleFunction: toggleOcrCapture,
         },
-        { switch_id: "tts", label: ttsName, SvgComponent: TtsSpeakerSvg, toggleFunction: toggleTts, cancellable: true, disabled: !Number.isSafeInteger(voice.status.tts_generation),
-          statusText: voice.ttsPending?.intent && voice.status.tts_server_starting === true ? t("voice_ui.tts_server_starting") : null,
-          currentState: { data: voice.status.tts_enabled === true, state: voice.ttsPending || voice.status.tts_stopping ? "pending" : "ok" } },
-        { switch_id: "rvc", label: rvcName, SvgComponent: VoiceConversionSvg, toggleFunction: toggleRvc, cancellable: true, disabled: !voice.directState.observation_id,
-          currentState: { data: rvcOwnsInput && !!voice.directState.requested,
-            state: rvcOwnsInput && (voice.directPending || voice.directState.pending || voice.directState.stopping) ? "pending" : "ok" } },
+        { switch_id: "tts", label: ttsName, SvgComponent: TtsSpeakerSvg, toggleFunction: voice.toggleTts, cancellable: true, disabled: !voice.tts.known,
+          statusText: voice.tts.serverStarting ? t("voice_ui.tts_server_starting") : null,
+          currentState: { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" } },
+        { switch_id: "rvc", label: rvcName, SvgComponent: VoiceConversionSvg, toggleFunction: voice.toggleRvc, cancellable: true, disabled: !voice.rvc.known,
+          currentState: { data: voice.rvc.on, state: voice.rvc.pending ? "pending" : "ok" } },
     ];
     // The uses picked in settings choose the switches in sight (usagePresets.ts, #554). A switch
     // that is on, or on its way on or off, always stays: it can always be turned off. The others
@@ -176,12 +133,9 @@ export const MainFunctionSwitch = () => {
         item.currentState?.data === true || item.currentState?.state === "pending" || leads.includes(item.switch_id));
     const hiddenCount = switch_items.filter(item => !inSight(item)).length;
     const rows = showOthers ? switch_items : switch_items.filter(inSight);
-    // Other views of these switches (the tray companion) read the TTS and voice changer state here.
-    const switchState = (id: SwitchBlockId) => { const value = switch_items.find(item => item.switch_id === id)?.currentState;
-        return { on: value?.data === true, pending: value?.state === "pending" }; };
-    useEffect(() => { voiceSwitchStates.publish({ tts: switchState("tts"), rvc: switchState("rvc") }); });
     // The switches the first-run setup leads to (#955) stand out until each is turned on.
-    useEffect(() => { for (const id of leads) if (switchState(id).on) settle(id); });
+    const isOn = (id: SwitchBlockId) => switch_items.find(item => item.switch_id === id)?.currentState.data === true;
+    useEffect(() => { for (const id of leads) if (isOn(id)) settle(id); });
 
     return (
         <div className={styles.container}>

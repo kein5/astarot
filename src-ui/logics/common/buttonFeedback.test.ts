@@ -8,7 +8,6 @@ import React from "react";
 import * as jsx from "react/jsx-runtime";
 import clsx from "clsx";
 import * as chatboxLength from "./chatboxLength.ts";
-import * as voiceErrorText from "../voice/voiceErrorText.ts";
 import * as featureLabel from "./featureLabel.ts";
 import { nextLogView, rowsBetween } from "./messageLogView.ts";
 import { speakerContinuations } from "./speakerNames.ts";
@@ -254,14 +253,10 @@ test("main switches block pending repeats but TTS/RVC cancellation remains avail
     const { SwitchContainer } = await load<typeof import("../../views/app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx")>("app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx", runtime, {
         "@store": { ...windowState({}) },
         "@logics_common": {},
-        "../../../../../logics/common/useNotificationStatus": {},
         "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: {} }) },
         "../../../../../logics/transcription/realtimeCaptionState": { captionSwitchStatus: () => null },
-        "../../../../../logics/voice/useVoice": {}, "../../../../../logics/voice/voiceActions.ts": { voiceActions: {}, voiceSwitchStates: { publish: () => {} } },
-        "../../../../../logics/voice/routeState": {},
-        "../../../../../logics/voice/rvcStartOptions": {},
+        "../../../../../logics/voice/useVoiceControls.ts": {},
         "../../../../../logics/common/featureLabel.ts": featureLabel,
-        "../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
         "../../../../../logics/main/switchBlocks": switchBlocksModule,
         // A tag name stands in for the words that keep the room of the longest (#1364).
         "../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
