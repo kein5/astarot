@@ -52,6 +52,17 @@
 
 ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. It is derived from [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
 
+## Tech Stack
+
+Backend<br>
+![rust](https://img.shields.io/badge/-rust-2b2b2b?style=flat-square) ![tauri](https://img.shields.io/badge/-tauri-2b2b2b?style=flat-square) ![speech.cpp](https://img.shields.io/badge/-speech.cpp-2b2b2b?style=flat-square) ![llama.cpp](https://img.shields.io/badge/-llama.cpp-2b2b2b?style=flat-square) ![onnx runtime](https://img.shields.io/badge/-onnx%20runtime-2b2b2b?style=flat-square)
+
+Frontend<br>
+![typescript](https://img.shields.io/badge/-typescript-2b2b2b?style=flat-square) ![react](https://img.shields.io/badge/-react-2b2b2b?style=flat-square) ![vite](https://img.shields.io/badge/-vite-2b2b2b?style=flat-square) ![vanilla-extract](https://img.shields.io/badge/-vanilla--extract-2b2b2b?style=flat-square) ![radix ui](https://img.shields.io/badge/-radix%20ui-2b2b2b?style=flat-square) ![jotai](https://img.shields.io/badge/-jotai-2b2b2b?style=flat-square) ![motion](https://img.shields.io/badge/-motion-2b2b2b?style=flat-square) ![i18next](https://img.shields.io/badge/-i18next-2b2b2b?style=flat-square)
+
+Development<br>
+![mise](https://img.shields.io/badge/-mise-2b2b2b?style=flat-square) ![uv](https://img.shields.io/badge/-uv-2b2b2b?style=flat-square) ![python](https://img.shields.io/badge/-python-2b2b2b?style=flat-square) ![biome](https://img.shields.io/badge/-biome-2b2b2b?style=flat-square) ![clippy](https://img.shields.io/badge/-clippy-2b2b2b?style=flat-square) ![cocogitto](https://img.shields.io/badge/-cocogitto-2b2b2b?style=flat-square) ![hk](https://img.shields.io/badge/-hk-2b2b2b?style=flat-square) ![vitest](https://img.shields.io/badge/-vitest-2b2b2b?style=flat-square) ![playwright](https://img.shields.io/badge/-playwright-2b2b2b?style=flat-square) ![storybook](https://img.shields.io/badge/-storybook-2b2b2b?style=flat-square) ![cargo-nextest](https://img.shields.io/badge/-cargo--nextest-2b2b2b?style=flat-square) ![cargo-llvm-cov](https://img.shields.io/badge/-cargo--llvm--cov-2b2b2b?style=flat-square) ![cargo-mutants](https://img.shields.io/badge/-cargo--mutants-2b2b2b?style=flat-square) ![github actions](https://img.shields.io/badge/-github%20actions-2b2b2b?style=flat-square) ![actionlint](https://img.shields.io/badge/-actionlint-2b2b2b?style=flat-square) ![zizmor](https://img.shields.io/badge/-zizmor-2b2b2b?style=flat-square) ![cargo-deny](https://img.shields.io/badge/-cargo--deny-2b2b2b?style=flat-square) ![gitleaks](https://img.shields.io/badge/-gitleaks-2b2b2b?style=flat-square) ![osv-scanner](https://img.shields.io/badge/-osv--scanner-2b2b2b?style=flat-square) ![lychee](https://img.shields.io/badge/-lychee-2b2b2b?style=flat-square)
+
 ## Features
 
 - **Translated speech.** Speak your chat input and confirmed translations with [speech.cpp](https://github.com/nyosegawa/speech.cpp) TTS (Irodori-TTS for Japanese, Qwen3-TTS for other languages) into a virtual microphone that VRChat uses. Voice output and OSC chat text are configured independently, so you can, for example, keep your own voice while translated speech and text are added.
