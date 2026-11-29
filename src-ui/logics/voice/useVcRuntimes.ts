@@ -1,8 +1,7 @@
-import { atom, useAtom, useStore } from "jotai";
-import { useCallback, useRef } from "react";
-import { useStdoutToPython } from "@useStdoutToPython";
-import { acceptObservation, resetObservations, sameSnapshot } from "../common/polledState.ts";
+import { sendCommand } from "../common/ipcClient.ts";
+import { sameSnapshot } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
+import { createDomainStore } from "../state/createDomainStore.ts";
 
 // The voice conversion runtime replies of the core, as far as this hook reads them. They are
 // not checked here; the setup page reads the other fields.
@@ -53,39 +52,43 @@ export interface VcRuntimeState extends ObservedSnapshot {
 
 export const activeSetupPhases: readonly string[] = ["queued", "tools", "python", "packages", "engine", "libraries", "assets", "verifying", "cancelling"];
 const emptyState: VcRuntimeState = { observation_id: "0", jobs: {}, installed: {} };
-const catalogAtom = atom<VcRuntimeCatalog | null>(null), stateAtom = atom(emptyState), errorAtom = atom<string | null>(null), pendingAtom = atom(false);
+export const vcRuntimes = createDomainStore<{ catalog: VcRuntimeCatalog | null; state: VcRuntimeState; error: string | null; pending: boolean }, "state">(
+    "vcRuntimes", { catalog: null, state: emptyState, error: null, pending: false }, { observed: ["state"] });
 
-export const useVcRuntimes = () => {
-    const store = useStore();
-    const [catalog, setCatalog] = useAtom(catalogAtom), [state] = useAtom(stateAtom);
-    const [error, setError] = useAtom(errorAtom), [pending, setPending] = useAtom(pendingAtom);
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const transport = useRef(asyncStdoutToPython);
-    transport.current = asyncStdoutToPython;
-    const updateCatalog = useCallback((value: VcRuntimeCatalog | null) => setCatalog(value), [setCatalog]);
-    const updateState = useCallback((value: VcRuntimeState | null | undefined) => {
-        if (!value?.jobs || !acceptObservation(store, stateAtom, value)) return;
-        store.set(stateAtom, previous => sameSnapshot(previous, value) ? previous : value);
-    }, [store]);
-    const acknowledge = useCallback((value: VcRuntimeState | null | undefined) => { updateState(value); setPending(false); }, [updateState, setPending]);
-    const updateError = useCallback((value: string | null) => { setError(value); setPending(false); }, [setError, setPending]);
-    const send = useCallback(async (endpoint: string, data?: unknown): Promise<void> => {
-        const command = endpoint.startsWith("/run/");
-        if (command) {
-            if (store.get(pendingAtom)) return;
-            setError(null); setPending(true);
-        }
-        if (!await transport.current(endpoint, data) && command) updateError("backend_unavailable");
-    }, [store, setError, setPending, updateError]);
-    const reset = useCallback(() => {
-        resetObservations(store, [stateAtom]);
-        store.set(catalogAtom, null); store.set(stateAtom, emptyState);
-        store.set(errorAtom, null); store.set(pendingAtom, false);
-    }, [store]);
-    const backendStopped = useCallback(() => {
-        updateError("backend_unavailable");
-        store.set(stateAtom, value => ({ ...value, jobs: Object.fromEntries(Object.entries(value.jobs).map(([id, job]) =>
-            [id, activeSetupPhases.some(phase => phase === job.phase) ? { ...job, phase: "failed", error_code: "backend_unavailable" } : job])) }));
-    }, [store, updateError]);
-    return { catalog, state, error, pending, send, updateCatalog, updateState, acknowledge, updateError, reset, backendStopped };
+const updateCatalog = (value: VcRuntimeCatalog | null) => vcRuntimes.set("catalog", value);
+const updateState = (value: VcRuntimeState | null | undefined) => {
+    if (!value?.jobs || !vcRuntimes.accept("state", value)) return;
+    vcRuntimes.set("state", previous => sameSnapshot(previous, value) ? previous : value);
 };
+const acknowledge = (value: VcRuntimeState | null | undefined) => { updateState(value); vcRuntimes.set("pending", false); };
+export const updateError = (value: string | null) => { vcRuntimes.set("error", value); vcRuntimes.set("pending", false); };
+const send = async (endpoint: string, data?: unknown): Promise<void> => {
+    const command = endpoint.startsWith("/run/");
+    if (command) {
+        if (vcRuntimes.get("pending")) return;
+        vcRuntimes.set("error", null); vcRuntimes.set("pending", true);
+    }
+    if (!await sendCommand(endpoint, data) && command) updateError("backend_unavailable");
+};
+const reset = () => vcRuntimes.reset();
+const backendStopped = () => {
+    updateError("backend_unavailable");
+    vcRuntimes.set("state", value => ({ ...value, jobs: Object.fromEntries(Object.entries(value.jobs).map(([id, job]) =>
+        [id, activeSetupPhases.some(phase => phase === job.phase) ? { ...job, phase: "failed", error_code: "backend_unavailable" } : job])) }));
+};
+
+vcRuntimes.receive({
+    "/get/data/vc_runtime_catalog": updateCatalog,
+    "/get/data/vc_runtime_state": updateState,
+    "/run/start_vc_runtime_setup": acknowledge,
+    "/run/cancel_vc_runtime_setup": acknowledge,
+});
+vcRuntimes.lifecycle({ backendStopped, backendReady: reset });
+// Asked while a setup is asked for or runs.
+vcRuntimes.poll({ every: 750, fields: ["pending", "state"], ask: () => send("/get/data/vc_runtime_state"),
+    busy: () => vcRuntimes.get("pending") || Object.values(vcRuntimes.get("state").jobs).some(job => activeSetupPhases.some(phase => phase === job.phase)) });
+
+export const useVcRuntimes = () => ({
+    catalog: vcRuntimes.useValue("catalog"), state: vcRuntimes.useValue("state"), error: vcRuntimes.useValue("error"),
+    pending: vcRuntimes.useValue("pending"), send, updateCatalog, updateState, acknowledge, updateError, reset, backendStopped,
+});

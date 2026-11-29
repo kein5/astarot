@@ -69,3 +69,46 @@ test("a stopped core leaves idle domains as they were", async () => {
     assert.equal(s.gpuCheck().check, before[1]);
     assert.equal(s.virtualMic().check, before[2]);
 });
+
+// The downloads, the two catalogs and the runtime setups (#1326): what a stopped core ends, and
+// what a started one asks for first.
+test("a stopped core fails the downloads and setups under way, and a started one asks for the downloads and catalogs first", async () => {
+    const s = await loadBridgeRoutes();
+    await s.modelDownloads().send("/run/start_model_download", { id: "model" });
+    await s.modelDownloads().send("/run/refresh_model_download_hardware", {});
+    s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
+        result: { observation_id: "5", jobs: { model: { job_id: "job", phase: "downloading" }, done: { job_id: "old", phase: "ready" } } } });
+    await s.vcRuntimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    s.receiveRoutes({ endpoint: "/get/data/vc_runtime_state", status: 200,
+        result: { observation_id: "3", jobs: { rvc: { job_id: "setup", phase: "packages" } }, installed: {} } });
+    await s.translationCatalog().send("/run/register_translation_catalog_entry", { group: "api" });
+    await s.transcriptionCatalog().send("/run/register_transcription_catalog_entry", { id: "asr" });
+    assert.equal(s.modelDownloads().hardware.phase, "probing");
+
+    s.backendStopped();
+    const downloads = s.modelDownloads();
+    assert.deepEqual([downloads.pending, downloads.error], [null, "backend_unavailable"]);
+    assert.deepEqual(downloads.state.jobs.model, { job_id: "job", phase: "failed", error_code: "backend_unavailable" });
+    assert.deepEqual(downloads.state.jobs.done, { job_id: "old", phase: "ready" });
+    assert.deepEqual([downloads.hardware.phase, downloads.hardware.error_code], ["failed", "backend_unavailable"]);
+    const runtimes = s.vcRuntimes();
+    assert.deepEqual([runtimes.pending, runtimes.error], [false, "backend_unavailable"]);
+    assert.deepEqual(runtimes.state.jobs.rvc, { job_id: "setup", phase: "failed", error_code: "backend_unavailable" });
+    // The catalogs have no stop of their own: their change still waits (#1326).
+    assert.deepEqual(s.translationCatalog().pending, { endpoint: "/run/register_translation_catalog_entry", id: null, group: "api" });
+    assert.deepEqual(s.transcriptionCatalog().pending, { endpoint: "/run/register_transcription_catalog_entry", id: "asr" });
+
+    s.reads.length = 0;
+    s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200, result: {} });
+    assert.deepEqual(s.reads.slice(0, 5), ["/get/data/model_download_catalog", "/get/data/model_download_state", "/get/data/user_models",
+        "/get/data/translation_catalog", "/get/data/transcription_catalog"]);
+    assert.deepEqual([s.modelDownloads().pending, s.modelDownloads().error, s.modelDownloads().hardware.phase], [null, null, "unknown"]);
+    assert.deepEqual(s.modelDownloads().state, { observation_id: "0", jobs: {} });
+    assert.deepEqual([s.vcRuntimes().pending, s.vcRuntimes().error, s.vcRuntimes().state.jobs], [false, null, {}]);
+    assert.deepEqual([s.translationCatalog().pending, s.translationCatalog().catalog], [null, null]);
+    assert.deepEqual([s.transcriptionCatalog().pending, s.transcriptionCatalog().catalog], [null, null]);
+    // A state the core sends after its start is taken, though its number is below the last run's.
+    s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
+        result: { observation_id: "1", jobs: { model: { job_id: "next", phase: "queued" } } } });
+    assert.deepEqual([s.modelDownloads().state.observation_id, s.modelDownloads().state.jobs.model?.job_id], ["1", "next"]);
+});

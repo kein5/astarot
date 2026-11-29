@@ -12,6 +12,8 @@ import * as stopVoiceShapes from "../voice/stopVoice.ts";
 import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
+import * as translationCatalogShapes from "../translation/translationCatalog.ts";
+import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
 import { allReceivers, receiverName, registerReceivers } from "../state/domainReceivers.ts";
 import { allDomainLifecycles, registerDomainLifecycle } from "../state/domainLifecycle.ts";
 import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
@@ -50,11 +52,7 @@ export const translate = (key: string, params?: Record<string, unknown>) => para
 const IDLE: HookValues = {
     useVoice: { settings: null, status: {} },
     useSpeechServers: { state: {}, pending: {} },
-    useModelDownloads: { state: { jobs: {} }, hardware: {}, pending: null },
-    useVcRuntimes: { state: { jobs: {} }, pending: false },
     useRealtimeASR: { state: {} },
-    useVoiceAudition: { audition: { phase: "idle" } },
-    useGpuCheck: { check: { phase: "idle" } },
 };
 
 // The part of what the window shares outside the atoms (store.ts) the routes read and change.
@@ -71,7 +69,15 @@ export const ACTIVE_SETUP_PHASES = ["queued", "verifying"];
 // routes import them, with the file each is loaded from and the pure modules it reads. They are
 // loaded for real, so their registrations are the real ones; each is then replaced by a recorder
 // named as the hook's function was ("useVoiceAudition.updateState").
-const DOMAINS: readonly (readonly [string, string, Record<string, unknown>])[] = [
+// A domain's pure modules, or the way to load them on the routes' runtime.
+type DomainDependencies = Record<string, unknown> | ((runtime: HookRuntime) => Promise<Record<string, unknown>>);
+const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
+    ["./voice/useModelDownloads", "../voice/useModelDownloads.ts", {}],
+    ["./translation/useTranslationCatalog", "../translation/useTranslationCatalog.ts", async runtime => ({
+        "./translationCatalogState.ts": await loadModule(new URL("../translation/translationCatalogState.ts", import.meta.url), runtime,
+            { "./translationCatalog.ts": translationCatalogShapes }) })],
+    ["./transcription/useTranscriptionCatalog", "../transcription/useTranscriptionCatalog.ts", { "./transcriptionCatalog.ts": transcriptionCatalogShapes }],
+    ["./voice/useVcRuntimes", "../voice/useVcRuntimes.ts", {}],
     ["./voice/useVirtualMic", "../voice/useVirtualMic.ts", { "./virtualMic.ts": virtualMicShapes }],
     ["./voice/useVoiceAudition", "../voice/useVoiceAudition.ts", { "./voiceAudition.ts": voiceAuditionShapes }],
     ["./voice/useStopVoice", "../voice/useStopVoice.ts", { "./stopVoice.ts": stopVoiceShapes }],
@@ -123,9 +129,10 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     // The domains as loaded, by the path the routes import them from: a test sets a domain's state
     // through them, as it set a hook's values.
     const domains: Record<string, Record<string, unknown>> = {};
-    for (const [module, file, pure] of DOMAINS) {
+    for (const [module, file, dependencies] of DOMAINS) {
+        const given = typeof dependencies === "function" ? await dependencies(runtime) : dependencies;
         domains[module] = await loadModule(new URL(file, import.meta.url), runtime,
-            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand") }, ...pure });
+            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand") }, ...given });
     }
     for (const [endpoint, { owner, handler }] of allReceivers(runtime.store)) {
         registerReceivers(runtime.store, owner, { [endpoint]: named(handler.name, recorded(receiverName(owner, handler))) });
@@ -150,9 +157,6 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./transcription/useRealtimeASR": namespace(),
         ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
         "./voice/useVoice": namespace(), "./voice/useSpeechServers": namespace(),
-        "./voice/useModelDownloads": namespace(), "./translation/useTranslationCatalog": namespace(),
-        "./transcription/useTranscriptionCatalog": namespace(),
-        "./voice/useVcRuntimes": namespace({ activeSetupPhases: ACTIVE_SETUP_PHASES }),
         "./flow/useIoFlow": namespace(), "./flow/useGpuMemory": namespace(),
         "./_useBackendErrorHandling": { _useBackendErrorHandling: () => recorder("_useBackendErrorHandling") },
         "./configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },

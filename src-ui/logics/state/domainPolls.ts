@@ -6,15 +6,19 @@
 //
 // The polls are kept per store, as domainLifecycle.ts keeps the domains.
 
-export interface DomainPoll {
-    // The time between two questions, in ms. The first is asked that long after the domain became busy.
-    readonly every: number;
+interface PollBase {
     // Whether the domain is busy now. Read when the polls start and whenever its state changes.
     readonly busy: () => boolean;
     readonly ask: () => unknown;
     // Calls back on every change of the state busy reads; gives the way to stop.
     readonly subscribe: (changed: () => void) => () => void;
 }
+
+// `every`: the time between two questions, in ms; the first is asked that long after the domain
+// became busy, and none while the core is stopped. `after`: a wait, in ms, that starts again at each
+// change of the state while the domain is busy, and asks once when it ends, whether the core runs or
+// not (a request's answer that never came).
+export type DomainPoll = PollBase & ({ readonly every: number } | { readonly after: number });
 
 const polls = new WeakMap<object, Map<string, DomainPoll>>();
 
@@ -34,26 +38,44 @@ export const registerDomainPoll = (store: object, name: string, poll: DomainPoll
 
 export const domainPollNames = (store: object): string[] => [...pollsOf(store).keys()];
 
-// Starts every poll of the store: each asks every so often while its domain is busy, and not while
-// the core is stopped. The returned function stops them all.
-export const startDomainPolls = (store: object, stopped: () => boolean): (() => void) => {
-    const ends = [...pollsOf(store).values()].map(poll => {
-        let timer: ReturnType<typeof setInterval> | null = null;
-        const follow = () => {
-            if (poll.busy()) {
-                timer ??= setInterval(() => { if (!stopped()) poll.ask(); }, poll.every);
-            } else if (timer !== null) {
-                clearInterval(timer);
-                timer = null;
-            }
-        };
-        const unsubscribe = poll.subscribe(follow);
-        follow();
-        return () => {
-            unsubscribe();
-            if (timer !== null) clearInterval(timer);
+// A question asked every so often while the domain is busy, and not while the core is stopped.
+const repeat = (poll: PollBase & { readonly every: number }, stopped: () => boolean) => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const changed = () => {
+        if (poll.busy()) {
+            timer ??= setInterval(() => { if (!stopped()) poll.ask(); }, poll.every);
+        } else if (timer !== null) {
+            clearInterval(timer);
             timer = null;
-        };
-    });
+        }
+    };
+    const unsubscribe = poll.subscribe(changed);
+    changed();
+    return () => {
+        unsubscribe();
+        if (timer !== null) clearInterval(timer);
+        timer = null;
+    };
+};
+
+// A wait started again at each change while the domain is busy.
+const wait = (poll: PollBase & { readonly after: number }) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const changed = () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = poll.busy() ? setTimeout(() => { timer = null; poll.ask(); }, poll.after) : null;
+    };
+    const unsubscribe = poll.subscribe(changed);
+    changed();
+    return () => {
+        unsubscribe();
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+    };
+};
+
+// Starts every poll of the store. The returned function stops them all.
+export const startDomainPolls = (store: object, stopped: () => boolean): (() => void) => {
+    const ends = [...pollsOf(store).values()].map(poll => "after" in poll ? wait(poll) : repeat(poll, stopped));
     return () => { for (const end of ends) end(); };
 };

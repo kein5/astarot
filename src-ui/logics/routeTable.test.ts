@@ -67,10 +67,8 @@ test("an answer of 200 goes to its route's receiver with its result", async () =
         // An answer the UI checks (logics/ipc/codecs) has the core's shape; any other is passed as it is.
         const result = Object.hasOwn(ANSWER_CODECS, endpoint) ? coreAnswerOf(endpoint) : { answer: endpoint };
         r.receive(endpoint, 200, result);
-        // The model downloads' acknowledgements, and the receivers the domains registered
-        // (state/domainReceivers.ts), are told which request they answer.
-        const expected = r.domainRoutes.has(endpoint) || (hook_name === "useModelDownloads" && method_name.startsWith("acknowledge"))
-            ? [result, endpoint] : [result];
+        // The receivers the domains registered (state/domainReceivers.ts) are told which request they answer.
+        const expected = r.domainRoutes.has(endpoint) ? [result, endpoint] : [result];
         if (!isDeepStrictEqual(r.argsOf(`${hook_name}.${method_name}`), [expected])) missed.push(endpoint);
     }
     assert.ok(routed > 300, String(routed));

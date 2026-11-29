@@ -18,7 +18,7 @@ async function setup<M, R>(file: string, name: (module: M) => () => R) {
     const runtime = hooks();
     const module = await loadModule<M>(new URL(file, import.meta.url), runtime, {
         "../common/polledState.ts": polledState, "./routeState": routeState,
-        "./pendingVoiceRequest.ts": pendingVoiceRequest,
+        "./pendingVoiceRequest.ts": pendingVoiceRequest, "../common/ipcClient.ts": { sendCommand: async () => true },
     });
     const useHook = name(module);
     const render = () => runtime.render(useHook);

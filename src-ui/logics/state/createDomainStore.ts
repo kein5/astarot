@@ -34,14 +34,14 @@ export interface DomainStoreOptions<O> {
     observed?: readonly O[];
 }
 
-export interface DomainPollOptions<S> {
-    // The time between two questions, in ms.
-    every: number;
-    // The fields busy reads: a change of any of them reads it again.
+// A question asked every so often while busy (every), or once when a wait ends (after), as
+// domainPolls.ts says.
+export type DomainPollOptions<S> = {
+    // The fields busy reads: a change of any of them reads it again (and starts a wait again).
     fields: readonly (keyof S)[];
     busy: () => boolean;
     ask: () => unknown;
-}
+} & ({ every: number } | { after: number });
 
 export interface DomainStore<S extends object, O extends keyof S = never> {
     readonly name: string;
@@ -63,7 +63,8 @@ export interface DomainStore<S extends object, O extends keyof S = never> {
     lifecycle(handlers: DomainLifecycle): void;
     // The functions that take the core's 200 answers of these endpoints.
     receive(handlers: Readonly<Record<string, ReceiveHandler>>): void;
-    // A question the domain asks every so often while it is busy, and not while the core is stopped.
+    // A question the domain asks every so often while it is busy and the core runs, or once when a
+    // wait that each change starts again ends.
     poll(options: DomainPollOptions<S>): void;
 }
 
@@ -110,9 +111,9 @@ export const createDomainStore = <S extends object, O extends ObservedField<S> =
         },
         lifecycle: handlers => registerDomainLifecycle(store(), name, handlers),
         receive: handlers => registerReceivers(store(), name, handlers),
-        poll: ({ every, fields: read, busy, ask }) => {
+        poll: ({ fields: read, ...poll }) => {
             const target = store();
-            registerDomainPoll(target, `${name}.${polls++}`, { every, busy, ask,
+            registerDomainPoll(target, `${name}.${polls++}`, { ...poll,
                 subscribe: changed => {
                     const unsubscribe = read.map(field => target.sub(atoms[field], changed));
                     return () => { for (const stop of unsubscribe) stop(); };

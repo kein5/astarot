@@ -49,7 +49,7 @@ test("a capture failure keeps its own notice on Wayland", async () => {
 // remembers the window shared before. It is shared again and chat reading is turned on once more.
 const restoring = async (restored: unknown, wanted = true) => {
     const enabled: unknown[] = [], asked: unknown[] = [], settled: unknown[] = [];
-    const s = await loadBridgeRoutes(undefined, null, null, {
+    const s = await loadBridgeRoutes(undefined, null, {
         configs: {
             ocrShouldRestoreSharedWindow: (code: unknown) => { asked.push(code); return wanted; },
             useOcrSharedWindow: () => ({ restore: async () => { if (restored instanceof Error) throw restored; return restored; } }),

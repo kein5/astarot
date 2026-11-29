@@ -21,6 +21,8 @@ import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
+import * as translationCatalogShapes from "../translation/translationCatalog.ts";
+import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -107,7 +109,7 @@ export const loadBridgeSettings = async ({ runtime, stores, jotai }: BridgeStore
 
 export const loadBridgeRoutes = async (
     loadCommon: (subject: BridgeStore) => Promise<Record<string, unknown>> = async () => ({}),
-    i18n: I18n | null = null, modelDownloads: Record<string, unknown> | null = null, overrides: BridgeOverrides = {},
+    i18n: I18n | null = null, overrides: BridgeOverrides = {},
 ) => {
     const subject = await loadBridgeStore();
     const { runtime, stores } = subject;
@@ -156,14 +158,27 @@ export const loadBridgeRoutes = async (
     const feature = (values: Record<string, unknown>) => stubApi({ send, reset: noop, backendStopped: noop, ...values });
     const voice = { useVoice: () => feature({ settings: null, status: {} }) };
     const speech = { useSpeechServers: () => feature({ state: {}, pending: {} }) };
-    const downloads = modelDownloads ?? { useModelDownloads: () => feature({ state: { jobs: {} }, hardware: {}, pending: null }) };
     const realtime = { useRealtimeASR: () => feature({ state: {} }) };
-    const runtimes = { activeSetupPhases: [], useVcRuntimes: () => feature({ state: { jobs: {} }, pending: false }) };
     // The real hooks below get their own hook slots, on the same store, so a test can read them
     // without disturbing the routes' render. Their domains register their receivers, lifecycles and
     // polls on that store (state/), where the routes find them.
     const localRuntime = hooks();
     localRuntime.store = runtime.store;
+    // The model downloads, the two catalogs and the runtime setups (#1326): the real hooks.
+    const downloads = await loadModule<typeof import("../voice/useModelDownloads.ts")>(new URL("../voice/useModelDownloads.ts", import.meta.url), localRuntime, {
+        "../common/ipcClient.ts": { sendCommand: send },
+    });
+    const translationCatalogState = await loadModule<typeof import("../translation/translationCatalogState.ts")>(
+        new URL("../translation/translationCatalogState.ts", import.meta.url), localRuntime, { "./translationCatalog.ts": translationCatalogShapes });
+    const translationCatalog = await loadModule<typeof import("../translation/useTranslationCatalog.ts")>(new URL("../translation/useTranslationCatalog.ts", import.meta.url), localRuntime, {
+        "../common/ipcClient.ts": { sendCommand: send }, "./translationCatalogState.ts": translationCatalogState,
+    });
+    const transcriptionCatalog = await loadModule<typeof import("../transcription/useTranscriptionCatalog.ts")>(new URL("../transcription/useTranscriptionCatalog.ts", import.meta.url), localRuntime, {
+        "../common/ipcClient.ts": { sendCommand: send }, "./transcriptionCatalog.ts": transcriptionCatalogShapes,
+    });
+    const runtimes = await loadModule<typeof import("../voice/useVcRuntimes.ts")>(new URL("../voice/useVcRuntimes.ts", import.meta.url), localRuntime, {
+        "../common/ipcClient.ts": { sendCommand: send },
+    });
     const virtualMic = await loadModule<typeof import("../voice/useVirtualMic.ts")>(new URL("../voice/useVirtualMic.ts", import.meta.url), localRuntime, {
         "../common/ipcClient.ts": { sendCommand: send },
         "./virtualMic.ts": virtualMicShapes,
@@ -202,8 +217,7 @@ export const loadBridgeRoutes = async (
         "./setup/useFirstRunSetup": firstRunSetup, "./voice/useVoiceAudition": voiceAudition, "./support/useGpuCheck": gpuCheck,
         "./voice/useStopVoice": stopVoice, "./talk_ai/useTalkAiSession": talkAi,
         "./voice/useSpeechServers": speech, "./voice/useModelDownloads": downloads, "./voice/useVcRuntimes": runtimes,
-        "./translation/useTranslationCatalog": { useTranslationCatalog: () => feature({ catalog: null, pending: null, fail: noop }) },
-        "./transcription/useTranscriptionCatalog": { useTranscriptionCatalog: () => feature({ catalog: null, pending: null, fail: noop }) },
+        "./translation/useTranslationCatalog": translationCatalog, "./transcription/useTranscriptionCatalog": transcriptionCatalog,
         "./flow/useIoFlow": { useIoFlow: () => feature({}) },
         "./flow/useGpuMemory": { useGpuMemory: () => feature({}) },
         "./_useBackendErrorHandling": errors,
@@ -216,6 +230,10 @@ export const loadBridgeRoutes = async (
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
     return { ...subject, notices, reads, requests, routeTable: routes.ROUTE_META_LIST, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
+        modelDownloads: () => localRuntime.render(downloads.useModelDownloads),
+        translationCatalog: () => localRuntime.render(translationCatalog.useTranslationCatalog),
+        transcriptionCatalog: () => localRuntime.render(transcriptionCatalog.useTranscriptionCatalog),
+        vcRuntimes: () => localRuntime.render(runtimes.useVcRuntimes),
         firstRunSetup: () => localRuntime.render(firstRunSetup.useFirstRunSetup),
         voiceAudition: () => localRuntime.render(voiceAudition.useVoiceAudition), auditionSent: sent,
         stopVoice: () => localRuntime.render(stopVoice.useStopVoice),
