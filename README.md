@@ -7,9 +7,10 @@
 
 <!-- Badges read their values from GitHub (Actions, Releases, the repository, the `badges` branch
      published by publish-badges.yml, or docs/testing/badges/ for milestone measurements) or from
-     SonarCloud (code quality and maintainability), except
-     License, Platform and Discord: License and Platform follow LICENSE and the release files, and Discord
-     links to the permanent invite. Keep docs/readmes/README.ja.md the same.
+     SonarCloud (code quality and maintainability) and OpenSSF Scorecard (published by scorecard.yml),
+     except License, Platform, Discord and Conventional Commits: License and Platform follow LICENSE and
+     the release files, Discord links to the permanent invite, and Conventional Commits names the commit
+     message rules in CONTRIBUTING.md. Keep docs/readmes/README.ja.md the same.
      UI mutation (docs/testing/badges/mutation-ui.json) and E2E tests (docs/testing/badges/tests-e2e.json)
      are omitted until their initial measurements are recorded (see docs/testing/overview.md).
      The unit and integration test JSON on the `badges` branch (tests-unit.json, tests-integration.json)
@@ -25,6 +26,7 @@
   <a href="/docs/testing/overview.md"><img alt="rust line coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
   <a href="/docs/testing/overview.md"><img alt="rust mutation score for the fixed core files" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
   <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Maintainability (SonarCloud)" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kein5/astarot"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kein5/astarot/badge"></a>
 </p>
 <p align="center">
   <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Code quality (SonarCloud)" src="https://sonarcloud.io/api/project_badges/quality_gate?project=kein5_astarot"></a>
@@ -35,6 +37,7 @@
   <a href="/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/kein5/astarot"><img alt="GitHub stars" src="https://img.shields.io/github/stars/kein5/astarot?label=stars&style=flat"></a>
   <a href="https://discord.gg/2kd3MSTnbE"><img alt="Discord server" src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white"></a>
+  <a href="https://www.conventionalcommits.org/en/v1.0.0/"><img alt="Conventional Commits 1.0.0" src="https://img.shields.io/badge/conventional%20commits-1.0.0-fe5196?logo=conventionalcommits"></a>
 </p>
 <p align="center">
   <a href="https://kein5.github.io/astarot/en/guide/requirements"><img alt="Platforms: Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue"></a>

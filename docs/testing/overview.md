@@ -53,7 +53,7 @@ The scores do not guarantee quality. They are a measure for finding what the tes
 
 ## Where the shield JSON comes from and how it is updated
 
-The shields for test status, line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The SonarCloud shields in the README (code quality and maintainability) show SonarCloud's own analysis and are not described here. A shield that has no value yet (the UI mutation score, the E2E results on real hardware) is not added ahead of time.
+The shields for test status, line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The SonarCloud shields (code quality and maintainability) and the OpenSSF Scorecard shield in the README show the analysis of those services and are not described here. Scorecard's workflow is described in [Development](../development.md#openssf-scorecard). A shield that has no value yet (the UI mutation score, the E2E results on real hardware) is not added ahead of time.
 
 ### 1. JSON that CI updates (the `badges` branch)
 
@@ -128,7 +128,7 @@ E2Eシールドは、`0.7.0-beta.1`公開後のSERGULATH実機確認の結果が
 
 ## シールドJSONの生成元と更新手順
 
-テスト状態・行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのSonarCloudのシールド（コードの品質と保守性）はSonarCloud自身の解析結果を表示するもので、この文書では扱いません。値がまだ無いシールド（画面側のミューテーション率、実機E2E）は先行して付けません。
+テスト状態・行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのSonarCloudのシールド（コードの品質と保守性）とOpenSSF Scorecardのシールドは、それぞれのサービスの解析結果を表示するもので、この文書では扱いません。Scorecardのワークフローは[開発の文書](../development.md#openssf-scorecardによる計測)にあります。値がまだ無いシールド（画面側のミューテーション率、実機E2E）は先行して付けません。
 
 ### 1. CI自動更新のJSON（`badges`ブランチ）
 

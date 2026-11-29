@@ -5,8 +5,8 @@
   </picture>
 </h1>
 
-<!-- バッジは値をGitHub（Actions、Releases、リポジトリ、`publish-badges.yml`が更新する`badges`ブランチ、または節目計測の`docs/testing/badges/`）か、SonarCloud（コードの品質と保守性）から読む。License、Platform、Discordだけは固定で、
-     LicenseとPlatformはLICENSEと配布物に、Discordは期限のない招待に合わせる。README.mdと同じにする。
+<!-- バッジは値をGitHub（Actions、Releases、リポジトリ、`publish-badges.yml`が更新する`badges`ブランチ、または節目計測の`docs/testing/badges/`）か、SonarCloud（コードの品質と保守性）とOpenSSF Scorecard（`scorecard.yml`が公開する）から読む。License、Platform、Discord、Conventional Commitsだけは固定で、
+     LicenseとPlatformはLICENSEと配布物に、Discordは期限のない招待に、Conventional CommitsはCONTRIBUTING.mdのコミットメッセージの決まりに合わせる。README.mdと同じにする。
      画面側のミューテーション率（docs/testing/badges/mutation-ui.json）とE2Eテスト（docs/testing/badges/tests-e2e.json）は初回計測がそろうまで掲載しない（docs/testing/overview.md参照）。
      `badges`ブランチの単体テストと結合テストのJSON（tests-unit.json、tests-integration.json）は公開を続けるが、testsのバッジと内容が重なるので掲載しない。 -->
 <p align="center">
@@ -20,6 +20,7 @@
   <a href="/docs/testing/overview.md"><img alt="Rustの行カバレッジ（develop）" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
   <a href="/docs/testing/overview.md"><img alt="Rust中核ファイル固定一覧のミューテーション率" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
   <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="保守性（SonarCloud）" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kein5/astarot"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kein5/astarot/badge"></a>
 </p>
 <p align="center">
   <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="コードの品質（SonarCloud）" src="https://sonarcloud.io/api/project_badges/quality_gate?project=kein5_astarot"></a>
@@ -30,6 +31,7 @@
   <a href="/LICENSE"><img alt="ライセンス: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/kein5/astarot"><img alt="GitHubのスター数" src="https://img.shields.io/github/stars/kein5/astarot?label=stars&style=flat"></a>
   <a href="https://discord.gg/2kd3MSTnbE"><img alt="Discordのサーバー" src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white"></a>
+  <a href="https://www.conventionalcommits.org/en/v1.0.0/"><img alt="Conventional Commits 1.0.0" src="https://img.shields.io/badge/conventional%20commits-1.0.0-fe5196?logo=conventionalcommits"></a>
 </p>
 <p align="center">
   <a href="https://kein5.github.io/astarot/ja/guide/requirements"><img alt="対応OS: WindowsとLinux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue"></a>
