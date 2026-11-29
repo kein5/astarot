@@ -220,6 +220,7 @@ dependencies = [
  "astarot-adapters",
  "astarot-app-identity",
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
@@ -247,6 +248,10 @@ dependencies = [
  "windows-sys 0.61.2",
  "zbus 6.3.0",
 ]
+
+[[package]]
+name = "astarot-error-codes"
+version = "0.0.0"
 
 [[package]]
 name = "astarot-net-transport"

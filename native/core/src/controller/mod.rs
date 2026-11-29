@@ -59,7 +59,7 @@ pub fn speech_launch_from(folder: std::path::PathBuf) -> astarot_speech_server::
 
 use crate::config::Config;
 use crate::dispatch::Output;
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::log::Log;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
@@ -407,7 +407,7 @@ pub fn ok(value: impl Into<Value>) -> Reply {
 }
 
 /// A 400 answer with a code and the value to roll back to.
-pub fn error(code: &'static str, data: Value) -> Reply {
+pub fn error(code: UiErrorCode, data: Value) -> Reply {
     Reply::error(ErrorReply::new(code, data))
 }
 

@@ -19,7 +19,7 @@ use super::audio_devices::{CaptureOwner, Reopened, Source, SourceGuard};
 use super::messages::{Guard, Recognized};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -83,7 +83,7 @@ struct Legacy {
 /// Why the recorder could not start.
 enum StartError {
     /// `TranscriptionStartError`: the engine could not be made (`/set/enable/transcription_*`).
-    Engine(&'static str),
+    Engine(UiErrorCode),
     /// The device could not be opened, or there was none.
     Device,
 }
@@ -311,7 +311,9 @@ impl Core {
     /// `AudioPipelineFailure.to_notification`, with `cause` when the engine said why it failed
     /// (`TRANSCRIPTION_API_*`). `error_code` stays what Python sent.
     fn failure_payload(source: Source, failure: Failure) -> Value {
-        let message = ErrorReply::new(failure.code, Value::Null).body()["message"].clone();
+        // A code of the recorder that is not in the table is described as GENERAL_UNKNOWN, as before.
+        let code = UiErrorCode::from_wire(failure.code).unwrap_or(UiErrorCode::GeneralUnknown);
+        let message = ErrorReply::new(code, Value::Null).body()["message"].clone();
         let mut payload = json!({
             "text": "",
             "language": null,
@@ -354,10 +356,10 @@ impl Core {
 
     /// The configured engine (`_resolve_api_transcription_kwargs` and the checks of
     /// `AudioTranscriber.__init__`); `Err` names why it cannot start.
-    fn recognizer(&self) -> Result<Recognizer, &'static str> {
+    fn recognizer(&self) -> Result<Recognizer, UiErrorCode> {
         let config = self.config();
         let engine = config.get("SELECTED_TRANSCRIPTION_ENGINE");
-        let Some(engine) = engine.as_str() else { return Err("TRANSCRIPTION_ENGINE_NOT_SELECTED") };
+        let Some(engine) = engine.as_str() else { return Err(UiErrorCode::TranscriptionEngineNotSelected) };
         let endpoints = &self.services().transcription.endpoints;
         let key = |name: &str| config.get("TRANSCRIPTION_AUTH_KEYS")[name].as_str().unwrap_or("").to_string();
         let selected = |name: &str| config.get(name).as_str().unwrap_or("").to_string();
@@ -370,7 +372,7 @@ impl Core {
                     _ => (config.get_str("TRANSCRIPTION_CUSTOM_URL"), selected("SELECTED_CUSTOM_WHISPER_MODEL")),
                 };
                 if astarot_translation::http::Url::parse(&base_url).is_err() {
-                    return Err("TRANSCRIPTION_ENGINE_UNAVAILABLE");
+                    return Err(UiErrorCode::TranscriptionEngineUnavailable);
                 }
                 Engine::Compatible { name: engine.to_string(), key: key(engine), base_url, model }
             }
@@ -386,7 +388,7 @@ impl Core {
                 Engine::Deepgram { key: key("Deepgram"), model, languages, base_url: endpoints.deepgram.clone() }
             }
             // The local engine listens through realtime recognition, not this recorder.
-            _ => return Err("TRANSCRIPTION_ENGINE_UNAVAILABLE"),
+            _ => return Err(UiErrorCode::TranscriptionEngineUnavailable),
         };
         Ok(Recognizer::new(built, self.services().transcription.transport.clone()))
     }
@@ -728,7 +730,7 @@ impl Core {
             return Reply::conflict(super::microphone::IN_USE);
         }
         if self.config().get("SELECTED_TRANSCRIPTION_ENGINE").is_null() {
-            return Reply::error(ErrorReply::new("TRANSCRIPTION_ENGINE_NOT_SELECTED", json!(false)));
+            return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
         }
         if !self.config().get_bool(key) {
             guard.advance();
@@ -828,7 +830,7 @@ impl Core {
         self.step(&format!("Set {engine} Auth Key"));
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
-                "TRANSCRIPTION_API_AUTH_FAILED",
+                UiErrorCode::TranscriptionApiAuthFailed,
                 core.config().get("TRANSCRIPTION_AUTH_KEYS")[engine].clone(),
             ))
         };
@@ -893,7 +895,7 @@ impl Core {
         let config = self.config();
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
-                "TRANSCRIPTION_API_AUTH_FAILED",
+                UiErrorCode::TranscriptionApiAuthFailed,
                 core.config().get("TRANSCRIPTION_AUTH_KEYS")["Custom_Whisper"].clone(),
             ))
         };
@@ -905,7 +907,7 @@ impl Core {
             _ => String::new(),
         };
         if crate::net_policy::validate_api_url(&url, false).is_err() {
-            return Reply::error(ErrorReply::new("CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID", config.get("TRANSCRIPTION_CUSTOM_URL")));
+            return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.get("TRANSCRIPTION_CUSTOM_URL")));
         }
         let key = match &object["auth_key"] {
             Value::Null => None,
@@ -943,7 +945,7 @@ impl Core {
             return refused(self);
         }
         if config.set("TRANSCRIPTION_CUSTOM_URL", json!(url)).is_err() {
-            return Reply::error(ErrorReply::new("CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID", config.get("TRANSCRIPTION_CUSTOM_URL")));
+            return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.get("TRANSCRIPTION_CUSTOM_URL")));
         }
         match (&key, checked) {
             (Some(key), Some((models, selected))) => self.commit_transcription_key("Custom_Whisper", key, &models, &selected, None),

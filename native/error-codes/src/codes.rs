@@ -1,0 +1,272 @@
+//! The table of every code (`UiErrorCode`) and its metadata.
+//!
+//! One row per code: the variant, the wire string, and its family with what the family carries.
+//! The macro makes the enum, [`UiErrorCode::ALL`], the metadata and the lookup by wire string from
+//! the same rows, so a code cannot be added without its metadata, and two codes cannot share a
+//! wire string (the lookup's `match` would have an unreachable arm, which the crate denies).
+//!
+//! The rows of the full error body came from the core's `errors/table.rs`, which came from
+//! `src-python/errors.py` (`ERROR_METADATA`, in its order); `docs/spec/reference/error-codes.md`
+//! lists them in this order (`native/core/tests/error_codes.rs`). The voice failures came from the
+//! core's `reported_failure_code` (`REPORTED_FAILURES`).
+
+use crate::metadata::{Area, Body, Category, Family, Metadata, Severity, StatusClass};
+
+macro_rules! codes {
+    ($($(#[$doc:meta])* $variant:ident = $wire:literal => $family:ident($($args:tt)*),)*) => {
+        /// A stable error code: what the UI branches on and the usage events count.
+        ///
+        /// The wire string ([`UiErrorCode::as_str`]) is the contract; the variant's name is only
+        /// the code's. [`UiErrorCode::metadata`] gives what the table says about it.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum UiErrorCode {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl UiErrorCode {
+            /// Every code, in the order of the table.
+            pub const ALL: &'static [UiErrorCode] = &[$(UiErrorCode::$variant,)*];
+
+            /// The code with this wire string.
+            pub fn from_wire(wire: &str) -> Option<UiErrorCode> {
+                match wire {
+                    $($wire => Some(UiErrorCode::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+
+        /// The rows, in the order of the variants: a variant's discriminant is its row.
+        static METADATA: [Metadata; UiErrorCode::ALL.len()] = [$(codes!(@row $wire, $family($($args)*)),)*];
+    };
+    (@row $wire:literal, reply($category:ident, $severity:ident, action: $action:literal, reported: $reported:literal, $message:literal)) => {
+        Metadata {
+            wire: $wire,
+            status_class: StatusClass::BadRequest,
+            reported_to_telemetry: $reported,
+            family: Family::Reply(Body {
+                category: Category::$category,
+                severity: Severity::$severity,
+                user_action_required: $action,
+                default_message: $message,
+            }),
+        }
+    };
+    (@row $wire:literal, failure($area:ident)) => {
+        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: true, family: Family::Failure(Area::$area) }
+    };
+}
+
+impl UiErrorCode {
+    /// What the table says about the code.
+    pub fn metadata(self) -> &'static Metadata {
+        &METADATA[self as usize]
+    }
+
+    /// The string on the wire.
+    pub fn as_str(self) -> &'static str {
+        self.metadata().wire
+    }
+
+    /// The fields of the full error body, for a code answered with it.
+    pub fn body(self) -> Option<&'static Body> {
+        match &self.metadata().family {
+            Family::Reply(body) => Some(body),
+            Family::Failure(_) => None,
+        }
+    }
+
+    /// The voice feature of a failure code.
+    pub fn area(self) -> Option<Area> {
+        match self.metadata().family {
+            Family::Failure(area) => Some(area),
+            Family::Reply(_) => None,
+        }
+    }
+}
+
+impl std::fmt::Display for UiErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+codes! {
+    // The full error body (`ErrorReply` in the core), in the order of
+    // docs/spec/reference/error-codes.md: reply(category, severity, whether the user must act,
+    // whether it is a usage event, default message).
+    OverlayRuntimeFailed = "OVERLAY_RUNTIME_FAILED" => reply(General, Error, action: true, reported: true, "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then enable it again."),
+    OverlayVrPanelUnsupported = "OVERLAY_VR_PANEL_UNSUPPORTED" => reply(General, Error, action: false, reported: true, "The VR UI is not available in this environment. Subtitle overlays are not affected."),
+    SteamvrAutoLaunchUnavailable = "STEAMVR_AUTO_LAUNCH_UNAVAILABLE" => reply(General, Warning, action: true, reported: false, "Starting with SteamVR can be changed only while SteamVR is running, in the installed app."),
+    SteamvrAutoLaunchFailed = "STEAMVR_AUTO_LAUNCH_FAILED" => reply(General, Error, action: false, reported: true, "SteamVR did not accept the change to starting with SteamVR. The switch shows what SteamVR holds now."),
+    MessageOutputFailed = "MESSAGE_OUTPUT_FAILED" => reply(General, Warning, action: false, reported: true, "One message output failed; other outputs continued. Resending may duplicate delivery."),
+    DeviceNoMic = "DEVICE_NO_MIC" => reply(Device, Error, action: true, reported: true, "No mic device detected"),
+    DeviceNoSpeaker = "DEVICE_NO_SPEAKER" => reply(Device, Error, action: true, reported: true, "No speaker device detected"),
+    AudioOpenError = "AUDIO_OPEN_ERROR" => reply(Device, Error, action: true, reported: true, "Audio device could not be opened"),
+    AudioReadError = "AUDIO_READ_ERROR" => reply(Device, Error, action: true, reported: true, "Audio capture failed"),
+    VadInferenceError = "VAD_INFERENCE_ERROR" => reply(Transcription, Error, action: true, reported: true, "Voice activity detection failed"),
+    TranscriberInitError = "TRANSCRIBER_INIT_ERROR" => reply(Transcription, Error, action: true, reported: true, "Speech recognizer initialization failed"),
+    AsrError = "ASR_ERROR" => reply(Transcription, Error, action: true, reported: true, "Speech recognition failed"),
+    CleanupTimeout = "CLEANUP_TIMEOUT" => reply(Transcription, Error, action: true, reported: true, "Audio transcription cleanup timed out"),
+    AudioTrackerStopTimeout = "AUDIO_TRACKER_STOP_TIMEOUT" => reply(Device, Warning, action: false, reported: true, "Audio endpoint tracker cleanup timed out"),
+    TranslationEngineLimit = "TRANSLATION_ENGINE_LIMIT" => reply(Translation, Warning, action: false, reported: true, "Translation engine limit error"),
+    TranslationVramChat = "TRANSLATION_VRAM_CHAT" => reply(Translation, Critical, action: true, reported: true, "VRAM out of memory during translation of chat"),
+    TranslationVramMic = "TRANSLATION_VRAM_MIC" => reply(Translation, Critical, action: true, reported: true, "VRAM out of memory during translation of mic"),
+    TranslationVramSpeaker = "TRANSLATION_VRAM_SPEAKER" => reply(Translation, Critical, action: true, reported: true, "VRAM out of memory during translation of speaker"),
+    TranslationVramEnable = "TRANSLATION_VRAM_ENABLE" => reply(Translation, Critical, action: true, reported: true, "VRAM out of memory enabling translation"),
+    TranslationDisabledVram = "TRANSLATION_DISABLED_VRAM" => reply(Translation, Critical, action: true, reported: true, "Translation disabled due to VRAM overflow"),
+    TranslationModelMissing = "TRANSLATION_MODEL_MISSING" => reply(Translation, Error, action: true, reported: false, "The CTranslate2 model is not downloaded; translation was not enabled"),
+    TranslationModelLoadFailed = "TRANSLATION_MODEL_LOAD_FAILED" => reply(Translation, Error, action: true, reported: true, "The CTranslate2 model could not be loaded; translation was not enabled"),
+    TranslationLanguageUnsupported = "TRANSLATION_LANGUAGE_UNSUPPORTED" => reply(Translation, Warning, action: false, reported: true, "The selected translation model does not support a selected language; it was reset"),
+    TranscriptionSendNotReady = "TRANSCRIPTION_SEND_NOT_READY" => reply(Transcription, Error, action: true, reported: true, "Realtime microphone recognition is not ready"),
+    TranscriptionReceiveNotReady = "TRANSCRIPTION_RECEIVE_NOT_READY" => reply(Transcription, Error, action: true, reported: true, "Realtime speaker recognition is not ready"),
+    TranscriptionEngineNotSelected = "TRANSCRIPTION_ENGINE_NOT_SELECTED" => reply(Transcription, Warning, action: true, reported: true, "Choose a speech recognition engine before enabling transcription."),
+    TranscriptionEngineUnavailable = "TRANSCRIPTION_ENGINE_UNAVAILABLE" => reply(Transcription, Error, action: true, reported: true, "The selected speech recognition engine could not start. Check its settings."),
+    TranscriptionApiAuthFailed = "TRANSCRIPTION_API_AUTH_FAILED" => reply(Transcription, Error, action: true, reported: true, "Transcription API rejected the configured API key"),
+    TranscriptionApiRateLimited = "TRANSCRIPTION_API_RATE_LIMITED" => reply(Transcription, Warning, action: false, reported: true, "Transcription API rate limit exceeded"),
+    TranscriptionApiTimeout = "TRANSCRIPTION_API_TIMEOUT" => reply(Transcription, Warning, action: false, reported: true, "Transcription API request timed out"),
+    TranscriptionApiServerError = "TRANSCRIPTION_API_SERVER_ERROR" => reply(Transcription, Warning, action: false, reported: true, "Transcription API returned a server error"),
+    WeightDownloadConsentRequired = "WEIGHT_DOWNLOAD_CONSENT_REQUIRED" => reply(Weight, Warning, action: true, reported: true, "Review the model license and size in Settings and consent to this exact model manifest before downloading"),
+    WeightCtranslate2LicenseConsentRequired = "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" => reply(Weight, Warning, action: true, reported: true, "This translation model has a non-commercial license (CC-BY-NC-4.0) and must be confirmed explicitly"),
+    WeightCtranslate2Retired = "WEIGHT_CTRANSLATE2_RETIRED" => reply(Weight, Warning, action: false, reported: false, "The selected translation model is no longer offered; the default model is used"),
+    WeightCtranslate2NonCommercialNotice = "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE" => reply(Weight, Warning, action: false, reported: true, "The selected translation model has a non-commercial license (CC-BY-NC-4.0)"),
+    UpdateSoftwareDownload = "UPDATE_SOFTWARE_DOWNLOAD" => reply(General, Error, action: true, reported: true, "Software update download error"),
+    UpdateSoftwareVerify = "UPDATE_SOFTWARE_VERIFY" => reply(General, Error, action: true, reported: true, "Software update verification error"),
+    ValidationMicThreshold = "VALIDATION_MIC_THRESHOLD" => reply(Validation, Warning, action: true, reported: true, "Mic energy threshold value is out of range"),
+    ValidationSpeakerThreshold = "VALIDATION_SPEAKER_THRESHOLD" => reply(Validation, Warning, action: true, reported: true, "Speaker energy threshold value is out of range"),
+    ValidationMicRecordTimeout = "VALIDATION_MIC_RECORD_TIMEOUT" => reply(Validation, Warning, action: true, reported: true, "Mic record timeout value is out of range"),
+    ValidationMicPhraseTimeout = "VALIDATION_MIC_PHRASE_TIMEOUT" => reply(Validation, Warning, action: true, reported: true, "Mic phrase timeout value is out of range"),
+    ValidationMicMaxPhrases = "VALIDATION_MIC_MAX_PHRASES" => reply(Validation, Warning, action: true, reported: true, "Mic max phrases value is out of range"),
+    ValidationSpeakerRecordTimeout = "VALIDATION_SPEAKER_RECORD_TIMEOUT" => reply(Validation, Warning, action: true, reported: true, "Speaker record timeout value is out of range"),
+    ValidationSpeakerPhraseTimeout = "VALIDATION_SPEAKER_PHRASE_TIMEOUT" => reply(Validation, Warning, action: true, reported: true, "Speaker phrase timeout value is out of range"),
+    ValidationSpeakerMaxPhrases = "VALIDATION_SPEAKER_MAX_PHRASES" => reply(Validation, Warning, action: true, reported: true, "Speaker max phrases value is out of range"),
+    ValidationInvalidIp = "VALIDATION_INVALID_IP" => reply(Validation, Warning, action: true, reported: true, "Invalid IP address"),
+    ValidationCannotSetIp = "VALIDATION_CANNOT_SET_IP" => reply(Validation, Error, action: true, reported: true, "Cannot set IP address"),
+    ValidationOscPortInvalid = "VALIDATION_OSC_PORT_INVALID" => reply(Validation, Warning, action: true, reported: true, "OSC port must be a number"),
+    ValidationConfigValueInvalid = "VALIDATION_CONFIG_VALUE_INVALID" => reply(Validation, Warning, action: true, reported: true, "The provided value was rejected"),
+    AuthDeeplLength = "AUTH_DEEPL_LENGTH" => reply(Auth, Warning, action: true, reported: true, "DeepL auth key length is not correct"),
+    AuthDeeplFailed = "AUTH_DEEPL_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of deepL auth key"),
+    AuthPlamoLength = "AUTH_PLAMO_LENGTH" => reply(Auth, Warning, action: true, reported: true, "Plamo auth key length is not correct"),
+    AuthPlamoFailed = "AUTH_PLAMO_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of plamo auth key"),
+    AuthGeminiLength = "AUTH_GEMINI_LENGTH" => reply(Auth, Warning, action: true, reported: true, "Gemini auth key length is not correct"),
+    AuthGeminiFailed = "AUTH_GEMINI_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of gemini auth key"),
+    AuthOpenaiInvalid = "AUTH_OPENAI_INVALID" => reply(Auth, Warning, action: true, reported: true, "OpenAI auth key is not valid"),
+    AuthOpenaiFailed = "AUTH_OPENAI_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of OpenAI auth key"),
+    AuthOpenaiCompatibleInvalid = "AUTH_OPENAI_COMPATIBLE_INVALID" => reply(Auth, Warning, action: true, reported: true, "OpenAI-compatible auth key is not valid"),
+    AuthOpenaiCompatibleFailed = "AUTH_OPENAI_COMPATIBLE_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of OpenAI-compatible endpoint (check URL and auth key)"),
+    AuthGroqInvalid = "AUTH_GROQ_INVALID" => reply(Auth, Warning, action: true, reported: true, "Groq auth key is not valid"),
+    AuthGroqFailed = "AUTH_GROQ_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of Groq auth key"),
+    AuthOpenrouterInvalid = "AUTH_OPENROUTER_INVALID" => reply(Auth, Warning, action: true, reported: true, "OpenRouter auth key is not valid"),
+    AuthOpenrouterFailed = "AUTH_OPENROUTER_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of OpenRouter auth key"),
+    ModelPlamoInvalid = "MODEL_PLAMO_INVALID" => reply(Model, Warning, action: true, reported: true, "Plamo model is not valid"),
+    ModelGeminiInvalid = "MODEL_GEMINI_INVALID" => reply(Model, Warning, action: true, reported: true, "Gemini model is not valid"),
+    ModelOpenaiInvalid = "MODEL_OPENAI_INVALID" => reply(Model, Warning, action: true, reported: true, "OpenAI model is not valid"),
+    ModelOpenaiCompatibleInvalid = "MODEL_OPENAI_COMPATIBLE_INVALID" => reply(Model, Warning, action: true, reported: true, "OpenAI-compatible model is not valid"),
+    ModelGroqInvalid = "MODEL_GROQ_INVALID" => reply(Model, Warning, action: true, reported: true, "Groq model is not valid"),
+    ModelOpenrouterInvalid = "MODEL_OPENROUTER_INVALID" => reply(Model, Warning, action: true, reported: true, "OpenRouter model is not valid"),
+    ModelLmstudioInvalid = "MODEL_LMSTUDIO_INVALID" => reply(Model, Warning, action: true, reported: true, "LMStudio model is not valid"),
+    ModelOllamaInvalid = "MODEL_OLLAMA_INVALID" => reply(Model, Warning, action: true, reported: true, "ollama model is not valid"),
+    ModelTranscriptionInvalid = "MODEL_TRANSCRIPTION_INVALID" => reply(Model, Warning, action: true, reported: true, "Transcription API model is not valid"),
+    ConnectionLmstudioFailed = "CONNECTION_LMSTUDIO_FAILED" => reply(Connection, Error, action: true, reported: true, "Cannot connect to LMStudio server"),
+    ConnectionOllamaFailed = "CONNECTION_OLLAMA_FAILED" => reply(Connection, Error, action: true, reported: true, "Cannot connect to ollama server"),
+    ConnectionLmstudioUrlInvalid = "CONNECTION_LMSTUDIO_URL_INVALID" => reply(Connection, Warning, action: true, reported: true, "LMStudio URL is not valid"),
+    ConnectionOpenaiCompatibleUrlInvalid = "CONNECTION_OPENAI_COMPATIBLE_URL_INVALID" => reply(Connection, Warning, action: true, reported: true, "OpenAI-compatible endpoint URL is not valid"),
+    ConnectionTranscriptionCustomUrlInvalid = "CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID" => reply(Connection, Warning, action: true, reported: true, "Custom transcription server URL is not valid"),
+    CredentialReentryRequired = "CREDENTIAL_REENTRY_REQUIRED" => reply(Auth, Warning, action: true, reported: true, "Enter the API key again for the new URL, or delete the saved key before changing the URL for a server without a key"),
+    SecretStoreFailed = "SECRET_STORE_FAILED" => reply(Auth, Error, action: true, reported: true, "The API keys could not be kept in their secure storage. They work until the app closes; check the system's credential store and the settings folder, then enter a missing key again"),
+    WebsocketHostInvalid = "WEBSOCKET_HOST_INVALID" => reply(Websocket, Error, action: true, reported: true, "WebSocket server host is not available"),
+    WebsocketPortUnavailable = "WEBSOCKET_PORT_UNAVAILABLE" => reply(Websocket, Error, action: true, reported: true, "WebSocket server port is not available"),
+    WebsocketPortInvalid = "WEBSOCKET_PORT_INVALID" => reply(Websocket, Warning, action: true, reported: true, "WebSocket server port must be a number"),
+    WebsocketServerUnavailable = "WEBSOCKET_SERVER_UNAVAILABLE" => reply(Websocket, Error, action: true, reported: true, "WebSocket server host or port is not available"),
+    WebsocketHostNeedsTls = "WEBSOCKET_HOST_NEEDS_TLS" => reply(Websocket, Error, action: true, reported: true, "Listening beyond this PC needs a TLS certificate and key"),
+    WebsocketHostResetWithoutTls = "WEBSOCKET_HOST_RESET_WITHOUT_TLS" => reply(Websocket, Warning, action: true, reported: true, "The WebSocket host went back to 127.0.0.1: listening beyond this PC needs a TLS certificate and key"),
+    WebsocketTlsInvalid = "WEBSOCKET_TLS_INVALID" => reply(Websocket, Error, action: true, reported: true, "The TLS certificate or key cannot be used"),
+    ObsBrowserSourceHostUnavailable = "OBS_BROWSER_SOURCE_HOST_UNAVAILABLE" => reply(ObsBrowserSource, Error, action: true, reported: true, "OBS Browser Source server host is not available"),
+    ObsBrowserSourcePortUnavailable = "OBS_BROWSER_SOURCE_PORT_UNAVAILABLE" => reply(ObsBrowserSource, Error, action: true, reported: true, "OBS Browser Source server port is not available"),
+    ObsBrowserSourcePortInvalid = "OBS_BROWSER_SOURCE_PORT_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source port must be a number"),
+    ObsBrowserSourceServerUnavailable = "OBS_BROWSER_SOURCE_SERVER_UNAVAILABLE" => reply(ObsBrowserSource, Error, action: true, reported: true, "OBS Browser Source server is not available"),
+    ObsBrowserSourceFontColorInvalid = "OBS_BROWSER_SOURCE_FONT_COLOR_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source font color is not valid (#RRGGBB)"),
+    ObsBrowserSourceFontOutlineColorInvalid = "OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source outline color is not valid (#RRGGBB)"),
+    ObsBrowserSourceMaxMessagesInvalid = "OBS_BROWSER_SOURCE_MAX_MESSAGES_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source max messages must be a number"),
+    ObsBrowserSourceDisplayDurationInvalid = "OBS_BROWSER_SOURCE_DISPLAY_DURATION_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source display duration must be a number"),
+    ObsBrowserSourceFadeoutDurationInvalid = "OBS_BROWSER_SOURCE_FADEOUT_DURATION_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source fadeout duration must be a number"),
+    ObsBrowserSourceFontSizeInvalid = "OBS_BROWSER_SOURCE_FONT_SIZE_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source font size must be a number"),
+    ObsBrowserSourceFontOutlineThicknessInvalid = "OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS_INVALID" => reply(ObsBrowserSource, Warning, action: true, reported: true, "OBS Browser Source outline thickness must be a number"),
+    VrcMicMuteSyncOscDisabled = "VRC_MIC_MUTE_SYNC_OSC_DISABLED" => reply(Vrc, Warning, action: true, reported: true, "Cannot enable VRC mic mute sync while OSC query is disabled"),
+    OcrDisabledEngineUnavailable = "OCR_DISABLED_ENGINE_UNAVAILABLE" => reply(Ocr, Error, action: false, reported: true, "OCR disabled: OCR engine or its dependencies are unavailable"),
+    OcrDisabledModelLoadFailed = "OCR_DISABLED_MODEL_LOAD_FAILED" => reply(Ocr, Error, action: false, reported: true, "OCR disabled: failed to load OCR model"),
+    OcrDisabledUnsupportedLanguage = "OCR_DISABLED_UNSUPPORTED_LANGUAGE" => reply(Ocr, Error, action: false, reported: true, "OCR disabled: source language is not supported"),
+    OcrDisabledModelMissing = "OCR_DISABLED_MODEL_MISSING" => reply(Ocr, Error, action: true, reported: true, "OCR disabled: the OCR models for this language have not been downloaded"),
+    OcrDisabledWindowNotFound = "OCR_DISABLED_WINDOW_NOT_FOUND" => reply(Ocr, Error, action: true, reported: true, "OCR disabled: the VRChat window was not found"),
+    OcrDisabledCaptureUnavailable = "OCR_DISABLED_CAPTURE_UNAVAILABLE" => reply(Ocr, Error, action: true, reported: true, "OCR disabled: window capture is not available in this session"),
+    OcrDisabledUnknown = "OCR_DISABLED_UNKNOWN" => reply(Ocr, Error, action: false, reported: true, "OCR disabled due to an unknown error"),
+    GeneralException = "GENERAL_EXCEPTION" => reply(General, Error, action: false, reported: true, "An error occurred"),
+    GeneralUnknown = "GENERAL_UNKNOWN" => reply(General, Error, action: false, reported: true, "Unknown error"),
+    /// Core only (#277): the official translation APIs and the Ollama URL.
+    AuthGoogleCloudInvalid = "AUTH_GOOGLE_CLOUD_INVALID" => reply(Auth, Warning, action: true, reported: true, "Google Cloud Translation API key is not valid"),
+    AuthGoogleCloudFailed = "AUTH_GOOGLE_CLOUD_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of Google Cloud Translation API key"),
+    AuthPapagoInvalid = "AUTH_PAPAGO_INVALID" => reply(Auth, Warning, action: true, reported: true, "Papago Client ID or Client Secret is not valid"),
+    AuthPapagoFailed = "AUTH_PAPAGO_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of Papago Client ID and Client Secret"),
+    ConnectionOllamaUrlInvalid = "CONNECTION_OLLAMA_URL_INVALID" => reply(Connection, Warning, action: true, reported: true, "Ollama URL is not valid"),
+    /// Core only: the subtitles' font is chosen from the system's fonts (none is bundled).
+    OverlayFontNotFound = "OVERLAY_FONT_NOT_FOUND" => reply(General, Warning, action: true, reported: true, "The font is not installed on this PC"),
+    /// Core only (#391, #278): Silero VAD runs on the speech.cpp server of realtime recognition;
+    /// without one set up (a switch is refused) or running (a recording cuts by volume) it is told
+    /// with the reason.
+    VadUnavailable = "VAD_UNAVAILABLE" => reply(Transcription, Warning, action: true, reported: false, "Voice activity detection needs the speech.cpp server with a recognition model and Silero VAD; phrases are cut by volume"),
+    /// Core only (#531): the RVC block length of the Advanced settings.
+    ValidationRvcBlockMs = "VALIDATION_RVC_BLOCK_MS" => reply(Validation, Warning, action: true, reported: true, "RVC block length must be automatic (0) or 20 to 200 ms in steps of 20"),
+
+    // The failures of running voice features: failure(area).
+    // The speech.cpp servers of recognition and speech ([`Area::SpeechServer`]).
+    SpeechServerOutOfMemory = "speech_server_out_of_memory" => failure(SpeechServer),
+    SpeechServerDeviceFailed = "speech_server_device_failed" => failure(SpeechServer),
+    SpeechServerVulkanMissing = "speech_server_vulkan_missing" => failure(SpeechServer),
+    SpeechServerStartTimeout = "speech_server_start_timeout" => failure(SpeechServer),
+    SpeechServerExited = "speech_server_exited" => failure(SpeechServer),
+    SpeechServerLaunchFailed = "speech_server_launch_failed" => failure(SpeechServer),
+    SpeechServerProtocol = "speech_server_protocol" => failure(SpeechServer),
+    SpeechServerReadiness = "speech_server_readiness" => failure(SpeechServer),
+    SpeechServerModelTasks = "speech_server_model_tasks" => failure(SpeechServer),
+    SpeechServerLowLatencyRequiresGpuIrodori = "speech_server_low_latency_requires_gpu_irodori" => failure(SpeechServer),
+    SpeechBundleMissingOrInvalid = "speech_bundle_missing_or_invalid" => failure(SpeechServer),
+    SpeechServerCleanupUnconfirmed = "speech_server_cleanup_unconfirmed" => failure(SpeechServer),
+    SpeechServerFailedOther = "speech_server_failed_other" => failure(SpeechServer),
+
+    // The voice changer and its source bridge ([`Area::VoiceConversion`]).
+    VcCaptureOverrun = "vc_capture_overrun" => failure(VoiceConversion),
+    VcCaptureInvalid = "vc_capture_invalid" => failure(VoiceConversion),
+    VcCaptureFailed = "vc_capture_failed" => failure(VoiceConversion),
+    VcWorkerEof = "vc_worker_eof" => failure(VoiceConversion),
+    VcWorkerFailed = "vc_worker_failed" => failure(VoiceConversion),
+    VcGpuUnavailable = "vc_gpu_unavailable" => failure(VoiceConversion),
+    VcSinkChanged = "vc_sink_changed" => failure(VoiceConversion),
+    VcOutputFailed = "vc_output_failed" => failure(VoiceConversion),
+    SourceBridgeOutputFailed = "source_bridge_output_failed" => failure(VoiceConversion),
+    SourceBridgeCaptureFailed = "source_bridge_capture_failed" => failure(VoiceConversion),
+    VoiceConversionFailedOther = "voice_conversion_failed_other" => failure(VoiceConversion),
+
+    // Realtime speech recognition ([`Area::Realtime`]).
+    RealtimeSessionFailed = "realtime_session_failed" => failure(Realtime),
+    RealtimeCaptureFailed = "realtime_capture_failed" => failure(Realtime),
+    RealtimeCaptureStopFailed = "realtime_capture_stop_failed" => failure(Realtime),
+    RealtimeAsrTimeout = "realtime_asr_timeout" => failure(Realtime),
+    AsrCaptureStartTimeout = "asr_capture_start_timeout" => failure(Realtime),
+    AsrCaptureStreamCreateFailed = "asr_capture_stream_create_failed" => failure(Realtime),
+    RealtimeFailedOther = "realtime_failed_other" => failure(Realtime),
+
+    // Text to speech ([`Area::Tts`]). It has no code for other failures: they are not reported.
+    FirstAudioTimeout = "first_audio_timeout" => failure(Tts),
+    RequestTimeout = "request_timeout" => failure(Tts),
+    TransportError = "transport_error" => failure(Tts),
+    AudioOutputError = "audio_output_error" => failure(Tts),
+    OutputMissing = "output_missing" => failure(Tts),
+    OutputDisconnected = "output_disconnected" => failure(Tts),
+    OutputStalled = "output_stalled" => failure(Tts),
+    OutputFailed = "output_failed" => failure(Tts),
+    OutputDrainTimeout = "output_drain_timeout" => failure(Tts),
+    TruncatedPcm = "truncated_pcm" => failure(Tts),
+    TruncatedHttp = "truncated_http" => failure(Tts),
+    EmptyPcm = "empty_pcm" => failure(Tts),
+    SpeechServerNotReady = "speech_server_not_ready" => failure(Tts),
+}
