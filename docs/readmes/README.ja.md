@@ -20,11 +20,11 @@
   <a href="/docs/testing/overview.md"><img alt="TypeScript（画面側全体）のミューテーション率" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-ui.json"></a>
   <a href="/docs/testing/overview.md"><img alt="Rustのカバレッジ（develop）" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
   <a href="/docs/testing/overview.md"><img alt="Rust中核ファイル固定一覧のミューテーション率" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
-  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="保守性（SonarCloud）" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/kein5/astarot"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kein5/astarot/badge"></a>
 </p>
 <p align="center">
   <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="コードの品質（SonarCloud）" src="https://sonarcloud.io/api/project_badges/quality_gate?project=kein5_astarot"></a>
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="保守性（SonarCloud）" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kein5/astarot"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kein5/astarot/badge"></a>
 </p>
 <p align="center">
   <a href="https://github.com/kein5/astarot/releases/latest"><img alt="最新の正式版" src="https://img.shields.io/github/v/release/kein5/astarot?label=release"></a>
