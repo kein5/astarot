@@ -351,7 +351,7 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
 
     // TTS: the fixed sentence on every device; the first to speak gives ASR its audio.
     check.set_step("tts");
-    let tts_profile = [Profile::Japanese, Profile::Multilingual].into_iter().find(|profile| file(*profile, "model").is_some());
+    let tts_profile = Profile::ALL.into_iter().filter(|profile| !profile.recognizes()).find(|profile| file(*profile, "model").is_some());
     let mut audio: Option<(PathBuf, &'static str, &'static str, String)> = None;
     let tts = match tts_profile {
         None => json!({ "skipped": "no_model" }),

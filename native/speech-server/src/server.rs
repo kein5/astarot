@@ -392,8 +392,7 @@ impl Inner {
             let shared = self.shared.lock().unwrap();
             (shared.options.low_latency, !shared.options.diarization_model.is_empty())
         };
-        let mut expected =
-            if self.profile.recognizes() { vec!["recognition", "detection"] } else { vec!["synthesis"] };
+        let mut expected = self.profile.spec().capability.tasks().to_vec();
         // A file in the diarization field that is another kind of model fails here.
         if self.profile.recognizes() && diarization {
             expected.push("diarization");
@@ -411,10 +410,9 @@ impl Inner {
         if low_latency {
             let speech = &rows[0]["speech"];
             let device = speech.get("device").and_then(Value::as_str).unwrap_or("CPU");
-            if self.profile != Profile::Japanese
-                || speech.get("architecture").and_then(Value::as_str) != Some("irodori-tts")
-                || device.eq_ignore_ascii_case("cpu")
-            {
+            // Only a profile that may have a standby, with the model it was made for, on a GPU.
+            let architecture = speech.get("architecture").and_then(Value::as_str);
+            if self.profile.spec().low_latency.is_none_or(|needed| architecture != Some(needed)) || device.eq_ignore_ascii_case("cpu") {
                 return Err(codes::LOW_LATENCY_REQUIRES_GPU_IRODORI);
             }
             self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));

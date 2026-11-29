@@ -725,11 +725,11 @@ impl Voice {
     /// Starts the bundled TTS server `server` at launch, held until the toggle uses it
     /// (#1154). `Ok(None)`: it was up already, and is left to whoever started it.
     pub(crate) fn start_server_at_launch(&self, core: &Core, server: Profile) -> Result<Option<u64>, &'static str> {
-        let role = match server {
-            Profile::Japanese => "japanese",
-            Profile::Multilingual => "multilingual",
-            _ => return Ok(None),
-        };
+        // A speech server's role is its profile's name (`ROLES`).
+        if server.recognizes() {
+            return Ok(None);
+        }
+        let role = server.name();
         let options = core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
         let hub = core.speech_servers().hub();
         let mut owner = self.owner.lock().unwrap();
@@ -803,11 +803,10 @@ impl Voice {
     /// A speech server ended (a Stop from Settings, or by itself): TTS that used that run
     /// turns off, and servers the toggle started for it go too.
     fn server_ended(&self, core: &Core, ended: super::speech::Ended) {
-        let role: &'static str = match ended.profile {
-            Profile::Japanese => "japanese",
-            Profile::Multilingual => "multilingual",
-            _ => return,
-        };
+        if ended.profile.recognizes() {
+            return;
+        }
+        let role: &'static str = ended.profile.name();
         let Some(run) = ended.run else { return };
         let owned = {
             let mut owner = self.owner.lock().unwrap();
@@ -1755,6 +1754,16 @@ mod tests {
     /// A probe that must never run: an owned server's port is not probed.
     fn no_probe() -> Probe {
         Arc::new(|_: &Address, _: &Event| panic!("an owned server's port was probed"))
+    }
+
+    #[test]
+    fn each_speech_server_is_the_profile_of_the_role_of_its_name() {
+        // The roles TTS starts a bundled server for are the speech profiles, by name (#1349).
+        let speech: Vec<Profile> = Profile::ALL.into_iter().filter(|server| !server.recognizes()).collect();
+        assert_eq!(speech.iter().map(|server| server.name()).collect::<Vec<_>>(), ROLES);
+        for server in speech {
+            assert_eq!(profile(server.name()), server);
+        }
     }
 
     #[test]

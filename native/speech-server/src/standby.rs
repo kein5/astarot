@@ -107,7 +107,8 @@ impl LowLatencyStandby {
 
 impl Inner {
     fn run(&self) {
-        let body = speech_request("あ。", Some(0));
+        // The standby is Irodori-TTS's, in the Japanese profile (`PROFILES`).
+        let body = speech_request("あ。", "ja", Some(0));
         let mut failed = false;
         while !self.stop.load(Ordering::SeqCst) {
             let token = Arc::new(Cancel::new());

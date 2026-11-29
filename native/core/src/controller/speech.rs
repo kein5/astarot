@@ -21,6 +21,7 @@ use crate::config::Environment;
 use crate::errors;
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -79,7 +80,7 @@ struct Subscribers {
     ended: Vec<EndListener>,
     listeners: Vec<ListenerHook>,
     /// The last run of each profile whose end was told.
-    told: [Option<u64>; 4],
+    told: HashMap<Profile, u64>,
 }
 
 /// The servers of the app and who hears of them.
@@ -99,11 +100,10 @@ fn tell_ended(subscribers: &Mutex<Subscribers>, ended: Ended) {
     let listeners = {
         let mut subscribers = subscribers.lock().unwrap();
         if let Some(run) = ended.run {
-            let told = &mut subscribers.told[profile_index(ended.profile)];
-            if told.is_some_and(|told| run <= told) {
+            if subscribers.told.get(&ended.profile).is_some_and(|told| run <= *told) {
                 return;
             }
-            *told = Some(run);
+            subscribers.told.insert(ended.profile, run);
         }
         subscribers.ended.clone()
     };
@@ -160,7 +160,7 @@ impl SpeechServers {
     /// Whether the profile's server is preparing, ready or still stopping. A model file in its
     /// settings may not be replaced then (`model_target_busy`).
     pub fn is_running(&self, profile: Profile) -> bool {
-        let state = &self.hub.state()[profile_index(profile)].1.health.state;
+        let state = self.hub.profile_state(profile).health.state;
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
@@ -268,10 +268,6 @@ impl SpeechServers {
     }
 }
 
-fn profile_index(profile: Profile) -> usize {
-    Profile::ALL.iter().position(|listed| *listed == profile).expect("every profile is listed")
-}
-
 /// A 400 or 409 answer with only a code, as Python answered these endpoints.
 fn refused(status: u16, code: &str) -> Reply {
     Reply::status(status, json!({ "error_code": code }))
@@ -362,7 +358,7 @@ impl Core {
         };
         let deadline = Instant::now() + LAUNCH_WAIT;
         while !self.shutdown_requested() && Instant::now() < deadline {
-            let (_, row) = &self.speech.hub.state()[profile_index(server)];
+            let row = self.speech.hub.profile_state(server);
             if row.generation != run || row.health.state != astarot_speech_server::State::Preparing {
                 return;
             }
