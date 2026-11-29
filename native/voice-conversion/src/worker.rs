@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::child::{self, Owned};
+use astarot_ops::process::OwnedChild;
+
 use crate::protocol::{read_packet, Info, ProtocolError};
 
 /// What the worker reads from the runtime folder besides `lib/`.
@@ -152,7 +153,7 @@ type Packet = Result<(Info, Vec<u8>), ProtocolError>;
 
 /// A started worker with its pipes.
 pub struct WorkerPipe {
-    owned: Owned,
+    owned: OwnedChild,
     packets: Receiver<Packet>,
     writes: Option<Sender<Vec<u8>>>,
     write_failed: Arc<AtomicBool>,
@@ -166,9 +167,11 @@ impl WorkerPipe {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        let mut owned = child::spawn(command)?;
-        let mut stdout = owned.child.stdout.take().expect("piped");
-        let mut stdin = owned.child.stdin.take().expect("piped");
+        // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
+        astarot_app_identity::appimage::restore_host_environment(&mut command);
+        let owned = OwnedChild::spawn(command)?;
+        let mut stdout = owned.take_stdout().expect("piped");
+        let mut stdin = owned.take_stdin().expect("piped");
         let (packet_sender, packets) = channel();
         thread::Builder::new().name("astarot-vc-read".into()).spawn(move || loop {
             let packet = read_packet(&mut stdout);
@@ -225,14 +228,14 @@ impl WorkerPipe {
 
     /// Whether the worker has ended.
     pub fn exited(&mut self) -> bool {
-        !matches!(self.owned.child.try_wait(), Ok(None))
+        !self.owned.running()
     }
 
     /// End the worker: close its input, then terminate and kill. False when its end could not
     /// be confirmed.
     pub fn end(&mut self) -> bool {
         self.writes = None;
-        child::end(&mut self.owned.child, Duration::from_millis(500))
+        self.owned.end(Duration::from_millis(500))
     }
 }
 

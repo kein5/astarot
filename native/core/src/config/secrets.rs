@@ -625,29 +625,54 @@ mod protect {
         CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_ptr() as *mut u8 }
     }
 
-    fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        let bytes = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-        unsafe { LocalFree(out.pbData as _) };
-        bytes
+    /// The blob DPAPI fills and allocates for its answer, which the caller frees with `LocalFree`.
+    /// Owning it frees it once on every path, and a blob left without data (null) reads as no
+    /// bytes and frees nothing, as the credential manager reads a missing blob (#1354).
+    pub(super) struct DpapiBlob(CRYPT_INTEGER_BLOB);
+
+    impl DpapiBlob {
+        pub(super) fn new() -> DpapiBlob {
+            DpapiBlob(CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() })
+        }
+
+        /// Where DPAPI writes its answer.
+        fn as_mut_ptr(&mut self) -> *mut CRYPT_INTEGER_BLOB {
+            &mut self.0
+        }
+
+        pub(super) fn to_vec(&self) -> Vec<u8> {
+            if self.0.pbData.is_null() {
+                return Vec::new();
+            }
+            unsafe { std::slice::from_raw_parts(self.0.pbData, self.0.cbData as usize) }.to_vec()
+        }
+    }
+
+    impl Drop for DpapiBlob {
+        fn drop(&mut self) {
+            if !self.0.pbData.is_null() {
+                unsafe { LocalFree(self.0.pbData as _) };
+            }
+        }
     }
 
     pub fn seal(plain: &[u8]) -> Option<Vec<u8>> {
         let (input, entropy) = (blob(plain), blob(ENTROPY));
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let mut out = DpapiBlob::new();
         let ok = unsafe {
-            CryptProtectData(&input, std::ptr::null(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptProtectData(&input, std::ptr::null(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, out.as_mut_ptr())
         };
-        (ok != 0).then(|| take(out))
+        (ok != 0).then(|| out.to_vec())
     }
 
     pub fn open(sealed: &[u8]) -> Result<Vec<u8>, super::OpenFailure> {
         let (input, entropy) = (blob(sealed), blob(ENTROPY));
-        let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+        let mut out = DpapiBlob::new();
         let ok = unsafe {
-            CryptUnprotectData(&input, std::ptr::null_mut(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+            CryptUnprotectData(&input, std::ptr::null_mut(), &entropy, std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, out.as_mut_ptr())
         };
         if ok != 0 {
-            return Ok(take(out));
+            return Ok(out.to_vec());
         }
         let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
         Err(if passing(error) { super::OpenFailure::NotNow } else { super::OpenFailure::Undecodable })
@@ -796,6 +821,17 @@ mod tests {
         assert!(matches!(FileStore::decode(file, |_| Err(OpenFailure::Undecodable)), Err(ReadFailure::Undecodable)));
         assert_eq!(FileStore::decode(file, |_| Ok(br#"{"A": "b"}"#.to_vec())).ok(), Some(json!({ "A": "b" }).as_object().unwrap().clone()));
         assert!(matches!(FileStore::decode(b"not json", |_| Err(OpenFailure::NotNow)), Err(ReadFailure::Undecodable)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_dpapi_blob_without_data_reads_as_nothing_and_frees_nothing() {
+        assert!(protect::DpapiBlob::new().to_vec().is_empty());
+        // What is sealed comes back as it went in, through the blob that frees it.
+        for plain in [&b"{}"[..], br#"{"AUTH_KEYS/DeepL_API": "x"}"#] {
+            let sealed = protect::seal(plain).unwrap();
+            assert_eq!(protect::open(&sealed), Ok(plain.to_vec()));
+        }
     }
 
     #[cfg(windows)]

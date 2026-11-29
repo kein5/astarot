@@ -18,16 +18,16 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use astarot_ops::process::{run, Keep, OwnedChild};
 use serde_json::Value;
 
-use crate::child;
 use crate::devices::{not_a_compute_gpu, preferred_gpu, Environment};
 use crate::http::{request, Body};
 use crate::server::State;
@@ -88,33 +88,10 @@ pub fn parse_list(text: &str) -> Vec<Listed> {
 /// The GPUs `binary --list-devices` prints, or None when it did not run to its end.
 pub fn list_devices(binary: &Path, environment: &Environment) -> Option<Vec<Listed>> {
     let mut command = crate::devices::command(binary, environment);
-    command.arg("--list-devices").stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().ok()?;
-    let readers: Vec<_> = [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)]
-        .into_iter()
-        .flatten()
-        .map(|stream| {
-            std::thread::spawn(move || {
-                let mut data = Vec::new();
-                let _ = stream.take(256 * 1024).read_to_end(&mut data);
-                data
-            })
-        })
-        .collect();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let text: Vec<u8> = readers.into_iter().flat_map(|reader| reader.join().unwrap_or_default()).collect();
-    status.filter(|status| status.success()).map(|_| parse_list(&String::from_utf8_lossy(&text)))
+    command.arg("--list-devices");
+    let output = run(command, Keep::First(256 * 1024), Keep::First(256 * 1024), Duration::from_secs(30)).ok()?;
+    let text = [output.stdout.bytes, output.stderr.bytes].concat();
+    output.status.success().then(|| parse_list(&String::from_utf8_lossy(&text)))
 }
 
 /// The device for a setting as the speech.cpp servers name it.
@@ -189,7 +166,7 @@ struct Shared {
     health: Health,
     started: bool,
     thread: Option<(ThreadId, JoinHandle<()>)>,
-    child: Option<Arc<Mutex<Child>>>,
+    child: Option<Arc<OwnedChild>>,
     cleanup_ok: bool,
 }
 
@@ -391,14 +368,11 @@ impl Inner {
     fn watch(self: &Arc<Self>) -> Result<(), Code> {
         let deadline = Instant::now() + self.options.start_timeout;
         let mut command = crate::devices::command(&self.options.binary, &self.options.environment);
-        command.args(self.arguments()).env("LLAMA_API_KEY", &self.options.api_key);
-        let mut owned = child::spawn(command).map_err(|_| codes::LAUNCH_FAILED)?;
-        let stderr = owned.child.stderr.take();
-        let child = Arc::new(Mutex::new(owned.child));
+        command.args(self.arguments()).env("LLAMA_API_KEY", &self.options.api_key).stdout(Stdio::null()).stderr(Stdio::piped());
+        // Owned by this thread, which watches it until it ends (`run` ends it).
+        let child = Arc::new(OwnedChild::spawn(command).map_err(|_| codes::LAUNCH_FAILED)?);
+        let stderr = child.take_stderr();
         self.shared.lock().unwrap().child = Some(child.clone());
-        // The job (Windows) lives as long as this function keeps it.
-        #[cfg(windows)]
-        let _job = owned.job;
 
         // The pipe is read on its own thread: a read of it cannot be bounded in time.
         let (sender, receiver) = sync_channel::<Vec<u8>>(64);
@@ -419,7 +393,7 @@ impl Inner {
         let mut pending: Vec<u8> = Vec::new();
         let mut open = true;
         while !self.stopping() {
-            let exited = child.lock().unwrap().try_wait().map_err(|_| codes::LAUNCH_FAILED)?.is_some();
+            let exited = child.try_wait().map_err(|_| codes::LAUNCH_FAILED)?.is_some();
             let ready = self.shared.lock().unwrap().health.state == State::Ready;
             if !exited && !ready && Instant::now() >= deadline {
                 return Err(codes::START_TIMEOUT);
@@ -494,7 +468,7 @@ impl Inner {
         let child = self.shared.lock().unwrap().child.clone();
         let mut cleanup_ok = true;
         if let Some(child) = child {
-            cleanup_ok = child::end(&mut child.lock().unwrap());
+            cleanup_ok = child.end(Duration::from_secs(1));
         }
         {
             let mut shared = self.shared.lock().unwrap();
