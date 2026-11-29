@@ -1,6 +1,6 @@
 # Quick Chat and hotkeys
 
-Quick Chat is a small window for sending text while you stay in your game, and hotkeys switch features with a key press. Both are set up under Settings → "Hotkeys".
+Quick Chat is a small window for sending text while you stay in your game, and hotkeys switch features with a key press. Both are set up under Settings → "Hotkeys". A phrase you use often can be saved and sent with one key. Saved phrases are set up under Settings → "Saved phrases".
 
 ![Settings → Hotkeys](/screenshots/en/hotkeys.webp)
 
@@ -28,6 +28,17 @@ On native Wayland, keys are registered through the desktop's shortcut service (G
 - Bringing the small window in front of the game with a shortcut works on KDE (KWin) only.
 - Under XWayland, while you use another Wayland app, hotkeys may not reach ASTAROT and Quick Chat may not come to the front.
 
+### Send a saved phrase
+
+You can save up to 8 phrases and send each with its own key. They suit phrases you use again and again, such as a greeting or "I have no mic, I talk in text".
+
+- Under Settings → "Saved phrases", write the phrase in the fields "Saved phrase 1" to "Saved phrase 8". It is saved when you leave the field or press Enter. All are empty at first.
+- Assign a key in the field under it, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
+- A phrase you send works the same as text sent from the input box. It appears in the conversation log, and it is translated, sent to the chatbox and read aloud by the switches and settings you use then. It is read aloud only while "Text to speech (TTS)" is on, and in the changed voice while "Voice changer (RVC)" is on.
+- A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
+- Pressing the key of an empty slot sends nothing, and a notice says which slot is empty.
+- While "Hexagram overlay" is on under Settings → "Experimental", the saved phrases with text in them are also listed under the switches in the control panel. Pressing one sends it.
+
 ### Hotkeys
 
 Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute" are at the top of the page; the others are in "More settings". None has a key assigned at first.
@@ -41,13 +52,15 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Mute or unmute | The same as "Mute" at the top of the main screen |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
 
+The keys that send saved phrases are not assigned on this page, but beside each phrase under Settings → "Saved phrases".
+
 Hotkeys are paused while the settings are open, so they don't fire by accident.
 
 On Wayland, a window minimized with the visibility hotkey comes back with the same key. Only KDE (KWin) can bring it in front of other windows.
 
 ## Check that it works
 
-Open Quick Chat and send a test message. Check that it appears in the conversation log.
+Open Quick Chat and send a test message. Check that it appears in the conversation log. For a saved phrase, press its key and check that it appears in the conversation log.
 
 ## Troubleshooting
 

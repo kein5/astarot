@@ -439,7 +439,8 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 
 ### Hotkeys
 
-- There are 9 actions: open the small window, minimize and restore ASTAROT, turn translation, the microphone and the speaker on or off, stop speech, mute and resume audio, and turn TTS and RVC on or off. None is assigned by default.
+- There are 17 actions: open the small window, minimize and restore ASTAROT, turn translation, the microphone and the speaker on or off, stop speech, mute and resume audio, turn TTS and RVC on or off, and send each of the 8 saved phrases (#445). None is assigned by default.
+- A saved phrase's key sends the slot's phrase as text typed in the main window is sent ([UC-21](use-cases.md#uc-21-定型文をキー1つで送る)). Its key is set beside the phrase on the Saved phrases page, not on the Hotkeys page, which leads there. On Wayland the desktop's confirmation dialog names the action "Send saved phrase 1" to "Send saved phrase 8".
 - The hotkeys for stopping speech, muting, TTS and RVC go through the same code as pressing the same buttons and switches on the main screen. They act on the state at the moment of the press, and show the same confirmations and notices. While audio is muted, if the route is not ready, it does not resume.
 - On X11 and XWayland they are registered with Tauri's global shortcuts, and on native Wayland with the XDG GlobalShortcuts portal. On KDE, the configured keys are also applied on the desktop side, and a notice is shown if that fails.
 - When registering with the portal fails (declined on the confirmation dialog, timed out or a portal failure), the keys registered before are registered again in a new session. The previous session was closed before the new registration, so otherwise all the keys would be gone (#423). The desktop shows the confirmation dialog only for a registration that includes actions it has not seen yet. Registering again uses the actions of the previous successful registration, so the confirmation dialog does not appear again (checked on KDE Plasma 6.8 and GNOME 51, #561). Registering in a new session before closing the old one is not used, because on KDE, closing either of two sessions that have the same actions makes the keys for those actions stop working. If registering again also fails, the app says so (`portal-shortcuts-not-restored`).
@@ -904,7 +905,8 @@ VRパネルで会話ログを閉じている間も、状態の受信とログの
 
 ### ホットキー
 
-- 動作は9つ: 小窓を開く、ASTAROTの最小化と再表示、翻訳・マイク・スピーカーのオンオフ、読み上げの停止、音声のミュートと再開、TTSとRVCのオンオフ。既定ではどれも割り当てない。
+- 動作は17: 小窓を開く、ASTAROTの最小化と再表示、翻訳・マイク・スピーカーのオンオフ、読み上げの停止、音声のミュートと再開、TTSとRVCのオンオフ、8つの定型文をそれぞれ送る（#445）。既定ではどれも割り当てない。
+- 定型文のキーは、その枠の文をメイン画面の入力と同じように送る（[UC-21](use-cases.md#uc-21-定型文をキー1つで送る)）。キーはホットキーのページではなく、定型文のページで文のそばに設定する。ホットキーのページからはそこへ案内する。Waylandでは、デスクトップの確認画面が動作を「Send saved phrase 1」〜「Send saved phrase 8」と出す。
 - 読み上げの停止、ミュート、TTS、RVCのホットキーは、メイン画面の同じボタンとスイッチを押したのと同じ処理を通る。押した時点の状態で判断し、同じ確認とお知らせが出る。ミュート中に経路の準備ができていなければ、再開はしない。
 - X11とXWaylandではTauriのグローバルショートカット、ネイティブのWaylandではXDG GlobalShortcuts portalで登録する。KDEでは設定したキーをデスクトップ側にも反映し、反映できなかったときはお知らせを出す。
 - ポータルでの登録が失敗したとき（確認画面で断った、時間切れ、ポータルの失敗）は、前に登録していたキーを新しいセッションで登録し直す。前のセッションは新しい登録の前に閉じているので、そのままではすべてのキーが消えるためである（#423）。デスクトップが確認画面を出すのは、まだ見ていない動作を含む登録のときだけである。登録し直すのは前に成功した登録の動作なので、確認画面はもう一度出ない（KDE Plasma 6.8 と GNOME 51 で確かめた。#561）。新しいセッションで登録してから古いセッションを閉じる方法は使わない。KDEでは、同じ動作を持つ2つのセッションのどちらかを閉じると、その動作のキーが効かなくなる。登録し直しも失敗したときは、そのことを知らせる（`portal-shortcuts-not-restored`）。
