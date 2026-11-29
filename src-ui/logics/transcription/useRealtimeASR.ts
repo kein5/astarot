@@ -180,7 +180,7 @@ export const useRealtimeASR = () => {
     // `write`: what a write that waits for its answer says of itself (who says its refusal).
     const send = useCallback(async (endpoint: string, data?: unknown, write?: WriteOptions): Promise<StdoutResult> => {
         if (endpoint !== "/get/data/realtime_asr_state") updateError(null);
-        const response = await asyncStdoutToPython(endpoint, data, undefined, undefined, write);
+        const response = await (write ? asyncStdoutToPython(endpoint, data, undefined, undefined, write) : asyncStdoutToPython(endpoint, data));
         if (response === false) updateError("backend_unavailable");
         return response;
     }, [updateError]);

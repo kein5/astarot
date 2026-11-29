@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent, SetStateAction } from "react";
 import type { TargetHolder } from "../common/targetHolder.ts";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
 import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { rebaseDraft } from "./draftRebase";
 
@@ -145,7 +146,8 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
                     JSON.stringify(value) !== JSON.stringify(isRecord(saved) ? saved[key] : undefined)));
             };
             const value: DraftWriteValue<T> = patch ? changed() : draft;
-            const response = await send(value);
+            // The draft reads the answer: the write waits for it.
+            const response = await send(value, AWAIT_ANSWER);
             if (submitted.current !== request) return;
             const reply = typeof response === "object" && response !== null ? response : null;
             if (reply?.status === 200) {
