@@ -48,13 +48,13 @@ ASTAROT（旧名VRCT-VOX）は音声認識（ASR）、読み上げ（TTS）、�
 ## Tech Stack
 
 Backend<br>
-![Rust](https://img.shields.io/badge/-Rust-2b2b2b?style=flat-square) ![Tauri](https://img.shields.io/badge/-Tauri-2b2b2b?style=flat-square) ![speech.cpp](https://img.shields.io/badge/-speech.cpp-2b2b2b?style=flat-square) ![ONNX Runtime](https://img.shields.io/badge/-ONNX%20Runtime-2b2b2b?style=flat-square) ![llama.cpp](https://img.shields.io/badge/-llama.cpp-2b2b2b?style=flat-square)
+![rust](https://img.shields.io/badge/-rust-2b2b2b?style=flat-square) ![tauri](https://img.shields.io/badge/-tauri-2b2b2b?style=flat-square) ![speech.cpp](https://img.shields.io/badge/-speech.cpp-2b2b2b?style=flat-square) ![onnx runtime](https://img.shields.io/badge/-onnx%20runtime-2b2b2b?style=flat-square) ![llama.cpp](https://img.shields.io/badge/-llama.cpp-2b2b2b?style=flat-square)
 
 Frontend<br>
-![React](https://img.shields.io/badge/-React-2b2b2b?style=flat-square) ![TypeScript](https://img.shields.io/badge/-TypeScript-2b2b2b?style=flat-square) ![Vite](https://img.shields.io/badge/-Vite-2b2b2b?style=flat-square) ![vanilla-extract](https://img.shields.io/badge/-vanilla--extract-2b2b2b?style=flat-square) ![Radix UI](https://img.shields.io/badge/-Radix%20UI-2b2b2b?style=flat-square) ![Jotai](https://img.shields.io/badge/-Jotai-2b2b2b?style=flat-square) ![Motion](https://img.shields.io/badge/-Motion-2b2b2b?style=flat-square) ![i18next](https://img.shields.io/badge/-i18next-2b2b2b?style=flat-square)
+![react](https://img.shields.io/badge/-react-2b2b2b?style=flat-square) ![typescript](https://img.shields.io/badge/-typescript-2b2b2b?style=flat-square) ![vite](https://img.shields.io/badge/-vite-2b2b2b?style=flat-square) ![vanilla-extract](https://img.shields.io/badge/-vanilla--extract-2b2b2b?style=flat-square) ![radix ui](https://img.shields.io/badge/-radix%20ui-2b2b2b?style=flat-square) ![jotai](https://img.shields.io/badge/-jotai-2b2b2b?style=flat-square) ![motion](https://img.shields.io/badge/-motion-2b2b2b?style=flat-square) ![i18next](https://img.shields.io/badge/-i18next-2b2b2b?style=flat-square)
 
 Development<br>
-![GitHub Actions](https://img.shields.io/badge/-GitHub%20Actions-2b2b2b?style=flat-square) ![Vitest](https://img.shields.io/badge/-Vitest-2b2b2b?style=flat-square) ![Playwright](https://img.shields.io/badge/-Playwright-2b2b2b?style=flat-square) ![Storybook](https://img.shields.io/badge/-Storybook-2b2b2b?style=flat-square) ![Python](https://img.shields.io/badge/-Python-2b2b2b?style=flat-square) ![mise](https://img.shields.io/badge/-mise-2b2b2b?style=flat-square)
+![github actions](https://img.shields.io/badge/-github%20actions-2b2b2b?style=flat-square) ![vitest](https://img.shields.io/badge/-vitest-2b2b2b?style=flat-square) ![playwright](https://img.shields.io/badge/-playwright-2b2b2b?style=flat-square) ![storybook](https://img.shields.io/badge/-storybook-2b2b2b?style=flat-square) ![python](https://img.shields.io/badge/-python-2b2b2b?style=flat-square) ![mise](https://img.shields.io/badge/-mise-2b2b2b?style=flat-square)
 
 ## できること
 
