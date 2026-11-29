@@ -22,7 +22,7 @@ fn stage(data: &Path) {
 
 fn start(dir: &Path, retire: bool) -> Ui {
     let mut setup = Setup { dir: Some(dir.to_path_buf()), ..Setup::default() };
-    setup.services.retire_legacy_translation_weights = retire;
+    setup.services.translation.retire_legacy_weights = retire;
     Ui::with(setup)
 }
 

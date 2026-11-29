@@ -8,19 +8,10 @@ publish = false
 [dependencies]
 # The host's environment for the programs it starts under the AppImage (#924, item 22).
 astarot-app-identity = { path = "../app-identity" }
+# The servers and the commands it starts, owned so that none outlives its owner (#1348).
+astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-
-[target.'cfg(unix)'.dependencies]
-libc = { workspace = true }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_System_JobObjects",
-    "Win32_System_Threading",
-] }
 
 # A stand-in for the speech.cpp executable that the integration tests start. It is
 # never part of an application build: a dependent crate does not build this target.

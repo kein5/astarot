@@ -10,6 +10,7 @@
 
 use super::audio_devices::Source;
 use super::messages::{REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
+use super::microphone::Ticket;
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
 use super::{Core, ok};
@@ -33,7 +34,7 @@ const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
 const ASR_START_FAILURES: [&str; 5] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
     "speech_server_device_failed", astarot_speech_server::codes::BUNDLE];
 
-/// How long realtime recognition waits ([`super::Services::realtime_limits`]). The app keeps
+/// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
 /// `docs/voice-stack/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,7 +280,7 @@ impl Core {
     /// server runs is known only when a recording starts. A VAD engine of the services (tests)
     /// is always there.
     pub(crate) fn vad_unavailable_reason(&self) -> Option<&'static str> {
-        if self.services().vad.is_some() {
+        if self.services().transcription.vad.is_some() {
             return None;
         }
         let settings = self.vad_server_settings();
@@ -304,7 +305,7 @@ impl Core {
     /// when a VAD switch is turned on (within a second). `None` when it does, or when the
     /// server is the bundled one (started or told when a recording starts) or the services' VAD.
     pub(crate) fn vad_server_unreachable(&self) -> Option<&'static str> {
-        if self.services().vad.is_some() {
+        if self.services().transcription.vad.is_some() {
             return None;
         }
         let settings = self.vad_server_settings();
@@ -342,7 +343,7 @@ impl Core {
     /// not set up, or one the recording cannot use, is told (`/run/vad_unavailable`), and the
     /// energy listener cuts.
     pub(crate) fn recorder_vad(self: &Arc<Self>, source: Source) -> Option<Vad> {
-        if let Some(vad) = self.services().vad.clone() {
+        if let Some(vad) = self.services().transcription.vad.clone() {
             return Some(vad);
         }
         if let Some(reason) = self.vad_unavailable_reason() {
@@ -553,7 +554,7 @@ impl Core {
     /// `getRealtimeASREndpoints`.
     fn realtime_endpoints(&self, data: &Value) -> Reply {
         let Ok(source) = source_of(data) else { return refused(400, "realtime_source_invalid") };
-        let platform = (self.services().transcription_capture)(self.config().environment());
+        let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
             Ok(rows) => {
                 let rows: Vec<Value> = rows
@@ -602,8 +603,8 @@ impl Core {
             }
         }
         let base = result["base_url"].as_str().and_then(speechcpp::local_url);
-        let wait = self.services().realtime_limits.models;
-        let models = base.and_then(|base| speechcpp::survey(&self.services().translation_transport, &base, wait, None).ok());
+        let wait = self.services().transcription.realtime_limits.models;
+        let models = base.and_then(|base| speechcpp::survey(&self.services().translation.transport, &base, wait, None).ok());
         match models {
             Some((models, _)) => result["models"] = Value::Array(models.iter().map(speechcpp::Model::to_json).collect()),
             None => result["error_code"] = json!("realtime_models_unavailable"),
@@ -629,7 +630,7 @@ impl Core {
     pub(crate) fn drain_realtime(&self, source: Source) -> bool {
         let owner = self.realtime().state().owners[index(source)].clone();
         let Some(owner) = owner else { return true };
-        let wait = self.services().realtime_limits.drain;
+        let wait = self.services().transcription.realtime_limits.drain;
         let deadline = Instant::now() + wait;
         let session_done = owner.session.close(wait);
         let delivery_done = owner.delivery.close(deadline.saturating_duration_since(Instant::now()));
@@ -769,9 +770,10 @@ impl Core {
     /// `realtime_asr_models_do_not_fit` (decided on 2026-11-27): the two models do not fit
     /// together, and nothing changes without the user, who may use one model for both.
     ///
-    /// A start is stale too once the run is shutting down (#1340): Mic input's switch waits here
-    /// holding the talk lock, which [`Core::shutdown`] takes before it closes realtime
-    /// recognition, so the wait must not outlast the shutdown's start.
+    /// A start is stale too once the run is shutting down (#1340): the end of the run does not
+    /// wait for a switch whose server still loads its model. (The wait no longer holds the talk
+    /// lock: Talk AI and the recognition share the microphone through [`super::microphone`],
+    /// #1344.)
     fn ensure_asr_server(&self, profile: Profile, current: &dyn Fn() -> bool) -> Option<String> {
         let current = || current() && !self.shutdown_requested();
         if !current() {
@@ -905,7 +907,7 @@ impl Core {
             }
             state.settings.clone()
         };
-        let platform = (self.services().transcription_capture)(self.config().environment());
+        let platform = (self.services().transcription.capture)(self.config().environment());
         // Fail before loading a model for a missing device.
         let endpoint = match pinned_endpoint(&settings, source) {
             Ok(Some(endpoint)) => endpoint,
@@ -947,8 +949,8 @@ impl Core {
             }
             state.cancels[index(source)].clone()
         };
-        let limits = self.services().realtime_limits;
-        let listed = speechcpp::survey(&self.services().translation_transport, &base, limits.models, Some(&cancel));
+        let limits = self.services().transcription.realtime_limits;
+        let listed = speechcpp::survey(&self.services().translation.transport, &base, limits.models, Some(&cancel));
         if !self.realtime_start_current(source, expected) {
             return Err("realtime_stale_start".into());
         }
@@ -982,7 +984,7 @@ impl Core {
     }
 
     /// `_enableRealtimeToggle`.
-    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, data: &Value) -> Reply {
+    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, data: &Value, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let refused_resume = {
             let mut state = self.realtime().state();
@@ -1013,13 +1015,18 @@ impl Core {
         if !active {
             self.realtime().toggle().starting += 1;
             let refused = match self.prepare_realtime(source, expected, Starter::Switch) {
-                Ok(options) => self.start_realtime_session(source, expected, options).err().map(Refusal::from),
+                Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
                 Err(refusal) => Some(refusal),
             };
             self.realtime().toggle().starting -= 1;
             self.release_asr_server();
             if let Some(refusal) = refused {
                 self.publish_realtime_toggle(source, None);
+                // Talk AI took the microphone during the start (its stop of the recognition may
+                // have ended a wait first): answered as a start that came while it held it.
+                if refusal.code == super::microphone::IN_USE || !microphone.current() {
+                    return Reply::conflict(super::microphone::IN_USE);
+                }
                 return Reply::error(refusal.not_ready(source));
             }
         }
@@ -1031,6 +1038,8 @@ impl Core {
         self.publish_realtime_toggle(source, None);
         if active {
             ok(json!(true))
+        } else if !microphone.current() {
+            Reply::conflict(super::microphone::IN_USE)
         } else {
             Reply::error(not_ready(source, &code.unwrap_or_else(|| "realtime_session_failed".into())))
         }
@@ -1048,19 +1057,22 @@ impl Core {
     /// is answered here (409), where Python's session started and then failed with it.
     fn start_realtime(self: &Arc<Self>, data: &Value) -> Reply {
         let Ok(source) = source_of(data) else { return refused(400, "realtime_start_invalid") };
-        let talk = (source == Source::Mic).then(|| self.talk_ai.lock().unwrap());
-        if talk.as_ref().is_some_and(|session| session.owns_microphone()) {
-            return Reply::conflict("talk_microphone_in_use");
-        }
+        // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
+        let Ok(microphone) = self.microphone.recognition(source) else {
+            return Reply::conflict(super::microphone::IN_USE);
+        };
         let Some(expected) = data.get("_realtime_generation").and_then(Value::as_u64) else {
             return refused(400, "realtime_start_invalid");
         };
         let started = self
             .prepare_realtime(source, expected, Starter::Page)
             .map_err(|refusal| refusal.code)
-            .and_then(|options| self.start_realtime_session(source, expected, options));
+            .and_then(|options| self.start_realtime_session(source, expected, options, &microphone));
         let result = match started {
             Ok(()) => ok(self.realtime_state()),
+            // Talk AI took the microphone during the start: answered as a start that came while
+            // it held it, whatever ended the start first.
+            Err(_) if !microphone.current() => Reply::conflict(super::microphone::IN_USE),
             Err(code) => refused(if is_bad_request(&code) { 400 } else { 409 }, &code),
         };
         self.publish_realtime_toggle(source, None);
@@ -1068,8 +1080,9 @@ impl Core {
     }
 
     /// `_startRealtime` with the options [`Self::prepare_realtime`] checked: `Err` is the code
-    /// of the 409 (or 400) answer.
-    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Options) -> Result<(), String> {
+    /// of the 409 (or 400) answer. `microphone` is the start's word that Talk AI did not hold
+    /// the microphone: read again where the session is placed ([`super::microphone`]).
+    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Options, microphone: &Ticket<'_>) -> Result<(), String> {
         let i = index(source);
         // The bundled server the start was prepared on (#1242), read before any lock is taken.
         let profile = self.recognition_profile(source);
@@ -1089,7 +1102,7 @@ impl Core {
             let row = &state.settings[source.as_str()];
             row["endpoint"].is_null() && row["follow_default"] != false
         };
-        let platform = (self.services().transcription_capture)(self.config().environment());
+        let platform = (self.services().transcription.capture)(self.config().environment());
         let default = if follow { Some(platform.default_endpoint(source)?) } else { None };
         let (generation, options, endpoint, detect, language) = {
             let mut state = self.realtime().state();
@@ -1172,6 +1185,12 @@ impl Core {
         let mut state = self.realtime().state();
         if state.closed || state.generation[i] != generation {
             return Err("realtime_stale_start".into());
+        }
+        // Under the lock Talk AI's stop takes after its claim: a claim since the start began is
+        // seen here, and a later one stops the session placed now.
+        if !microphone.current() {
+            drop(state);
+            return Err(fail_start(super::microphone::IN_USE));
         }
         let session = Session::new(source, options, endpoint, platform);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language);
