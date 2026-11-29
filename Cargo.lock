@@ -192,7 +192,7 @@ dependencies = [
  "astarot-voice-conversion",
  "astarot-vr-overlay",
  "base64 0.23.1",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "image",
  "jiff",
  "libc",
