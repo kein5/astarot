@@ -5,9 +5,10 @@
 //! shown (`src-tauri/src/window_placement.rs`), the theme a window paints first
 //! (`src-tauri/src/startup_theme.rs`), whether the tray companion's hexagram is there from the start
 //! (`src-tauri/src/companion.rs`), and the device the local translation runs on, which picks the
-//! ONNX Runtime build the process loads ([`crate::shipped_libraries`]). Each of these reads the
-//! file through [`BootstrapConfig::load`], at the moment it needs the value, so a reader sees what
-//! the file holds then (the core may have saved it in between).
+//! ONNX Runtime build the process loads ([`crate::shipped_libraries`]). The shell reads the file
+//! once at launch and keeps the typed slices the windows read ([`BootstrapConfig::ui_slices`], the
+//! same [`Slices`] the core's snapshot gives); once a run of the core starts, the shell takes them
+//! from the run instead (`src-tauri/src/ui_state.rs`, #1352).
 //!
 //! [`Config`](super::Config) is not used here: it reads the key store, takes the file's lock,
 //! writes the file back and starts the saver, none of which a pre-start reader may do. This reader
@@ -16,6 +17,7 @@
 //! stops the app from starting. Each value keeps the rule its reader has always had; the checks
 //! of [`schema`](super::schema) run once the core opens the settings.
 
+use crate::ui_snapshot::Slices;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -98,10 +100,8 @@ impl Theme {
 /// What `config.json` held of the pre-start settings when it was read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BootstrapConfig {
-    main_window: Option<WindowGeometry>,
-    settings_window: Option<WindowGeometry>,
-    theme: Option<Theme>,
-    hexagram: bool,
+    /// The windows' typed slices, as the core's snapshot gives them, not ready.
+    ui: Slices,
     translation_compute_device: Option<String>,
 }
 
@@ -115,18 +115,17 @@ impl BootstrapConfig {
     /// What the text of a settings file holds. Text that is not a JSON object gives what a missing
     /// file gives.
     pub fn parse(text: &str) -> Self {
-        let Ok(saved) = serde_json::from_str::<Value>(text) else { return Self::default() };
+        let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(text) else { return Self::default() };
+        let mut ui = Slices::saved(&saved);
+        ui.companion.hexagram = match saved.get(HEXAGRAM_SETTING) {
+            Some(setting) => setting.as_bool() == Some(true),
+            None => {
+                saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(RETIRED_TRAY_COMPANION_FEATURE)).and_then(Value::as_bool)
+                    == Some(true)
+            }
+        };
         Self {
-            main_window: saved.get(SavedWindow::Main.key()).and_then(geometry),
-            settings_window: saved.get(SavedWindow::Settings.key()).and_then(geometry),
-            theme: saved.get("THEME").and_then(theme),
-            hexagram: match saved.get(HEXAGRAM_SETTING) {
-                Some(setting) => setting.as_bool() == Some(true),
-                None => {
-                    saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(RETIRED_TRAY_COMPANION_FEATURE)).and_then(Value::as_bool)
-                        == Some(true)
-                }
-            },
+            ui,
             translation_compute_device: saved
                 .get("SELECTED_TRANSLATION_COMPUTE_DEVICE")
                 .and_then(|device| device.get("device"))
@@ -140,22 +139,25 @@ impl BootstrapConfig {
     /// string of one), and for a size that is not above zero, as the core's own check keeps the
     /// value it had.
     pub fn window_geometry(&self, window: SavedWindow) -> Option<WindowGeometry> {
-        match window {
-            SavedWindow::Main => self.main_window,
-            SavedWindow::Settings => self.settings_window,
-        }
+        self.ui.windows.of(window)
     }
 
     /// The saved theme, when it is one [`Theme::is_valid`] allows.
     pub fn theme(&self) -> Option<&Theme> {
-        self.theme.as_ref()
+        self.ui.appearance.theme.as_ref()
+    }
+
+    /// The typed slices the windows read (`ui_snapshot`), as the file holds them: not ready, and
+    /// each value of another shape as its default. The hexagram is [`BootstrapConfig::hexagram`].
+    pub fn ui_slices(&self) -> &Slices {
+        &self.ui
     }
 
     /// Whether the tray companion's hexagram was on when the settings were last saved. Only a
     /// saved `true` counts, so a missing or broken file starts without it. A file with the setting
     /// goes by it; one saved while the tray companion was experimental goes by that feature's value.
     pub fn hexagram(&self) -> bool {
-        self.hexagram
+        self.ui.companion.hexagram
     }
 
     /// The device the saved settings run the local translation on (`cpu`, `cuda`, `directml`),
@@ -165,7 +167,8 @@ impl BootstrapConfig {
     }
 }
 
-fn geometry(value: &Value) -> Option<WindowGeometry> {
+/// A saved window geometry, by the rule of [`BootstrapConfig::window_geometry`].
+pub(crate) fn geometry(value: &Value) -> Option<WindowGeometry> {
     let object = value.as_object()?;
     let number = |key: &str| -> Option<i64> {
         match object.get(key)? {
@@ -181,11 +184,6 @@ fn geometry(value: &Value) -> Option<WindowGeometry> {
         width: size("width", BUILT_IN_GEOMETRY.width),
         height: size("height", BUILT_IN_GEOMETRY.height),
     })
-}
-
-fn theme(value: &Value) -> Option<Theme> {
-    let theme: Theme = serde_json::from_value(value.clone()).ok()?;
-    theme.is_valid().then_some(theme)
 }
 
 #[cfg(test)]
