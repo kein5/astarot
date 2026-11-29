@@ -231,6 +231,19 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
                     assert "secrets." not in json.dumps({key: value for key, value in step.items() if key != "env"})
 
 
+@pytest.mark.parametrize("action", sorted((ROOT / ".github/actions").glob("*/action.yml")), ids=lambda p: p.parent.name)
+def test_composite_actions_pin_external_code_and_keep_inputs_out_of_scripts(action):
+    # The rules for the workflows' steps hold in this repository's own actions too: release.yml
+    # builds the Windows package through .github/actions/windows-package.
+    document = yaml.load(action.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert document["runs"]["using"] == "composite"
+    for step in document["runs"]["steps"]:
+        if "uses" in step and not step["uses"].startswith("./"):
+            assert re.fullmatch(r"[\w-]+/[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
+        assert "${{" not in step.get("run", ""), step.get("name", action.parent.name)
+        assert "secrets." not in json.dumps(step), step.get("name", action.parent.name)
+
+
 def test_workflow_run_triggers_follow_a_workflow_that_exists():
     # workflow_run finds the workflow it follows by its name, not by its file. A workflow renamed
     # without its followers stops them without an error: publish-badges.yml still followed
