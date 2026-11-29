@@ -93,7 +93,24 @@ const TAB_LABEL_KEYS: Readonly<Record<string, string>> = {
     rvc: "config_page.side_menu_labels.rvc",
     advanced_settings: "config_page.side_menu_labels.advanced_settings",
     experimental_features: "config_page.side_menu_labels.experimental_features",
+    talk_ai: "config_page.side_menu_labels.talk_ai",
 };
+
+// Talk AI's page (#388) has its texts under talk_ai.*, outside config_page: its parts are listed one
+// by one, each found by its own texts and the service names (#1499). In Japanese the English texts
+// come after the Japanese ones, as for the other settings.
+const TALK_AI_PARTS: readonly { id: string; label: string; desc: string; texts: readonly string[]; names?: readonly string[] }[] = [
+    { id: "talk_ai", label: "talk_ai.section_label", desc: "talk_ai.intro", texts: ["talk_ai.section_label", "config_page.side_menu_labels.talk_ai"] },
+    { id: "talk_ai_conversation", label: "talk_ai.conversation.title", desc: "talk_ai.partner.desc",
+        texts: ["talk_ai.conversation.title", "talk_ai.start", "talk_ai.stop", "talk_ai.partner.label", "talk_ai.output.label"] },
+    { id: "talk_ai_screen", label: "talk_ai.screen.title", desc: "talk_ai.screen.intro",
+        texts: ["talk_ai.screen.title", "talk_ai.screen.start", "talk_ai.screen.source.label", "talk_ai.screen.interval.label",
+            "talk_ai.screen.long_edge.label", "talk_ai.screen.detail.label"] },
+    { id: "talk_ai_providers", label: "talk_ai.providers.title", desc: "talk_ai.providers.intro",
+        texts: ["talk_ai.providers.title", "talk_ai.key.label", "talk_ai.local_url.label", "talk_ai.providers.group.api", "talk_ai.providers.group.local"],
+        // The services' own names, which are not translated.
+        names: ["OpenAI Realtime", "vLLM-Omni"] },
+];
 
 // 親項目（前提条件）の依存関係。{ 項目: { parent_id, required_label } }。
 // 六芒星を隠す端と出すモニターは、六芒星のスイッチがオンの間だけ出る（#355）。
@@ -121,6 +138,13 @@ const collectStrings = (obj: unknown): string[] => {
 // 文字列内の {{variable}} などのテンプレート変数を整理
 const cleanTemplateStr = (str: unknown): string => {
     return typeof str === "string" ? str.replace(/\{\{[^}]+\}\}/g, "").trim() : "";
+};
+
+// A text of one locale by its dotted key, read from the resources as configPageTexts reads them;
+// null when there is none.
+const resourceText = (language: string, key: string): string | null => {
+    const text = key.split(".").reduce<unknown>((node, part) => textsOf(node)[part], i18n.getResource(language, "translation", ""));
+    return isText(text) ? text : null;
 };
 
 // The texts of one locale under config_page. i18next's types ask for a key; with none ("")
@@ -245,6 +269,15 @@ export const useConfigSearch = () => {
                         .map(text => cleanTemplateStr(text).normalize("NFKC").toLowerCase()),
                 });
             }
+        }
+        // Talk AI's parts (#1499), from texts under talk_ai.*.
+        const inEnglish = isEn ? null : (key: string) => resourceText("en", key) ?? "";
+        for (const part of TALK_AI_PARTS) {
+            entries.push({
+                tab: "talk_ai", setting_id: part.id, label: t(part.label), desc: t(part.desc), tab_label: t(TAB_LABEL_KEYS.talk_ai), prereq: null,
+                searchTarget: [...part.texts.map(key => t(key)), ...(inEnglish ? part.texts.map(key => inEnglish(key)) : []), ...(part.names ?? [])]
+                    .map(text => cleanTemplateStr(text).normalize("NFKC").toLowerCase()).filter(Boolean),
+            });
         }
         // Input forwarding has its texts under voice.*; it is in the RVC page's 「詳細設定」 (#554, Q-07).
         entries.push({

@@ -4,6 +4,7 @@ import { useIsBackendReady, useNotificationStatus } from "@logics_common";
 import { sessionRegistry } from "@store";
 import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
 import { errorKeys, isActive } from "../../../logics/talk_ai/talkAi.ts";
+import { partnerIsLocal } from "../../../logics/talk_ai/talkView.ts";
 import { isSettingsWindowOpen, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
 
 // How often the open conversation's status is asked for: whether the voice and the screen are
@@ -26,7 +27,7 @@ const useFailureNotice = (here: () => Promise<boolean>) => {
         previous.current = view.status.phase;
         if (view.status.phase !== "failed" || (before !== "connecting" && before !== "ready")) return;
         const code = view.status.error ?? "other";
-        const words = t("talk_ai.ended_with_error", { reason: t(errorKeys(code), { code: view.status.error ?? "-" }) });
+        const words = t("talk_ai.ended_with_error", { reason: t(errorKeys(code, partnerIsLocal(view)), { code: view.status.error ?? "-" }) });
         void latest.current().then(shown => { if (shown) showNotification_Error(words, { category_id: "talk_ai_failed" }); });
     }, [view.status.phase, view.status.error]);
 };

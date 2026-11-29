@@ -43,8 +43,11 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "../_components/lead/Lead": { Lead: "lead" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/page_pointer/PagePointer": { PageLinkButton: "page-link" },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components/setup_section/SetupSection": { SetupSection: "setup" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
         "../_templates/Templates": { EntryWithSaveButtonContainer: "entry" },
-        "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogLayoutSwitch: "catalog-layout-switch", CatalogList: "ul", CatalogState: "catalog-state",
+        "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "ul", CatalogState: "catalog-state",
             useCatalogLayout: () => "list" },
         "./TalkAiDialogs": { TalkAiConsentDialog: "consent-dialog", TalkAiScreenDialog: "screen-dialog" },
     });
@@ -128,4 +131,86 @@ test("the conversation's and the screen's buttons sit in the control column", as
         assert.ok(holder, words);
         assert.match(String(holder.props.className), /\bcontrol_column\b/, words);
     }
+});
+
+// #1499, PR #1497 ★3: a returning user comes to talk. The conversation and the screen come first, in
+// sight; whom to talk with and how to reach it are in a setup fold under them, open while the chosen
+// partner is not set up, whose line names the partner and what is set.
+test("the conversation and the screen come first, and the partners' fold opens while the chosen one is not set up", async context => {
+    const order = (nodes: TreeNode[]) => nodes.map(node => node.props?.["data-setting-id"]).filter(id => typeof id === "string" && id.startsWith("talk_ai"));
+    const page = await talkPage(context);
+    const nodes = page.tree();
+    assert.deepEqual(order(nodes), ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_key"]);
+    const fold = nodes.find(node => node.type === "setup");
+    assert.ok(fold);
+    assert.deepEqual([fold.props.title, fold.props.needed, fold.props.status], ["talk_ai.providers.title", true, "talk_ai.providers.status"]);
+    assert.equal(nodes.find(node => node.type === "catalog-layout-switch"), undefined, "no layout switch for a few cards (#1540)");
+    // Set up (a key kept): the fold may stay closed.
+    const kept = await talkPage(context, { key: { configured: true, stored: true } });
+    assert.equal(kept.tree().find(node => node.type === "setup")?.props.needed, false);
+    // A server of one's own needs nothing more than its address.
+    const local = await talkPage(context, {}, "omni");
+    assert.equal(local.tree().find(node => node.type === "setup")?.props.needed, false);
+});
+
+// #1524: nothing is checked before a start, so no card says "Ready". An API with its key says the key
+// is set; a server of one's own says its address is set and not checked. #1540: a card is chosen with
+// "Choose this partner", and the chosen card offers Start, which asks for the same consent.
+test("cards say what is set, not that it is ready, and the chosen card starts the conversation", async context => {
+    const page = await talkPage(context, { key: { configured: true, stored: true } });
+    const nodes = page.tree();
+    const card = (id: string) => {
+        const found = nodes.find(node => node.props?.["data-catalog-item"] === id);
+        assert.ok(found, id);
+        return found;
+    };
+    const state = (id: string) => findIn(card(id), node => node.type === "catalog-state").props.children;
+    assert.equal(state("openai"), "talk_ai.state.in_use");
+    assert.equal(state("omni"), "talk_ai.state.address_set");
+    assert.ok(!nodes.some(node => node.props?.children === "talk_ai.state.ready"));
+    const buttonOf = (id: string) => findIn(card(id), node => node.type === kitStandIns.Button);
+    assert.equal(buttonOf("omni").props.children, "talk_ai.use");
+    const start = buttonOf("openai");
+    assert.equal(start.props.children, "talk_ai.start");
+    assert.equal(start.props.disabled, false);
+    start.props.onClick();
+    assert.ok(page.tree().some(node => node.type === "consent-dialog"), "the start asks for consent");
+    // Not the chosen one: an API with its key says the key is set.
+    const other = await talkPage(context, { key: { configured: true, stored: true } }, "omni");
+    const openai = other.tree().find(node => node.props?.["data-catalog-item"] === "openai");
+    assert.ok(openai);
+    assert.equal(findIn(openai, node => node.type === "catalog-state").props.children, "talk_ai.state.key_set");
+});
+
+// #1499: the phase is an environment readout whose tone repeats the words; starting and connecting
+// show the working mark. A server of one's own that does not answer leads with whether it runs (#1524).
+test("the conversation's phase is a readout, and a local server's failure asks first whether it runs", async context => {
+    const readout = (nodes: TreeNode[]) => {
+        const found = nodes.find(node => node.type === "readout");
+        assert.ok(found);
+        return found;
+    };
+    const connecting = await talkPage(context, { status: talkAi.readStatus({ session_id: 2, provider_name: "omni", phase: "connecting" }) }, "omni");
+    assert.deepEqual([readout(connecting.tree()).props.tone, readout(connecting.tree()).props.progress], ["warning", "working"]);
+    const failed = await talkPage(context, { status: talkAi.readStatus({ session_id: 2, provider_id: "omni", phase: "failed", error: "talk_unreachable" }) }, "omni");
+    const words = findIn(readout(failed.tree()), node => node.type === "p").props.children;
+    assert.equal(readout(failed.tree()).props.tone, "failed");
+    assert.equal(words, "talk_ai.status.failed");
+    assert.deepEqual(talkAi.errorKeys("talk_unreachable", true),
+        ["talk_ai.errors_local.talk_unreachable", "talk_ai.errors.talk_unreachable", "talk_ai.errors.other"]);
+    assert.deepEqual(talkAi.errorKeys("talk_unreachable"), ["talk_ai.errors.talk_unreachable", "talk_ai.errors.other"]);
+});
+
+// #1499: how often, how large and how closely the screen is read are set once: they are in 「詳細設定」,
+// whose line shows the values in use; where the screen comes from and its start stay in sight.
+test("the screen's interval, size and detail are folded under a line of the values in use", async context => {
+    const nodes = (await talkPage(context)).tree();
+    const screen = nodes.find(node => node.props?.["data-setting-id"] === "talk_ai_screen");
+    assert.ok(screen);
+    const fold = findIn(screen, node => node.type === "advanced");
+    assert.equal(fold.props.status, "talk_ai.screen.summary");
+    const labels = (node: TreeNode) => nodesIn(node).filter(row => row.type === "row").map(row => row.props.label);
+    assert.deepEqual(labels(fold), ["talk_ai.screen.interval.label", "talk_ai.screen.long_edge.label", "talk_ai.screen.detail.label"]);
+    const outside = labels(screen).filter(label => !labels(fold).includes(label));
+    assert.deepEqual(outside, ["talk_ai.screen.source.label"]);
 });

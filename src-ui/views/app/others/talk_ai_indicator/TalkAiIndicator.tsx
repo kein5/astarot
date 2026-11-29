@@ -3,7 +3,9 @@ import { useI18n } from "@useI18n";
 import { useTalkAiSession } from "../../../../logics/talk_ai/useTalkAiSession.ts";
 import { isActive } from "../../../../logics/talk_ai/talkAi.ts";
 import { partnerName } from "../../../../logics/talk_ai/talkView.ts";
-import { Button } from "../../../kit/index.ts";
+import { isSettingsWindow } from "../../../../logics/common/settingsWindow.ts";
+import { useOpenSettings } from "../../../../logics/common/useOpenSettings.ts";
+import { Badge, Button } from "../../../kit/index.ts";
 import * as styles from "./TalkAiIndicator.css.ts";
 
 // What Talk AI is sending, above the main page and the settings alike, for as long as a
@@ -14,9 +16,18 @@ import * as styles from "./TalkAiIndicator.css.ts";
 // this says so: they are asked for from this component's effects, which run after it is drawn
 // (indicator_visible, docs/spec/ipc-protocol.md). Only the window that started the conversation
 // holds the voice and the screen the user consented to (audio, screen), so only that window asks.
+//
+// The band tells its states apart by their words and their mark, not by colour alone (#1499):
+// connecting is a hollow ring that pulses (still where motion is reduced), sending is a filled dot,
+// and a shared screen has a screen mark of its own. An answer played into the virtual microphone,
+// where others hear it, is said by a badge. Beside "End conversation" are the conversation's own
+// controls (Stop the answer, and Done speaking where the service waits for it); "Stop speech" in
+// the top bar stays for text to speech (decided on 2026-11-29 in PR #1497 ★5). From the main window
+// a button opens the Talk AI page in the settings.
 export const TalkAiIndicator = () => {
     const { t } = useI18n();
-    const { view, sendAudio, sendScreen, stop } = useTalkAiSession();
+    const { view, sendAudio, sendScreen, stop, interrupt, endTurn } = useTalkAiSession();
+    const openSettings = useOpenSettings();
     const { status, audio, screen, pending } = view;
     const shown = isActive(status) || pending === "start" || audio !== null;
     const name = partnerName(view);
@@ -27,15 +38,30 @@ export const TalkAiIndicator = () => {
 
     if (!shown) return null;
     const connecting = status.phase !== "ready";
-    return <div className={styles.bar} role="status" aria-live="polite" data-talk-ai-indicator={connecting ? "connecting" : "sending"}>
-        <span className={styles.mark} aria-hidden="true" />
+    const sending = connecting ? undefined : source ? "voice_screen" : "voice";
+    return <div className={styles.bar} role="status" aria-live="polite" data-talk-ai-indicator={connecting ? "connecting" : "sending"} data-sending={sending}>
+        <span className={styles.mark} data-state={connecting ? "connecting" : "sending"} aria-hidden="true" />
         <p className={styles.words}>
             <span className={styles.name}>{t("talk_ai.indicator.title")}</span>
             <span>{connecting ? t("talk_ai.indicator.connecting", { name }) : t("talk_ai.indicator.voice", { name })}</span>
-            {!connecting && source && <span>{t("talk_ai.indicator.screen", { source: t(`talk_ai.screen.source.${source}`) })}</span>}
+            {!connecting && source && <span className={styles.screen} data-sent="screen">
+                <svg className={styles.screenMark} viewBox="0 0 16 16" aria-hidden="true">
+                    <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" />
+                    <path d="M5.5 14h5M8 11.5V14" />
+                </svg>
+                {t("talk_ai.indicator.screen", { source: t(`talk_ai.screen.source.${source}`) })}
+            </span>}
+            {status.share_output && <Badge tone="warning" mark="alert" data-sent="virtual_mic">{t("talk_ai.indicator.virtual_mic")}</Badge>}
         </p>
-        <Button tone="danger" size="compact" className={styles.stop} disabled={pending === "stop"} onClick={() => void stop()}>
-            {t("talk_ai.stop")}
-        </Button>
+        <div className={styles.actions}>
+            {!connecting && <Button size="compact" onClick={() => void interrupt()}>{t("talk_ai.interrupt")}</Button>}
+            {!connecting && status.manual_turns && <Button size="compact" onClick={() => void endTurn()}>{t("talk_ai.end_turn")}</Button>}
+            <Button tone="danger" size="compact" disabled={pending === "stop"} onClick={() => void stop()}>
+                {t("talk_ai.stop")}
+            </Button>
+            {!isSettingsWindow() && <Button tone="quiet" size="compact" onClick={() => openSettings({ page: "talk_ai" })}>
+                {t("talk_ai.indicator.settings")}
+            </Button>}
+        </div>
     </div>;
 };

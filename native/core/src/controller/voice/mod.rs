@@ -994,6 +994,13 @@ impl Voice {
         ok(self.status())
     }
 
+    /// Whether the voice is muted: the route's mute or the speech bus's. Talk AI's answer into the
+    /// virtual microphone goes quiet with it, as speech does (#1499, decided on 2026-11-29 in PR
+    /// #1497 ★5).
+    pub(crate) fn muted(&self) -> bool {
+        self.route.status().requested_muted || self.bus.status().muted
+    }
+
     fn mute(&self, core: &Core) -> Reply {
         // Before the route: a mute that fails to reach the OS still silences the audition.
         self.audition.stop();

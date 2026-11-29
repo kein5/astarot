@@ -111,9 +111,10 @@ voice:
     # What the user does, in view; how the microphone is prepared, as its hint (#614).
     managed_lead: "VRChatの入力にASTAROT Managed Virtual Microphoneを選び、「ミュートを解除」を押してください。"
     managed_details: "PipeWireとsystemdを使うLinuxでは、保存時に仮想マイクを自動で準備します。ASTAROT終了後も残ります。"
-    mute_scope_managed: "この仮想マイクを通るTTSとVCをまとめてミュートします。"
-    mute_scope_external: "ASTAROTのテキスト読み上げだけをミュートします。"
-    mute_scope_device: "TTSと、選んだ出力デバイスへ送る音声をミュートします。"
+    # 仮想マイクへ流すおしゃべりAIの応答も、ミュートで止まる（PR #1497 の ★5、#1499）。
+    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。"
+    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。"
+    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。"
     mute: "ミュートする"
     resume: "ミュートを解除"
     gate_pending: "ミュート状態を確認しています…"
@@ -3295,14 +3296,18 @@ talk_ai:
         group_help:
             api: "インターネットのサービスにつなぎます。APIキーが要り、利用料金がかかります。"
             local: "お使いのPCかLANの中で動かしているvLLM-Omniのサーバーにつなぎます。サーバーとモデルは自分で用意します。ASTAROTはどちらも取得しません。"
+        # 設定の折りたたみの行（#1499）。選んだ相手と、その設定の状態。
+        status: "{{name}}・{{state}}"
     badge:
         cloud: "クラウド"
         local: "ローカル"
         vision: "画面も見られる"
         voice_only: "声だけ"
+    # カードの状態（#1524）。始める前には何も確かめないので、「使える」とは書かない。
     state:
         in_use: "使用中"
-        ready: "使える"
+        key_set: "APIキーを設定済み"
+        address_set: "アドレスを設定済み（未確認）"
         not_set: "APIキーが未設定"
     fact:
         destination: "接続先"
@@ -3315,7 +3320,7 @@ talk_ai:
         key: "APIキー"
         cost: "料金"
         cost_value: "お使いのAPIキーのアカウントにかかります"
-    use: "この相手を使う"
+    use: "この相手を選ぶ"
     key:
         label: "OpenAIのAPIキー"
         desc: "OpenAI Realtimeにつなぐキーです。翻訳のOpenAIのキーとは別に保存します。保存したキーは画面に表示しません。"
@@ -3330,6 +3335,11 @@ talk_ai:
         desc: "vLLM-Omniの受け口（/v1/realtime）のアドレスです。「ws://」か「wss://」で始め、お使いのPCかLANの中のアドレスにします。「wss://」のときはIPアドレスで書きます。"
     conversation:
         title: "対話"
+    # 「対話を始める」の横に出す、選んだ相手（#1540）。相手は下の「対話の相手」の折りたたみで選ぶ。
+    partner:
+        label: "対話の相手"
+        desc: "下の「対話の相手」で選びます。APIキーやサーバーのアドレスもそこで設定します。"
+        none: "まだ選んでいません"
     status:
         idle: "対話していません。"
         starting: "{{name}}との対話を始めています…"
@@ -3379,6 +3389,12 @@ talk_ai:
             auto: "サービスに任せる（既定）"
             low: "低い"
             high: "高い"
+        # 画面の「詳細設定」の折りたたみの行に出す、使っている値（#1499）。
+        summary: "{{seconds}}秒ごと・{{px}} px・{{detail}}"
+        detail_short:
+            auto: "自動"
+            low: "低い"
+            high: "高い"
     consent:
         title: "おしゃべりAIの対話を始めますか？"
         what: "{{name}}にマイクの声を送り、AIの応答を声で流します。"
@@ -3409,6 +3425,10 @@ talk_ai:
         connecting: "{{name}}に接続しています…"
         voice: "{{name}}にマイクの声を送っています"
         screen: "画面（{{source}}）も送っています"
+        # 応答の声を仮想マイクへ流している。VRChatの周りの人にも聞こえる（#1499）。
+        virtual_mic: "仮想マイクへ出力中：周りにも聞こえます"
+        # メインのウィンドウから、設定のおしゃべりAIのページへ。
+        settings: "おしゃべりAIの設定"
     ended_with_error: "おしゃべりAIの対話が止まりました。{{reason}}"
     errors:
         other: "うまくいきませんでした（{{code}}）。"
@@ -3456,3 +3476,6 @@ talk_ai:
         talk_event_not_json: "相手のサービスから読めない応答が届きました。"
         talk_event_without_type: "相手のサービスから読めない応答が届きました。"
         talk_event_bad_audio: "相手のサービスから読めない音声が届きました。"
+    # 自分のサーバーのとき（#1524）。アドレスが応答しないのは、ネットワークよりもサーバーが起動していないことが多い。
+    errors_local:
+        talk_unreachable: "vLLM-Omniのサーバーが起動しているか確かめてください。アドレスから応答がありませんでした。そのうえで、サーバーのアドレスを確かめてください。"
