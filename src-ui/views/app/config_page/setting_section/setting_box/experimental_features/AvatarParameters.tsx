@@ -1,4 +1,5 @@
 import { useI18n } from "@useI18n";
+import type { WriteOptions } from "@useStdoutToPython";
 import { useOthers, useSaveButtonLogic } from "@logics_configs";
 import { EntryWithSaveButtonContainer, SwitchContainer } from "../_templates/Templates";
 import {
@@ -35,15 +36,16 @@ const AvatarParameterName = ({ part }: { part: AvatarParameterPart }) => {
     const { t } = useI18n();
     const { currentAvatarParameters, setAvatarParameters } = useOthers();
     const name = avatarParameters(currentAvatarParameters.data).names[part];
-    // The core answers a set with the whole setting; this field holds its own name.
+    // The core answers a set with the whole setting; this field holds its own name. The write the
+    // field gives goes on with the set, so the field alone says a refusal (#1328).
+    const saveOwn = async (value: unknown, write: WriteOptions) => {
+        const response = await setAvatarParameters({ names: { [part]: typeof value === "string" ? value : "" } }, write);
+        return typeof response === "object" && response !== null && response.status === 200
+            ? { ...response, result: avatarParameters(response.result).names[part] } : response;
+    };
     const { variable, onChangeFunction, saveFunction, leaveFunction, revert, error, saveState } = useSaveButtonLogic({
         variable: name,
-        setFunction: async value => {
-            const response = await setAvatarParameters({ names: { [part]: typeof value === "string" ? value : "" } });
-            return typeof response === "object" && response !== null && response.status === 200
-                ? { ...response, result: avatarParameters(response.result).names[part] } : response;
-        },
-        endpoint: "/set/data/avatar_parameters",
+        setFunction: (value: unknown, write: WriteOptions) => saveOwn(value, write),
         validate: value => {
             const problem = avatarParameterNameProblem(value);
             return problem ? t(`${KEY}.errors.${problem}`, { max: AVATAR_PARAMETER_MAX_CHARS }) : null;

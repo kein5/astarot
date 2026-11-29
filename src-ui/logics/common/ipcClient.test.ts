@@ -5,7 +5,6 @@ import * as recovery from "./pendingRequestRecovery.ts";
 import * as exitExpectation from "./sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./sidecarExitExpectation.ts";
 import * as inFlight from "./inFlightRequests.ts";
-import * as writeResponses from "./settingsWriteResponses.ts";
 import type { LanguageMutationRequest } from "../main/languageMutationCoordinator.ts";
 
 // The client and the adapter run with the real recovery, exit expectation and in-flight modules:
@@ -64,7 +63,6 @@ async function setup() {
     const { asyncStdoutToPython, useStdoutToPython } = await loadModule<typeof import("./useStdoutToPython.ts")>(new URL("./useStdoutToPython.ts", import.meta.url), hooks(), {
         "@store": { store },
         "./ipcClient.ts": client,
-        "./settingsWriteResponses.ts": writeResponses,
     });
     let value = { state: "pending", data: 9000 };
     pendingRequestRecovery.register({ endpoints: ["/set/data/osc_port", "/get/data/osc_port"], read: "/get/data/osc_port",
@@ -81,18 +79,18 @@ test("a settings write gives its own answer, never a matching read or another wr
     const subject = await setup(), endpoint = "/set/data/realtime_asr_settings", writes: string[] = [];
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); } };
     let completed = false;
-    const saving = subject.send(endpoint, { vocabulary: { terms: ["a = b"] } }).then((response: unknown) => { completed = true; return response; });
+    const saving = subject.send(endpoint, { vocabulary: { terms: ["a = b"] } }, undefined, undefined, {}).then((response: unknown) => { completed = true; return response; });
     await Promise.resolve();
     const { request_id } = subject.answer(writes[0], 200, {});
-    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id: "elsewhere" }), false);
-    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {} }), false, "an answer without a request_id is not this write's");
-    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {}, request_id: "another-write" }), false);
-    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id }), false,
+    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id: "elsewhere" }), null);
+    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {} }), null, "an answer without a request_id is not this write's");
+    assert.equal(subject.client.receiveReply({ endpoint, status: 200, result: {}, request_id: "another-write" }), null);
+    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/realtime_asr_settings", status: 200, result: {}, request_id }), null,
         "the request_id with another endpoint answers something else");
     await Promise.resolve();
     assert.equal(completed, false);
     const reply = subject.answer(writes[0], 200, { vocabulary: { terms: ["a=b"] } });
-    assert.equal(subject.client.receiveReply(reply), true);
+    assert.equal(subject.client.receiveReply(reply), "notify");
     assert.deepEqual(await saving, { endpoint, status: 200, result: reply.result });
     assert.deepEqual(Object.keys(JSON.parse(writes[0])), ["endpoint", "data", "request_id"], "the line only adds its request_id");
     assert.equal(typeof request_id, "string");
@@ -113,7 +111,7 @@ test("a refused relayed write restores its pending value", async () => {
     const writes: string[] = [];
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
     // A settings write waits for its own response; the refusal is that response.
-    const saving = subject.send("/set/data/osc_port", 9001, undefined, "vr_panel");
+    const saving = subject.send("/set/data/osc_port", 9001, undefined, "vr_panel", {});
     await new Promise(resolve => setTimeout(resolve, 0));
     const refusal = subject.answer(writes[0], 403, { error_code: "vr_panel_request_refused" });
     pendingRequestRecovery.receive(refusal, () => {});
@@ -125,7 +123,7 @@ test("a refused relayed write restores its pending value", async () => {
 test("backend recovery releases pending settings response owners", async () => {
     const subject = await setup();
     subject.store.backend_subprocess = { write: async () => true };
-    const saving = subject.send("/set/data/voice_settings", {});
+    const saving = subject.send("/set/data/voice_settings", {}, undefined, undefined, {});
     pendingRequestRecovery.stop();
     assert.equal(await saving, false);
 });
@@ -139,15 +137,15 @@ test("an uncertain settings write restores its pending control and does not bloc
     let restores = 0;
     pendingRequestRecovery.register({ endpoints: [endpoint], restore: () => { restores++; return true; } });
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); throw Error("unknown delivery"); } };
-    assert.equal(await subject.send(endpoint, { toggle_translation: ["Ctrl", "T"] }), false);
+    assert.equal(await subject.send(endpoint, { toggle_translation: ["Ctrl", "T"] }, undefined, undefined, {}), false);
     assert.equal(restores, 1);
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
-    const next = subject.send(endpoint, { toggle_translation: ["Ctrl", "N"] });
+    const next = subject.send(endpoint, { toggle_translation: ["Ctrl", "N"] }, undefined, undefined, {});
     await new Promise(resolve => setTimeout(resolve, 0));
     assert.equal(writes.length, 2);
-    assert.equal(subject.client.receiveReply(subject.answer(writes[0], 200, { late: true })), false);
+    assert.equal(subject.client.receiveReply(subject.answer(writes[0], 200, { late: true })), null);
     const reply = subject.answer(writes[1], 200, { toggle_translation: ["Ctrl", "N"] });
-    assert.equal(subject.client.receiveReply(reply), true);
+    assert.equal(subject.client.receiveReply(reply), "notify");
     assert.deepEqual(await next, { endpoint, status: 200, result: reply.result });
 });
 
@@ -168,7 +166,7 @@ test("successful transport preserves the wire format and stays pending until res
     const subject = await setup(), writes: string[] = [];
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); } };
     let settled = false;
-    const saving = subject.send("/set/data/osc_port", 9001).then((response: unknown) => { settled = true; return response; });
+    const saving = subject.send("/set/data/osc_port", 9001, undefined, undefined, {}).then((response: unknown) => { settled = true; return response; });
     await Promise.resolve();
     assert.equal(writes.length, 1);
     const { request_id } = subject.answer(writes[0], 200, 9001);
@@ -293,7 +291,8 @@ test("the VR panel hands its requests to the main window and does not wait for a
     subject.store.backend_subprocess = { write: () => assert.fail("the VR panel never writes to the backend") };
     assert.equal(await subject.send(endpoint, { 1: "English" }), true);
     const waiting = new Promise(resolve => setTimeout(() => resolve("still waiting"), 50));
-    assert.equal(await Promise.race([subject.send("/set/data/osc_port", 9001), waiting]), true);
+    // Even a write that says it waits for its answer: the main window reads it.
+    assert.equal(await Promise.race([subject.send("/set/data/osc_port", 9001, undefined, undefined, {}), waiting]), true);
     assert.deepEqual(subject.events, [
         ["relay", "vr-panel-stdout", { path: endpoint, value: { 1: "English" }, languageRequest: { endpoint,
             requestId: "language-request", source: "vr", expectedSnapshot: { current: true } } }],
@@ -352,9 +351,9 @@ test("requestCommand settles with the answer that repeats its request_id, whatev
     const asking = subject.client.requestCommand("/run/open_filepath_logs", { path: "x" });
     await new Promise(resolve => setTimeout(resolve, 0));
     const refusal = subject.answer(writes[0], 400, { error_code: "PATH_INVALID" });
-    assert.equal(subject.client.receiveReply(refusal), true);
+    assert.equal(subject.client.receiveReply(refusal), "notify");
     assert.deepEqual(await asking, { ok: false, reason: "refused", endpoint: "/run/open_filepath_logs", status: 400, result: refusal.result });
-    assert.equal(subject.client.receiveReply(refusal), false, "an answer settles its request once");
+    assert.equal(subject.client.receiveReply(refusal), null, "an answer settles its request once");
 });
 
 test("requestCommand says how a request that got no answer ended", async () => {
@@ -393,4 +392,34 @@ test("a request that could not be sent says so only where its notices are shown"
 test("the hook gives the callers that have not moved the same adapter", async () => {
     const subject = await setup();
     assert.equal(subject.useStdoutToPython().asyncStdoutToPython, subject.send);
+});
+
+// #1328: a write that says who says its refusal waits for its answer, whatever the endpoint, and
+// its answer gives that policy to the receive routes.
+test("a write with an error policy waits for its answer, and its answer gives the policy", async () => {
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    const saving = subject.send("/set/data/ui_language", "ja", undefined, undefined, { errorPolicy: "inline" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(typeof JSON.parse(writes[0]).request_id, "string", "not a write the adapter waits for by its list");
+    const refusal = subject.answer(writes[0], 400, { error_code: "X" });
+    assert.equal(subject.client.receiveReply(refusal), "inline");
+    assert.deepEqual(await saving, { endpoint: "/set/data/ui_language", status: 400, result: { error_code: "X" } });
+    const asked = subject.client.requestCommand("/run/x", undefined, { errorPolicy: "silent" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(subject.client.receiveReply(subject.answer(writes[1], 500, null)), "silent");
+    assert.equal((await asked).ok, false);
+});
+
+// #1327: which writes wait for their answer is said where they are sent; there is no list of them.
+test("a write that does not say it waits for its answer is only sent, whatever its endpoint", async () => {
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    assert.equal(await subject.send("/set/data/voice_settings", { routing: "external" }), true);
+    assert.equal(JSON.parse(writes[0]).request_id, undefined);
+    const waiting = subject.send("/set/data/voice_settings", { routing: "external" }, undefined, undefined, {});
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const reply = subject.answer(writes[1], 200, { routing: "external" });
+    assert.equal(subject.client.receiveReply(reply), "notify");
+    assert.deepEqual(await waiting, { endpoint: "/set/data/voice_settings", status: 200, result: { routing: "external" } });
 });

@@ -21,7 +21,6 @@ import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
-import * as fieldErrors from "../configs/fieldErrors.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -96,7 +95,6 @@ export function settingAtom(registry: Readonly<Record<string, unknown>>, name: s
 export const loadBridgeSettings = async ({ runtime, stores, jotai }: BridgeStore, common: Record<string, unknown> = stubApi()) => {
     const settingsLogics = await loadModule<typeof import("../configs/config_page_setter/useSettingsLogics.ts")>(new URL("../configs/config_page_setter/useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": stores, "@utils": utils, "@logics_common": common,
-        "../fieldErrors.ts": fieldErrors,
     });
     return await loadModule<typeof import("../configs/config_page_setter/ui_config_setter.ts")>(new URL("../configs/config_page_setter/ui_config_setter.ts", import.meta.url), runtime, {
         jotai, "@store": stores, "../../common/pendingRequestRecovery.ts": recovery,
@@ -193,6 +191,8 @@ export const loadBridgeRoutes = async (
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
         "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
     });
+    // The requests that wait for their answer, which the routes settle first (ipcClient.ts).
+    const requests = createInFlightRequests();
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@useI18n": { useI18n },
         "./voice/voiceErrorText.ts": voiceErrorTextModule,
@@ -212,11 +212,10 @@ export const loadBridgeRoutes = async (
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: createInFlightRequests().receive },
-        "./configs/fieldErrors.ts": fieldErrors,
+        "./common/ipcClient.ts": { receiveReply: requests.receive },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
-    return { ...subject, notices, reads, routeTable: routes.ROUTE_META_LIST, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
+    return { ...subject, notices, reads, requests, routeTable: routes.ROUTE_META_LIST, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
         firstRunSetup: () => localRuntime.render(firstRunSetup.useFirstRunSetup),
         voiceAudition: () => localRuntime.render(voiceAudition.useVoiceAudition), auditionSent: sent,
         stopVoice: () => localRuntime.render(stopVoice.useStopVoice),

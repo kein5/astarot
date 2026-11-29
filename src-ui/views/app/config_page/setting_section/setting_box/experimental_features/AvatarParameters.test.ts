@@ -5,8 +5,7 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
 interface SaveOptions {
     variable: unknown;
-    setFunction: (value: unknown) => Promise<unknown>;
-    endpoint: string;
+    setFunction: (value: unknown, write: unknown) => Promise<unknown>;
     validate: (value: string) => string | null;
 }
 
@@ -14,14 +13,14 @@ const KEY = "config_page.experimental_features.items.avatar_parameters";
 
 // #382: the avatar link's settings, under its switch on the experimental features page.
 async function setup(value: unknown) {
-    const runtime = hooks(), sets: unknown[] = [], saves: SaveOptions[] = [];
+    const runtime = hooks(), sets: unknown[] = [], writes: unknown[] = [], saves: SaveOptions[] = [];
     let answer: unknown = { status: 200, result: { names: { rvc: "Badge/RVC" } } };
     // The field's own save, as the save logic reports it.
     const field = { saveState: "saved" };
     const { AvatarParametersSettings } = await loadModule<typeof import("./AvatarParameters.tsx")>(new URL("./AvatarParameters.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: Record<string, unknown>) => options ? `${key}:${JSON.stringify(options)}` : key }) },
         "@logics_configs": {
-            useOthers: () => ({ currentAvatarParameters: { state: "ok", data: value }, setAvatarParameters: async (patch: unknown) => { sets.push(patch); return answer; } }),
+            useOthers: () => ({ currentAvatarParameters: { state: "ok", data: value }, setAvatarParameters: async (patch: unknown, write?: unknown) => { sets.push(patch); writes.push(write); return answer; } }),
             useSaveButtonLogic: (options: SaveOptions) => {
                 saves.push(options);
                 return { variable: options.variable, onChangeFunction() {}, saveFunction() {}, leaveFunction() {}, revert() {}, error: null, saveState: field.saveState };
@@ -31,7 +30,7 @@ async function setup(value: unknown) {
     });
     const tree = runtime.render(AvatarParametersSettings);
     const names = nodesIn(tree).filter(node => componentName(node) === "AvatarParameterName");
-    return { runtime, tree, sets, saves, names, field, answer: (next: unknown) => { answer = next; },
+    return { runtime, tree, sets, writes, saves, names, field, answer: (next: unknown) => { answer = next; },
         name: (index: number) => runtime.render(componentOf(names[index]), names[index].props) };
 }
 
@@ -57,16 +56,18 @@ test("a name saves only itself and keeps its own value from the core's answer", 
         ["avatar_parameter_speaking", "Talking", `${KEY}.names.speaking.label`, `${KEY}.names.speaking.desc`, undefined]);
     const options = s.saves.at(-1);
     assert.ok(options);
-    assert.equal(options.endpoint, "/set/data/avatar_parameters");
-    // The answer of this test names rvc only: the field takes the default name of its part.
-    assert.deepEqual(await options.setFunction("Talking2"), { status: 200, result: "ASTAROT/Speaking" });
+    // The answer of this test names rvc only: the field takes the default name of its part. The
+    // write the field gives goes on with the set, so the field alone says a refusal (#1328).
+    const write = { errorPolicy: "inline" };
+    assert.deepEqual(await options.setFunction("Talking2", write), { status: 200, result: "ASTAROT/Speaking" });
     assert.deepEqual(s.sets, [{ names: { speaking: "Talking2" } }]);
+    assert.equal(s.writes.at(-1), write);
     assert.equal(options.validate("ASTAROT/*"), `${KEY}.errors.characters:{"max":64}`);
     assert.equal(options.validate(""), null, "empty turns the value off");
     // A value that is not text saves an empty name; a refusal goes back to the field as it came.
     const refused = { status: 400, result: { error_code: "VALIDATION_CONFIG_VALUE_INVALID" } };
     s.answer(refused);
-    assert.equal(await options.setFunction(null), refused);
+    assert.equal(await options.setFunction(null, write), refused);
     assert.deepEqual(s.sets.at(-1), { names: { speaking: "" } });
     // The field waits only while its own name is being saved.
     s.field.saveState = "saving";

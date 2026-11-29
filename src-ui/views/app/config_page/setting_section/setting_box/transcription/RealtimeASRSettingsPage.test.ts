@@ -5,7 +5,6 @@ import { componentName, componentOf, eventTarget, fieldOf, find, findIn, hooks, 
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
 
 // The realtime captions' form (RealtimeASRSettings.tsx) drawn with the real settings draft, which
@@ -70,7 +69,7 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
         ...ui, "./draftRebase": draftRebase,
         
     });
-    const module = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" }, ...ui,
+    const module = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" }, ...ui,
         "../../../../../../logics/common/languageNames.ts": languageNames,
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
         "../../../../../../logics/transcription/recognitionFix": recognitionFix,
@@ -92,7 +91,6 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
     const server = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, { ...ui,
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../_components/form_row/FormRow": { FormRow: "form-row" },
         "../_components/hint/HintCheck": { HintCheck: "hint-check" },
         "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },

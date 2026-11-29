@@ -20,7 +20,7 @@ import type { CaptionSource } from "../../../../../../logics/transcription/realt
 import type { RealtimeAsrEndpointId, RealtimeAsrSettings, RealtimeAsrSourceSettings, RealtimeAsrVocabulary }
     from "../../../../../../logics/transcription/useRealtimeASR";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
-import { saveSaidInline } from "../../../../../../logics/configs/fieldErrors.ts";
+import { saveInline } from "../../../../../../logics/errors/inlineSave.ts";
 import { FieldProblem } from "../_components/field_problem/FieldProblem";
 
 const key = (endpoint: RealtimeAsrEndpointId | null | undefined) => endpoint ? JSON.stringify([endpoint.cookie, endpoint.serial, endpoint.name, endpoint.media_class]) : "";
@@ -61,8 +61,8 @@ export const RealtimeASRSettings = () => {
     // form or on Enter, and an edit made while a save waits once it ends. A refusal is said under
     // the form.
     const [problem, setProblem] = useState<string[] | null>(null);
-    const write = (value: DraftWriteValue<RealtimeAsrSettings>) => saveSaidInline("/set/data/realtime_asr_settings",
-        () => send("/set/data/realtime_asr_settings", value), setProblem);
+    const write = (value: DraftWriteValue<RealtimeAsrSettings>) => saveInline(
+        write => send("/set/data/realtime_asr_settings", value, write), setProblem);
     const form = useSettingsDraft(settings, error, updateError, { write });
     const { draft, change: setDraft, dirty, saving } = form;
     const refreshDevices = () => {

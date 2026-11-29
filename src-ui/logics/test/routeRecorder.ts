@@ -5,7 +5,6 @@ import { createPendingRequestRecovery, featureResyncReads } from "../common/pend
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
-import * as fieldErrors from "../configs/fieldErrors.ts";
 import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
 
@@ -120,7 +119,6 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
         "./common/ipcClient.ts": { receiveReply: requests.receive },
-        "./configs/fieldErrors.ts": fieldErrors,
         "./voice/voiceErrorText.ts": voiceErrorTextModule,
         "./main/languageMutations": {
             receiveLanguageMutation: record("languageMutations.receiveLanguageMutation"),
