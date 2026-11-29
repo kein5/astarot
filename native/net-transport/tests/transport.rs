@@ -109,6 +109,129 @@ fn a_deadline_bounds_every_read_whatever_its_wait() {
 }
 
 #[test]
+fn a_read_that_does_not_wait_gives_what_has_arrived_or_would_block() {
+    // On a socket in blocking mode, and on one in non-blocking mode.
+    for nonblocking in [false, true] {
+        let (go, started) = mpsc::channel::<()>();
+        let port = server(move |mut stream| {
+            started.recv().unwrap();
+            stream.write_all(b"data").unwrap();
+            thread::sleep(Duration::from_millis(500));
+        });
+        let mut socket = socket(port, Cancel::new(), Some(Duration::ZERO));
+        socket.tcp().set_nonblocking(nonblocking).unwrap();
+        let mut buffer = [0u8; 16];
+        let started = Instant::now();
+        assert_eq!(socket.read(&mut buffer).unwrap_err().kind(), io::ErrorKind::WouldBlock, "non-blocking: {nonblocking}");
+        assert!(started.elapsed() < Duration::from_millis(500));
+        go.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let read = loop {
+            match socket.read(&mut buffer) {
+                Ok(read) => break read,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < until => thread::sleep(Duration::from_millis(5)),
+                Err(error) => panic!("{error}"),
+            }
+        };
+        assert_eq!(&buffer[..read], b"data");
+    }
+}
+
+#[test]
+fn a_socket_in_non_blocking_mode_still_waits_for_its_read() {
+    let port = server(|mut stream| {
+        thread::sleep(Duration::from_millis(100));
+        stream.write_all(b"late").unwrap();
+        thread::sleep(Duration::from_millis(300));
+    });
+    let mut socket = socket(port, Cancel::new(), Some(Duration::from_secs(5)));
+    socket.tcp().set_nonblocking(true).unwrap();
+    let mut buffer = [0u8; 16];
+    let read = socket.read(&mut buffer).unwrap();
+    assert_eq!(&buffer[..read], b"late");
+}
+
+/// A peer that never reads, and a socket in non-blocking mode writing to it until the peer and
+/// the system hold no more; the peer is let go when the test ends.
+fn a_full_socket(cancel: Cancel) -> (Socket, mpsc::Sender<()>) {
+    let (hold, held) = mpsc::channel::<()>();
+    let port = server(move |stream| {
+        let _ = held.recv();
+        drop(stream);
+    });
+    let mut socket = socket(port, cancel, None);
+    socket.tcp().set_nonblocking(true).unwrap();
+    let block = [b'x'; 65536];
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        match socket.write(&block) {
+            Ok(_) => assert!(Instant::now() < until, "the peer took everything"),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    (socket, hold)
+}
+
+#[test]
+fn a_write_waits_for_a_full_socket_only_with_a_write_wait() {
+    let (mut socket, _hold) = a_full_socket(Cancel::new());
+    let block = [b'x'; 65536];
+    // Without a write wait it does not wait: WouldBlock, or what still fits.
+    let started = Instant::now();
+    let _ = socket.write(&block);
+    assert!(started.elapsed() < Duration::from_millis(100), "the write waited {:?}", started.elapsed());
+    socket.set_write_wait(Some(Duration::from_millis(150)));
+    // What still fits is written; once nothing does, the write waits its time and gives up.
+    for _ in 0..100 {
+        let started = Instant::now();
+        match socket.write(&block) {
+            Ok(_) => continue,
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+                let waited = started.elapsed();
+                assert!(waited >= Duration::from_millis(140) && waited < Duration::from_secs(2), "{waited:?}");
+                return;
+            }
+        }
+    }
+    panic!("the socket never filled up");
+}
+
+#[test]
+fn a_cancel_ends_a_write_that_waits() {
+    let cancel = Cancel::new();
+    let (mut socket, _hold) = a_full_socket(cancel.clone());
+    socket.set_write_wait(Some(Duration::from_secs(30)));
+    cancel_after(&cancel, Duration::from_millis(100));
+    let started = Instant::now();
+    let block = [b'x'; 65536];
+    let error = loop {
+        match socket.write(&block) {
+            Ok(_) => assert!(started.elapsed() < Duration::from_secs(5), "the socket never filled up"),
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+    assert!(started.elapsed() < Duration::from_secs(2), "the write waited {:?}", started.elapsed());
+}
+
+#[test]
+fn a_cancel_set_aside_no_longer_ends_the_reads() {
+    let (_hold, held) = mpsc::channel::<()>();
+    let port = server(move |stream| {
+        let _ = held.recv();
+        drop(stream);
+    });
+    let first = Cancel::new();
+    let mut socket = socket(port, first.clone(), Some(Duration::from_millis(100)));
+    socket.set_cancel(Cancel::new());
+    first.cancel();
+    assert_eq!(socket.read(&mut [0u8; 16]).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(socket.write(b"x").unwrap(), 1);
+}
+
+#[test]
 fn a_cancel_ends_an_http_body_that_stalls() {
     let (_hold, held) = mpsc::channel::<()>();
     let port = server(move |mut stream| {

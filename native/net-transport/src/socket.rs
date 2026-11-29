@@ -67,13 +67,19 @@ pub fn cancelled() -> io::Error {
 
 /// A connected socket whose reads wait for data with `poll` (`WSAPoll` on Windows), a slice at a
 /// time, so that its [`Cancel`] ends a stalled read within a slice. Each read waits at most its
-/// read wait, and no read goes past its deadline; either ends the read with `TimedOut`, and the
-/// socket can be read again after it. Writes are the socket's own, with its write timeout.
+/// read wait, and no read goes past its deadline; either ends the read with `TimedOut` (with
+/// `WouldBlock` when the read wait is zero: a read that does not wait), and the socket can be
+/// read again after it.
+///
+/// Writes are the socket's own, with its write timeout. On a socket in non-blocking mode a write
+/// that cannot go on now is `WouldBlock`, unless a write wait is set: it then waits, the same way
+/// as a read, for the socket to take more.
 #[derive(Debug)]
 pub struct Socket {
     tcp: TcpStream,
     cancel: Cancel,
     wait: Option<Duration>,
+    write_wait: Option<Duration>,
     deadline: Option<Instant>,
 }
 
@@ -81,12 +87,19 @@ impl Socket {
     /// Each read waits without a limit until [`set_read_wait`](Self::set_read_wait) or
     /// [`set_deadline`](Self::set_deadline) gives one.
     pub fn new(tcp: TcpStream, cancel: Cancel) -> Socket {
-        Socket { tcp, cancel, wait: None, deadline: None }
+        Socket { tcp, cancel, wait: None, write_wait: None, deadline: None }
     }
 
-    /// How long one read may wait from now on; `None` waits without a limit.
+    /// How long one read may wait from now on; `None` waits without a limit, and zero does not
+    /// wait at all.
     pub fn set_read_wait(&mut self, wait: Option<Duration>) {
         self.wait = wait;
+    }
+
+    /// How long one write on a socket in non-blocking mode may wait for the socket to take more;
+    /// `None` does not wait (`WouldBlock`).
+    pub fn set_write_wait(&mut self, wait: Option<Duration>) {
+        self.write_wait = wait;
     }
 
     /// A time no read goes past, whatever its read wait; `None` for none.
@@ -98,38 +111,75 @@ impl Socket {
         &self.cancel
     }
 
-    /// The socket, for its options (`set_nodelay`, `set_write_timeout`). Reading or writing it
-    /// directly would go around the [`Cancel`] and the read wait.
+    /// The cancel from now on, for a stream whose owner stops it its own way from a point on
+    /// (with a close frame, for one).
+    pub fn set_cancel(&mut self, cancel: Cancel) {
+        self.cancel = cancel;
+    }
+
+    /// The socket, for its options (`set_nodelay`, `set_write_timeout`, `set_nonblocking`).
+    /// Reading or writing it directly would go around the [`Cancel`] and the waits.
     pub fn tcp(&self) -> &TcpStream {
         &self.tcp
     }
 }
 
+/// Waits in slices of at most [`STOP_CHECK`] until the socket is ready for `want`, `until`
+/// passes or `cancel` is cancelled; Ok(false) when the time ran out. Once `until` has passed,
+/// nothing is waited for or tried again: a deadline stops even a peer that keeps sending.
+fn wait_until(tcp: &TcpStream, cancel: &Cancel, until: Option<Instant>, want: Want) -> io::Result<bool> {
+    loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        let slice = match until {
+            None => STOP_CHECK,
+            Some(until) => {
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Ok(false);
+                }
+                left.min(STOP_CHECK)
+            }
+        };
+        if ready(tcp, want, slice)? {
+            return Ok(true);
+        }
+    }
+}
+
+fn timed_out() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "no data before the timeout")
+}
+
 impl Read for Socket {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.wait.is_some_and(|wait| wait.is_zero()) {
+            // A read that does not wait: what has arrived, or WouldBlock.
+            if self.cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            if self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Err(timed_out());
+            }
+            if !ready(&self.tcp, Want::Read, Duration::ZERO)? {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            return self.tcp.read(buf);
+        }
         let until = match (self.wait.map(|wait| Instant::now() + wait), self.deadline) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
         loop {
-            if self.cancel.is_cancelled() {
-                return Err(cancelled());
+            if !wait_until(&self.tcp, &self.cancel, until, Want::Read)? {
+                return Err(timed_out());
             }
-            let slice = match until {
-                None => STOP_CHECK,
-                Some(until) => {
-                    let left = until.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return Err(io::Error::new(io::ErrorKind::TimedOut, "no data before the timeout"));
-                    }
-                    left.min(STOP_CHECK)
-                }
-            };
-            if readable(&self.tcp, slice)? {
-                match self.tcp.read(buf) {
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                    other => return other,
-                }
+            match self.tcp.read(buf) {
+                // Ready, and then nothing to read after all (a socket in non-blocking mode): wait
+                // on, within the same time.
+                Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => {}
+                other => return other,
             }
         }
     }
@@ -137,10 +187,21 @@ impl Read for Socket {
 
 impl Write for Socket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.cancel.is_cancelled() {
-            return Err(cancelled());
+        let until = self.write_wait.map(|wait| Instant::now() + wait);
+        loop {
+            if self.cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            match self.tcp.write(buf) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock && until.is_some() => {
+                    if !wait_until(&self.tcp, &self.cancel, until, Want::Write)? {
+                        return Err(io::Error::new(io::ErrorKind::TimedOut, "the peer took nothing before the timeout"));
+                    }
+                }
+                other => return other,
+            }
         }
-        self.tcp.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -148,15 +209,34 @@ impl Write for Socket {
     }
 }
 
+/// What [`ready`] waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    Read,
+    Write,
+}
+
+/// The milliseconds `poll` waits for `wait`, rounded up: zero only for no wait at all.
+fn millis(wait: Duration) -> i32 {
+    i32::try_from(wait.as_micros().div_ceil(1000)).unwrap_or(i32::MAX)
+}
+
 /// Waits up to `wait` for the socket to have data, an end or an error to read; false when the
-/// time ran out first.
-#[cfg(unix)]
+/// time ran out first. Zero does not wait.
 pub fn readable(tcp: &TcpStream, wait: Duration) -> io::Result<bool> {
+    ready(tcp, Want::Read, wait)
+}
+
+#[cfg(unix)]
+fn ready(tcp: &TcpStream, want: Want, wait: Duration) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
-    let mut fd = libc::pollfd { fd: tcp.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let millis = libc::c_int::try_from(wait.as_millis().max(1)).unwrap_or(libc::c_int::MAX);
+    let events = match want {
+        Want::Read => libc::POLLIN,
+        Want::Write => libc::POLLOUT,
+    };
+    let mut fd = libc::pollfd { fd: tcp.as_raw_fd(), events, revents: 0 };
     // SAFETY: one valid pollfd for a socket the TcpStream owns, for the length of the call.
-    match unsafe { libc::poll(&mut fd, 1, millis) } {
+    match unsafe { libc::poll(&mut fd, 1, millis(wait)) } {
         -1 => {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -169,16 +249,17 @@ pub fn readable(tcp: &TcpStream, wait: Duration) -> io::Result<bool> {
     }
 }
 
-/// Waits up to `wait` for the socket to have data, an end or an error to read; false when the
-/// time ran out first.
 #[cfg(windows)]
-pub fn readable(tcp: &TcpStream, wait: Duration) -> io::Result<bool> {
+fn ready(tcp: &TcpStream, want: Want, wait: Duration) -> io::Result<bool> {
     use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, WSAPoll, POLLRDNORM, SOCKET, SOCKET_ERROR, WSAPOLLFD};
-    let mut fd = WSAPOLLFD { fd: tcp.as_raw_socket() as SOCKET, events: POLLRDNORM, revents: 0 };
-    let millis = i32::try_from(wait.as_millis().max(1)).unwrap_or(i32::MAX);
+    use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, WSAPoll, POLLRDNORM, POLLWRNORM, SOCKET, SOCKET_ERROR, WSAPOLLFD};
+    let events = match want {
+        Want::Read => POLLRDNORM,
+        Want::Write => POLLWRNORM,
+    };
+    let mut fd = WSAPOLLFD { fd: tcp.as_raw_socket() as SOCKET, events, revents: 0 };
     // SAFETY: one valid WSAPOLLFD for a socket the TcpStream owns, for the length of the call.
-    match unsafe { WSAPoll(&mut fd, 1, millis) } {
+    match unsafe { WSAPoll(&mut fd, 1, millis(wait)) } {
         // SAFETY: reads this thread's last Winsock error, right after the call that set it.
         SOCKET_ERROR => Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() })),
         ready => Ok(ready > 0),
