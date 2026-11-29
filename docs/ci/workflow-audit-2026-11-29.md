@@ -115,7 +115,7 @@ The composite action `.github/actions/windows-package` ("Build a Windows package
 
 ## Decisions
 
-Each item gives the options and a recommendation. None of them is carried out in the pull requests above.
+Each item gives the options and a recommendation. None of them is carried out in the pull requests above. On 2026-11-29 all sixteen were decided as recommended (the record is in #1541); the note at the end of each item says where it is carried out.
 
 ### ★1 SonarCloud analysis scope
 
@@ -127,6 +127,8 @@ Since 2026-11-29, `sonar.exclusions` holds `.github/**` and `tools/**` (with fix
 
 Recommended: (a), after #1507 is merged, so that the workflows start from no findings. The setting is in the SonarCloud project's analysis scope, which only a maintainer can change.
 
+Decided on 2026-11-29: (a). Carried out in SonarCloud's settings on 2026-11-29: `sonar.exclusions` now holds `tools/**`, `**/fixtures/**`, `**/tests/**`, `**/*.test.ts` and `**/*.test.tsx`.
+
 ### ★2 Concurrency for the main CI
 
 - (a) Give `voice-tests.yml` the group `voice-tests-${{ github.ref }}` and cancel a run in progress only for pull requests, as `pages.yml` does. Do the same for `installer-update-tests.yml`.
@@ -135,6 +137,8 @@ Recommended: (a), after #1507 is merged, so that the workflows start from no fin
 
 Recommended: (a). A new push to a pull request then frees the runners of the old run. Every push to develop still runs to the end, so `publish-badges.yml` and Bencher get a result for each commit. The required checks keep their names.
 
+Decided on 2026-11-29: (a). Carried out in #1542. Every run that is not a pull request's has a group of its own, so pushes to develop never wait for each other or drop one.
+
 ### ★3 Size of the caches
 
 - (a) Save the Rust caches only on develop (`save-if: ${{ github.ref == 'refs/heads/develop' }}` on each `Swatinem/rust-cache` step), and the mise caches likewise (`cache_save`). Pull requests read develop's caches and save none.
@@ -142,6 +146,8 @@ Recommended: (a). A new push to a pull request then frees the runners of the old
 - (c) Leave it.
 
 Recommended: (a). The comment in `app-tests-windows.yml` already says that develop's pushes keep the caches the pull requests read. A run that is started again on a pull request then builds without its own cache.
+
+Decided on 2026-11-29: (a). Carried out in #1543. `installer-update-tests.yml`, which never runs on develop, reads the cache that `app-tests-windows.yml` saves there.
 
 ### ★4 Caches in release builds
 
@@ -152,6 +158,8 @@ The comments in `build-linux.yml` and the tests say that a manual run builds the
 
 Recommended: (a). In recent runs the Windows build took 6 minutes with the cache and 14 to 18 minutes without it, well inside its 75-minute limit. The files that change are code owner files.
 
+Decided on 2026-11-29: (a). Carried out in #1543. The composite action's Rust cache was removed, since under ★3 no run would save it.
+
 ### ★5 Workflow names
 
 - (a) Give every workflow a name in the form "<group>: <what>", without "ASTAROT": for example "CI: tests and checks" for `voice-tests.yml`, "Release: Linux candidate", "Publish: badges", "Report: weekly CI failures". The Actions tab then lists each group together. Rename the followers' `workflow_run` and the tests in the same pull request.
@@ -160,12 +168,16 @@ Recommended: (a). In recent runs the Windows build took 6 minutes with the cache
 
 Recommended: (a), in one pull request of its own. The required checks are job names, so they do not change. The weekly CI failure table starts new rows.
 
+Decided on 2026-11-29: (a). Carried out in #1544, with ★9 and ★15.
+
 ### ★6 File names
 
 - (a) Rename the files to one pattern (for example `windows-candidate.yml` for `release.yml`, `ci.yml` for `voice-tests.yml`).
 - (b) Keep the file names and let the workflow names (★5) describe them.
 
 Recommended: (b). A renamed file starts a new history in the Actions tab, breaks the README badges, and changes the signer workflow that `tools/prepare_release.py` requires in the provenance of a candidate. Candidates built before the rename would then fail verification.
+
+Decided on 2026-11-29: (b). No change.
 
 ### ★7 Name of the Linux candidate's required check
 
@@ -174,6 +186,8 @@ Recommended: (b). A renamed file starts a new history in the Actions tab, breaks
 
 Recommended: (a), when no release pull request is open, because the main ruleset requires its checks to be up to date.
 
+Decided on 2026-11-29: (a). Carried out in #1545, and the main ruleset requires "Linux candidate (not a release)" since 2026-11-29.
+
 ### ★8 The `merge_group` triggers
 
 - (a) Remove `merge_group` from `voice-tests.yml`, `repo-checks.yml` and `dependency-review.yml`, with the comments about the merge queue.
@@ -181,12 +195,16 @@ Recommended: (a), when no release pull request is open, because the main ruleset
 
 Recommended: (a). The repository is owned by a personal account, and the CI audit of 2026-11-22 left the merge queue out for that reason.
 
+Decided on 2026-11-29: (a). Carried out in #1542.
+
 ### ★9 Runner labels
 
 - (a) Keep the mix and write the rule down: the release candidates and the jobs that build them on a fixed version (the glibc of the packages), the tests on `ubuntu-latest`, and Scorecard on `ubuntu-latest` because its API requires it.
 - (b) Name a fixed version everywhere. The matrix values are part of the required check names, so the rulesets change too.
 
 Recommended: (a). `bencher-measures.yml` and `pipeline-latency.yml` can then move to the fixed version or stay, by the same rule.
+
+Decided on 2026-11-29: (a). The rule is in `docs/development.md`, "GitHub Actions workflows" (#1544).
 
 ### ★10 Python packages outside uv.lock
 
@@ -196,12 +214,16 @@ Recommended: (a). `bencher-measures.yml` and `pipeline-latency.yml` can then mov
 
 Recommended: (a). The versions follow the 14-day rule, and none of these packages ship in the app. The composite action is a code owner file.
 
+Decided on 2026-11-29: (a). Carried out in #1547 (the groups `windows-package` and `installer-test`).
+
 ### ★11 Install scripts in `npm ci`
 
 - (a) Add `--ignore-scripts` to `npm ci` in the composite action and in `installer-update-tests.yml`, then check one manual run of `release.yml` on develop and the installer workflow.
 - (b) Leave them.
 
 Recommended: (a). `package.json` has no install scripts of its own, and the other workflows already build the UI and run the Tauri CLI after `npm ci --ignore-scripts`.
+
+Decided on 2026-11-29: (a). Carried out in #1547. The manual run of `release.yml` on develop follows its merge.
 
 ### ★12 Secrets in environments
 
@@ -211,6 +233,8 @@ Recommended: (a). `package.json` has no install scripts of its own, and the othe
 
 Recommended: (a). The updater signing key is the most sensitive secret, and an environment limits it to the branches that release. The repository settings and `tests/voice/test_security_regressions.py` change together.
 
+Decided on 2026-11-29: (a). Carried out in #1550. The environment `release` (main and develop only) was created on 2026-11-29; a maintainer moves the three secrets' values into it.
+
 ### ★13 Copied steps and the mise version
 
 - (a) Move the system package installs with retries and the PipeWire preparation into scripts in `tools/ci/` (as `prefer_ubuntu_archive.sh` already is), take the version checks of `release.yml` from the composite action, and add a test that keeps the 16 mise versions equal.
@@ -218,6 +242,8 @@ Recommended: (a). The updater signing key is the most sensitive secret, and an e
 - (c) Leave them.
 
 Recommended: (a). Scripts can be tested with the other tools and need no code owner review.
+
+Decided on 2026-11-29: (a). Carried out in #1549.
 
 ### ★14 How the Rust tests are listed
 
@@ -229,12 +255,16 @@ The CI tests the crates one by one, with 28 commands that name a `--manifest-pat
 
 Recommended: (a) now and (b) later. Adding tests that never ran in CI may show failures at first.
 
+Decided on 2026-11-29: (a), then (b). (a) is carried out in #1551. (b) is open.
+
 ### ★15 Where `commit-conventions` lives
 
 - (a) Move the job into `repo-checks.yml`. The check keeps its name, so the rulesets do not change.
 - (b) Leave it in `voice-tests.yml`.
 
 Recommended: (a), with ★5. It checks the repository, as the other steps of `repo-checks.yml` do.
+
+Decided on 2026-11-29: (a). Carried out in #1544, with ★5.
 
 ### ★16 A Dependabot group for the actions
 
@@ -244,6 +274,17 @@ After #1530 Dependabot opens one pull request per folder, so a bump of an action
 - (b) Leave one pull request per action and folder.
 
 Recommended: (a). The CI then runs once for the week's action updates.
+
+Decided on 2026-11-29: (a). Carried out in #1552.
+
+## Follow-ups
+
+What is left after the decisions, as of 2026-11-29:
+
+- ★14 (b): one run over the workspace (`cargo nextest run --workspace`, leaving out what an OS cannot build) or a scope of `tools/dev.py`, in place of the per-crate commands. It changes how the Rust jobs are split and how long they take, so it is a pull request of its own.
+- ★12: a maintainer adds `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and `IMMUTABLE_RELEASES_READ_TOKEN` to the environment `release`, then deletes the repository secrets of the same names after #1550 is merged.
+- ★4 and ★11: one manual run of `release.yml` on develop after #1543 and #1547 are merged, to see the Windows package built without caches and without install scripts.
+- ★16: the first weekly Dependabot run after #1552 shows whether the composite action's update comes in the same pull request as the workflows'.
 
 ## Method and limits
 
@@ -368,7 +409,7 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 ## 判断事項
 
-それぞれに選択肢とおすすめを書きます。上のPRでは、どれも行っていません。
+それぞれに選択肢とおすすめを書きます。上のPRでは、どれも行っていません。2026-11-29に、16件すべてがおすすめのとおりに決まりました（記録は#1541）。各項目の終わりの注記に、行う場所を書きます。
 
 ### ★1 SonarCloudの解析の範囲
 
@@ -380,6 +421,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。#1507のマージの後にすれば、ワークフローは指摘0件から始まります。設定はSonarCloudのプロジェクトの解析の範囲にあり、変えられるのは保守担当者だけです。
 
+決定（2026-11-29）: 選択肢a。2026-11-29にSonarCloudの設定で行いました。`sonar.exclusions`は、今は`tools/**`、`**/fixtures/**`、`**/tests/**`、`**/*.test.ts`、`**/*.test.tsx`です。
+
 ### ★2 主なCIの同時実行
 
 - (a) `voice-tests.yml`にグループ`voice-tests-${{ github.ref }}`を付け、動いている実行を取り消すのはPRのときだけにする（`pages.yml`と同じ）。`installer-update-tests.yml`にも同じものを付ける。
@@ -388,6 +431,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。PRに新しくpushすると、古い実行のランナーが空きます。developへのpushはどれも最後まで動くので、`publish-badges.yml`とBencherはコミットごとに結果を受け取れます。必須チェックの名前は変わりません。
 
+決定（2026-11-29）: 選択肢a。#1542で行います。PR以外の実行はそれぞれ別のグループなので、developへのpushは互いを待たず、消えることもありません。
+
 ### ★3 キャッシュの大きさ
 
 - (a) Rustのキャッシュはdevelopでだけ保存する（`Swatinem/rust-cache`の各ステップに`save-if: ${{ github.ref == 'refs/heads/develop' }}`）。miseのキャッシュも同じにする（`cache_save`）。PRはdevelopのキャッシュを読み、何も保存しない。
@@ -395,6 +440,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 - (c) 変えない。
 
 おすすめ: (a)。`app-tests-windows.yml`のコメントも、developのpushがPRの読むキャッシュを保つと書いています。PRで実行をやり直したときは、自分のキャッシュなしでビルドすることになります。
+
+決定（2026-11-29）: 選択肢a。#1543で行います。developで動かない`installer-update-tests.yml`は、`app-tests-windows.yml`がdevelopで保存するキャッシュを読みます。
 
 ### ★4 リリースのビルドのキャッシュ
 
@@ -405,6 +452,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。最近の実行では、Windowsのビルドはキャッシュありで6分、なしで14〜18分で、上限の75分に十分収まります。変えるファイルはコードオーナーの対象です。
 
+決定（2026-11-29）: 選択肢a。#1543で行います。複合アクションのRustのキャッシュは、★3のもとでは保存する実行がないので外しました。
+
 ### ★5 ワークフローの名前
 
 - (a) どのワークフローにも「<まとまり>: <何をするか>」の形で、「ASTAROT」を付けない名前を付ける。たとえば`voice-tests.yml`は「CI: tests and checks」、ほかに「Release: Linux candidate」「Publish: badges」「Report: weekly CI failures」。Actionsのタブで、まとまりごとに並びます。追う側の`workflow_run`と試験は、同じPRで直す。
@@ -413,12 +462,16 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。専用のPRを1本にします。必須チェックはジョブ名なので変わりません。週ごとのCIの失敗の表は、新しい行から始まります。
 
+決定（2026-11-29）: 選択肢a。#1544で、★9、★15と一緒に行います。
+
 ### ★6 ファイル名
 
 - (a) ファイル名を1つの形にそろえる（たとえば`release.yml`を`windows-candidate.yml`に、`voice-tests.yml`を`ci.yml`に）。
 - (b) ファイル名は残し、中身はワークフロー名（★5）で表す。
 
 おすすめ: (b)。ファイル名を変えると、Actionsのタブで履歴が分かれ、READMEのバッジが壊れ、`tools/prepare_release.py`が候補の来歴に求める署名のワークフローも変わります。変える前に作った候補は、検証を通らなくなります。
+
+決定（2026-11-29）: 選択肢b。変更はありません。
 
 ### ★7 Linux候補の必須チェックの名前
 
@@ -427,6 +480,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。mainのルールセットはチェックが最新であることを求めるので、リリースのPRが開いていないときに行います。
 
+決定（2026-11-29）: 選択肢a。#1545で行い、mainのルールセットは2026-11-29から「Linux candidate (not a release)」を求めます。
+
 ### ★8 `merge_group`のきっかけ
 
 - (a) `voice-tests.yml`、`repo-checks.yml`、`dependency-review.yml`から`merge_group`を外し、マージキューのコメントも消す。
@@ -434,12 +489,16 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。リポジトリは個人のアカウントのもので、2026-11-22のCIの監査も、この理由でマージキューを対象から外しました。
 
+決定（2026-11-29）: 選択肢a。#1542で行います。
+
 ### ★9 ランナーの名前
 
 - (a) 混ざったまま残し、決まりを書く。リリース候補とそれを作るジョブは固定の版（配布物のglibcのため）、試験は`ubuntu-latest`、ScorecardはAPIが求めるので`ubuntu-latest`。
 - (b) どこでも固定の版を書く。matrixの値は必須チェックの名前に入るので、ルールセットも変わる。
 
 おすすめ: (a)。`bencher-measures.yml`と`pipeline-latency.yml`は、同じ決まりで固定の版に移しても、そのままでも構いません。
+
+決定（2026-11-29）: 選択肢a。決まりは`docs/development.md`の「GitHub Actionsのワークフロー」にあります（#1544）。
 
 ### ★10 uv.lockの外のPythonのパッケージ
 
@@ -449,12 +508,16 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。版は14日の決まりに従い、どのパッケージもアプリには入りません。複合アクションはコードオーナーの対象です。
 
+決定（2026-11-29）: 選択肢a。#1547で行います（グループ`windows-package`と`installer-test`）。
+
 ### ★11 `npm ci`のインストールのスクリプト
 
 - (a) 複合アクションと`installer-update-tests.yml`の`npm ci`に`--ignore-scripts`を付け、developでの`release.yml`の手動の実行1回と、インストーラーのワークフローで確かめる。
 - (b) 変えない。
 
 おすすめ: (a)。`package.json`自身にはインストールのスクリプトがなく、ほかのワークフローはすでに`npm ci --ignore-scripts`の後でUIをビルドし、TauriのCLIを動かしています。
+
+決定（2026-11-29）: 選択肢a。#1547で行います。developでの`release.yml`の手動の実行は、そのマージの後です。
 
 ### ★12 environmentに入れるsecrets
 
@@ -464,6 +527,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 
 おすすめ: (a)。アップデーターの署名の鍵はいちばん大事なsecretsで、environmentに入れれば、リリースするブランチだけに限れます。リポジトリの設定と`tests/voice/test_security_regressions.py`を一緒に変えます。
 
+決定（2026-11-29）: 選択肢a。#1550で行います。environment`release`（mainとdevelopだけ）は2026-11-29に作りました。3つのsecretsの値は、保守担当者が移します。
+
 ### ★13 写した手順とmiseの版
 
 - (a) 再試行つきでシステムのパッケージを入れる手順とPipeWireの用意を`tools/ci/`の台本に移し（`prefer_ubuntu_archive.sh`と同じ形）、`release.yml`の版の確認は複合アクションのものを使い、16か所のmiseの版がそろうことを確かめる試験を足す。
@@ -471,6 +536,8 @@ Recommended: (a). The CI then runs once for the week's action updates.
 - (c) 変えない。
 
 おすすめ: (a)。台本はほかの道具と一緒に試験でき、コードオーナーのレビューも要りません。
+
+決定（2026-11-29）: 選択肢a。#1549で行います。
 
 ### ★14 Rustの試験の挙げ方
 
@@ -482,12 +549,16 @@ CIは、`voice-tests.yml`で`--manifest-path`を指定する28個のコマンド
 
 おすすめ: (a)。選択肢bは、その後に回します。CIで一度も動いていない試験を足すので、初めは失敗が出るかもしれません。
 
+決定（2026-11-29）: 選択肢aの後に選択肢b。aは#1551で行います。bは残りの作業です。
+
 ### ★15 `commit-conventions`の置き場所
 
 - (a) ジョブを`repo-checks.yml`に移す。チェックの名前は変わらないので、ルールセットはそのままでよい。
 - (b) `voice-tests.yml`に残す。
 
 おすすめ: (a)。★5と一緒に行います。`repo-checks.yml`のほかのステップと同じく、リポジトリそのものを検査するものです。
+
+決定（2026-11-29）: 選択肢a。#1544で、★5と一緒に行います。
 
 ### ★16 アクションのDependabotのグループ
 
@@ -497,6 +568,17 @@ CIは、`voice-tests.yml`で`--manifest-path`を指定する28個のコマンド
 - (b) アクションと場所ごとに1本のPRのままにする。
 
 おすすめ: (a)。その週のアクションの更新に対して、CIが1回で済みます。
+
+決定（2026-11-29）: 選択肢a。#1552で行います。
+
+## 残りの作業
+
+判断の後に残っていること（2026-11-29の時点）:
+
+- ★14の選択肢b: クレートごとのコマンドを、ワークスペース全体の1回の実行（`cargo nextest run --workspace`。OSがビルドできないものは外す）か、`tools/dev.py`のスコープに置き換えること。Rustのジョブの分け方とかかる時間が変わるので、別のPRにします。
+- ★12: 保守担当者が、environment`release`に`TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`、`IMMUTABLE_RELEASES_READ_TOKEN`を足し、#1550のマージの後に、同じ名前のリポジトリのsecretsを消すこと。
+- ★4と★11: #1543と#1547のマージの後に、developで`release.yml`を手動で1回動かし、Windowsの配布物がキャッシュなし、インストールのスクリプトなしでビルドできるのを見ること。
+- ★16: #1552の後の最初の週のDependabotの実行で、複合アクションの更新がワークフローの更新と同じPRで来るかを見ること。
 
 ## やり方と限界
 
