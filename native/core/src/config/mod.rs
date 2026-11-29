@@ -288,15 +288,15 @@ impl Config {
     }
 
     /// Changes one credential without overwriting another provider's (`updateCredential`).
-    pub fn update_credential(&self, map: &str, provider: &str, value: Option<&str>) -> Result<(), Invalid> {
-        let invalid = || Invalid { key: map.to_string() };
-        if map != "AUTH_KEYS" && map != "TRANSCRIPTION_AUTH_KEYS" {
+    pub fn update_credential(&self, map: Setting<Value>, provider: &str, value: Option<&str>) -> Result<(), Invalid> {
+        let invalid = || Invalid { key: map.name().to_string() };
+        if map != keys::AUTH_KEYS && map != keys::TRANSCRIPTION_AUTH_KEYS {
             return Err(invalid());
         }
-        let mut keys = self.get(map);
-        let entry = keys.get_mut(provider).ok_or_else(invalid)?;
+        let mut saved = self.read(map);
+        let entry = saved.get_mut(provider).ok_or_else(invalid)?;
         *entry = value.map_or(Value::Null, |v| Value::String(v.to_string()));
-        self.set(map, keys).map(|_| ())
+        self.write_json(map, saved).map(|_| ())
     }
 
     /// `revalidate_selected_models`: a saved model no longer offered moves to the first offered.

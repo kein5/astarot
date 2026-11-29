@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use astarot_adapters::osc::{OscError, OscHandler, Target};
+use crate::config::keys;
 
 pub(crate) use osc::MuteState;
 pub(crate) use servers::{ObsSlot, StartupNotices};
@@ -187,8 +188,8 @@ pub(crate) struct Adapters {
 impl Adapters {
     fn new(core: &Core, open_osc: OpenOsc, mic_mute: MicMuteHooks) -> Arc<Self> {
         let config = Arc::clone(core.config());
-        let ip = config.get_str("OSC_IP_ADDRESS");
-        let port = config.get("OSC_PORT").as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(9000);
+        let ip = config.read(keys::OSC_IP_ADDRESS);
+        let port = config.read_json(keys::OSC_PORT).as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(9000);
         let (osc, osc_unopened) = match open_osc(&ip, port) {
             Ok(osc) => (Some(osc), false),
             Err(_) => {
@@ -200,14 +201,14 @@ impl Adapters {
                     .then(|| open_osc(DEFAULT_OSC_IP, port).ok())
                     .flatten();
                 if fallback.is_some() {
-                    let _ = config.set("OSC_IP_ADDRESS", serde_json::json!(DEFAULT_OSC_IP));
+                    let _ = config.write_json(keys::OSC_IP_ADDRESS, serde_json::json!(DEFAULT_OSC_IP));
                     core.step("OSC: the destination moved back to this PC");
                 }
                 (fallback, true)
             }
         };
         // OSCQuery turned off in the settings (#559) never starts, not even at start-up.
-        if let Some(osc) = osc.as_ref().filter(|_| !config.get_bool("OSC_QUERY")) {
+        if let Some(osc) = osc.as_ref().filter(|_| !config.read(keys::OSC_QUERY)) {
             let _ = osc.set_query_allowed(false);
         }
         Arc::new(Self {

@@ -28,6 +28,7 @@ use astarot_adapters::obs::settings::{NumericSetting, RawNumeric, parse_numeric_
 use astarot_adapters::obs::{ObsBrowserSourceServer, ObsPageSettings};
 use astarot_adapters::tls;
 use astarot_adapters::websocket::WebSocketServer;
+use crate::config::{Setting, keys};
 
 /// How long a WebSocket start may take before it is given up (`_WEBSOCKET_START_TIMEOUT`).
 const WEBSOCKET_START_TIMEOUT: Duration = Duration::from_secs(6);
@@ -47,38 +48,38 @@ pub(crate) struct StartupNotices {
 }
 
 /// The OBS numeric settings: endpoint, key, error code and the message of the error.
-const NUMERIC: [(&str, &str, NumericSetting, UiErrorCode, &str); 5] = [
+const NUMERIC: [(&str, Setting<i64>, NumericSetting, UiErrorCode, &str); 5] = [
     (
         "max_messages",
-        "OBS_BROWSER_SOURCE_MAX_MESSAGES",
+        keys::OBS_BROWSER_SOURCE_MAX_MESSAGES,
         NumericSetting::MaxMessages,
         UiErrorCode::ObsBrowserSourceMaxMessagesInvalid,
         "Enter a whole number from 1 to 50",
     ),
     (
         "display_duration",
-        "OBS_BROWSER_SOURCE_DISPLAY_DURATION",
+        keys::OBS_BROWSER_SOURCE_DISPLAY_DURATION,
         NumericSetting::DisplayDuration,
         UiErrorCode::ObsBrowserSourceDisplayDurationInvalid,
         "Enter a whole number from 1 to 120",
     ),
     (
         "fadeout_duration",
-        "OBS_BROWSER_SOURCE_FADEOUT_DURATION",
+        keys::OBS_BROWSER_SOURCE_FADEOUT_DURATION,
         NumericSetting::FadeoutDuration,
         UiErrorCode::ObsBrowserSourceFadeoutDurationInvalid,
         "Enter a whole number from 0 to 120",
     ),
     (
         "font_size",
-        "OBS_BROWSER_SOURCE_FONT_SIZE",
+        keys::OBS_BROWSER_SOURCE_FONT_SIZE,
         NumericSetting::FontSize,
         UiErrorCode::ObsBrowserSourceFontSizeInvalid,
         "Enter a whole number from 10 to 200",
     ),
     (
         "font_outline_thickness",
-        "OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS",
+        keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS,
         NumericSetting::FontOutlineThickness,
         UiErrorCode::ObsBrowserSourceFontOutlineThicknessInvalid,
         "Enter a whole number from 0 to 20",
@@ -102,11 +103,11 @@ pub(super) fn add(b: &mut Builder<'_>) {
         });
     }
     b.with("/set/data/obs_browser_source_font_color", OPEN, |core, data| {
-        with(core, |a| a.set_obs_color("OBS_BROWSER_SOURCE_FONT_COLOR", UiErrorCode::ObsBrowserSourceFontColorInvalid, data))
+        with(core, |a| a.set_obs_color(keys::OBS_BROWSER_SOURCE_FONT_COLOR, UiErrorCode::ObsBrowserSourceFontColorInvalid, data))
     });
     b.with("/set/data/obs_browser_source_font_outline_color", OPEN, |core, data| {
         with(core, |a| {
-            a.set_obs_color("OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR", UiErrorCode::ObsBrowserSourceFontOutlineColorInvalid, data)
+            a.set_obs_color(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR, UiErrorCode::ObsBrowserSourceFontOutlineColorInvalid, data)
         })
     });
 }
@@ -129,11 +130,11 @@ fn hex_color(data: &Value) -> Option<String> {
 
 impl Adapters {
     fn host(&self) -> String {
-        self.config.get_str("WEBSOCKET_HOST")
+        self.config.read(keys::WEBSOCKET_HOST)
     }
 
     fn tls_files(&self) -> (String, String) {
-        (self.config.get_str("WEBSOCKET_TLS_CERT_FILE"), self.config.get_str("WEBSOCKET_TLS_KEY_FILE"))
+        (self.config.read(keys::WEBSOCKET_TLS_CERT_FILE), self.config.read(keys::WEBSOCKET_TLS_KEY_FILE))
     }
 
     fn tls_files_value(&self) -> Value {
@@ -162,7 +163,7 @@ impl Adapters {
             let server = match slot.as_ref() {
                 Some(server) if !server.is_stopped() => Arc::clone(server),
                 _ => {
-                    let token = self.config.get_str("WEBSOCKET_AUTH_TOKEN");
+                    let token = self.config.read(keys::WEBSOCKET_AUTH_TOKEN);
                     // No message handler: the app only pushes, and what clients send is dropped
                     // within the incoming limits.
                     let server = Arc::new(WebSocketServer::new(host, port, Some(token), config));
@@ -228,7 +229,7 @@ impl Adapters {
             // The previous server still owns its workers.
             return false;
         }
-        let token = self.config.get_str("WEBSOCKET_AUTH_TOKEN");
+        let token = self.config.read(keys::WEBSOCKET_AUTH_TOKEN);
         let settings = Arc::clone(&self.config);
         let server = Arc::new(ObsBrowserSourceServer::new(host, port, &token, config, move || page_settings(&settings)));
         *slot = Some(ObsSlot { host: host.to_string(), port, server: Arc::clone(&server) });
@@ -262,25 +263,25 @@ impl Adapters {
     /// `_restoreWebSocketServer`: back on the saved address, or shown as off (with OBS) when
     /// another program took it in the meantime.
     fn restore_websocket(&self, restore_obs: bool) {
-        if self.start_websocket(&self.host(), &self.config.get("WEBSOCKET_PORT"), None) {
+        if self.start_websocket(&self.host(), &self.config.read_json(keys::WEBSOCKET_PORT), None) {
             if restore_obs {
                 self.restore_obs();
             }
             return;
         }
         self.step("WebSocket server could not be restored on its previous address");
-        if self.config.get_bool("OBS_BROWSER_SOURCE") {
-            let _ = self.config.set("OBS_BROWSER_SOURCE", json!(false));
+        if self.config.read(keys::OBS_BROWSER_SOURCE) {
+            let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
             self.stop_obs();
         }
-        let _ = self.config.set("WEBSOCKET_SERVER", json!(false));
+        let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
     }
 
     /// `_restoreObsBrowserSourceServer`.
     fn restore_obs(&self) {
-        if !self.start_obs(&self.host(), &self.config.get("OBS_BROWSER_SOURCE_PORT"), None) {
+        if !self.start_obs(&self.host(), &self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT), None) {
             self.stop_obs();
-            let _ = self.config.set("OBS_BROWSER_SOURCE", json!(false));
+            let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
         }
     }
 
@@ -292,38 +293,38 @@ impl Adapters {
         // `_resetWebSocketHostWithoutTls`: a host beyond this PC without a usable certificate
         // goes back to this PC; the UI is told after the start.
         if !self.tls_ready_for(&self.host()) {
-            let _ = self.config.set("WEBSOCKET_HOST", json!("127.0.0.1"));
+            let _ = self.config.write_json(keys::WEBSOCKET_HOST, json!("127.0.0.1"));
             self.step("WebSocket host moved back to 127.0.0.1: listening beyond this PC needs a TLS certificate");
             notices.host_reset = true;
         }
         // The OBS page receives its messages through the WebSocket server.
-        if self.config.get_bool("OBS_BROWSER_SOURCE") && !self.config.get_bool("WEBSOCKET_SERVER") {
-            let _ = self.config.set("WEBSOCKET_SERVER", json!(true));
+        if self.config.read(keys::OBS_BROWSER_SOURCE) && !self.config.read(keys::WEBSOCKET_SERVER) {
+            let _ = self.config.write(keys::WEBSOCKET_SERVER, true);
         }
         let host = self.host();
-        if self.config.get_bool("WEBSOCKET_SERVER") {
-            let port = self.config.get("WEBSOCKET_PORT");
+        if self.config.read(keys::WEBSOCKET_SERVER) {
+            let port = self.config.read_json(keys::WEBSOCKET_PORT);
             if !(available(&host, &port) && self.start_websocket(&host, &port, None)) {
-                let _ = self.config.set("WEBSOCKET_SERVER", json!(false));
+                let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
                 self.stop_websocket();
                 self.step("WebSocket server host or port is not available");
             }
         }
         self.step("Init OBS Browser Source Server");
-        if self.config.get_bool("OBS_BROWSER_SOURCE") {
-            if !self.config.get_bool("WEBSOCKET_SERVER") {
-                let _ = self.config.set("OBS_BROWSER_SOURCE", json!(false));
+        if self.config.read(keys::OBS_BROWSER_SOURCE) {
+            if !self.config.read(keys::WEBSOCKET_SERVER) {
+                let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
                 self.stop_obs();
                 self.step("OBS Browser Source requires WebSocket Server");
             } else {
-                let port = self.config.get("OBS_BROWSER_SOURCE_PORT");
+                let port = self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT);
                 if !available(&host, &port) {
                     notices.obs_error = Some(UiErrorCode::ObsBrowserSourcePortUnavailable);
                 } else if !self.start_obs(&host, &port, None) {
                     notices.obs_error = Some(UiErrorCode::ObsBrowserSourceServerUnavailable);
                 }
                 if notices.obs_error.is_some() {
-                    let _ = self.config.set("OBS_BROWSER_SOURCE", json!(false));
+                    let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
                     self.stop_obs();
                     self.step("OBS Browser Source server could not start");
                 }
@@ -338,7 +339,7 @@ impl Adapters {
             self.run(400, "/set/enable/obs_browser_source", ErrorReply::new(code, json!(false)).into_body());
         }
         if notices.host_reset {
-            let body = ErrorReply::new(UiErrorCode::WebsocketHostResetWithoutTls, self.config.get("WEBSOCKET_HOST")).into_body();
+            let body = ErrorReply::new(UiErrorCode::WebsocketHostResetWithoutTls, self.config.read_json(keys::WEBSOCKET_HOST)).into_body();
             self.run(400, "/set/data/websocket_host", body);
         }
     }
@@ -346,7 +347,7 @@ impl Adapters {
     // ---------------------------------------------------------------- WebSocket endpoints
 
     fn set_websocket_host(&self, data: &Value) -> Reply {
-        let current = || self.config.get("WEBSOCKET_HOST");
+        let current = || self.config.read_json(keys::WEBSOCKET_HOST);
         // 0.0.0.0 would listen on every interface, a LAN the user may not know of included.
         if !is_valid_websocket_host(data) {
             return error(UiErrorCode::ValidationInvalidIp, current());
@@ -359,13 +360,13 @@ impl Adapters {
         if !self.websocket_alive() {
             // Also cancels a start still binding the previous address.
             self.stop_websocket();
-            let _ = self.config.set("WEBSOCKET_HOST", json!(host));
+            let _ = self.config.write_json(keys::WEBSOCKET_HOST, json!(host));
             return ok(current());
         }
         if host == self.host() {
             return ok(current());
         }
-        let port = self.config.get("WEBSOCKET_PORT");
+        let port = self.config.read_json(keys::WEBSOCKET_PORT);
         if !available(host, &port) {
             return error(UiErrorCode::WebsocketHostInvalid, current());
         }
@@ -375,9 +376,9 @@ impl Adapters {
             return error(UiErrorCode::WebsocketHostInvalid, current());
         }
         // The OBS page must be served from the host the WebSocket server now listens on.
-        if self.config.get_bool("OBS_BROWSER_SOURCE") {
+        if self.config.read(keys::OBS_BROWSER_SOURCE) {
             self.stop_obs();
-            if !self.start_obs(host, &self.config.get("OBS_BROWSER_SOURCE_PORT"), None) {
+            if !self.start_obs(host, &self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT), None) {
                 self.stop_obs();
                 self.stop_websocket();
                 self.restore_websocket(true);
@@ -385,18 +386,18 @@ impl Adapters {
             }
         }
         // Saved only once both listen; the rollback above used the saved address.
-        let _ = self.config.set("WEBSOCKET_HOST", json!(host));
+        let _ = self.config.write_json(keys::WEBSOCKET_HOST, json!(host));
         ok(current())
     }
 
     fn set_websocket_port(&self, data: &Value) -> Reply {
-        let current = || self.config.get("WEBSOCKET_PORT");
+        let current = || self.config.read_json(keys::WEBSOCKET_PORT);
         if !is_valid_port(data) {
             return error(UiErrorCode::WebsocketPortInvalid, current());
         }
         if !self.websocket_alive() {
             self.stop_websocket();
-            let _ = self.config.set("WEBSOCKET_PORT", data.clone());
+            let _ = self.config.write_json(keys::WEBSOCKET_PORT, data.clone());
             return ok(current());
         }
         if *data == current() {
@@ -411,7 +412,7 @@ impl Adapters {
             self.restore_websocket(false);
             return error(UiErrorCode::WebsocketPortUnavailable, current());
         }
-        let _ = self.config.set("WEBSOCKET_PORT", data.clone());
+        let _ = self.config.write_json(keys::WEBSOCKET_PORT, data.clone());
         ok(current())
     }
 
@@ -419,7 +420,7 @@ impl Adapters {
     /// closed and the OBS page refuses it. The answer is masked in the log.
     fn regenerate_token(&self) -> Reply {
         let token = crate::config::new_token();
-        let _ = self.config.set("WEBSOCKET_AUTH_TOKEN", json!(token));
+        let _ = self.config.write_json(keys::WEBSOCKET_AUTH_TOKEN, json!(token));
         if let Some(server) = self.websocket.lock().unwrap().as_ref() {
             let _ = server.set_token(&token);
         }
@@ -427,7 +428,7 @@ impl Adapters {
             let _ = obs.server.set_token(&token);
         }
         self.step("WebSocket token replaced; connections with the old token were closed");
-        ok(self.config.get("WEBSOCKET_AUTH_TOKEN"))
+        ok(self.config.read_json(keys::WEBSOCKET_AUTH_TOKEN))
     }
 
     /// `setWebSocketTls`: `{"cert_file", "key_file"}`, saved only when the pair loads. Both empty
@@ -458,14 +459,14 @@ impl Adapters {
             return ok(current);
         }
         if tls::requires_tls(&host) && self.websocket_alive() {
-            let restart_obs = self.config.get_bool("OBS_BROWSER_SOURCE");
+            let restart_obs = self.config.read(keys::OBS_BROWSER_SOURCE);
             if restart_obs {
                 self.stop_obs();
             }
             self.stop_websocket();
-            let mut started = self.start_websocket(&host, &self.config.get("WEBSOCKET_PORT"), Some(&files));
+            let mut started = self.start_websocket(&host, &self.config.read_json(keys::WEBSOCKET_PORT), Some(&files));
             if started && restart_obs {
-                started = self.start_obs(&host, &self.config.get("OBS_BROWSER_SOURCE_PORT"), Some(&files));
+                started = self.start_obs(&host, &self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT), Some(&files));
             }
             if !started {
                 self.stop_obs();
@@ -474,35 +475,35 @@ impl Adapters {
                 return error(UiErrorCode::WebsocketServerUnavailable, current);
             }
         }
-        let _ = self.config.set("WEBSOCKET_TLS_CERT_FILE", json!(files.0));
-        let _ = self.config.set("WEBSOCKET_TLS_KEY_FILE", json!(files.1));
+        let _ = self.config.write_json(keys::WEBSOCKET_TLS_CERT_FILE, json!(files.0));
+        let _ = self.config.write_json(keys::WEBSOCKET_TLS_KEY_FILE, json!(files.1));
         ok(self.tls_files_value())
     }
 
     fn enable_websocket_server(&self) -> Reply {
-        if self.config.get_bool("WEBSOCKET_SERVER") {
-            return ok(self.config.get("WEBSOCKET_SERVER"));
+        if self.config.read(keys::WEBSOCKET_SERVER) {
+            return ok(self.config.read_json(keys::WEBSOCKET_SERVER));
         }
-        let (host, port) = (self.host(), self.config.get("WEBSOCKET_PORT"));
+        let (host, port) = (self.host(), self.config.read_json(keys::WEBSOCKET_PORT));
         if available(&host, &port) && self.start_websocket(&host, &port, None) {
-            let _ = self.config.set("WEBSOCKET_SERVER", json!(true));
-            return ok(self.config.get("WEBSOCKET_SERVER"));
+            let _ = self.config.write(keys::WEBSOCKET_SERVER, true);
+            return ok(self.config.read_json(keys::WEBSOCKET_SERVER));
         }
-        error(UiErrorCode::WebsocketServerUnavailable, self.config.get("WEBSOCKET_SERVER"))
+        error(UiErrorCode::WebsocketServerUnavailable, self.config.read_json(keys::WEBSOCKET_SERVER))
     }
 
     fn disable_websocket_server(&self) -> Reply {
-        if self.config.get_bool("WEBSOCKET_SERVER") {
+        if self.config.read(keys::WEBSOCKET_SERVER) {
             // The OBS page would stay "on" while nothing reaches it.
-            if self.config.get_bool("OBS_BROWSER_SOURCE") {
-                let _ = self.config.set("OBS_BROWSER_SOURCE", json!(false));
+            if self.config.read(keys::OBS_BROWSER_SOURCE) {
+                let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
                 self.stop_obs();
             }
-            let _ = self.config.set("WEBSOCKET_SERVER", json!(false));
+            let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
         }
         // Also reaches a start still under way.
         self.stop_websocket();
-        ok(self.config.get("WEBSOCKET_SERVER"))
+        ok(self.config.read_json(keys::WEBSOCKET_SERVER))
     }
 
     // ---------------------------------------------------------------- OBS endpoints
@@ -510,59 +511,59 @@ impl Adapters {
     /// Turning OBS on starts the WebSocket server when it is off. On failure only what this
     /// request started is stopped; a WebSocket server that already ran keeps running.
     fn enable_obs(&self) -> Reply {
-        if self.config.get_bool("OBS_BROWSER_SOURCE") {
-            return ok(self.config.get("OBS_BROWSER_SOURCE"));
+        if self.config.read(keys::OBS_BROWSER_SOURCE) {
+            return ok(self.config.read_json(keys::OBS_BROWSER_SOURCE));
         }
         let mut started_websocket = false;
         let mut obs_attempted = false;
         let reply = (|| {
             let host = self.host();
             if !self.websocket_alive() {
-                let port = self.config.get("WEBSOCKET_PORT");
+                let port = self.config.read_json(keys::WEBSOCKET_PORT);
                 if !available(&host, &port) || !self.start_websocket(&host, &port, None) {
-                    return error(UiErrorCode::WebsocketServerUnavailable, self.config.get("OBS_BROWSER_SOURCE"));
+                    return error(UiErrorCode::WebsocketServerUnavailable, self.config.read_json(keys::OBS_BROWSER_SOURCE));
                 }
                 started_websocket = true;
             }
-            let port = self.config.get("OBS_BROWSER_SOURCE_PORT");
+            let port = self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT);
             if !available(&host, &port) {
-                return error(UiErrorCode::ObsBrowserSourcePortUnavailable, self.config.get("OBS_BROWSER_SOURCE"));
+                return error(UiErrorCode::ObsBrowserSourcePortUnavailable, self.config.read_json(keys::OBS_BROWSER_SOURCE));
             }
             obs_attempted = true;
             if !self.start_obs(&host, &port, None) {
-                return error(UiErrorCode::ObsBrowserSourceServerUnavailable, self.config.get("OBS_BROWSER_SOURCE"));
+                return error(UiErrorCode::ObsBrowserSourceServerUnavailable, self.config.read_json(keys::OBS_BROWSER_SOURCE));
             }
-            let _ = self.config.set("WEBSOCKET_SERVER", json!(true));
-            let _ = self.config.set("OBS_BROWSER_SOURCE", json!(true));
-            ok(self.config.get("OBS_BROWSER_SOURCE"))
+            let _ = self.config.write(keys::WEBSOCKET_SERVER, true);
+            let _ = self.config.write(keys::OBS_BROWSER_SOURCE, true);
+            ok(self.config.read_json(keys::OBS_BROWSER_SOURCE))
         })();
-        if !self.config.get_bool("OBS_BROWSER_SOURCE") {
+        if !self.config.read(keys::OBS_BROWSER_SOURCE) {
             if obs_attempted {
                 self.stop_obs();
             }
             if started_websocket {
                 self.stop_websocket();
-                let _ = self.config.set("WEBSOCKET_SERVER", json!(false));
+                let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
             }
         }
         reply
     }
 
     fn disable_obs(&self) -> Reply {
-        if self.config.get_bool("OBS_BROWSER_SOURCE") {
-            let _ = self.config.set("OBS_BROWSER_SOURCE", json!(false));
+        if self.config.read(keys::OBS_BROWSER_SOURCE) {
+            let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
             self.stop_obs();
         }
-        ok(self.config.get("OBS_BROWSER_SOURCE"))
+        ok(self.config.read_json(keys::OBS_BROWSER_SOURCE))
     }
 
     fn set_obs_port(&self, data: &Value) -> Reply {
-        let current = || self.config.get("OBS_BROWSER_SOURCE_PORT");
+        let current = || self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT);
         if !is_valid_port(data) {
             return error(UiErrorCode::ObsBrowserSourcePortInvalid, current());
         }
         if !self.obs_alive() {
-            let _ = self.config.set("OBS_BROWSER_SOURCE_PORT", data.clone());
+            let _ = self.config.write_json(keys::OBS_BROWSER_SOURCE_PORT, data.clone());
             return ok(current());
         }
         if *data == current() {
@@ -578,52 +579,52 @@ impl Adapters {
             self.restore_obs();
             return error(UiErrorCode::ObsBrowserSourceServerUnavailable, current());
         }
-        let _ = self.config.set("OBS_BROWSER_SOURCE_PORT", data.clone());
+        let _ = self.config.write_json(keys::OBS_BROWSER_SOURCE_PORT, data.clone());
         ok(current())
     }
 
     /// A whole number in its range, or a decimal string of one (the text controls send those).
-    fn set_obs_number(&self, key: &str, setting: NumericSetting, code: UiErrorCode, message: &str, data: &Value) -> Reply {
+    fn set_obs_number(&self, key: Setting<i64>, setting: NumericSetting, code: UiErrorCode, message: &str, data: &Value) -> Reply {
         let raw = match data {
             Value::Number(n) if n.is_i64() => n.as_i64().map(RawNumeric::Int),
             Value::String(text) => Some(RawNumeric::Text(text)),
             _ => None,
         };
         let parsed = raw.and_then(|raw| parse_numeric_setting(setting, raw).ok());
-        let stored = parsed.and_then(|value| self.config.set(key, json!(value)).ok());
+        let stored = parsed.and_then(|value| self.config.write_json(key, json!(value)).ok());
         if stored.is_none() {
-            return Reply::error(ErrorReply::new(code, self.config.get(key)).message(message));
+            return Reply::error(ErrorReply::new(code, self.config.read_json(key)).message(message));
         }
         self.push_obs_settings();
-        ok(self.config.get(key))
+        ok(self.config.read_json(key))
     }
 
-    fn set_obs_color(&self, key: &str, code: UiErrorCode, data: &Value) -> Reply {
-        let stored = hex_color(data).and_then(|color| self.config.set(key, json!(color)).ok());
+    fn set_obs_color(&self, key: Setting<String>, code: UiErrorCode, data: &Value) -> Reply {
+        let stored = hex_color(data).and_then(|color| self.config.write_json(key, json!(color)).ok());
         if stored.is_none() {
-            return error(code, self.config.get(key));
+            return error(code, self.config.read_json(key));
         }
         self.push_obs_settings();
-        ok(self.config.get(key))
+        ok(self.config.read_json(key))
     }
 
     /// `_pushObsBrowserSourceSettings`: open OBS pages apply new display settings at once (OBS
     /// keeps the page and would not load it again).
     fn push_obs_settings(&self) {
-        if !self.config.get_bool("OBS_BROWSER_SOURCE") || !self.websocket_alive() {
+        if !self.config.read(keys::OBS_BROWSER_SOURCE) || !self.websocket_alive() {
             return;
         }
         let c = &self.config;
         let message = json!({
             "type": "SETTINGS_UPDATED",
             "settings": {
-                "maxMessages": c.get("OBS_BROWSER_SOURCE_MAX_MESSAGES"),
-                "displayDuration": c.get("OBS_BROWSER_SOURCE_DISPLAY_DURATION"),
-                "fadeoutDuration": c.get("OBS_BROWSER_SOURCE_FADEOUT_DURATION"),
-                "fontSize": c.get("OBS_BROWSER_SOURCE_FONT_SIZE"),
-                "fontColor": c.get("OBS_BROWSER_SOURCE_FONT_COLOR"),
-                "outlineThickness": c.get("OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS"),
-                "outlineColor": c.get("OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR"),
+                "maxMessages": c.read_json(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES),
+                "displayDuration": c.read_json(keys::OBS_BROWSER_SOURCE_DISPLAY_DURATION),
+                "fadeoutDuration": c.read_json(keys::OBS_BROWSER_SOURCE_FADEOUT_DURATION),
+                "fontSize": c.read_json(keys::OBS_BROWSER_SOURCE_FONT_SIZE),
+                "fontColor": c.read_json(keys::OBS_BROWSER_SOURCE_FONT_COLOR),
+                "outlineThickness": c.read_json(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS),
+                "outlineColor": c.read_json(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR),
             },
         });
         let sent = self.websocket.lock().unwrap().as_ref().map(|server| server.send(&message.to_string()));
@@ -636,17 +637,17 @@ impl Adapters {
 /// The page's values, read from the settings for each request.
 fn page_settings(config: &crate::config::Config) -> ObsPageSettings {
     let fallback = ObsPageSettings::default();
-    let number = |key: &str, fallback: i64| config.get(key).as_i64().unwrap_or(fallback);
+    let number = |key: Setting<i64>, fallback: i64| config.read_json(key).as_i64().unwrap_or(fallback);
     ObsPageSettings {
-        websocket_port: number("WEBSOCKET_PORT", fallback.websocket_port),
-        max_messages: number("OBS_BROWSER_SOURCE_MAX_MESSAGES", fallback.max_messages),
-        display_duration: number("OBS_BROWSER_SOURCE_DISPLAY_DURATION", fallback.display_duration),
-        fadeout_duration: number("OBS_BROWSER_SOURCE_FADEOUT_DURATION", fallback.fadeout_duration),
-        font_size: number("OBS_BROWSER_SOURCE_FONT_SIZE", fallback.font_size),
-        font_color: config.get("OBS_BROWSER_SOURCE_FONT_COLOR").as_str().map_or(fallback.font_color, str::to_string),
-        font_outline_thickness: number("OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS", fallback.font_outline_thickness),
+        websocket_port: number(keys::WEBSOCKET_PORT, fallback.websocket_port),
+        max_messages: number(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES, fallback.max_messages),
+        display_duration: number(keys::OBS_BROWSER_SOURCE_DISPLAY_DURATION, fallback.display_duration),
+        fadeout_duration: number(keys::OBS_BROWSER_SOURCE_FADEOUT_DURATION, fallback.fadeout_duration),
+        font_size: number(keys::OBS_BROWSER_SOURCE_FONT_SIZE, fallback.font_size),
+        font_color: config.read_json(keys::OBS_BROWSER_SOURCE_FONT_COLOR).as_str().map_or(fallback.font_color, str::to_string),
+        font_outline_thickness: number(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS, fallback.font_outline_thickness),
         font_outline_color: config
-            .get("OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR")
+            .read_json(keys::OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR)
             .as_str()
             .map_or(fallback.font_outline_color, str::to_string),
     }

@@ -57,6 +57,7 @@ use astarot_audio_routing::report::Reporter;
 use astarot_audio_routing::selection::{self, Saved};
 use astarot_audio_routing::snapshot::DeviceSnapshot;
 use astarot_audio_routing::virtual_mic::{CablePair, VirtualMicCheck};
+use crate::config::{Setting, keys};
 
 pub use astarot_audio_routing::selection::Source;
 
@@ -110,17 +111,26 @@ pub enum Reopened {
     Unchanged,
 }
 
-fn upper(source: Source) -> &'static str {
+/// The settings of a source's device choice.
+struct DeviceKeys {
+    device: Setting<String>,
+    id: Setting<String>,
+    auto: Setting<bool>,
+}
+
+fn device_keys(source: Source) -> DeviceKeys {
     match source {
-        Source::Mic => "MIC",
-        Source::Speaker => "SPEAKER",
+        Source::Mic => DeviceKeys { device: keys::SELECTED_MIC_DEVICE, id: keys::SELECTED_MIC_DEVICE_ID, auto: keys::AUTO_MIC_SELECT },
+        Source::Speaker => {
+            DeviceKeys { device: keys::SELECTED_SPEAKER_DEVICE, id: keys::SELECTED_SPEAKER_DEVICE_ID, auto: keys::AUTO_SPEAKER_SELECT }
+        }
     }
 }
 
-fn flags(source: Source) -> [&'static str; 2] {
+fn flags(source: Source) -> [Setting<bool>; 2] {
     match source {
-        Source::Mic => ["ENABLE_TRANSCRIPTION_SEND", "ENABLE_CHECK_ENERGY_SEND"],
-        Source::Speaker => ["ENABLE_TRANSCRIPTION_RECEIVE", "ENABLE_CHECK_ENERGY_RECEIVE"],
+        Source::Mic => [keys::ENABLE_TRANSCRIPTION_SEND, keys::ENABLE_CHECK_ENERGY_SEND],
+        Source::Speaker => [keys::ENABLE_TRANSCRIPTION_RECEIVE, keys::ENABLE_CHECK_ENERGY_RECEIVE],
     }
 }
 
@@ -240,12 +250,12 @@ impl AudioDevices {
 
     /// What the settings hold for a source.
     pub fn saved(&self, source: Source) -> Saved {
-        let key = format!("SELECTED_{}_DEVICE", upper(source));
+        let choice = device_keys(source);
         Saved {
-            host: if source == Source::Mic { self.config.get_str("SELECTED_MIC_HOST") } else { String::new() },
-            name: self.config.get_str(&key),
-            id: self.config.get_str(&format!("{key}_ID")),
-            auto: self.config.get_bool(&format!("AUTO_{}_SELECT", upper(source))),
+            host: if source == Source::Mic { self.config.read(keys::SELECTED_MIC_HOST) } else { String::new() },
+            name: self.config.read(choice.device),
+            id: self.config.read(choice.id),
+            auto: self.config.read(choice.auto),
         }
     }
 
@@ -260,7 +270,7 @@ impl AudioDevices {
     }
 
     fn features_on(&self, source: Source) -> bool {
-        flags(source).iter().any(|flag| self.config.get_bool(flag))
+        flags(source).iter().any(|flag| self.config.read(*flag))
     }
 
     fn owner(&self) -> Option<Arc<dyn CaptureOwner>> {
@@ -280,7 +290,7 @@ impl AudioDevices {
     /// The names under the chosen host, or `["NoDevice"]` when it is not listed.
     pub fn mic_device_list(&self) -> Vec<String> {
         let snapshot = self.snapshot();
-        match snapshot.mics(&self.config.get_str("SELECTED_MIC_HOST")) {
+        match snapshot.mics(&self.config.read(keys::SELECTED_MIC_HOST)) {
             Some(devices) => devices.iter().map(|d| d.name.clone()).collect(),
             None => vec![NO_DEVICE.to_owned()],
         }
@@ -305,7 +315,7 @@ impl AudioDevices {
     }
 
     fn options_locked(&self, source: Source) -> Value {
-        let mut devices = selection::candidates(&self.snapshot(), source, &self.config.get_str("SELECTED_MIC_HOST"));
+        let mut devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
         if let Some(active) = self.owner().and_then(|owner| owner.active_device(source)).filter(|a| !device_id(Some(a)).is_empty()) {
             let id = device_id(Some(&active)).to_owned();
             let mut found = false;
@@ -326,20 +336,20 @@ impl AudioDevices {
     fn publish_locked(&self, source: Source, device: Option<&Device>, previous: Option<&Device>) {
         let snapshot = self.snapshot();
         let saved = self.saved(source);
-        let key = format!("SELECTED_{}_DEVICE", upper(source));
+        let choice = device_keys(source);
         let name = device.map_or_else(|| NO_DEVICE.to_owned(), |d| d.name.clone());
         let identity = device_id(device).to_owned();
         let ambiguous = selection::ambiguous(&snapshot, source, device, &saved);
         if source == Source::Mic && !ambiguous {
             let host = selection::host_of(&snapshot, device);
-            self.config.put("SELECTED_MIC_HOST", json!(host));
+            self.config.store_json(keys::SELECTED_MIC_HOST, json!(host));
             self.notify_named("selectable_mic_host_list", json!(self.host_list()));
             self.notify_named("selected_mic_host", json!(host));
         }
         if !ambiguous {
-            self.config.put(&key, json!(name));
+            self.config.store_json(choice.device, json!(name));
         }
-        self.config.put(&format!("{key}_ID"), json!(identity));
+        self.config.store_json(choice.id, json!(identity));
         // Options first, so a newly opened fallback has a visible label.
         let s = source.as_str();
         self.notify(&format!("/run/selectable_{s}_device_options"), self.options_locked(source));
@@ -492,18 +502,18 @@ impl AudioDevices {
     }
 
     fn set_auto(self: &Arc<Self>, source: Source, on: bool) -> Reply {
-        let key = format!("AUTO_{}_SELECT", upper(source));
+        let key = device_keys(source).auto;
         if on {
             {
                 let _guard = self.lock(source);
-                let _ = self.config.set(&key, json!(true));
+                let _ = self.config.write(key, true);
                 self.advance(source);
             }
             self.apply_auto(source);
         } else {
             let generation = {
                 let _guard = self.lock(source);
-                let _ = self.config.set(&key, json!(false));
+                let _ = self.config.write(key, false);
                 let generation = self.advance(source);
                 let manager = self.manager();
                 manager.update_callbacks(|callbacks| match source {
@@ -518,13 +528,13 @@ impl AudioDevices {
             };
             self.reconcile(source, Some(generation), false);
         }
-        ok(self.config.get(&key))
+        ok(self.config.read_json(key))
     }
 
     // Choosing
 
-    fn rollback(&self, key: &str) -> Reply {
-        error(UiErrorCode::ValidationConfigValueInvalid, self.config.get(key))
+    fn rollback(&self, key: Setting<String>) -> Reply {
+        error(UiErrorCode::ValidationConfigValueInvalid, self.config.read_json(key))
     }
 
     /// `setSelectedMicHost`: the saved name under the new host, else its first device.
@@ -536,30 +546,30 @@ impl AudioDevices {
         let _guard = self.lock(Source::Mic);
         let snapshot = self.snapshot();
         let Some(devices) = data.as_str().and_then(|host| snapshot.mics(host)) else {
-            return self.rollback("SELECTED_MIC_HOST");
+            return self.rollback(keys::SELECTED_MIC_HOST);
         };
         self.advance(Source::Mic);
-        let saved_name = self.config.get_str("SELECTED_MIC_DEVICE");
+        let saved_name = self.config.read(keys::SELECTED_MIC_DEVICE);
         let chosen = resolve_device(devices, "", Some(&saved_name)).or_else(|| devices.iter().find(|d| !d.is_no_device())).cloned();
         self.reconcile_locked(Source::Mic, None, false, Some(Some(chosen.unwrap_or_else(Device::no_device))), None);
         self.notify_named("selectable_mic_device_list", json!(self.mic_device_list()));
-        ok(self.config.get("SELECTED_MIC_HOST"))
+        ok(self.config.read_json(keys::SELECTED_MIC_HOST))
     }
 
     /// `setSelected*Device` (a name, accepted when one row has it) and `setSelected*DeviceId`.
     fn set_device(&self, source: Source, data: &Value, by_id: bool) -> Reply {
-        let key = format!("SELECTED_{}_DEVICE{}", upper(source), if by_id { "_ID" } else { "" });
+        let key = if by_id { device_keys(source).id } else { device_keys(source).device };
         let _guard = self.lock(source);
-        let devices = selection::candidates(&self.snapshot(), source, &self.config.get_str("SELECTED_MIC_HOST"));
+        let devices = selection::candidates(&self.snapshot(), source, &self.config.read(keys::SELECTED_MIC_HOST));
         let chosen = match (by_id, data.as_str()) {
             (true, Some(id)) if !id.is_empty() => resolve_device(&devices, id, None),
             (false, Some(name)) => resolve_device(&devices, "", Some(name)),
             _ => None,
         };
-        let Some(chosen) = chosen.cloned() else { return self.rollback(&key) };
+        let Some(chosen) = chosen.cloned() else { return self.rollback(key) };
         self.advance(source);
         self.reconcile_locked(source, None, false, Some(Some(chosen)), None);
-        ok(self.config.get(&key))
+        ok(self.config.read_json(key))
     }
 
     // Start-up and shut-down
@@ -604,14 +614,14 @@ impl AudioDevices {
     fn migrate_saved_choices(&self) {
         let snapshot = self.snapshot();
         if let Some((host, device)) = selection::migrate_mic(&snapshot, &self.saved(Source::Mic)) {
-            self.config.put("SELECTED_MIC_HOST", json!(host));
-            self.config.put("SELECTED_MIC_DEVICE", json!(device.name));
-            self.config.put("SELECTED_MIC_DEVICE_ID", json!(device_id(Some(&device))));
+            self.config.store_json(keys::SELECTED_MIC_HOST, json!(host));
+            self.config.store_json(keys::SELECTED_MIC_DEVICE, json!(device.name));
+            self.config.store_json(keys::SELECTED_MIC_DEVICE_ID, json!(device_id(Some(&device))));
             self.log.step("Moved the saved microphone choice to the listed host", None);
         }
         if let Some(device) = selection::migrate_speaker(&snapshot, &self.saved(Source::Speaker)) {
-            self.config.put("SELECTED_SPEAKER_DEVICE", json!(device.name));
-            self.config.put("SELECTED_SPEAKER_DEVICE_ID", json!(device_id(Some(&device))));
+            self.config.store_json(keys::SELECTED_SPEAKER_DEVICE, json!(device.name));
+            self.config.store_json(keys::SELECTED_SPEAKER_DEVICE_ID, json!(device_id(Some(&device))));
             self.log.step("Moved the saved speaker choice to its listed identity", None);
         }
     }
@@ -663,7 +673,7 @@ impl AudioDevices {
     /// `getVirtualMicStatus`: the cables found and whether TTS already plays into one. Only
     /// reads the list: no device is opened and no choice changes.
     fn virtual_mic_status(&self) -> Value {
-        let output = self.config.get("VOICE_SETTINGS")["output_device"].as_str().unwrap_or_default().to_owned();
+        let output = self.config.read_json(keys::VOICE_SETTINGS)["output_device"].as_str().unwrap_or_default().to_owned();
         let cables = self.platform.cables();
         let mut result = json!({
             "supported": cables.is_some(),

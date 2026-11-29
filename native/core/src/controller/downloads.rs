@@ -28,6 +28,7 @@ use astarot_ops::downloads::transcription_catalog::{self, TranscriptionCatalog};
 use astarot_ops::downloads::user_models::{self, UserModels};
 use astarot_ops::downloads::{Downloads, Error};
 use astarot_ops::telemetry::Telemetry;
+use crate::config::keys;
 
 /// How long the hardware probe may take (`HardwareProbe(timeout=3)`).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -179,13 +180,13 @@ impl Core {
             if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
                 return Err(Error::Code("model_target_busy"));
             }
-            let mut settings = config.get("SPEECH_SERVER_SETTINGS");
+            let mut settings = config.read_json(keys::SPEECH_SERVER_SETTINGS);
             if settings["profiles"][profile][field] != expected["model"] {
                 return Err(Error::Code("settings_changed"));
             }
             settings["profiles"][profile][field] = json!(path("model").unwrap_or_default());
             let vad = self.vad_available();
-            config.set("SPEECH_SERVER_SETTINGS", settings).map_err(|_| Error::Code("download_apply_failed"))?;
+            config.write_json(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code("download_apply_failed"))?;
             self.vad_available_since(vad);
         }
         Ok(())
@@ -224,12 +225,12 @@ impl Core {
         #[cfg(feature = "onnx-translation")]
         if let Some((weight, _)) = super::translation_onnx::weight_of_catalog_id(id) {
             let config = self.config();
-            let mut weights = config.get("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT");
+            let mut weights = config.read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
             if let Some(map) = weights.as_object_mut() {
                 map.insert(weight.to_string(), json!(true));
             }
-            config.put("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT", weights);
-            if config.get_str("CTRANSLATE2_WEIGHT_TYPE") == weight {
+            config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, weights);
+            if config.read(keys::CTRANSLATE2_WEIGHT_TYPE) == weight {
                 self.set_translation_available(true);
             }
             self.notify("downloaded_ctranslate2_weight", json!({ "weight_type": weight, "downloaded": true }));

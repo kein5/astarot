@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
 use astarot_ops::downloads::transcription_catalog::{self as catalog, TranscriptionCatalog, codes};
+use crate::config::keys;
 
 /// The engine an entry points.
 const ENGINE: &str = "Custom_Whisper";
@@ -63,9 +64,9 @@ impl Core {
     pub(crate) fn transcription_catalog_view(&self) -> Value {
         let config = self.config();
         let state = self.transcription_catalog().state();
-        let url = config.get_str("TRANSCRIPTION_CUSTOM_URL");
-        let model = config.get("SELECTED_CUSTOM_WHISPER_MODEL");
-        let keyed = config.get("TRANSCRIPTION_AUTH_KEYS")[ENGINE].as_str().is_some_and(|k| !k.is_empty());
+        let url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
+        let model = config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL);
+        let keyed = config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)[ENGINE].as_str().is_some_and(|k| !k.is_empty());
         let api: Vec<Value> = state["entries"]
             .as_array()
             .into_iter()
@@ -168,8 +169,8 @@ impl Core {
         let model = entry["model"].as_str().unwrap_or_default();
         let config = self.config();
         let listed = model.is_empty()
-            || (config.get("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST").as_array().is_some_and(|list| list.contains(&json!(model)))
-                && config.set("SELECTED_CUSTOM_WHISPER_MODEL", json!(model)).is_ok());
+            || (config.read_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST).as_array().is_some_and(|list| list.contains(&json!(model)))
+                && config.write_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!(model)).is_ok());
         if listed && !model.is_empty() {
             self.notify("selected_custom_whisper_model", json!(model));
         }
