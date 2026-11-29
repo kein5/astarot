@@ -2,8 +2,8 @@
 
 CI auto-updated badges (UI line coverage, Rust line coverage, unit tests, integration tests) are
 written to the dedicated `badges` branch through the GitHub Git Data API, keeping `develop` free of
-automated commits. Milestone badges (Rust mutation score, future UI mutation score, real-machine
-E2E status) live in `docs/testing/badges/` on `develop` so changes are reviewed in pull requests.
+automated commits. Milestone badges (Rust and TypeScript mutation scores, future real-machine E2E
+status) live in `docs/testing/badges/` on `develop` so changes are reviewed in pull requests.
 """
 from __future__ import annotations
 

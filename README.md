@@ -11,8 +11,8 @@
      except License, Platform, Discord and Conventional Commits: License and Platform follow LICENSE and
      the release files, Discord links to the permanent invite, and Conventional Commits names the commit
      message rules in CONTRIBUTING.md. Keep docs/readmes/README.ja.md the same.
-     UI mutation (docs/testing/badges/mutation-ui.json) and E2E tests (docs/testing/badges/tests-e2e.json)
-     are omitted until their initial measurements are recorded (see docs/testing/overview.md).
+     E2E tests (docs/testing/badges/tests-e2e.json) are omitted until their initial measurement is
+     recorded (see docs/testing/overview.md).
      The unit and integration test JSON on the `badges` branch (tests-unit.json, tests-integration.json)
      is still published but not shown, because it overlaps the tests shield. -->
 <p align="center">
@@ -25,6 +25,7 @@
   <a href="/docs/testing/overview.md"><img alt="typescript coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-ui.json"></a>
   <a href="/docs/testing/overview.md"><img alt="rust coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
   <a href="/docs/testing/overview.md"><img alt="rust mutation score for the fixed core files" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
+  <a href="/docs/testing/overview.md"><img alt="typescript mutation score for the whole UI" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-ui.json"></a>
   <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Maintainability (SonarCloud)" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/kein5/astarot"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kein5/astarot/badge"></a>
 </p>
