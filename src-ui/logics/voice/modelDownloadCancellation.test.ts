@@ -144,6 +144,8 @@ const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints =
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/plugin-opener": {},
     "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: s.render },
+    // What follows a download is the workflow's (downloadWorkflow.test.ts).
+    "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },
     "../../../../../../logics/voice/modelHardwareAdvice": { modelAdvice: () => ({}) },
     "../../../../../../logics/voice/modelCatalog": modelCatalog,
     "../../../../../../logics/voice/modelHardwareWarning": modelHardwareWarning,
