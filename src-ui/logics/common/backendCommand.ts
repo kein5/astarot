@@ -63,32 +63,6 @@ export const createCoreBackendCommand = ({ invoke, Channel, newSessionId }: Core
         return { session, kill: () => invoke("backend_kill", { session }) };
     }, invoke, Channel);
 
-export interface AttachedBackendCommandOptions {
-    invoke: BackendInvoke;
-    Channel: BackendChannelConstructor;
-    sleep: (ms: number) => Promise<unknown>;
-    // How often, and how far apart, a run that is not there yet is asked for again.
-    attempts?: number;
-    retryMs?: number;
-}
-
-// The settings window's (#1236): it joins the run the main window started (backend_attach) and
-// reads every line of it. It does not start or stop a run; the tray can open it while the main
-// window is still starting one, so a run that is not there yet is asked for again, for up to
-// about 30 seconds.
-export const createAttachedBackendCommand = ({ invoke, Channel, sleep, attempts = 120, retryMs = 250 }: AttachedBackendCommandOptions): BackendCommand =>
-    commandOf(async (lines, exit) => {
-        for (let attempt = 1; ; attempt++) {
-            try {
-                const session = await invoke<string>("backend_attach", { lines, exit });
-                return { session, kill: async () => undefined };
-            } catch (error) {
-                if (error !== "backend_not_running" || attempt >= attempts) throw error;
-                await sleep(retryMs);
-            }
-        }
-    }, invoke, Channel);
-
 type RunStarter = (lines: { onmessage: (message: string) => void }, exit: { onmessage: (message: number | null) => void })
     => Promise<{ session: string; kill: () => Promise<unknown> }>;
 

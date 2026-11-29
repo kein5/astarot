@@ -47,6 +47,9 @@ export interface RecorderOptions {
     exists?: (key: string) => boolean;
     // Hooks to use in place of recorders, by name, loaded on the routes' own hook runtime.
     hooks?: (runtime: HookRuntime) => Promise<Record<string, () => unknown>>;
+    // The settings window's handling (useLineHandling({ view: true }), #1325) in place of the main
+    // window's routes.
+    view?: boolean;
 }
 
 // An endpoint the routes take a 200 answer on, and the function that takes it as the IPC reference
@@ -210,8 +213,9 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         },
     });
     // Drawn again, as after a hook's values changed: the routes and their effects of this render.
-    let routes = runtime.render(module.useReceiveRoutes);
-    const render = () => { routes = runtime.render(module.useReceiveRoutes); };
+    const handling = options.view === true ? () => module.useLineHandling({ view: true }) : module.useReceiveRoutes;
+    let routes: { receiveRoutes: (message: unknown) => void; backendStopped: () => void; applyStart?: (result: unknown) => void } = runtime.render(handling);
+    const render = () => { routes = runtime.render(handling); };
     // The arguments of each call to one function, in order.
     const argsOf = (name: string) => calls.filter(call => call.name === name).map(call => call.args);
     // The names called, in order.
@@ -228,6 +232,8 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     return { calls, argsOf, names, values, store, recovery, requests, runtime, render, routeTable, domainRoutes, domains,
         receiveRoutes: (message: unknown) => routes.receiveRoutes(message),
         backendStopped: () => routes.backendStopped(),
+        // The settings window's snapshot, taken as the start-up's (view only).
+        applyStart: (result: unknown) => routes.applyStart?.(result),
         // The answer as the backend sends it.
         receive: (endpoint: string, status: number, result?: unknown) => routes.receiveRoutes({ endpoint, status, result }),
         clear: () => { calls.length = 0; } };

@@ -160,7 +160,8 @@ impl Core {
     /// The answers of the `/get/data/...` endpoints the UI needs at start (`updateConfigSettings`).
     /// A getter that fails gives `null`; the rest still go out.
     /// The answers of every `/get/data/` endpoint of `routes` but [`INIT_EXCLUDED`]: what
-    /// `/run/initialization_complete` carries, and `/run/settings_snapshot` answers (#1236).
+    /// `/run/initialization_complete` carries, and what the core's snapshot gives the settings window
+    /// when it opens (`Backend::ui_snapshot`, #1236, #1352).
     pub(crate) fn snapshot_of(&self, routes: &Routes) -> Map<String, Value> {
         let mut settings = Map::new();
         for endpoint in routes.endpoints() {

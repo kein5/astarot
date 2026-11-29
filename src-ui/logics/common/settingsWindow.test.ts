@@ -5,7 +5,8 @@ import * as settingsWindow from "./settingsWindow.ts";
 import { isSettingsWindow, layoutSettled, noticesHere, placeOf } from "./settingsWindow.ts";
 import { isNarrowWidth } from "./breakPoint.ts";
 import { noticesQuiet, withNotices } from "./noticeScope.ts";
-import { createAttachedBackendCommand } from "./backendCommand.ts";
+import { openSettingsView } from "./settingsView.ts";
+import type { SidecarSessionStore } from "./sidecarSession.ts";
 import { componentName, componentOf, find, findIn, hooks, loadModule, unchecked, windowState } from "../test/hookHarness.ts";
 import { flush } from "../test/bridgeHarness.ts";
 import { loadRecordedRoutes } from "../test/routeRecorder.ts";
@@ -65,43 +66,99 @@ class FakeChannel<T> {
     onmessage: (message: T) => void = () => {};
 }
 
-test("the settings window joins the main window's run, asking again while it is not there yet", async () => {
-    const calls: [string, Record<string, unknown> | undefined][] = [], sleeps: number[] = [];
-    let answers: unknown[] = ["backend_not_running", "backend_not_running", "session-1"];
+// The settings window's view of the core (#1325, #1352): the snapshot when it opens, then the
+// lines the shell sends it, numbered.
+const viewOf = async (opened: unknown) => {
+    const calls: [string, Record<string, unknown> | undefined][] = [], taken: unknown[] = [];
+    let channel: FakeChannel<unknown> | null = null;
+    // The lines the shell sends while the snapshot is being read come before the answer.
+    const early: unknown[] = [];
     const invoke = async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
         calls.push([command, args]);
-        if (command !== "backend_attach") return unchecked<T>(null);
-        const answer = answers.shift();
-        if (answer !== "session-1") throw answer;
-        return unchecked<T>(answer);
+        if (command !== "settings_view_open") return unchecked<T>(null);
+        channel = unchecked<FakeChannel<unknown>>(args?.updates);
+        for (const message of early) channel.onmessage(message);
+        return unchecked<T>(opened);
     };
-    const command = createAttachedBackendCommand({ invoke, Channel: FakeChannel, sleep: async ms => { sleeps.push(ms); } });
-    const lines: string[] = [], closes: unknown[] = [];
-    command.stdout.on("data", line => lines.push(line));
-    command.on("close", exit => closes.push(exit));
-    const child = await command.spawn();
-    assert.deepEqual(calls.map(([name]) => name), ["backend_attach", "backend_attach", "backend_attach"]);
-    assert.deepEqual(sleeps, [250, 250]);
-    // It reads every line of the run, and hears its end.
-    const { lines: channel, exit } = unchecked<{ lines: FakeChannel<string>; exit: FakeChannel<number | null> }>(calls[2][1]);
-    channel.onmessage('{"status":200}');
-    exit.onmessage(0);
-    assert.deepEqual(lines, ['{"status":200}']);
-    assert.deepEqual(closes, [{ code: 0, signal: null }]);
-    // It writes to the run it joined, and stopping it leaves the run to the main window.
-    await child.write('{"endpoint":"/run/settings_snapshot"}\n');
-    await child.kill();
-    assert.deepEqual(calls.slice(3), [["backend_write", { session: "session-1", line: '{"endpoint":"/run/settings_snapshot"}' }]]);
+    const store = unchecked<SidecarSessionStore>({ backend_session: null, backend_subprocess: null });
+    const handlers = {
+        applyStart: (settings: unknown) => taken.push(["start", settings]),
+        receive: (line: unknown) => taken.push(["line", line]),
+        stopped: () => taken.push("stopped"),
+    };
+    const open = () => openSettingsView({ invoke, Channel: FakeChannel, store, handlers: () => handlers });
+    const send = (message: unknown) => { assert.ok(channel); channel.onmessage(message); };
+    return { calls, taken, store, early, open, send };
+};
+const line = (generation: number, value: Record<string, unknown>) => ({ kind: "line", generation, line: JSON.stringify(value) });
 
-    // A run that does not come gives up at last; any other refusal at once.
-    answers = Array(3).fill("backend_not_running");
-    await assert.rejects(createAttachedBackendCommand({ invoke, Channel: FakeChannel, sleep: async () => {}, attempts: 3 }).spawn(),
-        error => error === "backend_not_running");
-    answers = ["backend_forbidden"];
-    calls.length = 0;
-    await assert.rejects(createAttachedBackendCommand({ invoke, Channel: FakeChannel, sleep: async () => {} }).spawn(),
-        error => error === "backend_forbidden");
-    assert.equal(calls.length, 1);
+test("the settings window takes the core's snapshot as the start-up, then only the changes after it", async () => {
+    const view = await viewOf({ session: "session-1", snapshot: { generation: 7, status: { ready: true }, settings: { "/get/data/ui_language": "ja" } } });
+    // Sent while the snapshot was being read: one in it already, one after it.
+    view.early.push(line(6, { endpoint: "/get/data/ui_language", status: 200, result: "en" }), line(8, { endpoint: "/get/data/ui_language", status: 200, result: "ko" }));
+    const close = await view.open();
+    assert.deepEqual(view.taken, [["start", { "/get/data/ui_language": "ja" }], ["line", { endpoint: "/get/data/ui_language", status: 200, result: "ko" }]]);
+    assert.equal(view.store.backend_stopped, false);
+    // An old one is passed over, a newer one taken.
+    view.send(line(8, { endpoint: "/x", status: 200 }));
+    view.send(line(9, { endpoint: "/y", status: 200 }));
+    assert.deepEqual(view.taken.at(-1), ["line", { endpoint: "/y", status: 200 }]);
+    assert.equal(view.taken.length, 3);
+    // Its requests go to the run it was told of, with no newline; it starts and stops nothing.
+    assert.ok(view.store.backend_subprocess);
+    await view.store.backend_subprocess.write('{"endpoint":"/get/data/ui_language"}\n');
+    await view.store.backend_subprocess.kill();
+    assert.deepEqual(view.calls.slice(1), [["backend_write", { session: "session-1", line: '{"endpoint":"/get/data/ui_language"}' }]]);
+    // Closed, it takes nothing more.
+    close();
+    view.send(line(10, { endpoint: "/z", status: 200 }));
+    assert.equal(view.taken.length, 3);
+});
+
+test("the settings window says the run ended, and takes the next run's start-up as it comes", async () => {
+    const view = await viewOf({ session: "a", snapshot: { generation: 3, status: { ready: true }, settings: {} } });
+    await view.open();
+    view.taken.length = 0;
+    view.send({ kind: "ready", generation: 4, ready: false });
+    assert.deepEqual(view.taken, ["stopped"]);
+    assert.equal(view.store.backend_stopped, true);
+    assert.equal(view.store.backend_subprocess, null);
+    // Ended once: a second end says nothing more.
+    view.send({ kind: "ready", generation: 5, ready: false });
+    assert.deepEqual(view.taken, ["stopped"]);
+    // The main window starts the next run: its requests name it, and its start-up makes the page ready.
+    view.send({ kind: "run", session: "b" });
+    view.send(line(6, { endpoint: "/run/initialization_complete", status: 200, result: {} }));
+    assert.equal(view.store.backend_stopped, false);
+    assert.deepEqual(view.taken.at(-1), ["line", { endpoint: "/run/initialization_complete", status: 200, result: {} }]);
+    // Read again: the run's child is a new one.
+    const child = (store: SidecarSessionStore) => store.backend_subprocess;
+    await child(view.store)?.write("{}");
+    assert.deepEqual(view.calls.at(-1), ["backend_write", { session: "b", line: "{}" }]);
+    // The core's ready, just after its start-up line, adds nothing.
+    view.send({ kind: "ready", generation: 7, ready: true });
+    assert.equal(view.taken.length, 2);
+});
+
+test("a settings window opened before the core is ready waits for the start-up's line", async () => {
+    const view = await viewOf({ session: "a", snapshot: { generation: 2, status: { ready: false } } });
+    await view.open();
+    assert.deepEqual(view.taken, []);
+    assert.equal(view.store.backend_stopped, true);
+    view.send(line(3, { endpoint: "/run/initialization_complete", status: 200, result: { "/get/data/ui_language": "en" } }));
+    assert.equal(view.store.backend_stopped, false);
+    assert.equal(view.taken.length, 1);
+    // Before the main window has started any run: no session, no snapshot; the run's start comes later.
+    const early = await viewOf({ session: null, snapshot: null });
+    await early.open();
+    assert.equal(early.store.backend_subprocess, null);
+    early.send({ kind: "run", session: "c" });
+    early.send(line(1, { endpoint: "/run/initialization_complete", status: 200, result: {} }));
+    assert.equal(early.taken.length, 1);
+    // A line that is not JSON is passed over.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    early.send({ kind: "line", generation: 2, line: "not json" });
+    assert.equal(early.taken.length, 1);
 });
 
 // useOpenSettings with the window's helpers given: the app's main window (window), the settings
@@ -270,10 +327,6 @@ test("the main window says what its own requests and the core met, and leaves th
     r.receiveRoutes({ endpoint: "/set/data/osc_ip_address", status: 404, result: null });
     r.receiveRoutes({ endpoint: "/run/config_file_unreadable", status: 200, result: { backup: "config.json.bak" } });
     assert.deepEqual(notices.shown, ["common_error.request_404", 'common_warning.config_file_unreadable {"file":"config.json.bak"}']);
-    // The settings window's snapshot is its own: the main window passes over it.
-    const before = r.calls.length;
-    r.receive("/run/settings_snapshot", 200, { "/get/data/ui_language": "ja" });
-    assert.equal(r.calls.length, before);
 });
 
 test("the settings window says what its own requests met, and takes its snapshot as the start-up", async context => {
@@ -282,14 +335,35 @@ test("the settings window says what its own requests met, and takes its snapshot
     started.receive("/run/initialization_complete", 200, {});
     asSettingsWindow(context);
     const notices = noticeRecorder();
-    const r = await loadRecordedRoutes({ hooks: notices.hooks });
+    const r = await loadRecordedRoutes({ hooks: notices.hooks, view: true });
     r.receiveRoutes({ endpoint: "/set/data/osc_ip_address", status: 404, result: null });
     r.receiveRoutes({ endpoint: "/run/config_file_unreadable", status: 200, result: { backup: "config.json.bak" } });
     r.receiveRoutes({ endpoint: "/set/data/osc_ip_address", status: 404, result: null, origin: "settings" });
     assert.deepEqual(notices.shown, ["common_error.request_404"]);
     r.calls.length = 0;
-    r.receiveRoutes({ endpoint: "/run/settings_snapshot", status: 200, result: {}, origin: "settings" });
+    r.applyStart({});
     assert.deepEqual(r.calls, started.calls);
+});
+
+// #1325: what a line calls for the UI to ask again is the main window's alone, which hears the
+// settings window's answers too; the settings window asks nothing again, and so nothing is asked
+// twice while it is open.
+test("the settings window asks nothing again that a line calls for; the main window does", async context => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const lines = [
+        { endpoint: "/run/use_transcription_catalog_entry", status: 200, result: true, origin: "settings" },
+        { endpoint: "/set/data/speech_server_settings", status: 500, result: null, origin: "settings" },
+        { endpoint: "/set/enable/obs_browser_source", status: 200, result: true, origin: "settings" },
+    ];
+    const main = await loadRecordedRoutes();
+    for (const line of lines) main.receiveRoutes(line);
+    const asked = main.argsOf("useStdoutToPython.asyncStdoutToPython").map(args => args[0]);
+    assert.ok(asked.includes("/get/data/transcription_catalog") || asked.includes("/get/data/selectable_transcription_engines"), String(asked));
+    assert.ok(asked.includes("/get/data/websocket_server"), String(asked));
+    asSettingsWindow(context);
+    const view = await loadRecordedRoutes({ view: true });
+    for (const line of lines) view.receiveRoutes(line);
+    assert.deepEqual(view.argsOf("useStdoutToPython.asyncStdoutToPython"), []);
 });
 
 // The settings window draws its page once the narrow state is the one its width and UI size call
@@ -308,51 +382,6 @@ test("the settings window's page waits for the narrow layout its width and UI si
     assert.equal(layoutSettled(false, 100, 870), true);
 });
 
-// When the run it read ends, the settings window stays (decided on 2026-11-26) and joins the next
-// run the main window starts. A start heard while it is still joining, or still on the run the new
-// one replaces, waits until that ends.
-test("the settings window joins the next run once the one it read has ended", () => {
-    const later: Array<() => void> = [];
-    let retries = 0;
-    const store: settingsWindow.RunJoinerStore = { backend_session: { phase: "running", retrying: false },
-        backend_session_owner: { retry: async () => {
-            retries++;
-            store.backend_session = { phase: "starting", retrying: false };
-            return true;
-        } } };
-    const runs = settingsWindow.createRunJoiner(store, task => { later.push(task); });
-    const settle = () => { for (const task of later.splice(0)) task(); };
-    // The run ends: there is nothing to join until the main window starts the next one.
-    store.backend_session = { phase: "failed", retrying: false };
-    runs.ended();
-    settle();
-    assert.equal(retries, 0);
-    runs.runStarted();
-    assert.equal(retries, 1);
-    // Heard again while joining: the attempts find the run by themselves.
-    runs.runStarted();
-    assert.equal(retries, 1);
-    runs.joined();
-    // That run ends after it was ready ("stopped"): still nothing until the next start.
-    store.backend_session = { phase: "stopped", retrying: false };
-    runs.ended();
-    settle();
-    assert.equal(retries, 1);
-    // A start heard while still on the run it replaces waits for that run's end.
-    store.backend_session = { phase: "running", retrying: false };
-    runs.runStarted();
-    assert.equal(retries, 1);
-    store.backend_session = { phase: "stopped", retrying: false };
-    runs.ended();
-    assert.equal(retries, 1, "after the end has been taken in");
-    settle();
-    assert.equal(retries, 2);
-    // A retry under way is not doubled.
-    store.backend_session = { phase: "failed", retrying: true };
-    runs.runStarted();
-    assert.equal(retries, 2);
-});
-
 // The settings window's contents through the end of a run (decided on 2026-11-26): the page drawn
 // once stays, out of reach (inert), under a readout that says the engine is not connected, and the
 // window's place is not saved while it is.
@@ -366,17 +395,15 @@ test("when the run ends the settings window keeps its page, out of reach, and sa
             "@tauri-apps/api/event": { listen: async () => () => {} },
             "@store": { ...windowState({}), useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
                 useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: () => {} }) },
-            "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },
-            "@useStdoutToPython": { useStdoutToPython: () => ({}) },
+            "@useReceiveRoutes": { useLineHandling: () => ({}) },
             "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
             "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready }, updateIsBackendReady: () => {} }),
                 useIsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: () => {} }), WindowGeometryController: "geometry" },
             "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }), useOcrSharedWindow: () => ({}) },
-            "../../logics/common/sidecarSession.ts": {},
-            "../../logics/common/backendCommand.ts": {},
+            "../../logics/common/settingsView.ts": { openSettingsView: async () => () => {} },
             "../../logics/common/settingsWindow.ts": { ...settingsWindow, layoutSettled: () => true },
             "../../logics/common/showSetting.ts": { showSetting: () => {} },
-            "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({}) },
+            "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({ asyncFetchFonts: async () => {} }) },
             "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
             "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
             "../app/others": { WindowTitleBar: "title-bar" },
@@ -415,17 +442,14 @@ test("when the run ends the settings window keeps its page, out of reach, and sa
     assert.deepEqual([drawn.inert, drawn.readout, drawn.saved], [false, null, true]);
 });
 
-// The settings window's own controllers (#1236, #1337): it joins the main window's run and hears
-// when the next run starts, goes where it was asked when made and each time it is asked again
-// (once the settings have come), and keeps the window shared with chat reading up to date. Each
-// listener ends with the window.
-test("the settings window joins the run, goes where it is asked once ready, and follows the shared window", async () => {
+// The settings window's own controllers (#1236, #1337, #1325): it opens its view of the core, goes
+// where it was asked when made and each time it is asked again (once the settings have come), and
+// keeps the window shared with chat reading up to date. It starts no run and hears no run's start:
+// its view says that. Each listener and the view end with the window.
+test("the settings window opens its view, goes where it is asked once ready, and follows the shared window", async () => {
     const listeners = new Map<string, (event: { payload: unknown }) => unknown>(), ended: string[] = [], calls: unknown[] = [];
     const state = { ready: false };
-    const store: Record<string, unknown> = {
-        backend_session: { phase: "stopped", retrying: false },
-        backend_session_owner: { attach: () => { calls.push("attach"); return () => calls.push("detach"); }, retry: async () => { calls.push("retry"); } },
-    };
+    const store: Record<string, unknown> = {};
     // Each part on a runtime of its own, as React keeps each component's hooks apart.
     const load = (runtime: ReturnType<typeof hooks>) => loadModule<typeof import("../../views/settings_window/SettingsWindowApp.tsx")>(
         new URL("../../views/settings_window/SettingsWindowApp.tsx", import.meta.url), runtime, {
@@ -436,25 +460,26 @@ test("the settings window joins the run, goes where it is asked once ready, and 
             } },
             "@store": { ...windowState(store), useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
                 useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (page: unknown) => calls.push(["page", page]) }) },
-            "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },
-            "@useStdoutToPython": { useStdoutToPython: () => ({}) },
+            "@useReceiveRoutes": { useLineHandling: () => ({}) },
             "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
             "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready }, updateIsBackendReady: () => {} }),
                 useIsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: (open: unknown) => calls.push(["open", open]) }), WindowGeometryController: "geometry" },
             "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }),
                 useOcrSharedWindow: () => ({ refresh: async () => { calls.push("refresh"); }, ended: () => calls.push("ended") }) },
-            "../../logics/common/sidecarSession.ts": {},
-            "../../logics/common/backendCommand.ts": {},
+            "../../logics/common/settingsView.ts": { openSettingsView: async () => {
+                calls.push("open view");
+                return () => calls.push("close view");
+            } },
             "../../logics/common/settingsWindow.ts": { ...settingsWindow, takeSettingsNavigation: async () => ({ page: "translation" }) },
             "../../logics/common/showSetting.ts": { showSetting: (target: unknown) => calls.push(["show", target]) },
-            "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({}) },
+            "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({ asyncFetchFonts: async () => {} }) },
             "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
             "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
             "../app/others": { WindowTitleBar: "title-bar" },
             "../app/window_shell/WindowShell": { WindowShell: "shell" },
             "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         });
-    const parts = await Promise.all(["SettingsBackendController", "SettingsNavigationController", "SharedWindowFollower"].map(async name => {
+    const parts = await Promise.all(["SettingsViewController", "SettingsNavigationController", "SharedWindowFollower"].map(async name => {
         const runtime = hooks();
         const { SettingsWindowApp } = await load(runtime);
         return { runtime, component: componentOf(findIn(runtime.render(SettingsWindowApp), node => componentName(node) === name)) };
@@ -462,8 +487,8 @@ test("the settings window joins the run, goes where it is asked once ready, and 
     const draw = () => { for (const { runtime, component } of parts) runtime.render(component); };
     draw();
     await flush();
-    assert.deepEqual(calls, ["attach", ["open", true], "refresh"]);
-    assert.deepEqual([...listeners.keys()].sort(), [settingsWindow.SETTINGS_BACKEND_RUN, settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
+    assert.deepEqual(calls, ["open view", ["open", true], "refresh"]);
+    assert.deepEqual([...listeners.keys()].sort(), [settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
     calls.length = 0;
     // The place it was made for waits for the settings; asked again, it goes there too.
     state.ready = true;
@@ -474,12 +499,11 @@ test("the settings window joins the run, goes where it is asked once ready, and 
     draw();
     assert.deepEqual(calls, [["page", "tts"], ["show", "voice"]]);
     calls.length = 0;
-    // The main window starts the next run while this one has ended: the window joins it.
-    listeners.get(settingsWindow.SETTINGS_BACKEND_RUN)?.({ payload: null });
+    // The desktop ended the sharing: the chat reading page follows.
     listeners.get("screencast-ended")?.({ payload: null });
     await flush();
-    assert.deepEqual(calls, ["retry", "ended"]);
+    assert.deepEqual(calls, ["ended"]);
     for (const { runtime } of parts) runtime.unmount();
-    assert.deepEqual(ended.sort(), [settingsWindow.SETTINGS_BACKEND_RUN, settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
-    assert.ok(calls.includes("detach"));
+    assert.deepEqual(ended.sort(), [settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
+    assert.ok(calls.includes("close view"));
 });
