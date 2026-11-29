@@ -245,3 +245,43 @@ def test_workflow_run_triggers_follow_a_workflow_that_exists():
     for file_name, workflows in followed.items():
         for name in workflows:
             assert name in names, f"{file_name} follows {name!r}, and no workflow has that name"
+
+
+# The workflows that build the release candidates. Their manual runs are the candidates.
+RELEASE_BUILDS = ("build-linux.yml", "release.yml")
+DEVELOP_ONLY = "${{ github.ref == 'refs/heads/develop' }}"
+PULL_REQUESTS_ONLY = "${{ github.event_name == 'pull_request' }}"
+
+
+def test_caches_are_saved_on_develop_only_and_not_restored_by_a_candidate_build():
+    # The Actions caches hold 10 GB for the repository: pull requests read develop's caches and
+    # save none (decision 3 of #1541). A manual run of a candidate workflow builds the release
+    # candidate, so it restores no cache, of the Rust build or of the tools, and neither do the
+    # composite actions those workflows use (decision 4).
+    workflows = {path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+                 for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
+    release_actions = {step["uses"][2:] for name in RELEASE_BUILDS for job in workflows[name]["jobs"].values()
+                       for step in job.get("steps", []) if step.get("uses", "").startswith("./.github/actions/")}
+    sources = [(name, name in RELEASE_BUILDS, [step for job in document["jobs"].values() for step in job.get("steps", [])])
+               for name, document in workflows.items()]
+    for action in sorted((ROOT / ".github/actions").glob("*/action.yml")):
+        folder = action.parent.relative_to(ROOT).as_posix()
+        document = yaml.load(action.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        sources.append((folder, folder in release_actions, document["runs"]["steps"]))
+    assert release_actions
+    caches = 0
+    for source, release, steps in sources:
+        for step in steps:
+            uses, settings = step.get("uses", ""), step.get("with", {})
+            assert not uses.startswith("actions/cache"), source
+            if uses.startswith("Swatinem/rust-cache@"):
+                caches += 1
+                assert settings.get("save-if") == DEVELOP_ONLY, source
+                if release:
+                    assert step.get("if") == "github.event_name == 'pull_request'", source
+            elif uses.startswith("jdx/mise-action@") and settings.get("cache") != "false":
+                caches += 1
+                assert settings.get("cache_save") == DEVELOP_ONLY, source
+                if release:
+                    assert settings.get("cache") == PULL_REQUESTS_ONLY, source
+    assert caches

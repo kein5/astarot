@@ -29,11 +29,15 @@ jobs:
         with:
           version: 2026.11.8
           install_args: node python rust
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # The root Cargo workspace (#1353): the app builds into target/ at the root.
           workspaces: . -> target
-          shared-key: windows-installer-tests
+          # app-tests-windows.yml's cache, which its runs on develop save: this workflow runs on
+          # pull requests only, and they save none.
+          shared-key: windows-app-debug
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - name: Install build dependencies
         run: npm ci
       - name: Windows tar outside the ANSI code page

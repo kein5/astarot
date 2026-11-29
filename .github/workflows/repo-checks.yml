@@ -27,6 +27,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: actionlint shellcheck zizmor gitleaks osv-scanner lychee hk
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       # The token lets zizmor ask GitHub about the actions the workflows use (impostor commits,
       # known vulnerable versions); it can read public data only.
       - name: Workflows (actionlint, zizmor)

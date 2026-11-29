@@ -39,6 +39,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: python rust
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - run: bat\build.bat
       - name: Inspect the shipped files
         shell: pwsh
