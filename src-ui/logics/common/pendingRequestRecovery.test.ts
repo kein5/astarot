@@ -142,10 +142,12 @@ test("all configured recovery reads exist in the backend mapping and have UI rou
     // The specification's endpoints: the Python backend's and the core's own.
     const mappedEndpoints = backendEndpoints();
     const settings = readFileSync(new URL("../configs/config_page_setter/ui_config_setter.ts", import.meta.url), "utf8").split("for (const setting_data")[0];
-    const routes = readFileSync(new URL("../useReceiveRoutes.ts", import.meta.url), "utf8");
+    // The UI's routes, the domains' among them (ipc/route_manifest.json, #1326).
+    const routes: unknown = JSON.parse(readFileSync(new URL("../ipc/route_manifest.json", import.meta.url), "utf8")).routes;
+    assert.ok(routes && typeof routes === "object");
     for (const read of [...Object.values(staticPendingControls).map(control => "read" in control ? control.read : undefined), ...Object.values(featureResyncReads)]) if (read) {
         assert.ok(mappedEndpoints.has(read), read);
-        assert.ok(routes.includes(`endpoint: "${read}"`), read);
+        assert.ok(Object.hasOwn(routes, read), read);
     }
     // Extract only the declarative settings fields; no React / Vite alias imports.
     for (const match of settings.matchAll(/logics_template_id: "([^"]+)"[^}]*?base_endpoint_name: "([^"]+)"/g)) {

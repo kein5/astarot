@@ -24,11 +24,7 @@ const MAKERS = ["logics/state/createDomainStore.ts", "logics/store.ts", "logics/
 // pull request of #1331, and leaves this list then.
 const NOT_YET_MOVED = [
     "logics/transcription/useRealtimeASR.ts",
-    "logics/transcription/useTranscriptionCatalog.ts",
-    "logics/translation/useTranslationCatalog.ts",
-    "logics/voice/useModelDownloads.ts",
     "logics/voice/useSpeechServers.ts",
-    "logics/voice/useVcRuntimes.ts",
     "logics/voice/useVoice.ts",
 ];
 

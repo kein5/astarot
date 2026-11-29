@@ -9,7 +9,6 @@ import type { TestContext } from "vitest";
 import { componentName, componentOf, drawWith, find, findIn, hooks, loadModule, nodesIn, treeNode, unchecked, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import { loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts";
-import { catalogAtom } from "../../../../../../logics/translation/translationCatalogState.ts";
 import * as translationCatalog from "../../../../../../logics/translation/translationCatalog.ts";
 import type { ApiItem, EngineItem, TranslationCatalog } from "../../../../../../logics/translation/translationCatalog.ts";
 import type { PendingCatalogChange } from "../../../../../../logics/translation/useTranslationCatalog.ts";
@@ -339,10 +338,12 @@ test("an API entry whose key the store did not take says how long the key lasts,
 
 test("the catalog hook makes one change at a time, keeps the answer and the code of a refusal", async () => {
     const runtime = hooks(), transport: [string, unknown][] = [];
+    const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
+        new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
     const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
         new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
-            "./translationCatalogState.ts": { catalogAtom },
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => { transport.push([endpoint, data]); return true; } }) },
+            "./translationCatalogState.ts": state,
+            "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { transport.push([endpoint, data]); return true; } },
         });
     const use = () => runtime.render(module.useTranslationCatalog);
     await use().send("/get/data/translation_catalog");

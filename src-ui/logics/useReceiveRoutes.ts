@@ -20,10 +20,10 @@ import * as main from "@logics_main";
 import * as configs from "@logics_configs";
 import * as voice from "./voice/useVoice";
 import * as speech from "./voice/useSpeechServers";
-import * as downloads from "./voice/useModelDownloads";
-import * as translationCatalog from "./translation/useTranslationCatalog";
-import * as transcriptionCatalog from "./transcription/useTranscriptionCatalog";
-import * as vcRuntimes from "./voice/useVcRuntimes";
+import { updateError as updateDownloadError } from "./voice/useModelDownloads";
+import { fail as failTranslationCatalog, send as sendTranslationCatalog } from "./translation/useTranslationCatalog";
+import { fail as failTranscriptionCatalog } from "./transcription/useTranscriptionCatalog";
+import { updateError as updateRuntimeError } from "./voice/useVcRuntimes";
 import * as flow from "./flow/useIoFlow";
 import * as gpuMemory from "./flow/useGpuMemory";
 import { _useBackendErrorHandling } from "./_useBackendErrorHandling";
@@ -133,33 +133,6 @@ const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "lo
 export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/set/data/openai_compatible_auth_key_and_url", ns: configs, hook_name: "useTranslation", method_name: "setSuccessOpenAICompatibleAuthKey", url_method_name: "updateOpenAICompatibleURL" },
     { endpoint: "/set/data/custom_whisper_auth_key_and_url", ns: configs, hook_name: "useTranscription", method_name: "setSuccessCustomWhisperAuthKey", url_method_name: "updateCustomWhisperURL" },
-    { endpoint: "/get/data/model_download_catalog", ns: downloads, hook_name: "useModelDownloads", method_name: "updateCatalog" },
-    { endpoint: "/get/data/model_download_hardware", ns: downloads, hook_name: "useModelDownloads", method_name: "updateHardware" },
-    { endpoint: "/run/refresh_model_download_hardware", ns: downloads, hook_name: "useModelDownloads", method_name: "updateHardware" },
-    { endpoint: "/get/data/model_download_state", ns: downloads, hook_name: "useModelDownloads", method_name: "updateState" },
-    { endpoint: "/run/start_model_download", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledge" },
-    // A model already on the PC, checked instead of downloaded (#1263).
-    { endpoint: "/run/check_model_download", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledge" },
-    { endpoint: "/run/cancel_model_download", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledge" },
-    { endpoint: "/run/apply_model_download", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledge" },
-    // Models the user registers under a name (#403).
-    { endpoint: "/get/data/user_models", ns: downloads, hook_name: "useModelDownloads", method_name: "updateUserModels" },
-    { endpoint: "/run/register_user_model", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledgeUserModels" },
-    { endpoint: "/run/remove_user_model", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledgeUserModels" },
-    { endpoint: "/run/apply_user_model", ns: downloads, hook_name: "useModelDownloads", method_name: "acknowledgeUserModels" },
-    // The translation catalog's two groups and the entries the user adds (#413).
-    { endpoint: "/get/data/translation_catalog", ns: translationCatalog, hook_name: "useTranslationCatalog", method_name: "updateCatalog" },
-    { endpoint: "/run/register_translation_catalog_entry", ns: translationCatalog, hook_name: "useTranslationCatalog", method_name: "acknowledge" },
-    { endpoint: "/run/remove_translation_catalog_entry", ns: translationCatalog, hook_name: "useTranslationCatalog", method_name: "acknowledge" },
-    { endpoint: "/run/use_translation_catalog_entry", ns: translationCatalog, hook_name: "useTranslationCatalog", method_name: "acknowledge" },
-    { endpoint: "/get/data/transcription_catalog", ns: transcriptionCatalog, hook_name: "useTranscriptionCatalog", method_name: "updateCatalog" },
-    { endpoint: "/run/register_transcription_catalog_entry", ns: transcriptionCatalog, hook_name: "useTranscriptionCatalog", method_name: "acknowledge" },
-    { endpoint: "/run/remove_transcription_catalog_entry", ns: transcriptionCatalog, hook_name: "useTranscriptionCatalog", method_name: "acknowledge" },
-    { endpoint: "/run/use_transcription_catalog_entry", ns: transcriptionCatalog, hook_name: "useTranscriptionCatalog", method_name: "acknowledge" },
-    { endpoint: "/get/data/vc_runtime_catalog", ns: vcRuntimes, hook_name: "useVcRuntimes", method_name: "updateCatalog" },
-    { endpoint: "/get/data/vc_runtime_state", ns: vcRuntimes, hook_name: "useVcRuntimes", method_name: "updateState" },
-    { endpoint: "/run/start_vc_runtime_setup", ns: vcRuntimes, hook_name: "useVcRuntimes", method_name: "acknowledge" },
-    { endpoint: "/run/cancel_vc_runtime_setup", ns: vcRuntimes, hook_name: "useVcRuntimes", method_name: "acknowledge" },
     { endpoint: "/get/data/speech_server_settings", ns: speech, hook_name: "useSpeechServers", method_name: "updateSettings" },
     { endpoint: "/set/data/speech_server_settings", ns: speech, hook_name: "useSpeechServers", method_name: "updateSettings" },
     { endpoint: "/get/data/speech_server_devices", ns: speech, hook_name: "useSpeechServers", method_name: "updateDevices" },
@@ -406,35 +379,9 @@ export const useReceiveRoutes = () => {
         const timer = setInterval(() => !sessionRegistry.backend_stopped && sendSpeech("/get/data/speech_server_state"), 500);
         return () => clearInterval(timer);
     }, [speechActive, sendSpeech]);
-    const { state: downloadState, hardware: modelHardware, pending: downloadPending, send: sendDownload, updateError: updateDownloadError, expireUnconfirmed: expireDownloadRequests, reset: resetDownloads, backendStopped: stopDownloadPending } = downloads.useModelDownloads();
-    useEffect(() => {
-        if (modelHardware.phase !== 'probing') return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendDownload('/get/data/model_download_hardware'), 500);
-        return () => clearInterval(timer);
-    }, [modelHardware.phase, sendDownload]);
-    const downloadActive = !!downloadPending || Object.values(downloadState.jobs).some(job => ["queued", "downloading", "verifying", "cancelling"].some(phase => phase === job.phase));
-    useEffect(() => {
-        if (!downloadActive) return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendDownload("/get/data/model_download_state"), 750);
-        return () => clearInterval(timer);
-    }, [downloadActive, sendDownload]);
-    useEffect(() => {
-        if (!downloadPending) return;
-        const timer = setTimeout(expireDownloadRequests, 10000);
-        return () => clearTimeout(timer);
-    }, [downloadPending, expireDownloadRequests]);
-    const { send: sendTranslationCatalog, fail: failTranslationCatalog, reset: resetTranslationCatalog } = translationCatalog.useTranslationCatalog();
-    const { send: sendTranscriptionCatalog, fail: failTranscriptionCatalog, reset: resetTranscriptionCatalog } = transcriptionCatalog.useTranscriptionCatalog();
-    const { state: runtimeState, pending: runtimePending, send: sendRuntime, updateError: updateRuntimeError, reset: resetRuntimes, backendStopped: stopRuntimePending } = vcRuntimes.useVcRuntimes();
-    const runtimeActive = runtimePending || Object.values(runtimeState.jobs).some(job => vcRuntimes.activeSetupPhases.some(phase => phase === job.phase));
-    useEffect(() => {
-        if (!runtimeActive) return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendRuntime("/get/data/vc_runtime_state"), 750);
-        return () => clearInterval(timer);
-    }, [runtimeActive, sendRuntime]);
     const { state: realtimeState, send: sendRealtime, updateError: updateRealtimeError, reset: resetRealtime, backendStopped: stopRealtimePending } = realtime.useRealtimeASR();
-    // The polls the domains keep while they are busy (an audition that plays, a GPU check that
-    // runs), for as long as the routes are drawn in this window.
+    // The polls the domains keep while they are busy (a download under way, an audition that plays,
+    // a GPU check that runs), for as long as the routes are drawn in this window.
     useEffect(() => startDomainPolls(getDefaultStore(), () => sessionRegistry.backend_stopped === true), []);
     // Polled while a source is asked to run, and while one is stopping (#1302): the core reports a
     // stopping session as no longer asked to run, and does not send its end. A settings change
@@ -480,9 +427,7 @@ export const useReceiveRoutes = () => {
             if (fn === undefined && method_name !== null) {
                 console.error("Method not found.", { endpoint, hook_name, method_name, result_obj, fn });
             }
-            return [endpoint, isCallable(fn)
-                ? (hook_name === "useModelDownloads" && method_name !== null && method_name.startsWith("acknowledge") ? value => fn(value, endpoint) : fn)
-                : noop];
+            return [endpoint, isCallable(fn) ? fn : noop];
         }),
         ...[...allReceivers(getDefaultStore())].map(([endpoint, receiver]): [string, (value: unknown) => void] =>
             [endpoint, value => receiver.receive(value, endpoint)]),
@@ -657,15 +602,8 @@ export const useReceiveRoutes = () => {
         }
 
         if (endpoint === "/run/initialization_complete" || (endpoint === SETTINGS_SNAPSHOT && status === 200)) {
-            resetDownloads();
-            sendDownload("/get/data/model_download_catalog");
-            sendDownload("/get/data/model_download_state");
-            sendDownload("/get/data/user_models");
-            resetTranslationCatalog();
-            sendTranslationCatalog("/get/data/translation_catalog");
-            resetTranscriptionCatalog();
-            sendTranscriptionCatalog("/get/data/transcription_catalog");
-            resetRuntimes();
+            // The domains first, as the downloads and the catalogs were: their reads go out first.
+            readyDomains(getDefaultStore());
             resetVoice();
             sendVoice("/get/data/voice_settings");
             sendVoice("/get/data/direct_voice_sources");
@@ -673,7 +611,6 @@ export const useReceiveRoutes = () => {
             sendSpeech("/get/data/speech_server_settings");
             sendSpeech("/get/data/speech_server_state");
             resetRealtime();
-            readyDomains(getDefaultStore());
             sendRealtime("/get/data/realtime_asr_settings");
             sendRealtime("/get/data/realtime_asr_state");
             sendRealtime("/get/data/realtime_asr_models");
@@ -798,8 +735,6 @@ export const useReceiveRoutes = () => {
         resetLanguageMutations();
         stopVoicePending();
         stopSpeechPending();
-        stopDownloadPending();
-        stopRuntimePending();
         stopRealtimePending();
         stopDomains(getDefaultStore());
     };
