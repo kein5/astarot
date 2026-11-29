@@ -220,7 +220,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 
 - "Used for" at the top of the Settings menu narrows the features shown to fit how the app is used (#554). Several usages can be chosen, and anything that any of them shows is shown (the union). Having none chosen is not possible.
 - Usages decide only what is shown. They do not change whether features are on, devices, audio routes or models, and they do not open the microphone.
-- The mapping between usages and what they show (main screen switches, pages in the Settings menu) is in one place in the UI, `src-ui/logics/configs/usagePresets.ts`. Appearance, Hotkeys, Updater, Advanced, Experimental and About ASTAROT are shown for every usage.
+- The mapping between usages and what they show (main screen switches, pages in the Settings menu) is in one place in the UI, `src-ui/logics/configs/usagePresets.ts`. Appearance, Hotkeys, Updater, Advanced, Experimental, About ASTAROT and Talk AI are shown for every usage. Talk AI was shown for every usage while it was an experimental feature that the user had turned on, and it stays so after it graduated with no switch (#388), so that nobody who used it loses its page.
 - Switches that are on, or are in the middle of switching on or off, are shown regardless of usage, so the way to stop a feature is never hidden. The switches for features that the first-run setup prepared are also shown while they are highlighted, until they are turned on ([UC-18](use-cases.md#uc-18-初期設定で基本機能を準備する)). Switches hidden by usage can be shown with "Other features (count)" below the row of switches. Whether they are shown is not saved and does not change settings. Hotkeys, the VR UI and the tray panel still toggle hidden switches as before.
 - Hidden pages can still be found with the settings search. A page opened from search or from a button on the main screen appears in the menu while it is open. All items inside a page are shown regardless of usage.
 - It is saved in `USAGE_PRESETS` ([Data formats and storage](data-and-persistence.md#その他)). While the value has not arrived, or when it cannot be read, nothing is hidden. A new install starts with "Basic", and an update from an earlier version starts with "Everything".
@@ -231,7 +231,8 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - Features that were prototyped on the experimental branch and passed testing on real hardware stay on the "Experimental" page in Settings until they graduate to the regular settings (Issue #361). All of them are off by default and run only when the user turns them on with the switches on the page.
 - Code that belongs to a feature runs only when the feature is on. The UI checks with `useExperimentalFeature(id)`, and the core reads `EXPERIMENTAL_FEATURES`. Both treat features not in the list and values not yet confirmed as off.
 - A switch sends only its feature's value with `/set/data/experimental_features` and shows the value confirmed by the response. It is saved immediately, and the format is in [Data formats and storage](data-and-persistence.md#その他).
-- A feature that graduates leaves the list and gets a setting of its own. Whoever had it on keeps it on: the core carries the value saved in `EXPERIMENTAL_FEATURES` over to the new setting when it loads the file. The hexagram overlay graduated this way to `TRAY_COMPANION` (#355).
+- A feature that graduates leaves the list. One that keeps a switch gets a setting of its own, and whoever had it on keeps it on: the core carries the value saved in `EXPERIMENTAL_FEATURES` over to the new setting when it loads the file. The hexagram overlay graduated this way to `TRAY_COMPANION` (#355). Talk AI (#388) graduated with no switch: its page is always in the settings, and every conversation still asks for consent first ([IPC protocol](ipc-protocol.md)).
+- No feature is in the list now. The page keeps the VR UI and the update channel, so it is not empty.
 - When there are no items, the page says that there are no features to try. These cannot be changed from the VR UI (they are not on the list of requests it may relay).
 - The VR UI is also listed on this page as a feature under test (Q-05 in #554). However, it is not put in the `EXPERIMENTAL_FEATURES` dictionary; it keeps the existing saved value `OVERLAY_VR_PANEL` and `/set/enable/overlay_vr_panel` and `/set/disable/overlay_vr_panel` as they are. The storage format does not change, so users who had it on keep it on. The action that resets the launcher position appears under it only while the VR UI is on. The "Captions and VR" page holds only a row that leads here.
 
@@ -494,7 +495,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 - 設定のメニューの最上部の「用途」で、使い方に合わせて表示する機能を絞る（#554）。用途は複数を選べ、どれかの用途が出すものを出す（和集合）。どれも選んでいない状態にはできない。
 - 用途は表示だけを決める。機能のオン・オフ、デバイス、音声経路、モデルは変えず、マイクも開かない。
-- 用途と表示するもの（メイン画面のスイッチ、設定のメニューのページ）の対応は、UIの`src-ui/logics/configs/usagePresets.ts`の1か所にある。デザイン、ホットキー、アップデート、高度な設定、実験的機能、ASTAROTについては、どの用途でも出す。
+- 用途と表示するもの（メイン画面のスイッチ、設定のメニューのページ）の対応は、UIの`src-ui/logics/configs/usagePresets.ts`の1か所にある。デザイン、ホットキー、アップデート、高度な設定、実験的機能、ASTAROTについて、おしゃべりAIは、どの用途でも出す。おしゃべりAIは、実験的機能だったころも利用者がオンにすればどの用途でも出していた。スイッチなしで卒業したあとも同じにして、使っていた人がページを見失わないようにする（#388）。
 - オンのスイッチと、オンとオフを切り替えている途中のスイッチは、用途に関係なく出す。止める手段が隠れることはない。初期設定が準備した機能のスイッチも、オンにされるまで目立たせている間は出す（[UC-18](use-cases.md#uc-18-初期設定で基本機能を準備する)）。用途で隠したスイッチは、スイッチの列の下の「ほかの機能（件数）」で出せる。出したかどうかは保存せず、設定も変えない。ホットキーとVRパネルとトレイのパネルは、隠したスイッチも今までどおり切り替える。
 - 隠したページも設定の検索で見つかる。検索やメイン画面のボタンで開いたページは、開いている間はメニューに出す。ページの中の項目は、用途に関係なくすべて出す。
 - 保存は`USAGE_PRESETS`（[データ形式と保存](data-and-persistence.md#その他)）。値がまだ届いていないときと、読めない値のときは、何も隠さない。新しく入れたときは「基本」、前の版から更新したときは「すべて表示」で始まる。
@@ -505,7 +506,8 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 - experimentalブランチで試作し、実機の確認を通った機能は、通常の設定へ卒業するまで設定の「実験的機能」ページに置く（Issue #361）。どれも既定はオフで、利用者がページのスイッチでオンにしたときだけ動く。
 - 機能に属するコードはオンのときだけ通る。UIは`useExperimentalFeature(id)`で確かめ、中核は`EXPERIMENTAL_FEATURES`を読む。どちらも一覧にない機能やまだ確認できていない値はオフとして扱う。
 - スイッチはその機能の値だけを`/set/data/experimental_features`で送り、応答で確認した値を表示する。保存は即時で、形は[データ形式と保存](data-and-persistence.md#その他)にある。
-- 卒業した機能は一覧から外し、専用の設定にする。オンにしていた人はオンのまま引き継ぐ。中核がファイルを読み込むときに、`EXPERIMENTAL_FEATURES`に保存された値を新しい設定へ移す。六芒星のオーバーレイはこの形で`TRAY_COMPANION`に卒業した（#355）。
+- 卒業した機能は一覧から外す。スイッチを残す機能は専用の設定にし、オンにしていた人はオンのまま引き継ぐ。中核がファイルを読み込むときに、`EXPERIMENTAL_FEATURES`に保存された値を新しい設定へ移す。六芒星のオーバーレイはこの形で`TRAY_COMPANION`に卒業した（#355）。おしゃべりAI（#388）はスイッチなしで卒業した。ページは設定に常にあり、対話のたびに先に同意を取ることは変わらない（[IPCプロトコル](ipc-protocol.md)）。
+- いまは一覧に機能がない。ページにはVR UIとアップデートのチャンネルが残るので、空にはならない。
 - 項目がないときは、試せる機能がないことをページに出す。VRパネルからは変えられない（中継を許す一覧に載せていない）。
 - VRパネル（VR UI）も試験中の機能として、このページに並べる（#554 の Q-05）。ただし`EXPERIMENTAL_FEATURES`の辞書には入れず、前からの保存値`OVERLAY_VR_PANEL`と`/set/enable/overlay_vr_panel`・`/set/disable/overlay_vr_panel`をそのまま使う。保存の形が変わらないので、オンにしていた人はオンのまま引き継ぐ。ランチャーの位置を戻す操作は、VRパネルがオンの間だけその下に出す。「字幕とVR」のページには、ここへ移る行だけを置く。
 
