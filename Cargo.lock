@@ -179,6 +179,7 @@ dependencies = [
  "astarot-adapters",
  "astarot-app-identity",
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",

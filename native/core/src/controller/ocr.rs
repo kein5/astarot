@@ -16,7 +16,7 @@ pub use super::messages::Guard;
 use super::routes::{Builder, OPEN, WAIT};
 use super::settings::{python_str, store, switch};
 use super::{Core, error, ok, python_float, python_int, python_round, run_endpoint};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use astarot_ocr_runtime::capture::SharedState;
 use astarot_ocr_runtime::detection::{RegionValue, Surface};
@@ -199,6 +199,20 @@ impl OcrLog for CoreLog {
     }
 }
 
+/// The code of a start chat reading refused (`ErrorCode.OCR_DISABLED_*`). Every reason has its
+/// own, so a reason added to the pipeline does not build until it has one.
+fn start_code(error: StartError) -> UiErrorCode {
+    match error {
+        StartError::EngineUnavailable => UiErrorCode::OcrDisabledEngineUnavailable,
+        StartError::ModelLoadFailed => UiErrorCode::OcrDisabledModelLoadFailed,
+        StartError::UnsupportedLanguage => UiErrorCode::OcrDisabledUnsupportedLanguage,
+        StartError::ModelMissing => UiErrorCode::OcrDisabledModelMissing,
+        StartError::WindowNotFound => UiErrorCode::OcrDisabledWindowNotFound,
+        StartError::CaptureUnavailable => UiErrorCode::OcrDisabledCaptureUnavailable,
+        StartError::Unknown => UiErrorCode::OcrDisabledUnknown,
+    }
+}
+
 fn runtime_value(status: &RuntimeStatus) -> Map<String, Value> {
     let mut map = Map::new();
     map.insert("state".into(), json!(status.state));
@@ -279,7 +293,7 @@ impl Core {
 
     /// `model.startOCRCapture`: loads the models and starts the worker. `Ok(false)` when the
     /// backend shuts down meanwhile; an error is the `OCR_DISABLED_*` reason.
-    fn start_ocr_pipeline(self: &Arc<Self>) -> Result<bool, &'static str> {
+    fn start_ocr_pipeline(self: &Arc<Self>) -> Result<bool, UiErrorCode> {
         let ocr = &self.ocr;
         if ocr.shutting_down() {
             return Ok(false);
@@ -290,19 +304,19 @@ impl Core {
         }
         if let Some(pipeline) = running.pipeline.as_mut().filter(|p| p.is_alive()) {
             // False while the previous stop still waits for its worker.
-            return pipeline.start().map_err(StartError::code);
+            return pipeline.start().map_err(start_code);
         }
         let config = self.config();
         let language = config.get_str("OCR_SOURCE_LANGUAGE");
         let log = self.ocr_log();
         if !astarot_ocr_runtime::languages::is_supported(&language) {
             self.step("OCR: the source language is not selected or not supported, refusing to start");
-            return Err(StartError::UnsupportedLanguage.code());
+            return Err(start_code(StartError::UnsupportedLanguage));
         }
         let platform = Arc::clone(&self.services().ocr);
         if !platform.engine_available() {
             self.step("OCR pipeline: engine unavailable, refusing to start");
-            return Err(StartError::EngineUnavailable.code());
+            return Err(start_code(StartError::EngineUnavailable));
         }
         let detector = self.ocr_detector();
         let detector_key = detector.as_ref().map(|d| d.settings());
@@ -345,7 +359,7 @@ impl Core {
             Err(reason) => {
                 running.pipeline = None;
                 *ocr.handle.lock().unwrap() = None;
-                Err(reason.code())
+                Err(start_code(reason))
             }
         }
     }
@@ -397,7 +411,7 @@ impl Core {
     /// `model.setOCRSourceLanguage`: stored while stopped (missing files are reported at the
     /// start); while running, the reader is loaded first and the worker swaps it. Never
     /// downloads. `Ok(false)` once the backend shuts down.
-    fn set_ocr_language(&self, language: &str) -> Result<bool, &'static str> {
+    fn set_ocr_language(&self, language: &str) -> Result<bool, UiErrorCode> {
         if self.ocr.shutting_down() {
             return Ok(false);
         }
@@ -406,10 +420,10 @@ impl Core {
             return Ok(false);
         }
         if astarot_ocr_runtime::languages::resolve_model_spec(language).is_none() {
-            return Err(StartError::UnsupportedLanguage.code());
+            return Err(start_code(StartError::UnsupportedLanguage));
         }
         if let Some(pipeline) = running.pipeline.as_mut().filter(|p| p.is_alive()) {
-            pipeline.apply_config(Settings::default(), Some(language.to_string())).map_err(StartError::code)?;
+            pipeline.apply_config(Settings::default(), Some(language.to_string())).map_err(start_code)?;
             if self.ocr.shutting_down() {
                 return Ok(false);
             }
@@ -547,7 +561,7 @@ fn region(core: &Arc<Core>, key: &'static str) -> impl Fn(&Value) -> Reply + Sen
         };
         match core.config().set(key, value) {
             Ok(value) => ok(value),
-            Err(_) => error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get(key)),
+            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().get(key)),
         }
     }
 }
@@ -560,7 +574,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             let title = python_str(data).trim().to_string();
             match core.config().set("OCR_WINDOW_TITLE", json!(title)) {
                 Ok(value) => ok(value),
-                Err(_) => error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get("OCR_WINDOW_TITLE")),
+                Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().get("OCR_WINDOW_TITLE")),
             }
         }
     };
@@ -570,7 +584,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         ("/set/data/ocr_min_confidence", "OCR_MIN_CONFIDENCE"),
         ("/set/data/ocr_bubble_min_text_length", "OCR_BUBBLE_MIN_TEXT_LENGTH"),
     ] {
-        b.add(endpoint, OPEN, then_update(core, store(core, key, "VALIDATION_CONFIG_VALUE_INVALID")));
+        b.add(endpoint, OPEN, then_update(core, store(core, key, UiErrorCode::ValidationConfigValueInvalid)));
     }
     b.add("/set/data/ocr_capture_region", OPEN, then_update(core, region(core, "OCR_CAPTURE_REGION")));
     b.add("/set/data/ocr_vr_capture_region", OPEN, then_update(core, region(core, "OCR_VR_CAPTURE_REGION")));
@@ -610,7 +624,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let previous = core.config().get("OCR_SOURCE_LANGUAGE");
         let language = python_str(data);
         if !astarot_ocr_runtime::languages::selectable_languages().contains(&language.as_str()) {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", previous);
+            return error(UiErrorCode::ValidationConfigValueInvalid, previous);
         }
         match core.set_ocr_language(&language) {
             Ok(true) => ok(core.config().get("OCR_SOURCE_LANGUAGE")),

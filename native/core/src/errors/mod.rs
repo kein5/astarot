@@ -1,91 +1,23 @@
-//! The error codes the backend answers with ([`src-python/errors.py`]).
+//! The error codes the backend answers and reports with ([`src-python/errors.py`]).
 //!
-//! An expected failure answers with status 400 and a body built here:
+//! The codes and what is known of each are one table, [`UiErrorCode`] of `astarot-error-codes`
+//! (`native/error-codes`, #1350); this module answers and reports with them. An expected failure
+//! answers with status 400 and a body built here:
 //! `{"error_code", "message", "data", "details", "category", "severity"}`. `data` is the value
 //! the UI rolls back to. The codes, their default English messages and their categories are a
 //! contract with the UI (`src-ui/logics/_useBackendErrorHandling.ts`) and with
-//! `docs/spec/reference/error-codes.md`.
+//! `docs/spec/reference/error-codes.md`; their wire strings never change. Why a failure happened
+//! goes to the diagnostic log alone, as a [`DiagnosticCause`] ([`crate::log::Log::diagnostic`]).
 //!
 //! [`src-python/errors.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/errors.py
 
-mod table;
-
+pub use astarot_error_codes::{Area, Body, Category, Detail, DiagnosticCause, Family, Metadata, Severity, StatusClass, UiErrorCode};
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Category {
-    Auth,
-    Connection,
-    Device,
-    General,
-    Model,
-    ObsBrowserSource,
-    Ocr,
-    Transcription,
-    Translation,
-    Validation,
-    Vrc,
-    Websocket,
-    Weight,
-}
-
-impl Category {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Category::Auth => "auth",
-            Category::Connection => "connection",
-            Category::Device => "device",
-            Category::General => "general",
-            Category::Model => "model",
-            Category::ObsBrowserSource => "obs_browser_source",
-            Category::Ocr => "ocr",
-            Category::Transcription => "transcription",
-            Category::Translation => "translation",
-            Category::Validation => "validation",
-            Category::Vrc => "vrc",
-            Category::Websocket => "websocket",
-            Category::Weight => "weight",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Severity {
-    Warning,
-    Error,
-    Critical,
-}
-
-impl Severity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Severity::Warning => "warning",
-            Severity::Error => "error",
-            Severity::Critical => "critical",
-        }
-    }
-}
-
-/// One error code and what the UI shows for it.
-#[derive(Debug)]
-pub struct CodeInfo {
-    pub code: &'static str,
-    pub category: Category,
-    pub message: &'static str,
-    pub severity: Severity,
-    pub user_action_required: bool,
-    /// False for a code that answers an expected state; it is not sent as a usage event.
-    pub reported: bool,
-}
-
-/// Every code, in the order of `ERROR_METADATA` (the order of the specification's table).
-pub fn codes() -> &'static [CodeInfo] {
-    table::CODES
-}
-
-pub fn info(code: &str) -> Option<&'static CodeInfo> {
-    table::CODES.iter().find(|info| info.code == code)
+/// The codes answered with the full error body, in the order of the specification's table.
+pub fn codes() -> impl Iterator<Item = UiErrorCode> {
+    UiErrorCode::ALL.iter().copied().filter(|code| code.body().is_some())
 }
 
 /// Where usage events learn of an error code (`register_error_report_hook`).
@@ -118,27 +50,24 @@ pub fn clear_report_hooks() {
 }
 
 /// Tells the hooks, without answering the UI (`report_error_code`).
-pub fn report(code: &str) {
-    if code.is_empty() {
-        return;
-    }
+pub fn report(code: UiErrorCode) {
     let hooks: Vec<ReportHook> = HOOKS.lock().unwrap().iter().map(|(_, hook)| Arc::clone(hook)).collect();
     for hook in hooks {
-        hook(code);
+        hook(code.as_str());
     }
 }
 
 /// A 400 answer: `VRCTError.create_error_response`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ErrorReply {
-    pub code: &'static str,
+    pub code: UiErrorCode,
     pub data: Value,
     pub details: Map<String, Value>,
     pub message: Option<String>,
 }
 
 impl ErrorReply {
-    pub fn new(code: &'static str, data: Value) -> Self {
+    pub fn new(code: UiErrorCode, data: Value) -> Self {
         Self { code, data, details: Map::new(), message: None }
     }
 
@@ -154,72 +83,39 @@ impl ErrorReply {
         self
     }
 
-    /// The body of the answer. An unknown code is described as `GENERAL_UNKNOWN`, as in Python.
+    /// The body of the answer. A code without the full body's fields (a voice failure) is
+    /// described as `GENERAL_UNKNOWN`, as Python described a code it did not know.
     pub fn body(&self) -> Value {
-        let info = info(self.code).or_else(|| info("GENERAL_UNKNOWN")).expect("GENERAL_UNKNOWN is listed");
+        let body = self.code.body().or_else(|| UiErrorCode::GeneralUnknown.body()).expect("GENERAL_UNKNOWN has the full body");
         json!({
-            "error_code": self.code,
-            "message": self.message.clone().unwrap_or_else(|| info.message.to_string()),
+            "error_code": self.code.as_str(),
+            "message": self.message.clone().unwrap_or_else(|| body.default_message.to_string()),
             "data": self.data,
             "details": Value::Object(self.details.clone()),
-            "category": info.category.as_str(),
-            "severity": info.severity.as_str(),
+            "category": body.category.as_str(),
+            "severity": body.severity.as_str(),
         })
     }
 
     /// Builds the body and reports the code to the hooks, unless the code is an expected state.
     pub fn into_body(self) -> Value {
-        let reported = info(self.code).is_none_or(|info| info.reported);
-        if reported {
+        if self.code.metadata().reported_to_telemetry {
             report(self.code);
         }
         self.body()
     }
 }
 
-/// The failures a voice feature reports by a fixed lowercase code (`REPORTED_FAILURES`).
-pub fn reported_failure_code(area: &str, code: &str) -> Option<&'static str> {
-    let (codes, other): (&[&'static str], Option<&'static str>) = match area {
-        "speech_server" => (
-            &[
-                "speech_server_out_of_memory", "speech_server_device_failed", "speech_server_vulkan_missing",
-                "speech_server_start_timeout", "speech_server_exited", "speech_server_launch_failed",
-                "speech_server_protocol", "speech_server_readiness", "speech_server_model_tasks",
-                "speech_server_low_latency_requires_gpu_irodori", "speech_bundle_missing_or_invalid",
-                "speech_server_cleanup_unconfirmed",
-            ],
-            Some("speech_server_failed_other"),
-        ),
-        "voice_conversion" => (
-            &[
-                "vc_capture_overrun", "vc_capture_invalid", "vc_capture_failed", "vc_worker_eof", "vc_worker_failed",
-                "vc_gpu_unavailable", "vc_sink_changed", "vc_output_failed", "source_bridge_output_failed",
-                "source_bridge_capture_failed",
-            ],
-            Some("voice_conversion_failed_other"),
-        ),
-        "realtime" => (
-            &[
-                "realtime_session_failed", "realtime_capture_failed", "realtime_capture_stop_failed", "realtime_asr_timeout",
-                "asr_capture_start_timeout", "asr_capture_stream_create_failed",
-            ],
-            Some("realtime_failed_other"),
-        ),
-        "tts" => (
-            &[
-                "first_audio_timeout", "request_timeout", "transport_error", "audio_output_error", "output_missing",
-                "output_disconnected", "output_stalled", "output_failed", "output_drain_timeout", "truncated_pcm",
-                "truncated_http", "empty_pcm", "speech_server_not_ready",
-            ],
-            None,
-        ),
-        _ => return None,
-    };
-    codes.iter().find(|listed| **listed == code).copied().or(other)
+/// The code a voice feature reports a failure by (`REPORTED_FAILURES`): its own code when it is
+/// one of the area's ([`UiErrorCode::area`]), else the area's code for other failures
+/// ([`Area::other`]). `None` for an area that does not report, and for speech's other failures.
+pub fn reported_failure(area: &str, code: &str) -> Option<UiErrorCode> {
+    let area = Area::from_name(area)?;
+    UiErrorCode::from_wire(code).filter(|known| known.area() == Some(area)).or(area.other())
 }
 
 pub fn report_failure(area: &str, code: &str) {
-    if let Some(reported) = reported_failure_code(area, code) {
+    if let Some(reported) = reported_failure(area, code) {
         report(reported);
     }
 }

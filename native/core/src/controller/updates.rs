@@ -26,7 +26,7 @@
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok, ok_true};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::truthy;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -165,8 +165,8 @@ impl Core {
                 .unwrap_or(UpdateOutcome::DownloadFailed);
                 let code = match outcome {
                     UpdateOutcome::Launched => return,
-                    UpdateOutcome::VerifyFailed => "UPDATE_SOFTWARE_VERIFY",
-                    UpdateOutcome::DownloadFailed => "UPDATE_SOFTWARE_DOWNLOAD",
+                    UpdateOutcome::VerifyFailed => UiErrorCode::UpdateSoftwareVerify,
+                    UpdateOutcome::DownloadFailed => UiErrorCode::UpdateSoftwareDownload,
                 };
                 if !core.shutdown_requested() {
                     core.notify_error(endpoint, ErrorReply::new(code, json!(target_version)));

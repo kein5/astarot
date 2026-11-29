@@ -42,6 +42,8 @@ astarot-adapters = { path = "../adapters" }
 # The audio devices. Without the `pipewire` feature below, Linux lists no devices: the tests
 # build that way and need no PipeWire; the application turns it on.
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
+# The error codes the core answers and reports with, and the causes it logs (#1350).
+astarot-error-codes = { path = "../error-codes" }
 # The OpenVR client library the packages ship (shipped_libraries.rs); the overlay depends on it too.
 astarot-openvr-client = { path = "../openvr-client" }
 astarot-ops = { path = "../ops" }

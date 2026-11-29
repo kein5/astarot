@@ -8,7 +8,7 @@
 
 use super::Core;
 use crate::dispatch::{Dispatcher, Routes};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{RETIRED_TRANSLATION_WEIGHTS, RETIRED_TRANSLATION_WEIGHT_RESET, TRANSLATION_WEIGHTS};
 use serde_json::{Map, Value, json};
 
@@ -186,7 +186,7 @@ impl Core {
         let config = self.config();
         let weight = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
         if !config.get_bool("CTRANSLATE2_LICENSE_NOTICE_SHOWN") && non_commercial(&weight) {
-            let error = ErrorReply::new("WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", json!({ "weight_type": weight, "license": "CC-BY-NC-4.0" }));
+            let error = ErrorReply::new(UiErrorCode::WeightCtranslate2NonCommercialNotice, json!({ "weight_type": weight, "license": "CC-BY-NC-4.0" }));
             self.run(400, super::run_endpoint("ctranslate2_license_notice"), error.into_body());
             let _ = config.set("CTRANSLATE2_LICENSE_NOTICE_SHOWN", json!(true));
         }
@@ -200,10 +200,10 @@ impl Core {
         }
         for key in config.invalid_saved_api_urls() {
             let (endpoint, code) = match key.as_str() {
-                "LMSTUDIO_URL" => ("/set/data/lmstudio_url", "CONNECTION_LMSTUDIO_URL_INVALID"),
-                "OLLAMA_URL" => ("/set/data/ollama_url", "CONNECTION_OLLAMA_URL_INVALID"),
-                "OPENAI_COMPATIBLE_URL" => ("/set/data/openai_compatible_url", "CONNECTION_OPENAI_COMPATIBLE_URL_INVALID"),
-                _ => ("/set/data/custom_whisper_url", "CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID"),
+                "LMSTUDIO_URL" => ("/set/data/lmstudio_url", UiErrorCode::ConnectionLmstudioUrlInvalid),
+                "OLLAMA_URL" => ("/set/data/ollama_url", UiErrorCode::ConnectionOllamaUrlInvalid),
+                "OPENAI_COMPATIBLE_URL" => ("/set/data/openai_compatible_url", UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid),
+                _ => ("/set/data/custom_whisper_url", UiErrorCode::ConnectionTranscriptionCustomUrlInvalid),
             };
             self.notify_error(endpoint, ErrorReply::new(code, json!("")));
         }
@@ -223,7 +223,7 @@ impl Core {
         let kind = config.secret_store().kind();
         config.set_secret_callback(std::sync::Arc::new(move |operation, entries, reason| {
             let data = json!({ "operation": operation, "entries": entries, "reason": reason, "store": kind });
-            let body = ErrorReply::new("SECRET_STORE_FAILED", data).into_body();
+            let body = ErrorReply::new(UiErrorCode::SecretStoreFailed, data).into_body();
             output.answer(400, Some(super::run_endpoint("secret_store_failed")), &body);
         }));
         self.step("End Initialization");

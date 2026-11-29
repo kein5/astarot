@@ -13,7 +13,7 @@ use super::messages::{REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
 use super::{Core, ok};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -399,7 +399,7 @@ impl Core {
 
     fn vad_unavailable(&self, source: Source, reason: &str) {
         self.step(&format!("{}: the VAD cannot use the speech.cpp server ({reason}); phrases are cut by volume", source.as_str()));
-        let error = ErrorReply::new("VAD_UNAVAILABLE", json!({ "source": source.as_str() })).details(json!({ "reason": reason }));
+        let error = ErrorReply::new(UiErrorCode::VadUnavailable, json!({ "source": source.as_str() })).details(json!({ "reason": reason }));
         self.notify_error(super::run_endpoint("vad_unavailable"), error);
     }
 
@@ -1378,7 +1378,7 @@ impl Core {
 
 /// `_realtimeNotReady`: `details.reason` names the missing piece.
 fn not_ready(source: Source, reason: &str) -> ErrorReply {
-    let code = if source == Source::Mic { "TRANSCRIPTION_SEND_NOT_READY" } else { "TRANSCRIPTION_RECEIVE_NOT_READY" };
+    let code = if source == Source::Mic { UiErrorCode::TranscriptionSendNotReady } else { UiErrorCode::TranscriptionReceiveNotReady };
     ErrorReply::new(code, json!(false)).details(json!({ "reason": reason }))
 }
 

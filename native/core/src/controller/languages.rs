@@ -10,7 +10,7 @@
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
 use super::{Core, ok};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{self, transcription};
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
@@ -228,7 +228,7 @@ impl Core {
             if !unique.is_empty() {
                 let weight = if engine == LOCAL_ENGINE { config.get("CTRANSLATE2_WEIGHT_TYPE") } else { Value::Null };
                 let error = ErrorReply::new(
-                    "TRANSLATION_LANGUAGE_UNSUPPORTED",
+                    UiErrorCode::TranslationLanguageUnsupported,
                     json!({ "engine": engine, "weight_type": weight, "languages": unique }),
                 );
                 self.notify_error(super::run_endpoint("translation_language_unsupported"), error);
@@ -365,7 +365,7 @@ pub fn set_languages(core: &Core, key: &str, value: &Value) -> Reply {
     {
         let _guard = core.language_lock.lock().unwrap();
         if core.config().set(key, value.clone()).is_err() {
-            return super::error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get(key));
+            return super::error(UiErrorCode::ValidationConfigValueInvalid, core.config().get(key));
         }
     }
     core.cancel_mic_voice();

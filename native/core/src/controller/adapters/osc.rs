@@ -13,6 +13,7 @@ use super::{Adapters, port_of};
 use crate::config::schema::is_valid_port;
 use crate::controller::routes::{Builder, OPEN, WAIT};
 use crate::controller::{error, ok, ok_true};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::net::IpAddr;
@@ -74,7 +75,7 @@ impl Adapters {
         let _control = self.osc_control.lock().unwrap();
         // Python's ip_address also takes an integer; the handler then fails to open it.
         let Some(ip) = data.as_str().filter(|ip| valid_ip(ip)).map(str::to_string) else {
-            let code = if data.is_u64() { "VALIDATION_CANNOT_SET_IP" } else { "VALIDATION_INVALID_IP" };
+            let code = if data.is_u64() { UiErrorCode::ValidationCannotSetIp } else { UiErrorCode::ValidationInvalidIp };
             return error(code, self.config.get("OSC_IP_ADDRESS"));
         };
         let changed = self.change_destination(|osc| osc.set_ip_address(&ip), &ip, None);
@@ -84,7 +85,7 @@ impl Adapters {
                 ok(self.config.get("OSC_IP_ADDRESS"))
             }
             // The handler already went back to the previous destination.
-            Err(_) => error("VALIDATION_CANNOT_SET_IP", self.config.get("OSC_IP_ADDRESS")),
+            Err(_) => error(UiErrorCode::ValidationCannotSetIp, self.config.get("OSC_IP_ADDRESS")),
         };
         self.publish_osc_readiness(false);
         reply
@@ -92,7 +93,7 @@ impl Adapters {
 
     fn set_osc_port(self: &Arc<Self>, data: &Value) -> Reply {
         if !is_valid_port(data) {
-            return error("VALIDATION_OSC_PORT_INVALID", self.config.get("OSC_PORT"));
+            return error(UiErrorCode::ValidationOscPortInvalid, self.config.get("OSC_PORT"));
         }
         let port = port_of(data);
         let _control = self.osc_control.lock().unwrap();
@@ -262,7 +263,7 @@ impl Adapters {
     /// could not be opened), as a refused change would tell it.
     pub(super) fn notify_osc_startup(&self) {
         if self.osc_unopened.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            let body = crate::errors::ErrorReply::new("VALIDATION_CANNOT_SET_IP", self.config.get("OSC_IP_ADDRESS")).into_body();
+            let body = crate::errors::ErrorReply::new(UiErrorCode::ValidationCannotSetIp, self.config.get("OSC_IP_ADDRESS")).into_body();
             self.run(400, "/set/data/osc_ip_address", body);
         }
     }
@@ -369,7 +370,7 @@ impl Adapters {
             let ready = self.osc().is_some_and(|osc| osc.query_enabled());
             self.with_mute(|state| {
                 if !ready {
-                    return Err(error("VRC_MIC_MUTE_SYNC_OSC_DISABLED", self.config.get("VRC_MIC_MUTE_SYNC")));
+                    return Err(error(UiErrorCode::VrcMicMuteSyncOscDisabled, self.config.get("VRC_MIC_MUTE_SYNC")));
                 }
                 if self.config.get_bool("VRC_MIC_MUTE_SYNC") {
                     return Ok(None);

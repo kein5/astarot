@@ -26,6 +26,7 @@
 
 use super::routes::{Builder, OPEN};
 use super::{Core, error, ok};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use astarot_vr_overlay::registration::{self, Install, Registration, Want};
 use astarot_vr_overlay::runtime::{ApplicationError, Vr};
@@ -170,17 +171,17 @@ impl Core {
     /// `/set/enable/steamvr_auto_launch` and `/set/disable/steamvr_auto_launch`.
     fn set_steamvr_auto_launch(&self, on: bool) -> Reply {
         match self.ask_steamvr(Some(Want::AutoLaunch(on))) {
-            Ok(AutoLaunch::Unsupported) => error("STEAMVR_AUTO_LAUNCH_UNAVAILABLE", AutoLaunch::Unsupported.to_json()),
+            Ok(AutoLaunch::Unsupported) => error(UiErrorCode::SteamvrAutoLaunchUnavailable, AutoLaunch::Unsupported.to_json()),
             Ok(state) => {
                 self.step(&format!("SteamVR auto-launch {}", if on { "on" } else { "off" }));
                 ok(state.to_json())
             }
-            Err((Unasked::NotRunning, state)) => error("STEAMVR_AUTO_LAUNCH_UNAVAILABLE", state.to_json()),
+            Err((Unasked::NotRunning, state)) => error(UiErrorCode::SteamvrAutoLaunchUnavailable, state.to_json()),
             Err((unasked, _)) => {
                 self.log_unasked("change", &unasked);
                 // What SteamVR holds after the failed change, to show instead.
                 let now = self.ask_steamvr(None).unwrap_or_else(|(_, state)| state);
-                error("STEAMVR_AUTO_LAUNCH_FAILED", now.to_json())
+                error(UiErrorCode::SteamvrAutoLaunchFailed, now.to_json())
             }
         }
     }
