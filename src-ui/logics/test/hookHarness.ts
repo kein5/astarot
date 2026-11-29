@@ -10,6 +10,7 @@ import * as settingsWindowModule from "../common/settingsWindow.ts";
 import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
+import * as avatarParametersModule from "../avatarParameters/avatarParameters.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -306,6 +307,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "breakPoint")) return breakPointModule;
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
+    // The avatar link's parts and helpers (#382): pure, but for the main window's handler
+    // (avatarControlActions), which a test sets itself.
+    if (named(name, "avatarParameters")) return avatarParametersModule;
     if (named(name, "useTauriListener") || named(name, "useLatestAsync")) {
         const built = named(name, "useTauriListener") ? hooksOfWindows.useTauriListener : hooksOfWindows.useLatestAsync;
         return run(built, dependency => {

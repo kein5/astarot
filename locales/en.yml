@@ -1152,6 +1152,54 @@ config_page:
         section_label_elsewhere: "Set on other pages"
         tts_output_pointer: "Where speech is played so that it reaches VRChat's microphone."
         tts_output_action: "Choose the output"
+        # The avatar link (#382): parameters between ASTAROT and your own avatar, over OSC.
+        avatar_parameters:
+            label: "Avatar parameters"
+            enabled:
+                label: "Link with your avatar's parameters"
+                lead: "Your avatar needs parameters made for ASTAROT, under the names below."
+                desc: "ASTAROT sends your avatar whether speech is being read aloud and with which emotion, and whether translation and the voice changer are on. The buttons of your avatar's menu can switch translation, text to speech and the single-line captions, and choose the languages. Values go to the OSC destination. The buttons work only while VRChat runs on your PC and OSCQuery is on."
+            speech:
+                label: "Send speech"
+                desc: "While text to speech is heard, the speaking parameter is on. The emotion parameter is the number of the first Irodori-TTS emoji in the text read aloud (the smiling face is 32), and 0 without one, so the same emoji sets the voice and the expression."
+            state:
+                label: "Send the app's state"
+                desc: "Whether translation is on and whether the voice changer (RVC) is running."
+            controls:
+                label: "Let the avatar's buttons work ASTAROT"
+                desc: "A button that goes from off to on works its switch once. What your avatar sends while it loads does nothing."
+            names:
+                speaking:
+                    label: "Speaking"
+                    desc: "Bool. On while text to speech is heard."
+                emotion:
+                    label: "Emotion"
+                    desc: "Int. The number of the Irodori-TTS emoji, 0 to 39."
+                translating:
+                    label: "Translating"
+                    desc: "Bool. On while translation is on."
+                rvc:
+                    label: "Voice changer"
+                    desc: "Bool. On while the voice changer is running."
+                toggle_translation:
+                    label: "Button: translation"
+                    desc: "Bool or int. Switches translation."
+                toggle_tts:
+                    label: "Button: text to speech"
+                    desc: "Bool or int. Switches text to speech."
+                toggle_captions:
+                    label: "Button: single-line captions"
+                    desc: "Bool or int. Switches the single-line captions in VR."
+                your_language:
+                    label: "Buttons: your language"
+                    desc: "The start of the name. A button named this, a slash and a language tag chooses your language, such as \"ASTAROT/Lang/Mine/ja-JP\" for Japanese."
+                target_language:
+                    label: "Buttons: their language"
+                    desc: "The start of the name. A button named this, a slash and a language tag chooses the other person's language, such as \"ASTAROT/Lang/Theirs/en-US\" for English."
+            errors:
+                too_long: "This name is too long. Keep it to {{max}} characters."
+                characters: "A name may have letters, digits, _, -, . and / only."
+                slash: "A name cannot start or end with /, or have two / in a row."
 
     ocr:
         section_title: "Chat reading (OCR)"

@@ -186,8 +186,9 @@ const pageParts = (source: string, name: string) => {
 test("IA-03: the VRChat page keeps the chatbox in sight; what is set once, and the rows to the pages that hold VRChat's other settings, are in 「詳細設定」", () => {
     const { outside, fold } = pageParts(read("vrchat/Vrchat.tsx"), "Vrchat");
     assert.deepEqual(outside, ["VrchatPresence", "SendMessageToVrcContainer", "SendOnlyTranslatedMessagesContainer", "ChatReadingPointer"]);
+    // The avatar parameters (#382) need an avatar made for them: set once, in the fold.
     assert.deepEqual(fold, ["EnableNotificationVrcSfxContainer", "SendReceivedMessageToVrcContainer", "VrcMicMuteSyncContainer",
-        "SendMessageFormatPartsContainer", "ReceivedMessageFormatPartsContainer", "PagePointer", "VoiceRouteSummary", "PagePointer"]);
+        "AvatarParametersContainer", "SendMessageFormatPartsContainer", "ReceivedMessageFormatPartsContainer", "PagePointer", "VoiceRouteSummary", "PagePointer"]);
     // The voice route and the speech output have one place each; this page only leads there.
     const source = read("vrchat/Vrchat.tsx");
     assert.doesNotMatch(source, /<VoiceRouteSettings|<TtsOutputDeviceSettings/);

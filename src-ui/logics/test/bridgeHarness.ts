@@ -205,6 +205,7 @@ export const loadBridgeRoutes = async (
         "./transcription/useTranscriptionCatalog": { useTranscriptionCatalog: () => feature({ catalog: null, pending: null, fail: noop }) },
         "./flow/useIoFlow": { useIoFlow: () => feature({}) },
         "./flow/useGpuMemory": { useGpuMemory: () => feature({}) },
+        "./avatarParameters/useAvatarParameterControl.ts": { useAvatarParameterControl: () => ({ runAvatarParameterControl: noop }) },
         "./_useBackendErrorHandling": errors,
         "./configs/config_page_setter/ui_config_setter": settings,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },

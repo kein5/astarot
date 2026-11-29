@@ -4,6 +4,7 @@ import { createAtomWithHook } from "@store";
 import type { AtomState } from "@store";
 import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
+import { DEFAULT_AVATAR_PARAMETERS } from "../../avatarParameters/avatarParameters.ts";
 
 import {
     ctranslate2_weight_type_status,
@@ -1221,6 +1222,16 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "custom",
         logics_template_id: "get_only",
         base_endpoint_name: "vrchat_osc_presence",
+    },
+    // The avatar link (#382, logics/avatarParameters/avatarParameters.ts): what goes to the user's
+    // own avatar and what its buttons do. A set names what it changes.
+    {
+        Category: "Others",
+        Base_Name: "AvatarParameters",
+        default_value: DEFAULT_AVATAR_PARAMETERS,
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "avatar_parameters",
     },
     {
         Category: "Others",

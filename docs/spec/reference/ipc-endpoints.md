@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（`useReceiveRoutes.ts`の静的ルートと`ui_config_setter.ts`の定義から生成）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（520件: 削除 13、取得 230、実行 54、有効化 47、無効化 49、設定 127）
+## 要求（522件: 削除 13、取得 231、実行 54、有効化 47、無効化 49、設定 128）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -117,6 +117,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | 取得 | 可 | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | 設定 | 可 | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/avatar_parameters` | 取得 | 可 | useOthers.updateFromBackendAvatarParameters |  |
+| `/set/data/avatar_parameters` | 設定 | 可 | useOthers.setSuccessAvatarParameters |  |
 | `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
 | `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
 | `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |
@@ -538,7 +540,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/settings_snapshot` | 実行 | 待つ | （受け取るだけ） |  |
 
 
-## 通知（中核からUIへ、92件）
+## 通知（中核からUIへ、93件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。
 
@@ -636,6 +638,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
 
 ## UIに受信先がないエンドポイント（16件）

@@ -12,6 +12,7 @@ import type { SettingLogicsTemplateId } from "../../common/initializationFields.
 import type { TelemetryPreview } from "../../common/telemetryRows.ts";
 import type { ExperimentalFeatureValues } from "../experimentalFeatures.ts";
 import type { ThemeSetting } from "../../theme/themes.ts";
+import type { AvatarParameters } from "../../avatarParameters/avatarParameters.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
@@ -251,6 +252,8 @@ export interface SettingValues {
     // "found", "not_found" or "unknown"; null until asked.
     VrchatOscPresence: string | null;
     EnableVrcMicMuteSync: boolean;
+    // The avatar link (#382): its switches and each part's parameter name.
+    AvatarParameters: AvatarParameters;
     EnableSendMessageToVrc: boolean;
     EnableNotificationVrcSfx: boolean;
     EnableSendReceivedMessageToVrc: boolean;

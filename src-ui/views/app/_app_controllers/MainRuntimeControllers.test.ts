@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, nodesIn } from "../../../logics/test/hookHarness.ts";
 
-const ALWAYS = ["StartPythonController", "WindowCloseController", "GlobalHotKeyController", "QuickChatController", "CaptionOverlayController",
+const ALWAYS = ["StartPythonController", "WindowCloseController", "GlobalHotKeyController", "QuickChatController", "AvatarParametersController", "CaptionOverlayController",
     "CompanionController", "IoFlowController", "ConfigPageCloseTriggerController", "VrPanelSyncController", "OcrSharedWindowController",
     "SettingsWindowController", "AppUpdateController"];
 const SWITCHES = ["SwitchBlocksController", "MicCaptureWaitController", "VrVoiceControlsController"];

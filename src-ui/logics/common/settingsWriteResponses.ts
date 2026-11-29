@@ -12,7 +12,7 @@ const SET_NAMES = [
     "obs_browser_source_port", "obs_browser_source_max_messages", "obs_browser_source_display_duration",
     "obs_browser_source_fadeout_duration", "obs_browser_source_font_size", "obs_browser_source_font_color",
     "obs_browser_source_font_outline_thickness", "obs_browser_source_font_outline_color", "rvc_block_ms",
-    "path_logs", "llm_translation_temperature", "llm_translation_instructions", "talk_ai_local_url",
+    "path_logs", "llm_translation_temperature", "llm_translation_instructions", "talk_ai_local_url", "avatar_parameters",
 ] as const;
 const RUN_ENDPOINTS = [
     // A new connection key: the button says it is done only when the backend says so.

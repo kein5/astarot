@@ -3,6 +3,7 @@ import { useIsSoftwareUpdating, WindowCloseController } from "@logics_common";
 import { StartPythonController } from "./StartPythonController";
 import { GlobalHotKeyController } from "./GlobalHotKeyController";
 import { QuickChatController } from "./QuickChatController";
+import { AvatarParametersController } from "./AvatarParametersController";
 import { CaptionOverlayController } from "./CaptionOverlayController";
 import { CompanionController } from "./CompanionController";
 import { IoFlowController } from "./IoFlowController";
@@ -35,6 +36,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <WindowCloseController />
             <GlobalHotKeyController />
             <QuickChatController />
+            <AvatarParametersController />
             <CaptionOverlayController />
             <CompanionController />
             <IoFlowController />
