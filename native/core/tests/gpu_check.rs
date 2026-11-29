@@ -33,10 +33,9 @@ impl Bundle {
 
     fn services(&self) -> Services {
         let exe = Self::exe_in(self.dir.path());
-        Services {
-            speech_server_launch: Arc::new(move |_| Launch::fixed(exe.clone())),
-            ..Setup::default().services
-        }
+        Setup::default().services.with(|s| {
+            s.speech_server_launch = Arc::new(move |_| Launch::fixed(exe.clone()));
+        })
     }
 }
 
@@ -189,10 +188,9 @@ fn a_check_stops_when_asked_and_only_one_runs_at_a_time() {
 #[test]
 fn without_a_speech_build_the_check_fails_with_its_code() {
     let models = Models::new();
-    let services = Services {
-        speech_server_launch: Arc::new(|_| Launch::fixed(std::env::temp_dir().join("no-such-speech-build.exe"))),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.speech_server_launch = Arc::new(|_| Launch::fixed(std::env::temp_dir().join("no-such-speech-build.exe")));
+    });
     let ui = Ui::with(Setup { services, saved: Some(json!({ "SPEECH_SERVER_SETTINGS": models.settings("tts", "asr") })), ..Setup::default() });
     ui.ready();
     ui.ok("/run/start_gpu_check", None);

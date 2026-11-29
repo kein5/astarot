@@ -14,7 +14,7 @@
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 use super::routes::{Builder, OPEN};
-use super::{Core, Services, ok};
+use super::{Core, OpsPorts, ok};
 use crate::config::Environment;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
@@ -38,17 +38,17 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long shutdown waits for a download, an apply or a probe (`close(timeout=2)`).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Makes the download manager of a root ([`Services::model_downloads`]).
+/// Makes the download manager of a root ([`OpsPorts::model_downloads`]).
 pub type DownloadsSource = Arc<dyn Fn(&Path) -> Result<Downloads, Error> + Send + Sync>;
-/// Finds the bundled speech.cpp ([`Services::speech_binary`]).
+/// Finds the bundled speech.cpp ([`OpsPorts::speech_binary`]).
 pub type SpeechBinary = Arc<dyn Fn(&Environment) -> Result<PathBuf, String> + Send + Sync>;
 
-/// The default [`Services::model_downloads`]: the reviewed catalog over the public transport.
+/// The default [`OpsPorts::model_downloads`]: the reviewed catalog over the public transport.
 pub(crate) fn default_downloads(root: &Path) -> Result<Downloads, Error> {
     Downloads::new(root)
 }
 
-/// The default [`Services::speech_binary`]: the checked speech.cpp of the app's bundle
+/// The default [`OpsPorts::speech_binary`]: the checked speech.cpp of the app's bundle
 /// (`runtime.bundled_binary`, `<resources>/build/speechcpp`). With both Linux builds it is the
 /// Vulkan build when it lists its devices on this PC, else the CPU build, so that the probe
 /// sees the devices a server can use.
@@ -80,15 +80,15 @@ pub(crate) struct Ops {
 }
 
 impl Ops {
-    fn new(env: &Environment, services: &Services) -> Self {
+    fn new(env: &Environment, ports: &OpsPorts) -> Self {
         // Next to config.json, as Python's `Path(config_path).parent / 'downloaded_models'`;
         // chat reading finds the OCR models there too.
         let root = env.state_dir.join("downloaded_models");
-        let downloads = (services.model_downloads)(&root).expect("the reviewed catalog is valid");
-        let (source, env_copy) = (Arc::clone(&services.speech_binary), env.clone());
+        let downloads = (ports.model_downloads)(&root).expect("the reviewed catalog is valid");
+        let (source, env_copy) = (Arc::clone(&ports.speech_binary), env.clone());
         let binary: BinarySource = Arc::new(move || source(&env_copy));
         let hardware = HardwareProbe::new(Arc::clone(&binary), PROBE_TIMEOUT);
-        let telemetry = (services.telemetry)();
+        let telemetry = (ports.telemetry)();
         telemetry.set_hardware_source(Arc::new(move || {
             let binary = binary().ok();
             Some(astarot_ops::telemetry::hardware::cached(binary.as_deref(), astarot_ops::telemetry::hardware::TIMEOUT))
@@ -118,7 +118,7 @@ impl Drop for Ops {
 impl Core {
     /// Made on first use, so that a run that never asks touches nothing.
     pub(crate) fn ops(&self) -> &Ops {
-        self.ops.get_or_init(|| Ops::new(self.config().environment(), self.services()))
+        self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops))
     }
 
     /// Stops the downloads and the probe at shutdown: every owner is told first, then each is
@@ -165,7 +165,7 @@ impl Core {
         let _held = ops.apply_lock.lock().unwrap();
         let config = self.config();
         if rvc {
-            if !(self.services().model_target_idle)("rvc") {
+            if !(self.services().ops.model_target_idle)("rvc") {
                 return Err(Error::Code("model_target_busy"));
             }
             // Under the voice settings' lock, refused while a conversion runs (`voice`).
@@ -180,7 +180,7 @@ impl Core {
             let running = astarot_speech_server::settings::Profile::from_name(server).is_ok_and(|p| self.speech_servers().is_running(p));
             // Realtime recognition listening on the bundled server keeps its model in use.
             let recognizing = profile == "asr" && self.realtime_uses_bundled_server();
-            if running || recognizing || !(self.services().model_target_idle)(profile) || !self.voice_target_idle(profile) {
+            if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
                 return Err(Error::Code("model_target_busy"));
             }
             let mut settings = config.get("SPEECH_SERVER_SETTINGS");

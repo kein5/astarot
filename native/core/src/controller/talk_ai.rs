@@ -55,6 +55,9 @@ struct State {
     id: u64,
     local: bool,
     audio: Option<Arc<audio::Audio>>,
+    /// The hold on the microphone while the audio is sent ([`super::microphone`]): let go with
+    /// the audio.
+    microphone: Option<super::microphone::TalkLease>,
     screen: Option<Arc<screen::Screen>>,
     phase: &'static str,
     error: Option<&'static str>,
@@ -94,17 +97,10 @@ impl State {
         if let Some(audio) = self.audio.take() {
             audio.stop();
         }
+        self.microphone = None;
         if let Some(screen) = self.screen.take() {
             screen.stop();
         }
-    }
-}
-
-impl Session {
-    pub(super) fn owns_microphone(&self) -> bool {
-        self.state
-            .as_ref()
-            .is_some_and(|state| state.lock().unwrap().audio.is_some())
     }
 }
 
@@ -140,7 +136,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let url = if local {
         core.config().get("TALK_AI_LOCAL_URL")
     } else {
-        json!(core.services().talk_cloud_url)
+        json!(core.services().talk_ai.cloud_url)
     };
     // Consent is tied to the actual destination and is supplied anew for every start.
     if data["provider"] != provider
@@ -163,6 +159,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
         local,
         audio: None,
+        microphone: None,
         screen: None,
         phase: "connecting",
         error: None,
@@ -267,7 +264,7 @@ fn set_key(core: &Core, data: &Value) -> Reply {
 
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
-        { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_cloud_url },
+        { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
         { "id": "vllm_omni", "name": "vLLM-Omni", "vision": false, "cloud": false, "destination": core.config().get("TALK_AI_LOCAL_URL"),
           "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }
     ])));

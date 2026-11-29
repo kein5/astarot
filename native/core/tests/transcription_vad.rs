@@ -22,7 +22,6 @@ use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_transcription::capture::Source;
 use astarot_transcription::vad::{Segmenter, Vad, VadEngine};
 
@@ -71,13 +70,12 @@ fn start(saved: Value, vad: Option<Vad>, realtime: impl FnOnce(&FakeAsr) -> Valu
     saved["SELECTED_TRANSCRIPTION_ENGINE"] = json!("Groq_Whisper");
     saved["TRANSCRIPTION_AUTH_KEYS"] = json!({ "Groq_Whisper": KEY, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null });
     saved["REALTIME_ASR_SETTINGS"] = realtime(&asr);
-    let services = Services {
-        audio: audio.platform(),
-        transcription_capture: capture.factory(),
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        vad,
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.audio = audio.platform();
+        s.transcription.capture = capture.factory();
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        s.transcription.vad = vad;
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Windows, ..Setup::default() });
     ui.ready();
     Run { ui, capture, asr }
@@ -254,17 +252,16 @@ fn a_recording_with_the_vad_starts_the_bundled_server_and_stops_it_after() {
             "REALTIME_ASR_SETTINGS": realtime, "SPEECH_SERVER_SETTINGS": speech_settings,
         });
         let fake = env!("CARGO_BIN_EXE_fake-speech-core");
-        let services = Services {
-            audio: audio.platform(),
-            transcription_capture: capture.factory(),
-            transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-            speech_server_launch: Arc::new(move |_| {
+        let services = Setup::default().services.with(|s| {
+            s.audio = audio.platform();
+            s.transcription.capture = capture.factory();
+            s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+            s.speech_server_launch = Arc::new(move |_| {
                 let mut launch = astarot_speech_server::server::Launch::fixed(fake);
                 launch.start_timeout = std::time::Duration::from_secs(10);
                 launch
-            }),
-            ..Setup::default().services
-        };
+            });
+        });
         let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Windows, ..Setup::default() });
         ui.ready();
         let asr_state = || ui.ok("/get/data/speech_server_state", None)["asr"]["state"].as_str().unwrap_or("").to_string();

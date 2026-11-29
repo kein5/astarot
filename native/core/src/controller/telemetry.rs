@@ -20,7 +20,7 @@ use std::path::PathBuf;
 pub const NOTICE_VERSION: i64 = 1;
 
 /// `ASTAROT_TELEMETRY=off` (any case, spaces around it ignored): the default of
-/// [`super::Services::telemetry_forced_off`].
+/// [`super::OpsPorts::telemetry_forced_off`].
 pub(crate) fn forced_off_by(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim().eq_ignore_ascii_case("off"))
 }
@@ -37,7 +37,7 @@ pub(crate) fn forced_off_from_environment() -> bool {
 
 impl Core {
     fn telemetry_forced_off(&self) -> bool {
-        (self.services().telemetry_forced_off)()
+        (self.services().ops.telemetry_forced_off)()
     }
 
     fn telemetry_notice_answered(&self) -> bool {

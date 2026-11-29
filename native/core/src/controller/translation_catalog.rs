@@ -201,7 +201,7 @@ impl Core {
             .map(|id| {
                 // A built-in weight keeps what start-up and the downloads found.
                 let present = if id.starts_with("user:") || before.get(id).is_none() {
-                    (self.services().translation_weight_available)(id) || super::translation::default_weight_available(env, id)
+                    (self.services().translation.weight_available)(id) || super::translation::default_weight_available(env, id)
                 } else {
                     before[id] == true
                 };

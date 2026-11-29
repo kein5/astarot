@@ -77,14 +77,13 @@ fn start(saved: Value, receive_fails: bool) -> Run {
     let mic = Mic::default();
     let held = Arc::clone(&mic.held);
     let stopped = Arc::clone(&mic.stopped);
-    let services = Services {
-        osc,
-        vrc_mic_mute: Arc::new(move |on| held.lock().unwrap().push(on)),
-        stop_mic_transcription: Arc::new(move || {
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = osc;
+        s.adapters.mic_mute.held_back = Arc::new(move |on| held.lock().unwrap().push(on));
+        s.adapters.mic_mute.sync_lost = Arc::new(move || {
             stopped.fetch_add(1, Ordering::SeqCst);
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
     ui.ready();
     Run { ui, opened, mic }
@@ -102,7 +101,7 @@ fn typing_reaches_vrchat_and_turning_sending_off_ends_it() {
     // The real link of the adapters crate.
     let ui = Ui::with(Setup {
         saved: Some(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port })),
-        services: Services { osc: Services::default().osc, ..Setup::default().services },
+        services: Setup::default().services.with(|s| s.adapters.osc = Services::default().adapters.osc),
         ..Setup::default()
     });
     ui.ready();
@@ -210,7 +209,7 @@ fn only_an_indicator_the_app_turned_on_is_turned_off() {
     let (socket, port) = vrchat();
     let ui = Ui::with(Setup {
         saved: Some(json!({ "OSC_IP_ADDRESS": DESTINATION, "OSC_PORT": port, "SEND_MESSAGE_TO_VRC": false })),
-        services: Services { osc: Services::default().osc, ..Setup::default().services },
+        services: Setup::default().services.with(|s| s.adapters.osc = Services::default().adapters.osc),
         ..Setup::default()
     });
     ui.ready();
@@ -283,7 +282,7 @@ fn a_saved_destination_that_cannot_be_opened_falls_back_to_this_pc_and_is_report
     });
     let ui = Ui::with(Setup {
         saved: Some(json!({ "OSC_IP_ADDRESS": UNOPENABLE, "OSC_PORT": 9000 })),
-        services: Services { osc, ..Setup::default().services },
+        services: Setup::default().services.with(|s| s.adapters.osc = osc),
         ..Setup::default()
     });
     ui.ready();

@@ -5,8 +5,8 @@
 //! notifications.
 //!
 //! What reaches outside the process (the screen, the VR runtime, ONNX Runtime and the model
-//! files) goes through [`OcrPlatform`] in [`Services::ocr`](super::Services::ocr). Recognised
-//! lines leave through [`Services::ocr_message`](super::Services::ocr_message) to the message
+//! files) goes through [`OcrPlatform`] in [`OcrPorts::platform`](super::OcrPorts::platform). Recognised
+//! lines leave through [`OcrPorts::delivery`](super::OcrPorts::delivery) to the message
 //! pipeline; nothing here logs them.
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
@@ -247,7 +247,7 @@ impl Core {
     }
 
     fn ocr_readers(&self) -> Arc<dyn ReaderFactory> {
-        Arc::clone(self.ocr.readers.get_or_init(|| self.services().ocr.readers(&self.ocr_model_root())))
+        Arc::clone(self.ocr.readers.get_or_init(|| self.services().ocr.platform.readers(&self.ocr_model_root())))
     }
 
     /// `_ocrChatboxDetector`: used when the switch is on and the download is there.
@@ -255,7 +255,7 @@ impl Core {
         if self.config().get("OCR_USE_CHATBOX_DETECTOR") != json!(true) {
             return None;
         }
-        self.services().ocr.detector(&self.ocr_model_root(), &self.ocr_log())
+        self.services().ocr.platform.detector(&self.ocr_model_root(), &self.ocr_log())
     }
 
     fn ocr_regions(&self) -> (RegionValue, RegionValue) {
@@ -287,7 +287,7 @@ impl Core {
             language: message.language.clone().filter(|l| !l.is_empty()),
             id: format!("transcription-ocr-{}", message.segment_id),
         };
-        (self.services().ocr_message)(self, &line, &current);
+        (self.services().ocr.delivery)(self, &line, &current);
         current()
     }
 
@@ -313,7 +313,7 @@ impl Core {
             self.step("OCR: the source language is not selected or not supported, refusing to start");
             return Err(start_code(StartError::UnsupportedLanguage));
         }
-        let platform = Arc::clone(&self.services().ocr);
+        let platform = Arc::clone(&self.services().ocr.platform);
         if !platform.engine_available() {
             self.step("OCR pipeline: engine unavailable, refusing to start");
             return Err(start_code(StartError::EngineUnavailable));
@@ -458,7 +458,7 @@ impl Core {
     /// `getOcrReadiness`: what chat reading still needs (models, window). Probing finds the
     /// window but captures nothing.
     fn ocr_readiness(&self) -> Value {
-        let platform = &self.services().ocr;
+        let platform = &self.services().ocr.platform;
         let config = self.config();
         let capture = match platform.probe_capture(&config.get_str("OCR_WINDOW_TITLE"), self.ocr_log()) {
             CaptureStatus::Ok => "ok",
@@ -500,7 +500,7 @@ impl Core {
                 SharedState::Ended => "ended",
             })),
         );
-        map.insert("available_sources".into(), json!(self.services().ocr.available_sources(self.ocr_log())));
+        map.insert("available_sources".into(), json!(self.services().ocr.platform.available_sources(self.ocr_log())));
         map.extend(runtime_value(&runtime));
         Value::Object(map)
     }

@@ -17,14 +17,13 @@ use astarot_speech_server::server::Launch;
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech-core");
 
 fn fake_services() -> Services {
-    Services {
-        speech_server_launch: Arc::new(|_| {
+    common::Setup::default().services.with(|s| {
+        s.speech_server_launch = Arc::new(|_| {
             let mut launch = Launch::fixed(FAKE);
             launch.start_timeout = Duration::from_secs(10);
             launch
-        }),
-        ..common::Setup::default().services
-    }
+        });
+    })
 }
 
 /// Model files in a folder of their own, and the markers the stand-in leaves next to them.
@@ -454,15 +453,14 @@ fn bundled_services(dir: &Path, layout: &[(&str, &str, &[&str])]) -> Services {
     let pins: astarot_speech_server::bundle::Pins = pins.into();
     // The core's own order: the Vulkan build's folder, then the CPU build's.
     let folders: Vec<PathBuf> = astarot_core::controller::speech::BUNDLES.iter().map(|relative| dir.join(relative.trim_start_matches("build/"))).collect();
-    Services {
-        speech_server_launch: Arc::new(move |_| {
+    common::Setup::default().services.with(|s| {
+        s.speech_server_launch = Arc::new(move |_| {
             let mut launch = Launch::bundles(folders.clone());
             launch.pins = Arc::clone(&pins);
             launch.start_timeout = Duration::from_secs(10);
             launch
-        }),
-        ..common::Setup::default().services
-    }
+        });
+    })
 }
 
 /// Starts the Japanese server with `device` saved, waits until it is ready and returns its

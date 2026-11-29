@@ -58,26 +58,25 @@ impl Default for Setup {
             // translation providers never leave this PC: a saved key is not sent anywhere. No
             // audio device is listed or watched. No VR runtime: a SteamVR that does not run, and
             // no VR panel page.
-            services: Services {
-                osc: fake_osc::factory(false).0,
-                translation_transport: astarot_translation::http::loopback_only(),
-                transcription_transport: astarot_translation::http::loopback_only(),
-                translation_endpoints: astarot_translation::providers::Endpoints::all_at("http://provider.invalid"),
-                audio: fake_audio::FakeAudio::new().platform(),
-                vr: Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default()),
-                vr_panel_surface: None,
-                steamvr_poll: Duration::from_millis(20),
+            services: Services::default().with(|s| {
+                s.adapters.osc = fake_osc::factory(false).0;
+                s.translation.transport = astarot_translation::http::loopback_only();
+                s.transcription.transport = astarot_translation::http::loopback_only();
+                s.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
+                s.audio = fake_audio::FakeAudio::new().platform();
+                s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+                s.vr.panel_surface = None;
+                s.vr.steamvr_poll = Duration::from_millis(20);
                 // No real microphone or speaker, and no recognition service beyond this PC.
-                transcription_capture: fake_capture::FakeCapture::new().factory(),
-                transcription_endpoints: astarot_transcription::providers::Endpoints::all_at("http://provider.invalid"),
+                s.transcription.capture = fake_capture::FakeCapture::new().factory();
+                s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
                 // No speech output, microphone, gate or worker runtime of the PC.
-                voice: fake_voice::FakeVoice::new().platform(),
+                s.voice = fake_voice::FakeVoice::new().platform();
                 // The app's key store over `secrets.json`, with a stand-in for the OS store that
                 // lives as long as the test process: keys survive a restart in the same folder,
                 // and the PC's own credentials are never touched.
-                secret_store: shared_vault().system_source(),
-                ..Services::default()
-            },
+                s.secret_store = shared_vault().system_source();
+            }),
             watchdog: None,
             grace: Duration::from_secs(5),
             startup_limit: None,
