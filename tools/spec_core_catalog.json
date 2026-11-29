@@ -1737,6 +1737,46 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_gemini_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_voice",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_gemini_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_voice",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_gemini_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_gemini_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/talk_ai_local_url",
       "wait_for_init": false,
       "immediate": false
@@ -4368,6 +4408,21 @@
       "key": "TALK_AI_PROVIDER",
       "kind": "saved",
       "default": "openai"
+    },
+    {
+      "key": "TALK_AI_GEMINI_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_VOICE",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_INSTRUCTIONS",
+      "kind": "saved",
+      "default": ""
     },
     {
       "key": "TALK_AI_LOCAL_URL",

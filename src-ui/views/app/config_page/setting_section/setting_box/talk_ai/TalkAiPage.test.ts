@@ -12,11 +12,12 @@ import type { TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
 // settings and the shared rows, which keep their props.
 
 const t = (key: string) => key;
-const provider = (id: string, cloud: boolean, vision = true): TalkProvider => ({ id, name: id, vision, cloud, destination: cloud ? "wss://api" : "ws://127.0.0.1:8091",
-    recommended_model: null, minimum_gpu_memory_gib: null, recommended_gpu_memory_gib: null });
+const provider = (id: string, cloud: boolean, vision = true, model: string | null = null): TalkProvider => ({ id, name: id, vision, cloud,
+    destination: cloud ? "wss://api" : "ws://127.0.0.1:8091", recommended_model: null, minimum_gpu_memory_gib: null, recommended_gpu_memory_gib: null,
+    model, direct_client: id === "gemini" });
 const CATALOG = [provider("openai", true), provider("omni", false)];
 
-async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chosen = "openai") {
+async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chosen = "openai", saved: Record<string, unknown> = {}) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const keys: (string | null)[] = [];
@@ -30,7 +31,10 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@logics_configs": {
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: async () => {}, currentTalkAiLocalUrl: setting("ws://127.0.0.1:8091/v1/realtime"),
                 setTalkAiLocalUrl: async () => {}, currentTalkAiScreenIntervalMs: setting(1000), setTalkAiScreenIntervalMs: async () => {},
-                currentTalkAiScreenLongEdge: setting(1024), setTalkAiScreenLongEdge: async () => {}, currentTalkAiScreenDetail: setting("auto"), setTalkAiScreenDetail: async () => {} }),
+                currentTalkAiScreenLongEdge: setting(1024), setTalkAiScreenLongEdge: async () => {}, currentTalkAiScreenDetail: setting("auto"), setTalkAiScreenDetail: async () => {},
+                currentTalkAiGeminiModel: setting(saved.gemini_model ?? ""), setTalkAiGeminiModel: async () => {},
+                currentTalkAiVoice: setting(saved.voice ?? ""), setTalkAiVoice: async () => {},
+                currentTalkAiInstructions: setting(saved.instructions ?? ""), setTalkAiInstructions: async () => {} }),
             useSaveButtonLogic: (request: { variable: unknown }) => ({ variable: request.variable, onChangeFunction: "change", saveFunction: "save", leaveFunction: "leave", revert: "revert", error: null }),
         },
         "@ui_configs": { openai_auth_key_url: "https://platform.openai.com/api-keys" },
@@ -140,7 +144,7 @@ test("the conversation and the screen come first, and the partners' fold opens w
     const order = (nodes: TreeNode[]) => nodes.map(node => node.props?.["data-setting-id"]).filter(id => typeof id === "string" && id.startsWith("talk_ai"));
     const page = await talkPage(context);
     const nodes = page.tree();
-    assert.deepEqual(order(nodes), ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_key"]);
+    assert.deepEqual(order(nodes), ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_key", "talk_ai_behavior"]);
     const fold = nodes.find(node => node.type === "setup");
     assert.ok(fold);
     assert.deepEqual([fold.props.title, fold.props.needed, fold.props.status], ["talk_ai.providers.title", true, "talk_ai.providers.status"]);
@@ -213,4 +217,37 @@ test("the screen's interval, size and detail are folded under a line of the valu
     assert.deepEqual(labels(fold), ["talk_ai.screen.interval.label", "talk_ai.screen.long_edge.label", "talk_ai.screen.detail.label"]);
     const outside = labels(screen).filter(label => !labels(fold).includes(label));
     assert.deepEqual(outside, ["talk_ai.screen.source.label"]);
+});
+
+// #1504 (PR #1497 ★4): Gemini Live needs its own key and a model the user names; its card says how
+// it is reached, and its key and model are set under the API group. The voice and the instructions
+// are folded, with a line that says what is in use.
+test("Gemini Live has its own key and a named model, and the voice and instructions are folded", async context => {
+    const withGemini = (model: string) => [...CATALOG, provider("gemini", true, true, model)];
+    const state = async (view: Partial<TalkView>, model: string) => {
+        const nodes = (await talkPage(context, { catalog: withGemini(model), ...view }, "openai")).tree();
+        const card = nodes.find(node => node.props?.["data-catalog-item"] === "gemini");
+        assert.ok(card);
+        return { nodes, card, state: findIn(card, node => node.type === "catalog-state").props.children };
+    };
+    assert.equal((await state({ key: { configured: true, stored: true } }, "")).state, "talk_ai.state.not_set", "the OpenAI key is not Gemini's");
+    assert.equal((await state({ geminiKey: { configured: true, stored: true } }, "")).state, "talk_ai.state.no_model");
+    const ready = await state({ geminiKey: { configured: true, stored: true } }, "live-model");
+    assert.equal(ready.state, "talk_ai.state.key_set");
+    assert.ok(find(ready.card, node => node.type === "dd" && node.props.children === "talk_ai.fact.direct_client"), "how it is reached");
+    assert.ok(find(ready.card, node => node.type === "dd" && node.props.children === "live-model"));
+    const api = ready.nodes.find(node => node.props?.["data-catalog-group"] === "api");
+    assert.ok(api);
+    const ground = findIn(api, node => node.props?.["data-settings-group"] === true);
+    assert.deepEqual(nodesIn(ground).filter(node => ["KeyRow", "GeminiModelRow"].includes(componentName(node) ?? ""))
+        .map(node => [componentName(node), node.props.slot ?? "openai"]), [["KeyRow", "openai"], ["KeyRow", "gemini"], ["GeminiModelRow", "openai"]]);
+    // The voice and the instructions, folded under a line of what is in use.
+    const behavior = ready.nodes.find(node => node.props?.["data-setting-id"] === "talk_ai_behavior");
+    assert.ok(behavior);
+    const fold = findIn(behavior, node => node.type === "setup");
+    assert.deepEqual([fold.props.title, fold.props.status], ["talk_ai.behavior.title", "talk_ai.behavior.status"]);
+    assert.deepEqual(nodesIn(fold).filter(node => node.type === "entry").map(node => node.props.setting_id), ["talk_ai.voice", "talk_ai.instructions"]);
+    // Chosen without its model, Start says what it waits for.
+    const waiting = (await talkPage(context, { catalog: withGemini(""), geminiKey: { configured: true, stored: true } }, "gemini")).tree();
+    assert.ok(waiting.some(node => node.props?.children === "talk_ai.start_needs_model"));
 });

@@ -761,7 +761,12 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
         key("TALK_AI_SCREEN_DETAIL", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("auto" | "low" | "high")))),
-        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni")))),
+        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini")))),
+        // Talk AI's model for Gemini Live, its voice and its instructions (#1504): empty is the
+        // service's own (none for the model, which a start then asks for).
+        key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_model))),
+        key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
+        key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
         // What the settings menu and the main switches show (#554). It changes no feature.
         immediate("USAGE_PRESETS", usage_presets()),
@@ -1058,6 +1063,9 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_SCREEN_LONG_EDGE", json!(1024)),
         ("TALK_AI_SCREEN_DETAIL", json!("auto")),
         ("TALK_AI_LOCAL_URL", json!("ws://127.0.0.1:8000/v1/realtime")),
+        ("TALK_AI_GEMINI_MODEL", json!("")),
+        ("TALK_AI_VOICE", json!("")),
+        ("TALK_AI_INSTRUCTIONS", json!("")),
         // A new install starts with the basic features; an update shows all (Config::migrate_usage_presets).
         ("USAGE_PRESETS", json!(["basic"])),
         ("CATALOG_LAYOUT", json!("grid")),

@@ -19,7 +19,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-const URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+/// The Gemini Developer API's Live endpoint: the destination a user consents to.
+pub const URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 /// The model and optional persona settings for a Gemini Live session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +36,12 @@ pub struct Settings {
 /// hand has no effect.
 pub fn start(key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
     start_at(URL.into(), Network::SystemProxy, Duration::from_secs(10), key, settings, on_update)
+}
+
+/// [`start`] at another address and network: the app passes [`URL`] and the system's proxy, and its
+/// tests a loopback service.
+pub fn start_to(url: String, network: Network, key: Key, settings: Settings, on_update: OnUpdate) -> Talk {
+    start_at(url, network, Duration::from_secs(10), key, settings, on_update)
 }
 
 fn start_at(url: String, network: Network, wait: Duration, key: Key, settings: Settings, on_update: OnUpdate) -> Talk {

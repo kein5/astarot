@@ -10,6 +10,7 @@ import { openai_auth_key_url } from "@ui_configs";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import type { TalkView } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
+import type { KeySlot } from "../../../../../../logics/talk_ai/talkView.ts";
 import {
     DETAIL_CHOICES, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, isActive, isScreenSource, seconds, virtualMicDevice,
 } from "../../../../../../logics/talk_ai/talkAi.ts";
@@ -71,6 +72,7 @@ export const TalkAi = () => {
                 <Conversation onStart={() => setConsenting(true)} />
                 <ScreenSharing />
                 <Providers onStart={() => setConsenting(true)} />
+                <Behavior />
                 {consenting && selected && <TalkAiConsentDialog provider={selected} output={view.output}
                     device={view.output === "virtual_mic" ? virtualMic : null} onClose={() => setConsenting(false)} />}
             </div>
@@ -88,19 +90,34 @@ const useSelected = (view: TalkView): TalkProvider | null => {
 // A conversation is open or being opened or closed: what it was started with is not changed then.
 const useLocked = (view: TalkView) => isActive(view.status) || (view.pending !== null && view.pending !== "key");
 
-const usable = (item: TalkProvider, key: TalkKey | null) => !item.cloud || key?.configured === true;
+// The key a cloud entry needs: Gemini Live has its own (#1504).
+const keyOf = (item: TalkProvider, view: Pick<TalkView, "key" | "geminiKey">): TalkKey | null => item.id === "gemini" ? view.geminiKey : view.key;
+// A cloud entry needs its key, and a model when it takes one (Gemini Live, #1504).
+const missing = (item: TalkProvider, view: Pick<TalkView, "key" | "geminiKey">): "key" | "model" | null =>
+    !item.cloud ? null : keyOf(item, view)?.configured !== true ? "key" : item.model === "" ? "model" : null;
+const usable = (item: TalkProvider, view: Pick<TalkView, "key" | "geminiKey">) => missing(item, view) === null;
 
 // Whether a start can be asked for now: a partner that is set up, and no conversation open or on its way.
 const useCanStart = (view: TalkView, selected: TalkProvider | null) =>
-    selected !== null && usable(selected, view.key) && !useLocked(view);
+    selected !== null && usable(selected, view) && !useLocked(view);
 
 // What a card says of its entry (#1524): "Ready" is never said, since nothing was checked before a
 // start. An API with its key says the key is set; a server of one's own says its address is set,
 // not that it answers. The badge's look repeats the words (catalogLayout.tsx).
-type CardState = "in_use" | "key_set" | "address_set" | "not_set";
-const cardState = (item: TalkProvider, selected: boolean, key: TalkKey | null): CardState =>
-    !usable(item, key) ? "not_set" : selected ? "in_use" : item.cloud ? "key_set" : "address_set";
-const CARD_LOOKS: Readonly<Record<CardState, string>> = { in_use: "in_use", key_set: "ready", address_set: "address_set", not_set: "not_set" };
+type CardState = "in_use" | "key_set" | "address_set" | "not_set" | "no_model";
+const cardState = (item: TalkProvider, selected: boolean, view: Pick<TalkView, "key" | "geminiKey">): CardState => {
+    const lacking = missing(item, view);
+    if (lacking) return lacking === "key" ? "not_set" : "no_model";
+    return selected ? "in_use" : item.cloud ? "key_set" : "address_set";
+};
+const CARD_LOOKS: Readonly<Record<CardState, string>> = { in_use: "in_use", key_set: "ready", address_set: "address_set", not_set: "not_set", no_model: "not_set" };
+// What a disabled Start waits for: the key, or Gemini Live's model (#1504).
+const startNeeds = (item: TalkProvider, view: Pick<TalkView, "key" | "geminiKey">): string | null => {
+    const lacking = missing(item, view);
+    if (lacking === "model") return "talk_ai.start_needs_model";
+    if (lacking === "key") return item.id === "gemini" ? "talk_ai.start_needs_gemini_key" : "talk_ai.start_needs_key";
+    return null;
+};
 
 // Whom to talk with and how to reach it, set once (PR #1497 ★3): a setup fold whose line names the
 // partner and what is set, open while the partner chosen is not set up.
@@ -110,9 +127,9 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
     const layout = useCatalogLayout();
     const selected = useSelected(view);
     const catalog = view.catalog;
-    const ready = selected !== null && usable(selected, view.key);
+    const ready = selected !== null && usable(selected, view);
     const status = selected
-        ? t("talk_ai.providers.status", { name: selected.name, state: t(`talk_ai.state.${cardState(selected, false, view.key)}`) })
+        ? t("talk_ai.providers.status", { name: selected.name, state: t(`talk_ai.state.${cardState(selected, false, view)}`) })
         : undefined;
     return (
         <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status} needed={catalog !== null && !ready}>
@@ -132,7 +149,13 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
                             <CatalogList layout={layout}>
                                 {items.map(item => <ProviderCard key={item.id} item={item} selected={selected?.id === item.id} layout={layout} onStart={onStart} />)}
                             </CatalogList>
-                            <div data-settings-group>{group === "api" ? <KeyRow /> : <LocalUrlRow />}</div>
+                            <div data-settings-group>{group === "api"
+                                ? <>
+                                    {items.some(item => item.id === "openai") && <KeyRow />}
+                                    {/* Gemini Live's own key and the model the user names (#1504). */}
+                                    {items.some(item => item.id === "gemini") && <><KeyRow slot="gemini" /><GeminiModelRow /></>}
+                                </>
+                                : <LocalUrlRow />}</div>
                         </div>;
                     })}
             </section>
@@ -148,7 +171,8 @@ const ProviderCard = ({ item, selected, layout, onStart }: { item: TalkProvider;
     const { currentTalkAiProvider, setTalkAiProvider } = useTalkAi();
     const locked = useLocked(view);
     const canStart = useCanStart(view, selected ? item : null);
-    const state = cardState(item, selected, view.key);
+    const state = cardState(item, selected, view);
+    const key = keyOf(item, view);
     const badges = <>
         <Badge>{t(item.cloud ? "talk_ai.badge.cloud" : "talk_ai.badge.local")}</Badge>
         <Badge tone={item.vision ? "active" : undefined}>{t(item.vision ? "talk_ai.badge.vision" : "talk_ai.badge.voice_only")}</Badge>
@@ -168,8 +192,12 @@ const ProviderCard = ({ item, selected, layout, onStart }: { item: TalkProvider;
             {item.minimum_gpu_memory_gib !== null && <div><dt>{t("talk_ai.fact.gpu")}</dt>
                 <dd>{t("talk_ai.fact.gpu_value", { minimum: item.minimum_gpu_memory_gib, recommended: item.recommended_gpu_memory_gib ?? item.minimum_gpu_memory_gib })}</dd></div>}
             {/* Where the key is kept, once there is one: a missing key is the card's state (#1266 K-5). */}
-            {item.cloud && view.key?.configured && <div><dt>{t("talk_ai.fact.key")}</dt><dd>{t(keyState(view.key))}</dd></div>}
+            {item.cloud && key?.configured && <div><dt>{t("talk_ai.fact.key")}</dt><dd>{t(keyState(key))}</dd></div>}
+            {/* The model the user named (Gemini Live, #1504). */}
+            {item.model !== null && <div><dt>{t("talk_ai.fact.model_named")}</dt><dd>{item.model || t("talk_ai.gemini_model.none")}</dd></div>}
             {item.cloud && <div><dt>{t("talk_ai.fact.cost")}</dt><dd>{t("talk_ai.fact.cost_value")}</dd></div>}
+            {/* ADR-018, 4: Google means it for a server's connections; the app connects from the PC. */}
+            {item.direct_client && <div><dt>{t("talk_ai.fact.connection")}</dt><dd>{t("talk_ai.fact.direct_client")}</dd></div>}
         </dl></CatalogFacts>
         {/* A missing key is said by the card's state and by why Start waits, not again here (#1266 K-5). */}
         <CardFooter>
@@ -186,22 +214,25 @@ const ProviderCard = ({ item, selected, layout, onStart }: { item: TalkProvider;
 const keyState = (key: TalkKey | null): string => key === null ? "common.loading"
     : !key.configured ? "talk_ai.key.none" : key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
 
-// The OpenAI key. It is only written: the core never gives it back, so the field starts empty and
-// the line under the label says where a kept one is. It saves by itself (#1111, #1266 K-1): Enter,
-// or focus leaving the field, keeps what was typed; Remove forgets the kept key. Both end a
-// conversation in progress, so they wait until it ends.
-const KeyRow = () => {
+// An API key: OpenAI's, or Gemini Live's (#1504). It is only written: the core never gives it back,
+// so the field starts empty and the line under the label says where a kept one is. It saves by
+// itself (#1111, #1266 K-1): Enter, or focus leaving the field, keeps what was typed; Remove forgets
+// the kept key. Both end a conversation in progress, so they wait until it ends.
+const KeyRow = ({ slot = "openai" }: { slot?: KeySlot }) => {
     const { t } = useI18n();
     const { view, setKey } = useTalkAiSession();
     const [value, setValue] = useState("");
     const locked = useLocked(view);
     const busy = view.pending === "key";
-    const keyError = view.error?.endpoint === "/set/data/talk_ai_auth_key" ? view.error.code : null;
+    const gemini = slot === "gemini";
+    const kept = gemini ? view.geminiKey : view.key;
+    const words = gemini ? "talk_ai.key_gemini" : "talk_ai.key";
+    const keyError = view.error?.endpoint === (gemini ? "/set/data/talk_ai_gemini_auth_key" : "/set/data/talk_ai_auth_key") ? view.error.code : null;
     const save = () => {
         const key = value.trim();
         if (!key || busy || locked) return;
         setValue("");
-        void setKey(key);
+        void setKey(key, slot);
     };
     const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
         if (event.key === "Enter") { event.preventDefault(); save(); }
@@ -209,15 +240,16 @@ const KeyRow = () => {
     };
     const openKeyPage = () => { if (isTauri()) void openUrl(openai_auth_key_url).catch(() => {}); };
     // Where a kept key is; no key is said by the cards' state and by Start (#1266 K-5).
-    return <div data-setting-id="talk_ai_key"><FormRow label={t("talk_ai.key.label")} description={t("talk_ai.key.desc")}
-        status={view.key?.configured ? t(keyState(view.key)) : undefined}
+    return <div data-setting-id={gemini ? "talk_ai_gemini_key" : "talk_ai_key"}><FormRow label={t(`${words}.label`)} description={t(`${words}.desc`)}
+        status={kept?.configured ? t(keyState(kept)) : undefined}
         actions={<div className={catalogStyles.actions}>
-            {view.key?.configured && <Button tone="danger" disabled={busy || locked} onClick={() => void setKey(null)}>{t("talk_ai.key.remove")}</Button>}
-            <Button onClick={openKeyPage}>{t("config_page.common.open_auth_key_webpage")}</Button>
+            {kept?.configured && <Button tone="danger" disabled={busy || locked} onClick={() => void setKey(null, slot)}>{t("talk_ai.key.remove")}</Button>}
+            {/* Only OpenAI's page is known to the app; Gemini's is not linked (PR #1504, Decisions needed 2). */}
+            {!gemini && <Button onClick={openKeyPage}>{t("config_page.common.open_auth_key_webpage")}</Button>}
             {keyError && <p role="alert" className={styles.problem}>{talkErrorText(t, keyError)}</p>}
         </div>}>
         <TextField type="password" mono autoComplete="off" spellCheck={false} value={value} readOnly={busy || locked}
-            placeholder={t(view.key?.configured ? "talk_ai.key.placeholder_replace" : "talk_ai.key.placeholder")}
+            placeholder={t(kept?.configured ? "talk_ai.key.placeholder_replace" : "talk_ai.key.placeholder")}
             onChange={event => setValue(event.target.value)} onKeyDown={onKeyDown} onBlur={save} />
     </FormRow></div>;
 };
@@ -249,6 +281,60 @@ const LocalUrlRow = () => {
     />;
 };
 
+// Gemini Live's model, by Google's name for it (#1504). The app ships none: the user names one from
+// Google's list. It saves by itself (#1111) and is read-only while a conversation runs.
+const GeminiModelRow = () => {
+    const { t } = useI18n();
+    const { view } = useTalkAiSession();
+    const { currentTalkAiGeminiModel, setTalkAiGeminiModel } = useTalkAi();
+    const locked = useLocked(view);
+    const { variable, onChangeFunction, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
+        variable: currentTalkAiGeminiModel.data,
+        state: currentTalkAiGeminiModel.state,
+        setFunction: setTalkAiGeminiModel,
+    });
+    return <EntryWithSaveButtonContainer setting_id="talk_ai.gemini_model" label={t("talk_ai.gemini_model.label")} desc={t("talk_ai.gemini_model.desc")}
+        variable={typeof variable === "string" ? variable : ""} state={locked ? "pending" : currentTalkAiGeminiModel.state}
+        onChangeFunction={onChangeFunction} saveFunction={saveFunction} leaveFunction={leaveFunction} onRevert={revert} error={error}
+        remove_border_bottom={true} />;
+};
+
+// The answer's voice and short instructions (decided on 2026-11-29 in PR #1497 ★4, #1504): set to
+// taste, so folded; the line says what is in use. Empty keeps the service's own voice and gives no
+// instructions. A voice is a name of one service's: choosing another partner clears it (the core).
+// Both are read-only while a conversation runs, as the other settings it started with.
+const Behavior = () => {
+    const { t } = useI18n();
+    const { view } = useTalkAiSession();
+    const { currentTalkAiVoice, setTalkAiVoice, currentTalkAiInstructions, setTalkAiInstructions } = useTalkAi();
+    const locked = useLocked(view);
+    const voice = useSaveButtonLogic({
+        variable: currentTalkAiVoice.data,
+        state: currentTalkAiVoice.state,
+        setFunction: setTalkAiVoice,
+    });
+    const instructions = useSaveButtonLogic({
+        variable: currentTalkAiInstructions.data,
+        state: currentTalkAiInstructions.state,
+        setFunction: setTalkAiInstructions,
+    });
+    const voiceName = typeof currentTalkAiVoice.data === "string" && currentTalkAiVoice.data !== "" ? currentTalkAiVoice.data : t("talk_ai.voice.default");
+    const given = typeof currentTalkAiInstructions.data === "string" && currentTalkAiInstructions.data !== "";
+    return <div data-setting-id="talk_ai_behavior">
+        <SetupSection title={t("talk_ai.behavior.title")} desc={t("talk_ai.behavior.desc")}
+            status={t("talk_ai.behavior.status", { voice: voiceName, instructions: t(given ? "talk_ai.instructions.given" : "talk_ai.instructions.none") })}>
+            <EntryWithSaveButtonContainer setting_id="talk_ai.voice" label={t("talk_ai.voice.label")} desc={t("talk_ai.voice.desc")}
+                variable={typeof voice.variable === "string" ? voice.variable : ""} state={locked ? "pending" : currentTalkAiVoice.state}
+                onChangeFunction={voice.onChangeFunction} saveFunction={voice.saveFunction} leaveFunction={voice.leaveFunction}
+                onRevert={voice.revert} error={voice.error} />
+            <EntryWithSaveButtonContainer setting_id="talk_ai.instructions" label={t("talk_ai.instructions.label")} desc={t("talk_ai.instructions.desc")}
+                variable={typeof instructions.variable === "string" ? instructions.variable : ""} state={locked ? "pending" : currentTalkAiInstructions.state}
+                onChangeFunction={instructions.onChangeFunction} saveFunction={instructions.saveFunction} leaveFunction={instructions.leaveFunction}
+                onRevert={instructions.revert} error={instructions.error} remove_border_bottom={true} />
+        </SetupSection>
+    </div>;
+};
+
 // The phase of the conversation, in words, with the reason it stopped; its tone repeats the words
 // (DESIGN.md "Environment readout"), and starting and connecting show the working mark.
 const statusOf = (t: TFunction, view: TalkView, name: string, local: boolean): { words: string; tone: EnvReadoutTone; progress?: EnvReadoutProgress } => {
@@ -273,7 +359,7 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
     const locked = useLocked(view);
     const canStart = useCanStart(view, selected);
     const virtualMic = virtualMicDevice(settings);
-    const ready = selected !== null && usable(selected, view.key);
+    const needs = selected ? startNeeds(selected, view) : null;
     const local = selected !== null && !selected.cloud;
     const name = view.status.provider_name ?? selected?.name ?? "";
     const readout = statusOf(t, view, name, local);
@@ -289,7 +375,7 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
                 {/* The core ends a conversation when what it started with changes; those controls wait. */}
                 {active && <p className={styles.note}>{t("talk_ai.locked")}</p>}
                 <FormRow label={t("talk_ai.partner.label")} description={t("talk_ai.partner.desc")}
-                    status={selected ? t(`talk_ai.state.${cardState(selected, false, view.key)}`) : undefined}>
+                    status={selected ? t(`talk_ai.state.${cardState(selected, false, view)}`) : undefined}>
                     <p className={styles.partner} data-partner={selected?.id ?? ""}>{selected?.name ?? t("talk_ai.partner.none")}</p>
                 </FormRow>
                 <FormRow label={t("talk_ai.output.label")} description={t("talk_ai.output.desc")}>
@@ -311,7 +397,7 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
                         <Button onClick={() => void endTurn()}>{t("talk_ai.end_turn")}</Button>}
                 </div>
                 {/* What a disabled Start waits for, under it in the control column (#1096). */}
-                {!ready && selected && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.start_needs_key")}</p>}
+                {needs && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t(needs)}</p>}
                 {local && <p className={styles.note}>{t("talk_ai.end_turn_help")}</p>}
                 {startError && <p role="alert" className={styles.problem}>{talkErrorText(t, startError, local)}</p>}
             </div>

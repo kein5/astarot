@@ -124,7 +124,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
 // edge and came out unturned.
-const CORE_ONLY_KEYS: [&str; 25] = [
+const CORE_ONLY_KEYS: [&str; 28] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -144,6 +144,9 @@ const CORE_ONLY_KEYS: [&str; 25] = [
     "TALK_AI_SCREEN_INTERVAL_MS",
     "TALK_AI_SCREEN_LONG_EDGE",
     "TALK_AI_SCREEN_DETAIL",
+    "TALK_AI_GEMINI_MODEL",
+    "TALK_AI_VOICE",
+    "TALK_AI_INSTRUCTIONS",
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",

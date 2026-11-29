@@ -51,6 +51,8 @@ export const TalkAiConsentDialog = ({ provider, output, device, onClose }: Conse
             </dl>
             <p>{t("talk_ai.consent.transcription")}</p>
             {provider.cloud && <p>{t("talk_ai.consent.cloud")}</p>}
+            {/* ADR-018, 4: said before the consent (#1504). */}
+            {provider.direct_client && <p data-consent="direct_client">{t("talk_ai.consent.direct_client")}</p>}
             {share && <label className={styles.check}>
                 <input type="checkbox" checked={shareAgreed} onChange={event => setShareAgreed(event.target.checked)} />
                 <span>{t("talk_ai.consent.share_check")}</span>

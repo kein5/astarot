@@ -41,6 +41,10 @@ test("the catalog keeps the entries it can read, with the local entry's model an
     assert.equal(catalog[1].recommended_model, "Qwen3-Omni");
     assert.deepEqual([catalog[1].minimum_gpu_memory_gib, catalog[1].recommended_gpu_memory_gib], [24, 32]);
     assert.deepEqual(readCatalog({}), []);
+    // Gemini Live (#1504): the model the user named, and that it is reached straight from the PC.
+    const [gemini] = readCatalog([{ id: "gemini", name: "Gemini Live", vision: true, cloud: true, destination: "wss://g", model: "", direct_client: true }]);
+    assert.deepEqual([gemini.model, gemini.direct_client], ["", true]);
+    assert.deepEqual([catalog[0].model, catalog[0].direct_client], [null, false]);
 });
 
 test("the key's state never carries the key, and the sources keep the core's order of the known ones", () => {

@@ -3334,6 +3334,7 @@ talk_ai:
         key_set: "APIキーを設定済み"
         address_set: "アドレスを設定済み（未確認）"
         not_set: "APIキーが未設定"
+        no_model: "モデルが未設定"
     fact:
         destination: "接続先"
         input: "受け取るもの"
@@ -3345,6 +3346,10 @@ talk_ai:
         key: "APIキー"
         cost: "料金"
         cost_value: "お使いのAPIキーのアカウントにかかります"
+        # Gemini Live（#1504）。利用者が入れたモデルと、つなぎ方（ADR-018 の4）。
+        model_named: "モデル"
+        connection: "つなぎ方"
+        direct_client: "お使いのPCから、お使いのキーで直接つなぎます。GoogleはこのAPIをサーバーからつなぐものとしています。"
     use: "この相手を選ぶ"
     key:
         label: "OpenAIのAPIキー"
@@ -3355,6 +3360,29 @@ talk_ai:
         remove: "キーを削除"
         placeholder: "APIキーを貼り付け"
         placeholder_replace: "新しいキーで置き換える"
+    # Gemini LiveのAPIキー（#1504）。OpenAIのキーとは別に保存する。
+    key_gemini:
+        label: "GeminiのAPIキー"
+        desc: "Gemini Liveにつなぐ、お使いのGoogleアカウントのキーです。ほかのキーとは別に保存します。保存したキーは画面に表示しません。"
+    # Gemini Liveのモデル（#1504）。ASTAROTは決めず、利用者がGoogleのLive APIのモデルの一覧から入れる。
+    gemini_model:
+        label: "Gemini Liveのモデル"
+        desc: "Live APIに対応したGeminiのモデルの名前を、Googleの一覧のとおりに入れます（「models/」は付けても付けなくてもかまいません）。入れるまで、Gemini Liveは始められません。"
+        none: "まだ入れていません"
+    # 応答の声と短い指示文（#1504）。折りたたむ。
+    behavior:
+        title: "声と話し方"
+        desc: "AIが答える声と、どう答えてほしいかの短い指示です。どちらも入れなくてかまいません。"
+        status: "{{voice}}・{{instructions}}"
+    voice:
+        label: "声"
+        desc: "選んだサービスの声の名前を、サービスの一覧のとおりに入れます。空のときはサービスの声のままです。対話の相手を変えると消えます。"
+        default: "サービスの声"
+    instructions:
+        label: "指示文"
+        desc: "「日本語で短く答えて」のように、AIにどう答えてほしいかを書きます。始めるたびにサービスへ送ります。空のときは送りません。"
+        given: "指示文あり"
+        none: "指示文なし"
     local_url:
         label: "サーバーのアドレス"
         desc: "vLLM-Omniの受け口（/v1/realtime）のアドレスです。「ws://」か「wss://」で始め、お使いのPCかLANの中のアドレスにします。「wss://」のときはIPアドレスで書きます。"
@@ -3384,6 +3412,8 @@ talk_ai:
     interrupt: "応答を止める"
     end_turn: "話し終えた"
     start_needs_key: "OpenAI Realtimeと話すには、APIキーが要ります。"
+    start_needs_gemini_key: "Gemini Liveと話すには、GeminiのAPIキーが要ります。"
+    start_needs_model: "Gemini Liveと話すには、モデルの名前が要ります。「Gemini Liveのモデル」に入れてください。"
     end_turn_help: "vLLM-Omniは、話し終えたところで「話し終えた」を押すと応答します。"
     screen:
         title: "画面の共有"
@@ -3433,6 +3463,7 @@ talk_ai:
         stop_value: "ウィンドウの上の帯か、このページの「対話を終える」を押します。"
         transcription: "対話の間は、マイクの文字起こしを止めます。対話を終えたあと、自分でオンに戻せます。"
         cloud: "料金はお使いのAPIキーのアカウントにかかります。送った声の扱いは、サービスの提供元の規約に従います。"
+        direct_client: "ASTAROTは、お使いのPCから、お使いのキーでGemini Liveに直接つなぎます。GoogleはこのAPIをサーバーからつなぐものとしているので、キーはほかの人に渡さないでください。"
         share_check: "応答の声が周りの人にも聞こえることを確かめました"
         cancel: "キャンセル"
         agree: "同意して始める"
@@ -3465,6 +3496,7 @@ talk_ai:
         talk_consent_required: "同意を確かめられませんでした。もう一度始めてください。"
         talk_key_required: "OpenAIのAPIキーがありません。「OpenAIのAPIキー」に入れてください。"
         talk_credential_unavailable: "システムの資格情報ストアを読めませんでした。アプリを起動し直してください。"
+        talk_model_required: "Gemini Liveのモデルがありません。「Gemini Liveのモデル」に入れてください。"
         talk_key_invalid: "APIキーの形が正しくありません。空白や改行を入れずに貼り付けてください。"
         talk_settings_invalid: "設定の値を受け付けませんでした。"
         talk_not_ready: "対話の準備ができていません。対話を始め直してください。"

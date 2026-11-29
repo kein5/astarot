@@ -21,6 +21,10 @@ import type { SettingAnswer, SettingUpdate } from "./settingAnswers.ts";
 import { registerReceivers } from "../../state/domainReceivers.ts";
 import type { AnySettingDefinition, CategoryApi, ConfigFunctions, SettingCategory, SettingName, SettingValues } from "./settingTypes.ts";
 
+// Talk AI's free-text settings (#1504: Gemini Live's model, the answer's voice, the instructions)
+// start empty and are typed in a field. Their entries take these two keys from here, in the place
+// the keys have in every entry, and still write out the keys the tests read as text.
+const TALK_AI_TEXT = { default_value: "", ui_template_id: "input" } as const;
 
 // Each entry's default_value is checked against its setting's type (SettingValues in settingTypes.ts).
 // It is what the page shows before the backend's first answer, and after a read at start-up that
@@ -1642,6 +1646,12 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_screen_detail",
     },
+    // Gemini Live's model, by Google's name for it (#1504); empty until the user names one.
+    { Category: "TalkAi", Base_Name: "TalkAiGeminiModel", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_gemini_model" },
+    // The answer's voice by the service's name for it; empty for the service's own (#1504).
+    { Category: "TalkAi", Base_Name: "TalkAiVoice", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_voice" },
+    // Short instructions for the AI; empty for none (#1504).
+    { Category: "TalkAi", Base_Name: "TalkAiInstructions", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_instructions" },
 
     // The saved phrases (#445, logics/savedPhrases/savedPhrases.ts): eight slots, each sent from its
     // hotkey or the tray companion's control panel. A set names the slots it changes.

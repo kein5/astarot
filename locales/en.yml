@@ -3335,6 +3335,7 @@ talk_ai:
         key_set: "API key set"
         address_set: "Address set (not checked)"
         not_set: "No API key"
+        no_model: "No model named"
     fact:
         destination: "Address"
         input: "Takes"
@@ -3346,6 +3347,10 @@ talk_ai:
         key: "API key"
         cost: "Cost"
         cost_value: "Billed to the account of your API key"
+        # Gemini Live (#1504): the model the user named, and how it is reached (ADR-018, 4).
+        model_named: "Model"
+        connection: "Connection"
+        direct_client: "Straight from your PC with your key. Google intends this API for connections from a server."
     use: "Choose this partner"
     key:
         label: "OpenAI API key"
@@ -3356,6 +3361,29 @@ talk_ai:
         remove: "Remove key"
         placeholder: "Paste the API key"
         placeholder_replace: "Replace with a new key"
+    # Gemini Live's key (#1504), kept apart from the OpenAI keys.
+    key_gemini:
+        label: "Gemini API key"
+        desc: "The key for Gemini Live, from your Google account. It is kept apart from the other keys. A saved key is not shown on screen."
+    # Gemini Live's model (#1504): ASTAROT names none; the user enters one from Google's list of Live API models.
+    gemini_model:
+        label: "Gemini Live model"
+        desc: "The name of a Gemini model that supports the Live API, as Google lists it (with or without \"models/\"). Gemini Live cannot start until one is entered."
+        none: "Not entered yet"
+    # The answer's voice and short instructions (#1504), folded.
+    behavior:
+        title: "Voice and behavior"
+        desc: "The voice the AI answers in and a few words on how it should answer. Both are optional."
+        status: "{{voice}} · {{instructions}}"
+    voice:
+        label: "Voice"
+        desc: "The name of one of the chosen service's voices, as the service lists it. Leave it empty for the service's own voice. Choosing another partner clears it."
+        default: "The service's voice"
+    instructions:
+        label: "Instructions"
+        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Leave it empty for none."
+        given: "Instructions given"
+        none: "No instructions"
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
@@ -3385,6 +3413,8 @@ talk_ai:
     interrupt: "Stop the answer"
     end_turn: "Done speaking"
     start_needs_key: "OpenAI Realtime needs an API key."
+    start_needs_gemini_key: "Gemini Live needs a Gemini API key."
+    start_needs_model: "Gemini Live needs a model name. Enter it under \"Gemini Live model\"."
     end_turn_help: "vLLM-Omni answers when you press \"Done speaking\" after you finish."
     screen:
         title: "Screen sharing"
@@ -3434,6 +3464,7 @@ talk_ai:
         stop_value: "Press \"End conversation\" on the band at the top of the window or on this page."
         transcription: "Microphone transcription is off during the conversation. You can turn it back on after it ends."
         cloud: "The cost is billed to the account of your API key. The service's own terms apply to the voice you send."
+        direct_client: "ASTAROT connects to Gemini Live straight from your PC with your own key. Google intends this API for connections from a server, so keep your key to yourself."
         share_check: "I understand that people around me hear the answer"
         cancel: "Cancel"
         agree: "Agree and start"
@@ -3466,6 +3497,7 @@ talk_ai:
         talk_consent_required: "The consent could not be confirmed. Start again."
         talk_key_required: "There is no OpenAI API key. Enter it under \"OpenAI API key\"."
         talk_credential_unavailable: "The system's credential store could not be read. Restart the app."
+        talk_model_required: "There is no Gemini Live model. Enter it under \"Gemini Live model\"."
         talk_key_invalid: "The API key is not in the right form. Paste it without spaces or line breaks."
         talk_settings_invalid: "The value was not accepted."
         talk_not_ready: "The conversation is not ready. Start it again."

@@ -512,3 +512,88 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     server.join().unwrap();
     ui.stop();
 }
+
+/// Gemini Live in the catalog (#1504): a key of its own, a model the user names, and the voice and
+/// instructions passed into its setup; the status names it, and the user ends no turn by hand.
+#[test]
+fn gemini_live_needs_its_own_key_and_a_model_and_takes_the_voice_and_instructions() {
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+    use tungstenite::handshake::server::{Request, Response};
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/live", listen.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        #[allow(clippy::result_large_err)]
+        let check = |request: &Request, response: Response| {
+            assert_eq!(request.headers()["x-goog-api-key"], "test-gemini-key");
+            Ok(response)
+        };
+        let mut socket = tungstenite::accept_hdr(stream, check).unwrap();
+        let setup: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(setup["setup"]["model"], "models/test-live-model");
+        assert_eq!(setup["setup"]["systemInstruction"]["parts"][0]["text"], "Answer briefly.\nIn Japanese.");
+        assert_eq!(setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "TestVoice");
+        socket.send(Message::text(r#"{"setupComplete":{}}"#)).unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+
+    let mut setup = Setup::default();
+    setup.services.talk_ai.gemini_url = Box::leak(address.clone().into_boxed_str());
+    let ui = Ui::with(setup);
+    ui.ready();
+    let catalog = ui.ok("/get/data/talk_ai_catalog", None);
+    let gemini = catalog.as_array().unwrap().iter().find(|item| item["id"] == "gemini").unwrap().clone();
+    assert_eq!((gemini["name"].clone(), gemini["cloud"].clone(), gemini["vision"].clone()), (json!("Gemini Live"), json!(true), json!(true)));
+    assert_eq!((gemini["destination"].clone(), gemini["direct_client"].clone(), gemini["model"].clone()), (json!(address), json!(true), json!("")));
+
+    // Its own key: the OpenAI key does not open it, and the Gemini key does not show as OpenAI's.
+    ui.ok("/set/data/talk_ai_provider", Some(json!("gemini")));
+    ui.ok("/set/data/talk_ai_auth_key", Some(json!("test-openai-key")));
+    let consent = json!({ "provider": "gemini", "destination": address, "consent": { "audio": true } });
+    assert_eq!(ui.request("/set/enable/talk_ai", Some(consent.clone()))["result"]["error_code"], "talk_model_required");
+    for model in ["models/", "bad model", "a/b"] {
+        assert_eq!(ui.request("/set/data/talk_ai_gemini_model", Some(json!(model)))["result"]["error_code"], "talk_settings_invalid", "{model}");
+    }
+    ui.ok("/set/data/talk_ai_gemini_model", Some(json!("test-live-model")));
+    assert_eq!(ui.request("/set/enable/talk_ai", Some(consent.clone()))["result"]["error_code"], "talk_key_required");
+    assert_eq!(ui.ok("/set/data/talk_ai_gemini_auth_key", Some(json!("test-gemini-key"))), json!({ "configured": true, "stored": true }));
+    assert_eq!(ui.ok("/get/data/talk_ai_gemini_auth_key", None)["configured"], true);
+    assert_eq!(ui.request("/set/data/talk_ai_instructions", Some(json!("bell\u{7}")))["result"]["error_code"], "talk_settings_invalid");
+    ui.ok("/set/data/talk_ai_instructions", Some(json!("Answer briefly.\nIn Japanese.")));
+    ui.ok("/set/data/talk_ai_voice", Some(json!("TestVoice")));
+
+    let started = ui.ok("/set/enable/talk_ai", Some(consent));
+    assert_eq!((started["provider_id"].clone(), started["manual_turns"].clone()), (json!("gemini"), json!(false)));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline, "Gemini Live answers the setup");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // The screen's consent names the address the conversation went to.
+    let share = json!({ "session_id": started["session_id"], "destination": "wss://api.openai.com/v1/realtime", "source": "monitor",
+        "consent": { "screen": true }, "indicator_visible": true });
+    assert_eq!(ui.request("/set/enable/talk_ai_screen", Some(share))["result"]["error_code"], "talk_consent_required");
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+
+    // Another partner starts with its own voice; the instructions stay.
+    ui.ok("/set/data/talk_ai_provider", Some(json!("openai")));
+    assert_eq!(ui.ok("/get/data/talk_ai_voice", None), json!(""));
+    assert_eq!(ui.ok("/get/data/talk_ai_instructions", None), json!("Answer briefly.\nIn Japanese."));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("TALK_AI", "gemini"), "test-gemini-key");
+    assert_eq!(ui.kept_key("TALK_AI", "openai"), "test-openai-key");
+    ui.stop();
+}

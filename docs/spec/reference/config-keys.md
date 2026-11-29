@@ -9,7 +9,7 @@
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（159件）
+## config.jsonに保存するキー（162件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -42,6 +42,9 @@
 | `TALK_AI_SCREEN_LONG_EDGE` | int（256〜2048） | `1024` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_DETAIL` | str、独自の検証 | `"auto"` | 2秒後にまとめて |
 | `TALK_AI_PROVIDER` | str、独自の検証 | `"openai"` | 2秒後にまとめて |
+| `TALK_AI_GEMINI_MODEL` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_VOICE` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_LOCAL_URL` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |
 | `USAGE_PRESETS` | 検証 `usage_presets` | `["basic"]` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |
