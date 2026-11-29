@@ -1,4 +1,6 @@
-//! The OpenAI Realtime events this crate sends and reads, by their GA names, as plain values.
+//! The OpenAI Realtime events this crate sends and reads, by their GA names, as plain values, and
+//! [`OpenAi`], which reads them as the conversation's [`ProviderEvent`]s and writes its
+//! [`ProviderCommand`]s as them.
 //!
 //! OpenAI and vLLM-Omni (`/v1/realtime`, turn-based) take the same events. Where they differ,
 //! the events here are the ones both accept: the model goes in the URL, not in the settings, and
@@ -7,14 +9,13 @@
 //! Audio is 16-bit PCM, mono, little-endian, at 24 kHz, both ways: the only PCM either service
 //! takes. Pictures go as JPEG data URLs.
 
+use crate::conversation::{ProviderCommand, ProviderEvent, TurnTaking};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 
-/// The sample rate of the audio both ways.
-pub const RATE: u32 = 24_000;
-/// Bytes of audio in one millisecond (16-bit mono at 24 kHz).
-pub const BYTES_PER_MS: u64 = 48;
+pub use crate::conversation::{BYTES_PER_MS, RATE, Status};
 
 /// Who says that the user has finished speaking.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,27 +140,14 @@ pub fn delete_item(item_id: &str) -> Value {
     json!({ "type": "conversation.item.delete", "item_id": item_id })
 }
 
-/// How an answer ended (`response.done`'s `response.status`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Status {
-    Completed,
-    Cancelled,
-    /// Cut short, for one by the most tokens it may have.
-    Incomplete,
-    Failed,
-    /// A status this crate does not know.
-    Other,
-}
-
-impl Status {
-    fn parse(text: &str) -> Status {
-        match text {
-            "completed" => Status::Completed,
-            "cancelled" => Status::Cancelled,
-            "incomplete" => Status::Incomplete,
-            "failed" => Status::Failed,
-            _ => Status::Other,
-        }
+/// How an answer ended, from `response.done`'s `response.status`.
+fn status(text: &str) -> Status {
+    match text {
+        "completed" => Status::Completed,
+        "cancelled" => Status::Cancelled,
+        "incomplete" => Status::Incomplete,
+        "failed" => Status::Failed,
+        _ => Status::Other,
     }
 }
 
@@ -233,11 +221,90 @@ pub fn parse(text: &str) -> Result<ServerEvent, ParseError> {
         "response.output_audio_transcript.delta" => ServerEvent::Transcript { item_id: text("item_id"), text: text("delta") },
         "response.done" => ServerEvent::ResponseDone {
             response_id: event["response"]["id"].as_str().unwrap_or_default().to_string(),
-            status: Status::parse(event["response"]["status"].as_str().unwrap_or_default()),
+            status: status(event["response"]["status"].as_str().unwrap_or_default()),
         },
         "error" => ServerEvent::Error { code: error_code(&event["error"]["code"]) },
         _ => ServerEvent::Other,
     })
+}
+
+impl SessionSettings {
+    /// Who ends the turns under these settings.
+    pub fn turn_taking(&self) -> TurnTaking {
+        match self.turns {
+            Turns::ServerVad { .. } => TurnTaking::Service,
+            Turns::Manual => TurnTaking::App,
+        }
+    }
+}
+
+/// OpenAI Realtime's side of a conversation: its events read as [`ProviderEvent`]s, and the
+/// conversation's [`ProviderCommand`]s written as its events. It holds the session's settings and
+/// the pictures in the conversation.
+#[derive(Clone, Debug)]
+pub struct OpenAi {
+    settings: SessionSettings,
+    /// How many of the latest pictures stay in the conversation (at least 1).
+    keep_images: usize,
+    image_detail: Option<ImageDetail>,
+    /// The pictures in the conversation, oldest first.
+    images: VecDeque<String>,
+    image_count: u64,
+}
+
+impl OpenAi {
+    pub fn new(settings: SessionSettings, keep_images: usize, image_detail: Option<ImageDetail>) -> OpenAi {
+        OpenAi { settings, keep_images: keep_images.max(1), image_detail, images: VecDeque::new(), image_count: 0 }
+    }
+
+    pub fn turn_taking(&self) -> TurnTaking {
+        self.settings.turn_taking()
+    }
+
+    /// What one event from the service says. An event that cannot be read says nothing; the
+    /// conversation goes on.
+    pub fn read(&self, text: &str) -> Vec<ProviderEvent> {
+        let Ok(event) = parse(text) else { return Vec::new() };
+        match event {
+            ServerEvent::SessionCreated => vec![ProviderEvent::SessionOpened],
+            ServerEvent::SessionUpdated => vec![ProviderEvent::SessionReady],
+            // Server VAD with `interrupt_response`: speech that starts during an answer cancels
+            // it on the service's side.
+            ServerEvent::SpeechStarted => vec![ProviderEvent::SpeechStarted, ProviderEvent::Interrupted],
+            ServerEvent::SpeechStopped | ServerEvent::Other => Vec::new(),
+            ServerEvent::ResponseCreated { response_id } => vec![ProviderEvent::ResponseStarted { response_id }],
+            ServerEvent::Audio { response_id, item_id, pcm } => vec![ProviderEvent::AudioDelta { response_id, item_id, pcm }],
+            ServerEvent::Transcript { item_id, text } => vec![ProviderEvent::Transcript { item_id, text }],
+            ServerEvent::ResponseDone { response_id, status } => vec![ProviderEvent::ResponseDone { response_id, status }],
+            ServerEvent::Error { code } => vec![ProviderEvent::Error { code }],
+        }
+    }
+
+    /// The events that carry a command, in the order they go.
+    pub fn write(&mut self, command: ProviderCommand) -> Vec<Value> {
+        match command {
+            ProviderCommand::UpdateSession => vec![session_update(&self.settings)],
+            ProviderCommand::SendAudio(pcm) => vec![append_audio(&pcm)],
+            ProviderCommand::SendImage(jpeg) => self.image(&jpeg),
+            ProviderCommand::CancelResponse { .. } => vec![cancel_response()],
+            ProviderCommand::Truncate { item_id, played_ms } => vec![truncate(&item_id, played_ms)],
+            ProviderCommand::EndTurn => vec![commit(), create_response(&self.settings.instructions)],
+        }
+    }
+
+    /// The picture joins the conversation, and the oldest ones beyond what is kept leave it, so
+    /// that a long conversation does not carry every picture it was shown.
+    fn image(&mut self, jpeg: &[u8]) -> Vec<Value> {
+        self.image_count += 1;
+        let id = format!("img_{}", self.image_count);
+        let mut events = vec![image_with_detail(&id, jpeg, self.image_detail)];
+        self.images.push_back(id);
+        while self.images.len() > self.keep_images {
+            let Some(old) = self.images.pop_front() else { break };
+            events.push(delete_item(&old));
+        }
+        events
+    }
 }
 
 #[cfg(test)]
@@ -318,6 +385,54 @@ mod tests {
         assert_eq!(parse(r#"{"no":"type"}"#), Err(ParseError::NoType));
         assert_eq!(parse(r#"{"type":"response.output_audio.delta","delta":"%%%"}"#), Err(ParseError::BadAudio));
         assert_eq!(parse(r#"{"type":"response.output_audio.delta","delta":"AQD/"}"#), Err(ParseError::BadAudio), "three bytes are not whole samples");
+    }
+
+    #[test]
+    fn the_service_s_events_are_read_as_the_conversation_s() {
+        let openai = OpenAi::new(settings(Turns::server_vad()), 1, None);
+        assert_eq!(openai.read(r#"{"type":"session.created","session":{}}"#), vec![ProviderEvent::SessionOpened]);
+        assert_eq!(openai.read(r#"{"type":"session.updated","session":{}}"#), vec![ProviderEvent::SessionReady]);
+        assert_eq!(openai.read(r#"{"type":"input_audio_buffer.speech_started"}"#), vec![ProviderEvent::SpeechStarted, ProviderEvent::Interrupted]);
+        assert_eq!(openai.read(r#"{"type":"response.created","response":{"id":"resp_1"}}"#), vec![ProviderEvent::ResponseStarted { response_id: "resp_1".into() }]);
+        assert_eq!(
+            openai.read(r#"{"type":"response.output_audio.delta","response_id":"resp_1","item_id":"item_1","delta":"AQD/fw=="}"#),
+            vec![ProviderEvent::AudioDelta { response_id: "resp_1".into(), item_id: "item_1".into(), pcm: vec![1, 0, 255, 127] }]
+        );
+        assert_eq!(
+            openai.read(r#"{"type":"response.done","response":{"id":"resp_1","status":"cancelled"}}"#),
+            vec![ProviderEvent::ResponseDone { response_id: "resp_1".into(), status: Status::Cancelled }]
+        );
+        assert_eq!(openai.read(r#"{"type":"error","error":{"code":"invalid_value"}}"#), vec![ProviderEvent::Error { code: Some("invalid_value".into()) }]);
+        assert!(openai.read(r#"{"type":"input_audio_buffer.speech_stopped"}"#).is_empty());
+        assert!(openai.read("not json").is_empty(), "an event that cannot be read says nothing");
+        assert_eq!(openai.turn_taking(), TurnTaking::Service);
+        assert_eq!(OpenAi::new(settings(Turns::Manual), 1, None).turn_taking(), TurnTaking::App);
+    }
+
+    #[test]
+    fn the_conversation_s_commands_are_written_as_the_service_s_events() {
+        let mut openai = OpenAi::new(settings(Turns::Manual), 1, None);
+        assert_eq!(openai.write(ProviderCommand::UpdateSession), vec![session_update(&settings(Turns::Manual))]);
+        assert_eq!(openai.write(ProviderCommand::SendAudio(vec![1, 0])), vec![append_audio(&[1, 0])]);
+        assert_eq!(openai.write(ProviderCommand::CancelResponse { response_id: "resp_1".into() }), vec![cancel_response()]);
+        assert_eq!(openai.write(ProviderCommand::Truncate { item_id: "item_1".into(), played_ms: 240 }), vec![truncate("item_1", 240)]);
+        assert_eq!(openai.write(ProviderCommand::EndTurn), vec![commit(), create_response("Be brief.")]);
+    }
+
+    #[test]
+    fn only_the_newest_pictures_stay_in_the_conversation() {
+        let mut openai = OpenAi::new(settings(Turns::server_vad()), 2, Some(ImageDetail::Low));
+        let first = openai.write(ProviderCommand::SendImage(vec![0xff, 0xd8]));
+        assert_eq!(first, vec![image_with_detail("img_1", &[0xff, 0xd8], Some(ImageDetail::Low))]);
+        assert_eq!(first[0]["item"]["content"][0]["detail"], "low");
+        assert_eq!(openai.write(ProviderCommand::SendImage(vec![0xff])).len(), 1);
+        let third = openai.write(ProviderCommand::SendImage(vec![0xd8]));
+        assert_eq!(third[0]["item"]["id"], "img_3");
+        assert_eq!(third[1..], [delete_item("img_1")]);
+        // At least one stays.
+        let mut one = OpenAi::new(settings(Turns::server_vad()), 0, None);
+        one.write(ProviderCommand::SendImage(vec![1]));
+        assert_eq!(one.write(ProviderCommand::SendImage(vec![2]))[1..], [delete_item("img_1")]);
     }
 
     proptest! {

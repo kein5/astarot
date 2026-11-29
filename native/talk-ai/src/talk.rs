@@ -11,10 +11,9 @@
 //! thread within about 20 ms, also while it connects.
 
 use crate::connection::{self, Network, OpenError, Service, Socket};
-use crate::conversation::{Conversation, Effect, Event, Input};
-use crate::protocol::{self, ImageDetail, ServerEvent, SessionSettings};
+use crate::conversation::{Conversation, Effect, Event, Input, ProviderEvent};
+use crate::protocol::{ImageDetail, OpenAi, SessionSettings};
 use serde_json::Value;
-use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -157,7 +156,7 @@ impl Talk {
         let _ = self.control.send(Control::Interrupt);
     }
 
-    /// The user's turn ends: the service answers what it heard ([`protocol::Turns::Manual`]).
+    /// The user's turn ends: the service answers what it heard ([`crate::protocol::Turns::Manual`]).
     pub fn end_turn(&self) {
         let _ = self.control.send(Control::EndTurn);
     }
@@ -190,7 +189,11 @@ impl Drop for Talk {
 
 fn run(service: Service, settings: SessionSettings, options: Options, media: Receiver<Media>, control: Receiver<Control>, cancel: Cancel, mut on_update: OnUpdate) {
     let closed = match connection::open(&service, options.network, options.wait, POLL, &cancel) {
-        Ok(socket) => Session { socket, conversation: Conversation::new(settings), images: VecDeque::new(), image_count: 0, options, opened: Instant::now() }.serve(&media, &control, &cancel, &mut on_update),
+        Ok(socket) => {
+            let openai = OpenAi::new(settings, options.keep_images, options.image_detail);
+            let conversation = Conversation::new(openai.turn_taking());
+            Session { socket, conversation, openai, wait: options.wait, opened: Instant::now() }.serve(&media, &control, &cancel, &mut on_update)
+        }
         Err(_) if cancel.is_cancelled() => Closed::Stopped,
         Err(error) => Closed::Failed(Failure::Open(error)),
     };
@@ -200,21 +203,20 @@ fn run(service: Service, settings: SessionSettings, options: Options, media: Rec
 struct Session {
     socket: Socket,
     conversation: Conversation,
-    /// The pictures in the conversation, oldest first.
-    images: VecDeque<String>,
-    image_count: u64,
-    options: Options,
+    openai: OpenAi,
+    wait: Duration,
     opened: Instant,
 }
 
 impl Session {
     fn serve(mut self, media: &Receiver<Media>, control: &Receiver<Control>, cancel: &Cancel, on_update: &mut OnUpdate) -> Closed {
-        match self.exchange(media, control, cancel, on_update) {
-            Ok(()) => {
-                let _ = self.socket.close(None);
-                let _ = self.socket.flush();
-                Closed::Stopped
-            }
+        let result = self.exchange(media, control, cancel, on_update);
+        // From the stop on, nothing more goes to the service (ADR-018). The socket's cancel is
+        // the stop's, so the transport refuses every write after it too, a close frame
+        // included: the connection is dropped.
+        self.conversation.step(Input::Stop);
+        match result {
+            Ok(()) => Closed::Stopped,
             Err(_) if cancel.is_cancelled() => Closed::Stopped,
             Err(failure) => Closed::Failed(failure),
         }
@@ -227,17 +229,21 @@ impl Session {
                 return Ok(());
             }
             self.take_control(control, media, cancel, on_update)?;
-            self.take_media(media, cancel, 8)?;
+            self.take_media(media, cancel, on_update, 8)?;
             match self.socket.read() {
                 Ok(Message::Text(text)) => {
-                    // An event that cannot be read is left; the conversation goes on.
-                    if let Ok(event) = protocol::parse(text.as_str()) {
+                    let events = self.openai.read(text.as_str());
+                    if !events.is_empty() {
                         // What the app said before the event came counts first: how far an answer
                         // played decides where the user's speech cuts it.
                         self.take_control(control, media, cancel, on_update)?;
-                        let opening = !self.conversation.ready();
-                        let refused = opening && matches!(event, ServerEvent::Error { .. });
-                        let effects = self.conversation.step(Input::Server(event));
+                    }
+                    for event in events {
+                        if cancel.is_cancelled() {
+                            return Ok(());
+                        }
+                        let refused = !self.conversation.ready() && matches!(event, ProviderEvent::Error { .. });
+                        let effects = self.conversation.step(Input::Provider(event));
                         self.apply(effects, on_update)?;
                         if refused {
                             return Err(Failure::SessionRefused);
@@ -250,7 +256,7 @@ impl Session {
                 Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => return Err(Failure::ServerClosed),
                 Err(_) => return Err(Failure::ConnectionLost),
             }
-            if !self.conversation.ready() && self.opened.elapsed() >= self.options.wait {
+            if !self.conversation.ready() && self.opened.elapsed() >= self.wait {
                 return Err(Failure::SessionTimeout);
             }
             // Pongs to the service's pings go out with the next write; when nothing was sent,
@@ -263,18 +269,20 @@ impl Session {
         }
     }
 
-    fn take_media(&mut self, media: &Receiver<Media>, cancel: &Cancel, limit: usize) -> Result<(), Failure> {
+    /// Hands the conversation up to `limit` of the app's audio and pictures; it drops them before
+    /// the settings were taken.
+    fn take_media(&mut self, media: &Receiver<Media>, cancel: &Cancel, on_update: &mut OnUpdate, limit: usize) -> Result<(), Failure> {
         for _ in 0..limit {
             if cancel.is_cancelled() {
                 break;
             }
             let Ok(item) = media.try_recv() else { break };
-            if self.conversation.ready() {
-                match item {
-                    Media::Audio(pcm) => self.send(&protocol::append_audio(&pcm))?,
-                    Media::Image(jpeg) => self.send_image(&jpeg)?,
-                }
-            }
+            let input = match item {
+                Media::Audio(pcm) => Input::Audio(pcm),
+                Media::Image(jpeg) => Input::Image(jpeg),
+            };
+            let effects = self.conversation.step(input);
+            self.apply(effects, on_update)?;
         }
         Ok(())
     }
@@ -290,7 +298,7 @@ impl Session {
                 Control::Interrupt => Input::Interrupt,
                 Control::EndTurn => {
                     // Forward the audio already queued when the app ended this turn.
-                    self.take_media(media, cancel, MEDIA_QUEUE)?;
+                    self.take_media(media, cancel, on_update, MEDIA_QUEUE)?;
                     if cancel.is_cancelled() {
                         break;
                     }
@@ -306,7 +314,11 @@ impl Session {
     fn apply(&mut self, effects: Vec<Effect>, on_update: &mut OnUpdate) -> Result<(), Failure> {
         for effect in effects {
             match effect {
-                Effect::Send(event) => self.send(&event)?,
+                Effect::Send(command) => {
+                    for event in self.openai.write(command) {
+                        self.send(&event)?;
+                    }
+                }
                 Effect::Tell(event) => on_update(Update::Event(event)),
             }
         }
@@ -315,17 +327,5 @@ impl Session {
 
     fn send(&mut self, event: &Value) -> Result<(), Failure> {
         self.socket.send(Message::text(event.to_string())).map_err(|_| Failure::ConnectionLost)
-    }
-
-    fn send_image(&mut self, jpeg: &[u8]) -> Result<(), Failure> {
-        self.image_count += 1;
-        let id = format!("img_{}", self.image_count);
-        self.send(&protocol::image_with_detail(&id, jpeg, self.options.image_detail))?;
-        self.images.push_back(id);
-        while self.images.len() > self.options.keep_images.max(1) {
-            let Some(old) = self.images.pop_front() else { break };
-            self.send(&protocol::delete_item(&old))?;
-        }
-        Ok(())
     }
 }
