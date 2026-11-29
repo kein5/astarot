@@ -1,55 +1,35 @@
 {
-  "updated_at": "2026-11-29T08:40:00Z",
-  "commit": "d28742d794f3f0e474b3cebf6e286d204b542a63",
-  "workflow_run_id": 46234534057,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46234534057",
-  "ui": {
-    "lines": {
-      "covered": 15670,
-      "total": 17122,
-      "pct": 91.51
-    },
-    "unit": {
-      "passed": true,
-      "files": 162,
-      "tests": 1514,
-      "failed": 0
-    },
-    "integration": {
-      "passed": true,
-      "files": 188,
-      "tests": 1488,
-      "failed": 0
-    },
-    "other": {
-      "passed": true,
-      "files": 2,
-      "tests": 32,
-      "failed": 0
-    }
-  },
+  "updated_at": "2026-11-29T08:43:35Z",
+  "commit": "562f06f318dd2a5930d9cf0289d06ece303f05a8",
+  "workflow_run_id": 46236256717,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46236256717",
+  "ui": null,
   "rust_coverage": {
-    "covered": 35654,
-    "count": 46479,
-    "pct": 76.71,
-    "measured_crates": 18
+    "covered": 53636,
+    "count": 66379,
+    "pct": 80.8,
+    "measured_crates": 19
   },
   "status": {
-    "unit_passed": true,
-    "integration_passed": true,
+    "unit_passed": false,
+    "integration_passed": false,
     "jobs": {
-      "core-integration (windows-latest)": "success",
-      "integration (ubuntu-latest)": "success",
       "rust-coverage": "success",
-      "headless (windows-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
       "commit-conventions": "success",
-      "headless (ubuntu-latest)": "success",
-      "crates (windows-latest)": "success",
+      "integration (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "headless (ubuntu-latest)": "failure",
       "crates (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success"
+      "integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "crates (windows-latest)": "success",
+      "headless (windows-latest)": "failure"
     },
     "src_tauri_passed": true,
-    "reasons": []
+    "reasons": [
+      "missing UI metrics",
+      "headless (ubuntu-latest): failure",
+      "headless (windows-latest): failure"
+    ]
   }
 }
