@@ -3,7 +3,7 @@
 
 use crate::connection::{self, Key, Network, Socket};
 use crate::conversation::{Event, Status};
-use crate::talk::{Closed, Control, Failure, Media, OnUpdate, POLL, Talk, Update};
+use crate::session::{Closed, Control, Failure, Media, OnUpdate, POLL, Talk, Update};
 use astarot_net_transport::Cancel;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};

@@ -113,7 +113,7 @@ test("a code without words of its own gets the general sentence", () => {
 test("every code the core and the connection send has words in both languages", async () => {
     const { load } = await import("js-yaml");
     const sources = ["native/core/src/controller/talk_ai.rs", "native/core/src/controller/talk_ai/audio.rs", "native/core/src/controller/talk_ai/screen.rs",
-        "native/talk-ai/src/connection.rs", "native/talk-ai/src/protocol.rs", "native/talk-ai/src/talk.rs"]
+        ...["connection", "conversation", "gemini", "openai", "session"].map(name => `native/talk-ai/src/${name}.rs`)]
         .map(path => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")).join("\n");
     const codes = new Set([...sources.matchAll(/"(talk_[a-z_]+)"/g)].map(match => match[1])
         .filter(code => !code.startsWith("talk_ai") && code !== "talk_settings_invalid"));
