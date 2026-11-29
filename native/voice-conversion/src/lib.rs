@@ -24,7 +24,6 @@
 
 pub mod archive;
 pub mod audition;
-mod child;
 pub mod direct;
 pub mod process;
 pub mod protocol;

@@ -687,12 +687,12 @@ test("a refused shutdown or update no longer expects the backend to end, and a f
     assert.deepEqual(r.argsOf("useIsSoftwareUpdating.updateIsSoftwareUpdating"), [[false]]);
 });
 
-test("an answer goes to the settings button that waits for it", async () => {
+test("an answer goes to the request that waits for it, named by its request_id", async () => {
     const r = await loadRecordedRoutes();
-    const request = r.writes.begin("/run/export_vocabulary");
-    assert.ok(request);
-    r.receive("/run/export_vocabulary", 200, { file: "vocabulary.txt" });
-    assert.deepEqual(await request.response, { endpoint: "/run/export_vocabulary", status: 200, result: { file: "vocabulary.txt" } });
+    const request = r.requests.begin("export-1", "/run/export_vocabulary");
+    r.receive("/run/export_vocabulary", 200, { file: "another.txt" });
+    r.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 200, result: { file: "vocabulary.txt" }, request_id: "export-1" });
+    assert.deepEqual(await request.reply, { ok: true, endpoint: "/run/export_vocabulary", status: 200, result: { file: "vocabulary.txt" } });
 });
 
 test("a device switch or a device fallback that failed goes to the error handling, not to a warning", async () => {

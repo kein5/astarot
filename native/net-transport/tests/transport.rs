@@ -152,7 +152,7 @@ fn a_chunked_body_comes_whole_as_it_trickles_in() {
 fn tls_server(serve: impl FnOnce(&mut StreamOwned<ServerConnection, TcpStream>) + Send + 'static) -> (u16, Arc<ClientConfig>) {
     let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
     let certificate: CertificateDer<'static> = made.cert.der().clone();
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.key_pair.serialize_der()));
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let server_config = ServerConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
