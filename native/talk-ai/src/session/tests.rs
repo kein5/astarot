@@ -26,6 +26,10 @@ use tungstenite::Bytes;
 struct Faults {
     /// Writes to refuse with `WouldBlock` before the next one goes.
     refuse_writes: usize,
+    /// The next write fails as if the connection broke.
+    break_write: bool,
+    /// The next read fails as if the connection broke.
+    break_read: bool,
     /// Reads wait while this holds.
     hold_reads: bool,
     /// A read waits on the hold.
@@ -48,6 +52,9 @@ impl Read for Faulty {
             drop(faults);
             std::thread::sleep(Duration::from_millis(1));
         }
+        if std::mem::take(&mut self.faults.lock().unwrap().break_read) {
+            return Err(ErrorKind::ConnectionReset.into());
+        }
         self.stream.read(buf)
     }
 }
@@ -59,6 +66,9 @@ impl Write for Faulty {
             if faults.refuse_writes > 0 {
                 faults.refuse_writes -= 1;
                 return Err(ErrorKind::WouldBlock.into());
+            }
+            if std::mem::take(&mut faults.break_write) {
+                return Err(ErrorKind::BrokenPipe.into());
             }
         }
         self.stream.write(buf)
@@ -228,22 +238,27 @@ struct App {
     faults: Arc<Mutex<Faults>>,
 }
 
+/// Opens the app's side of the connection to the service, through a socket with `faults`.
+fn opener(service: &Service, faults: Arc<Mutex<Faults>>) -> impl FnOnce(&Cancel) -> Result<WebSocket<Faulty>, OpenError> + Send + 'static {
+    let address = service.address.clone();
+    move |_: &Cancel| {
+        let tcp = TcpStream::connect(&address).map_err(|_| OpenError::Unreachable)?;
+        let _ = tcp.set_nodelay(true);
+        let mut socket = Socket::new(tcp, Cancel::new());
+        socket.set_read_wait(Some(Duration::from_secs(5)));
+        let faulty = Faulty { stream: Stream::Plain(socket), faults };
+        let (mut socket, _) = tungstenite::client(format!("ws://{address}/"), faulty).map_err(|_| OpenError::Refused)?;
+        socket.get_mut().stream.socket_mut().set_read_wait(Some(POLL));
+        Ok(socket)
+    }
+}
+
 impl App {
     fn connect(kind: Kind, service: &Service) -> App {
         let faults = Arc::new(Mutex::new(Faults::default()));
         let updates = Arc::new(Mutex::new(Vec::new()));
-        let (address, socket_faults, heard) = (service.address.clone(), faults.clone(), updates.clone());
-        let open = move |_: &Cancel| {
-            let tcp = TcpStream::connect(&address).map_err(|_| OpenError::Unreachable)?;
-            let _ = tcp.set_nodelay(true);
-            let mut socket = Socket::new(tcp, Cancel::new());
-            socket.set_read_wait(Some(Duration::from_secs(5)));
-            let faulty = Faulty { stream: Stream::Plain(socket), faults: socket_faults };
-            let (mut socket, _) = tungstenite::client(format!("ws://{address}/"), faulty).map_err(|_| OpenError::Refused)?;
-            socket.get_mut().stream.socket_mut().set_read_wait(Some(POLL));
-            Ok(socket)
-        };
-        let talk = start(kind.provider(), Duration::from_secs(5), open, Box::new(move |update| heard.lock().unwrap().push(update)));
+        let heard = updates.clone();
+        let talk = start(kind.provider(), Duration::from_secs(5), opener(service, faults.clone()), Box::new(move |update| heard.lock().unwrap().push(update)));
         App { talk: Some(talk), updates, faults }
     }
 
@@ -453,4 +468,59 @@ fn either_service_ending_a_ready_session_is_told() {
     let (service, app) = App::ready(Kind::Gemini);
     service.say(json!({ "goAway": { "timeLeft": "1s" } }));
     assert_eq!(app.closed(), Closed::Failed(Failure::ServerClosed));
+}
+
+#[test]
+fn a_read_or_a_flush_that_breaks_ends_the_conversation_as_a_lost_connection() {
+    for kind in BOTH {
+        let (_service, app) = App::ready(kind);
+        app.faults.lock().unwrap().break_read = true;
+        assert_eq!(app.closed(), Closed::Failed(Failure::ConnectionLost), "{kind:?}: the read");
+
+        let (service, app) = App::ready(kind);
+        app.faults.lock().unwrap().break_write = true;
+        // The pong to the service's ping is the only thing to write.
+        service.ping();
+        assert_eq!(app.closed(), Closed::Failed(Failure::ConnectionLost), "{kind:?}: the flush");
+        assert_eq!(service.pongs.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn cancelling_or_dropping_the_talk_ends_the_conversation() {
+    for kind in BOTH {
+        let (_service, app) = App::ready(kind);
+        app.talk().cancel();
+        assert_eq!(app.closed(), Closed::Stopped, "{kind:?}: cancelled");
+
+        let (_service, mut app) = App::ready(kind);
+        drop(app.talk.take());
+        assert_eq!(app.closed(), Closed::Stopped, "{kind:?}: dropped");
+    }
+}
+
+#[test]
+fn stopping_waits_for_the_thread_but_not_past_its_time() {
+    // Once the stop says the thread ended, its last word came.
+    let (_service, mut app) = App::ready(Kind::OpenAi);
+    assert!(app.talk.take().unwrap().stop(Duration::from_secs(5)));
+    assert!(!app.is_open(), "the end was told before the stop returned");
+
+    // A thread held in the app's callback is not waited for past the time given.
+    let service = Service::start();
+    let (entered, in_callback) = mpsc::channel();
+    let (release, held) = mpsc::channel::<()>();
+    let on_update = Box::new(move |update: Update| {
+        if update == Update::Event(Event::Ready) {
+            entered.send(()).unwrap();
+            let _ = held.recv();
+        }
+    });
+    let talk = start(Kind::OpenAi.provider(), Duration::from_secs(5), opener(&service, Arc::default()), on_update);
+    Kind::OpenAi.open(&service);
+    in_callback.recv_timeout(Duration::from_secs(10)).unwrap();
+    let started = Instant::now();
+    assert!(!talk.stop(Duration::from_millis(50)));
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    release.send(()).unwrap();
 }

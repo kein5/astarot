@@ -403,6 +403,20 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_s_end_keeps_its_status() {
+        for (text, status) in [
+            ("completed", Status::Completed),
+            ("cancelled", Status::Cancelled),
+            ("incomplete", Status::Incomplete),
+            ("failed", Status::Failed),
+            ("in_progress", Status::Other),
+        ] {
+            let done = json!({ "type": "response.done", "response": { "id": "resp_1", "status": text } });
+            assert_eq!(parse(&done.to_string()), Ok(ServerEvent::ResponseDone { response_id: "resp_1".into(), status }), "{text}");
+        }
+    }
+
+    #[test]
     fn an_error_keeps_its_code_and_never_its_message() {
         let error = r#"{"type":"error","error":{"type":"invalid_request_error","code":"invalid_api_key","message":"Incorrect API key provided: sk-abc","param":null}}"#;
         assert_eq!(parse(error), Ok(ServerEvent::Error { code: Some("invalid_api_key".into()) }));
