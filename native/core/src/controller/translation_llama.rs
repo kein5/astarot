@@ -9,11 +9,12 @@
 //! `llamacpp-vulkan`, which also runs on the CPU). It starts when the model loads (translation turned on,
 //! or a message translated with it), never on its own, and stops when another model loads.
 //!
-//! [`Routed`] is the app's [`LocalTranslation`]: it hands every other weight to the ONNX
-//! translation it wraps, and keeps one model loaded at a time across both. Texts, translations,
-//! the file's path and the server's key never reach the log.
+//! [`LlamaTranslation`] is the runtime [`RUNTIME`] registers among the local translation's
+//! runtimes (`super::translation_registry`, #1349), which keep one model loaded at a time across
+//! them. Texts, translations, the file's path and the server's key never reach the log.
 
 use super::translation::{LocalError, LocalSetup, LocalTranslation, Placement};
+use super::translation_registry::{LocalRuntime, LocalTranslationBackend};
 use crate::config::Environment;
 use serde_json::{Map, Value};
 use std::io::Read;
@@ -173,6 +174,27 @@ pub fn weight_ids(env: &Environment) -> Vec<String> {
     registered(env).0.into_iter().map(|model| model.weight).collect()
 }
 
+/// The `llamacpp` entries refused, by id.
+fn refused(env: &Environment) -> Vec<(String, &'static str)> {
+    registered(env).1
+}
+
+/// llama.cpp's server among the local translation's runtimes: the translation LLMs the user adds.
+pub const RUNTIME: LocalRuntime = LocalRuntime {
+    name: LLAMACPP,
+    families: &["llamacpp:translategemma"],
+    offered,
+    inspect,
+    weight_ids,
+    weight_available,
+    refused,
+    make,
+};
+
+fn make(env: &Environment) -> Arc<dyn LocalTranslationBackend> {
+    Arc::new(LlamaTranslation::new(env))
+}
+
 /// The llama.cpp server set up for this PC (its Vulkan build), if any.
 pub fn server(env: &Environment) -> Option<PathBuf> {
     Target::current().and_then(|target| llama_server(&env.state_dir.join("vc_runtimes"), target))
@@ -209,11 +231,10 @@ struct Loaded {
     placement: Placement,
 }
 
-/// The app's local translation: llama.cpp's server for the `llamacpp` weights, the wrapped
-/// translation (ONNX Runtime) for every other one, never two models loaded at once.
-pub struct Routed {
+/// The local translation on llama.cpp's server, for the weights of the `llamacpp` entries. One
+/// server runs at a time: a load stops the one of the model before.
+pub struct LlamaTranslation {
     env: Environment,
-    inner: Arc<dyn LocalTranslation>,
     models: Mutex<Vec<LlamaModel>>,
     loaded: Mutex<Option<Loaded>>,
     transport: Transport,
@@ -221,16 +242,15 @@ pub struct Routed {
     start_timeout: Duration,
 }
 
-impl Routed {
-    pub fn new(env: &Environment, inner: Arc<dyn LocalTranslation>) -> Routed {
+impl LlamaTranslation {
+    pub fn new(env: &Environment) -> LlamaTranslation {
         let bundled = env.clone();
         let speech_rows: SpeechRows = Arc::new(move || {
             let binary = super::speech::bundled_launch(&bundled).builds().vulkan?;
             astarot_speech_server::devices::device_rows(&binary, &None)
         });
-        Routed {
+        LlamaTranslation {
             env: env.clone(),
-            inner,
             models: Mutex::new(registered(env).0),
             loaded: Mutex::new(None),
             transport: astarot_translation::http::direct(),
@@ -312,56 +332,50 @@ impl Routed {
     }
 }
 
-impl Drop for Routed {
+impl Drop for LlamaTranslation {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-impl LocalTranslation for Routed {
+impl LocalTranslationBackend for LlamaTranslation {
+    fn runs(&self, weight: &str) -> bool {
+        self.model(weight).is_some()
+    }
+}
+
+impl LocalTranslation for LlamaTranslation {
     fn load(&self, setup: &LocalSetup) -> Result<(), LocalError> {
-        // Never two models at once: the old one goes first, even if the new one fails.
+        // The old server goes first, even if the new one fails.
         self.stop();
-        let Some(model) = self.model(&setup.weight) else { return self.inner.load(setup) };
-        self.inner.unload();
+        let model = self.model(&setup.weight).ok_or(LocalError::Missing)?;
         let loaded = self.start(setup, &model)?;
         *self.loaded.lock().unwrap() = Some(loaded);
         Ok(())
     }
 
     fn loaded(&self) -> Option<LocalSetup> {
-        match self.loaded.lock().unwrap().as_ref() {
-            Some(loaded) => Some(loaded.setup.clone()),
-            None => self.inner.loaded(),
-        }
+        self.loaded.lock().unwrap().as_ref().map(|loaded| loaded.setup.clone())
     }
 
     fn translate(&self, text: &str, source: &str, target: &str) -> Result<String, LocalError> {
-        if self.loaded.lock().unwrap().is_some() {
-            return self.translate_on_server(text, source, target);
-        }
-        self.inner.translate(text, source, target)
+        self.translate_on_server(text, source, target)
     }
 
     fn placement(&self) -> Option<Placement> {
-        match self.loaded.lock().unwrap().as_ref() {
-            Some(loaded) => Some(loaded.placement.clone()),
-            None => self.inner.placement(),
-        }
+        self.loaded.lock().unwrap().as_ref().map(|loaded| loaded.placement.clone())
     }
 
     fn languages(&self, weight: &str) -> Option<Value> {
-        self.model(weight).map(|model| model.languages).or_else(|| self.inner.languages(weight))
+        self.model(weight).map(|model| model.languages)
     }
 
     fn refresh(&self) {
         *self.models.lock().unwrap() = registered(&self.env).0;
-        self.inner.refresh();
     }
 
     fn unload(&self) {
         self.stop();
-        self.inner.unload();
     }
 }
 

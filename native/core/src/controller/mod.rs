@@ -36,6 +36,7 @@ pub mod translation;
 mod translation_catalog;
 mod transcription_catalog;
 pub mod translation_llama;
+pub mod translation_registry;
 mod transcription;
 mod realtime_asr;
 #[cfg(feature = "onnx-translation")]

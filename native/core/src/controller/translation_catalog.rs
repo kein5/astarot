@@ -21,6 +21,7 @@
 
 use super::languages::LOCAL_ENGINE;
 use super::routes::{Builder, OPEN, WAIT};
+use super::translation_registry as registry;
 use super::{Core, ok};
 use crate::config::Kept;
 use crate::net_policy::validate_api_url;
@@ -66,30 +67,17 @@ fn key_entry(id: &str) -> String {
 }
 
 /// The runtimes this build can run: `onnx` with the `onnx-translation` feature, and `llamacpp`
-/// where llama.cpp's server can be set up (Windows and Linux on x86-64, ADR-015).
+/// where llama.cpp's server can be set up (Windows and Linux on x86-64, ADR-015), as each
+/// registered runtime says ([`super::translation_registry`]).
 fn runtimes() -> Vec<&'static str> {
-    catalog::RUNTIMES
-        .into_iter()
-        .filter(|runtime| if *runtime == catalog::LLAMACPP { super::translation_llama::offered() } else { cfg!(feature = "onnx-translation") })
-        .collect()
+    catalog::RUNTIMES.into_iter().filter(|name| (registry::runtime(name).offered)()).collect()
 }
 
-/// Checks an engine entry's folder or file before it is added (`onnx`: the folder holds a model with a
-/// language the entry offers; `llamacpp`: the file is a Gemma 3 GGUF file).
+/// Checks an engine entry's folder or file before it is added, as its runtime does (`onnx`: the
+/// folder holds a model with a language the entry offers; `llamacpp`: the file is a Gemma 3 GGUF
+/// file).
 fn inspect_engine(row: &Value) -> Result<(), &'static str> {
-    if row["runtime"] == catalog::LLAMACPP {
-        return super::translation_llama::inspect(row);
-    }
-    #[cfg(feature = "onnx-translation")]
-    {
-        let folder = std::path::Path::new(row["folder"].as_str().unwrap_or_default());
-        super::translation_onnx::inspect(folder, row)
-    }
-    #[cfg(not(feature = "onnx-translation"))]
-    {
-        let _ = row;
-        Err(codes::RUNTIME_UNSUPPORTED)
-    }
+    (registry::runtime(row["runtime"].as_str().unwrap_or_default()).inspect)(row)
 }
 
 fn entry_weight(id: &str) -> String {
@@ -123,7 +111,7 @@ impl Core {
             .map(|weight| {
                 json!({
                     "id": weight, "weight": weight, "origin": "builtin",
-                    "name": weight, "runtime": "onnx",
+                    "name": weight, "runtime": registry::runtimes()[0].name,
                     "non_commercial": super::lifecycle::non_commercial(weight),
                     "available": present[weight] == true, "in_use": weight == selected,
                 })
