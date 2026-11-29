@@ -14,6 +14,8 @@ import HeadphonesSvg from "@images/headphones.svg?react";
 import ChatTranscribeSvg from "@images/chat_transcribe.svg?react";
 import * as styles from "./CompanionHandle.css.ts";
 import { FROM_X, FROM_Y } from "./CompanionHandle.css.ts";
+import { useTauriListener } from "../../logics/common/useTauriListener.ts";
+import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 
 // The tray companion's hexagram (experimental feature "tray_companion", Issue #355): a magic
 // circle around a hexagram, the shape of the ASTAROT symbol. It hides at a screen edge (the
@@ -105,52 +107,36 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         for (const timer of timers.current) clearTimeout(timer);
     }, []);
 
-    useEffect(() => {
-        let disposed = false;
-        // What changed between two states the main window published: a switch that turned on or
-        // off flashes, and a pressed label whose switch moved (on, off or waiting) has its answer.
-        const answered = (before: CompanionStatus, next: CompanionStatus) => {
-            const flipped = FEATURES.filter(feature => before[feature].on !== next[feature].on);
-            const moved = FEATURES.filter(feature => flipped.includes(feature) || before[feature].pending !== next[feature].pending);
-            if (moved.length > 0) setAsking(current => (current && moved.includes(current.feature) ? null : current));
-            if (flipped.length === 0) return;
-            const id = ++nextId.current;
-            setFlash(current => ({ ...current, ...Object.fromEntries(flipped.map(feature => [feature, { to: next[feature].on ? "on" : "off", id }])) }));
-            const timer = setTimeout(() => {
-                timers.current.delete(timer);
-                setFlash(current => Object.fromEntries(Object.entries(current).filter(([, value]) => value.id !== id)));
-            }, FLASH_MS);
-            timers.current.add(timer);
-        };
-        const refresh = async () => {
-            try {
-                const next = await bridge.status();
-                if (disposed) return;
-                if (next.language !== i18n.language) await i18n.changeLanguage(next.language);
-                setStatus(next);
-                const before = lastStatus.current;
-                lastStatus.current = next;
-                if (before) answered(before, next);
-            } catch (error) { console.warn("Companion hexagram could not read the state", error); }
-        };
-        const place = async () => {
-            try {
-                const next = await bridge.layout();
-                if (disposed) return;
-                setLayout(next);
-                if (!next.out) setDocked(null);
-            } catch (error) { console.warn("Companion hexagram could not read its place", error); }
-        };
-        const changed = bridge.onChanged(() => { void refresh(); });
-        const moved = bridge.onLayout(() => { void place(); });
-        changed.then(refresh, () => {});
-        moved.then(place, () => {});
-        return () => {
-            disposed = true;
-            changed.then(off => off(), () => {});
-            moved.then(off => off(), () => {});
-        };
-    }, [bridge]);
+    // What changed between two states the main window published: a switch that turned on or
+    // off flashes, and a pressed label whose switch moved (on, off or waiting) has its answer.
+    const answered = (before: CompanionStatus, next: CompanionStatus) => {
+        const flipped = FEATURES.filter(feature => before[feature].on !== next[feature].on);
+        const moved = FEATURES.filter(feature => flipped.includes(feature) || before[feature].pending !== next[feature].pending);
+        if (moved.length > 0) setAsking(current => (current && moved.includes(current.feature) ? null : current));
+        if (flipped.length === 0) return;
+        const id = ++nextId.current;
+        setFlash(current => ({ ...current, ...Object.fromEntries(flipped.map(feature => [feature, { to: next[feature].on ? "on" : "off", id }])) }));
+        later(FLASH_MS, () => setFlash(current => Object.fromEntries(Object.entries(current).filter(([, value]) => value.id !== id))));
+    };
+    // The state and the place are read again each time the main window says they changed. Of reads
+    // that cross, the newest has the last word: an older state that answered last put switches
+    // back that had already turned (#1337). The first reads wait for the listeners, so no change is
+    // missed in between.
+    const statusReads = useLatestAsync(), layoutReads = useLatestAsync();
+    const refresh = () => statusReads.run(() => bridge.status(), async (next, current) => {
+        if (next.language !== i18n.language) await i18n.changeLanguage(next.language);
+        if (!current()) return;
+        setStatus(next);
+        const before = lastStatus.current;
+        lastStatus.current = next;
+        if (before) answered(before, next);
+    }, error => console.warn("Companion hexagram could not read the state", error));
+    const place = () => layoutReads.run(() => bridge.layout(), next => {
+        setLayout(next);
+        if (!next.out) setDocked(null);
+    }, error => console.warn("Companion hexagram could not read its place", error));
+    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); }, onError: () => {} });
+    useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); }, onError: () => {} });
 
     // A press on a switch's label: the main window runs its own switch. Until it answers, the label
     // says that it is switching and cannot be pressed again; a request that could not be sent says so.

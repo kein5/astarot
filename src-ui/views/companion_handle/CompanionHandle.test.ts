@@ -4,7 +4,7 @@ import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, unchecked, findIn } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
-import { flush } from "../../logics/test/bridgeHarness.ts";
+import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import * as hexagram from "../../logics/companion/hexagram.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
@@ -18,7 +18,10 @@ const ready = { ready: true, language: "ja", edge: "right", mic: { on: true, pen
 // A callback the handle registers; calling it before that stops with a TypeError.
 const notYet = async (): Promise<void> => { throw new TypeError("the handle has not registered this callback"); };
 
-async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120 }, current = ready, refuse = false }: { layout?: HandleLayout; current?: object; refuse?: boolean } = {}) {
+// How the test answers the hexagram's reads, when it holds them back itself.
+type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout> };
+
+async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120 }, current = ready, refuse = false, reads = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads } = {}) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_000_000 });
     const runtime = hooks(), calls: string[][] = [];
     const callbacks: { changed: () => unknown; layout: () => unknown } = { changed: notYet, layout: notYet };
@@ -29,8 +32,8 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
     // handle calls.
     const bridge = unchecked<CompanionBridge>({
         // A fresh state each time, as the app's command answers.
-        status: async () => unchecked<CompanionStatus>(structuredClone(current)),
-        layout: async () => state.layout,
+        status: async () => unchecked<CompanionStatus>(await (reads.status?.() ?? structuredClone(current))),
+        layout: async () => reads.layout?.() ?? state.layout,
         request: async (action: string) => {
             calls.push(["request", action]);
             if (refuse) throw new Error("the main window is gone");
@@ -297,6 +300,62 @@ test("a pressed label says it is switching until the switch turns, and the switc
     await s.callbacks.changed();
     await s.settle();
     assert.equal(s.point("main_page.ocr").props["data-flash"], "off");
+});
+
+// #1337: the hexagram reads the state and its place again each time the main window says they
+// changed. Of reads that cross, the newest has the last word: an older state that answered last
+// turned back a switch that had already turned (its triangle flashed back), and an older place
+// hid the hexagram that had come out.
+test("of reads that cross, the newest stays: an older answer that comes last turns nothing back", async context => {
+    type Held<T> = ReturnType<typeof deferred<T>>;
+    const statuses: Held<unknown>[] = [], places: Held<HandleLayout>[] = [];
+    let holding = false;
+    const hold = <T>(queue: Held<T>[]) => { const answer = deferred<T>(); queue.push(answer); return answer.promise; };
+    const place: HandleLayout = { out: true, edge: "right", x: 330, y: 120 };
+    const s = await setup(context, { reads: {
+        status: () => holding ? hold(statuses) : Promise.resolve(structuredClone(ready)),
+        layout: () => holding ? hold(places) : Promise.resolve(place),
+    } });
+    holding = true;
+    // The main window turns chat reading on and off again; the two reads cross.
+    const older = s.callbacks.changed(), newer = s.callbacks.changed();
+    assert.equal(statuses.length, 2, "both reads are held");
+    statuses[1].resolve(structuredClone(ready));
+    await newer;
+    statuses[0].resolve(structuredClone({ ...ready, ocr: { on: true, pending: false } }));
+    await older;
+    await s.settle();
+    assert.equal(s.point("main_page.ocr").props["data-on"], false);
+    assert.equal(s.point("main_page.ocr").props["data-flash"], undefined, "nothing flashed back");
+    // Its place: hidden, then out again; the older answer comes last.
+    const hidden = s.callbacks.layout(), out = s.callbacks.layout();
+    places[1].resolve(place);
+    await out;
+    places[0].resolve({ out: false, edge: "right", x: 0, y: 0 });
+    await hidden;
+    await s.settle();
+    assert.ok(s.render(), "the hexagram stays out");
+});
+
+// A pressed label's answer is its own switch moving: turning, or waiting and then not turning (the
+// main window could not start it). Another switch turning is not its answer.
+test("a pressed label stops saying it is switching when its own switch waits and stops, not when another turns", async context => {
+    const current = structuredClone(ready);
+    const s = await setup(context, { current });
+    await s.rest(s.point("main_page.ocr"));
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.switching");
+    Object.assign(current, { rvc: { on: true, pending: false } });
+    await s.callbacks.changed();
+    await s.settle();
+    assert.equal(s.said(), "companion.switching", "the voice changer turning is not its answer");
+    Object.assign(current, { ocr: { on: false, pending: true } });
+    await s.callbacks.changed();
+    Object.assign(current, { ocr: { on: false, pending: false } });
+    await s.callbacks.changed();
+    await s.settle();
+    assert.equal(s.said(), "companion.off");
 });
 
 test("a label whose switch does not answer stops saying it is switching; one whose request fails says so", async context => {

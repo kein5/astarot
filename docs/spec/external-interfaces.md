@@ -275,7 +275,7 @@ The voices of a TTS server come from `/v1/models` as well: `speech.voices` of it
 
 The bundled ASR server also matches the identifier of each launch with the capture generation of the microphone and of the speaker. Only a capture that uses the run that ended is stopped, and the same exit notification is not processed twice. A notification from an old run does not stop a new capture. When a capture stopped because of a crash, the cause is reported as before.
 
-Turning the TTS switch off stops only the bundled server that this switch started. A server started from the settings screen and the independent RVC switch are kept.
+Turning the TTS switch off stops only the bundled server that this switch started. A server started from the settings screen and the independent RVC switch are kept. A server the launch started ahead of the switch (#1154) is the switch's once the switch has used it, so it stops too.
 
 The design history is in the ADRs in [`docs/adr/`](../adr/README.md).
 
@@ -740,7 +740,7 @@ Plamo、Gemini、OpenAI、Groq、OpenRouter、OpenAI互換、LM Studio、Ollama�
 
 同梱ASRサーバーも、起動ごとの識別子とマイク・スピーカーそれぞれの収録世代を照合する。終了した実行を使う収録だけを停止し、同じ終了通知を重ねて処理しない。古い実行の通知で新しい収録を止めない。異常終了で停止した場合は、従来どおり原因を通知する。
 
-TTSのスイッチをオフにしたときは、そのスイッチが起動した同梱サーバーだけを止める。設定画面から起動したサーバーと、独立したRVCのスイッチは維持する。
+TTSのスイッチをオフにしたときは、そのスイッチが起動した同梱サーバーだけを止める。設定画面から起動したサーバーと、独立したRVCのスイッチは維持する。起動時に事前起動したサーバー（#1154）は、スイッチが一度使うとスイッチのものになるので、これも止める。
 
 設計の経緯は[`docs/adr/`](../adr/README.md)の ADR にある。
 

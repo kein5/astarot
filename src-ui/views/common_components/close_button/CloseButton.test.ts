@@ -39,7 +39,7 @@ test("the error fallback names the close-application action", async () => {
         const runtime = hooks();
         let closed = 0;
         // A broken window is not put away in the tray: the error screen's close ends the app.
-        const common = { useWindow: () => ({ asyncQuitApp: () => closed++ }),
+        const common = { useWindow: () => ({ asyncQuitApp: () => closed++, asyncCloseApp: () => assert.fail("only the window closed") }),
             useSoftwareVersion: () => ({ currentSoftwareVersion: { data: "test" } }),
             useCopyToClipboard: () => ({ is_copied: false }) };
         const exports = await loadModule<typeof import("../../app/others/error_boundary/AppErrorBoundary.tsx")>(new URL(`../../app/others/error_boundary/${name}.tsx`, import.meta.url), runtime, {
@@ -48,7 +48,7 @@ test("the error fallback names the close-application action", async () => {
             "./contacts_container/ContactsContainer": { ContactsContainer: "contacts" },
             "../../../../logics/common/useAppUpdate": { useAppUpdate: () => ({ appUpdate: { info: null } }) },
         });
-        let tree = runtime.render(exports[name], {});
+        let tree = runtime.render(exports[name], { closes: "app" });
         if (name === "AppErrorBoundary") {
             const fallback = tree.props.fallbackRender({ error: null });
             tree = runtime.render(fallback.type, fallback.props);
@@ -60,6 +60,27 @@ test("the error fallback names the close-application action", async () => {
         assert.equal(closed, 1);
         runtime.unmount();
     }
+});
+
+// #1335: the settings window's error screen closes only that window, as its close button does.
+// It joins the main window's run: ending the app from there stopped the engine with it.
+test("the settings window's error screen closes only its window, and the app runs on", async () => {
+    const runtime = hooks(), calls: string[] = [];
+    const exports = await loadModule<typeof import("../../app/others/error_boundary/AppErrorBoundary.tsx")>(new URL("../../app/others/error_boundary/AppErrorBoundary.tsx", import.meta.url), runtime, {
+        "@common_components": { CloseButton: "close-button" },
+        "@logics_common": { useWindow: () => ({ asyncQuitApp: () => calls.push("quit"), asyncCloseApp: () => calls.push("close the window") }),
+            useSoftwareVersion: () => ({ currentSoftwareVersion: { data: "test" } }), useCopyToClipboard: () => ({ is_copied: false }) },
+        "react-error-boundary": { ErrorBoundary: "error-boundary" },
+        "./contacts_container/ContactsContainer": { ContactsContainer: "contacts" },
+        "../../../../logics/common/useAppUpdate": { useAppUpdate: () => ({ appUpdate: { info: null } }) },
+    });
+    const boundary = runtime.render(exports.AppErrorBoundary, { closes: "window" });
+    const fallback = boundary.props.fallbackRender({ error: null });
+    const close = find(runtime.render(fallback.type, fallback.props), node => node.type === "close-button");
+    assert.ok(close);
+    close.props.onClick();
+    assert.deepEqual(calls, ["close the window"]);
+    runtime.unmount();
 });
 
 test("notification close names dismissal and retains its toast callback", async context => {

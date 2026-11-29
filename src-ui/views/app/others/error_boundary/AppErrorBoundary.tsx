@@ -23,14 +23,21 @@ import * as styles from "./AppErrorBoundary.css.ts";
 
 const VRCT_STATUS_URL = "https://github.com/kein5/astarot/issues";
 
-export const AppErrorBoundary = ({children}: { children?: ReactNode }) => {
+// What the error screen's close button closes (#1335):
+// - "app": the app. A broken main window is not put away in the tray: this ends the app.
+// - "window": only this window, as its title bar's close button does. The settings window joins
+//   the main window's run (#1236): closing it from its error screen leaves the app and its engine
+//   running, and the main window can open it again.
+export type ErrorScreenCloses = "app" | "window";
+
+export const AppErrorBoundary = ({ closes, children }: { closes: ErrorScreenCloses; children?: ReactNode }) => {
     const [errorInfo, setErrorInfo] = useState<ErrorInfo | null>(null);
 
     return (
         <ErrorBoundary
             onError={(_error, info) => setErrorInfo(info)}
             fallbackRender={({ error }) => (
-                <ErrorContainer error={error} errorInfo={errorInfo} />
+                <ErrorContainer error={error} errorInfo={errorInfo} closes={closes} />
             )
         }>
             {children}
@@ -38,10 +45,10 @@ export const AppErrorBoundary = ({children}: { children?: ReactNode }) => {
     );
 };
 
-const ErrorContainer =({error, errorInfo}: { error: unknown; errorInfo: ErrorInfo | null }) => {
+const ErrorContainer =({error, errorInfo, closes}: { error: unknown; errorInfo: ErrorInfo | null; closes: ErrorScreenCloses }) => {
     const { t } = useI18n();
-    // A broken window is not put away in the tray: this ends the app.
-    const { asyncQuitApp } = useWindow();
+    const { asyncQuitApp, asyncCloseApp } = useWindow();
+    const close = closes === "window" ? asyncCloseApp : asyncQuitApp;
     const { currentSoftwareVersion } = useSoftwareVersion();
     const { is_copied, copyToClipboard } = useCopyToClipboard({ show_error_notification: false });
 
@@ -66,7 +73,7 @@ const ErrorContainer =({error, errorInfo}: { error: unknown; errorInfo: ErrorInf
     return (
         <div className={styles.container}>
             <div className={styles.drag_able_area} data-tauri-drag-region></div>
-            <CloseButton variant="active_error" aria-label={t("studio.close")} onClick={asyncQuitApp} />
+            <CloseButton variant="active_error" aria-label={t("studio.close")} onClick={close} />
             <div className={styles.wrapper}>
                 <p className={styles.error_message}>{t("common_error.recovery_instructions")}</p>
                 <SafeActionButtons />

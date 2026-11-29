@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { useStore_MessageLogs, useStore_SpeakerNames } from "@store";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady, useNotificationStatus } from "@logics_common";
@@ -13,6 +12,8 @@ import { overlayCount } from "../../../logics/flow/ioFlow.ts";
 import { flowNote, stripItems } from "../../../logics/flow/flowText.ts";
 import { failureRun, windowFailureKey } from "../../../logics/common/windowFailures.ts";
 import type { FailureRun, WindowStep } from "../../../logics/common/windowFailures.ts";
+import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
+import { useLatestAsync } from "../../../logics/common/useLatestAsync.ts";
 
 // Where the native side says the window was dropped; placementOf checks it.
 type DroppedPlacement = { x?: unknown; y?: unknown } | null;
@@ -54,11 +55,10 @@ export const CaptionOverlayController = () => {
     const notifyFailure = (step: WindowStep, error: unknown) => failure[step].failed(() => showNotification_Error(
         t(windowFailureKey("caption_overlay", step, error)), { category_id: `caption_overlay_${step}_failed` }));
 
+    const asking = useLatestAsync();
     useEffect(() => {
-        let disposed = false;
-        invoke("caption_overlay_supported").then(value => { if (!disposed) setSupported(value === true); }, () => {});
-        return () => { disposed = true; };
-    }, []);
+        void asking.run(() => invoke("caption_overlay_supported"), value => setSupported(value === true), () => {});
+    }, [asking]);
 
     const ready = supported && currentIsBackendReady.data === true;
     // While it is on, the captions are on too, without changing the saved setting.
@@ -82,32 +82,23 @@ export const CaptionOverlayController = () => {
     // A step starts from the last size asked for while the backend has not confirmed it, so
     // quick presses each count. A confirmed size drops the requests up to it; a size changed
     // some other way (the slider, a reset) drops them all.
-    const newest = { settings, setOverlayDesktopSettings, setOverlayDesktopPlacement };
-    const latest = useRef(newest);
     const asked = useRef<{ seen: number; sizes: number[] }>({ seen: settings.font_size, sizes: [] });
     if (asked.current.seen !== settings.font_size) {
         const confirmed = asked.current.sizes.indexOf(settings.font_size);
         asked.current = { seen: settings.font_size, sizes: confirmed < 0 ? [] : asked.current.sizes.slice(confirmed + 1) };
     }
-    latest.current = newest;
-    useEffect(() => {
-        if (!supported) return undefined;
-        const offs = [
-            listen<DroppedPlacement>("caption-overlay-moved", ({ payload }) => {
-                const dropped = placementOf(payload);
-                if (dropped) latest.current.setOverlayDesktopPlacement(dropped);
-            }),
-            listen("caption-overlay-font-step", ({ payload }) => {
-                const { settings: current, setOverlayDesktopSettings: save } = latest.current;
-                const from = asked.current.sizes.at(-1) ?? current.font_size;
-                const next = steppedFontSize(from, payload);
-                if (next === from) return;
-                asked.current.sizes.push(next);
-                save({ ...current, font_size: next });
-            }),
-        ];
-        return () => offs.forEach(off => { off.then(stop => stop(), () => {}); });
-    }, [supported]);
+    // The handlers are the latest render's, with its settings.
+    useTauriListener<DroppedPlacement>("caption-overlay-moved", ({ payload }) => {
+        const dropped = placementOf(payload);
+        if (dropped) setOverlayDesktopPlacement(dropped);
+    }, { enabled: supported, onError: () => {} });
+    useTauriListener("caption-overlay-font-step", ({ payload }) => {
+        const from = asked.current.sizes.at(-1) ?? settings.font_size;
+        const next = steppedFontSize(from, payload);
+        if (next === from) return;
+        asked.current.sizes.push(next);
+        setOverlayDesktopSettings({ ...settings, font_size: next });
+    }, { enabled: supported, onError: () => {} });
 
     useEffect(() => {
         if (!enabled) {

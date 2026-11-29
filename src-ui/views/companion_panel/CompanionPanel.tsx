@@ -4,6 +4,8 @@ import { companionBridge, type CompanionBridge } from "../../logics/companion/br
 import { actionFor, MAIN_SCREEN_ORDER, panelState, switchLabelKey, type CompanionStatus, type Switch as SwitchState } from "../../logics/companion/status.ts";
 import { applyThemeTokens, themeSetting, themeTokens } from "../../logics/theme/themes.ts";
 import { startupTheme } from "../../logics/theme/startupTheme.ts";
+import { on, useTauriListeners } from "../../logics/common/useTauriListener.ts";
+import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
 import { Button, Switch } from "../kit/index.ts";
 
@@ -24,27 +26,19 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
         applyThemeTokens(document.documentElement.style, themeTokens(themeSetting(JSON.parse(savedTheme))));
     }, [savedTheme]);
 
-    useEffect(() => {
-        let disposed = false, revision = 0;
-        const refresh = async (focus = false) => {
-            const current = ++revision;
-            try {
-                const next = await bridge.status();
-                if (disposed || current !== revision) return;
-                if (next.language !== i18n.language) await i18n.changeLanguage(next.language);
-                setStatus(next);
-            } catch (error) { console.warn("Companion panel could not read the state", error); }
-            if (focus && !disposed) first.current?.focus();
-        };
-        const changed = bridge.onChanged(() => { void refresh(); });
-        const opened = bridge.onOpened(() => { void refresh(true); });
-        Promise.all([changed, opened]).then(() => refresh(true), () => {});
-        return () => {
-            disposed = true;
-            changed.then(off => off(), () => {});
-            opened.then(off => off(), () => {});
-        };
-    }, [bridge]);
+    // Of reads that cross, the newest has the last word; one that opened the panel still focuses
+    // its first switch while the panel is there.
+    const reads = useLatestAsync();
+    const refresh = async (focus = false) => {
+        await reads.run(() => bridge.status(), async (next, current) => {
+            if (next.language !== i18n.language) await i18n.changeLanguage(next.language);
+            if (current()) setStatus(next);
+        }, error => console.warn("Companion panel could not read the state", error));
+        if (focus && reads.live()) first.current?.focus();
+    };
+    // The first read waits for both listeners, so no change is missed in between.
+    useTauriListeners([on(bridge.onChanged, () => refresh()), on(bridge.onOpened, () => refresh(true))],
+        { onReady: () => { void refresh(true); }, onError: () => {} });
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") bridge.hide().catch(() => {}); };

@@ -15,6 +15,7 @@ import * as choicesLogic from "../../../logics/setup/setupChoices.ts";
 import * as catalogLogic from "../../../logics/voice/modelCatalog.ts";
 import * as licenseLogic from "../../../logics/configs/ctranslate2License.ts";
 import * as warningLogic from "../../../logics/voice/modelHardwareWarning.ts";
+import * as runsLogic from "../../../logics/setup/setupRuns.ts";
 
 const CATALOG = {
     catalog_version: "2026-11-16.3",
@@ -89,7 +90,14 @@ function world(values: Partial<World> = {}): World {
 async function setup(context: TestContext, w = world()) {
     const runtime = hooks();
     const record = (endpoint: string, data: unknown) => { w.sent.push([endpoint, data]); };
+    // The setup's runs and their runners (#1335), on the dialog's own hooks.
+    const runHooks = await loadModule<typeof import("../../../logics/setup/useSetupRuns.ts")>(new URL("../../../logics/setup/useSetupRuns.ts", import.meta.url), runtime, {
+        "./firstRunSetup.ts": logic, "./translationSetup.ts": translationLogic, "./setupRuns.ts": runsLogic,
+        "../voice/modelRestrictions.ts": restrictions, "../configs/ctranslate2License.ts": licenseLogic,
+    });
     const { FirstRunSetupController } = await loadModule<typeof import("./FirstRunSetupController.tsx")>(new URL("./FirstRunSetupController.tsx", import.meta.url), runtime, {
+        "../../../logics/setup/setupRuns.ts": runsLogic,
+        "../../../logics/setup/useSetupRuns.ts": runHooks,
         "@useI18n": { useI18n: () => ({ t: (key: string | string[]) => Array.isArray(key) ? key[0] : key, i18n: { language: "ja" } }) },
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": { openUrl: () => assert.fail("no link opens in this test") },

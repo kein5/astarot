@@ -1207,6 +1207,21 @@
       "immediate": true
     },
     {
+      "endpoint": "/get/data/start_speech_servers_at_launch",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/start_speech_servers_at_launch",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/start_speech_servers_at_launch",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/enable/telemetry",
       "wait_for_init": false,
       "immediate": false
@@ -4702,6 +4717,11 @@
       "key": "CHECK_SOFTWARE_UPDATES",
       "kind": "saved",
       "default": true
+    },
+    {
+      "key": "START_SPEECH_SERVERS_AT_LAUNCH",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SEND_ONLY_TRANSLATED_MESSAGES",
