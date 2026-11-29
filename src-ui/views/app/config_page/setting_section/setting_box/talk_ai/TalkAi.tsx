@@ -30,8 +30,8 @@ import * as styles from "./TalkAi.css.ts";
 // The words of a code the core sent, or the general sentence with the code.
 export const talkErrorText = (t: TFunction, code: string): string => t(errorKeys(code), { code });
 
-// The page of Talk AI (#388, ADR-018), there only while its experimental feature is on (#969,
-// decision 2). It starts with the choice the rest follows: whom to talk with, in the speech
+// The page of Talk AI (#388, ADR-018). It was there only while its experimental feature was on (#969,
+// decision 2); it graduated with no switch. It starts with the choice the rest follows: whom to talk with, in the speech
 // recognition page's order (decided on 2026-11-27, #1266 ★17): the local group and its server's
 // address, then the API group and its key, each system's setting under its cards. Then the
 // conversation, then the screen. Nothing is sent from here until

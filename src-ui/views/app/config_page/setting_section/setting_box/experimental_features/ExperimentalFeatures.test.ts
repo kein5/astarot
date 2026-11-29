@@ -44,7 +44,6 @@ async function load(context: TestContext, registryModule: typeof registry = regi
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
-        "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
     });
     const render = (props: ListProps): TreeNode => inside(runtime.render(module.ExperimentalFeatureList, props));
     return { module, runtime, render, writes, current, vrPanel, vrPanelToggles, sent };
@@ -116,32 +115,17 @@ test("every listed feature has a name and a description in English and Japanese"
     }
 });
 
-test("Talk AI is listed and stays off until the user turns it on; the hexagram overlay graduated", async context => {
+// #355 and #388: the hexagram overlay and Talk AI graduated. No feature is on trial now; the page
+// keeps the VR panel and the update channel, so it is not empty.
+test("no feature is on trial now: the page lists no feature switch, but the VR panel and the update channel", async context => {
     const s = await load(context);
-    const tree = s.runtime.render(s.module.ExperimentalFeatures, {});
-    const list = inside(draw(tree));
-    const switches = children(list).filter(item => item.type === "switch");
-    // The hexagram overlay (#355) is the appearance page's setting TRAY_COMPANION now.
-    assert.deepEqual(switches.map(item => item.props.setting_id), ["experimental_features.talk_ai"]);
-    assert.equal(switches[0].props.label, "config_page.experimental_features.items.talk_ai.label");
-    assert.deepEqual(switches.map(item => item.props.variable.data), [false]);
-    switches[0].props.toggleFunction();
-    // The switch asks for its own feature only; the core keeps the others as they are.
-    assert.deepEqual(s.writes, [{ talk_ai: true }]);
-});
-
-// #1266 K-4: the page Talk AI adds is in another group of the menu; while it is on, a row under its
-// switch leads there.
-test("while Talk AI is on, a row under its switch opens its page", async context => {
-    const s = await load(context);
-    const features = [{ id: "talk_ai" }];
-    const pointer = (on: boolean) => children(s.render({ features, current: { state: "ok", data: { talk_ai: on } }, setValues: () => {} }))
-        .find(item => item.type === "page-pointer");
-    assert.equal(pointer(false), undefined, "off: no page to open");
-    const row = pointer(true);
-    assert.ok(row);
-    assert.deepEqual([row.props.label, row.props.description, row.props.tab, row.props.action],
-        ["config_page.experimental_features.items.talk_ai.page.label", "config_page.experimental_features.items.talk_ai.page.desc", "talk_ai", undefined]);
+    assert.deepEqual(registry.EXPERIMENTAL_FEATURES, []);
+    const list = inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})));
+    assert.equal(children(list).some(item => item.type === "switch"), false, "no feature's switch");
+    assert.equal(children(list).some(item => item.props?.children === "config_page.experimental_features.empty"), false);
+    const rows = flat(list).filter(node => typeof node.type === "function");
+    assert.equal(rows.length, 2, "the VR panel and the update channel");
+    assert.equal(children(list).some(item => item.type === "page-pointer"), false, "no row to a feature's page");
 });
 
 test("#554 (Q-05): the VR panel is listed with the features on trial and keeps its own saved switch", async context => {
@@ -210,19 +194,16 @@ test("the page is not empty while the VR panel is listed", async context => {
 });
 
 // #614: the features' descriptions are their labels' hints. A feature that changes something beyond
-// itself keeps one sentence on screen: Talk AI adds a settings page, which is read before it is on.
-test("the features' descriptions are left to become hints; Talk AI keeps the sentence about the page it adds on screen", async context => {
-    const s = await load(context);
-    const rows = children(inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
-    const talk = "config_page.experimental_features.items.talk_ai";
-    assert.deepEqual(rows.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
-        [["experimental_features.talk_ai", `${talk}.lead`, `${talk}.desc`, undefined]]);
-    // A feature that changes nothing beyond itself keeps nothing on screen.
+// itself would keep one sentence on screen (experimentalFeatureLeadKey); none listed now does.
+test("the features' descriptions are left to become hints, with no sentence kept on screen", async context => {
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))
         .filter(item => item.type === "switch");
-    assert.deepEqual(others.map(item => [item.props.lead, item.props.keep_desc]), [[undefined, undefined], [undefined, undefined]]);
+    assert.deepEqual(others.map(item => [typeof item.props.desc, item.props.lead, item.props.keep_desc]),
+        [["string", undefined, undefined], ["string", undefined, undefined]]);
+    for (const id of ["talk_ai", "tray_companion", ...FAKE_IDS]) assert.equal(registry.experimentalFeatureLeadKey(id), null, id);
     // The VR panel and its launcher's reset: descriptions, and no keep.
+    const s = await load(context);
     const list = s.render({ features: [], current: s.current, setValues: () => {},
         vrPanel: { current: { state: "ok", data: true }, toggle: () => {}, resetLauncher: () => {} } });
     const drawn = children(list).filter(item => typeof item.type === "function").flatMap(item => { s.runtime.remount(); return [drawWith(s.runtime, item)].flatMap(node => node.type === "div" ? flat(node) : [node]); });
