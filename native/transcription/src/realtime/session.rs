@@ -20,14 +20,14 @@ use crate::speechcpp;
 use crate::terms::Dictionary;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 use astarot_audio_routing::graph::Endpoint;
-use astarot_translation::http::{Cancel, Watched};
+use astarot_net_transport::{connect_address, Cancel, Url};
 
 pub const RATE: u32 = 24000;
 const MAX_AGE: Duration = Duration::from_millis(250);
@@ -245,24 +245,28 @@ fn percent(text: &str) -> String {
         .collect()
 }
 
-pub(crate) type Socket = WebSocket<Watched>;
+pub(crate) type Socket = WebSocket<astarot_net_transport::Socket>;
 
 /// Opens `/v1/realtime` of a speech.cpp server on this computer, with `model` as the query when
 /// one is named (the server's recognition model otherwise). Connecting and each read wait at
-/// most `wait`. A `cancel` gives the connection up, and ends the handshake and each read
-/// within 20 ms until the socket is released ([`Watched::release`]).
+/// most `wait`, each read with `poll` (`WSAPoll` on Windows), never with a socket timeout that
+/// would leave a Windows socket in no defined state (#884, #1343). A `cancel` gives the
+/// connection up, and ends the handshake and each read within 20 ms until it is set aside
+/// (`astarot_net_transport::Socket::set_cancel`).
 pub(crate) fn open_socket(base_url: &str, model: Option<&str>, wait: Duration, cancel: Option<&Cancel>) -> Option<Socket> {
     let base = base_url.trim_end_matches('/');
-    let url = astarot_translation::http::Url::parse(base).ok()?;
+    let url = Url::parse(base).ok()?;
     let address = (url.host.trim_start_matches('[').trim_end_matches(']'), url.port).to_socket_addrs().ok()?.next()?;
     let stream = match cancel {
         Some(cancel) => cancel.connect(address, wait).ok()?,
-        None => TcpStream::connect_timeout(&address, wait).ok()?,
+        None => connect_address(&address, wait).ok()?,
     };
     let _ = stream.set_nodelay(true);
+    // A backstop: a read starts only once the socket has data, so it never waits for this.
     stream.set_read_timeout(Some(wait)).ok()?;
     stream.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
-    let stream = Watched::new(stream, cancel.cloned(), Some(wait));
+    let mut stream = astarot_net_transport::Socket::new(stream, cancel.cloned().unwrap_or_default());
+    stream.set_read_wait(Some(wait));
     let mut target = format!("{}/v1/realtime", base.replacen("http://", "ws://", 1));
     if let Some(model) = model {
         target.push_str(&format!("?model={}", percent(model)));
@@ -603,8 +607,8 @@ impl Session {
             return Err(Failure::Stopped);
         }
         // From here the stream looks at the stop itself every 10 ms, and closes the socket
-        // with a close frame.
-        socket.get_mut().release().map_err(|_| Failure::Realtime("stream_failed"))?;
+        // with a close frame: the session's cancel no longer ends its reads and writes.
+        socket.get_mut().set_cancel(Cancel::new());
         let result = self.stream(&mut socket, &mut events, &options, diarization);
         events.close();
         let _ = socket.close(None);
@@ -652,7 +656,7 @@ impl Session {
         options: &serde_json::Map<String, Value>,
         diarization: bool,
     ) -> Result<(), Failure> {
-        socket.get_mut().set_read_timeout(Some(Duration::from_millis(10))).map_err(|_| Failure::Realtime("stream_failed"))?;
+        socket.get_mut().set_read_wait(Some(Duration::from_millis(10)));
         // The vocabulary also puts right what the model wrote (#446): partials and finals alike.
         let terms = Dictionary::new(&self.inner.options.vocabulary);
         let mut capture = self.open_capture()?;
