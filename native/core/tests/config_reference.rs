@@ -153,8 +153,15 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     for key in CORE_ONLY_KEYS {
         saved.shift_remove(key);
     }
+    // The hexagram overlay graduated from the experimental features (#355): the core keeps it as
+    // TRAY_COMPANION, where Python kept it as EXPERIMENTAL_FEATURES.tray_companion. It goes back
+    // there before comparing.
+    let tray_companion = saved.shift_remove("TRAY_COMPANION");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
         features.shift_remove("talk_ai");
+        if let Some(on) = tray_companion {
+            features.insert("tray_companion".into(), on);
+        }
     }
     if let Some(Value::Object(keys)) = saved.get_mut("AUTH_KEYS") {
         for engine in CORE_ONLY_AUTH_KEYS {

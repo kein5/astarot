@@ -168,7 +168,7 @@ pub fn run() {
         }
         context
     };
-    // The tray companion (an experimental feature, off by default) keeps the main window hidden:
+    // The tray companion (the setting TRAY_COMPANION, off by default) keeps the main window hidden:
     // it still runs the backend and the caption overlay, and the app lives in the tray.
     let companion = std::env::current_exe()
         .is_ok_and(|executable| companion::starts_in_tray(&backend_host::state_dir(&executable)));

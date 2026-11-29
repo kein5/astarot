@@ -1,8 +1,9 @@
-//! Tray companion (experimental feature `tray_companion`, Issue #355, #361).
+//! Tray companion, the hexagram overlay (the setting `TRAY_COMPANION`, Issue #355).
 //!
-//! While the user has turned it on in the settings' "Experimental features" page, the app
-//! lives in the system tray. The main window is still created: it keeps starting and talking
-//! to the backend and keeps driving the desktop caption overlay, as it always does. Around it
+//! While the user has turned it on in the settings' appearance page, the app lives in the
+//! system tray. (It was the experimental feature `tray_companion`, #361, before it graduated.)
+//! The main window is still created: it keeps starting and talking to the backend and keeps
+//! driving the desktop caption overlay, as it always does. Around it
 //! come a tray icon with a menu, a small control panel for the everyday switches, and a small
 //! handle beside the caption overlay that opens the panel. With the feature on, the next launch
 //! starts in the tray without showing the main window, and closing the main window hides it.
@@ -71,9 +72,12 @@ const ACTIONS: [&str; 11] = [
     "edge_right", "edge_left", "edge_top", "edge_bottom", "wheel_hint_seen",
 ];
 
-/// The id in the experimental features list (src-ui/logics/configs/experimentalFeatures.ts,
-/// src-python/models/experimental_features.py, native/core/src/config/schema.rs).
-pub const FEATURE_ID: &str = "tray_companion";
+/// The setting in config.json (native/core/src/config/schema.rs).
+const SETTING: &str = "TRAY_COMPANION";
+/// Where a file saved while the feature was experimental keeps it: its id in the experimental
+/// features. The core carries it over to [`SETTING`] when it loads the file; until it saves the file
+/// again, the launch reads it here.
+const EXPERIMENTAL_ID: &str = "tray_companion";
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 /// What the main window last asked for. Turning the feature on takes a moment (two windows are
@@ -88,12 +92,16 @@ pub fn enabled() -> bool {
 }
 
 /// Whether the saved settings have the feature on. Anything unreadable counts as off, so a
-/// broken or missing file starts the app as usual.
+/// broken or missing file starts the app as usual. A file with the setting goes by it; one saved
+/// while the feature was experimental goes by the experimental feature's value.
 fn saved_on(config: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(config)
-        .ok()
-        .and_then(|value| value.get("EXPERIMENTAL_FEATURES")?.get(FEATURE_ID)?.as_bool())
-        == Some(true)
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(config) else {
+        return false;
+    };
+    match value.get(SETTING) {
+        Some(setting) => setting.as_bool() == Some(true),
+        None => value.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(EXPERIMENTAL_ID)).and_then(serde_json::Value::as_bool) == Some(true),
+    }
 }
 
 /// At launch: the feature was on when the app last saved its settings in `state_dir`. The
@@ -1361,10 +1369,11 @@ mod tests {
 
     #[test]
     fn only_a_saved_true_starts_in_the_tray() {
-        assert!(saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": true}}"#));
+        assert!(saved_on(r#"{"TRAY_COMPANION": true}"#));
         for text in [
-            r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": "true"}}"#,
+            r#"{"TRAY_COMPANION": false}"#,
+            r#"{"TRAY_COMPANION": "true"}"#,
+            r#"{"TRAY_COMPANION": null}"#,
             r#"{"EXPERIMENTAL_FEATURES": {"other": true}}"#,
             r#"{"EXPERIMENTAL_FEATURES": {}}"#,
             r#"{}"#,
@@ -1373,6 +1382,18 @@ mod tests {
         ] {
             assert!(!saved_on(text), "{text}");
         }
+    }
+
+    /// #355: the first launch after the update reads a file saved while the feature was
+    /// experimental. Whoever had it on starts in the tray; the setting, once saved, decides.
+    #[test]
+    fn a_file_saved_while_it_was_experimental_starts_as_it_did() {
+        assert!(saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": true, "talk_ai": false}}"#));
+        assert!(!saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#));
+        assert!(!saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": "true"}}"#));
+        // The setting is there: the old value no longer counts, either way.
+        assert!(!saved_on(r#"{"TRAY_COMPANION": false, "EXPERIMENTAL_FEATURES": {"tray_companion": true}}"#));
+        assert!(saved_on(r#"{"TRAY_COMPANION": true, "EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#));
     }
 
     #[test]
@@ -1388,7 +1409,7 @@ mod tests {
     fn a_saved_on_setting_starts_in_the_tray_but_the_feature_waits_for_its_windows() {
         let folder = std::env::temp_dir().join("vrct-vox-companion-test-saved-on");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("config.json"), format!(r#"{{"EXPERIMENTAL_FEATURES": {{"{FEATURE_ID}": true}}}}"#)).unwrap();
+        std::fs::write(folder.join("config.json"), format!(r#"{{"{SETTING}": true}}"#)).unwrap();
         assert!(starts_in_tray(&folder));
         // A failed install must leave it off: only install turns it on.
         assert!(!enabled());

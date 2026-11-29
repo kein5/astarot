@@ -567,6 +567,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tray_companion",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/tray_companion",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/tray_companion",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/tray_companion_edge",
       "wait_for_init": false,
       "immediate": false
@@ -4255,7 +4270,6 @@
       "key": "EXPERIMENTAL_FEATURES",
       "kind": "immediate",
       "default": {
-        "tray_companion": false,
         "talk_ai": false
       }
     },
@@ -4306,6 +4320,11 @@
           "accent": "#a47af5"
         }
       }
+    },
+    {
+      "key": "TRAY_COMPANION",
+      "kind": "immediate",
+      "default": false
     },
     {
       "key": "TRAY_COMPANION_EDGE",
