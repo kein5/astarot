@@ -219,9 +219,13 @@ pub fn run() {
             // in the AppImage. The program name itself stays, as the desktop entry matches it.
             #[cfg(target_os = "linux")]
             gtk::glib::set_application_name(MAIN_TITLE);
-            // The app's one tray icon, there in every run, with its menu and the control panel.
+            // The app's one tray icon, there in every run, with its menu and the control panel. The
+            // panel's window is made now, hidden, so that it opens at once.
             if let Err(error) = companion::install_tray(app.handle()) {
                 startup_log(&format!("Tray icon could not be made: {error}"));
+            }
+            if let Err(error) = companion::prepare_panel(app.handle()) {
+                startup_log(&format!("Tray companion panel could not be made: {error}"));
             }
             // The hexagram, when its switch was on.
             if hexagram && let Err(error) = companion::install(app.handle()) {

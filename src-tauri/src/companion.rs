@@ -403,6 +403,16 @@ pub(crate) fn toggle_panel<R: Runtime>(app: &AppHandle<R>, anchor: Anchor) -> Re
     toggle_panel_by(app, (anchor.right, anchor.top), move |size, work, _| place(anchor, size, work))
 }
 
+/// At start-up: the control panel's window, made hidden so that its first opening shows it at once
+/// (decided on 2026-11-29). It is there in every run, whether or not the hexagram is on. Doing it
+/// twice changes nothing; a panel that could not be made now is made when it is first opened.
+pub(crate) fn prepare_panel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if app.get_webview_window(PANEL).is_none() {
+        build_panel(app).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Opens the panel where `position` puts it on the monitor at `point`, or closes it when it is open.
 fn toggle_panel_by<R: Runtime>(
     app: &AppHandle<R>,
@@ -418,6 +428,7 @@ fn toggle_panel_by<R: Runtime>(
     if state.lock()?.panel_hidden_at.take().is_some_and(|at| at.elapsed() < REOPEN_GUARD) {
         return Ok(());
     }
+    // Made at start-up (`prepare_panel`); made here only if that failed.
     let panel = match existing {
         Some(panel) => panel,
         None => build_panel(app).map_err(|error| error.to_string())?,
@@ -806,7 +817,7 @@ pub(crate) fn install_tray(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Turns the hexagram on: its window, made hidden so that it shows at once when it comes out, and
-/// the pointer watch. Doing it twice changes nothing. The panel is made when it is first opened.
+/// the pointer watch. Doing it twice changes nothing. The panel is made at start-up, apart from it.
 pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
     // Without a tray (a desktop with no tray support) the hexagram still works.
     if let Err(error) = install_tray(app) {
