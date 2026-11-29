@@ -101,7 +101,10 @@ pub fn open(app: &AppHandle, navigation: Navigation, focus: bool) -> Result<(), 
         .build()
         .map_err(|error| error.to_string())?;
     let saved = std::env::current_exe().ok().and_then(|executable| {
-        crate::window_placement::saved(&crate::backend_host::state_dir(&executable), crate::window_placement::SETTINGS_KEY)
+        crate::window_placement::saved(
+            &crate::backend_host::state_dir(&executable),
+            astarot_core::config::bootstrap::SavedWindow::Settings,
+        )
     });
     crate::window_placement::apply_saved(&window, saved, main.as_ref().unwrap_or(&window));
     window.show().map_err(|error| error.to_string())?;

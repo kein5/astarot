@@ -86,11 +86,8 @@ const PHRASES: [&str; 8] = [
 ];
 
 /// The hexagram's setting in config.json (native/core/src/config/schema.rs).
-const SETTING: &str = "TRAY_COMPANION_HEXAGRAM";
-/// Where a file saved while the tray companion was experimental keeps it: its id in the
-/// experimental features. The core carries it over to [`SETTING`] when it loads the file; until it
-/// saves the file again, the launch reads it here.
-const EXPERIMENTAL_ID: &str = "tray_companion";
+#[cfg(test)]
+const SETTING: &str = astarot_core::config::bootstrap::HEXAGRAM_SETTING;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 /// What the main window last asked for. Turning the hexagram on takes a moment (its window is
@@ -104,23 +101,12 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
-/// Whether the saved settings have the hexagram on. Anything unreadable counts as off. A file with
-/// the setting goes by it; one saved while the tray companion was experimental goes by the
-/// experimental feature's value.
-fn saved_on(config: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(config) else {
-        return false;
-    };
-    match value.get(SETTING) {
-        Some(setting) => setting.as_bool() == Some(true),
-        None => value.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(EXPERIMENTAL_ID)).and_then(serde_json::Value::as_bool) == Some(true),
-    }
-}
-
-/// At launch: the hexagram was on when the app last saved its settings in `state_dir`. It is on
-/// only once `install` has made its window, so a failed start leaves it off.
+/// At launch: the hexagram was on when the app last saved its settings in `state_dir`. Anything
+/// unreadable counts as off, and a file saved while the tray companion was experimental goes by
+/// that feature's value ([`BootstrapConfig::hexagram`](astarot_core::config::bootstrap::BootstrapConfig::hexagram)).
+/// It is on only once `install` has made its window, so a failed start leaves it off.
 pub fn hexagram_saved_on(state_dir: &Path) -> bool {
-    let on = std::fs::read_to_string(state_dir.join("config.json")).is_ok_and(|text| saved_on(&text));
+    let on = astarot_core::config::bootstrap::BootstrapConfig::load(state_dir).hexagram();
     WANTED.store(on, Ordering::SeqCst);
     on
 }
@@ -1405,35 +1391,6 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<CompanionStat
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_saved_true_turns_the_hexagram_on() {
-        assert!(saved_on(r#"{"TRAY_COMPANION_HEXAGRAM": true}"#));
-        for text in [
-            r#"{"TRAY_COMPANION_HEXAGRAM": false}"#,
-            r#"{"TRAY_COMPANION_HEXAGRAM": "true"}"#,
-            r#"{"TRAY_COMPANION_HEXAGRAM": null}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {"other": true}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {}}"#,
-            r#"{}"#,
-            "not json",
-            "",
-        ] {
-            assert!(!saved_on(text), "{text}");
-        }
-    }
-
-    /// #355: the first launch after the update reads a file saved while the tray companion was
-    /// experimental. Whoever had it on gets the hexagram; the setting, once saved, decides.
-    #[test]
-    fn a_file_saved_while_it_was_experimental_keeps_the_hexagram_as_it_was() {
-        assert!(saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": true, "talk_ai": false}}"#));
-        assert!(!saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#));
-        assert!(!saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": "true"}}"#));
-        // The setting is there: the old value no longer counts, either way.
-        assert!(!saved_on(r#"{"TRAY_COMPANION_HEXAGRAM": false, "EXPERIMENTAL_FEATURES": {"tray_companion": true}}"#));
-        assert!(saved_on(r#"{"TRAY_COMPANION_HEXAGRAM": true, "EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#));
-    }
 
     /// With the hexagram off, the panel still opens from the tray and answers; only the hexagram's
     /// own window is refused (2026-11-29 decision on #1453).
