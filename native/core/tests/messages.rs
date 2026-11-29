@@ -85,20 +85,19 @@ fn start_in(saved: Value, tokenizer: Option<Arc<dyn Tokenizer>>, dir: Option<std
     object.entry("AUTH_KEYS").or_insert(json!({ "DeepL_API": deepl_key() }));
     let clipboard = Arc::new(Mutex::new(Vec::new()));
     let copied = Arc::clone(&clipboard);
-    let mut services = Services {
-        osc: common::fake_osc::factory(false).0,
-        translation_transport: http::loopback_only(),
-        translation_endpoints: Endpoints::all_at(&fake.url()),
-        local_translation: Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>),
-        clipboard: Arc::new(move |text| {
+    let mut services = Services::default().with(|s| {
+        s.adapters.osc = common::fake_osc::factory(false).0;
+        s.translation.transport = http::loopback_only();
+        s.translation.endpoints = Endpoints::all_at(&fake.url());
+        s.translation.local = Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>);
+        s.messages.clipboard = Arc::new(move |text| {
             copied.lock().unwrap().push(text.to_string());
             true
-        }),
-        secret_store: common::shared_vault().system_source(),
-        ..Services::default()
-    };
+        });
+        s.secret_store = common::shared_vault().system_source();
+    });
     if let Some(tokenizer) = tokenizer {
-        services.transliteration = Arc::new(move |_| Arc::clone(&tokenizer));
+        services.messages.transliteration = Arc::new(move |_| Arc::clone(&tokenizer));
     }
     let ui = Ui::with(Setup { saved: Some(saved), services, dir, ..Setup::default() });
     ui.ready();
@@ -746,14 +745,13 @@ fn the_chat_providers_hear_which_voice_said_what() {
     let fake = FakeProviders::start();
     let key = format!("gsk{}", "q".repeat(40));
     fake.key("/groq/v1", &key).models("/groq/v1", &["llama"]);
-    let services = Services {
-        translation_transport: http::loopback_only(),
-        translation_endpoints: Endpoints::all_at(&fake.url()),
-        local_translation: Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>),
-        transcription_capture: capture.factory(),
-        secret_store: common::shared_vault().system_source(),
-        ..Services::default()
-    };
+    let services = Services::default().with(|s| {
+        s.translation.transport = http::loopback_only();
+        s.translation.endpoints = Endpoints::all_at(&fake.url());
+        s.translation.local = Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>);
+        s.transcription.capture = capture.factory();
+        s.secret_store = common::shared_vault().system_source();
+    });
     // The game audio is heard in Japanese and translated into the user's English.
     let language = |language: &str, country: &str, enable: bool| json!({ "language": language, "country": country, "enable": enable });
     let english = language("English", "United States", true);
@@ -841,7 +839,7 @@ fn a_diarized_caption_tells_the_websocket_who_spoke_and_the_names_only_when_chos
     let capture = FakeCapture::new();
     capture.add_endpoint(Capture::Speaker, "alsa.out", "Speakers");
     capture.set_default(Capture::Speaker, Some("alsa.out"));
-    let services = Services { transcription_capture: capture.factory(), ..Services::default() };
+    let services = Services::default().with(|s| s.transcription.capture = capture.factory());
     let port = free_port();
     let saved = json!({
         "WEBSOCKET_SERVER": true,
