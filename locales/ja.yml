@@ -3260,6 +3260,18 @@ companion:
     menu_monitor_primary: "メインのモニター"
     menu_monitor_display: "ディスプレイ"
     menu_monitor_missing: "接続されていないモニター"
+    # 開いているおしゃべりAIの対話を終えるトレイメニューの項目。対話が開いている間だけある（#1501）。
+    menu_talk_ai_stop: "おしゃべりAIを終える"
+    # コントロールパネルの上と、ASTAROTのウィンドウが画面にないときの小さな表示に出す、開いている
+    # おしゃべりAIの対話（#1501）。送っているものと相手のサービスだけで、話した内容は出さない。
+    talk_ai:
+        connecting: "{{name}}に接続しています…"
+        talking: "{{name}}と対話しています"
+        voice: "声を送信中"
+        screen: "画面を送信中"
+        virtual_mic: "仮想マイクへ出力中"
+        # 読み上げソフト向けの、小さな表示の名前（相手のサービス付き）。
+        pill: "おしゃべりAIが{{name}}へ送っています"
     common:
         title: "共通の設定"
         edge: "隠す端"

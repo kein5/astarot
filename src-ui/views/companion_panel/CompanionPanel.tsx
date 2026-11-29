@@ -9,6 +9,7 @@ import { on, useTauriListeners } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
 import { Button, Switch } from "../kit/index.ts";
+import { TalkAiStrip } from "./TalkAiStrip.tsx";
 
 // The tray companion's control panel (Issue #355), there in every run: the main
 // screen's feature switches, in its order and under its names (#1235), opened from the tray or from
@@ -62,6 +63,8 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                     {t(`companion.state_${state}`)}
                 </p>
             </header>
+            {/* While a Talk AI conversation is open: what it sends, and how to end it (#1501). */}
+            <TalkAiStrip talk={status?.talk_ai} ask={ask} />
             <div className={styles.body}>
                 <div className={styles.switches}>
                     {MAIN_SCREEN_ORDER.map((feature, index) => <SwitchRow key={feature} id={`${switchId}-${feature}`}

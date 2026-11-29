@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
-import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn, componentName, componentOf } from "../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn, componentName, componentOf, drawWith } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
@@ -56,8 +56,12 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
         onOpened: async (callback: () => void) => { callbacks.opened = callback; return () => removals.push("opened"); },
     });
+    const strip = await loadModule<typeof import("./TalkAiStrip.tsx")>(new URL("./TalkAiStrip.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
+    });
     const { CompanionPanel } = await loadModule<typeof import("./CompanionPanel.tsx")>(new URL("./CompanionPanel.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
+        "./TalkAiStrip.tsx": strip,
         "../../logics/companion/bridge.ts": { companionBridge: bridge },
         "../../logics/companion/status.ts": status,
         "../../logics/theme/themes.ts": themes,
@@ -66,7 +70,7 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
     });
     const render = () => runtime.render(CompanionPanel, { bridge });
     render(); await flush(); render();
-    return { render, properties, requests, removals, callbacks, languages, window, unmount: () => runtime.unmount(),
+    return { runtime, render, properties, requests, removals, callbacks, languages, window, unmount: () => runtime.unmount(),
         set: (next: Status) => { current = next; }, get hides() { return hides; },
         row: (label: string) => find(render(), node => node.props?.label === label)?.props,
         stateText: () => findIn(render(), node => node.props?.role === "status").props.children[1] };
@@ -306,4 +310,37 @@ test("until the backend is ready a saved phrase cannot be sent", async context =
     const s = await setup(context, { ...ready, ready: false, phrases: [{ id: "saved_phrase_1", label: "hi" }] });
     const row = findIn(s.render(), node => componentName(node) === "PhraseRow");
     assert.equal(row.props.disabled, true);
+});
+
+// Talk AI's strip (#1501): there only while a conversation is open, it says what is sent in words and
+// ends it, stops its answer and, for a service that waits for it, ends the user's turn.
+test("while a Talk AI conversation is open the panel shows what is sent and its controls", async context => {
+    const s = await setup(context);
+    // The panel's strip, drawn: nothing without a conversation.
+    const strip = () => {
+        const node = findIn(s.render(), node => componentName(node) === "TalkAiStrip");
+        return drawWith(s.runtime, node);
+    };
+    assert.equal(strip(), null, "no conversation, no strip");
+    const talk = { ...status.NO_TALK_AI, active: true, ready: true, sending_audio: true, share_output: true, manual_turns: true,
+        provider_name: "vLLM-Omni" };
+    s.set({ ...ready, ...{ talk_ai: talk } });
+    s.callbacks.changed?.();
+    await flush();
+    const open = strip();
+    assert.equal(open?.props["data-talk-ai-strip"], "sending");
+    const words = componentOf(findIn(open, node => componentName(node) === "TalkAiSending"))({ talk });
+    assert.deepEqual(nodesIn(words).map(node => node.props?.["data-sent"]).filter(Boolean), ["voice", "virtual_mic"]);
+    const buttons = nodesIn(open).filter(node => node.type === kitStandIns.Button);
+    assert.deepEqual(buttons.map(node => node.props.children), ["talk_ai.stop", "talk_ai.interrupt", "talk_ai.end_turn"]);
+    for (const button of buttons) button.props.onClick();
+    await flush();
+    assert.deepEqual(s.requests.slice(-3), ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]);
+    // Still connecting: it says so, and only ending is offered.
+    s.set({ ...ready, ...{ talk_ai: { ...talk, ready: false, manual_turns: false } } });
+    s.callbacks.changed?.();
+    await flush();
+    const connecting = strip();
+    assert.equal(connecting?.props["data-talk-ai-strip"], "connecting");
+    assert.deepEqual(nodesIn(connecting).filter(node => node.type === kitStandIns.Button).map(node => node.props.children), ["talk_ai.stop"]);
 });

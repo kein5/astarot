@@ -266,6 +266,9 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - The triangles and the center open their label when the pointer stays for about 0.18 seconds. Crossing a triangle while moving from the center to its label does not change the label.
 - Turning the hexagram off clears it away and grays out the tray menu's monitor item; the panel stays, and the main window stays where it is. While it is off, the hexagram is not created and the pointer is not watched. The hexagram's commands are refused; the tray's and the panel's (receiving the state and text, passing on requests) are accepted.
 - The panel and the hexagram receive only switch states, UI text and the settings they show (#1352): the main window reports the six switches and the menu's words, and the shell adds the UI language, the theme, the hexagram's edge, monitor and wheel hint and the saved phrases' buttons from the core, with whether the core is ready. Recognized speech and typed text are not passed to them, and are not written to logs.
+- While a Talk AI conversation is open (#388), the main window also reports it, as fixed flags and the service's name only: whether it is connecting or connected, whether the voice and the screen are being sent, whether the answer plays into the virtual microphone, whether the user ends each turn, and the service's name. What was said or heard is never passed (#1501). The control panel then shows a strip at its top with what is sent and the buttons "End conversation", "Stop the answer" and, for a service that waits for the user's turn to end (vLLM-Omni), "Done speaking". The tray menu gets "End Talk AI" at its top, and loses it when the conversation ends. Starting a conversation stays on the Talk AI page, which asks for consent every time (ADR-018). These follow the decisions of 2026-11-29 (PR #1497, ★1 and ★2).
+- While a Talk AI conversation is open and neither the main window nor the settings window is on screen (hidden in the tray, minimized or closed), a small pill stays at the top right of the primary monitor's work area, above the other windows, without taking the focus. It says what is sent and has one button that ends the conversation. It goes as soon as either window is on screen again, where the sending band shows, or when the conversation ends. The shell looks at the windows a few times a second while a conversation is open. On native Wayland a window cannot be kept above others or placed by the app, so the pill may show as an ordinary window there.
+- Talk AI has three hotkeys, unbound by default (`talk_ai_stop`, `talk_ai_interrupt`, `talk_ai_end_turn`). They act only on an open conversation; none starts one.
 
 ## Screen design
 
@@ -543,6 +546,9 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 - 三角形と中心は、ポインターが約0.18秒とどまったときに札を開く。中心から札へ動かす途中で三角形を横切っても、札は入れ替わらない。
 - 六芒星をオフにすると六芒星を片付け、トレイのメニューのモニターの項目を灰色にする。パネルは残り、メイン画面もそのままにする。オフの間は六芒星を作らず、ポインターも見ない。六芒星の命令は断り、トレイとパネルの命令（状態と文言の受け取り、依頼の受け渡し）は受ける。
 - パネルと六芒星には、スイッチの状態と UI の文言と、表示する設定だけを渡す（#1352）。6つのスイッチとメニューの文言はメイン画面が知らせ、表示言語、テーマ、六芒星の端・モニター・ホイールの案内、定型文のボタン、中核の準備ができているかは、シェルが中核から加える。認識した音声や入力した文は渡さず、ログにも出さない。
+- おしゃべりAIの対話が開いている間（#388）、メイン画面はそのことも、決まった項目とサービスの名前だけで知らせる。接続中か接続済みか、声と画面を送っているか、応答を仮想マイクへ流しているか、利用者が発話のたびに区切るか、サービスの名前である。話した内容や聞いた内容は渡さない（#1501）。コントロールパネルは、その間だけ上に帯を出し、送っているものと、「対話を終える」「応答を止める」、利用者の区切りを待つサービス（vLLM-Omni）では「話し終えた」のボタンを並べる。トレイメニューには一番上に「おしゃべりAIを終える」を足し、対話が終わると外す。対話を始めるのは引き続きおしゃべりAIのページで、毎回同意を取る（ADR-018）。2026-11-29 の決定（PR #1497 の ★1 と ★2）に従う。
+- おしゃべりAIの対話が開いていて、メインのウィンドウも設定のウィンドウも画面にない（トレイに隠れた、最小化した、閉じた）間は、主モニターの作業領域の右上に、小さな表示を、ほかのウィンドウの上に、フォーカスを奪わずに出す。送っているものを示し、対話を終えるボタンを1つ持つ。どちらかのウィンドウが画面に戻れば（そこに送信中の帯が出る）、または対話が終われば、すぐに消える。対話が開いている間、シェルは1秒に数回ウィンドウの様子を見る。ネイティブの Wayland では、アプリがウィンドウをほかの上に保つことも置く場所を決めることもできないため、普通のウィンドウとして出ることがある。
+- おしゃべりAIには、既定では割り当てのない3つのホットキー（`talk_ai_stop`、`talk_ai_interrupt`、`talk_ai_end_turn`）がある。開いている対話にだけ働き、対話を始めるものはない。
 
 ## 画面の作り
 

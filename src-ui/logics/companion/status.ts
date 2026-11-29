@@ -18,6 +18,8 @@ export type Switch = { on: boolean; pending: boolean; blocked: boolean };
 export type MenuLabels = {
     // settings: the item that opens the settings window (#1236).
     start: string; stop: string; panel: string; main: string; settings: string; quit: string;
+    // The item that ends an open Talk AI conversation, there only while one is open (#1501).
+    talk_ai_stop: string;
     // The monitor submenu: its title, the primary monitor, the word before a monitor's number,
     // and a chosen monitor that is not connected now.
     monitor: string; primary: string; display: string; missing: string;
@@ -29,6 +31,23 @@ export type Feature = (typeof FEATURES)[number];
 // The same switches in the order the main screen lists them (MainFunctionSwitch's switch_items):
 // the control panel shows them so, under the main screen's names (#1235).
 export const MAIN_SCREEN_ORDER: readonly Feature[] = ["translation", "mic", "listening", "ocr", "tts", "rvc"];
+
+// Talk AI's open conversation (#1501): what the control panel, the tray menu and the sending pill
+// show while one is open. Fixed flags and the service's name only, never what was said or heard
+// (docs/spec/cross-cutting.md). active: connecting or connected; ready: connected.
+export type TalkAiState = {
+    active: boolean; ready: boolean; sending_audio: boolean; sending_screen: boolean; share_output: boolean;
+    // The user ends each turn: "Done speaking" is offered.
+    manual_turns: boolean;
+    provider_name: string;
+};
+export const NO_TALK_AI: TalkAiState = Object.freeze({
+    active: false, ready: false, sending_audio: false, sending_screen: false, share_output: false, manual_turns: false, provider_name: "",
+});
+// What the panel, the tray menu and the pill may ask of an open conversation. None starts one.
+export const TALK_AI_ACTIONS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"] as const;
+export type TalkAiAction = (typeof TALK_AI_ACTIONS)[number];
+const isTalkAiAction = (value: unknown): value is TalkAiAction => TALK_AI_ACTIONS.some(action => action === value);
 
 // A saved phrase the control panel offers (#445): its slot, and its words on one line.
 export type PhraseButton = { id: SavedPhraseId; label: string };
@@ -49,6 +68,8 @@ export type CompanionStatus = {
     theme: ThemeSetting | null;
     // The saved phrases with words in them, in their order (#445).
     phrases: PhraseButton[];
+    // Talk AI's open conversation (#1501); missing from a shell that does not say it.
+    talk_ai?: TalkAiState;
 } & Record<Feature, Switch>;
 
 // A store value as the main window's hooks hand it over: { state: "ok" | "pending", data }.
@@ -63,7 +84,7 @@ export type MonitorAction = `monitor:${string}`;
 // The hexagram has told, the first time it came out, that the wheel turns it (#536).
 export const WHEEL_HINT_SEEN = "wheel_hint_seen";
 // A saved phrase's slot (#445): the main window sends its phrase as typed text.
-export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | typeof WHEEL_HINT_SEEN | SavedPhraseId;
+export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | typeof WHEEL_HINT_SEEN | SavedPhraseId | TalkAiAction;
 export const actionFor = (feature: Feature): ToggleAction => `toggle_${feature}`;
 // Each feature's main switch (switch_id in MainFunctionSwitch and logics/main/switchBlocks.ts).
 export const SWITCH_IDS: Record<Feature, string> = {
@@ -79,10 +100,10 @@ export type PanelState = "starting" | "listening" | "idle";
 
 const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.data === true, pending: value?.state === "pending", blocked });
 
-// What the main window reports (#1352): each switch as its main page shows it, and the menu's
-// words in the UI language.
-export type CompanionReport = { menu: MenuLabels } & Record<Feature, Switch>;
-export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, t }: {
+// What the main window reports (#1352): each switch as its main page shows it, the menu's words
+// in the UI language, and Talk AI's open conversation (#1501).
+export type CompanionReport = { menu: MenuLabels; talk_ai: TalkAiState } & Record<Feature, Switch>;
+export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, talkAi = NO_TALK_AI, t }: {
     mic: StoreValue;
     translation: StoreValue;
     listening?: StoreValue;
@@ -92,6 +113,8 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     rvc?: Partial<Switch>;
     // The switches whose main switch is greyed out now (activeSwitchBlock).
     blocked?: Partial<Record<Feature, boolean>>;
+    // companionTalkAi (logics/talk_ai/talkAi.ts).
+    talkAi?: TalkAiState;
     t: (key: string) => string;
 }): CompanionReport => ({
     mic: toSwitch(mic, blocked.mic === true),
@@ -111,7 +134,9 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
         primary: t("companion.menu_monitor_primary"),
         display: t("companion.menu_monitor_display"),
         missing: t("companion.menu_monitor_missing"),
+        talk_ai_stop: t("companion.menu_talk_ai_stop"),
     },
+    talk_ai: talkAi,
 });
 export const panelState = (status: CompanionStatus | null): PanelState => {
     if (!status?.ready) return "starting";
@@ -136,12 +161,20 @@ export type Toggles = {
     refuse?: (feature: Feature) => boolean;
     // Sends a saved phrase as typed text (#445, savedPhraseActions); false when nothing went out.
     sendSavedPhrase?: ((id: SavedPhraseId) => boolean) | null;
+    // Talk AI's actions on an open conversation (#1501, talkAiActions).
+    talkAi?: Partial<Record<TalkAiAction, (() => unknown) | null>>;
 };
 
 // Requests the panel, the handle and the tray may queue; anything else is ignored. Each one
 // runs the same toggle as the main window's switch, so its consents and checks still apply.
 export const runAction = (action: unknown, toggles: Toggles): boolean => {
     if (isSavedPhraseId(action)) return toggles.sendSavedPhrase?.(action) === true;
+    if (isTalkAiAction(action)) {
+        const run = toggles.talkAi?.[action];
+        if (!run) return false;
+        run();
+        return true;
+    }
     if (action === WHEEL_HINT_SEEN) {
         if (!toggles.setHinted) return false;
         toggles.setHinted();

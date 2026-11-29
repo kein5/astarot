@@ -3261,6 +3261,18 @@ companion:
     menu_monitor_primary: "Primary monitor"
     menu_monitor_display: "Display"
     menu_monitor_missing: "Monitor not connected"
+    # The tray menu's item that ends an open Talk AI conversation, there only while one is open (#1501).
+    menu_talk_ai_stop: "End Talk AI"
+    # Talk AI's open conversation, at the top of the control panel and in the pill shown while no
+    # ASTAROT window is on screen (#1501): what is sent and to which service, never what was said.
+    talk_ai:
+        connecting: "Connecting to {{name}}…"
+        talking: "Talking with {{name}}"
+        voice: "Sending voice"
+        screen: "Sending screen"
+        virtual_mic: "Playing to the virtual mic"
+        # The pill's name for screen readers, with the service.
+        pill: "Talk AI is sending to {{name}}"
     common:
         title: "Common settings"
         edge: "Hide at"
