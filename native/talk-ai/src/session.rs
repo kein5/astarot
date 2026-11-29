@@ -1,5 +1,5 @@
-//! One conversation with a service, on a thread of its own: the session loop each service's
-//! adapter runs on, OpenAI Realtime's first ([`crate::openai`]).
+//! One conversation with a service, on a thread of its own: the session loop that OpenAI Realtime
+//! ([`crate::openai`]) and Gemini Live ([`crate::gemini`]) share.
 //!
 //! The thread owns the WebSocket: it sends what the app hands over and reads the service's
 //! messages between sends, each read waiting at most 20 ms. The service's `TalkProvider` reads
@@ -385,3 +385,5 @@ impl<S: Read + Write> Session<S> {
     }
 }
 
+#[cfg(test)]
+mod tests;

@@ -10,7 +10,7 @@
 //!   every service shares: reading, sending and flushing the WebSocket, and stopping.
 //! - [`openai`]: OpenAI Realtime's events, which OpenAI speaks and so does vLLM-Omni's
 //!   `/v1/realtime` on the user's own machine, and their adapter.
-//! - [`gemini`]: Gemini Live's own protocol, on a loop of its own.
+//! - [`gemini`]: Gemini Live's messages and their adapter.
 //! - [`connection`]: opening the WebSocket under the network policy, through the system proxy.
 //!
 //! The crate is independent of the application core. Diagnostics contain fixed codes and no
