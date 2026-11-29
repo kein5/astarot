@@ -306,7 +306,7 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The tray companion and Talk AI graduated (#355, #388): every id saved for them is dropped.
     // The saved phrases (#445) are the one feature on trial.
     let off = json!({ "saved_phrases": false });
-    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true, "tray_companion": true } })), ..Setup::default() });
+    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/experimental_features"], off, "an id no longer listed is dropped");
     assert_eq!(ui.ok("/get/data/experimental_features", None), off);

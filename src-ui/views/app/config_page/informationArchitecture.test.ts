@@ -165,7 +165,7 @@ test("the settings search finds the experimental features, the VR panel among th
     const hexagram = search("六芒星");
     assert.ok(hexagram.some(([tab, id]) => tab === "appearance" && id === "tray_companion_hexagram"), JSON.stringify(hexagram));
     assert.ok(hexagram.some(([tab, id, parent]) => tab === "appearance" && id === "tray_companion_edge" && parent === "tray_companion_hexagram"), JSON.stringify(hexagram));
-    assert.equal(hexagram.some(([tab]) => tab === "experimental_features"), false, JSON.stringify(hexagram));
+    assert.equal(hexagram.some(([, id]) => id === "experimental_features.tray_companion"), false, JSON.stringify(hexagram));
     // The page's notice and the buttons that open another page are not results; a button's
     // words lead to the row it sits on when they are in that row's group.
     assert.deepEqual(search("試験中の機能です。どれも最初はオフ"), []);

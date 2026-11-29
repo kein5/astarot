@@ -46,8 +46,10 @@ const settingPage = (tab: unknown) => {
             return <Vr />;
         case "hotkeys":
             return <Hotkeys />;
+        // The saved phrases' page (#445) is drawn only while their experimental feature is on: it is
+        // in FEATURE_TABS, which SettingBox wraps in FeaturePage.
         case "saved_phrases":
-            return <FeaturePage feature="saved_phrases"><SavedPhrases /></FeaturePage>;
+            return <SavedPhrases />;
         case "advanced_settings":
             return <AdvancedSettings />;
         case "experimental_features":
