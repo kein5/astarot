@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-11-29T06:52:29Z",
-  "commit": "5e8ac512dbbbf98a0bebe975f3bba1a41c636165",
-  "workflow_run_id": 46226242078,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46226242078",
+  "updated_at": "2026-11-29T07:33:22Z",
+  "commit": "e0f6d565d27fcfcd94a7e0eed968d7de98b01ae5",
+  "workflow_run_id": 46230179237,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46230179237",
   "ui": {
     "lines": {
-      "covered": 15474,
-      "total": 16944,
-      "pct": 91.32
+      "covered": 15598,
+      "total": 17067,
+      "pct": 91.39
     },
     "unit": {
       "passed": true,
-      "files": 156,
-      "tests": 1488,
+      "files": 157,
+      "tests": 1499,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 185,
-      "tests": 1469,
+      "files": 187,
+      "tests": 1485,
       "failed": 0
     },
     "other": {
@@ -29,25 +29,25 @@
     }
   },
   "rust_coverage": {
-    "covered": 35126,
-    "count": 46022,
-    "pct": 76.32,
-    "measured_crates": 17
+    "covered": 53162,
+    "count": 65971,
+    "pct": 80.58,
+    "measured_crates": 19
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
+      "headless (windows-latest)": "success",
+      "rust-coverage": "success",
+      "headless (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "integration (ubuntu-latest)": "success",
       "commit-conventions": "success",
+      "crates (windows-latest)": "success",
       "core-integration (ubuntu-latest)": "success",
       "crates (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "integration (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success",
-      "rust-coverage": "success"
+      "integration (windows-latest)": "success"
     },
     "src_tauri_passed": null,
     "reasons": []
