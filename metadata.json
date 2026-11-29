@@ -1,18 +1,18 @@
 {
-  "updated_at": "2026-11-29T05:15:23Z",
-  "commit": "2668570b888d64b266afa830bf0ceaf7a4768ca2",
-  "workflow_run_id": 46216520051,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46216520051",
+  "updated_at": "2026-11-29T05:48:47Z",
+  "commit": "fac5e5fe3c24ffe3b4a066304dfd7d3767eefc39",
+  "workflow_run_id": 46220334926,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46220334926",
   "ui": {
     "lines": {
-      "covered": 15484,
-      "total": 16956,
-      "pct": 91.31
+      "covered": 15474,
+      "total": 16944,
+      "pct": 91.32
     },
     "unit": {
       "passed": true,
-      "files": 155,
-      "tests": 1532,
+      "files": 156,
+      "tests": 1488,
       "failed": 0
     },
     "integration": {
@@ -29,25 +29,25 @@
     }
   },
   "rust_coverage": {
-    "covered": 53265,
-    "count": 66078,
-    "pct": 80.61,
-    "measured_crates": 17
+    "covered": 35399,
+    "count": 46292,
+    "pct": 76.47,
+    "measured_crates": 16
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "headless (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "integration (ubuntu-latest)": "failure",
-      "crates (ubuntu-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
-      "commit-conventions": "success",
       "core-integration (windows-latest)": "success",
-      "rust-coverage": "success"
+      "crates (ubuntu-latest)": "success",
+      "headless (windows-latest)": "success",
+      "integration (ubuntu-latest)": "success",
+      "integration (windows-latest)": "success",
+      "crates (windows-latest)": "success",
+      "rust-coverage": "success",
+      "headless (ubuntu-latest)": "success",
+      "commit-conventions": "success",
+      "core-integration (ubuntu-latest)": "success"
     },
     "src_tauri_passed": null,
     "reasons": []
