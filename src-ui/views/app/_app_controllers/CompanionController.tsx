@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
-import { store, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
+import { windowContext, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
 import { useIsBackendReady, useNotificationStatus, useWindow } from "@logics_common";
-import { useAppearance, useExperimentalFeature, useExperimentalFeatures, useSavedPhrases } from "@logics_configs";
+import { useAppearance, useExperimentalFeature, useSavedPhrases, useTrayCompanion } from "@logics_configs";
 import { useMainFunction } from "@logics_main";
 import { useBackendStartup } from "../../../logics/common/useBackendStartup";
 import { useTranscriptionConsent } from "../../../logics/transcription/useTranscriptionConsent";
@@ -15,26 +15,25 @@ import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../.
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
-// The experimental feature that keeps the app in the system tray (src-tauri/src/companion.rs).
-export const TRAY_COMPANION = "tray_companion";
-
 // How long after a switch pressed in the tray, the hexagram or its panel an error notice is
 // taken as that switch's answer. The engine may wait about 20 s for a busy lock before it
 // refuses, and starting the microphone takes a few seconds more.
 export const REFUSAL_WINDOW_MS = 30000;
 const showMain = () => invoke("companion_show_main").catch(error => console.error("Main window could not be shown", error));
 
-// The app's tray icon and the overlay feature (tray_companion). The tray icon is there in every
-// run, so whether or not the feature is on this reports the switches and the tray menu's words,
-// runs what the tray asks for (start or stop recognition, quit), puts the main window away in the
-// tray when it is closed, and brings it forward when it needs the user (a dialog, the recognition
-// consent, the translation model's review). While the feature is on it also starts the overlay
-// and runs what the panel and the hexagram ask for. Turned off, it puts the main window back.
+// The tray companion (#355): the app's tray icon and control panel, there in every run, and the
+// hexagram, which has a switch. In every run this reports the switches and the words of the tray
+// menu and the panel, runs what the tray and the panel ask for (a switch, start or stop
+// recognition, quit), puts the main window away in the tray when it is closed, and brings it
+// forward when it needs the user (a dialog, the recognition consent, the translation model's
+// review). While the hexagram is on it also starts it and runs what it asks for.
 export const CompanionController = () => {
     const { t, i18n } = useI18n();
-    const on = useExperimentalFeature(TRAY_COMPANION);
-    const { currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
-        setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useExperimentalFeatures();
+    // The hexagram's switch (TRAY_COMPANION_HEXAGRAM, src-tauri/src/companion.rs): on only once the
+    // backend has said so. The tray icon and the panel do not depend on it.
+    const { currentTrayCompanionHexagram, currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
+        setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useTrayCompanion();
+    const on = currentTrayCompanionHexagram.data === true;
     const { currentTheme } = useAppearance();
     const savedTheme = JSON.stringify(currentTheme?.data ?? null);
     // The saved phrases the panel offers (#445), while their experimental feature is on: their words
@@ -116,13 +115,13 @@ export const CompanionController = () => {
     // Closing the main window puts it away in the tray, in every run; the tray menu's Quit ends the
     // app. Without a tray icon nothing could bring the window back, so it quits as before.
     useEffect(() => {
-        store.companion_hide = async () => {
+        windowContext.companion_hide = async () => {
             try {
                 if (await invoke<boolean>("companion_hide_main") === true) return;
             } catch (error) { console.error("Main window could not be hidden", error); }
             latest.current.asyncQuitApp();
         };
-        return () => { delete store.companion_hide; };
+        return () => { delete windowContext.companion_hide; };
     }, []);
 
     useEffect(() => {
@@ -135,8 +134,8 @@ export const CompanionController = () => {
         }
     }, [on]);
 
-    // The tray asks in every run; the overlay's requests come only while the feature is on. The
-    // actions are run with the state when they have been taken, not when they were announced.
+    // The tray and the panel ask in every run; the hexagram only while it is on. The actions are
+    // run with the state when they have been taken, not when they were announced.
     const take = async () => {
         try {
             const actions = await invoke<unknown[]>("companion_take");

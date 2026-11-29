@@ -1,7 +1,7 @@
 import {
+    uiRefs,
     useStore_MessageLogs,
     useStore_MessageInputValue,
-    store,
     Atom_MessageLogs,
 } from "@store";
 import type { AtomState } from "@store";
@@ -153,8 +153,8 @@ export const useMessage = () => {
 
     const startTyping = () => {
         const now = Date.now();
-        if (now - store.last_executed_time_startTyping >= COOLDOWN) {
-            store.last_executed_time_startTyping = now;
+        if (now - uiRefs.last_executed_time_startTyping >= COOLDOWN) {
+            uiRefs.last_executed_time_startTyping = now;
             asyncStdoutToPython("/run/typing_message_box");
         }
     };

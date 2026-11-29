@@ -1,21 +1,23 @@
 import { useEffect } from "react";
-import { atom, useAtom } from "jotai";
+import { createDomainStore } from "../state/createDomainStore.ts";
 import { useStore_IsMainPageCompactMode, useStore_IsBreakPoint, useStore_IsOpenedTranslatorSelector } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
 
-// Shared by the rail and its toggle; never persisted to the backend.
-const expandedWhileNarrow = atom(false);
-// The full rail shown for the translator list in a wide window whose icon rail is the saved
-// choice (#562): while the list is open, and never saved, so the choice stays as the user left it.
-const expandedForList = atom(false);
+const rail = createDomainStore("mainPageRail", {
+    // Shared by the rail and its toggle; never persisted to the backend.
+    expandedWhileNarrow: false,
+    // The full rail shown for the translator list in a wide window whose icon rail is the saved
+    // choice (#562): while the list is open, and never saved, so the choice stays as the user left it.
+    expandedForList: false,
+});
 
 export const useIsMainPageCompactMode = () => {
     const { currentIsBreakPoint } = useStore_IsBreakPoint();
     const isAutomaticCompact = currentIsBreakPoint.data;
     const { asyncStdoutToPython } = useStdoutToPython();
     const { currentIsMainPageCompactMode, updateIsMainPageCompactMode } = useStore_IsMainPageCompactMode();
-    const [isExpandedWhileNarrow, setExpandedWhileNarrow] = useAtom(expandedWhileNarrow);
-    const [isExpandedForList, setExpandedForList] = useAtom(expandedForList);
+    const isExpandedWhileNarrow = rail.useValue("expandedWhileNarrow"), setExpandedWhileNarrow = rail.setters.expandedWhileNarrow;
+    const isExpandedForList = rail.useValue("expandedForList"), setExpandedForList = rail.setters.expandedForList;
     const { currentIsOpenedTranslatorSelector } = useStore_IsOpenedTranslatorSelector();
     const listOpen = currentIsOpenedTranslatorSelector.data === true;
 

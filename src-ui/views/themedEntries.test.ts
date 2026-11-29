@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { hooks, loadModule, stubGlobals } from "../logics/test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, windowState } from "../logics/test/hookHarness.ts";
 
 // Every window that follows the theme puts the theme the shell gave it in place before its first
 // render (#1259): the main window, the settings window and the VR panel through their Appearance
@@ -11,10 +11,10 @@ const Stand = () => null;
 const entries: { name: string; url: URL; theme: string; dependencies: Record<string, unknown> }[] = [
     { name: "the main window", url: new URL("./app/index.tsx", import.meta.url), theme: "../../logics/theme/startWithSavedTheme.ts",
         dependencies: { "@root/locales/config.ts": {}, "./_index_css/root.css": {}, "@tauri-apps/api/window": { getCurrentWindow: () => ({}) },
-            "@store": { store: {} }, "./App": { App: Stand } } },
+            "@store": { ...windowState({}) }, "./App": { App: Stand } } },
     { name: "the settings window", url: new URL("./settings_window/index.tsx", import.meta.url), theme: "../../logics/theme/startWithSavedTheme.ts",
         dependencies: { "@root/locales/config.ts": {}, "../app/_index_css/root.css": {}, "@tauri-apps/api/window": { getCurrentWindow: () => ({}) },
-            "@store": { store: {} }, "./SettingsWindowApp": { SettingsWindowApp: Stand } } },
+            "@store": { ...windowState({}) }, "./SettingsWindowApp": { SettingsWindowApp: Stand } } },
     { name: "the tray panel", url: new URL("./companion_panel/index.tsx", import.meta.url), theme: "../../logics/theme/startupTheme.ts",
         dependencies: { "../../../locales/config": {}, "../app/_index_css/root.css": {}, "./CompanionPanel.tsx": { CompanionPanel: Stand } } },
     { name: "Quick Chat", url: new URL("./quick_chat/index.tsx", import.meta.url), theme: "../../logics/theme/startupTheme.ts",

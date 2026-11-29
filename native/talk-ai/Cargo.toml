@@ -1,7 +1,7 @@
 [package]
 name = "astarot-talk-ai"
 version = "0.0.0"
-description = "The talk AI's connection to a realtime conversation service: the OpenAI Realtime events over a WebSocket, as OpenAI and vLLM-Omni speak them (ADR-018)"
+description = "The talk AI's connection to a realtime conversation service over a WebSocket: OpenAI Realtime, as OpenAI and vLLM-Omni speak it, and Gemini Live, on one conversation state machine and session loop (ADR-018)"
 edition = "2024"
 publish = false
 

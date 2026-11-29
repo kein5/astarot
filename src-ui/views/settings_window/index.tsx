@@ -6,9 +6,9 @@ import "@root/locales/config.ts";
 import "../app/_index_css/root.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { store } from "@store";
+import { windowContext } from "@store";
 
-store.appWindow = getCurrentWindow();
+windowContext.appWindow = getCurrentWindow();
 
 import { SettingsWindowApp } from "./SettingsWindowApp";
 import { startWithSavedTheme } from "../../logics/theme/startWithSavedTheme.ts";

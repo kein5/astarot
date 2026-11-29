@@ -236,14 +236,31 @@ fn a_second_init_only_switches_and_sends_app_started_once() {
 
 #[test]
 fn starting_does_not_wait_for_the_hardware_or_the_network() {
+    // The hardware is read behind a gate that stays shut until init and the first error have
+    // returned, so the test says whether they waited for it without timing them: a budget of
+    // wall-clock time failed on a busy Windows runner of CI, where the work init
+    // does itself (the daily record, the client's preparation) took longer.
     let target = Receiver::new(Duration::from_secs(1));
     let dir = tempfile::tempdir().unwrap();
-    let telemetry = telemetry_for(&target.url(), Some(hardware()), Duration::from_millis(500));
-    let began = Instant::now();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let read = Arc::new(AtomicBool::new(false));
+    let telemetry = Telemetry::new(IngestClient::with(&target.url(), INGEST_KEY, TIMEOUT));
+    let (shut, was_read) = (gate.clone(), read.clone());
+    telemetry.set_hardware_source(Arc::new(move || {
+        let (open, opened) = &*shut;
+        // Long enough for a start that waited to come back with the hardware read, never forever.
+        let _ = opened.wait_timeout_while(open.lock().unwrap(), Duration::from_secs(30), |open| !*open).unwrap();
+        was_read.store(true, Ordering::SeqCst);
+        Some(hardware())
+    }));
     telemetry.init(true, "0.1.0-beta.7", Some(&dir.path().join("state.json")), "ja");
     // An error right away, before the hardware is known: it waits for it instead of going without.
     telemetry.track_error("VRAM_ERROR");
-    assert!(began.elapsed() < Duration::from_millis(400));
+    assert!(!read.load(Ordering::SeqCst), "init and track_error came back before the hardware was read");
+    assert!(seen(&target).is_empty(), "and before anything was sent");
+    let (open, opened) = &*gate;
+    *open.lock().unwrap() = true;
+    opened.notify_all();
     assert!(telemetry.settle(Duration::from_secs(8)));
     let events: Vec<(String, bool)> = target.accepted().iter().map(|e| (e.get("event").unwrap().as_str().unwrap().to_string(), e.get("hw") == Some(&hardware().to_json()))).collect();
     assert_eq!(events, [("app_started".to_string(), true), ("error".to_string(), true)]);

@@ -438,6 +438,8 @@ test("resting on the hexagon in the middle docks out the common settings towards
     const edges: TreeNode[] = [];
     find(menu, node => { if (node.type === "button" && node.props["aria-pressed"] !== undefined) edges.push(node); return false; });
     assert.deepEqual(edges.map(node => node.props["aria-pressed"]), [true, false, false, false], "right is the current edge");
+    // The edges' names are the appearance page's, where the edge is chosen too (#355).
+    assert.deepEqual(edges.map(node => node.props.children), ["right", "left", "top", "bottom"].map(edge => `config_page.appearance.tray_companion_edge.${edge}`));
     // Pressing the current edge does nothing; another edge asks the main window to save it.
     edges[0].props.onClick();
     edges[3].props.onClick();
