@@ -1,13 +1,13 @@
 {
-  "updated_at": "2026-11-29T22:09:56Z",
-  "commit": "17b7d86f765a8e48748f5a58ac27e009a4725715",
-  "workflow_run_id": 46315142575,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46315142575",
+  "updated_at": "2026-11-29T22:32:46Z",
+  "commit": "45706d8e257cb7ec2eb67160c5b0dd4e0f6a6979",
+  "workflow_run_id": 46317317532,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46317317532",
   "ui": {
     "lines": {
-      "covered": 16185,
-      "total": 17428,
-      "pct": 92.86
+      "covered": 16231,
+      "total": 17466,
+      "pct": 92.92
     },
     "unit": {
       "passed": true,
@@ -18,7 +18,7 @@
     "integration": {
       "passed": true,
       "files": 191,
-      "tests": 1513,
+      "tests": 1515,
       "failed": 0
     },
     "other": {
@@ -29,29 +29,26 @@
     }
   },
   "rust_coverage": {
-    "covered": 54300,
-    "count": 67059,
-    "pct": 80.97,
+    "covered": 54370,
+    "count": 67131,
+    "pct": 80.99,
     "measured_crates": 21
   },
   "status": {
-    "unit_passed": false,
-    "integration_passed": false,
+    "unit_passed": true,
+    "integration_passed": true,
     "jobs": {
-      "crates (windows-latest)": "success",
-      "headless (windows-latest)": "success",
-      "core-integration (windows-latest)": "failure",
-      "integration (windows-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
       "rust-coverage": "success",
+      "crates (windows-latest)": "success",
+      "integration (windows-latest)": "success",
+      "core-integration (windows-latest)": "success",
       "headless (ubuntu-latest)": "success",
       "crates (ubuntu-latest)": "success",
-      "integration (ubuntu-latest)": "success"
+      "integration (ubuntu-latest)": "success",
+      "headless (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": [
-      "native/core integration tests failed",
-      "core-integration (windows-latest): failure"
-    ]
+    "reasons": []
   }
 }
