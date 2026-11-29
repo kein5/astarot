@@ -33,10 +33,11 @@ test("each preset names main switches and settings pages that exist", () => {
 });
 
 test("the table follows the design: what each preset shows", () => {
-    // docs/design/information-architecture/README.md, 「用途の候補」.
+    // docs/design/information-architecture/README.md, 「用途の候補」, and the saved phrases' page
+    // (#445), which talking in text without speaking uses most.
     const expected = {
         basic: [["translation", "transcription_send", "transcription_receive"], ["translation", "transcription", "vrchat", "vr", "device"]],
-        nonverbal: [["translation", "transcription_receive", "ocr", "tts"], ["translation", "transcription", "vrchat", "vr", "tts", "ocr"]],
+        nonverbal: [["translation", "transcription_receive", "ocr", "tts"], ["translation", "transcription", "vrchat", "vr", "tts", "ocr", "saved_phrases"]],
         multilingual: [["translation", "transcription_send", "transcription_receive", "tts"], ["translation", "transcription", "vrchat", "vr", "tts"]],
         voice_changer: [["translation", "transcription_send", "rvc"], ["translation", "vrchat", "rvc", "device"]],
         all: [[...MAIN_SWITCHES], [...SETTINGS_MENU_TABS]],

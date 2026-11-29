@@ -5,6 +5,7 @@ import { hooks, loadModule } from "../../../test/hookHarness.ts";
 import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
+import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
 type Handler = (event: { payload: unknown }) => void;
@@ -761,6 +762,39 @@ test("the voice hotkeys press the controls the main window published", async () 
         await flush();
     }
     assert.deepEqual(state.actions, ["stop", "toggleMute", "toggleTts", "toggleRvc"]);
+});
+
+// #445: a saved phrase's key asks the main window's sender for its slot; an unknown action does not.
+test("a saved phrase's hotkey sends that slot's phrase through the main window's sender", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { saved_phrase_1: ["Ctrl", "Alt", "1"], saved_phrase_8: ["Ctrl", "Alt", "8"] };
+    const sent: string[] = [];
+    savedPhraseActions.send = id => { sent.push(id); return true; };
+    try {
+        const hook = await subject.load();
+        await hook.registerShortcuts();
+        await flush();
+        const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+        assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["saved_phrase_1", "saved_phrase_8"]);
+        for (const id of ["saved_phrase_8", "saved_phrase_1", "saved_phrase_9"]) subject.press(id);
+        await flush();
+        assert.deepEqual(sent, ["saved_phrase_8", "saved_phrase_1"]);
+        assert.deepEqual(state.actions, []);
+    } finally {
+        savedPhraseActions.send = null;
+    }
+});
+
+test("a saved phrase's key taken elsewhere is named by its slot in the notice", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { stop_voice: ["Ctrl", "1"] };
+    const hook = await subject.load();
+    assert.equal(await hook.setHotkeys({ saved_phrase_3: ["Ctrl", "1"] }), false);
+    assert.deepEqual(state.notices, [[
+        "config_page.hotkeys.error_in_use(action_name=config_page.saved_phrases.hotkey_action(number=3), hotkey=Ctrl + 1)"]]);
+    assert.deepEqual(state.writes, []);
 });
 
 test("a portal that goes away is said and the keys are bound again once; a second loss soon after is left to the user", async () => {

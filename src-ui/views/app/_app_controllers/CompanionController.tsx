@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
 import { store, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
 import { useIsBackendReady, useNotificationStatus, useWindow } from "@logics_common";
-import { useAppearance, useExperimentalFeature, useExperimentalFeatures } from "@logics_configs";
+import { useAppearance, useExperimentalFeature, useExperimentalFeatures, useSavedPhrases } from "@logics_configs";
 import { useMainFunction } from "@logics_main";
 import { useBackendStartup } from "../../../logics/common/useBackendStartup";
 import { useTranscriptionConsent } from "../../../logics/transcription/useTranscriptionConsent";
@@ -12,6 +12,7 @@ import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
 import { companionStatus, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
+import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
 // The experimental feature that keeps the app in the system tray (src-tauri/src/companion.rs).
@@ -36,6 +37,9 @@ export const CompanionController = () => {
         setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useExperimentalFeatures();
     const { currentTheme } = useAppearance();
     const savedTheme = JSON.stringify(currentTheme?.data ?? null);
+    // The saved phrases the panel offers (#445): their words change only in the settings.
+    const { currentSavedPhrases } = useSavedPhrases();
+    const savedPhrases = JSON.stringify(currentSavedPhrases?.data ?? null);
     const { currentIsBackendReady } = useIsBackendReady();
     const main = useMainFunction();
     const { asyncQuitApp } = useWindow();
@@ -139,7 +143,8 @@ export const CompanionController = () => {
                 const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
                 const ran = runAction(action, { ...latest.current.main, toggleTts: voiceActions.toggleTts, toggleRvc: voiceActions.toggleRvc,
                     setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
-                    setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), refuse: latest.current.refuse });
+                    setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), refuse: latest.current.refuse,
+                    sendSavedPhrase: id => savedPhraseActions.send?.(id) === true });
                 if (ran && feature) asked.current = { at: Date.now(), feature, was };
             }
         } catch (error) { console.error("Companion request could not be taken", error); }
@@ -155,10 +160,10 @@ export const CompanionController = () => {
             ready: currentIsBackendReady.data, mic, translation, listening, ocr, tts: voiceStates.tts, rvc: voiceStates.rvc,
             // The settings came with the backend's start, so until it is ready the hint is not known.
             blocked, edge: edge?.data, monitor: monitor?.data, hinted: currentIsBackendReady.data === true ? hinted?.data : undefined,
-            theme: JSON.parse(savedTheme), language: i18n.language, t,
+            theme: JSON.parse(savedTheme), phrases: JSON.parse(savedPhrases), language: i18n.language, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [currentIsBackendReady.data, mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, voiceStates, blockedKey, edge?.data, monitor?.data, hinted?.data, savedTheme, i18n.language, t]);
+        ocr?.data, ocr?.state, voiceStates, blockedKey, edge?.data, monitor?.data, hinted?.data, savedTheme, savedPhrases, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

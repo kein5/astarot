@@ -11,6 +11,7 @@ import { AdvancedSection } from "../_components/advanced_section/AdvancedSection
 import { HintDescriptions } from "../_components/hint/Hint";
 import { Button } from "../../../../../kit/index.ts";
 import { handOverQuickChat, isSettingsWindow, showingHotkeysPage } from "../../../../../../logics/common/settingsWindow.ts";
+import { PagePointer } from "../_components/page_pointer/PagePointer";
 // The hotkeys a conversation cannot wait for, stop and mute, are in sight; the others are set
 // once, in 「詳細設定」, whose line says how many of them have a key (#554).
 // The platforms whose quick chat key gets a note under it: quick_chat_shortcut_platform answers
@@ -44,6 +45,10 @@ export const Hotkeys = () => {
             <AdvancedSection status={t("config_page.advanced_status.hotkeys", { count: assigned })}>
                 <QuickChatHotkeyContainer />
                 <ToggleHotkeysContainer />
+                {/* The saved phrases' keys are beside the phrases (#445). */}
+                <PagePointer label={t("config_page.hotkeys.saved_phrases_pointer.label")}
+                    description={t("config_page.hotkeys.saved_phrases_pointer.desc")}
+                    tab="saved_phrases" action={t("config_page.hotkeys.saved_phrases_pointer.action")} />
             </AdvancedSection>
         </div>
         </HintDescriptions>

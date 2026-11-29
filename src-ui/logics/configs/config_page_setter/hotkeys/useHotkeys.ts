@@ -12,6 +12,7 @@ import type { Window as AppWindow } from "@tauri-apps/api/window";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { voiceActions } from "../../../voice/voiceActions.ts";
+import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
 import type { Hotkeys } from "@store";
 
 // What quick_chat_shortcut_platform answers (quick_chat.rs).
@@ -293,6 +294,12 @@ export const useHotkeys = () => {
                 break;
             }
             default: {
+                // A saved phrase's slot (#445): sent as typed text by the main window
+                // (SavedPhrasesController), which says so when the slot has no phrase.
+                if (isSavedPhraseId(actionKey)) {
+                    savedPhraseActions.send?.(actionKey);
+                    break;
+                }
                 console.warn(`No handler defined for action: ${actionKey}`);
                 break;
             }
@@ -531,6 +538,6 @@ const getHotkeyActionLabel = (actionKey: string, t: TFunction) => {
         case "toggle_rvc":
             return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.rvc") });
         default:
-            return actionKey;
+            return isSavedPhraseId(actionKey) ? t("config_page.saved_phrases.hotkey_action", { number: savedPhraseNumber(actionKey) }) : actionKey;
     }
 };

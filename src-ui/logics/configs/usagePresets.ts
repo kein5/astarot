@@ -30,9 +30,10 @@ export const USAGE_PRESETS: readonly UsagePreset[] = Object.freeze([
     { id: "basic", switches: ["translation", "transcription_send", "transcription_receive"],
         tabs: ["translation", "transcription", "vrchat", "vr", "device"] },
     // Talking in text without speaking; reading the others' voices and chat. TTS brings its own
-    // route and virtual microphone help, on its page, so the device page is not needed.
+    // route and virtual microphone help, on its page, so the device page is not needed. The saved
+    // phrases (#445) send what is said often with one key.
     { id: "nonverbal", switches: ["translation", "transcription_receive", "tts", "ocr"],
-        tabs: ["translation", "transcription", "vrchat", "vr", "tts", "ocr"] },
+        tabs: ["translation", "transcription", "vrchat", "vr", "tts", "ocr", "saved_phrases"] },
     // Speaking with people of several languages.
     { id: "multilingual", switches: ["translation", "transcription_send", "transcription_receive", "tts"],
         tabs: ["translation", "transcription", "vrchat", "vr", "tts"] },

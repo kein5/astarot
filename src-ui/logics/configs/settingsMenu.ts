@@ -12,9 +12,10 @@ export type SettingsMenuGroup = { readonly id: string; readonly tabs: readonly s
 export const SETTINGS_MENU_GROUPS: readonly SettingsMenuGroup[] = Object.freeze([
     // What a first conversation needs: translation, speech recognition, VRChat and the captions.
     { id: "conversation", tabs: Object.freeze(["translation", "transcription", "vrchat", "vr"]) },
-    // The features that speak, change the voice or read the chatbox, and Talk AI, which listens,
-    // answers by voice and can be shown the screen (#388; it is in the menu only while it is on).
-    { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "talk_ai"]) },
+    // The features that speak, change the voice or read the chatbox, the phrases saved to send with
+    // one key (#445), and Talk AI, which listens, answers by voice and can be shown the screen
+    // (#388; it is in the menu only while it is on).
+    { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]) },
     // Set once and seldom changed. The devices are chosen at the first start (#557).
     { id: "comfort", tabs: Object.freeze(["device", "appearance", "hotkeys"]) },
     // The app itself: always in the menu, whatever the usage presets show.
