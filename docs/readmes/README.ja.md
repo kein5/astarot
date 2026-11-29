@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<!-- バッジは値をGitHub（Actions、Releases、リポジトリ、`publish-badges.yml`が更新する`badges`ブランチ、または節目計測の`docs/testing/badges/`）から読む。License、Platform、Discordだけは固定で、
+<!-- バッジは値をGitHub（Actions、Releases、リポジトリ、`publish-badges.yml`が更新する`badges`ブランチ、または節目計測の`docs/testing/badges/`）か、SonarCloud（コードの品質と保守性）から読む。License、Platform、Discordだけは固定で、
      LicenseとPlatformはLICENSEと配布物に、Discordは期限のない招待に合わせる。README.mdと同じにする。
      画面側のミューテーション率（docs/testing/badges/mutation-ui.json）とE2Eテスト（docs/testing/badges/tests-e2e.json）は初回計測がそろうまで掲載しない（docs/testing/overview.md参照）。
      `badges`ブランチの単体テストと結合テストのJSON（tests-unit.json、tests-integration.json）は公開を続けるが、testsのバッジと内容が重なるので掲載しない。 -->
@@ -19,6 +19,10 @@
   <a href="/docs/testing/overview.md"><img alt="画面側の行カバレッジ（develop）" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-ui.json"></a>
   <a href="/docs/testing/overview.md"><img alt="Rustの行カバレッジ（develop）" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
   <a href="/docs/testing/overview.md"><img alt="Rust中核ファイル固定一覧のミューテーション率" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="保守性（SonarCloud）" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
+</p>
+<p align="center">
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="コードの品質（SonarCloud）" src="https://sonarcloud.io/api/project_badges/quality_gate?project=kein5_astarot"></a>
 </p>
 <p align="center">
   <a href="https://github.com/kein5/astarot/releases/latest"><img alt="最新の正式版" src="https://img.shields.io/github/v/release/kein5/astarot?label=release"></a>
