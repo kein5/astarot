@@ -735,10 +735,10 @@ config_page:
         hexagram_section_label: "六芒星のオーバーレイ"
         tray_companion_hexagram:
             label: "六芒星を画面の端に出す"
-            desc: "画面の端に隠れた六芒星から機能を切り替えます。マウスを画面の端に近づけると六芒星が半分出てきます。ホイールで回し、三角形に載せると出る札を押すと、その機能が切り替わります。六芒星の中心からも、コントロールパネルを開けます。"
+            desc: "画面の端に隠れた六芒星から機能を切り替えます。マウスを画面の端に近づけると六芒星が半分出てきます。三角形を押すとその機能が切り替わり、載せると名前が出ます。ホイールか、外側の輪の両端の矢印で回します。中心を押すとコントロールパネルが開きます。"
         tray_companion_edge:
             label: "六芒星を隠す画面の端"
-            desc: "マウスをこの端の真ん中に近づけると、六芒星が出てきます。"
+            desc: "マウスをこの端の、六芒星を置いた場所に近づけると出てきます。"
             right: "右"
             left: "左"
             top: "上"
@@ -751,6 +751,21 @@ config_page:
             is_primary: "（メイン）"
             missing: "接続されていないモニター（前に選んだもの）"
             unknown: "前に選んだモニター（一覧を読み取れません）"
+        # Where along its edge the hexagram is (#1502): named from the top of a side edge, or from
+        # the left of a top or bottom edge.
+        tray_companion_position:
+            label: "端に沿った位置"
+            desc: "ゲームのボタンやウィンドウの端と重ならない場所に動かします。"
+            start_side: "上寄り"
+            end_side: "下寄り"
+            start_along: "左寄り"
+            end_along: "右寄り"
+            center: "真ん中（既定）"
+        # Shows where the hexagram is: it comes out there for 2 seconds (#1502).
+        tray_companion_peek:
+            label: "六芒星の場所"
+            desc: "置いた場所に六芒星を2秒間出します。"
+            action: "位置を確かめる"
 
     translation:
         setup_title: "モデルと処理デバイス"
@@ -3240,6 +3255,12 @@ companion:
     switching: "切り替え中…"
     # A hexagram label whose request could not be sent to the main window (#536).
     failed: "切り替えられませんでした"
+    # The hexagram's name while switches turned away beyond the edge are on (#1502).
+    hidden_on: "ASTAROT。向こう側でオン: {{names}}"
+    list_separator: "、"
+    # An end of the hexagram's ring, which turns it a point towards the next switch (#1502).
+    turn_to: "{{name}}へ回す"
+    turn_to_on: "{{name}}へ回す（オン）"
     # Said for a moment the first time the hexagram ever comes out (#536).
     wheel_hint: "ホイールで回すと、ほかの3つが出ます"
     open_main: "ASTAROTを開く"

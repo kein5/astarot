@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
 import { useTrayCompanion } from "@logics_configs";
-import { SwitchContainer, DropdownMenuContainer } from "../_templates/Templates";
+import { SwitchContainer, DropdownMenuContainer, ActionButtonContainer } from "../_templates/Templates";
 import { SectionLabelComponent } from "../_components";
 import { Lead } from "../_components/lead/Lead";
-import { EDGES } from "../../../../../../logics/companion/hexagram.ts";
+import { EDGES, isEdge } from "../../../../../../logics/companion/hexagram.ts";
+import SearchSvg from "@images/search.svg?react";
+import CheckMarkSvg from "@images/check_mark.svg?react";
 
 type Current = { state?: string; data?: unknown };
 
@@ -21,7 +23,15 @@ type SettingsProps = {
     toggle: () => unknown;
     edge: { current: Current; set: (edge: string) => unknown };
     monitor: { current: Current; set: (monitor: string) => unknown; list: () => Promise<MonitorInfo[]> };
+    // Where along its edge the hexagram is (TRAY_COMPANION_POSITION, #1502).
+    position: { current: Current; set: (position: string) => unknown };
+    // Brings the hexagram out for a moment where it is set to (companion_peek, #1502).
+    peek: () => Promise<unknown>;
 };
+
+// Where along its edge the hexagram can be (#1502, decision 9): a quarter, half or three quarters of
+// the way, from the top of a side edge or the left of a top or bottom edge.
+export const POSITIONS = ["start", "center", "end"] as const;
 
 // The system tray and the hexagram overlay are two things (#355, decided on 2026-11-29), shown as
 // two sections of their own, never as one feature.
@@ -42,7 +52,7 @@ export const SystemTray = () => {
 // thing here with a switch (TRAY_COMPANION_HEXAGRAM), off by default.
 export const TrayCompanion = () => {
     const { currentTrayCompanionHexagram, toggleTrayCompanionHexagram, currentTrayCompanionEdge, setTrayCompanionEdge,
-        currentTrayCompanionMonitor, setTrayCompanionMonitor } = useTrayCompanion();
+        currentTrayCompanionMonitor, setTrayCompanionMonitor, currentTrayCompanionPosition, setTrayCompanionPosition } = useTrayCompanion();
     return (
         <TrayCompanionSettings
             current={currentTrayCompanionHexagram}
@@ -50,14 +60,18 @@ export const TrayCompanion = () => {
             edge={{ current: currentTrayCompanionEdge, set: setTrayCompanionEdge }}
             monitor={{ current: currentTrayCompanionMonitor, set: setTrayCompanionMonitor,
                 list: () => invoke<MonitorInfo[]>("companion_monitors") }}
+            position={{ current: currentTrayCompanionPosition, set: setTrayCompanionPosition }}
+            peek={() => invoke("companion_peek")}
         />
     );
 };
 
-// The hexagram overlay's section: its switch, and while it is on, where the hexagram hides and on
-// which monitor. The switch changes nothing beyond the hexagram (the captions follow their own
-// setting), so it keeps no sentence on screen; how the hexagram is used is the hint (#614).
-export const TrayCompanionSettings = ({ current, toggle, edge, monitor }: SettingsProps) => {
+// The hexagram overlay's section: its switch, and while it is on, where the hexagram hides, where
+// along that edge, on which monitor, and a button that shows where it is. The switch changes
+// nothing beyond the hexagram (the captions follow their own setting), so it keeps no sentence on
+// screen; how the hexagram is used is the hint (#614). Turning it on, or changing where it is, brings
+// it out for a moment by itself; the button does the same whenever asked (#1502, decision 6).
+export const TrayCompanionSettings = ({ current, toggle, edge, monitor, position, peek }: SettingsProps) => {
     const { t } = useI18n();
     const key = "config_page.appearance.tray_companion_hexagram";
     const on = current.data === true;
@@ -72,7 +86,9 @@ export const TrayCompanionSettings = ({ current, toggle, edge, monitor }: Settin
                 toggleFunction={toggle}
             />
             {on && <TrayCompanionEdge {...edge} />}
+            {on && <TrayCompanionPosition {...position} edge={edge.current.data} />}
             {on && <TrayCompanionMonitor {...monitor} />}
+            {on && <TrayCompanionPeek peek={peek} />}
         </div>
     );
 };
@@ -92,6 +108,46 @@ const TrayCompanionEdge = ({ current, set }: SettingsProps["edge"]) => {
             list={list}
             selectFunction={(selected: { selected_id: string }) => set(selected.selected_id)}
             state={current.state}
+        />
+    );
+};
+
+// Where along its edge the hexagram is (#1502, decision 9): named after the edge, from the top of a
+// side edge or the left of a top or bottom edge; the middle by default.
+const TrayCompanionPosition = ({ current, set, edge }: SettingsProps["position"] & { edge: unknown }) => {
+    const { t } = useI18n();
+    const key = "config_page.appearance.tray_companion_position";
+    const across = isEdge(edge) && (edge === "top" || edge === "bottom") ? "along" : "side";
+    const list = { start: t(`${key}.start_${across}`), center: t(`${key}.center`), end: t(`${key}.end_${across}`) };
+    const selected = typeof current.data === "string" && (POSITIONS as readonly string[]).includes(current.data) ? current.data : "center";
+    return (
+        <DropdownMenuContainer
+            setting_id="tray_companion_position"
+            dropdown_id="tray_companion_position"
+            label={t(`${key}.label`)}
+            desc={t(`${key}.desc`)}
+            selected_id={selected}
+            list={list}
+            selectFunction={(choice: { selected_id: string }) => set(choice.selected_id)}
+            state={current.state}
+        />
+    );
+};
+
+// Shows where the hexagram is: it comes out there for a moment (#1502, decision 6).
+const TrayCompanionPeek = ({ peek }: Pick<SettingsProps, "peek">) => {
+    const { t } = useI18n();
+    const key = "config_page.appearance.tray_companion_peek";
+    return (
+        <ActionButtonContainer
+            setting_id="tray_companion_peek"
+            label={t(`${key}.label`)}
+            desc={t(`${key}.desc`)}
+            action_label={t(`${key}.action`)}
+            IconComponent={SearchSvg}
+            ClickedIconComponent={CheckMarkSvg}
+            clicked_duration={2000}
+            onclickFunction={peek}
         />
     );
 };

@@ -133,11 +133,14 @@ export interface SettingValues {
     SelectedFontFamily: string;
     Transparency: number;
 
-    // TrayCompanion (#355): the hexagram's switch, its edge and monitor, and its wheel hint.
+    // TrayCompanion (#355): the hexagram's switch, its edge and monitor, and its wheel hint; where
+    // along its edge it is, and how far it was turned (#1502).
     TrayCompanionHexagram: boolean;
     TrayCompanionEdge: string;
     TrayCompanionMonitor: string;
     TrayCompanionWheelHintShown: boolean;
+    TrayCompanionPosition: string;
+    TrayCompanionRotation: number;
 
     // Translation
     CTranslate2WeightTypeStatus: WeightTypeStatus[];

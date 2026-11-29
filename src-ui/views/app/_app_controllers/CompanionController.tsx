@@ -38,7 +38,7 @@ export const CompanionController = () => {
     // The hexagram's edge, monitor and hint, which the tray, the panel and the hexagram save here. The
     // panel and the hexagram read them, the theme, the UI language and the saved phrases from the
     // core (src-tauri/src/ui_state.rs, #1352); this window reports only the switches and the words.
-    const { setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown } = useTrayCompanion();
+    const { setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown, setTrayCompanionRotation } = useTrayCompanion();
     const { currentIsBackendReady } = useIsBackendReady();
     const main = useMainFunction();
     const { asyncQuitApp } = useWindow();
@@ -91,8 +91,10 @@ export const CompanionController = () => {
     // The switch last pressed from the tray, the hexagram or its panel, when, and how it was then;
     // null once answered, by an error notice or by the switch changing.
     const asked = useRef<{ at: number; feature: Feature; was: unknown } | null>(null);
-    const latest = useRef({ main, asyncQuitApp, setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown, refuse, switchState });
-    latest.current = { main, asyncQuitApp, setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown, refuse, switchState };
+    const latest = useRef({ main, asyncQuitApp, setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown,
+        setTrayCompanionRotation, refuse, switchState });
+    latest.current = { main, asyncQuitApp, setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown,
+        setTrayCompanionRotation, refuse, switchState };
 
     // The engine's refusal (VRChat not running, a language the chat reading cannot read) is an
     // error notice in the main window, which may be away in the tray. It comes forward with it.
@@ -134,7 +136,8 @@ export const CompanionController = () => {
                 const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
                 const ran = runAction(action, { ...latest.current.main, toggleTts: voiceActions.toggleTts, toggleRvc: voiceActions.toggleRvc,
                     setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
-                    setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), refuse: latest.current.refuse,
+                    setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), setTurns: turns => latest.current.setTrayCompanionRotation(turns),
+                    refuse: latest.current.refuse,
                     sendSavedPhrase: id => savedPhraseActions.send?.(id) === true,
                     talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn } });
                 if (ran && feature) asked.current = { at: Date.now(), feature, was };

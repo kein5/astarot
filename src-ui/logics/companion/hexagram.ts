@@ -55,9 +55,41 @@ export const inwardAngle = (edge: Edge): number => INWARD[edge];
 // One turn of the wheel turns the hexagram by one point.
 export const TURN = 60;
 
-// The rotation that points one triangle straight into the screen, so that three whole
-// triangles show (that one and its two neighbours) and three hide beyond the edge.
-export const baseRotation = (edge: Edge): number => (((INWARD[edge] + 90) % TURN) + TURN) % TURN;
+// The point that faces straight into the screen, unturned: the second switch (translation), so that
+// the first three (mic input, translation and text to speech, the ones used most) show at every
+// edge (#1502, decision 7). Before, the right edge showed the voice changer, listening and chat
+// reading first.
+export const FACING_INDEX = 1;
+
+// The rotation that points the FACING_INDEX-th triangle straight into the screen, so that three
+// whole triangles show (that one and its two neighbours) and three hide beyond the edge.
+export const baseRotation = (edge: Edge): number => (((INWARD[edge] - pointAngle(FACING_INDEX)) % 360) + 360) % 360;
+
+// The turns, kept as 0 to 5 (TRAY_COMPANION_ROTATION), of a hexagram turned `turns` points.
+export const keptTurns = (turns: number): number => ((Math.round(turns) % 6) + 6) % 6;
+
+// The turns nearest `current` that leave the hexagram as `kept` says: the star turns the short way
+// to it, not round the circle.
+export const nearestTurns = (current: number, kept: number): number => {
+    const step = (((kept - current) % 6) + 6) % 6;
+    return step > 3 ? current + step - 6 : current + step;
+};
+
+// Where the index-th point is, counted in points clockwise from the one facing straight into the
+// screen: 0 faces the screen, 1 and 5 show beside it, 2, 3 and 4 are turned away beyond the edge.
+export const placeFrom = (index: number, rotation: number, edge: Edge): number =>
+    ((Math.round((angleOf(index, rotation) - INWARD[edge]) / TURN) % 6) + 6) % 6;
+
+// The two ends of the shown half of the outer ring, where the hexagram is turned by a press
+// (#1502, decision 8): `side` +1 is clockwise of the screen's direction, -1 the other way. A press
+// on the +1 end turns the hexagram back a point (-1 turns), bringing the switch turned away on that
+// side (place 2) into view; the -1 end, the other way (place 4). The one opposite (place 3) is two
+// presses away from either end.
+export const TURN_ENDS = [1, -1] as const;
+export type TurnEnd = (typeof TURN_ENDS)[number];
+export const turnOf = (end: TurnEnd): number => -end;
+export const placesBeyond = (end: TurnEnd): readonly number[] => (end === 1 ? [2, 3] : [4, 3]);
+export const nextBeyond = (end: TurnEnd): number => (end === 1 ? 2 : 4);
 
 // The angle of the index-th point after the hexagram has turned by `rotation`.
 export const angleOf = (index: number, rotation: number): number => pointAngle(index) + rotation;

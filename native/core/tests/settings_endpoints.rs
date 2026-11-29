@@ -485,6 +485,29 @@ fn the_tray_companion_edge_is_one_of_the_four_and_starts_at_the_right() {
     ui.stop();
 }
 
+// #1502: where along its edge the hexagram is, and how far it was turned, are kept.
+#[test]
+fn the_hexagram_keeps_its_place_along_the_edge_and_how_far_it_was_turned() {
+    let ui = Ui::with(Setup::default());
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/tray_companion_position"], json!("center"));
+    assert_eq!(snapshot["/get/data/tray_companion_rotation"], json!(0));
+    assert_eq!(ui.ok("/set/data/tray_companion_position", Some(json!("end"))), json!("end"));
+    assert_eq!(ui.ok("/set/data/tray_companion_rotation", Some(json!(5))), json!(5));
+    for (endpoint, value) in [
+        ("/set/data/tray_companion_position", json!("middle")),
+        ("/set/data/tray_companion_rotation", json!(6)),
+        ("/set/data/tray_companion_rotation", json!(-1)),
+        ("/set/data/tray_companion_rotation", json!("2")),
+    ] {
+        assert_eq!(error_code(&ui.request(endpoint, Some(value))), "VALIDATION_CONFIG_VALUE_INVALID", "{endpoint}");
+    }
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["TRAY_COMPANION_POSITION"], json!("end"));
+    assert_eq!(ui.saved()["TRAY_COMPANION_ROTATION"], json!(5));
+    ui.stop();
+}
+
 #[test]
 fn the_hexagram_tells_of_the_wheel_until_it_has_been_told_once() {
     let ui = Ui::with(Setup::default());

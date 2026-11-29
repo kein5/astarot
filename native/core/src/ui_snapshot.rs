@@ -112,6 +112,10 @@ pub struct Companion {
     pub monitor: String,
     /// `TRAY_COMPANION_WHEEL_HINT_SHOWN` (#536).
     pub wheel_hint_shown: bool,
+    /// `TRAY_COMPANION_POSITION`: `start`, `center` or `end` along the edge (#1502).
+    pub position: String,
+    /// `TRAY_COMPANION_ROTATION`: how far the hexagram was turned, in points (0 to 5, #1502).
+    pub rotation: u8,
     /// The saved phrases with words in them, in their order, while their experimental feature is
     /// on; none while it is off.
     pub saved_phrases: Vec<SavedPhrase>,
@@ -119,7 +123,10 @@ pub struct Companion {
 
 impl Default for Companion {
     fn default() -> Self {
-        Self { hexagram: false, edge: DEFAULT_EDGE.into(), monitor: String::new(), wheel_hint_shown: false, saved_phrases: Vec::new() }
+        Self {
+            hexagram: false, edge: DEFAULT_EDGE.into(), monitor: String::new(), wheel_hint_shown: false, position: DEFAULT_POSITION.into(),
+            rotation: 0, saved_phrases: Vec::new(),
+        }
     }
 }
 
@@ -216,6 +223,8 @@ const DEFAULT_UI_SCALING: i64 = 100;
 const DEFAULT_FONT: &str = "Yu Gothic UI";
 const DEFAULT_EDGE: &str = "right";
 const EDGES: [&str; 4] = ["right", "left", "top", "bottom"];
+const DEFAULT_POSITION: &str = "center";
+const POSITIONS: [&str; 3] = ["start", "center", "end"];
 /// The sizes the windows take (`UI_SCALING`, in percent).
 const UI_SCALING_RANGE: std::ops::RangeInclusive<i64> = 40..=200;
 const MAX_LANGUAGE: usize = 16;
@@ -257,6 +266,8 @@ impl Slices {
         let theme = get("THEME").and_then(|value| serde_json::from_value::<Theme>(value).ok()).filter(Theme::is_valid);
         let edge = text("TRAY_COMPANION_EDGE").filter(|edge| EDGES.contains(&edge.as_str())).unwrap_or_else(|| DEFAULT_EDGE.into());
         let monitor = text("TRAY_COMPANION_MONITOR").filter(|name| plain_text(name, MAX_MONITOR)).unwrap_or_default();
+        let position = text("TRAY_COMPANION_POSITION").filter(|place| POSITIONS.contains(&place.as_str())).unwrap_or_else(|| DEFAULT_POSITION.into());
+        let rotation = get("TRAY_COMPANION_ROTATION").and_then(|value| value.as_u64()).filter(|turns| *turns < 6).map_or(0, |turns| turns as u8);
         let phrases_on = get("EXPERIMENTAL_FEATURES").and_then(|features| features.get(SAVED_PHRASES_FEATURE)?.as_bool()) == Some(true);
         let saved = get("SAVED_PHRASES");
         let saved_phrases = if phrases_on {
@@ -278,6 +289,8 @@ impl Slices {
                 edge,
                 monitor,
                 wheel_hint_shown: flag("TRAY_COMPANION_WHEEL_HINT_SHOWN", false),
+                position,
+                rotation,
                 saved_phrases,
             },
             quick_chat: QuickChat {
@@ -406,7 +419,7 @@ mod tests {
             "UI_LANGUAGE": "ja", "UI_SCALING": 125, "FONT_FAMILY": "Noto Sans JP",
             "THEME": { "preset": "midnight", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
             "TRAY_COMPANION_HEXAGRAM": true, "TRAY_COMPANION_EDGE": "left", "TRAY_COMPANION_MONITOR": "\\\\.\\DISPLAY2",
-            "TRAY_COMPANION_WHEEL_HINT_SHOWN": true,
+            "TRAY_COMPANION_WHEEL_HINT_SHOWN": true, "TRAY_COMPANION_POSITION": "end", "TRAY_COMPANION_ROTATION": 4,
             "SEND_MESSAGE_BUTTON_TYPE": "show_and_disable_enter_key", "AUTO_CLEAR_MESSAGE_BOX": false,
         })));
         assert!(!slices.status.ready);
@@ -415,7 +428,8 @@ mod tests {
         assert_eq!(slices.appearance.font_family, "Noto Sans JP");
         assert_eq!(slices.appearance.theme.as_ref().map(|theme| theme.preset.as_str()), Some("midnight"));
         assert_eq!(slices.companion, Companion {
-            hexagram: true, edge: "left".into(), monitor: "\\\\.\\DISPLAY2".into(), wheel_hint_shown: true, saved_phrases: vec![],
+            hexagram: true, edge: "left".into(), monitor: "\\\\.\\DISPLAY2".into(), wheel_hint_shown: true, position: "end".into(),
+            rotation: 4, saved_phrases: vec![],
         });
         assert_eq!(slices.quick_chat, QuickChat { enter_to_send: false, clear_on_send: false });
     }
@@ -427,6 +441,7 @@ mod tests {
             "UI_LANGUAGE": "en\"; alert(1)", "UI_SCALING": 999, "FONT_FAMILY": "a\nb",
             "THEME": { "preset": "bad preset", "custom": { "base": "#14203a", "accent": "#6ea8fe" } },
             "TRAY_COMPANION_HEXAGRAM": "yes", "TRAY_COMPANION_EDGE": "middle", "TRAY_COMPANION_MONITOR": "a\nb",
+            "TRAY_COMPANION_POSITION": "middle", "TRAY_COMPANION_ROTATION": 6,
             "SEND_MESSAGE_BUTTON_TYPE": 3, "AUTO_CLEAR_MESSAGE_BOX": "no",
         })));
         assert_eq!(odd, Slices::default());

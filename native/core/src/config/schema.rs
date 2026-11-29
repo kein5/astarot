@@ -709,6 +709,7 @@ pub fn keys() -> Vec<Key> {
         readonly("SELECTABLE_COMPUTE_DEVICE_LIST"),
         readonly("SEND_MESSAGE_BUTTON_TYPE_LIST"),
         readonly("TRAY_COMPANION_EDGE_LIST"),
+        readonly("TRAY_COMPANION_POSITION_LIST"),
         runtime("ENABLE_TRANSLATION", b()),
         runtime("ENABLE_TRANSCRIPTION_SEND", b()),
         runtime("ENABLE_TRANSCRIPTION_RECEIVE", b()),
@@ -784,6 +785,12 @@ pub fn keys() -> Vec<Key> {
         })),
         // The hexagram has told, the first time it came out, that the wheel turns it (#536).
         key("TRAY_COMPANION_WHEEL_HINT_SHOWN", b()),
+        // Where along its edge the hexagram is: a quarter of the way, halfway or three quarters
+        // (#1502, decision 9).
+        key("TRAY_COMPANION_POSITION", one_of("TRAY_COMPANION_POSITION_LIST")),
+        // How far the hexagram was turned, in points (0 to 5, 60° each), so that it comes out as
+        // the user left it (#1502, decision 7).
+        key("TRAY_COMPANION_ROTATION", managed(Ty::Int, false, |v, _| v.as_i64().is_some_and(|v| (0..6).contains(&v)))),
         key("SPEAKER_THRESHOLD", managed(Ty::Int, false, |v, ctx| {
             v.as_i64().is_some_and(|v| v >= 0 && v <= ctx.get("MAX_SPEAKER_THRESHOLD").as_i64().unwrap_or(0))
         })),
@@ -999,6 +1006,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTABLE_COMPUTE_DEVICE_LIST", compute.clone()),
         ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(["show", "hide", "show_and_disable_enter_key"])),
         ("TRAY_COMPANION_EDGE_LIST", json!(["right", "left", "top", "bottom"])),
+        ("TRAY_COMPANION_POSITION_LIST", json!(["start", "center", "end"])),
         ("ENABLE_TRANSLATION", json!(false)),
         ("ENABLE_TRANSCRIPTION_SEND", json!(false)),
         ("ENABLE_TRANSCRIPTION_RECEIVE", json!(false)),
@@ -1059,6 +1067,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TRAY_COMPANION_EDGE", json!("right")),
         ("TRAY_COMPANION_MONITOR", json!("")),
         ("TRAY_COMPANION_WHEEL_HINT_SHOWN", json!(false)),
+        ("TRAY_COMPANION_POSITION", json!("center")),
+        ("TRAY_COMPANION_ROTATION", json!(0)),
         ("SPEAKER_THRESHOLD", json!(300)),
         ("SPEAKER_AUTOMATIC_THRESHOLD", json!(false)),
         ("SPEAKER_RECORD_TIMEOUT", json!(3)),

@@ -735,10 +735,10 @@ config_page:
         hexagram_section_label: "Hexagram overlay"
         tray_companion_hexagram:
             label: "Show the hexagram at the screen edge"
-            desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Turn it with the wheel, hover a triangle, and press the label that comes out to switch that feature. The control panel also opens from the hexagram's middle."
+            desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Press a triangle to switch its feature; rest on it to see its name. Turn the hexagram with the wheel or the arrows at the ends of its ring. Its middle opens the control panel."
         tray_companion_edge:
             label: "Screen edge for the hexagram"
-            desc: "Bring the mouse to the middle of this edge and the hexagram comes out."
+            desc: "Bring the mouse to this edge, where the hexagram is set to be, and it comes out."
             right: "Right"
             left: "Left"
             top: "Top"
@@ -751,6 +751,21 @@ config_page:
             is_primary: "(primary)"
             missing: "Monitor not connected (chosen before)"
             unknown: "Monitor chosen before (the monitor list cannot be read)"
+        # Where along its edge the hexagram is (#1502): named from the top of a side edge, or from
+        # the left of a top or bottom edge.
+        tray_companion_position:
+            label: "Place along the edge"
+            desc: "Move the hexagram away from a game's buttons or a window's edge."
+            start_side: "Upper part"
+            end_side: "Lower part"
+            start_along: "Left part"
+            end_along: "Right part"
+            center: "Middle (default)"
+        # Shows where the hexagram is: it comes out there for 2 seconds (#1502).
+        tray_companion_peek:
+            label: "Where the hexagram is"
+            desc: "The hexagram comes out for 2 seconds where it is set to be."
+            action: "Check position"
 
     translation:
         setup_title: "Model and device"
@@ -3241,6 +3256,12 @@ companion:
     switching: "Switching…"
     # A hexagram label whose request could not be sent to the main window (#536).
     failed: "Could not switch"
+    # The hexagram's name while switches turned away beyond the edge are on (#1502).
+    hidden_on: "ASTAROT. Turned away and on: {{names}}"
+    list_separator: ", "
+    # An end of the hexagram's ring, which turns it a point towards the next switch (#1502).
+    turn_to: "Turn to {{name}}"
+    turn_to_on: "Turn to {{name}} (on)"
     # Said for a moment the first time the hexagram ever comes out (#536).
     wheel_hint: "Turn the wheel to see the other three"
     open_main: "Open ASTAROT"

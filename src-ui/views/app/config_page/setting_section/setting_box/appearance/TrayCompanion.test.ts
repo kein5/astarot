@@ -30,7 +30,7 @@ async function load(context: TestContext) {
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key }) },
         "@tauri-apps/api/core": { invoke: async () => [] },
         "@logics_configs": { useTrayCompanion: () => ({}) },
-        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
+        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
@@ -39,6 +39,8 @@ async function load(context: TestContext) {
         current, toggle: () => { toggles.push(1); },
         edge: { current: { state: "ok", data: "right" }, set: () => {} },
         monitor: { current: { state: "ok", data: "" }, set: () => {}, list: async () => [] },
+        position: { current: { state: "ok", data: "center" }, set: () => {} },
+        peek: async () => undefined,
         ...more,
     });
     const render = (given: Props): TreeNode => runtime.render(module.TrayCompanionSettings, given);
@@ -129,7 +131,7 @@ test("the monitor is chosen under the edge: the primary one by default, one conn
     const monitor = (data: string) => ({ current: { state: "ok", data }, set: (value: string) => { saved.push(value); },
         list: async () => { reads++; return connected; } });
     const chooser = (props: Props["monitor"]) => {
-        const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor: props })))[1];
+        const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor: props })))[2];
         // The chooser the test draws next: one that is not there fails here, as drawing it did.
         assert.ok(item);
         return item;
@@ -176,7 +178,7 @@ test("the monitor list is read no more once the chooser is gone", async context 
     const s = await load(context);
     let reads = 0;
     const monitor = { current: { state: "ok", data: "" }, set: () => {}, list: async () => { reads++; return []; } };
-    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[1];
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[2];
     assert.ok(item);
     drawWith(s.runtime, item);
     await flush();
@@ -192,7 +194,7 @@ test("before the monitor list arrives, the chosen monitor is not called unplugge
     const s = await load(context);
     // The list never answers (or is refused) yet.
     const monitor = { current: { state: "ok", data: "\\\\.\\DISPLAY2" }, set: () => {}, list: () => new Promise<Monitor[]>(() => {}) };
-    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[1];
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[2];
     assert.ok(item);
     drawWith(s.runtime, item);
     await flush();
@@ -208,7 +210,7 @@ test("when the monitor list cannot be read, the chosen monitor says so instead o
     const s = await load(context);
     let answer: () => Promise<Monitor[]> = () => Promise.reject(new Error("read_failed"));
     const monitor = { current: { state: "ok", data: "\\\\.\\DISPLAY2" }, set: () => {}, list: () => answer() };
-    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[1];
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[2];
     assert.ok(item);
     drawWith(s.runtime, item);
     await flush();
@@ -231,12 +233,13 @@ test("the section reads the switch, the edge and the monitor from the tray compa
         currentTrayCompanionHexagram: { state: "ok", data: true }, toggleTrayCompanionHexagram: () => { calls.push("toggle"); },
         currentTrayCompanionEdge: { state: "ok", data: "left" }, setTrayCompanionEdge: (edge: string) => { calls.push(`edge ${edge}`); },
         currentTrayCompanionMonitor: { state: "ok", data: "" }, setTrayCompanionMonitor: (name: string) => { calls.push(`monitor ${name}`); },
+        currentTrayCompanionPosition: { state: "ok", data: "end" }, setTrayCompanionPosition: (place: string) => { calls.push(`position ${place}`); },
     };
     const invoked: string[] = [];
     const module = await loadModule<typeof import("./TrayCompanion.tsx")>(new URL("./TrayCompanion.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { invoke: async (command: string) => { invoked.push(command); return []; } },
         "@logics_configs": { useTrayCompanion: () => settings },
-        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
+        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
@@ -248,8 +251,49 @@ test("the section reads the switch, the edge and the monitor from the tray compa
     props.edge.set("top");
     props.monitor.set("\\\\.\\DISPLAY2");
     await props.monitor.list();
-    assert.deepEqual(calls, ["toggle", "edge top", "monitor \\\\.\\DISPLAY2"]);
-    assert.deepEqual(invoked, ["companion_monitors"]);
+    props.position.set("start");
+    await props.peek();
+    assert.deepEqual(calls, ["toggle", "edge top", "monitor \\\\.\\DISPLAY2", "position start"]);
+    assert.deepEqual(invoked, ["companion_monitors", "companion_peek"]);
     assert.equal(props.edge.current, settings.currentTrayCompanionEdge);
     assert.equal(props.monitor.current, settings.currentTrayCompanionMonitor);
+    assert.equal(props.position.current, settings.currentTrayCompanionPosition);
+});
+
+// #1502, decision 9: where along its edge the hexagram is, named after the edge, under the edge.
+test("while it is on, the place along the edge can be chosen, named after the edge", async context => {
+    const s = await load(context);
+    const positions: unknown[] = [];
+    const position = { current: { state: "ok", data: "end" }, set: (value: string) => { positions.push(value); } };
+    const side = draw(choosers(s.render(s.props({ state: "ok", data: true }, { position })))[1]);
+    assert.equal(side.type, "dropdown");
+    assert.equal(side.props.setting_id, "tray_companion_position");
+    assert.equal(side.props.selected_id, "end");
+    assert.deepEqual(side.props.list, {
+        start: "config_page.appearance.tray_companion_position.start_side",
+        center: "config_page.appearance.tray_companion_position.center",
+        end: "config_page.appearance.tray_companion_position.end_side",
+    });
+    side.props.selectFunction({ selected_id: "start" });
+    assert.deepEqual(positions, ["start"]);
+    // Along a top or bottom edge, left and right; a value that is no place, the middle.
+    const along = draw(choosers(s.render(s.props({ state: "ok", data: true }, {
+        edge: { current: { state: "ok", data: "top" }, set: () => {} }, position: { current: { state: "ok", data: "middle" }, set: () => {} },
+    })))[1]);
+    assert.equal(along.props.list.start, "config_page.appearance.tray_companion_position.start_along");
+    assert.equal(along.props.selected_id, "center");
+});
+
+// #1502, decision 6: a button brings the hexagram out for a moment where it is set to be.
+test("while it is on, a button shows where the hexagram is", async context => {
+    const s = await load(context);
+    let peeked = 0;
+    const tree = s.render(s.props({ state: "ok", data: true }, { peek: async () => { peeked += 1; } }));
+    const button = draw(choosers(tree)[3]);
+    assert.equal(button.type, "action");
+    assert.equal(button.props.setting_id, "tray_companion_peek");
+    assert.equal(button.props.action_label, "config_page.appearance.tray_companion_peek.action");
+    await button.props.onclickFunction();
+    assert.equal(peeked, 1);
+    assert.deepEqual(flat(s.render(s.props({ state: "ok", data: false }))).filter(item => typeof item.type === "function"), [], "off: nothing to show");
 });

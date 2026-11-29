@@ -64,6 +64,8 @@ export type CompanionStatus = {
     // Whether the hexagram has told that the wheel turns it (TRAY_COMPANION_WHEEL_HINT_SHOWN);
     // null until the main window has the setting (#536).
     hinted: boolean | null;
+    // How far the hexagram was turned, in points of 60° (TRAY_COMPANION_ROTATION, 0 to 5, #1502).
+    turns: number;
     // The app's theme (#965, #1105), for the control panel; null means the default theme.
     theme: ThemeSetting | null;
     // The saved phrases with words in them, in their order (#445).
@@ -81,10 +83,14 @@ export type ToggleAction = `toggle_${Feature}`;
 export type EdgeAction = `edge_${Edge}`;
 // A monitor chosen in the tray menu: `monitor:<name>`, empty for the primary monitor.
 export type MonitorAction = `monitor:${string}`;
+// How far the hexagram was turned, to keep (TRAY_COMPANION_ROTATION, #1502): 0 to 5 points.
+export const TURN_ACTIONS = ["turn_0", "turn_1", "turn_2", "turn_3", "turn_4", "turn_5"] as const;
+export type TurnAction = (typeof TURN_ACTIONS)[number];
+export const turnAction = (turns: number): TurnAction => TURN_ACTIONS[((Math.round(turns) % 6) + 6) % 6];
 // The hexagram has told, the first time it came out, that the wheel turns it (#536).
 export const WHEEL_HINT_SEEN = "wheel_hint_seen";
 // A saved phrase's slot (#445): the main window sends its phrase as typed text.
-export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | typeof WHEEL_HINT_SEEN | SavedPhraseId | TalkAiAction;
+export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | TurnAction | typeof WHEEL_HINT_SEEN | SavedPhraseId | TalkAiAction;
 export const actionFor = (feature: Feature): ToggleAction => `toggle_${feature}`;
 // Each feature's main switch (switch_id in MainFunctionSwitch and logics/main/switchBlocks.ts).
 export const SWITCH_IDS: Record<Feature, string> = {
@@ -156,6 +162,8 @@ export type Toggles = {
     setMonitor?: (monitor: string) => unknown;
     // Save TRAY_COMPANION_WHEEL_HINT_SHOWN as true: the hexagram has told of the wheel (#536).
     setHinted?: () => unknown;
+    // Save TRAY_COMPANION_ROTATION: how far the hexagram was turned (#1502).
+    setTurns?: (turns: number) => unknown;
     // True when the feature's switch cannot be turned on now (its main switch is greyed out
     // with a reason); the caller tells the user why, and the toggle is not run.
     refuse?: (feature: Feature) => boolean;
@@ -178,6 +186,12 @@ export const runAction = (action: unknown, toggles: Toggles): boolean => {
     if (action === WHEEL_HINT_SEEN) {
         if (!toggles.setHinted) return false;
         toggles.setHinted();
+        return true;
+    }
+    const turns = TURN_ACTIONS.indexOf(action as TurnAction);
+    if (turns >= 0) {
+        if (!toggles.setTurns) return false;
+        toggles.setTurns(turns);
         return true;
     }
     // The app checked the monitor against those connected before queuing it.

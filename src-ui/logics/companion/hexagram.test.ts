@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
     angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, hull, innerHexagon, insideConvex, inwardSide,
-    LABEL_HEIGHT, PLATE_SCALE, pointAngle, pointTriangle, polygon, roomFor, TURN,
+    keptTurns, LABEL_HEIGHT, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointAngle, pointTriangle, polygon, roomFor, TURN,
+    TURN_ENDS, turnOf,
 } from "./hexagram.ts";
 import type { Placement } from "./hexagram.ts";
 
@@ -45,13 +46,50 @@ test("at every edge three whole triangles face the screen, whichever way it has 
             assert.equal(shown.length, 3, `${edge}, ${turns} turns`);
         }
     }
-    // At the right edge, unturned, the point straight into the screen (180°) shows with its two neighbours.
-    const rotation = baseRotation("right");
-    assert.equal(rotation, 30);
-    assert.deepEqual([0, 1, 2, 3, 4, 5].filter(index => facesInward(angleOf(index, rotation), "right")), [3, 4, 5]);
-    // At the bottom edge the top point (mic) faces the screen.
-    assert.equal(baseRotation("bottom"), 0);
-    assert.ok(facesInward(angleOf(0, 0), "bottom"));
+});
+
+// #1502, decision 7: unturned, mic input, translation and text to speech face the screen at every
+// edge, translation straight in. Before, the right edge showed the voice changer, listening and
+// chat reading first.
+test("unturned, the first three switches face the screen at every edge, the second straight in", () => {
+    for (const edge of EDGES) {
+        const rotation = baseRotation(edge);
+        assert.deepEqual([0, 1, 2, 3, 4, 5].filter(index => facesInward(angleOf(index, rotation), edge)), [0, 1, 2], edge);
+        assert.equal(placeFrom(1, rotation, edge), 0, `${edge}: translation faces straight in`);
+    }
+    assert.equal(baseRotation("right"), 210);
+    assert.equal(baseRotation("left"), 30);
+    assert.equal(baseRotation("top"), 120);
+    assert.equal(baseRotation("bottom"), 300);
+});
+
+// #1502, decision 7: how far it was turned is kept as 0 to 5 points, and the star turns the short
+// way to a kept value.
+test("the turns are kept as 0 to 5 points and the star turns the short way to them", () => {
+    assert.deepEqual([-7, -1, 0, 5, 6, 13].map(keptTurns), [5, 5, 0, 5, 0, 1]);
+    assert.equal(nearestTurns(0, 3), 3);
+    assert.equal(nearestTurns(0, 4), -2, "two back, not four on");
+    assert.equal(nearestTurns(7, 1), 7, "the same place");
+    assert.equal(nearestTurns(-5, 0), -6);
+});
+
+// #1502, decision 8: an end of the ring turns the hexagram a point towards the switches turned away
+// on its side.
+test("a press on an end of the ring brings the switch turned away on its side into view", () => {
+    for (const edge of EDGES) {
+        for (let turns = -3; turns <= 3; turns++) {
+            const rotation = baseRotation(edge) + TURN * turns;
+            for (const end of TURN_ENDS) {
+                const next = [0, 1, 2, 3, 4, 5].find(index => placeFrom(index, rotation, edge) === nextBeyond(end));
+                assert.ok(next !== undefined);
+                assert.ok(!facesInward(angleOf(next, rotation), edge), "turned away before");
+                assert.ok(facesInward(angleOf(next, rotation + TURN * turnOf(end)), edge), `${edge} ${turns} ${end}: shows after`);
+                assert.ok(placesBeyond(end).includes(nextBeyond(end)));
+            }
+        }
+    }
+    // The one opposite is behind both ends.
+    assert.deepEqual([...placesBeyond(1), ...placesBeyond(-1)].filter(place => place === 3).length, 2);
 });
 
 test("one turn brings one more feature into view and puts one away", () => {

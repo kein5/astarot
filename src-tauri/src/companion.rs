@@ -84,13 +84,17 @@ const DISPLAYS_EVERY: u32 = 25;
 const LANGUAGES: [&str; 5] = ["en", "ja", "ko", "zh-Hans", "zh-Hant"];
 /// What the panel, the hexagram and the tray may ask the main window to do: a switch to toggle,
 /// (from the hexagram's common settings) the edge it hides at, (from the hexagram, the first
-/// time it comes out) to keep that it has told the wheel turns it (#536), or (from the panel) to
-/// send a saved phrase (#445).
-const ACTIONS: [&str; 11] = [
+/// time it comes out) to keep that it has told the wheel turns it (#536), (from the hexagram) to
+/// keep how far it was turned (#1502), or (from the panel) to send a saved phrase (#445).
+const ACTIONS: [&str; 17] = [
     "toggle_mic", "toggle_translation", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc",
     "edge_right", "edge_left", "edge_top", "edge_bottom", "wheel_hint_seen",
+    "turn_0", "turn_1", "turn_2", "turn_3", "turn_4", "turn_5",
 ];
 // Talk AI's actions on an open conversation ([`talk_ai::ACTIONS`], #1501) are taken too.
+/// How long the hexagram comes out on its own when it is turned on, or its edge, its monitor or
+/// its place along the edge changes, or the settings ask to see where it is (#1502, decision 6).
+const PEEK_FOR: Duration = Duration::from_secs(2);
 /// The saved phrases' slots (#445; SAVED_PHRASE_IDS in native/core/src/config/schema.rs). The
 /// main window sends the slot's phrase as typed text.
 const PHRASES: [&str; 8] = [
@@ -99,7 +103,7 @@ const PHRASES: [&str; 8] = [
 ];
 
 mod machine;
-use machine::{Generation, Hexagram, Machine, Move, Watch};
+use machine::{Generation, Hexagram, Machine, Move, Peeked, Watch};
 mod talk_ai;
 
 /// How long a hexagram turned off may take to lose its window before it is turned on again: the
@@ -213,6 +217,8 @@ pub struct Status {
     monitor: String,
     /// Whether the hexagram has told that the wheel turns it (TRAY_COMPANION_WHEEL_HINT_SHOWN, #536).
     hinted: Option<bool>,
+    /// How far the hexagram was turned, in points of 60° (TRAY_COMPANION_ROTATION, #1502).
+    turns: u8,
     /// The app's theme (#965, #1105), for the control panel; none means the default theme.
     theme: Option<crate::quick_chat::ThemeSetting>,
     /// The saved phrases with words in them, in their order (#445).
@@ -269,7 +275,19 @@ struct Inner {
     /// bottom), as the watch last read them.
     displays: Vec<Display>,
     /// The hexagram's thread, which takes what the setting asks ([`want`]).
-    wants: Option<mpsc::Sender<bool>>,
+    wants: Option<mpsc::Sender<Want>>,
+    /// Whether the hexagram was on, and where it was set to come out, when the settings last
+    /// changed: a change of these brings it out for a moment (#1502).
+    seen: Option<(bool, Spot)>,
+}
+
+/// What the hexagram's thread is asked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Want {
+    /// The setting turned it on or off.
+    On(bool),
+    /// Come out for a moment where it is set to, without the pointer (#1502).
+    Peek,
 }
 
 /// A connected monitor: the system's name for it, its work area and size (physical px).
@@ -287,6 +305,8 @@ struct Display {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Out {
     edge: Edge,
+    /// Where along the edge it is (#1502).
+    along: Along,
     /// The work area it came out on: when the chosen monitor changes, it goes back in.
     work: Rect,
     rect: Rect,
@@ -294,6 +314,8 @@ struct Out {
     local: (f64, f64),
     /// The window's size in CSS px: the page keeps the labels inside it (#1500).
     size: (f64, f64),
+    /// It came out on its own for a moment (#1502): until then it stays out with the pointer away.
+    held_until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -323,6 +345,7 @@ fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Sta
         edge: slices.companion.edge.clone(),
         monitor: slices.companion.monitor.clone(),
         hinted: Some(slices.companion.wheel_hint_shown),
+        turns: slices.companion.rotation,
         theme: slices.appearance.theme.clone(),
         phrases: slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect(),
         talk_ai,
@@ -333,18 +356,43 @@ fn status_now<R: Runtime, M: Manager<R>>(manager: &M, reported: &Report) -> Stat
     crate::ui_state::with_slices(manager, |slices| status_of(reported, slices))
 }
 
-/// The edge the hexagram hides at and the monitor it shows on (by its name; empty for the
-/// primary one), as the settings hold them.
-fn place_now<R: Runtime, M: Manager<R>>(manager: &M) -> (Edge, String) {
+/// The edge the hexagram hides at, where along it (#1502) and the monitor it shows on (by its
+/// name; empty for the primary one), as the settings hold them.
+fn place_now<R: Runtime, M: Manager<R>>(manager: &M) -> (Edge, Along, String) {
     crate::ui_state::with_slices(manager, |slices| {
-        (Edge::parse(&slices.companion.edge).unwrap_or_default(), slices.companion.monitor.clone())
+        (
+            Edge::parse(&slices.companion.edge).unwrap_or_default(),
+            Along::parse(&slices.companion.position).unwrap_or_default(),
+            slices.companion.monitor.clone(),
+        )
     })
+}
+
+/// Where the hexagram is set to come out: its edge, where along it and the monitor, by name.
+#[derive(Clone, Debug, PartialEq)]
+struct Spot {
+    edge: Edge,
+    along: Along,
+    monitor: String,
 }
 
 /// The core's settings or readiness changed what the panel, the hexagram and the tray show, or
 /// whether the hexagram is on.
 pub(crate) fn snapshot_changed(app: &AppHandle) {
-    want(app, crate::ui_state::with_slices(app, |slices| slices.companion.hexagram));
+    let on = crate::ui_state::with_slices(app, |slices| slices.companion.hexagram);
+    want(app, Want::On(on));
+    // Turned on, or set to come out somewhere else: it comes out there for a moment, so the user
+    // sees where it is without looking for it (#1502, decision 6). Not at launch: what the saved
+    // settings say then is what was seen first.
+    let (edge, along, monitor) = place_now(app);
+    let now = (on, Spot { edge, along, monitor });
+    let moved = app.state::<Companion>().lock().ok().is_some_and(|mut state| {
+        let before = state.seen.replace(now.clone());
+        peek_after(before.as_ref(), &now)
+    });
+    if moved {
+        want(app, Want::Peek);
+    }
     let reported = match app.state::<Companion>().lock() {
         Ok(state) => state.report.clone(),
         Err(_) => return,
@@ -536,10 +584,51 @@ impl Edge {
     }
 }
 
-/// The hexagram's centre while it is out: the middle of the edge of the work area.
-fn edge_centre(edge: Edge, work: Rect) -> (i32, i32) {
+/// Where along its edge the hexagram is (TRAY_COMPANION_POSITION, #1502): a quarter of the way
+/// (from the top or the left), halfway, or three quarters.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Along {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
+impl Along {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "start" => Some(Self::Start),
+            "center" => Some(Self::Center),
+            "end" => Some(Self::End),
+            _ => None,
+        }
+    }
+
+    /// The part of the edge's length before the hexagram's centre.
+    fn part(self) -> f64 {
+        match self {
+            Self::Start => 0.25,
+            Self::Center => 0.5,
+            Self::End => 0.75,
+        }
+    }
+}
+
+/// Whether the settings' change from `before` to `now` brings the hexagram out for a moment: it
+/// was turned on, or it is on and its edge, its place along it or its monitor changed. The first
+/// settings seen, at launch, bring nothing.
+fn peek_after(before: Option<&(bool, Spot)>, now: &(bool, Spot)) -> bool {
+    let (on, spot) = now;
+    match before {
+        Some((was_on, was)) => *on && (!was_on || was != spot),
+        None => false,
+    }
+}
+
+/// The hexagram's centre while it is out: at `along` of the edge of the work area.
+fn edge_centre(edge: Edge, along: Along, work: Rect) -> (i32, i32) {
     let (x, y, width, height) = work;
-    let (mid_x, mid_y) = (x + width as i32 / 2, y + height as i32 / 2);
+    let (mid_x, mid_y) = (x + (f64::from(width) * along.part()).round() as i32, y + (f64::from(height) * along.part()).round() as i32);
     match edge {
         Edge::Right => (x + width as i32, mid_y),
         Edge::Left => (x, mid_y),
@@ -550,10 +639,10 @@ fn edge_centre(edge: Edge, work: Rect) -> (i32, i32) {
 
 /// The window while the hexagram is out, and the hexagram's centre inside it (physical px). The
 /// centre is on the edge, so half the hexagram shows; the window lies on the screen's side.
-fn out_rect(edge: Edge, work: Rect, scale: f64) -> (Rect, (i32, i32)) {
+fn out_rect(edge: Edge, along: Along, work: Rect, scale: f64) -> (Rect, (i32, i32)) {
     let (logical_width, logical_height) = out_size(edge);
     let (width, height) = ((logical_width * scale).round() as u32, (logical_height * scale).round() as u32);
-    let (cx, cy) = edge_centre(edge, work);
+    let (cx, cy) = edge_centre(edge, along, work);
     let clamp = |value: i32, start: i32, length: u32, side: u32| value.clamp(start, (start + length as i32 - side as i32).max(start));
     let (x, y) = match edge {
         Edge::Right => (cx - width as i32, clamp(cy - height as i32 / 2, work.1, work.3, height)),
@@ -572,24 +661,26 @@ fn out_size(edge: Edge) -> (f64, f64) {
     }
 }
 
-/// The hexagram out at `edge` of the work area `work` at `scale`: its window, its centre on the
-/// screen and inside the window, and the window's size in CSS px.
-fn out_at(edge: Edge, work: Rect, scale: f64) -> Out {
-    let ((x, y, width, height), (cx, cy)) = out_rect(edge, work, scale);
+/// The hexagram out at `along` of `edge` of the work area `work` at `scale`: its window, its centre
+/// on the screen and inside the window, and the window's size in CSS px.
+fn out_at(edge: Edge, along: Along, work: Rect, scale: f64) -> Out {
+    let ((x, y, width, height), (cx, cy)) = out_rect(edge, along, work, scale);
     Out {
         edge,
+        along,
         work,
         rect: (x, y, width, height),
         centre: (x + cx, y + cy),
         local: (f64::from(cx) / scale, f64::from(cy) / scale),
         size: out_size(edge),
+        held_until: None,
     }
 }
 
 /// The pointer is near enough to the hidden hexagram to bring it out: within a strip along
 /// the edge, as wide as the hexagram, a few px deep.
-fn near_edge(edge: Edge, work: Rect, scale: f64, cursor: (f64, f64)) -> bool {
-    let (cx, cy) = edge_centre(edge, work);
+fn near_edge(edge: Edge, along: Along, work: Rect, scale: f64, cursor: (f64, f64)) -> bool {
+    let (cx, cy) = edge_centre(edge, along, work);
     let (depth, half) = (HOT_DEPTH * scale, (STAR_PLATE + 8.0) * scale);
     let (x, y) = cursor;
     let (left, top) = (f64::from(work.0), f64::from(work.1));
@@ -816,21 +907,27 @@ pub(crate) fn start(app: &AppHandle, on: bool) {
         }
         state.wants = Some(sender);
     }
+    // What the saved settings say at launch is what was seen first: it brings nothing out.
+    let (edge, along, monitor) = place_now(app);
+    if let Ok(mut state) = app.state::<Companion>().lock() {
+        state.seen.get_or_insert((on, Spot { edge, along, monitor }));
+    }
     let target = app.clone();
     let spawned = std::thread::Builder::new().name("astarot-hexagram".into()).spawn(move || run(&target, &wants));
     if let Err(error) = spawned {
         crate::startup_log(&format!("Tray companion hexagram could not start: {error}"));
         return;
     }
-    want(app, on);
+    want(app, Want::On(on));
 }
 
-/// The setting asks for the hexagram on or off. The hexagram's thread does it; when several come
-/// before it takes them, the latest decides.
-fn want(app: &AppHandle, on: bool) {
+/// The setting asks for the hexagram on or off, or for it to come out for a moment. The
+/// hexagram's thread does it; when several come before it takes them, the latest on or off
+/// decides, and a moment out comes after it.
+fn want(app: &AppHandle, wanted: Want) {
     let sender = app.state::<Companion>().lock().ok().and_then(|state| state.wants.clone());
     if let Some(sender) = sender {
-        let _ = sender.send(on);
+        let _ = sender.send(wanted);
     }
 }
 
@@ -838,19 +935,28 @@ fn want(app: &AppHandle, on: bool) {
 /// is on looks at the pointer a dozen times a second: near the hexagram's edge it brings the
 /// hexagram out; away from it for a moment, it hides it again. Hidden, the hexagram has no window
 /// on the screen, so it takes no click from the game.
-fn run(app: &AppHandle, wants: &mpsc::Receiver<bool>) {
+fn run(app: &AppHandle, wants: &mpsc::Receiver<Want>) {
     let mut watch = Watch::default();
     let mut round: u32 = 0;
     loop {
         let next = if hexagram_on(app) { wants.recv_timeout(WATCH_EVERY) } else { wants.recv().map_err(|_| RecvTimeoutError::Disconnected) };
         match next {
-            Ok(mut on) => {
-                while let Ok(later) = wants.try_recv() {
-                    on = later;
+            Ok(first) => {
+                let (mut on, mut peek) = (None, false);
+                for wanted in std::iter::once(first).chain(std::iter::from_fn(|| wants.try_recv().ok())) {
+                    match wanted {
+                        Want::On(value) => on = Some(value),
+                        Want::Peek => peek = true,
+                    }
                 }
-                switch(app, on);
-                watch = Watch::default();
-                round = 0;
+                if let Some(on) = on {
+                    switch(app, on);
+                    watch = Watch::default();
+                    round = 0;
+                }
+                if peek {
+                    come_out_for_a_moment(app);
+                }
             }
             Err(RecvTimeoutError::Timeout) => {
                 look(app, &mut watch, round);
@@ -905,16 +1011,16 @@ fn look(app: &AppHandle, watch: &mut Watch, round: u32) {
         }
     }
     let Ok(cursor) = app.cursor_position() else { return };
-    let (edge, monitor) = place_now(app);
+    let (edge, along, monitor) = place_now(app);
     let Ok((hexagram, place)) = app.state::<Companion>().lock().map(|state| {
         (state.hexagram.hexagram(), pick(&state.displays, &monitor).map(|display| (display.work, display.scale)))
     }) else { return };
     let Some((work, scale)) = place else { return };
-    let decided = watch.decide(hexagram, edge, work, scale, (cursor.x, cursor.y), Instant::now());
+    let decided = watch.decide(hexagram, Place { edge, along, work, scale }, (cursor.x, cursor.y), Instant::now());
     match decided {
         Move::Stay => {}
         Move::ComeOut => {
-            let out = out_at(edge, work, scale);
+            let out = out_at(edge, along, work, scale);
             let generation = app.state::<Companion>().lock().ok().and_then(|mut state| state.hexagram.come_out(out));
             if let Some(generation) = generation {
                 show_out(app, generation, out);
@@ -935,6 +1041,52 @@ fn look(app: &AppHandle, watch: &mut Watch, round: u32) {
             }
         }
     }
+}
+
+/// Where the hexagram comes out on the screen: its edge and the place along it, on a work area at
+/// a scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    edge: Edge,
+    along: Along,
+    work: Rect,
+    scale: f64,
+}
+
+/// The hexagram comes out where it is set to, for [`PEEK_FOR`], without the pointer (#1502,
+/// decision 6). Out there already, it stays for that long; out somewhere else, it moves there.
+fn come_out_for_a_moment(app: &AppHandle) {
+    let (edge, along, monitor) = place_now(app);
+    let known = app.state::<Companion>().lock().map(|state| state.displays.clone()).unwrap_or_default();
+    // Just turned on, the monitors may not have been read yet.
+    let displays = if known.is_empty() { read_displays(app).unwrap_or_default() } else { known };
+    let Some(display) = pick(&displays, &monitor) else { return };
+    let out = Out { held_until: Some(Instant::now() + PEEK_FOR), ..out_at(edge, along, display.work, display.scale) };
+    let peeked = app.state::<Companion>().lock().ok().and_then(|mut state| {
+        if state.displays.is_empty() {
+            state.displays = displays.clone();
+        }
+        state.hexagram.peek(out)
+    });
+    match peeked {
+        Some(Peeked::Shown(generation)) => show_out(app, generation, out),
+        Some(Peeked::Held(generation)) => tell_handle(app, generation),
+        None => {}
+    }
+}
+
+/// The settings page asks to see where the hexagram is (#1502, decision 6): it comes out there for
+/// a moment. Refused while it is off.
+#[tauri::command]
+pub fn companion_peek(window: WebviewWindow) -> Result<(), String> {
+    if !crate::settings_window::main_or_settings(window.label()) {
+        return Err("companion_forbidden".into());
+    }
+    if !hexagram_on(&window) {
+        return Err("companion_off".into());
+    }
+    want(window.app_handle(), Want::Peek);
+    Ok(())
 }
 
 /// The panel closes like a popover: when it loses the focus, or is asked to close.
@@ -1157,7 +1309,7 @@ mod tray {
     /// while it is not connected. The one the hexagram uses is checked.
     pub fn refresh_monitors(app: &AppHandle) {
         on_main(app, |app| {
-            let (_, wanted) = place_now(app);
+            let (_, _, wanted) = place_now(app);
             let (monitors, labels, displays) = {
                 let state = app.state::<Companion>();
                 let Ok(mut inner) = state.lock() else { return };
@@ -1649,35 +1801,71 @@ mod tests {
             (Edge::Top, (960, 0)),
             (Edge::Bottom, (960, 1032)),
         ] {
-            assert_eq!(edge_centre(edge, WORK), centre, "{edge:?}");
-            let ((x, y, width, height), (cx, cy)) = out_rect(edge, WORK, 1.25);
+            assert_eq!(edge_centre(edge, Along::Center, WORK), centre, "{edge:?}");
+            let ((x, y, width, height), (cx, cy)) = out_rect(edge, Along::Center, WORK, 1.25);
             // The window lies on the screen, inside the work area, with the centre on its edge.
             assert!(x >= 0 && y >= 0 && x + width as i32 <= 1920 && y + height as i32 <= 1032, "{edge:?}");
             assert_eq!((x + cx, y + cy), centre, "{edge:?}");
         }
         // Beside a side edge the window is the narrow one; along a top or bottom edge, the wide one.
-        assert_eq!(out_rect(Edge::Right, WORK, 1.0).0, (1920 - 360, 516 - 120, 360, 240));
+        assert_eq!(out_rect(Edge::Right, Along::Center, WORK, 1.0).0, (1920 - 360, 516 - 120, 360, 240));
         // Along a top or bottom edge it is tall enough for the common settings' card (#1500).
-        assert_eq!(out_rect(Edge::Bottom, WORK, 1.0).0, (960 - 290, 1032 - 320, 580, 320));
+        assert_eq!(out_rect(Edge::Bottom, Along::Center, WORK, 1.0).0, (960 - 290, 1032 - 320, 580, 320));
         // The page is told the window's size in CSS px, to keep the labels inside it.
-        assert_eq!(out_at(Edge::Top, WORK, 1.25).size, OUT_ALONG);
-        assert_eq!(out_at(Edge::Left, WORK, 1.5).size, OUT_BESIDE);
+        assert_eq!(out_at(Edge::Top, Along::Center, WORK, 1.25).size, OUT_ALONG);
+        assert_eq!(out_at(Edge::Left, Along::Center, WORK, 1.5).size, OUT_BESIDE);
+    }
+
+    // #1502, decision 9: a quarter, half or three quarters of the way along its edge.
+    #[test]
+    fn the_hexagram_comes_out_where_along_its_edge_it_is_set_to() {
+        assert_eq!(edge_centre(Edge::Right, Along::Start, WORK), (1920, 258));
+        assert_eq!(edge_centre(Edge::Right, Along::End, WORK), (1920, 774));
+        assert_eq!(edge_centre(Edge::Top, Along::Start, WORK), (480, 0));
+        assert_eq!(edge_centre(Edge::Bottom, Along::End, (100, 0, 1000, 1000)), (850, 1000));
+        // The pointer brings it out where it is, not at the middle.
+        assert!(near_edge(Edge::Right, Along::Start, WORK, 1.0, (1919.0, 258.0)));
+        assert!(!near_edge(Edge::Right, Along::Start, WORK, 1.0, (1919.0, 516.0)));
+        for along in [Along::Start, Along::Center, Along::End] {
+            for edge in [Edge::Right, Edge::Left, Edge::Top, Edge::Bottom] {
+                let ((x, y, width, height), _) = out_rect(edge, along, WORK, 1.5);
+                assert!(x >= 0 && y >= 0 && x + width as i32 <= 1920 && y + height as i32 <= 1032, "{edge:?} {along:?}");
+            }
+        }
+        assert_eq!(Along::parse("end"), Some(Along::End));
+        assert_eq!(Along::parse("middle"), None);
+    }
+
+    // #1502, decision 6: turned on, or set to come out somewhere else, it comes out for a moment;
+    // at launch, and while it stays off, nothing comes out.
+    #[test]
+    fn turning_it_on_or_moving_it_brings_it_out_for_a_moment() {
+        let spot = |edge: Edge, along: Along, monitor: &str| Spot { edge, along, monitor: monitor.into() };
+        let right = spot(Edge::Right, Along::Center, "");
+        assert!(!peek_after(None, &(true, right.clone())), "the settings at launch");
+        assert!(peek_after(Some(&(false, right.clone())), &(true, right.clone())), "turned on");
+        assert!(!peek_after(Some(&(true, right.clone())), &(true, right.clone())), "another setting changed");
+        assert!(peek_after(Some(&(true, right.clone())), &(true, spot(Edge::Top, Along::Center, ""))), "another edge");
+        assert!(peek_after(Some(&(true, right.clone())), &(true, spot(Edge::Right, Along::End, ""))), "along the edge");
+        assert!(peek_after(Some(&(true, right.clone())), &(true, spot(Edge::Right, Along::Center, "DISPLAY2"))), "another monitor");
+        assert!(!peek_after(Some(&(true, right.clone())), &(false, right.clone())), "turned off");
+        assert!(!peek_after(Some(&(false, right.clone())), &(false, spot(Edge::Top, Along::Center, ""))), "moved while off");
     }
 
     #[test]
     fn only_the_pointer_at_the_edge_near_the_hexagram_brings_it_out() {
-        assert!(near_edge(Edge::Right, WORK, 1.0, (1919.0, 516.0)));
-        assert!(near_edge(Edge::Right, WORK, 1.0, (1910.0, 560.0)));
+        assert!(near_edge(Edge::Right, Along::Center, WORK, 1.0, (1919.0, 516.0)));
+        assert!(near_edge(Edge::Right, Along::Center, WORK, 1.0, (1910.0, 560.0)));
         // Too far from the edge, or along it too far from the hexagram.
-        assert!(!near_edge(Edge::Right, WORK, 1.0, (1890.0, 516.0)));
-        assert!(!near_edge(Edge::Right, WORK, 1.0, (1919.0, 700.0)));
+        assert!(!near_edge(Edge::Right, Along::Center, WORK, 1.0, (1890.0, 516.0)));
+        assert!(!near_edge(Edge::Right, Along::Center, WORK, 1.0, (1919.0, 700.0)));
         // The other edges, and the taskbar below the work area does not count as the bottom edge.
-        assert!(near_edge(Edge::Left, WORK, 1.0, (0.0, 500.0)));
-        assert!(near_edge(Edge::Top, WORK, 1.0, (970.0, 3.0)));
-        assert!(near_edge(Edge::Bottom, WORK, 1.0, (960.0, 1030.0)));
-        assert!(!near_edge(Edge::Bottom, WORK, 1.0, (960.0, 1060.0)));
+        assert!(near_edge(Edge::Left, Along::Center, WORK, 1.0, (0.0, 500.0)));
+        assert!(near_edge(Edge::Top, Along::Center, WORK, 1.0, (970.0, 3.0)));
+        assert!(near_edge(Edge::Bottom, Along::Center, WORK, 1.0, (960.0, 1030.0)));
+        assert!(!near_edge(Edge::Bottom, Along::Center, WORK, 1.0, (960.0, 1060.0)));
         // At 150 % the strip is deeper in physical px.
-        assert!(near_edge(Edge::Right, WORK, 1.5, (1900.0, 516.0)));
+        assert!(near_edge(Edge::Right, Along::Center, WORK, 1.5, (1900.0, 516.0)));
     }
 
     #[test]

@@ -152,6 +152,33 @@ export const core = style({
     ...quick,
 });
 
+// The middle's mark (#1502, decision 8): three short lines, quiet at rest and brighter while the
+// pointer is on the hexagon, so that the middle reads as something to press. It takes no pointer.
+export const glyph = style({
+    stroke: LINE, strokeWidth: 1.4, strokeLinecap: "round", opacity: 0.55, pointerEvents: "none", transition: "opacity .15s",
+    selectors: { '&[data-lit="true"]': { opacity: 0.95 } },
+    ...quick,
+});
+
+// The two ends of the shown half of the outer ring, which turn the hexagram a point (#1502,
+// decision 8): small and quiet beside the triangles, brighter under the pointer. An end with a
+// switch turned away on its side that is on has a Lilac ring and a Lilac dot beyond it (decision
+// 7); the dot is a mark, not the only sign (the end's name says it too).
+export const turnEnd = style({
+    fill: "rgba(227, 221, 233, 0.08)", stroke: LINE, strokeWidth: 1.2, strokeOpacity: 0.7, cursor: "pointer",
+    transition: "fill .15s, stroke .15s",
+    selectors: {
+        "&:hover": { fill: "rgba(227, 221, 233, 0.24)" },
+        "&:active": { fill: "rgba(227, 221, 233, 0.34)" },
+        '[data-lit="true"] > &': { stroke: ON, strokeOpacity: 1 },
+    },
+    ...quick,
+});
+
+export const chevron = style({ fill: "none", stroke: OFF_WHITE, strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round", pointerEvents: "none" });
+
+export const pip = style({ fill: ON, pointerEvents: "none" });
+
 // Where the docked label starts its slide, as an offset towards the star. The page sets these two
 // custom properties on the label (CompanionHandle.tsx).
 export const FROM_X = "--dock-from-x";

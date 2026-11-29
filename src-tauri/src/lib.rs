@@ -309,7 +309,7 @@ pub fn run() {
             companion::companion_publish, companion::companion_take,
             companion::companion_show_main, companion::companion_hide_main, companion::companion_close_hides, companion::companion_status, companion::companion_request,
             companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout,
-            companion::companion_handle_retracted, companion::companion_monitors])
+            companion::companion_handle_retracted, companion::companion_peek, companion::companion_monitors])
         .build(context);
     let app = match result {
         Ok(app) => app,

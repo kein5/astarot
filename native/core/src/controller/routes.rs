@@ -320,6 +320,13 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/tray_companion_wheel_hint_shown", OPEN, keys::TRAY_COMPANION_WHEEL_HINT_SHOWN);
     let hinted = store(core, keys::TRAY_COMPANION_WHEEL_HINT_SHOWN, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/tray_companion_wheel_hint_shown", OPEN, hinted);
+    // Where along its edge the hexagram is, and how far it was turned (#1502).
+    b.get("/get/data/tray_companion_position", OPEN, keys::TRAY_COMPANION_POSITION);
+    let position = store(core, keys::TRAY_COMPANION_POSITION, UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/tray_companion_position", OPEN, position);
+    b.get("/get/data/tray_companion_rotation", OPEN, keys::TRAY_COMPANION_ROTATION);
+    let rotation = store(core, keys::TRAY_COMPANION_ROTATION, UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/tray_companion_rotation", OPEN, rotation);
     b.get("/get/data/mic_avg_logprob", OPEN, keys::MIC_AVG_LOGPROB);
     let logprob = threshold(core, keys::MIC_AVG_LOGPROB, "Mic average logprob must be finite and between -2 and 0");
     b.add("/set/data/mic_avg_logprob", OPEN, logprob);
