@@ -1,4 +1,4 @@
-name: Dependency review
+name: "CI: dependency review"
 # Blocks pull requests that add dependencies with known vulnerabilities
 # (GitHub Advisory Database); results appear in the job summary.
 on:

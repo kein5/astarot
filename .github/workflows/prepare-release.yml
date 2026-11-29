@@ -1,4 +1,4 @@
-name: Prepare verified ASTAROT release draft
+name: "Release: verified draft"
 on:
   workflow_dispatch:
     inputs:

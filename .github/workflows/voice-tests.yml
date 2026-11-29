@@ -1,4 +1,4 @@
-name: ASTAROT voice contracts (no models)
+name: "CI: tests and checks"
 on:
   # Pushes run the jobs on develop and main only. A push to a pull request's branch would run the
   # same commit a second time (Issue #773). develop's runs keep the Rust caches that pull requests
@@ -44,6 +44,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: ${{ runner.os == 'Linux' && 'node python uv cocogitto biome rust' || 'node python uv cocogitto biome' }}
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       # The test tools only (pyproject.toml's voice-test group) in .venv, as uv.lock pins them and
       # checked against its hashes. --locked stops when uv.lock no longer matches pyproject.toml,
       # and --no-build takes wheels only, so no package runs a build script. Every uv run below
@@ -89,6 +90,8 @@ jobs:
       # Each job caches the root Cargo workspace's target/ (#1353) with what it builds.
       - if: runner.os == 'Linux'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - name: The core's speech and conversion on the managed route of a private PipeWire graph
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path native/core/Cargo.toml --features pipewire --test spoken_route_live --test voice_managed_live -- --ignored
@@ -137,7 +140,10 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust python cargo-nextest
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       # The names the app goes by outside its code, and the VRCT-VOX ones they replace (ADR-014).
       - run: cargo test --locked --manifest-path native/app-identity/Cargo.toml
       # native/core's tests run under cargo-nextest's ci profile (.config/nextest.toml):
@@ -222,7 +228,10 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo test --locked --manifest-path native/net-transport/Cargo.toml
       - run: cargo test --locked --manifest-path native/ops/Cargo.toml
       - run: cargo test --locked --manifest-path native/speech-server/Cargo.toml
@@ -250,10 +259,13 @@ jobs:
         with:
           version: 2026.11.8
           install_args: python rust cargo:cargo-llvm-cov
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - run: rustup component add llvm-tools
       - run: bash tools/ci/apt_install.sh pkg-config gcc g++ meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev libclang-dev
       - run: bash tools/ci/use_private_pipewire.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - name: Measure each crate's coverage
         run: python tools/rust_coverage.py --summary "$GITHUB_STEP_SUMMARY" --json build/badges/rust-coverage-raw.json
       - name: Build Rust line coverage badge JSON
@@ -292,7 +304,10 @@ jobs:
         with:
           version: 2026.11.8
           install_args: node python rust
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: npm ci --ignore-scripts
       # The host's Rust dependencies and Playwright's Chromium and WebKit; on Linux also the
       # system libraries they need.
@@ -309,28 +324,3 @@ jobs:
             build/integration/report
           if-no-files-found: ignore
           retention-days: 14
-  # Pull requests, and pushes to develop and main that did not come through one, so commits
-  # made without the local commit-msg hook are checked too.
-  commit-conventions:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install pinned commit validator
-        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
-        with:
-          version: 2026.11.8
-          install_args: cocogitto
-      - name: Check new commits only
-        env:
-          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ "$COMMIT_BASE" = "0000000000000000000000000000000000000000" ]; then
-            echo "A new branch has no earlier commit to compare with; its pull request is checked instead."
-            exit 0
-          fi
-          python tools/dev.py check --scope commits --base "$COMMIT_BASE"
