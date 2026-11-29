@@ -51,6 +51,17 @@
 
 ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. It is derived from [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
 
+## Tech Stack
+
+Backend<br>
+![Rust](https://img.shields.io/badge/-Rust-2b2b2b?style=flat-square) ![Tauri](https://img.shields.io/badge/-Tauri-2b2b2b?style=flat-square) ![speech.cpp](https://img.shields.io/badge/-speech.cpp-2b2b2b?style=flat-square) ![ONNX Runtime](https://img.shields.io/badge/-ONNX%20Runtime-2b2b2b?style=flat-square) ![llama.cpp](https://img.shields.io/badge/-llama.cpp-2b2b2b?style=flat-square)
+
+Frontend<br>
+![React](https://img.shields.io/badge/-React-2b2b2b?style=flat-square) ![TypeScript](https://img.shields.io/badge/-TypeScript-2b2b2b?style=flat-square) ![Vite](https://img.shields.io/badge/-Vite-2b2b2b?style=flat-square) ![vanilla-extract](https://img.shields.io/badge/-vanilla--extract-2b2b2b?style=flat-square) ![Radix UI](https://img.shields.io/badge/-Radix%20UI-2b2b2b?style=flat-square) ![Jotai](https://img.shields.io/badge/-Jotai-2b2b2b?style=flat-square) ![Motion](https://img.shields.io/badge/-Motion-2b2b2b?style=flat-square) ![i18next](https://img.shields.io/badge/-i18next-2b2b2b?style=flat-square)
+
+Development<br>
+![GitHub Actions](https://img.shields.io/badge/-GitHub%20Actions-2b2b2b?style=flat-square) ![Vitest](https://img.shields.io/badge/-Vitest-2b2b2b?style=flat-square) ![Playwright](https://img.shields.io/badge/-Playwright-2b2b2b?style=flat-square) ![Storybook](https://img.shields.io/badge/-Storybook-2b2b2b?style=flat-square) ![Python](https://img.shields.io/badge/-Python-2b2b2b?style=flat-square) ![mise](https://img.shields.io/badge/-mise-2b2b2b?style=flat-square)
+
 ## Features
 
 - **Translated speech.** Speak your chat input and confirmed translations with [speech.cpp](https://github.com/nyosegawa/speech.cpp) TTS (Irodori-TTS for Japanese, Qwen3-TTS for other languages) into a virtual microphone that VRChat uses. Voice output and OSC chat text are configured independently, so you can, for example, keep your own voice while translated speech and text are added.

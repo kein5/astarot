@@ -45,6 +45,17 @@
 
 ASTAROT（旧名VRCT-VOX）は音声認識（ASR）、読み上げ（TTS）、ボイスチェンジ（RVC）、チャット読み取り（OCR）、翻訳をまとめたVRChat向けのデスクトップアプリです。[VRCT](https://github.com/misyaguziya/VRCT)をもとに[kein5](https://github.com/kein5)が開発しています。**VRCTの公式版ではなく、VRCTの開発者やVRChatが承認したものでもありません。**
 
+## Tech Stack
+
+Backend<br>
+![Rust](https://img.shields.io/badge/-Rust-2b2b2b?style=flat-square) ![Tauri](https://img.shields.io/badge/-Tauri-2b2b2b?style=flat-square) ![speech.cpp](https://img.shields.io/badge/-speech.cpp-2b2b2b?style=flat-square) ![ONNX Runtime](https://img.shields.io/badge/-ONNX%20Runtime-2b2b2b?style=flat-square) ![llama.cpp](https://img.shields.io/badge/-llama.cpp-2b2b2b?style=flat-square)
+
+Frontend<br>
+![React](https://img.shields.io/badge/-React-2b2b2b?style=flat-square) ![TypeScript](https://img.shields.io/badge/-TypeScript-2b2b2b?style=flat-square) ![Vite](https://img.shields.io/badge/-Vite-2b2b2b?style=flat-square) ![vanilla-extract](https://img.shields.io/badge/-vanilla--extract-2b2b2b?style=flat-square) ![Radix UI](https://img.shields.io/badge/-Radix%20UI-2b2b2b?style=flat-square) ![Jotai](https://img.shields.io/badge/-Jotai-2b2b2b?style=flat-square) ![Motion](https://img.shields.io/badge/-Motion-2b2b2b?style=flat-square) ![i18next](https://img.shields.io/badge/-i18next-2b2b2b?style=flat-square)
+
+Development<br>
+![GitHub Actions](https://img.shields.io/badge/-GitHub%20Actions-2b2b2b?style=flat-square) ![Vitest](https://img.shields.io/badge/-Vitest-2b2b2b?style=flat-square) ![Playwright](https://img.shields.io/badge/-Playwright-2b2b2b?style=flat-square) ![Storybook](https://img.shields.io/badge/-Storybook-2b2b2b?style=flat-square) ![Python](https://img.shields.io/badge/-Python-2b2b2b?style=flat-square) ![mise](https://img.shields.io/badge/-mise-2b2b2b?style=flat-square)
+
 ## できること
 
 - **翻訳した発声**: チャット入力や確定した翻訳を[speech.cpp](https://github.com/nyosegawa/speech.cpp)のTTS（日本語はIrodori-TTS、ほかの言語はQwen3-TTS）で読み上げ、VRChatが使う仮想マイクに流します。音声とOSCのチャット文字は別々に設定できるので、自分の声はそのままに、翻訳の音声と文字を足すといった使い方ができます。
