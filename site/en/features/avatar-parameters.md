@@ -1,6 +1,6 @@
 # Avatar parameters
 
-ASTAROT can send your own avatar in VRChat whether speech is being read aloud and with which emotion, and whether translation and the voice changer are on. The buttons of your avatar's menu can switch translation, text to speech and the single-line captions, and choose the languages. The settings are under Settings → "VRChat" → "More settings" → "Avatar parameters".
+ASTAROT can send your own avatar in VRChat whether speech is being read aloud and with which emotion, and whether translation and the voice changer are on. The buttons of your avatar's menu can switch translation, text to speech and the single-line captions, and choose the languages. This is an experimental feature: it is under Settings → "Experimental" → "Link with your avatar's parameters", and off at first.
 
 ## What you need
 
@@ -9,7 +9,7 @@ ASTAROT can send your own avatar in VRChat whether speech is being read aloud an
 
 ## Steps
 
-1. Turn on "Link with your avatar's parameters". It is off at first.
+1. Under Settings → "Experimental", turn on "Link with your avatar's parameters". It is off at first. Its settings appear under it.
 2. Turn off the parts you do not use: "Send speech", "Send the app's state" and "Let the avatar's buttons work ASTAROT".
 3. If your avatar uses other names, change the names under each part so that they match. An empty name turns that value off.
 

@@ -14,7 +14,7 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 | Send | `/chatbox/typing` | `[真偽]` (a boolean) | The typing indicator. `true` is sent only while "Send message to VRChat" is on. `false`, which clears an indicator the app turned on, is sent even after the send setting has been turned off |
 | Receive | `/avatar/parameters/MuteSelf` | Boolean | VRC mic mute sync |
 | Receive | `/avatar/change` | — | When the avatar changes, `MuteSelf` is read again, and the avatar link sends all its values again |
-| Send | `/avatar/parameters/<name>` | A boolean or an integer | The avatar link is on (`AVATAR_PARAMETERS.enabled`, off by default; #382). Only a changed value is sent |
+| Send | `/avatar/parameters/<name>` | A boolean or an integer | The avatar link, the experimental feature `avatar_parameters`, is on (off by default; #382). Only a changed value is sent |
 | Receive | `/avatar/parameters/*` | A boolean, an integer or a float | The avatar link's controls are on; only the names it was given are read |
 
 - The destination is `OSC_IP_ADDRESS` and `OSC_PORT` (default `127.0.0.1:9000`). The notification sound is `NOTIFICATION_VRC_SFX`.
@@ -41,7 +41,7 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 
 ### The avatar link (#382)
 
-`native/core/src/controller/avatar.rs`. Avatar parameters between ASTAROT and the user's own avatar, set on the VRChat page of Settings ("Avatar parameters", in "More settings"). It is off by default, and each part has a switch of its own (`speech`, `state`, `controls`) and a parameter name for each value ([UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)). A name is below `/avatar/parameters/`; an empty name turns that value off.
+`native/core/src/controller/avatar.rs`. Avatar parameters between ASTAROT and the user's own avatar. It is the experimental feature `avatar_parameters` ("Link with your avatar's parameters" on the Experimental page of Settings), off by default. Under its switch, while it is on, each part has a switch of its own (`speech`, `state`, `controls`, saved in `AVATAR_PARAMETERS`) and each value a parameter name ([UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)). A name is below `/avatar/parameters/`; an empty name turns that value off.
 
 | Part | Default name | Type | Value |
 |---|---|---|---|
@@ -52,7 +52,7 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 | Controls | `ASTAROT/Toggle/Translation`, `ASTAROT/Toggle/TTS`, `ASTAROT/Toggle/Captions` | Bool or int (a float from 0.5) | Switches translation, text to speech or the single-line captions in VR |
 | Controls | `ASTAROT/Lang/Mine/<tag>`, `ASTAROT/Lang/Theirs/<tag>` | Bool or int | Chooses the user's language, or the other person's first language, of the preset in use. `<tag>` is a BCP-47 tag (`ja-JP`, `en-US`) as the transcription languages list them |
 
-- The link looks at the app's state every 100 ms while it is on (every 500 ms while it is off) and sends a value only when it changes. After `/avatar/change` it sends every value again, as VRChat sets a new avatar's parameters to their defaults. A part turned off, a renamed parameter, the link turned off and the end of the run reset what had been sent (false, 0) once. Values go to the OSC destination; nothing is sent while there is no OSC link.
+- The link looks at the app's state every 100 ms while it is on (every 500 ms while it is off) and sends a value only when it changes. After `/avatar/change` it sends every value again, as VRChat sets a new avatar's parameters to their defaults. A part turned off, a renamed parameter, the experimental feature turned off and the end of the run reset what had been sent (false, 0) once. Values go to the OSC destination; nothing is sent while there is no OSC link.
 - A control acts when its value goes from off to on (a button of the avatar's menu): once per press, however long it is held. The first value of a name after the start counts as a press when it is on. For 2 seconds after `/avatar/change`, values only set where the buttons start, so what an avatar sends as it loads works nothing. The core tells the main window with `/run/avatar_parameter_control` (`{"action": "toggle_translation" | "toggle_tts" | "toggle_captions"}`, or `{"action": "your_language" | "target_language", "language": <tag>}`), and the main window runs the same switch or language choice as its own controls, with their checks and notices. Other windows hear the notification and do nothing. A tag no language has does nothing.
 - Receiving needs the conditions of receiving above (VRChat on this PC, OSCQuery on). One target hears every avatar parameter; it is not advertised, since the tree already holds `MuteSelf`. VRChat sends its avatar parameters to a service whose tree holds one of them (not checked with VRChat, #382).
 - Names are at most 64 characters of ASCII letters, digits, `_`, `-`, `.` and `/`, with no `/` at either end and no empty step; OSC's pattern characters are refused. Nothing of the link writes text, names or values to the log.
@@ -499,7 +499,7 @@ ASTAROTが他のプログラムとやり取りする口。UIとサイドカー�
 | 送信 | `/chatbox/typing` | `[真偽]` | 入力中の表示。`true`は「VRChatにメッセージを送信する」がオンのときだけ送る。アプリがオンにした表示を消す`false`は、送信設定がオフになった後も送る |
 | 受信 | `/avatar/parameters/MuteSelf` | 真偽 | VRCマイクミュート同期 |
 | 受信 | `/avatar/change` | — | アバターが変わったら`MuteSelf`を読み直し、アバターとの連携は全部の値を送り直す |
-| 送信 | `/avatar/parameters/<名前>` | 真偽か整数 | アバターとの連携がオンのとき（`AVATAR_PARAMETERS.enabled`、既定はオフ、#382）。変わった値だけを送る |
+| 送信 | `/avatar/parameters/<名前>` | 真偽か整数 | アバターとの連携（実験的機能`avatar_parameters`）がオンのとき（既定はオフ、#382）。変わった値だけを送る |
 | 受信 | `/avatar/parameters/*` | 真偽、整数、小数 | アバターとの連携の操作がオンのとき。付けた名前だけを読む |
 
 - 送信先は`OSC_IP_ADDRESS`と`OSC_PORT`（既定`127.0.0.1:9000`）。通知音は`NOTIFICATION_VRC_SFX`。
@@ -526,7 +526,7 @@ ASTAROTが他のプログラムとやり取りする口。UIとサイドカー�
 
 ### アバターとの連携（#382）
 
-`native/core/src/controller/avatar.rs`。ASTAROTと利用者自身のアバターの間のアバターパラメーター。設定の「VRChat」のページ（「詳細設定」の中の「アバターのパラメーター」）で設定する。既定はオフで、部分ごとのスイッチ（`speech`、`state`、`controls`）と、値ごとのパラメーターの名前を持つ（[UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)）。名前は`/avatar/parameters/`の下で、空の名前はその値を止める。
+`native/core/src/controller/avatar.rs`。ASTAROTと利用者自身のアバターの間のアバターパラメーター。実験的機能`avatar_parameters`（設定の「実験的機能」のページの「アバターのパラメーターと連携する」）で、既定はオフ。オンの間はそのスイッチの下に、部分ごとのスイッチ（`speech`、`state`、`controls`。`AVATAR_PARAMETERS`に保存）と、値ごとのパラメーターの名前が出る（[UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)）。名前は`/avatar/parameters/`の下で、空の名前はその値を止める。
 
 | 部分 | 既定の名前 | 型 | 値 |
 |---|---|---|---|
@@ -537,7 +537,7 @@ ASTAROTが他のプログラムとやり取りする口。UIとサイドカー�
 | 操作 | `ASTAROT/Toggle/Translation`、`ASTAROT/Toggle/TTS`、`ASTAROT/Toggle/Captions` | 真偽か整数（小数は0.5から） | 翻訳、テキスト読み上げ、VRの一行の字幕を切り替える |
 | 操作 | `ASTAROT/Lang/Mine/<タグ>`、`ASTAROT/Lang/Theirs/<タグ>` | 真偽か整数 | 使っているプリセットの自分の言語か、相手の1つ目の言語を選ぶ。`<タグ>`は音声認識の言語一覧にあるBCP-47のタグ（`ja-JP`、`en-US`） |
 
-- 連携は、オンの間は100ミリ秒ごと（オフの間は500ミリ秒ごと）にアプリの状態を見て、値が変わったときだけ送る。`/avatar/change`の後は全部の値を送り直す。VRChatは新しいアバターのパラメーターを既定の値にするためである。部分をオフにしたとき、名前を変えたとき、連携をオフにしたとき、実行の終わりには、送っていた値を1回だけ戻す（false、0）。値はOSCの送信先に送り、OSCのつながりがない間は何も送らない。
+- 連携は、オンの間は100ミリ秒ごと（オフの間は500ミリ秒ごと）にアプリの状態を見て、値が変わったときだけ送る。`/avatar/change`の後は全部の値を送り直す。VRChatは新しいアバターのパラメーターを既定の値にするためである。部分をオフにしたとき、名前を変えたとき、実験的機能をオフにしたとき、実行の終わりには、送っていた値を1回だけ戻す（false、0）。値はOSCの送信先に送り、OSCのつながりがない間は何も送らない。
 - 操作は、値がオフからオンになったときに働く（アバターのメニューのボタン）。押し続けても1回だけである。起動後に名前ごとに最初に届いた値は、オンなら押したことになる。`/avatar/change`の後の2秒間は、値をボタンの始まりとして覚えるだけで、アバターの読み込み中に届く値では何もしない。中核は`/run/avatar_parameter_control`（`{"action": "toggle_translation" | "toggle_tts" | "toggle_captions"}`、または`{"action": "your_language" | "target_language", "language": <タグ>}`）でメイン画面に伝え、メイン画面が自分の操作と同じスイッチや言語の選択を、その確認とお知らせごと動かす。ほかのウィンドウは通知を受けても何もしない。どの言語にもないタグでは何もしない。
 - 受信には上の受信の条件（お使いのPCで動くVRChat、OSCQueryがオン）が要る。1つの受け口が全部のアバターパラメーターを受ける。木にはすでに`MuteSelf`があるので、この受け口は公開しない。VRChatは、木にアバターパラメーターのどれかを持つサービスに送る（VRChatでは確かめていない、#382）。
 - 名前は64文字までで、英字、数字、`_`、`-`、`.`、`/`だけを使い、両端に`/`を置かず、空の段を作らない。OSCのパターンの文字は断る。連携は、文、名前、値をログに書かない。

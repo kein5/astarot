@@ -20,6 +20,7 @@ import { SectionLabelComponent } from "../_components";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { EDGES } from "../../../../../../logics/companion/hexagram.ts";
+import { AvatarParametersSettings } from "./AvatarParameters";
 
 type Current = { state?: string; data?: unknown };
 
@@ -103,6 +104,8 @@ export const ExperimentalFeatureList = ({ features, current, setValues, edge, mo
                                 (DESIGN.md "Roles in settings", #1266 K-4). */}
                             {id === "talk_ai" && enabled && <PagePointer label={t("config_page.experimental_features.items.talk_ai.page.label")}
                                 description={t("config_page.experimental_features.items.talk_ai.page.desc")} tab="talk_ai" />}
+                            {/* The avatar link's parts and parameter names (#382), set where it is turned on. */}
+                            {id === "avatar_parameters" && enabled && <AvatarParametersSettings />}
                         </div>
                     );
                 })}

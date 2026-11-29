@@ -18,13 +18,11 @@ import type { AtomState } from "@store";
 import { VrchatPresence } from "../../../../others/vrchat_presence/VrchatPresence";
 import { PagePointer, PageLinkButton } from "../_components/page_pointer/PagePointer";
 import { HintDescriptions } from "../_components/hint/Hint";
-import { AvatarParametersContainer } from "./AvatarParameters";
 
 // What goes to VRChat: the chatbox first, as a first conversation needs it. What is set once
 // (the notification sound, mute sync, the message formats) is in 「詳細設定」, with the rows that
 // lead to the settings VRChat also uses but that live on their own pages: where messages go
-// (Advanced, Q-06), the voice route (Device) and the speech output (TTS) (#554, IA-03), and the
-// avatar parameters, which an avatar has to be made for (#382).
+// (Advanced, Q-06), the voice route (Device) and the speech output (TTS) (#554, IA-03).
 // Reading VRChat's chatbox has a page of its own, named like its switch on the main page;
 // this page ends with the way there.
 export const Vrchat = () => {
@@ -50,7 +48,6 @@ export const Vrchat = () => {
                     <SendReceivedMessageToVrcContainer />
                     <VrcMicMuteSyncContainer />
                 </div>
-                <AvatarParametersContainer />
                 <div>
                     <SectionLabelComponent sub label={t("config_page.others.section_label_message_formats")} />
                     <SendMessageFormatPartsContainer />

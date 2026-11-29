@@ -1,6 +1,7 @@
 //! The avatar link (#382): avatar parameters between ASTAROT and the user's own avatar in VRChat,
-//! over OSC. Off until the user turns it on (`AVATAR_PARAMETERS.enabled`); each part has its own
-//! switch and its own parameter name ([`crate::config::schema::AVATAR_PARAMETER_NAMES`]).
+//! over OSC. It is the experimental feature `avatar_parameters` (`EXPERIMENTAL_FEATURES`), off until
+//! the user turns it on; each part has its own switch and each value its own parameter name
+//! (`AVATAR_PARAMETERS`, [`crate::config::schema::AVATAR_PARAMETER_NAMES`]).
 //!
 //! - Speech (`speech`): `speaking` is true while text to speech is heard; `emotion` is the number of
 //!   the first Irodori-TTS emoji in the spoken text, its place in [`EMOJIS`] (1 to 39), and 0
@@ -105,9 +106,10 @@ pub fn emotion_of(text: &str) -> i32 {
     best.map_or(0, |(_, _, index)| index as i32 + 1)
 }
 
-/// `AVATAR_PARAMETERS` as the link reads it.
+/// `AVATAR_PARAMETERS` as the link reads it, with whether the experimental feature is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSettings {
+    /// The experimental feature `avatar_parameters` is on.
     pub enabled: bool,
     pub speech: bool,
     pub state: bool,
@@ -116,8 +118,13 @@ pub struct LinkSettings {
     pub names: HashMap<&'static str, String>,
 }
 
+/// The experimental feature's id (`EXPERIMENTAL_FEATURE_IDS`).
+pub const FEATURE_ID: &str = "avatar_parameters";
+
 impl LinkSettings {
-    pub fn read(value: &Value) -> Self {
+    /// `value` is `AVATAR_PARAMETERS`, `features` is `EXPERIMENTAL_FEATURES`: only a confirmed
+    /// `true` turns the link on.
+    pub fn read(value: &Value, features: &Value) -> Self {
         let switch = |part: &str, default: bool| value.get(part).and_then(Value::as_bool).unwrap_or(default);
         let names = AVATAR_PARAMETER_NAMES
             .iter()
@@ -126,7 +133,8 @@ impl LinkSettings {
                 (*part, name.to_string())
             })
             .collect();
-        Self { enabled: switch("enabled", false), speech: switch("speech", true), state: switch("state", true), controls: switch("controls", true), names }
+        let enabled = features.get(FEATURE_ID).and_then(Value::as_bool) == Some(true);
+        Self { enabled, speech: switch("speech", true), state: switch("state", true), controls: switch("controls", true), names }
     }
 
     fn name(&self, part: &str) -> Option<&str> {
@@ -291,7 +299,7 @@ impl AvatarLink {
 
 impl Core {
     fn avatar_settings(&self) -> LinkSettings {
-        LinkSettings::read(&self.config().get("AVATAR_PARAMETERS"))
+        LinkSettings::read(&self.config().get("AVATAR_PARAMETERS"), &self.config().get("EXPERIMENTAL_FEATURES"))
     }
 
     /// Text to speech became audible (the voice's first audio): the speech's emotion comes from
@@ -425,7 +433,11 @@ mod tests {
     use super::*;
 
     fn on() -> LinkSettings {
-        LinkSettings::read(&json!({ "enabled": true }))
+        LinkSettings::read(&json!({}), &json!({ "avatar_parameters": true }))
+    }
+
+    fn with(value: Value) -> LinkSettings {
+        LinkSettings::read(&value, &json!({ "avatar_parameters": true }))
     }
 
     #[test]
@@ -442,10 +454,11 @@ mod tests {
 
     #[test]
     fn the_settings_read_their_defaults_and_names() {
-        let settings = LinkSettings::read(&json!({}));
+        let settings = LinkSettings::read(&json!({}), &json!({}));
         assert!(!settings.enabled && settings.speech && settings.state && settings.controls);
         assert_eq!(settings.names["speaking"], "ASTAROT/Speaking");
-        let renamed = LinkSettings::read(&json!({ "enabled": true, "names": { "speaking": "Talking", "rvc": "" } }));
+        assert!(!LinkSettings::read(&json!({}), &json!({ "avatar_parameters": "yes" })).enabled, "only a true turns it on");
+        let renamed = with(json!({ "names": { "speaking": "Talking", "rvc": "" } }));
         assert_eq!(renamed.name("speaking"), Some("Talking"));
         assert_eq!(renamed.name("rvc"), None, "an empty name is that part off");
     }
@@ -453,7 +466,7 @@ mod tests {
     #[test]
     fn the_avatar_gets_what_the_switches_and_names_ask_for() {
         let seen = Observed { speaking: true, emotion: 32, translating: true, rvc: false };
-        assert_eq!(desired(&LinkSettings::read(&json!({})), seen), Vec::new(), "off by default");
+        assert_eq!(desired(&LinkSettings::read(&json!({}), &json!({})), seen), Vec::new(), "off by default");
         assert_eq!(desired(&on(), seen), vec![
             ("ASTAROT/Speaking".to_string(), OscArg::Bool(true)),
             ("ASTAROT/Emotion".to_string(), OscArg::Int(32)),
@@ -462,7 +475,7 @@ mod tests {
         ]);
         let quiet = Observed { speaking: false, emotion: 32, ..seen };
         assert_eq!(desired(&on(), quiet)[1].1, OscArg::Int(0), "no emotion while nothing is heard");
-        let state_only = LinkSettings::read(&json!({ "enabled": true, "speech": false, "names": { "rvc": "" } }));
+        let state_only = with(json!({ "speech": false, "names": { "rvc": "" } }));
         assert_eq!(desired(&state_only, seen), vec![("ASTAROT/Translating".to_string(), OscArg::Bool(true))]);
     }
 
@@ -490,9 +503,9 @@ mod tests {
         for other in ["ASTAROT/Lang/Mine", "ASTAROT/Lang/Mine/", "ASTAROT/Lang/MineX/ja", "ASTAROT/Lang/Mine/ja/JP", "MuteSelf", "ASTAROT/Speaking"] {
             assert_eq!(control_for(&settings, other), None, "{other}");
         }
-        let off = LinkSettings::read(&json!({ "enabled": true, "controls": false }));
+        let off = with(json!({ "controls": false }));
         assert_eq!(control_for(&off, "ASTAROT/Toggle/TTS"), None);
-        assert_eq!(control_for(&LinkSettings::read(&json!({})), "ASTAROT/Toggle/TTS"), None);
+        assert_eq!(control_for(&LinkSettings::read(&json!({}), &json!({})), "ASTAROT/Toggle/TTS"), None);
         assert_eq!(Control::TargetLanguage("en-US".into()).to_json(), json!({ "action": "target_language", "language": "en-US" }));
     }
 

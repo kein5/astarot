@@ -1152,54 +1152,6 @@ config_page:
         section_label_elsewhere: "ほかのページにある設定"
         tts_output_pointer: "読み上げの声をVRChatのマイクへ届ける出力先です。"
         tts_output_action: "出力先を選ぶ"
-        # アバターとの連携（#382）: ASTAROTと自分のアバターの間のパラメーター。OSCで送る。
-        avatar_parameters:
-            label: "アバターのパラメーター"
-            enabled:
-                label: "アバターのパラメーターと連携する"
-                lead: "アバターに、下の名前でASTAROT用のパラメーターが要ります。"
-                desc: "読み上げ中かどうかとその感情、翻訳とボイスチェンジャーがオンかどうかを、自分のアバターに送ります。アバターのメニューのボタンで、翻訳、テキスト読み上げ、一行の字幕を切り替え、言語を選べます。値はOSCの送信先に送ります。ボタンが働くのは、お使いのPCでVRChatが動いていて、OSCQueryがオンの間だけです。"
-            speech:
-                label: "読み上げを送る"
-                desc: "読み上げが聞こえている間、読み上げ中のパラメーターをオンにします。感情のパラメーターは、読み上げる文にある最初のIrodori-TTSの絵文字の番号（にっこりした顔は32）で、絵文字がなければ0です。同じ絵文字で、声と表情がそろいます。"
-            state:
-                label: "アプリの状態を送る"
-                desc: "翻訳がオンかどうかと、ボイスチェンジャー（RVC）が動いているかどうかです。"
-            controls:
-                label: "アバターのボタンでASTAROTを操作する"
-                desc: "オフからオンになったボタンが、そのスイッチを1回切り替えます。アバターの読み込み中に届く値では何もしません。"
-            names:
-                speaking:
-                    label: "読み上げ中"
-                    desc: "真偽値。読み上げが聞こえている間オンになります。"
-                emotion:
-                    label: "感情"
-                    desc: "整数。Irodori-TTSの絵文字の番号で、0〜39です。"
-                translating:
-                    label: "翻訳中"
-                    desc: "真偽値。翻訳がオンの間オンになります。"
-                rvc:
-                    label: "ボイスチェンジャー"
-                    desc: "真偽値。ボイスチェンジャーが動いている間オンになります。"
-                toggle_translation:
-                    label: "ボタン: 翻訳"
-                    desc: "真偽値か整数。翻訳を切り替えます。"
-                toggle_tts:
-                    label: "ボタン: テキスト読み上げ"
-                    desc: "真偽値か整数。テキスト読み上げを切り替えます。"
-                toggle_captions:
-                    label: "ボタン: 一行の字幕"
-                    desc: "真偽値か整数。VRの一行の字幕を切り替えます。"
-                your_language:
-                    label: "ボタン: 自分の言語"
-                    desc: "名前の先頭です。これにスラッシュと言語タグを続けた名前のボタンで、自分の言語を選びます。日本語なら「ASTAROT/Lang/Mine/ja-JP」です。"
-                target_language:
-                    label: "ボタン: 相手の言語"
-                    desc: "名前の先頭です。これにスラッシュと言語タグを続けた名前のボタンで、相手の言語を選びます。英語なら「ASTAROT/Lang/Theirs/en-US」です。"
-            errors:
-                too_long: "名前が長すぎます。{{max}}文字までにしてください。"
-                characters: "名前に使えるのは、英字、数字、_、-、.、/だけです。"
-                slash: "名前の最初と最後に/は使えません。/を2つ続けることもできません。"
 
     ocr:
         section_title: "チャット読み取り（OCR）"
@@ -1357,6 +1309,52 @@ config_page:
                 page:
                     label: "おしゃべりAIのページ"
                     desc: "メニューの「声と読み取り」に加わるページです。対話の相手を選んで、対話を始めます。"
+            # アバターとの連携（#382）: 部分と、パラメーターの名前。スイッチの下に出す。
+            avatar_parameters:
+                label: "アバターのパラメーターと連携する"
+                lead: "アバターに、下の名前でASTAROT用のパラメーターが要ります。"
+                desc: "読み上げ中かどうかとその感情、翻訳とボイスチェンジャーがオンかどうかを、自分のアバターに送ります。アバターのメニューのボタンで、翻訳、テキスト読み上げ、一行の字幕を切り替え、言語を選べます。値はOSCの送信先に送ります。ボタンが働くのは、お使いのPCでVRChatが動いていて、OSCQueryがオンの間だけです。"
+                speech:
+                    label: "読み上げを送る"
+                    desc: "読み上げが聞こえている間、読み上げ中のパラメーターをオンにします。感情のパラメーターは、読み上げる文にある最初のIrodori-TTSの絵文字の番号（にっこりした顔は32）で、絵文字がなければ0です。同じ絵文字で、声と表情がそろいます。"
+                state:
+                    label: "アプリの状態を送る"
+                    desc: "翻訳がオンかどうかと、ボイスチェンジャー（RVC）が動いているかどうかです。"
+                controls:
+                    label: "アバターのボタンでASTAROTを操作する"
+                    desc: "オフからオンになったボタンが、そのスイッチを1回切り替えます。アバターの読み込み中に届く値では何もしません。"
+                names:
+                    speaking:
+                        label: "読み上げ中"
+                        desc: "真偽値。読み上げが聞こえている間オンになります。"
+                    emotion:
+                        label: "感情"
+                        desc: "整数。Irodori-TTSの絵文字の番号で、0〜39です。"
+                    translating:
+                        label: "翻訳中"
+                        desc: "真偽値。翻訳がオンの間オンになります。"
+                    rvc:
+                        label: "ボイスチェンジャー"
+                        desc: "真偽値。ボイスチェンジャーが動いている間オンになります。"
+                    toggle_translation:
+                        label: "ボタン: 翻訳"
+                        desc: "真偽値か整数。翻訳を切り替えます。"
+                    toggle_tts:
+                        label: "ボタン: テキスト読み上げ"
+                        desc: "真偽値か整数。テキスト読み上げを切り替えます。"
+                    toggle_captions:
+                        label: "ボタン: 一行の字幕"
+                        desc: "真偽値か整数。VRの一行の字幕を切り替えます。"
+                    your_language:
+                        label: "ボタン: 自分の言語"
+                        desc: "名前の先頭です。これにスラッシュと言語タグを続けた名前のボタンで、自分の言語を選びます。日本語なら「ASTAROT/Lang/Mine/ja-JP」です。"
+                    target_language:
+                        label: "ボタン: 相手の言語"
+                        desc: "名前の先頭です。これにスラッシュと言語タグを続けた名前のボタンで、相手の言語を選びます。英語なら「ASTAROT/Lang/Theirs/en-US」です。"
+                errors:
+                    too_long: "名前が長すぎます。{{max}}文字までにしてください。"
+                    characters: "名前に使えるのは、英字、数字、_、-、.、/だけです。"
+                    slash: "名前の最初と最後に/は使えません。/を2つ続けることもできません。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"

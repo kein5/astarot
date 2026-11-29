@@ -157,6 +157,7 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     }
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
         features.shift_remove("talk_ai");
+        features.shift_remove("avatar_parameters");
     }
     if let Some(Value::Object(keys)) = saved.get_mut("AUTH_KEYS") {
         for engine in CORE_ONLY_AUTH_KEYS {

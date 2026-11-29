@@ -16,14 +16,14 @@ test("the parts, their default names and the longest name are the core's", () =>
     const core = [...table.matchAll(/\("(\w+)", "([^"]+)"\)/g)].map(([, part, name]) => [part, name]);
     assert.deepEqual(core, AVATAR_PARAMETER_PARTS.map(part => [part, AVATAR_PARAMETER_DEFAULT_NAMES[part]]));
     assert.match(schema, new RegExp(`pub const AVATAR_PARAMETER_MAX_CHARS: usize = ${AVATAR_PARAMETER_MAX_CHARS};`));
-    assert.match(schema, /\("enabled", false\), \("speech", true\), \("state", true\), \("controls", true\)/);
+    assert.match(schema, /\[\("speech", true\), \("state", true\), \("controls", true\)\]/);
     assert.deepEqual(Object.values(AVATAR_PARAMETER_GROUPS).flat().sort(), [...AVATAR_PARAMETER_PARTS].sort(), "every part is under one switch");
 });
 
 test("the setting is read with the defaults where the core said nothing", () => {
     assert.deepEqual(avatarParameters(null), DEFAULT_AVATAR_PARAMETERS);
-    const read = avatarParameters({ enabled: true, speech: "yes", names: { rvc: "", speaking: 3 } });
-    assert.deepEqual([read.enabled, read.speech, read.state, read.controls], [true, true, true, true]);
+    const read = avatarParameters({ speech: "yes", state: false, names: { rvc: "", speaking: 3 } });
+    assert.deepEqual([read.speech, read.state, read.controls], [true, false, true]);
     assert.equal(read.names.rvc, "");
     assert.equal(read.names.speaking, "ASTAROT/Speaking");
     assert.deepEqual(avatarParameters({ names: null }).names, DEFAULT_AVATAR_PARAMETERS.names);

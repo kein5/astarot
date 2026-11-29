@@ -1,7 +1,9 @@
 import { languageCodes, type LanguageCodes } from "../common/languageCodes.ts";
 
 // The avatar link (#382): avatar parameters between ASTAROT and the user's own avatar in VRChat,
-// over OSC. The core sends and hears them (native/core/src/controller/avatar.rs); the main window
+// over OSC. It is the experimental feature "avatar_parameters" (experimentalFeatures.ts); its parts
+// and names are set under its switch. The core sends and hears them
+// (native/core/src/controller/avatar.rs); the main window
 // runs what the avatar's buttons ask for, with the same code as its own switches and language
 // choices. The setting is AVATAR_PARAMETERS (native/core/src/config/schema.rs, where
 // AVATAR_PARAMETER_NAMES lists the same parts and default names).
@@ -29,20 +31,19 @@ export const AVATAR_PARAMETER_DEFAULT_NAMES: Readonly<Record<AvatarParameterPart
     target_language: "ASTAROT/Lang/Theirs",
 });
 
-// The link's switches: the whole link, what it sends of speech, what it sends of the app's state,
-// and whether the avatar's buttons work the app.
-export const AVATAR_PARAMETER_SWITCHES = Object.freeze(["enabled", "speech", "state", "controls"] as const);
+// The link's parts: what it sends of speech, what it sends of the app's state, and whether the
+// avatar's buttons work the app. The link itself is switched by its experimental feature.
+export const AVATAR_PARAMETER_SWITCHES = Object.freeze(["speech", "state", "controls"] as const);
 export type AvatarParameterSwitch = (typeof AVATAR_PARAMETER_SWITCHES)[number];
 
 // Which switch each part belongs to.
-export const AVATAR_PARAMETER_GROUPS: Readonly<Record<Exclude<AvatarParameterSwitch, "enabled">, readonly AvatarParameterPart[]>> = Object.freeze({
+export const AVATAR_PARAMETER_GROUPS: Readonly<Record<AvatarParameterSwitch, readonly AvatarParameterPart[]>> = Object.freeze({
     speech: Object.freeze(["speaking", "emotion"] as const),
     state: Object.freeze(["translating", "rvc"] as const),
     controls: Object.freeze(["toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"] as const),
 });
 
 export type AvatarParameters = {
-    readonly enabled: boolean;
     readonly speech: boolean;
     readonly state: boolean;
     readonly controls: boolean;
@@ -50,7 +51,7 @@ export type AvatarParameters = {
 };
 
 export const DEFAULT_AVATAR_PARAMETERS: AvatarParameters = Object.freeze({
-    enabled: false, speech: true, state: true, controls: true, names: AVATAR_PARAMETER_DEFAULT_NAMES,
+    speech: true, state: true, controls: true, names: AVATAR_PARAMETER_DEFAULT_NAMES,
 });
 
 // The longest parameter name the core keeps (AVATAR_PARAMETER_MAX_CHARS).
@@ -62,7 +63,7 @@ export const avatarParameters = (value: unknown): AvatarParameters => {
     const names = record.names !== null && typeof record.names === "object" ? record.names as Record<string, unknown> : {};
     const flag = (name: AvatarParameterSwitch) => typeof record[name] === "boolean" ? record[name] as boolean : DEFAULT_AVATAR_PARAMETERS[name];
     return {
-        enabled: flag("enabled"), speech: flag("speech"), state: flag("state"), controls: flag("controls"),
+        speech: flag("speech"), state: flag("state"), controls: flag("controls"),
         names: Object.fromEntries(AVATAR_PARAMETER_PARTS.map(part =>
             [part, typeof names[part] === "string" ? names[part] : AVATAR_PARAMETER_DEFAULT_NAMES[part]])) as Record<AvatarParameterPart, string>,
     };

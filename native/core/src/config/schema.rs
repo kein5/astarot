@@ -486,9 +486,10 @@ pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
     ("target_language", "ASTAROT/Lang/Theirs"),
 ];
 
-/// The avatar link's switches: the whole link, then what it sends of speech, what it sends of the
-/// app's state and whether the avatar's buttons work the app.
-const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 4] = [("enabled", false), ("speech", true), ("state", true), ("controls", true)];
+/// The avatar link's parts: what it sends of speech, what it sends of the app's state and whether
+/// the avatar's buttons work the app. The link itself is the experimental feature
+/// `avatar_parameters` (`EXPERIMENTAL_FEATURES`).
+const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 3] = [("speech", true), ("state", true), ("controls", true)];
 
 /// The longest avatar parameter name, in characters.
 pub const AVATAR_PARAMETER_MAX_CHARS: usize = 64;
@@ -512,7 +513,7 @@ fn avatar_parameters_default() -> Value {
     Value::Object(value)
 }
 
-/// `AVATAR_PARAMETERS` (#382): `{enabled, speech, state, controls, names: {part: name}}`. A request
+/// `AVATAR_PARAMETERS` (#382): `{speech, state, controls, names: {part: name}}`. A request
 /// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
 /// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
 /// A saved file keeps what it can read.
@@ -577,11 +578,13 @@ fn hotkeys() -> Check {
     })
 }
 
-/// Experimental features the user turns on one by one ([`src-python/models/experimental_features.py`],
-/// Issue #361). The Python backend and the UI list the same ids; a backend test keeps them equal.
+/// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
+/// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
+/// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
+/// `avatar_parameters` is #382.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai", "avatar_parameters"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())

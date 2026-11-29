@@ -4270,14 +4270,14 @@
       "kind": "immediate",
       "default": {
         "tray_companion": false,
-        "talk_ai": false
+        "talk_ai": false,
+        "avatar_parameters": false
       }
     },
     {
       "key": "AVATAR_PARAMETERS",
       "kind": "immediate",
       "default": {
-        "enabled": false,
         "speech": true,
         "state": true,
         "controls": true,

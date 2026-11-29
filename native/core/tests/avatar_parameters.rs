@@ -64,11 +64,13 @@ fn the_link_is_off_by_default_and_its_setting_is_checked() {
     let run = start(json!({}));
     let ui = &run.ui;
     let saved = ui.ok("/get/data/avatar_parameters", None);
-    assert_eq!(saved["enabled"], false);
-    assert_eq!(saved["names"]["speaking"], "ASTAROT/Speaking");
+    assert_eq!(ui.ok("/get/data/experimental_features", None)["avatar_parameters"], false, "the experimental feature starts off");
+    assert_eq!((saved["speech"].clone(), saved["names"]["speaking"].clone()), (json!(true), json!("ASTAROT/Speaking")));
+    assert!(saved.get("enabled").is_none(), "the link is switched by its experimental feature");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)), Vec::new(), "nothing is sent while it is off");
     for bad in [
-        json!({ "enabled": "yes" }),
+        json!({ "speech": "yes" }),
+        json!({ "enabled": true }),
         json!({ "names": { "speaking": "with space" } }),
         json!({ "names": { "speaking": "/ASTAROT/Speaking" } }),
         json!({ "names": { "speaking": "ASTAROT/*" } }),
@@ -90,7 +92,7 @@ fn the_link_is_off_by_default_and_its_setting_is_checked() {
 fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() {
     let run = start(json!({}));
     let ui = &run.ui;
-    ui.ok("/set/data/avatar_parameters", Some(json!({ "enabled": true })));
+    ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": true })));
     let first = arrived(&run.vrchat, Duration::from_millis(700));
     assert_eq!(first, vec![
         bool_of("ASTAROT/Speaking", false),
@@ -113,8 +115,8 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
     ui.ok("/set/data/avatar_parameters", Some(json!({ "state": false })));
     let off = arrived(&run.vrchat, Duration::from_millis(500));
     assert_eq!(off, vec![bool_of("ASTAROT/Translating", false), bool_of("Badge/RVC", false)]);
-    // The whole link off: the rest is reset, and then nothing goes.
-    ui.ok("/set/data/avatar_parameters", Some(json!({ "enabled": false })));
+    // The experimental feature off: the rest is reset, and then nothing goes.
+    ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": false })));
     let reset = arrived(&run.vrchat, Duration::from_millis(900));
     assert_eq!(reset, vec![("ASTAROT/Emotion".to_string(), OscArg::Int(0)), bool_of("ASTAROT/Speaking", false)]);
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(600)), Vec::new());
@@ -123,7 +125,7 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
 
 #[test]
 fn a_button_of_the_avatar_asks_the_main_window_once_per_press() {
-    let run = start(json!({ "AVATAR_PARAMETERS": { "enabled": true } }));
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
     let ui = &run.ui;
     let osc = run.opened.last();
     let pressed = |from: usize| ui.on(from, "/run/avatar_parameter_control").into_iter().map(|line| line["result"].clone()).collect::<Vec<_>>();
@@ -164,7 +166,7 @@ fn a_button_of_the_avatar_asks_the_main_window_once_per_press() {
 
 #[test]
 fn after_a_new_avatar_has_loaded_its_buttons_press_again() {
-    let run = start(json!({ "AVATAR_PARAMETERS": { "enabled": true } }));
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
     let ui = &run.ui;
     let osc = run.opened.last();
     osc.vrchat_sends("/avatar/change", vec![OscArg::String("avtr".into())]);

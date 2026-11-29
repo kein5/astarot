@@ -54,6 +54,7 @@ async function load(context: TestContext, registryModule: typeof registry = regi
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
         "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
+        "./AvatarParameters": { AvatarParametersSettings: "avatar-settings" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const render = (props: ListProps): TreeNode => inside(runtime.render(module.ExperimentalFeatureList, props));
@@ -126,19 +127,30 @@ test("every listed feature has a name and a description in English and Japanese"
     }
 });
 
-test("the tray companion and Talk AI are listed and stay off until the user turns them on", async context => {
+test("the tray companion, Talk AI and the avatar link are listed and stay off until the user turns them on", async context => {
     const s = await load(context);
     const tree = s.runtime.render(s.module.ExperimentalFeatures, {});
     const list = inside(draw(tree));
     const switches = children(list).filter(item => item.type === "switch");
-    assert.deepEqual(switches.map(item => item.props.setting_id), ["experimental_features.tray_companion", "experimental_features.talk_ai"]);
+    assert.deepEqual(switches.map(item => item.props.setting_id),
+        ["experimental_features.tray_companion", "experimental_features.talk_ai", "experimental_features.avatar_parameters"]);
     assert.equal(switches[0].props.label, "config_page.experimental_features.items.tray_companion.label");
     assert.equal(switches[1].props.label, "config_page.experimental_features.items.talk_ai.label");
-    assert.deepEqual(switches.map(item => item.props.variable.data), [false, false]);
-    switches[0].props.toggleFunction();
-    switches[1].props.toggleFunction();
+    assert.equal(switches[2].props.label, "config_page.experimental_features.items.avatar_parameters.label");
+    assert.deepEqual(switches.map(item => item.props.variable.data), [false, false, false]);
+    for (const item of switches) item.props.toggleFunction();
     // Each switch asks for its own feature only; the core keeps the others as they are.
-    assert.deepEqual(s.writes, [{ tray_companion: true }, { talk_ai: true }]);
+    assert.deepEqual(s.writes, [{ tray_companion: true }, { talk_ai: true }, { avatar_parameters: true }]);
+});
+
+// #382: the avatar link's parts and names are set under its switch, while it is on.
+test("while the avatar link is on, its settings are under its switch", async context => {
+    const s = await load(context);
+    const features = [{ id: "avatar_parameters" }];
+    const settings = (on: boolean) => children(s.render({ features, current: { state: "ok", data: { avatar_parameters: on } }, setValues: () => {} }))
+        .find(item => item.type === "avatar-settings");
+    assert.equal(settings(false), undefined, "off: nothing under the switch");
+    assert.ok(settings(true));
 });
 
 // #1266 K-4: the page Talk AI adds is in another group of the menu; while it is on, a row under its
@@ -330,10 +342,13 @@ test("the features' descriptions are left to become hints; the tray companion ke
     const tray = children(inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
     const item = "config_page.experimental_features.items.tray_companion";
     const talk = "config_page.experimental_features.items.talk_ai";
-    // Talk AI keeps its sentence on screen too: turning it on adds a settings page (#388).
+    const avatar = "config_page.experimental_features.items.avatar_parameters";
+    // Talk AI keeps its sentence on screen too: turning it on adds a settings page (#388). So does
+    // the avatar link: it needs an avatar made for it (#382).
     assert.deepEqual(tray.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
         [["experimental_features.tray_companion", `${item}.lead`, `${item}.desc`, undefined],
-            ["experimental_features.talk_ai", `${talk}.lead`, `${talk}.desc`, undefined]]);
+            ["experimental_features.talk_ai", `${talk}.lead`, `${talk}.desc`, undefined],
+            ["experimental_features.avatar_parameters", `${avatar}.lead`, `${avatar}.desc`, undefined]]);
     // A feature that changes nothing about the start keeps nothing on screen.
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))

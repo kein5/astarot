@@ -2014,7 +2014,7 @@ fn the_avatar_hears_speech_with_the_emotion_of_its_emoji() {
     let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
     vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
     let port = vrchat.local_addr().unwrap().port();
-    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "AVATAR_PARAMETERS": { "enabled": true, "state": false } });
+    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "state": false } });
     let run = start(saved, Platform::Windows);
     let server = FakeTts::speechcpp(8.0);
     speaking(&run, &server);
