@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 
 import { useStdoutToPython } from "@useStdoutToPython";
 import { useReceiveRoutes } from "@useReceiveRoutes";
-import { store, useStore_SelectableFontFamilyList, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_InitProgress } from "@store";
+import { sessionRegistry, useStore_SelectableFontFamilyList, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_InitProgress } from "@store";
 import { arrayToObject } from "@utils";
 import { createSidecarSessionOwner } from "../../../logics/common/sidecarSession.ts";
 import { createCoreBackendCommand } from "../../../logics/common/backendCommand.ts";
@@ -54,8 +54,8 @@ export const StartPythonController = () => {
     handlersRef.current = handlers;
 
     useEffect(() => {
-        store.backend_session_owner ??= createSidecarSessionOwner({
-            store,
+        sessionRegistry.backend_session_owner ??= createSidecarSessionOwner({
+            store: sessionRegistry,
             // The Rust core, run inside the app (#285).
             createCommand: () => createCoreBackendCommand({
                 invoke,
@@ -68,7 +68,7 @@ export const StartPythonController = () => {
         // StrictMode replay and genuine remounts attach to the same session.
         // Detach stops its timer only when the last controller leaves; a late
         // spawn cannot install a timer while no controller is mounted.
-        return store.backend_session_owner.attach(() => handlersRef.current);
+        return sessionRegistry.backend_session_owner.attach(() => handlersRef.current);
     }, []);
 
     return null;

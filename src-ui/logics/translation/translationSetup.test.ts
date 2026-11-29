@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule } from "../test/hookHarness.ts";
+import { hooks, loadModule, windowState } from "../test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
 import type { BackendErrorReport } from "../_useBackendErrorHandling.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
@@ -31,7 +31,7 @@ async function fixture(context: TestContext) {
     const runtime = hooks(), calls: Call[] = [], notices: [string, unknown][] = [];
     const setup = await loadModule<typeof import("./useTranslationSetup.ts")>(new URL("./useTranslationSetup.ts", import.meta.url), runtime);
     const states: Record<string, SwitchState> = {};
-    const mainStore: Record<string, unknown> = { store: { backend_subprocess: {} } };
+    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
     for (const name of ["Translation", "TranscriptionSend", "TranscriptionReceive", "OcrCapture", "Foreground"]) {
         states[name] = { data: false, state: "ok" };
         mainStore[`useStore_${name}Status`] = () => ({

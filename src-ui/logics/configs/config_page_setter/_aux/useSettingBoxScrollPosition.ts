@@ -1,8 +1,8 @@
-import { store, useStore_SettingBoxScrollPosition } from "@store";
+import { uiRefs, useStore_SettingBoxScrollPosition } from "@store";
 
 // The settings page's scroll container. SettingSection sets it in a layout effect, before
 // any effect of the page can ask for it.
-const container = () => store.setting_box_scroll_container?.current;
+const container = () => uiRefs.setting_box_scroll_container?.current;
 
 export const useSettingBoxScrollPosition = () => {
     const { currentSettingBoxScrollPosition, updateSettingBoxScrollPosition } = useStore_SettingBoxScrollPosition();

@@ -6,9 +6,9 @@ import ReactDOM from "react-dom/client";
 import "@root/locales/config.ts";
 import "../app/_index_css/root.css";
 
-import { store } from "@store";
+import { windowContext } from "@store";
 
-store.is_vr_panel = true;
+windowContext.is_vr_panel = true;
 
 import { VrApp } from "./VrApp";
 import { startWithSavedTheme } from "../../logics/theme/startWithSavedTheme.ts";

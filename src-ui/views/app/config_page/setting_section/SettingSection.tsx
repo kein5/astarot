@@ -2,7 +2,7 @@ import { useRef, useLayoutEffect, useEffect } from "react";
 
 import * as styles from "./SettingSection.css.ts";
 import { SettingBox } from "./setting_box/SettingBox";
-import { store, useStore_SelectedConfigTabId } from "@store";
+import { uiRefs, useStore_SelectedConfigTabId } from "@store";
 import { useSettingBoxScrollPosition } from "@logics_configs";
 export const SettingSection = () => {
     const { currentSelectedConfigTabId } = useStore_SelectedConfigTabId();
@@ -10,7 +10,7 @@ export const SettingSection = () => {
     const scrollContainerRef = useRef<HTMLDivElement>(null);
 
     useLayoutEffect(() => {
-        store.setting_box_scroll_container = scrollContainerRef;
+        uiRefs.setting_box_scroll_container = scrollContainerRef;
     }, []);
 
     useEffect(() => {

@@ -340,7 +340,7 @@ test("production controller publishes startup failure and the failure dialog say
     b.runtime.render(module.StartPythonController);
     await flush();
     s.attempts[0].spawn.reject(Error("not found"));
-    await completionOf(b.stores.store);
+    await completionOf(b.stores.sessionRegistry);
     assert.equal(b.runtime.store.get(b.stores.Atom_BackendStartupState).data, "failed");
     assert.equal(b.runtime.store.get(b.stores.Atom_IsBackendReady).data, false);
     // The failure dialog says why: here the program never started.
@@ -394,7 +394,7 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     await flush();
     const attempt = s.attempts[0];
     attempt.spawn.resolve(attempt.child);
-    await completionOf(b.stores.store);
+    await completionOf(b.stores.sessionRegistry);
     if (initialized) attempt.stdout.data(JSON.stringify({ endpoint: "/run/initialization_complete", status: 200, result: {} }));
     assert.equal(b.runtime.store.get(b.stores.Atom_IsBackendReady).data, initialized);
 

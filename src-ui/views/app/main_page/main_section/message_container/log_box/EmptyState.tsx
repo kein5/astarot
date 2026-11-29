@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
-import { store } from "@store";
+import { windowContext } from "@store";
 import type { AtomState } from "@store";
 import { useSettingValue } from "@logics_configs";
 import { useSetupNeeds } from "../../../../../../logics/main/useSetupNeeds";
@@ -36,14 +36,14 @@ export const EmptyState = () => {
     const scaling = useSettingValue("UiScaling");
     const language = useSettingValue("UiLanguage");
     const narrow = useNarrowLayout();
-    const reason = store.is_vr_panel ? null : greetingWaits({ scaling, language, shownLanguage: i18n?.language,
+    const reason = windowContext.is_vr_panel ? null : greetingWaits({ scaling, language, shownLanguage: i18n?.language,
         width: globalThis.innerWidth, narrow });
     const waiting = !useShownOnce(reason) && reason !== null;
     return <div className={styles.empty}>
         <div className={styles.greeting} data-waiting={waiting || undefined} aria-hidden={waiting || undefined}>
             <h1>{t("studio.empty_title")}</h1>
         </div>
-        {!store.is_vr_panel && <div className={styles.next}>{startup ?? <Setup />}</div>}
+        {!windowContext.is_vr_panel && <div className={styles.next}>{startup ?? <Setup />}</div>}
     </div>;
 };
 
@@ -94,7 +94,7 @@ const narrowNow = () => !!globalThis.document?.documentElement?.hasAttribute("da
 const useNarrowLayout = () => {
     const [narrow, setNarrow] = useState(narrowNow);
     useEffect(() => {
-        if (store.is_vr_panel || typeof MutationObserver === "undefined") return;
+        if (windowContext.is_vr_panel || typeof MutationObserver === "undefined") return;
         const observer = new MutationObserver(() => setNarrow(narrowNow()));
         observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-narrow"] });
         setNarrow(narrowNow());

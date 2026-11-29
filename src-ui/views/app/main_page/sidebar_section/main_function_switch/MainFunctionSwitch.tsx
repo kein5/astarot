@@ -21,7 +21,7 @@ import { useIsStartingUp } from "../../startupContext";
 import { useUsagePresets } from "@logics_configs";
 import { isSwitchShown, pickedPresets } from "../../../../../logics/configs/usagePresets.ts";
 import ArrowDownSvg from "@images/narrow_arrow_down.svg?react";
-import { store } from "@store";
+import { sessionRegistry } from "@store";
 import clsx from "clsx";
 import * as styles from "./MainFunctionSwitch.css.ts";
 import TranslationSvg from "@images/translation.svg?react";
@@ -86,7 +86,7 @@ export const MainFunctionSwitch = () => {
     // Known codes get their next step; the code stays visible for support.
     const notify = (code: string, page: string) => {
         // After the engine stops, its own notice already says so.
-        if (code === "backend_unavailable" && !store.backend_subprocess) return;
+        if (code === "backend_unavailable" && !sessionRegistry.backend_subprocess) return;
         showNotification_Error(voiceErrorText(code, page, t, key => i18n.exists(key)));
     };
     const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
@@ -97,14 +97,14 @@ export const MainFunctionSwitch = () => {
         if (rvcOwnsInput && voice.directState.error) notify(String(voice.directState.error), rvcName);
     }, [rvcOwnsInput, voice.directState.error]);
     const toggleTts = () => {
-        if (!store.backend_subprocess || store.backend_stopped) return;
+        if (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped) return;
         if (voice.ttsPending?.intent === false) return;
         if (voice.status.tts_enabled || voice.ttsPending?.intent) return voice.send("/run/disable_tts");
         if (!Number.isSafeInteger(voice.status.tts_generation)) return notify(t("voice_ui.state_unknown"), ttsName);
         voice.send("/run/enable_tts", { generation: voice.status.tts_generation });
     };
     const toggleRvc = () => {
-        if (!store.backend_subprocess || store.backend_stopped) return;
+        if (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped) return;
         if (rvcOwnsInput && voice.directPending?.intent === false) return;
         if (rvcOwnsInput && (voice.directState.requested || voice.directState.pending || voice.directPending?.intent))
             return voice.send("/run/stop_direct_voice");

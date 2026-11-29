@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
-import { store, useStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
+import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
 import { AWAIT_ANSWER, useStdoutToPython } from "@useStdoutToPython";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
@@ -158,11 +158,11 @@ export const useHotkeys = () => {
             if (registrationOwner === owner) disposePortalListener();
         };
     }, [owner]);
-    const appWindow = store.appWindow;
+    const appWindow = windowContext.appWindow;
     // Each window's entry point sets it before anything draws; reading it without one stops
     // with a TypeError where the window is used, as calling a method of undefined did.
     const mainWindow = (): AppWindow => {
-        if (!appWindow) throw new TypeError("store.appWindow is not set");
+        if (!appWindow) throw new TypeError("windowContext.appWindow is not set");
         return appWindow;
     };
     const { t, i18n } = useI18n();
@@ -256,7 +256,7 @@ export const useHotkeys = () => {
                         showNotification_Error(t("config_page.hotkeys.error_window_restore_failed"));
                         break;
                     }
-                    store.text_area_ref?.current?.focus();
+                    uiRefs.text_area_ref?.current?.focus();
                 } else {
                     try { await mainWindow().minimize(); }
                     catch (error) {
@@ -356,10 +356,10 @@ export const useHotkeys = () => {
         if (pendingEdits.get(targetActionKey)?.sent) return false;
         const acknowledged = () => getDefaultStore().get(Atom_Hotkeys).data;
         const initial = JSON.stringify(acknowledged()[targetActionKey]);
-        const session = store.backend_session;
+        const session = sessionRegistry.backend_session;
         const edit: PendingEdit = { keys: targetHotkey };
         const isCurrent = () => !disposed && owner.mounted && pendingEdits.get(targetActionKey) === edit &&
-            store.backend_session === session && JSON.stringify(acknowledged()[targetActionKey]) === initial;
+            sessionRegistry.backend_session === session && JSON.stringify(acknowledged()[targetActionKey]) === initial;
         const conflict = () => {
             if (!targetHotkey) return false;
             const latest = [...Object.entries(acknowledged()), ...[...pendingEdits].map(([key, value]): [string, string[] | null] => [key, value.keys])];

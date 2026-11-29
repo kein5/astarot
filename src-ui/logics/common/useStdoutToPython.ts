@@ -1,4 +1,4 @@
-import { store } from "@store";
+import { windowContext } from "@store";
 import { requestCommand, sendCommand } from "./ipcClient.ts";
 import type { IpcReply, RequestOptions } from "./ipcClient.ts";
 import type { BackendResponse } from "./pendingRequestRecovery.ts";
@@ -31,7 +31,7 @@ export const lineOf = (reply: IpcReply): BackendResponse | false =>
 export const asyncStdoutToPython: AsyncStdoutToPython = async (path, value = undefined, languageRequest = undefined, origin = undefined, write = undefined) => {
     const options = { origin, language: languageRequest };
     // The VR panel hands every request to the main window, which reads the answer.
-    if (!store.is_vr_panel && write !== undefined) return lineOf(await requestCommand(path, value, { ...options, ...write }));
+    if (!windowContext.is_vr_panel && write !== undefined) return lineOf(await requestCommand(path, value, { ...options, ...write }));
     return sendCommand(path, value, options);
 };
 

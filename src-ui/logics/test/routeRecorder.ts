@@ -1,4 +1,4 @@
-import { hooks, loadModule } from "./hookHarness.ts";
+import { hooks, loadModule, windowState } from "./hookHarness.ts";
 import type { HookRuntime } from "./hookHarness.ts";
 import { loadBridgeSettings, loadBridgeStore } from "./bridgeHarness.ts";
 import { createPendingRequestRecovery, featureResyncReads } from "../common/pendingRequestRecovery.ts";
@@ -49,12 +49,11 @@ const IDLE: HookValues = {
     useGpuCheck: { check: { phase: "idle" } },
 };
 
-// The part of the shared store (store.ts) the routes read and change.
+// The part of what the window shares outside the atoms (store.ts) the routes read and change.
 export interface RoutesStore {
     backend_stopped?: boolean;
     backend_subprocess: unknown;
     backend_session: ExitExpectingSession | null;
-    expired_speech: number | null;
 }
 
 // The phases of a runtime's setup that the routes poll for (useVcRuntimes.ts's activeSetupPhases).
@@ -94,13 +93,13 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         },
     });
     const store: RoutesStore = {
-        backend_subprocess: null, backend_session: null, expired_speech: null,
+        backend_subprocess: null, backend_session: null,
     };
     const settings = options.settings ? (await loadBridgeSettings(await loadBridgeStore())).SETTINGS_ARRAY : [];
     const recovery = createPendingRequestRecovery(), requests = createInFlightRequests();
     const exists = options.exists ?? (() => false);
     const module = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
-        "@store": { store },
+        "@store": windowState(store),
         "@useI18n": { useI18n: () => ({ t: translate, i18n: { exists, getFixedT: (language: string) => (key: string) => `${language}:${key}` } }) },
         "@useStdoutToPython": { useStdoutToPython: () => recorder("useStdoutToPython") },
         "@logics_common": namespace(), "@logics_main": namespace(), "@logics_configs": namespace(),
