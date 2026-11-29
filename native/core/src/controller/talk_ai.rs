@@ -114,13 +114,12 @@ fn invalid(code: &str) -> Reply {
     Reply::status(400, json!({ "error_code": code }))
 }
 
-fn enabled(core: &Core) -> bool {
-    core.config().get("EXPERIMENTAL_FEATURES")["talk_ai"].as_bool() == Some(true)
-}
-
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
-    if core.shutdown_requested() || !enabled(core) {
+    // Talk AI graduated from the experimental features (#388): no switch gates it any more. What
+    // still gates a conversation is the user's consent to the destination below, every time. While
+    // the app is closing, none starts.
+    if core.shutdown_requested() {
         return Reply::conflict("talk_disabled");
     }
     if session

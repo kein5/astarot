@@ -277,14 +277,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.add("/set/data/saved_phrases", OPEN, saved_phrases);
     b.get("/get/data/experimental_features", OPEN, "EXPERIMENTAL_FEATURES");
     let experimental = store(core, "EXPERIMENTAL_FEATURES", UiErrorCode::ValidationConfigValueInvalid);
-    b.with("/set/data/experimental_features", OPEN, move |core, data| {
-        let mut session = core.talk_ai.lock().unwrap();
-        let reply = experimental(data);
-        if reply.status == 200 && reply.result["talk_ai"].as_bool() != Some(true) {
-            session.stop();
-        }
-        reply
-    });
+    b.add("/set/data/experimental_features", OPEN, experimental);
     b.get("/get/data/usage_presets", OPEN, "USAGE_PRESETS");
     let presets = store(core, "USAGE_PRESETS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
@@ -301,6 +294,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/llm_translation_instructions", OPEN, "LLM_TRANSLATION_INSTRUCTIONS");
     let instructions = store(core, "LLM_TRANSLATION_INSTRUCTIONS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/llm_translation_instructions", OPEN, instructions);
+    // The tray companion's hexagram (#355), the one switch it kept when it left the experimental
+    // features.
+    b.switch("tray_companion_hexagram", "TRAY_COMPANION_HEXAGRAM", true);
     b.get("/get/data/tray_companion_edge", OPEN, "TRAY_COMPANION_EDGE");
     let edge = store(core, "TRAY_COMPANION_EDGE", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/tray_companion_edge", OPEN, edge);

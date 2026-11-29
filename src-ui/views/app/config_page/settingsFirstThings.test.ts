@@ -14,7 +14,7 @@ import * as experimentalFeatures from "../../../logics/configs/experimentalFeatu
 // The nodes of a tree the predicate picks, in the order find visits them.
 const all = (tree: unknown, predicate: (node: TreeNode) => unknown) => nodesIn(tree).filter(predicate);
 const icon = (name: string) => Object.assign(() => null, { icon: name });
-// The experimental features the menu reads: Talk AI's page is in it only while its feature is on.
+// The experimental features the menu reads: the saved phrases' page is in it only while they are on.
 let menuFeatures: Record<string, boolean> = {};
 // The menu's tabs, group by group: SidebarSection draws the groups, each group its tabs.
 const menuTabs = (runtime: HookRuntime, tree: unknown) => all(tree, node => node.props?.group?.tabs)
@@ -25,14 +25,19 @@ test("chat reading has a page of its own, and search lists it there", async () =
     let tab = "ocr";
     const pages = Object.fromEntries(["Device", "Tts", "Rvc", "Appearance", "Translation", "Transcription", "Vrchat", "Ocr",
         "AdvancedSettings", "Vr", "Hotkeys", "AboutVrct", "Updater", "TalkAi", "SavedPhrases"].map(name => [name, name]));
-    let features: Record<string, boolean> = {};
     const opened: string[] = [];
-    const { SettingBox } = await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
+    let features: Record<string, boolean> = {};
+    const box = async (featureTabs: Record<string, string>) => (await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: tab }, updateSelectedConfigTabId: (id: string) => opened.push(id) }) },
         "@setting_box": pages,
         "@logics_configs": { useSettingValue: () => ({ state: "ok", data: features }) },
-        "../../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures,
-    });
+        "../../../../../logics/configs/experimentalFeatures.ts": { ...experimentalFeatures,
+            // The real features on trial, and a made-up one for a page that is not one of theirs.
+            isExperimentalFeatureEnabled: (values: unknown, id: string) => experimentalFeatures.isFeatureEnabledAmong(
+                new Set(["first_trial", ...experimentalFeatures.EXPERIMENTAL_FEATURES.map(feature => feature.id)]), values, id) },
+        "../../../../../logics/configs/settingsMenu.ts": { ...settingsMenu, FEATURE_TABS: featureTabs },
+    })).SettingBox;
+    const SettingBox = await box(settingsMenu.FEATURE_TABS);
     const ocr = runtime.render(SettingBox);
     assert.ok(ocr);
     assert.equal(ocr.type, "Ocr");
@@ -52,14 +57,21 @@ test("chat reading has a page of its own, and search lists it there", async () =
     const phrasesOff = runtime.render(SettingBox);
     assert.ok(phrasesOff);
     assert.equal(drawWith(runtime, phrasesOff), null);
-    // Talk AI's page is there only while its experimental feature is on (#969, decision 2).
+    // Talk AI's page graduated with no switch before it (#388): it is always there.
     tab = "talk_ai";
-    features = { talk_ai: true };
-    const on = runtime.render(SettingBox);
+    assert.equal(settingsMenu.FEATURE_TABS.talk_ai, undefined);
+    const talk = runtime.render(SettingBox);
+    assert.ok(talk);
+    assert.equal(talk.type, "TalkAi");
+    // A page of a feature on trial is drawn only while its feature is on (#969, decision 2), as
+    // Talk AI's was and the saved phrases' is; a made-up feature tries it on Talk AI's page too.
+    const gated = await box({ talk_ai: "first_trial" });
+    features = { first_trial: true };
+    const on = runtime.render(gated);
     assert.ok(on);
     assert.equal(drawWith(runtime, on)?.type, "TalkAi");
     features = {};
-    const off = runtime.render(SettingBox);
+    const off = runtime.render(gated);
     assert.ok(off);
     assert.equal(drawWith(runtime, off), null);
 
@@ -95,19 +107,19 @@ test("the side menu groups its pages in the order a conversation uses them, each
     // #554 (Q-02, Q-03): four groups with headings; the devices are with the settings set once.
     assert.deepEqual(groups.map(group => [group.id, group.tabs]), [
         ["conversation", ["translation", "transcription", "vrchat", "vr"]],
-        ["voice_and_reading", ["tts", "rvc", "ocr"]],
+        // Talk AI (#388) is in the voice and reading group; it needs no switch since it graduated.
+        ["voice_and_reading", ["tts", "rvc", "ocr", "talk_ai"]],
         ["comfort", ["device", "appearance", "hotkeys"]],
         ["app", ["updater", "advanced_settings", "experimental_features", "about_vrct"]],
     ]);
     const tabs = menuTabs(runtime, tree).map(node => node.props.tab_id);
     assert.deepEqual(tabs, groups.flatMap(group => group.tabs));
-    // Talk AI (#388) and the saved phrases (#445) join the voice and reading group while their
-    // feature is on.
-    menuFeatures = { talk_ai: true, saved_phrases: true };
-    const withTalkAi = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
+    // The saved phrases (#445) join the voice and reading group while their feature is on.
+    menuFeatures = { saved_phrases: true };
+    const withPhrases = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
-    assert.deepEqual(withTalkAi.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]);
-    tabs.push("talk_ai", "saved_phrases");
+    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]);
+    tabs.push("saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
         /createAtomWithHook\("translation", "SelectedConfigTabId"\)/, "settings open on the first page of the menu");

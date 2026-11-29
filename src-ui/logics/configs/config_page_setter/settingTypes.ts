@@ -17,7 +17,7 @@ import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi" | "SavedPhrases";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -133,6 +133,12 @@ export interface SettingValues {
     ShowResendButton: boolean;
     SelectedFontFamily: string;
     Transparency: number;
+
+    // TrayCompanion (#355): the hexagram's switch, its edge and monitor, and its wheel hint.
+    TrayCompanionHexagram: boolean;
+    TrayCompanionEdge: string;
+    TrayCompanionMonitor: string;
+    TrayCompanionWheelHintShown: boolean;
 
     // Translation
     CTranslate2WeightTypeStatus: WeightTypeStatus[];
@@ -293,10 +299,7 @@ export interface SettingValues {
 
     // ExperimentalFeatures
     ExperimentalFeatures: ExperimentalFeatureValues;
-    TrayCompanionEdge: string;
-    TrayCompanionMonitor: string;
     ReleaseChannel: string;
-    TrayCompanionWheelHintShown: boolean;
 
     // TalkAi (#388): the service to talk with, the local server's address, and how the screen is sent.
     TalkAiProvider: string;
