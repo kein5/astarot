@@ -51,7 +51,7 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 
 - Escape in a text field puts the saved value back (in a group, the group's saved values).
 - An API key or another credential left empty keeps the saved value; only Enter on the empty field deletes it.
-- A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice.
+- A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice. The field's save says so of itself: it is sent with `errorPolicy: "inline"` and names itself with its `request_id` (`requestCommand` in `src-ui/logics/common/ipcClient.ts`, #1328), so only the answer to that save is taken as the field's. The words come from one resolver with one order of keys (`src-ui/logics/errors/errorText.ts`).
 - A field or group confirms a save on a success response to the request it sent. A send failure, a rejection or a response timeout does not confirm it: the edit stays and can be fixed and saved again, or put back with Escape. A failed edit does not overwrite a confirmed value. A word filter whose save failed goes back to the saved list and says so.
 - A field stays usable while a save waits; an edit made meanwhile is saved once that save ends.
 - No "saved" notice is shown. Leaving a page or closing Settings with a refused or unsaved value drops it, and nothing asks first.
@@ -220,7 +220,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 
 - "Used for" at the top of the Settings menu narrows the features shown to fit how the app is used (#554). Several usages can be chosen, and anything that any of them shows is shown (the union). Having none chosen is not possible.
 - Usages decide only what is shown. They do not change whether features are on, devices, audio routes or models, and they do not open the microphone.
-- The mapping between usages and what they show (main screen switches, pages in the Settings menu) is in one place in the UI, `src-ui/logics/configs/usagePresets.ts`. Appearance, Hotkeys, Updater, Advanced, Experimental and About ASTAROT are shown for every usage.
+- The mapping between usages and what they show (main screen switches, pages in the Settings menu) is in one place in the UI, `src-ui/logics/configs/usagePresets.ts`. Appearance, Hotkeys, Updater, Advanced, Experimental, About ASTAROT and Talk AI are shown for every usage. Talk AI was shown for every usage while it was an experimental feature that the user had turned on, and it stays so after it graduated with no switch (#388), so that nobody who used it loses its page.
 - Switches that are on, or are in the middle of switching on or off, are shown regardless of usage, so the way to stop a feature is never hidden. The switches for features that the first-run setup prepared are also shown while they are highlighted, until they are turned on ([UC-18](use-cases.md#uc-18-初期設定で基本機能を準備する)). Switches hidden by usage can be shown with "Other features (count)" below the row of switches. Whether they are shown is not saved and does not change settings. Hotkeys, the VR UI and the tray panel still toggle hidden switches as before.
 - Hidden pages can still be found with the settings search. A page opened from search or from a button on the main screen appears in the menu while it is open. All items inside a page are shown regardless of usage.
 - It is saved in `USAGE_PRESETS` ([Data formats and storage](data-and-persistence.md#その他)). While the value has not arrived, or when it cannot be read, nothing is hidden. A new install starts with "Basic", and an update from an earlier version starts with "Everything".
@@ -231,7 +231,8 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - Features that were prototyped on the experimental branch and passed testing on real hardware stay on the "Experimental" page in Settings until they graduate to the regular settings (Issue #361). All of them are off by default and run only when the user turns them on with the switches on the page.
 - Code that belongs to a feature runs only when the feature is on. The UI checks with `useExperimentalFeature(id)`, and the core reads `EXPERIMENTAL_FEATURES`. Both treat features not in the list and values not yet confirmed as off.
 - A switch sends only its feature's value with `/set/data/experimental_features` and shows the value confirmed by the response. It is saved immediately, and the format is in [Data formats and storage](data-and-persistence.md#その他).
-- A feature that graduates leaves the list. A switch it keeps gets a setting of its own, and whoever had it on keeps it on: the core carries the value saved in `EXPERIMENTAL_FEATURES` over to the new setting when it loads the file. The tray companion graduated this way (#355): its tray side is always on, and only its hexagram kept a switch, `TRAY_COMPANION_HEXAGRAM`.
+- A feature that graduates leaves the list. A switch it keeps gets a setting of its own, and whoever had it on keeps it on: the core carries the value saved in `EXPERIMENTAL_FEATURES` over to the new setting when it loads the file. The tray companion graduated this way (#355): its tray side is always on, and only its hexagram kept a switch, `TRAY_COMPANION_HEXAGRAM`. Talk AI (#388) graduated with no switch: its page is always in the settings, and every conversation still asks for consent first ([IPC protocol](ipc-protocol.md)).
+- No feature is in the list now. The page keeps the VR UI and the update channel, so it is not empty.
 - When there are no items, the page says that there are no features to try. These cannot be changed from the VR UI (they are not on the list of requests it may relay).
 - The VR UI is also listed on this page as a feature under test (Q-05 in #554). However, it is not put in the `EXPERIMENTAL_FEATURES` dictionary; it keeps the existing saved value `OVERLAY_VR_PANEL` and `/set/enable/overlay_vr_panel` and `/set/disable/overlay_vr_panel` as they are. The storage format does not change, so users who had it on keep it on. The action that resets the launcher position appears under it only while the VR UI is on. The "Captions and VR" page holds only a row that leads here.
 
@@ -325,7 +326,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 - 文字の欄でEscを押すと、保存してある値に戻す（組では組の保存してある値）。
 - APIキーなどの認証情報は、空のまま欄を離れても保存してある値を残す。消すのは空の欄でEnterを押したときだけ。
-- 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。
+- 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。欄の保存は、自分でそう名乗る。`errorPolicy: "inline"`を付け、`request_id`で自分を名指して送る（`src-ui/logics/common/ipcClient.ts`の`requestCommand`、#1328）ので、その保存への応答だけを欄のものとして扱う。文は、キーの順が1つに決まった1つの引き方から取る（`src-ui/logics/errors/errorText.ts`）。
 - 欄と組は、送った要求への成功応答で保存を確定する。送信失敗・拒否・応答待ちの期限切れでは確定せず、編集内容を残して直してから保存し直すか、Escで戻せる。確定済みの値は失敗した編集で上書きしない。保存に失敗した単語フィルターは保存してある一覧に戻し、そのことを伝える。
 - 保存を待つ間も欄は使え、その間の変更は待っている保存が終わってから保存する。
 - 「保存しました」の通知は出さない。断られた値や保存していない値のままページを移るか設定を閉じると、その値は捨て、先に何も聞かない。
@@ -494,7 +495,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 - 設定のメニューの最上部の「用途」で、使い方に合わせて表示する機能を絞る（#554）。用途は複数を選べ、どれかの用途が出すものを出す（和集合）。どれも選んでいない状態にはできない。
 - 用途は表示だけを決める。機能のオン・オフ、デバイス、音声経路、モデルは変えず、マイクも開かない。
-- 用途と表示するもの（メイン画面のスイッチ、設定のメニューのページ）の対応は、UIの`src-ui/logics/configs/usagePresets.ts`の1か所にある。デザイン、ホットキー、アップデート、高度な設定、実験的機能、ASTAROTについては、どの用途でも出す。
+- 用途と表示するもの（メイン画面のスイッチ、設定のメニューのページ）の対応は、UIの`src-ui/logics/configs/usagePresets.ts`の1か所にある。デザイン、ホットキー、アップデート、高度な設定、実験的機能、ASTAROTについて、おしゃべりAIは、どの用途でも出す。おしゃべりAIは、実験的機能だったころも利用者がオンにすればどの用途でも出していた。スイッチなしで卒業したあとも同じにして、使っていた人がページを見失わないようにする（#388）。
 - オンのスイッチと、オンとオフを切り替えている途中のスイッチは、用途に関係なく出す。止める手段が隠れることはない。初期設定が準備した機能のスイッチも、オンにされるまで目立たせている間は出す（[UC-18](use-cases.md#uc-18-初期設定で基本機能を準備する)）。用途で隠したスイッチは、スイッチの列の下の「ほかの機能（件数）」で出せる。出したかどうかは保存せず、設定も変えない。ホットキーとVRパネルとトレイのパネルは、隠したスイッチも今までどおり切り替える。
 - 隠したページも設定の検索で見つかる。検索やメイン画面のボタンで開いたページは、開いている間はメニューに出す。ページの中の項目は、用途に関係なくすべて出す。
 - 保存は`USAGE_PRESETS`（[データ形式と保存](data-and-persistence.md#その他)）。値がまだ届いていないときと、読めない値のときは、何も隠さない。新しく入れたときは「基本」、前の版から更新したときは「すべて表示」で始まる。
@@ -505,7 +506,8 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 - experimentalブランチで試作し、実機の確認を通った機能は、通常の設定へ卒業するまで設定の「実験的機能」ページに置く（Issue #361）。どれも既定はオフで、利用者がページのスイッチでオンにしたときだけ動く。
 - 機能に属するコードはオンのときだけ通る。UIは`useExperimentalFeature(id)`で確かめ、中核は`EXPERIMENTAL_FEATURES`を読む。どちらも一覧にない機能やまだ確認できていない値はオフとして扱う。
 - スイッチはその機能の値だけを`/set/data/experimental_features`で送り、応答で確認した値を表示する。保存は即時で、形は[データ形式と保存](data-and-persistence.md#その他)にある。
-- 卒業した機能は一覧から外す。残したスイッチは専用の設定にし、オンにしていた人はオンのまま引き継ぐ。中核がファイルを読み込むときに、`EXPERIMENTAL_FEATURES`に保存された値を新しい設定へ移す。トレイのコンパニオンはこの形で卒業した（#355）。トレイの側は常に有効で、スイッチを残したのは六芒星だけ（`TRAY_COMPANION_HEXAGRAM`）である。
+- 卒業した機能は一覧から外す。残したスイッチは専用の設定にし、オンにしていた人はオンのまま引き継ぐ。中核がファイルを読み込むときに、`EXPERIMENTAL_FEATURES`に保存された値を新しい設定へ移す。トレイのコンパニオンはこの形で卒業した（#355）。トレイの側は常に有効で、スイッチを残したのは六芒星だけ（`TRAY_COMPANION_HEXAGRAM`）である。おしゃべりAI（#388）はスイッチなしで卒業した。ページは設定に常にあり、対話のたびに先に同意を取ることは変わらない（[IPCプロトコル](ipc-protocol.md)）。
+- いまは一覧に機能がない。ページにはVR UIとアップデートのチャンネルが残るので、空にはならない。
 - 項目がないときは、試せる機能がないことをページに出す。VRパネルからは変えられない（中継を許す一覧に載せていない）。
 - VRパネル（VR UI）も試験中の機能として、このページに並べる（#554 の Q-05）。ただし`EXPERIMENTAL_FEATURES`の辞書には入れず、前からの保存値`OVERLAY_VR_PANEL`と`/set/enable/overlay_vr_panel`・`/set/disable/overlay_vr_panel`をそのまま使う。保存の形が変わらないので、オンにしていた人はオンのまま引き継ぐ。ランチャーの位置を戻す操作は、VRパネルがオンの間だけその下に出す。「字幕とVR」のページには、ここへ移る行だけを置く。
 

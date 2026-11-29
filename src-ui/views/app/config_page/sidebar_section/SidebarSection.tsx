@@ -65,7 +65,8 @@ export const SidebarSection = () => {
     const { currentUsagePresets } = useUsagePresets();
     const { currentSelectedConfigTabId, updateSelectedConfigTabId } = useStore_SelectedConfigTabId();
     const picked = pickedPresets(currentUsagePresets.data);
-    // A page of an experimental feature is in the menu only while the feature is on (#969, decision 2).
+    // A page of an experimental feature is in the menu only while the feature is on (#969, decision 2;
+    // settingsMenu.ts, FEATURE_TABS, none now).
     const { data: features, state: featuresState } = useSettingValue("ExperimentalFeatures");
     const available = (tab: string) => isTabAvailable(tab, id => isExperimentalFeatureEnabled(features, id));
     const groups = visibleMenuGroups(tab => available(tab) && isTabShown(picked, tab, tab === currentSelectedConfigTabId.data));

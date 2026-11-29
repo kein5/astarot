@@ -303,8 +303,9 @@ fn the_remaining_switches_and_choices() {
 fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
     // with made-up ids in src/config/schema.rs.
-    let off = json!({ "talk_ai": false });
-    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true } })), ..Setup::default() });
+    // None is on trial now (#355 and #388 graduated): every saved id is dropped.
+    let off = json!({});
+    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/experimental_features"], off, "an id no longer listed is dropped");
     assert_eq!(ui.ok("/get/data/experimental_features", None), off);
@@ -312,11 +313,11 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     let answer = ui.request("/set/data/experimental_features", Some(json!("on")));
     assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
     assert_eq!(answer["result"]["data"], off);
-    // The hexagram overlay graduated (#355): its old id is not a feature any more.
+    // The hexagram overlay and Talk AI graduated (#355, #388): their old ids are not features any more.
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "tray_companion": true }))), off);
-    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), json!({ "talk_ai": true }));
+    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), off);
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "talk_ai": true }));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], off);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], false, "the old id turns nothing on");
     ui.stop();
 }
@@ -433,22 +434,22 @@ fn the_tray_companions_hexagram_is_a_switch_of_its_own_and_starts_off() {
     assert_eq!(ui.ok("/get/data/tray_companion_hexagram", None), json!(true));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "talk_ai": false }));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({}));
     ui.stop();
 }
 
 /// #355: the tray companion graduated from the experimental features, and only its hexagram kept a
 /// switch (2026-11-29 decision on #1453). Whoever had the feature on keeps the hexagram, and the
-/// file names it by its own key from then on; the other features stay.
+/// file names it by its own key from then on.
 #[test]
 fn a_tray_companion_turned_on_while_it_was_experimental_keeps_its_hexagram() {
     let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(true));
-    assert_eq!(snapshot["/get/data/experimental_features"], json!({ "talk_ai": true }));
+    assert_eq!(snapshot["/get/data/experimental_features"], json!({}));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "talk_ai": true }));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({}));
     ui.stop();
 
     // Off there, absent, or a file that names the setting itself: nothing is carried over.

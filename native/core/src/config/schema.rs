@@ -492,8 +492,10 @@ fn hotkeys() -> Check {
 /// (`src-ui/logics/configs/experimentalFeatures.ts`). A feature that graduates leaves both lists,
 /// and a switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value
 /// here: the tray companion (`tray_companion`) lives in the tray in every run, and its hexagram is
-/// `TRAY_COMPANION_HEXAGRAM`.
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["talk_ai"];
+/// `TRAY_COMPANION_HEXAGRAM`. Talk AI (`talk_ai`, #388) kept no switch: its conversations ask for
+/// consent each time. None is on trial now; the list stays for the next one, and a saved id is
+/// dropped when the file is loaded.
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &[];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -1112,7 +1114,7 @@ mod tests {
     use super::normalize_experimental_features;
     use serde_json::json;
 
-    // The real list is empty until a feature graduates, so these list made-up ones.
+    // None is on trial now (the real list is empty), so these list made-up ones.
     const IDS: &[&str] = &["first_trial", "second_trial"];
 
     #[test]

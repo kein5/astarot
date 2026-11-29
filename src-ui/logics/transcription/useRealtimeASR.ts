@@ -2,7 +2,7 @@ import { atom, useAtom, useStore } from "jotai";
 import { useCallback } from "react";
 import { Atom_MessageLogs } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { mergeRealtimeState, pruneRealtimeCaptions } from "./realtimeCaptionState";
 import type { CaptionSource, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
 
@@ -177,9 +177,10 @@ export const useRealtimeASR = () => {
     }, [atoms]);
     // Identity and ordering always read the atom store, including within one
     // response batch before React rerenders. Hook closures are not authority.
-    const send = useCallback(async (endpoint: string, data?: unknown): Promise<StdoutResult> => {
+    // `write`: what a write that waits for its answer says of itself (who says its refusal).
+    const send = useCallback(async (endpoint: string, data?: unknown, write?: WriteOptions): Promise<StdoutResult> => {
         if (endpoint !== "/get/data/realtime_asr_state") updateError(null);
-        const response = await asyncStdoutToPython(endpoint, data);
+        const response = await (write ? asyncStdoutToPython(endpoint, data, undefined, undefined, write) : asyncStdoutToPython(endpoint, data));
         if (response === false) updateError("backend_unavailable");
         return response;
     }, [updateError]);

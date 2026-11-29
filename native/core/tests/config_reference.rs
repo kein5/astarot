@@ -158,7 +158,6 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
     let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        features.shift_remove("talk_ai");
         if let Some(on) = tray_companion {
             features.insert("tray_companion".into(), on);
         }

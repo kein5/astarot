@@ -16,30 +16,31 @@ export type ExperimentalFeature = { readonly id: string };
 // What the backend answers for /get/data/experimental_features: { feature_id: bool }.
 export type ExperimentalFeatureValues = Readonly<Record<string, boolean>>;
 
-export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.freeze([
-    // The tray companion (tray_companion, #355) graduated: the tray is always on, and the hexagram
-    // is the setting TRAY_COMPANION_HEXAGRAM on the appearance page.
-    // Talk AI (#388, ADR-018): a spoken conversation with an external service that can be shown
-    // the screen. On, settings gain its page (settingsMenu.ts, FEATURE_TABS); nothing is sent until
-    // the user starts a conversation there and consents to it.
-    { id: "talk_ai" },
-]);
+// None is on trial now: the list stays for the next one, and the page says that there is nothing
+// to try. Graduated: the tray companion (tray_companion, #355) is always on, and its hexagram is the
+// setting TRAY_COMPANION_HEXAGRAM on the appearance page; Talk AI (talk_ai, #388) is a page of the
+// settings that needs no switch (its conversations ask for consent each time).
+export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.freeze([]);
 
-const KNOWN_IDS = new Set(EXPERIMENTAL_FEATURES.map(feature => feature.id));
+const KNOWN_IDS: ReadonlySet<string> = new Set(EXPERIMENTAL_FEATURES.map(feature => feature.id));
 
 export const isExperimentalFeatureId = (id: string): boolean => KNOWN_IDS.has(id);
 
 // Only a listed feature the backend confirmed as true counts as on. Anything else, including
-// a value that has not arrived yet, is off.
-export const isExperimentalFeatureEnabled = (values: unknown, id: string): boolean =>
-    isExperimentalFeatureId(id) && values !== null && typeof values === "object"
+// a value that has not arrived yet, is off. `ids` is the list; tests give made-up ones.
+export const isFeatureEnabledAmong = (ids: ReadonlySet<string>, values: unknown, id: string): boolean =>
+    ids.has(id) && values !== null && typeof values === "object"
     && (values as Record<string, unknown>)[id] === true;
+
+export const isExperimentalFeatureEnabled = (values: unknown, id: string): boolean =>
+    isFeatureEnabledAmong(KNOWN_IDS, values, id);
 
 export const experimentalFeatureLabelKey = (id: string): string => `config_page.experimental_features.items.${id}.label`;
 export const experimentalFeatureDescKey = (id: string): string => `config_page.experimental_features.items.${id}.desc`;
 // What turning a feature on changes beyond the feature, in a sentence that stays on screen
-// (#614): Talk AI adds a settings page.
-const FEATURES_WITH_LEAD: readonly string[] = ["talk_ai"];
+// (#614). The hexagram overlay's (the app starts in the tray) and Talk AI's (a settings page) went
+// with them when they graduated.
+const FEATURES_WITH_LEAD: readonly string[] = [];
 export const experimentalFeatureLeadKey = (id: string): string | null =>
     FEATURES_WITH_LEAD.includes(id) ? `config_page.experimental_features.items.${id}.lead` : null;
 

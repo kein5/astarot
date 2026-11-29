@@ -1305,14 +1305,6 @@ config_page:
         # src-ui/logics/configs/experimentalFeatures.ts の機能ごとに1つ:
         # <id>: { label: "...", desc: "何をするか。実験中であること…" }
         items:
-            talk_ai:
-                label: "おしゃべりAI"
-                lead: "設定に「おしゃべりAI」のページが加わります。声や画面を送るのは、そのページで対話を始めて同意したときだけです。"
-                desc: "画面を見せながら、AIと声で話します。対話の相手は外部のサービスで、OpenAI RealtimeのAPIキーか、自分で動かすvLLM-Omniのサーバーが要ります。試験中の機能です。"
-                # The row to the page it adds, while it is on (#1266 K-4).
-                page:
-                    label: "おしゃべりAIのページ"
-                    desc: "メニューの「声と読み取り」に加わるページです。対話の相手を選んで、対話を始めます。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"
@@ -3367,7 +3359,8 @@ talk_ai:
         other: "うまくいきませんでした（{{code}}）。"
         talk_request_failed: "うまくいきませんでした。もう一度試してください。"
         backend_unavailable: "ASTAROTの処理部分に届きませんでした。アプリを起動し直してください。"
-        talk_disabled: "実験的機能の「おしゃべりAI」がオフです。"
+        # Only while the app is closing: no switch turns Talk AI on or off (#388).
+        talk_disabled: "アプリを終了しているところなので、おしゃべりAIを始められません。"
         talk_already_running: "すでに対話しています。"
         talk_consent_required: "同意を確かめられませんでした。もう一度始めてください。"
         talk_key_required: "OpenAIのAPIキーがありません。「OpenAIのAPIキー」に入れてください。"

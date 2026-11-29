@@ -1305,14 +1305,6 @@ config_page:
         # One entry per feature in src-ui/logics/configs/experimentalFeatures.ts:
         # <id>: { label: "...", desc: "What it does. Experimental: ..." }
         items:
-            talk_ai:
-                label: "Talk AI"
-                lead: "Settings gain a \"Talk AI\" page. Your voice and screen are sent only once you start a conversation there and agree."
-                desc: "Talk with an AI by voice while showing it your screen. The AI is an outside service: you need an OpenAI Realtime API key or a vLLM-Omni server you run yourself. This feature is still being tested."
-                # The row to the page it adds, while it is on (#1266 K-4).
-                page:
-                    label: "Talk AI page"
-                    desc: "The page added under \"Voice and reading\" in the menu, where you choose whom to talk with and start a conversation."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
@@ -3367,7 +3359,8 @@ talk_ai:
         other: "It did not work ({{code}})."
         talk_request_failed: "It did not work. Try again."
         backend_unavailable: "The request did not reach ASTAROT's engine. Restart the app."
-        talk_disabled: "The experimental feature \"Talk AI\" is off."
+        # Only while the app is closing: no switch turns Talk AI on or off (#388).
+        talk_disabled: "Talk AI cannot start while the app is closing."
         talk_already_running: "A conversation is already on."
         talk_consent_required: "The consent could not be confirmed. Start again."
         talk_key_required: "There is no OpenAI API key. Enter it under \"OpenAI API key\"."

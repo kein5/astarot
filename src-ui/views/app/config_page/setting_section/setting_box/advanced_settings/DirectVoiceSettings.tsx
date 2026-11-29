@@ -31,6 +31,7 @@ import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition"
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
 import type { DirectVoiceSettings as SavedDirectVoice } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption, Switch, TextField } from "../../../../../kit/index.ts";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
 import { directVoiceState } from "../../../../../../logics/ipc/codecs/index.ts";
 
 // The direct voice form: the mode, Seed-VC's and RVC's paths and RVC's numbers.
@@ -107,13 +108,14 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         },
         // Saves by itself (#1111, decided 3): a choice at once, numbers and paths when focus leaves
         // their group or on Enter, a dropped file or a runtime put to use at once.
-        write: value => send("/set/data/direct_voice_settings", value), canSave: draft => !busy && validNumbers(draft) });
+        write: (value, write) => send("/set/data/direct_voice_settings", value, write), canSave: draft => !busy && validNumbers(draft) });
     const { draft, setDraft, saving, dirty } = form;
     const [selecting, setSelecting] = useState(false);
     const selectRvc = async () => {
         if (selecting || !directState.settings) return;
         setSelecting(true);
-        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings)); }
+        // Waits for the answer: the button stays busy until the core has taken the selection.
+        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings), AWAIT_ANSWER); }
         finally { setSelecting(false); }
     };
     const reasonId = useId();

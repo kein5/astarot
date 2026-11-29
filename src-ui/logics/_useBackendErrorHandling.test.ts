@@ -116,47 +116,32 @@ for (const [field, code] of [
     assert.equal(renderToStaticMarkup(notice.key), branchAt(resources.ja.translation, "backend_errors")[code]);
 });
 
-// #1111: the refusal of a field's own save is said under the field, so no notice is shown as well;
-// the kept value is still put back. The same refusal at start-up, which no field waits for, is a notice.
-test("a field that waits for its own save says the refusal itself; otherwise the notice stays", async () => {
-    const fieldErrors = await import("./configs/fieldErrors.ts");
-    const s = await loadBridgeRoutes();
-    const refused = () => s.receiveRoutes({ status: 400, endpoint: "/set/data/lmstudio_url", result: {
-        error_code: "CONNECTION_LMSTUDIO_URL_INVALID", message: "The URL is invalid", data: "http://127.0.0.1:1234/v1",
-    } });
-    fieldErrors.awaitInlineAnswer("/set/data/lmstudio_url");
-    const before = s.notices.length;
-    refused();
-    assert.equal(s.notices.length, before, "no notice for the field's own save");
-    refused();
-    assert.equal(s.notices.length, before + 1, "a refusal no field waits for keeps its notice");
-});
-
-// #1324: every answer that is not a success ends the wait of a field that says its own refusal,
-// whatever its status and whether or not the error handling reads it, so a later refusal on the
-// same endpoint that no field waits for still raises its notice. A success is the field's to end.
-test("an answer of any status but success ends a field's wait, so a later refusal keeps its notice", async () => {
-    const fieldErrors = await import("./configs/fieldErrors.ts");
+// #1111, #1328: the refusal of a field's own save is said under the field, so no notice is shown as
+// well; the kept value is still put back. The field's save names itself (request_id) and says who
+// says its refusal. The same refusal at start-up, or of another save, is a notice.
+test("a field's own save says the refusal itself; any other refusal on the endpoint keeps its notice", async () => {
     const s = await loadBridgeRoutes();
     const endpoint = "/set/data/lmstudio_url";
-    const refused = () => s.receiveRoutes({ status: 400, endpoint, result: {
+    const refused = (request_id?: string) => s.receiveRoutes({ status: 400, endpoint, request_id, result: {
         error_code: "CONNECTION_LMSTUDIO_URL_INVALID", message: "The URL is invalid", data: "http://127.0.0.1:1234/v1",
     } });
-    for (const status of [403, 404, 423, 500]) {
-        fieldErrors.awaitInlineAnswer(endpoint);
-        s.receiveRoutes({ status, endpoint, result: { message: "not done" } });
+    for (const errorPolicy of ["inline", "silent"] as const) {
+        s.requests.begin(`field-${errorPolicy}`, endpoint, undefined, errorPolicy);
         const before = s.notices.length;
-        refused();
-        assert.equal(s.notices.length, before + 1, `a refusal after a ${status} keeps its notice`);
+        refused(`field-${errorPolicy}`);
+        assert.equal(s.notices.length, before, `no notice for a save that is ${errorPolicy}`);
     }
-    // A refused log folder is put back before the error handling, which never reads it.
-    fieldErrors.awaitInlineAnswer("/set/data/path_logs");
-    s.receiveRoutes({ status: 400, endpoint: "/set/data/path_logs", result: { path: "C:/logs", error_code: "PATH_LOGS_NOT_WRITABLE" } });
-    assert.equal(fieldErrors.takeInlineRefusal("/set/data/path_logs"), false, "the early answer ended the wait too");
-    const settle = fieldErrors.awaitInlineAnswer(endpoint);
-    s.receiveRoutes({ status: 200, endpoint, result: "http://127.0.0.1:1234/v1" });
-    assert.equal(fieldErrors.takeInlineRefusal(endpoint), true, "a success leaves the wait to the field");
-    settle();
+    s.requests.begin("notifies", endpoint);
+    let before = s.notices.length;
+    refused("notifies");
+    assert.equal(s.notices.length, before + 1, "a save that leaves its refusal to the notice");
+    s.requests.begin("waiting", endpoint, undefined, "inline");
+    before = s.notices.length;
+    refused();
+    refused("another-save");
+    assert.equal(s.notices.length, before + 2, "a refusal that names no waiting save keeps its notice");
+    refused("waiting");
+    assert.equal(s.notices.length, before + 2, "the field's save is still the field's to say");
 });
 
 test("other backend notifications still resolve their message when received", async () => {

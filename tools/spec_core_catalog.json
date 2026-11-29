@@ -4269,9 +4269,7 @@
     {
       "key": "EXPERIMENTAL_FEATURES",
       "kind": "immediate",
-      "default": {
-        "talk_ai": false
-      }
+      "default": {}
     },
     {
       "key": "TALK_AI_SCREEN_INTERVAL_MS",

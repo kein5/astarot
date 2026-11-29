@@ -1577,8 +1577,8 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "release_channel",
     },
 
-    // Talk AI (#388, experimental feature talk_ai). Changing one of these ends a conversation in
-    // progress (the core stops it), so the page offers them only while none runs.
+    // Talk AI (#388). Changing one of these ends a conversation in progress (the core stops it), so
+    // the page offers them only while none runs.
     {
         Category: "TalkAi",
         Base_Name: "TalkAiProvider",

@@ -13,7 +13,7 @@ export const SETTINGS_MENU_GROUPS: readonly SettingsMenuGroup[] = Object.freeze(
     // What a first conversation needs: translation, speech recognition, VRChat and the captions.
     { id: "conversation", tabs: Object.freeze(["translation", "transcription", "vrchat", "vr"]) },
     // The features that speak, change the voice or read the chatbox, and Talk AI, which listens,
-    // answers by voice and can be shown the screen (#388; it is in the menu only while it is on).
+    // answers by voice and can be shown the screen (#388).
     { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "talk_ai"]) },
     // Set once and seldom changed. The devices are chosen at the first start (#557).
     { id: "comfort", tabs: Object.freeze(["device", "appearance", "hotkeys"]) },
@@ -35,10 +35,14 @@ export const visibleMenuGroups = (isShown: (tab: string) => boolean): SettingsMe
         .filter(group => group.tabs.length > 0);
 
 // Pages that exist only while an experimental feature is on (#969, decision 2): the page, and the
-// feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings.
-export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({ talk_ai: "talk_ai" });
+// feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings
+// (SidebarSection.tsx, SettingBox.tsx). None now: Talk AI's page was one until it graduated with no
+// switch (#388); the next feature on trial with a page of its own goes here.
+export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({});
 
-export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean): boolean => {
-    const feature = FEATURE_TABS[tab];
+// `tabs` is the table above; tests give made-up ones.
+export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean,
+    tabs: Readonly<Record<string, string>> = FEATURE_TABS): boolean => {
+    const feature = tabs[tab];
     return feature === undefined || isFeatureOn(feature);
 };

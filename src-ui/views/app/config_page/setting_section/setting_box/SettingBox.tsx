@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useStore_SelectedConfigTabId } from "@store";
 import { useSettingValue } from "@logics_configs";
 import { isExperimentalFeatureEnabled } from "../../../../../logics/configs/experimentalFeatures.ts";
+import { FEATURE_TABS } from "../../../../../logics/configs/settingsMenu.ts";
 
 import {
     Device, Tts, Rvc,
@@ -21,7 +22,15 @@ import {
 
 export const SettingBox = () => {
     const { currentSelectedConfigTabId } = useStore_SelectedConfigTabId();
-    switch (currentSelectedConfigTabId.data) {
+    const tab = currentSelectedConfigTabId.data;
+    // A page of an experimental feature (settingsMenu.ts, FEATURE_TABS) is drawn only while it is on.
+    const feature = typeof tab === "string" ? FEATURE_TABS[tab] : undefined;
+    const page = settingPage(tab);
+    return feature === undefined ? page : <FeaturePage feature={feature}>{page}</FeaturePage>;
+};
+
+const settingPage = (tab: unknown) => {
+    switch (tab) {
         case "tts": return <Tts />;
         case "rvc": return <Rvc />;
         case "device":
@@ -51,8 +60,9 @@ export const SettingBox = () => {
             return <Vrchat />;
         case "about_vrct":
             return <AboutVrct />;
+        // Talk AI (#388) needs no switch: its conversations ask for consent each time.
         case "talk_ai":
-            return <FeaturePage feature="talk_ai"><TalkAi /></FeaturePage>;
+            return <TalkAi />;
 
         default:
             return null;

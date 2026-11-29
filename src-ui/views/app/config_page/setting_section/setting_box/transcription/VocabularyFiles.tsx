@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useI18n } from "@useI18n";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
+import type { WriteOptions } from "@useStdoutToPython";
 import * as styles from "./VocabularyFiles.css.ts";
 import { Button } from "../../../../../kit/index.ts";
 import { MAX_IMPORT_BYTES, importVocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
@@ -9,8 +11,8 @@ import type { ImportResult, Vocabulary } from "../../../../../../logics/transcri
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 // A request to the core, answered with its reply (useRealtimeASR's send); false when it could not
-// be sent.
-type Send = (endpoint: string, data?: unknown) => Promise<unknown>;
+// be sent. The written-out file waits for its answer (AWAIT_ANSWER).
+type Send = (endpoint: string, data?: unknown, write?: WriteOptions) => Promise<unknown>;
 
 // A file the field gives: its size and its text.
 type PickedFile = { size: number; text: () => Promise<string> };
@@ -76,7 +78,7 @@ export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, s
     };
     const exportFile = async () => {
         setExporting(true);
-        const file = writtenFile(await send("/run/export_vocabulary", vocabulary));
+        const file = writtenFile(await send("/run/export_vocabulary", vocabulary, AWAIT_ANSWER));
         setExporting(false);
         setOutcome(file ? { kind: "exported", file } : { kind: "export_failed" });
     };

@@ -303,7 +303,6 @@ fn talk_service() -> String {
 fn talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server() {
     let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
     let address = talk_service();
-    run.ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true })));
     run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
     run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
     let session = run.ui.ok(
@@ -340,7 +339,6 @@ fn talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server() {
 fn the_switch_is_refused_while_talk_ai_holds_the_microphone_and_works_after() {
     let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
     let address = talk_service();
-    run.ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true })));
     run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
     run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
     let session = run.ui.ok(
@@ -371,7 +369,6 @@ fn the_run_ends_at_once_while_a_switch_and_talk_ai_take_the_microphone() {
     for round in 0..3 {
         let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
         let address = talk_service();
-        run.ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true })));
         run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
         run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
         let session = run.ui.ok(

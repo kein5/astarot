@@ -133,16 +133,18 @@ test("the screen settings offer their choices, and a value saved outside them as
     assert.deepEqual([seconds(500), seconds(1000), seconds(2500)], ["0.5", "1", "2.5"]);
 });
 
-test("the Talk AI page is in the menu only while its feature is on, whatever the usage presets", () => {
+// #388: Talk AI graduated from the experimental features with no switch. Its conversations ask for
+// consent each time; the page is in the menu whatever the usage presets, as it was for whoever had
+// turned the feature on.
+test("the Talk AI page is in the menu whatever the usage presets, with no switch before it", () => {
     assert.ok(SETTINGS_MENU_TABS.includes("talk_ai"));
-    assert.equal(FEATURE_TABS.talk_ai, "talk_ai");
-    assert.ok(EXPERIMENTAL_FEATURES.some(feature => feature.id === "talk_ai"));
-    // Turning it on adds a page: the switch says so in a sentence that stays on screen.
-    assert.equal(experimentalFeatureLeadKey("talk_ai"), "config_page.experimental_features.items.talk_ai.lead");
-    assert.equal(isTabAvailable("talk_ai", () => false), false);
-    assert.equal(isTabAvailable("talk_ai", id => id === "talk_ai"), true);
-    assert.equal(isTabAvailable("translation", () => false), true);
-    // The basic preset shows it too: the user added it by turning the feature on.
+    assert.equal(EXPERIMENTAL_FEATURES.some(feature => feature.id === "talk_ai"), false);
+    // No feature gates its page any more; the table stays for the next feature on trial.
+    assert.equal(FEATURE_TABS.talk_ai, undefined);
+    assert.equal(isTabAvailable("talk_ai", () => false), true);
+    assert.equal(isTabAvailable("talk_ai", () => false, { talk_ai: "first_trial" }), false);
+    assert.equal(isTabAvailable("talk_ai", id => id === "first_trial", { talk_ai: "first_trial" }), true);
+    assert.equal(experimentalFeatureLeadKey("talk_ai"), null);
     assert.ok(ALWAYS_SHOWN_TABS.includes("talk_ai"));
-    assert.equal(isTabShown(["basic"], "talk_ai"), true);
+    for (const picked of [["basic"], ["nonverbal", "voice_changer"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));
 });
