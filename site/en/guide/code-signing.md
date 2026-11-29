@@ -19,7 +19,7 @@ ASTAROT runs on your PC. It does not transfer your information to other networke
 
 ### Usage data
 
-Usage data goes to the developers only if you choose to send it. Before anything is sent, the app shows a notice of what would be sent. Nothing is sent until you choose "Send" there, or turn on "Send usage data" under Settings → "Advanced". "Don't send" keeps it off. "Decide later" sends nothing and asks again at the next start.
+Usage data goes to the developers only if you choose to send it. Before anything is sent, the app shows a notice of what would be sent. Nothing is sent until you choose "Send" there, or turn on "Send usage data" under Settings → "Advanced". Choosing not to send keeps it off. "Decide later" sends nothing and asks again at the next start.
 
 Usage data is a note that the app started, or the kind of an error (its error code). Each carries the app version, the OS and its version, the display language and your PC's hardware. The text and audio of conversations are never sent. [Usage data](./privacy#usage-data) on the Privacy page lists every field.
 
