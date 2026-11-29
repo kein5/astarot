@@ -189,6 +189,7 @@ name = "astarot-audio-routing"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-ops",
  "libc",
  "pipewire",
  "serde_json",
@@ -318,10 +319,9 @@ name = "astarot-speech-server"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
- "libc",
+ "astarot-ops",
  "serde_json",
  "sha2 0.11.1",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -399,7 +399,6 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

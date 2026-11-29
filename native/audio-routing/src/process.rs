@@ -5,7 +5,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use astarot_ops::process::{self as owned, Keep};
+
+/// More than any of the tools prints for one call. Output beyond it is not trusted.
+const OUTPUT_LIMIT: usize = 1 << 20;
 
 /// The environment external processes get. The host application builds it the way
 /// `runtime_paths.external_process_env()` does (without backend-only variables, with
@@ -80,36 +85,17 @@ pub enum RunError {
     Failed,
 }
 
-/// Run `command` to completion within `timeout`, capturing its standard output.
-pub fn run(mut command: Command, timeout: Duration) -> Result<String, RunError> {
-    command.stdout(Stdio::piped());
-    let mut child = command.spawn().map_err(|_| RunError::Spawn)?;
-    let stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(mut stdout) = stdout {
-            use std::io::Read;
-            let _ = stdout.read_to_string(&mut text);
-        }
-        text
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = reader.join();
-                return Err(RunError::Timeout);
-            }
-        }
-    };
-    let text = reader.join().unwrap_or_default();
-    if status.success() {
-        Ok(text)
-    } else {
-        Err(RunError::Failed)
+/// Run `command` to completion within `timeout`, capturing its standard output. It is an
+/// owned child of the calling thread (`astarot_ops::process`); its error stream is the
+/// command's.
+pub fn run(command: Command, timeout: Duration) -> Result<String, RunError> {
+    let output = owned::run(command, Keep::First(OUTPUT_LIMIT), Keep::Nothing, timeout).map_err(|error| match error {
+        owned::RunError::Spawn(_) => RunError::Spawn,
+        owned::RunError::TimedOut | owned::RunError::Cancelled => RunError::Timeout,
+        owned::RunError::Wait(_) => RunError::Failed,
+    })?;
+    if !output.status.success() || output.stdout.truncated {
+        return Err(RunError::Failed);
     }
+    String::from_utf8(output.stdout.bytes).map_err(|_| RunError::Failed)
 }
