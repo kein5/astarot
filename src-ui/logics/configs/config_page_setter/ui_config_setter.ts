@@ -24,7 +24,7 @@ import type { AnySettingDefinition, CategoryApi, ConfigFunctions, SettingCategor
 // failed: the core's default (tools/spec_core_catalog.json), or an empty value where the page waits
 // for the core (a device, a model, a path, a number shown only once known). settingDefaults.test.ts
 // checks it.
-// Tests and tools/spec_catalog.py read these entries as text, so keep their keys in the order written.
+// Tests read these entries as text, so keep their keys in the order written.
 export const SETTINGS_ARRAY = [
     {
         Category: "Device",
