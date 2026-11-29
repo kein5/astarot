@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
+import { useAdvancedSettings } from "@logics_configs";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import * as styles from "./VoiceSettings.css.ts";
@@ -54,6 +55,8 @@ export interface SpeechServersProps {
 export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], needed = false, embedded = false }: SpeechServersProps) => {
     const { t } = useI18n();
     const { settings, state, devices, builds, pending, error, send, updateError } = useSpeechServers();
+    // Whether the launch starts the servers the switches would start (#1154); off by default.
+    const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
     // Saves by itself (#1111, decided 3): a choice at once, a path when focus leaves the form or on Enter.
     const form = useSettingsDraft(settings, error, updateError, {
         write: value => send("/set/data/speech_server_settings", value) });
@@ -223,6 +226,13 @@ export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], 
                 </fieldset>;
             })}
         </form>}
+        {/* One choice for every bundled server, on the speech recognition and the TTS pages alike.
+            It saves at once, so it sits outside the servers' form, and a running server does not
+            hold it back: it is read at the next launch. */}
+        <HintCheck className={styles.checkLabel} label={t("speech_servers.start_at_launch")}
+            description={t("speech_servers.start_at_launch_help")} boxClassName={styles.fieldCheck}
+            checked={atLaunch.data === true} disabled={atLaunch.state === "pending"}
+            aria-busy={atLaunch.state === "pending"} onChange={() => toggleStartSpeechServersAtLaunch()} />
         <div className={`${styles.actions} ${styles.control_column}`}>
             <Button disabled={dirty || saving} onClick={() => { send("/get/data/speech_server_settings"); send("/get/data/speech_server_state"); }}>{t("speech_servers.reload")}</Button>
         </div>

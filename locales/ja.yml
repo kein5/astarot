@@ -1793,7 +1793,7 @@ speech_servers:
     model_set: "モデル設定済み"
     model_unset: "モデル未設定"
     title: "同梱speech.cppサーバー"
-    help: "利用許諾のあるGGUFモデルを指定するか、既定モデルを取得します。保存してもモデルは読み込まれず、サーバーは機能が使うときに起動します。ASRにはVADモデルも必要です。声ファイルは声名「custom」で使えます。TTSサーバーを止めると読み上げ待ちは消えます。アプリを再起動するとすべて停止します。"
+    help: "利用許諾のあるGGUFモデルを指定するか、既定モデルを取得します。保存してもモデルは読み込まれず、サーバーは機能が使うときに起動します。ASRにはVADモデルも必要です。声ファイルは声名「custom」で使えます。TTSサーバーを止めると読み上げ待ちは消えます。アプリを再起動するとすべて停止します。事前起動をオンにすると、起動時にまた起動します。"
     japanese: "日本語TTS"
     multilingual: "多言語TTS"
     asr: "ASR + VAD"
@@ -1816,6 +1816,9 @@ speech_servers:
     low_latency_ready: "低遅延待機中"
     low_latency_failed: "エラーのため低遅延待機を停止しました。通常のTTSは利用できます。再試行するにはサーバーを再起動してください。"
     low_latency_stopped: "低遅延待機は停止中"
+    # Whether the launch starts the servers the switches would start, before any of them (#1154).
+    start_at_launch: "起動時にASR・TTSサーバーを事前起動"
+    start_at_launch_help: "ASTAROTの起動時に、設定済みの機能が使う同梱サーバーを先に起動します。最初にスイッチを入れたとき、モデルの読み込みを待たずに済みます。機能のスイッチはオンになりません。サーバーは、その機能のスイッチを入れてから切ると止まります。動いている間は、そのサーバーのモデルと推論デバイスを変えられません。モデルの読み込みにはメモリとGPUを使うので、その日に使わない機能の分も使います。次の起動から有効です。"
     auto: "自動"
     cpu: "CPU"
     gpu: "GPU"

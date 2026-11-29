@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady, useNotificationStatus } from "@logics_common";
 import { useExperimentalFeatures, useOthers } from "@logics_configs";
 import { useAppUpdate } from "../../../logics/common/useAppUpdate";
+import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
 // Rust says this when an update stopped the backend for the installer and the installer did not
 // start (src-tauri/src/app_update.rs): the app restarts a few seconds later as it was (#561).
@@ -28,20 +28,13 @@ export const AppUpdateController = () => {
     // the installer raised the "stopped unexpectedly" notice; that one goes, as the restart answers it.
     const { t } = useI18n();
     const { showNotification_Error, dismissNotification } = useNotificationStatus();
-    // The listener lives as long as the window, so it reads the latest of these. react-i18next
+    // The listener lives as long as the window, and runs the latest render's handler. react-i18next
     // fixes t to the language it was drawn in, and the first drawing comes before the saved UI
     // language: a t kept from then would say the notice in the system's language.
-    const latest = useRef({ t, showNotification_Error, dismissNotification });
-    latest.current = { t, showNotification_Error, dismissNotification };
-    useEffect(() => {
-        let stop: (() => void) | null = null, gone = false;
-        listen(UPDATE_RESTARTING_EVENT, () => {
-            const { t, showNotification_Error, dismissNotification } = latest.current;
-            dismissNotification("backend_stopped");
-            showNotification_Error(t("app_update.restarting_after_failure"), { hide_duration: null, category_id: "app_update_restarting" });
-        }).then(unlisten => { if (gone) unlisten(); else stop = unlisten; }).catch(() => {});
-        return () => { gone = true; stop?.(); };
-    }, []);
+    useTauriListener(UPDATE_RESTARTING_EVENT, () => {
+        dismissNotification("backend_stopped");
+        showNotification_Error(t("app_update.restarting_after_failure"), { hide_duration: null, category_id: "app_update_restarting" });
+    }, { onError: () => {} });
 
     useEffect(() => {
         if (!ready || !enabled || checkedThisRun) return;

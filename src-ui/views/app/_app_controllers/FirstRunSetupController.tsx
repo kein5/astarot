@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { Dispatch, MouseEvent, ReactNode, SetStateAction } from "react";
+import { useEffect, useId, useState } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { resolveErrorText } from "../../../logics/errors/errorText.ts";
@@ -16,20 +16,21 @@ import { useSetupNeeds } from "../../../logics/main/useSetupNeeds";
 import { downloadProgress } from "../../../logics/main/setupNeeds";
 import { useFirstRunSetup } from "../../../logics/setup/useFirstRunSetup";
 import { useRecognitionState } from "../../../logics/setup/useRecognitionState";
-import { setupPlan, planModels, onPcModels, nextAction, stepState, recommendedRecognizer, setupSources, missingRecognition } from "../../../logics/setup/firstRunSetup.ts";
+import { setupPlan, planModels, onPcModels, stepState, recommendedRecognizer, setupSources, missingRecognition } from "../../../logics/setup/firstRunSetup.ts";
 import type { SetupSources } from "../../../logics/setup/firstRunSetup.ts";
 import type { RecognitionState, RunView, SetupEntry, SetupStep } from "../../../logics/setup/firstRunSetup.ts";
-import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationNext, translationOffer } from "../../../logics/setup/translationSetup.ts";
+import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationOffer } from "../../../logics/setup/translationSetup.ts";
 import type { TranslationOffer } from "../../../logics/setup/translationSetup.ts";
 import { SKIP, SPEECH_TARGETS, chosenEntry, featureOutcome, modelChoices, recommendedSpeech, settled as isSettled, switchesToLead } from "../../../logics/setup/setupChoices.ts";
 import { useSetupLeads } from "../../../logics/setup/useSetupLeads";
 import type { FeatureView, SetupFeature } from "../../../logics/setup/setupChoices.ts";
-import { canStart, restrictionsOf, startRequest } from "../../../logics/voice/modelRestrictions";
+import { canStart, restrictionsOf } from "../../../logics/voice/modelRestrictions";
 import { familyLabel } from "../../../logics/voice/modelCatalog";
 import { hardwareWarning, translationDeviceMode } from "../../../logics/voice/modelHardwareWarning";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
-import { weightRequest } from "../../../logics/configs/ctranslate2License";
-import type { WeightRequest } from "../../../logics/configs/ctranslate2License";
+import { ACTIVE, UNDER_WAY } from "../../../logics/setup/setupRuns.ts";
+import type { ModelRun, SetupRun } from "../../../logics/setup/setupRuns.ts";
+import { useModelRunner, useRunner, useSetupRuns } from "../../../logics/setup/useSetupRuns.ts";
 import { useVrchatPresence } from "../others/vrchat_presence/VrchatPresence";
 import type { VrchatPresenceState } from "../others/vrchat_presence/VrchatPresence";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
@@ -42,7 +43,6 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Item, ItemActi
     ItemMedia, ItemTitle, Progress, Select, SelectOptGroup, SelectOption } from "../../kit/index.ts";
 import type { ItemState } from "../../kit/index.ts";
 
-const ACTIVE: readonly unknown[] = ["queued", "downloading", "verifying", "cancelling"];
 const finiteNumber = (value: unknown): value is number => Number.isFinite(value);
 // GiB with two decimals; a file under 0.1 GiB (the VAD model) in MiB, so it never reads "0.00 GiB".
 const gib = (value: number) => value < 0.1 * 1073741824 ? `${(value / 1048576).toFixed(1)} MiB` : `${(value / 1073741824).toFixed(2)} GiB`;
@@ -65,7 +65,8 @@ const gib = (value: number) => value < 0.1 * 1073741824 ? `${(value / 1048576).t
 // "Try again" continues from the run that failed. Each run is derived from the saved settings and
 // the download state (firstRunSetup.ts, translationSetup.ts), so a failed step stops it there and
 // "Try again" continues from the first step not done. Downloads are verified before they are
-// applied, so a failure keeps the previous settings (#517).
+// applied, so a failure keeps the previous settings (#517). The runs, their order and what sends
+// their requests are in setupRuns.ts and useSetupRuns.ts (#1335); this dialog draws them.
 //
 // "Later" and Escape put it away; downloads already started go on. "Done" and "Stop highlighting"
 // end the suggestion: the first screen's line to it no longer stands out.
@@ -79,43 +80,6 @@ const gib = (value: number) => value < 0.1 * 1073741824 ? `${(value / 1048576).t
 // It is drawn as shadcn/ui's Dialog with its parts, and what was found as an Item list: each
 // row has a mark that tells at a glance whether it is ready or needs the user, the name, what was
 // found in words, and its action under them (FirstRunSetupController.css.ts).
-
-// A model step of the plan.
-type ModelStep = Extract<SetupStep, { kind: "model" }>;
-
-// How far a run has come. queued: started with the others under the one consent, waiting for the
-// run before it to be done; the runners leave it alone.
-type RunPhase = "queued" | "running" | "done" | "failed";
-const UNDER_WAY: readonly unknown[] = ["queued", "running"];
-
-// One run: the plan fixed at the consent with the catalog version it was shown for, what it has
-// asked for so far, and how it ended. A new id each time it starts running, "Try again" included.
-interface SetupRun {
-    id: number;
-    phase: RunPhase;
-    plan: SetupStep[];
-    version: unknown;
-    started: Readonly<Record<string, string | null>>;
-    applied: readonly string[];
-    sentServer: boolean;
-    failure: { step: number; code: string } | null;
-}
-
-// One run of a one-model section's preparation (the translation's and the text to speech's,
-// translationSetup.ts): what the consent was given for (the model, whether the choice changes)
-// with the catalog version and the restrictions acknowledged, and how far it has come.
-// switched: it has asked to select the model.
-interface ModelRun {
-    id: number;
-    phase: RunPhase;
-    offer: TranslationOffer;
-    version: unknown;
-    acknowledged: readonly string[];
-    started: string | null | undefined;
-    applied: readonly string[];
-    switched: boolean;
-    failure: string | null;
-}
 
 export const FirstRunSetupController = () => {
     const { t, i18n } = useI18n();
@@ -154,7 +118,9 @@ export const FirstRunSetupController = () => {
     const recognitionValue = recognitionChoice ?? recommendedRecognition?.id ?? null;
     const recognitionSkipped = recognitionValue === SKIP;
     const [consent, setConsent] = useState(false);
-    const [run, setRun] = useState<SetupRun | null>(null);
+    // The runs of the preparation, one after another (useSetupRuns.ts).
+    const runs = useSetupRuns();
+    const { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun } = runs;
     const draftPlan = recognitionSkipped ? null
         : setupPlan({ catalog: downloads.catalog, language, engine, server, paths, asr: chosenEntry(recognitionChoices, recognitionValue),
             sources, downloaded: downloads.state.downloaded });
@@ -177,7 +143,6 @@ export const FirstRunSetupController = () => {
     const translationChoices = modelChoices(downloads.catalog, ["translation"], defaultTranslation?.id);
     const [translationChoice, setTranslationChoice] = useState<string | null>(null);
     const translationValue = translationChoice ?? defaultTranslation?.id ?? null;
-    const [translationRun, setTranslationRun] = useState<ModelRun | null>(null);
     const translationOffered = translationRun?.offer ?? (translationNeed && translationValue !== SKIP
         ? translationOffer(downloads.catalog, currentSelectedCTranslate2WeightType.data, downloadedWeights, chosenEntry(translationChoices, translationValue))
         : null);
@@ -191,7 +156,6 @@ export const FirstRunSetupController = () => {
     const recommendedVoice = recommendedSpeech(downloads.catalog, language);
     const speechChoices = modelChoices(downloads.catalog, SPEECH_TARGETS, recommendedVoice?.id);
     const [speechChoice, setSpeechChoice] = useState<string>(SKIP);
-    const [speechRun, setSpeechRun] = useState<ModelRun | null>(null);
     const speechEntry = chosenEntry(speechChoices, speechChoice);
     const speechOffered = speechRun?.offer ?? (speechEntry
         ? { weight: speechEntry.id, name: speechEntry.name, entry: speechEntry, switches: false, restrictions: restrictionsOf(speechEntry) } : null);
@@ -207,16 +171,6 @@ export const FirstRunSetupController = () => {
     // The acknowledgements of the license restrictions of the translation's and the text to speech's
     // models, each taken with the one consent (#411).
     const [acknowledged, setAcknowledged] = useState<Record<ModelWords, readonly string[]>>({ translation: [], speech: [] });
-    // The runs go one after another, as the downloads do: the first one queued starts once none is
-    // running, unless one failed or was stopped, which holds the rest until "Try again".
-    useEffect(() => {
-        const runs = [run, translationRun, speechRun];
-        if (runs.some(item => item?.phase === "running" || item?.phase === "failed")) return;
-        const next = runs.findIndex(item => item?.phase === "queued");
-        if (next === 0) setRun(promoted);
-        else if (next === 1) setTranslationRun(promoted);
-        else if (next === 2) setSpeechRun(promoted);
-    }, [run?.phase, translationRun?.phase, speechRun?.phase]);
 
     if (!open) return null;
     const running = run?.phase === "running";
@@ -242,12 +196,9 @@ export const FirstRunSetupController = () => {
     const recognitionDone = recognitionReady;
 
     // What the one "Start preparation" starts: each feature with something chosen and not started.
-    // A run under way or held by a failure starts nothing new until it is over.
-    const runs = [run, translationRun, speechRun];
-    const underWay = runs.some(item => UNDER_WAY.includes(item?.phase));
-    const failedRun = runs.some(item => item?.phase === "failed");
-    // A run going: the ways to the settings wait for it. A failure or a stop that holds the rest does not.
-    const anyRunning = runs.some(item => item?.phase === "running");
+    // A run under way or held by a failure starts nothing new until it is over. A run going: the
+    // ways to the settings wait for it. A failure or a stop that holds the rest does not.
+    const { underWay, failed: failedRun, running: anyRunning } = runs;
     const recognitionWork = recognitionShown && !recognitionDone && !recognitionSkipped && !run && !!draftPlan?.length;
     const translationWork = !!translationNeed && !translationRun && !!translationOffered;
     const speechWork = !speechReadyBefore && !speechRun && !!speechOffered;
@@ -271,47 +222,20 @@ export const FirstRunSetupController = () => {
         && (!speechWork || !speechOffered || offerReady(speechOffered, acknowledged.speech));
     const begin = () => {
         if (!canBegin) return;
-        const version = downloads.catalog?.catalog_version;
-        // The first run starts, the others wait for it (the effect above starts each in turn).
-        let first = true;
-        const phase = (): RunPhase => { const value = first ? "running" : "queued"; first = false; return value; };
-        const modelRun = (offer: TranslationOffer, ticked: readonly string[]): ModelRun => ({ id: newRunId(), phase: phase(), offer, version,
-            acknowledged: ticked, started: undefined, applied: [], switched: false, failure: null });
-        if (recognitionWork && draftPlan) setRun({ id: newRunId(), phase: phase(), plan: draftPlan, version,
-            started: {}, applied: [], sentServer: false, failure: null });
-        if (translationWork && translationOffered) setTranslationRun(modelRun(translationOffered, acknowledged.translation));
-        if (speechWork && speechOffered) setSpeechRun(modelRun(speechOffered, acknowledged.speech));
+        // The first run starts, the others wait for it (useSetupRuns starts each in turn).
+        runs.begin({
+            version: downloads.catalog?.catalog_version,
+            recognition: recognitionWork && draftPlan ? draftPlan : null,
+            translation: translationWork && translationOffered ? { offer: translationOffered, acknowledged: acknowledged.translation } : null,
+            speech: speechWork && speechOffered ? { offer: speechOffered, acknowledged: acknowledged.speech } : null,
+        });
         // A consent is for the models it was shown with: what is chosen later asks again.
         setConsent(false);
         setAcknowledged({ translation: [], speech: [] });
     };
-    // Each run has its own id, so the error watch below starts over with it.
-    const retry = () => {
-        if (run?.phase === "failed") setRun(previous => previous && { ...previous, id: newRunId(), phase: "running",
-            started: {}, applied: [], sentServer: false, failure: null });
-        else if (translationRun?.phase === "failed") setTranslationRun(retried);
-        else if (speechRun?.phase === "failed") setSpeechRun(retried);
-    };
-    const stopRecognition = () => {
-        // A recognition run that runs has its plan.
-        if (!plan) return;
-        const step = plan.find((item): item is ModelStep => item.kind === "model" && ACTIVE.includes(downloads.state.jobs[item.entry.id]?.phase));
-        const job = step && downloads.state.jobs[step.entry.id];
-        if (step && job && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: step.entry.id, job_id: job.job_id });
-        else setRun(previous => previous && { ...previous, phase: "failed", failure: { step: plan.findIndex((_, i) => stepState(plan, i, view, null) !== "done"), code: "stopped" } });
-    };
-    const stopModel = (item: ModelRun, set: Dispatch<SetStateAction<ModelRun | null>>) => {
-        const entry = item.offer.entry;
-        const job = entry ? downloads.state.jobs[entry.id] : undefined;
-        if (entry && job && ACTIVE.includes(job.phase) && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: entry.id, job_id: job.job_id });
-        else set(previous => previous && { ...previous, phase: "failed", failure: "stopped" });
-    };
+    const retry = runs.retry;
     // Stop holds the runs still queued: "Try again" continues with them.
-    const stop = () => {
-        if (running) stopRecognition();
-        else if (translationRun?.phase === "running") stopModel(translationRun, setTranslationRun);
-        else if (speechRun?.phase === "running") stopModel(speechRun, setSpeechRun);
-    };
+    const stop = () => runs.stop(downloads, view);
     const acknowledge = (words: ModelWords, kind: string, checked: boolean) => setAcknowledged(previous => ({ ...previous,
         [words]: checked ? [...previous[words].filter(item => item !== kind), kind] : previous[words].filter(item => item !== kind) }));
     const choiceLabel = t("first_run_setup.choice.label");
@@ -389,12 +313,6 @@ export const FirstRunSetupController = () => {
     </div>;
 };
 
-// A queued run that starts, and a failed run that starts again, each with a new id.
-const promoted = <T extends { id: number; phase: RunPhase }>(previous: T | null): T | null =>
-    previous && previous.phase === "queued" ? { ...previous, id: newRunId(), phase: "running" } : previous;
-const retried = (previous: ModelRun | null): ModelRun | null => previous && { ...previous, id: newRunId(), phase: "running",
-    started: undefined, applied: [], switched: false, failure: null };
-
 // What to do on the main screen once the setup is settled (#955): for each feature, its switch to
 // turn on when it was prepared, or that it is not used now and its switch can stay off. The rows
 // are drawn as the findings' quiet list: a mark, the feature's name, then the words.
@@ -416,125 +334,6 @@ const NextSteps = ({ features }: { features: Record<SetupFeature, FeatureView> }
             })}
         </ItemGroup>
     </section>;
-};
-
-let runCount = 0;
-const newRunId = () => ++runCount;
-
-// An error counts for a run only once it was clear during that run: every request clears the
-// error before it is sent, so an error left from before the run is not this run's, while the
-// same code coming back after a retry is.
-const useRunError = (runId: number | undefined, active: boolean, error: string | null): string | null => {
-    const watch = useRef<{ runId: number | null | undefined; clear: boolean }>({ runId: null, clear: false });
-    if (watch.current.runId !== runId) watch.current = { runId, clear: false };
-    if (active && !error) watch.current.clear = true;
-    return active && watch.current.clear && error ? error : null;
-};
-
-// Sends the next request of a run, once each, and records how the run ends.
-interface RunnerProps {
-    run: SetupRun | null;
-    setRun: Dispatch<SetStateAction<SetupRun | null>>;
-    view: RunView;
-    downloads: ReturnType<typeof useModelDownloads>;
-    realtime: ReturnType<typeof useRealtimeASR>;
-    setSelectedTranscriptionEngine: ReturnType<typeof useTranscription>["setSelectedTranscriptionEngine"];
-}
-const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedTranscriptionEngine }: RunnerProps) => {
-    const sent = useRef(new Set<string | null>());
-    const running = run?.phase === "running";
-    const action = running ? nextAction(run.plan, view) : null;
-    const key = action && run && JSON.stringify([run.id, action.kind, "entry" in action ? action.entry.id : null, "jobId" in action ? action.jobId : null]);
-    // A refused request (consent, catalog changed, busy, a server running) stops the run with its reason.
-    const downloadError = useRunError(run?.id, running, downloads.error);
-    const realtimeError = useRunError(run?.id, running && run.sentServer, realtime.error);
-    useEffect(() => {
-        if (!running) { sent.current.clear(); return; }
-        const failAt = (code: string) => setRun(previous => previous && {
-            ...previous, phase: "failed",
-            failure: { step: previous.plan.findIndex((_, i) => stepState(previous.plan, i, view, null) !== "done"), code } });
-        if (downloadError) return failAt(downloadError);
-        if (realtimeError) return failAt(realtimeError);
-        if (!action || action.kind === "wait") return;
-        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
-        if (action.kind === "failed") {
-            setRun(previous => previous && { ...previous, phase: "failed", failure: { step: action.step, code: action.code } });
-            return;
-        }
-        if (sent.current.has(key)) return;
-        sent.current.add(key);
-        if (action.kind === "start") {
-            setRun(previous => previous && { ...previous, started: { ...previous.started, [action.entry.id]: view.jobs[action.entry.id]?.job_id ?? null } });
-            // A model on the PC is checked, not downloaded: no consent is asked for it (#1263, #1308 S-6).
-            if (action.onPc) downloads.send("/run/check_model_download", { id: action.entry.id, catalog_version: run.version });
-            else downloads.send("/run/start_model_download", { id: action.entry.id, consent: true, catalog_version: run.version });
-        } else if (action.kind === "apply") {
-            setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });
-            downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected: action.expected,
-                ...(action.source && { source: action.source }) });
-        } else if (action.kind === "server") {
-            if (!realtime.settings) { sent.current.delete(key); return; }
-            setRun(previous => previous && { ...previous, sentServer: true });
-            realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
-        } else if (action.kind === "engine") {
-            Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
-        }
-    }, [running, key, downloadError, realtimeError]);
-};
-
-// Sends the translation run's next request, once each, and records how it ends (#936).
-// Sends a one-model run's next request, once each, and records how it ends (#936, #955).
-interface ModelRunnerProps {
-    run: ModelRun | null;
-    setRun: Dispatch<SetStateAction<ModelRun | null>>;
-    // The setup no longer needs the model.
-    ready: boolean;
-    // The offered model is on the PC.
-    modelReady: boolean;
-    downloads: ReturnType<typeof useModelDownloads>;
-    // Selects the translation model (/set/data/selected_ctranslate2_weight_type), with the consent
-    // to its restricted license when one was acknowledged. The text to speech selects nothing.
-    select?: (request: WeightRequest) => unknown;
-    // What the settings hold where the download goes: nothing for a model found by its catalog id
-    // (the translation's), the profile's path for a text-to-speech model.
-    expected: Record<string, string>;
-}
-const useModelRunner = ({ run, setRun, ready, modelReady, downloads, select, expected }: ModelRunnerProps) => {
-    const sent = useRef(new Set<string | null>());
-    const running = run?.phase === "running";
-    const entry = run?.offer.entry ?? null;
-    const job = entry ? downloads.state.jobs[entry.id] : undefined;
-    const action = running ? translationNext({ job, started: run.started, applied: run.applied, ready, modelReady,
-        switches: run.offer.switches, switched: run.switched }) : null;
-    const key = action && run && JSON.stringify([run.id, action.kind, "jobId" in action ? action.jobId : null]);
-    const downloadError = useRunError(run?.id, running, downloads.error);
-    useEffect(() => {
-        if (!running || !run) { sent.current.clear(); return; }
-        if (downloadError) { setRun(previous => previous && { ...previous, phase: "failed", failure: downloadError }); return; }
-        if (!action || action.kind === "wait") return;
-        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
-        if (action.kind === "failed") { setRun(previous => previous && { ...previous, phase: "failed", failure: action.code }); return; }
-        if (sent.current.has(key)) return;
-        sent.current.add(key);
-        if (action.kind === "switch") {
-            if (!select) return;
-            // As the recognition's section selects its engine: the model is on the PC, so the choice can change.
-            setRun(previous => previous && { ...previous, switched: true });
-            const accepted = run.offer.restrictions.length > 0 && run.offer.restrictions.every(kind => run.acknowledged.includes(kind));
-            Promise.resolve(select(weightRequest(run.offer.weight, accepted))).then(result => {
-                if (result === false) setRun(previous => previous && { ...previous, phase: "failed", failure: "backend_unavailable" });
-            });
-        } else if (!entry) {
-            return;
-        } else if (action.kind === "start") {
-            setRun(previous => previous && { ...previous, started: job?.job_id ?? null });
-            downloads.send("/run/start_model_download", startRequest({ id: entry.id, catalog_version: String(run.version ?? ""),
-                restrictions: entry.restrictions }, run.acknowledged));
-        } else {
-            setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });
-            downloads.send("/run/apply_model_download", { id: entry.id, job_id: action.jobId, expected });
-        }
-    }, [running, key, downloadError]);
 };
 
 // The model a section prepares, chosen in the setup (#955): one file per model, the recommended

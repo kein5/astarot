@@ -42,7 +42,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
             useCopyToClipboard: () => ({ copyToClipboard: (text: string) => copies.push(text) }), useComputeMode: () => ({ currentComputeMode: { data: "cpu" } }),
             useUpdateSoftware: () => ({}), useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: updating } }) },
     });
-    const boundary = runtime.render(errorModule.AppErrorBoundary, {});
+    const boundary = runtime.render(errorModule.AppErrorBoundary, { closes: "app" });
     const error = { stack: "TypeError: untranslated diagnostic\n at component (app.js:20)" };
     const fallback = boundary.props.fallbackRender({ error });
     const tree = fallback.type(fallback.props);

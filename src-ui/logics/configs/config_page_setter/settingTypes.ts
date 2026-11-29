@@ -287,6 +287,8 @@ export interface SettingValues {
     ObsBrowserSourceFontOutlineColor: string;
     // The RVC conversion's block in ms (#531).
     RvcBlockMs: number;
+    // Whether the launch starts the bundled speech servers before any switch (#1154).
+    StartSpeechServersAtLaunch: boolean;
 
     // ExperimentalFeatures
     ExperimentalFeatures: ExperimentalFeatureValues;

@@ -286,9 +286,22 @@ const settingsOpeners = (async () => ({
     useIsOpenedConfigPage: await buildModule(new URL("../common/useIsOpenedConfigPage.ts", import.meta.url)),
     showSetting: await buildModule(new URL("../common/showSetting.ts", import.meta.url)),
 }))();
+// The hooks every window listens and reads with (#1337), unless the test hands in its own: the real
+// ones, run on the test's React (its hooks runtime) and its Tauri events, so a test drives a
+// window's listeners through the listen it gave, as when the window called listen itself.
+// Built when a test first loads a module, not when a test file imports the harness: a file that
+// ends before building them would leave them loading after its environment is gone.
+let windowHooksBuilt: Promise<{ useTauriListener: Awaited<ReturnType<typeof buildModule>>; useLatestAsync: Awaited<ReturnType<typeof buildModule>> }> | null = null;
+const windowHooks = () => windowHooksBuilt ??= (async () => ({
+    useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
+    useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
+}))();
+// A test that gave no Tauri events: a listener to an event by its name cannot be set up, and says so
+// as one that Tauri refused does.
+const noTauriEvents = { listen: async () => { throw new TypeError("The test gave no @tauri-apps/api/event"); } };
 const named = (name: string, module: string) => new RegExp(`(^|/)${module}(\\.[jt]sx?)?$`).test(name);
 const sharedModule = (name: string, dependencies: Record<string, unknown>,
-    openers: Awaited<typeof settingsOpeners>): unknown => {
+    openers: Awaited<typeof settingsOpeners>, hooksOfWindows: Awaited<ReturnType<typeof windowHooks>>): unknown => {
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
@@ -296,6 +309,14 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    if (named(name, "useTauriListener") || named(name, "useLatestAsync")) {
+        const built = named(name, "useTauriListener") ? hooksOfWindows.useTauriListener : hooksOfWindows.useLatestAsync;
+        return run(built, dependency => {
+            if (dependency === "react") return dependencies.react;
+            if (dependency === "@tauri-apps/api/event") return dependencies[dependency] ?? noTauriEvents;
+            throw new Error(`Unexpected dependency: ${dependency}`);
+        });
+    }
     if (!named(name, "useOpenSettings") && !named(name, "showSetting")) return undefined;
     // A stand-in the test gave for a module of that name, wherever it imported it from.
     const given = (module: string) => Object.entries(dependencies).find(([key]) => named(key, module))?.[1];
@@ -326,6 +347,7 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
     // Vite builds the source into a function of require and exports (harnessModules.ts).
     const built = await buildModule(url);
     const openers = await settingsOpeners;
+    const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) }, [HOT_DEPENDENCY]: undefined, ...imports };
@@ -345,7 +367,7 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         const base = name.replace(/\.[jt]sx?$/, "");
         const alias = [base, `${base}.js`, `${base}.jsx`, `${base}.ts`, `${base}.tsx`].find(key => key in dependencies);
         if (alias !== undefined && /^\.\.?\//.test(name)) return dependencies[alias];
-        const shared = /^\.\.?\//.test(name) ? sharedModule(name, dependencies, openers) : undefined;
+        const shared = /^\.\.?\//.test(name) ? sharedModule(name, dependencies, openers, hooksOfWindows) : undefined;
         if (shared !== undefined) return shared;
         throw new Error(`Unexpected dependency: ${name}`);
     };
