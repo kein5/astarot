@@ -165,6 +165,29 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         commands = [line.strip() for line in keyed[0]["run"].splitlines() if "bencher " in line]
         assert commands and all(re.search(r"(^|\s)bencher measure (view|update|create|list) ", command)
                                 for command in commands), commands
+    elif workflow.name == "scorecard.yml":
+        # OpenSSF Scorecard publishes its results for the README badge. The Scorecard API accepts
+        # them only from a workflow that keeps its rules (ossf/scorecard-action's "Workflow
+        # Restrictions"), so these pin them: no env or defaults, read-only at the top, id-token in
+        # the one job, a runner label from the API's list, and only its four actions, no run step.
+        # The API also takes the default branch only, and the job runs nowhere else.
+        assert set(document["on"]) == {"branch_protection_rule", "push", "schedule", "workflow_dispatch"}
+        assert document["on"]["push"] == {"branches": ["develop"]}
+        assert document["permissions"] == {"contents": "read"}
+        assert "env" not in document and "defaults" not in document
+        assert set(document["jobs"]) == {"analysis"}
+        job = document["jobs"]["analysis"]
+        assert job["permissions"] == {"security-events": "write", "id-token": "write",
+                                      "contents": "read", "actions": "read"}
+        assert job["if"] == "github.repository == 'kein5/astarot' && github.ref == 'refs/heads/develop'"
+        assert job["runs-on"] == "ubuntu-latest"
+        for key in ("env", "defaults", "container", "services"):
+            assert key not in job, key
+        assert [step["uses"].split("@")[0] for step in job["steps"]] == [
+            "actions/checkout", "ossf/scorecard-action", "actions/upload-artifact", "github/codeql-action/upload-sarif"]
+        assert job["steps"][0]["with"]["persist-credentials"] == "false"
+        assert job["steps"][1]["with"] == {"results_file": "results.sarif", "results_format": "sarif",
+                                           "publish_results": "true"}
     elif workflow.name in ATTESTING_JOBS:
         # The candidate job signs build provenance (second security audit SEC-04): only that job
         # gets id-token and attestations, and only a manual run uses them.
