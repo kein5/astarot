@@ -490,6 +490,17 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
         thread::sleep(Duration::from_millis(10));
     }
     ui.ok("/run/resume_voice", None);
+    // A resume keeps the speech bus closed until the route confirms it (voice_route.rs), and an
+    // answer that comes before then goes quiet as a muted one: the next answer waits for it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let route = ui.ok("/get/data/voice_route", None);
+        if route["requested_muted"] == false && route["pending"] == false {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the resume is confirmed");
+        thread::sleep(Duration::from_millis(10));
+    }
     answer.send("heard").unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while played() == 0 {
