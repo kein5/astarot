@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-11-29T01:54:18Z",
-  "commit": "8d19f432a74c09de121be41d1737e8a6ce7848f9",
-  "workflow_run_id": 46202315889,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46202315889",
+  "updated_at": "2026-11-29T02:45:45Z",
+  "commit": "525bf1019e5f47678f30d5a48ddfb537453fba33",
+  "workflow_run_id": 46204453384,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46204453384",
   "ui": {
     "lines": {
-      "covered": 15363,
-      "total": 16835,
-      "pct": 91.25
+      "covered": 15411,
+      "total": 16883,
+      "pct": 91.28
     },
     "unit": {
       "passed": true,
-      "files": 151,
-      "tests": 1492,
+      "files": 152,
+      "tests": 1496,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 183,
-      "tests": 1462,
+      "files": 185,
+      "tests": 1466,
       "failed": 0
     },
     "other": {
@@ -29,24 +29,24 @@
     }
   },
   "rust_coverage": {
-    "covered": 52467,
-    "count": 65384,
-    "pct": 80.24,
-    "measured_crates": 17
+    "covered": 35115,
+    "count": 46159,
+    "pct": 76.07,
+    "measured_crates": 16
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "core-integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "commit-conventions": "success",
       "crates (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
       "integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "integration (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "headless (windows-latest)": "success",
+      "crates (windows-latest)": "success",
+      "headless (ubuntu-latest)": "success",
+      "commit-conventions": "success",
       "rust-coverage": "success"
     },
     "src_tauri_passed": null,
