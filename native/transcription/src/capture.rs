@@ -170,7 +170,7 @@ pub fn start_until_audio(
         }),
     };
     let mut capture = make(callbacks);
-    capture.start().map_err(|error| error.code)?;
+    capture.start().map_err(|error| error.code().to_owned())?;
     let outcome = {
         let (state, changed) = &*opening;
         let state = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -244,17 +244,17 @@ mod windows_capture {
         // speaker plays nothing; the recorder (a device) hears only what is played, as in Python.
         let fill_silence = matches!(target, Target::Endpoint(_));
         let (capture, _) = DeviceCapture::start(device, source == Source::Speaker, fill_silence, timeout, deliver, on_error)
-            .map_err(|error| error.code)?;
+            .map_err(|error| error.code().to_owned())?;
         Ok(Box::new(Wasapi(capture)))
     }
 
     pub fn endpoints(source: Source) -> Result<Vec<(Endpoint, String)>, String> {
-        let rows = astarot_audio_routing::wasapi::enumerate_endpoints(source.as_str()).map_err(|e| e.code)?;
+        let rows = astarot_audio_routing::wasapi::enumerate_endpoints(source.as_str()).map_err(|e| e.code().to_owned())?;
         Ok(rows.into_iter().map(|row| (row.endpoint, row.label)).collect())
     }
 
     pub fn default_endpoint(source: Source) -> Result<Endpoint, String> {
-        astarot_audio_routing::wasapi::default_endpoint(source.as_str()).map_err(|e| e.code)
+        astarot_audio_routing::wasapi::default_endpoint(source.as_str()).map_err(|e| e.code().to_owned())
     }
 }
 
@@ -346,7 +346,7 @@ mod tests {
     impl astarot_audio_routing::windows_route::Capture for Scripted {
         fn start(&mut self) -> astarot_audio_routing::Result<()> {
             if let Some(code) = self.start {
-                return Err(astarot_audio_routing::Error::runtime(code));
+                return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::from_wire(code).expect("a code of the route's table")));
             }
             let (mut callbacks, steps, stop) = (self.callbacks.take().unwrap(), self.steps.clone(), self.stop.clone());
             self.thread = Some(std::thread::spawn(move || {

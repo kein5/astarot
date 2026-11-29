@@ -124,7 +124,7 @@ impl SpeechServers {
                 let heard = Arc::clone(&on_listener);
                 Hooks {
                     // A failure is reported as one fixed code; nothing the server printed.
-                    on_failure: Some(Box::new(|code| errors::report_failure("speech_server", code))),
+                    on_failure: Some(Box::new(|code| errors::report_failure(errors::Area::SpeechServer, code))),
                     on_listener: Some(Box::new(move |listener| {
                         let hooks = heard.lock().unwrap().listeners.clone();
                         for hook in hooks {

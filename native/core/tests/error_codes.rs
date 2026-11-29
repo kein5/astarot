@@ -2,7 +2,7 @@
 //! (`docs/spec/reference/error-codes.md`), with the same category, default message, severity
 //! and need for the user to act. The UI branches on these codes.
 
-use astarot_core::errors::{self, ErrorReply, UiErrorCode};
+use astarot_core::errors::{self, Area, ErrorReply, UiErrorCode};
 
 struct Row {
     code: String,
@@ -79,8 +79,8 @@ fn an_expected_state_is_not_reported_as_a_usage_event() {
     errors::register_report_hook(Arc::new(move |code| sink.lock().unwrap().push(code.to_string())));
     let _ = ErrorReply::new(UiErrorCode::TranslationModelMissing, serde_json::Value::Null).into_body();
     let _ = ErrorReply::new(UiErrorCode::AuthDeeplFailed, serde_json::Value::Null).into_body();
-    errors::report_failure("speech_server", "speech_server_exited");
-    errors::report_failure("tts", "free text");
+    errors::report_failure(Area::SpeechServer, "speech_server_exited");
+    errors::report_failure(Area::Tts, "free text");
     errors::clear_report_hooks();
     let seen = seen.lock().unwrap();
     assert!(seen.contains(&"AUTH_DEEPL_FAILED".to_string()));
@@ -91,15 +91,14 @@ fn an_expected_state_is_not_reported_as_a_usage_event() {
 #[test]
 fn voice_failures_are_reported_only_by_listed_codes() {
     let reported = |area, code| errors::reported_failure(area, code).map(UiErrorCode::as_str);
-    assert_eq!(reported("speech_server", "speech_server_exited"), Some("speech_server_exited"));
-    assert_eq!(reported("speech_server", "free text"), Some("speech_server_failed_other"));
-    assert_eq!(reported("tts", "free text"), None);
-    assert_eq!(reported("unknown_area", "x"), None);
+    assert_eq!(reported(Area::SpeechServer, "speech_server_exited"), Some("speech_server_exited"));
+    assert_eq!(reported(Area::SpeechServer, "free text"), Some("speech_server_failed_other"));
+    assert_eq!(reported(Area::Tts, "free text"), None);
     // A code of another feature is not this feature's own.
-    assert_eq!(reported("speech_server", "speech_server_not_ready"), Some("speech_server_failed_other"));
-    assert_eq!(reported("tts", "speech_server_not_ready"), Some("speech_server_not_ready"));
-    assert_eq!(reported("realtime", "vc_worker_failed"), Some("realtime_failed_other"));
-    assert_eq!(reported("voice_conversion", "AUTH_DEEPL_FAILED"), Some("voice_conversion_failed_other"));
+    assert_eq!(reported(Area::SpeechServer, "speech_server_not_ready"), Some("speech_server_failed_other"));
+    assert_eq!(reported(Area::Tts, "speech_server_not_ready"), Some("speech_server_not_ready"));
+    assert_eq!(reported(Area::Realtime, "vc_worker_failed"), Some("realtime_failed_other"));
+    assert_eq!(reported(Area::VoiceConversion, "AUTH_DEEPL_FAILED"), Some("voice_conversion_failed_other"));
 }
 
 /// The lists the core held by hand until #1350 (Python's `REPORTED_FAILURES`), kept here to show
@@ -146,12 +145,11 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
 
 #[test]
 fn the_table_reports_every_failure_as_the_lists_did() {
-    let areas = ["speech_server", "voice_conversion", "realtime", "tts", "unknown_area", ""];
     let mut codes: Vec<&str> = UiErrorCode::ALL.iter().map(|code| code.as_str()).collect();
     codes.extend(["", "free text", "vc_", "output_", "monitor_output_failed"]);
-    for area in areas {
+    for area in Area::ALL {
         for code in &codes {
-            assert_eq!(errors::reported_failure(area, code).map(UiErrorCode::as_str), listed_before(area, code), "{area} {code}");
+            assert_eq!(errors::reported_failure(area, code).map(UiErrorCode::as_str), listed_before(area.as_str(), code), "{} {code}", area.as_str());
         }
     }
 }

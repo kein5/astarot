@@ -108,16 +108,25 @@ impl ErrorReply {
 
 /// The code a voice feature reports a failure by (`REPORTED_FAILURES`): its own code when it is
 /// one of the area's ([`UiErrorCode::area`]), else the area's code for other failures
-/// ([`Area::other`]). `None` for an area that does not report, and for speech's other failures.
-pub fn reported_failure(area: &str, code: &str) -> Option<UiErrorCode> {
-    let area = Area::from_name(area)?;
+/// ([`Area::other`]). `None` for speech's other failures, which are not reported.
+pub fn reported_failure(area: Area, code: &str) -> Option<UiErrorCode> {
     UiErrorCode::from_wire(code).filter(|known| known.area() == Some(area)).or(area.other())
 }
 
-pub fn report_failure(area: &str, code: &str) {
+pub fn report_failure(area: Area, code: &str) {
     if let Some(reported) = reported_failure(area, code) {
         report(reported);
     }
+}
+
+/// The status of an answer that names only its code (`{"error_code"}`): 409 for a refusal the
+/// table holds ([`Family::Refusal`]: the request may pass once the state changes), 400 for any
+/// other.
+pub fn refusal_status(code: &str) -> u16 {
+    UiErrorCode::from_wire(code)
+        .filter(|known| known.metadata().family == Family::Refusal)
+        .and_then(|known| known.metadata().status_class.http_status())
+        .unwrap_or(400)
 }
 
 #[cfg(test)]
@@ -141,8 +150,8 @@ mod tests {
         let id = register_report_hook(Arc::new(move |code| sink.lock().unwrap().push(code.to_string())));
         let expected = ErrorReply::new(UiErrorCode::VadUnavailable, json!(false)).details(json!({ "reason": "x" })).message("custom").into_body();
         let failed = ErrorReply::new(UiErrorCode::AuthDeeplFailed, Value::Null).into_body();
-        report_failure("tts", "output_failed");
-        report_failure("tts", "free text");
+        report_failure(Area::Tts, "output_failed");
+        report_failure(Area::Tts, "free text");
         unregister_report_hook(id);
         assert_eq!(
             expected,
@@ -158,9 +167,17 @@ mod tests {
 
     #[test]
     fn a_failure_is_reported_by_its_own_code_only_in_its_own_area() {
-        assert_eq!(reported_failure("realtime", "realtime_asr_timeout"), Some(UiErrorCode::RealtimeAsrTimeout));
-        assert_eq!(reported_failure("realtime", "speech_server_exited"), Some(UiErrorCode::RealtimeFailedOther));
-        assert_eq!(reported_failure("tts", "speech_server_exited"), None);
-        assert_eq!(reported_failure("another_area", "speech_server_exited"), None);
+        assert_eq!(reported_failure(Area::Realtime, "realtime_asr_timeout"), Some(UiErrorCode::RealtimeAsrTimeout));
+        assert_eq!(reported_failure(Area::Realtime, "speech_server_exited"), Some(UiErrorCode::RealtimeFailedOther));
+        assert_eq!(reported_failure(Area::Tts, "speech_server_exited"), None);
+    }
+
+    #[test]
+    fn a_refusal_of_the_table_is_answered_with_409_and_any_other_code_with_400() {
+        assert_eq!(refusal_status("download_busy"), 409);
+        assert_eq!(refusal_status("translation_catalog_in_use"), 409);
+        for code in ["download_request_invalid", "TRANSLATION_MODEL_MISSING", "speech_server_exited", ""] {
+            assert_eq!(refusal_status(code), 400, "{code}");
+        }
     }
 }

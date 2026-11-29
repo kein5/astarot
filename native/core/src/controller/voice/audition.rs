@@ -476,7 +476,7 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
     stage.set("recording");
     let mut capture = (recording.open)(&recording.input, callbacks);
     let result = (|| -> Result<(), String> {
-        capture.start().map_err(|error| astarot_audio_routing::windows_route::capture_code(&error.code).to_owned())?;
+        capture.start().map_err(|error| astarot_audio_routing::windows_route::capture_code(error.code()).to_owned())?;
         let started = Instant::now();
         loop {
             token.check().map_err(|error| speech_code(&error))?;
@@ -659,7 +659,9 @@ mod tests {
     impl Capture for Feed {
         fn start(&mut self) -> astarot_audio_routing::Result<()> {
             if let Some(code) = self.fails {
-                return Err(astarot_audio_routing::Error::runtime(code));
+                // A code of the route's table, or any text a capture might say.
+                let error = astarot_audio_routing::Code::from_wire(code).map_or_else(|| astarot_audio_routing::Error::reported_speech(code), astarot_audio_routing::Error::new);
+                return Err(error);
             }
             let (mut callbacks, part, stop) = (self.callbacks.take().unwrap(), self.part.clone(), self.stop.clone());
             self.thread = Some(thread::spawn(move || {
@@ -718,7 +720,7 @@ mod tests {
 
     #[test]
     fn the_monitor_must_be_on_and_never_the_voice_output_or_a_cable() {
-        let factory: MonitorFactory = Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::speech("unused")));
+        let factory: MonitorFactory = Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::reported_speech("unused")));
         let settings = |value: Value| astarot_tts::VoiceSettings::from_value_on(&value, astarot_tts::settings::Platform::Windows).unwrap();
         let off = settings(json!({ "output_device": "Cable In" }));
         assert_eq!(monitor_target(&off, Some(vec![]), factory.clone()).err(), Some("voice_audition_monitor_off"));

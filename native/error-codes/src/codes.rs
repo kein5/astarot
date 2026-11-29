@@ -55,6 +55,9 @@ macro_rules! codes {
     (@row $wire:literal, failure($area:ident)) => {
         Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: true, family: Family::Failure(Area::$area) }
     };
+    (@row $wire:literal, refusal($status:ident)) => {
+        Metadata { wire: $wire, status_class: StatusClass::$status, reported_to_telemetry: false, family: Family::Refusal }
+    };
 }
 
 impl UiErrorCode {
@@ -72,7 +75,7 @@ impl UiErrorCode {
     pub fn body(self) -> Option<&'static Body> {
         match &self.metadata().family {
             Family::Reply(body) => Some(body),
-            Family::Failure(_) => None,
+            Family::Failure(_) | Family::Refusal => None,
         }
     }
 
@@ -80,7 +83,7 @@ impl UiErrorCode {
     pub fn area(self) -> Option<Area> {
         match self.metadata().family {
             Family::Failure(area) => Some(area),
-            Family::Reply(_) => None,
+            Family::Reply(_) | Family::Refusal => None,
         }
     }
 }
@@ -269,4 +272,24 @@ codes! {
     TruncatedHttp = "truncated_http" => failure(Tts),
     EmptyPcm = "empty_pcm" => failure(Tts),
     SpeechServerNotReady = "speech_server_not_ready" => failure(Tts),
+
+    // The refusals answered with 409 by the model downloads (`controller/downloads.rs`) and the
+    // user's catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`):
+    // refusal(status).
+    DownloadBusy = "download_busy" => refusal(Conflict),
+    DownloadsClosed = "downloads_closed" => refusal(Conflict),
+    StaleJob = "stale_job" => refusal(Conflict),
+    DownloadNotReady = "download_not_ready" => refusal(Conflict),
+    SettingsChanged = "settings_changed" => refusal(Conflict),
+    ModelTargetBusy = "model_target_busy" => refusal(Conflict),
+    /// A check of a model that is not on the PC: it may pass once the model is downloaded (#1263).
+    ModelNotDownloaded = "model_not_downloaded" => refusal(Conflict),
+    TranslationCatalogInUse = "translation_catalog_in_use" => refusal(Conflict),
+    TranslationCatalogUnusable = "translation_catalog_unusable" => refusal(Conflict),
+    TranslationCatalogKeyUnreadable = "translation_catalog_key_unreadable" => refusal(Conflict),
+    TranslationCatalogExists = "translation_catalog_exists" => refusal(Conflict),
+    TranscriptionCatalogUnusable = "transcription_catalog_unusable" => refusal(Conflict),
+    TranscriptionCatalogKeyUnreadable = "transcription_catalog_key_unreadable" => refusal(Conflict),
+    TranscriptionCatalogExists = "transcription_catalog_exists" => refusal(Conflict),
+    TranscriptionCatalogUnreadable = "transcription_catalog_unreadable" => refusal(Conflict),
 }
