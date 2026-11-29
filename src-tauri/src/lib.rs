@@ -168,21 +168,16 @@ pub fn run() {
         }
         context
     };
-    // The tray companion (the setting TRAY_COMPANION, off by default) keeps the main window hidden:
-    // it still runs the backend and the caption overlay, and the app lives in the tray.
-    let companion = std::env::current_exe()
-        .is_ok_and(|executable| companion::starts_in_tray(&backend_host::state_dir(&executable)));
-    let context = if companion {
-        let mut context = context;
-        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
-            main.visible = false;
-            // Hidden, it must not hold the focus either.
-            main.focus = false;
-        }
-        context
-    } else {
-        context
-    };
+    // The app lives in the tray (#355): the main window starts hidden, in every run, and still runs
+    // the backend and the caption overlay. Hidden, it must not hold the focus either. Whether the
+    // hexagram is on is read from the saved settings before the backend answers.
+    let hexagram = std::env::current_exe()
+        .is_ok_and(|executable| companion::hexagram_saved_on(&backend_host::state_dir(&executable)));
+    let mut context = context;
+    if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+        main.visible = false;
+        main.focus = false;
+    }
     let mut builder = tauri::Builder::default();
     if single_instance::single_instance_enabled(
         cfg!(debug_assertions),
@@ -224,22 +219,20 @@ pub fn run() {
             // in the AppImage. The program name itself stays, as the desktop entry matches it.
             #[cfg(target_os = "linux")]
             gtk::glib::set_application_name(MAIN_TITLE);
-            // The app's one tray icon, there in every run (the overlay feature adds to its menu).
+            // The app's one tray icon, there in every run, with its menu and the control panel.
             if let Err(error) = companion::install_tray(app.handle()) {
                 startup_log(&format!("Tray icon could not be made: {error}"));
             }
-            if companion {
-                match companion::install(app.handle()) {
-                    Ok(()) if companion::may_start_hidden(app.handle()) => {
-                        startup_log("Tray companion: the main window stays hidden in the tray");
-                        return Ok(());
-                    }
-                    // Nothing could bring a hidden window back (Issue #455): start as usual.
-                    Ok(()) => startup_log("Tray companion: no tray icon, so the main window shows"),
-                    // Without a tray the app could not be reached: start as usual.
-                    Err(error) => startup_log(&format!("Tray companion could not start: {error}")),
-                }
+            // The hexagram, when its switch was on.
+            if hexagram && let Err(error) = companion::install(app.handle()) {
+                startup_log(&format!("Tray companion hexagram could not start: {error}"));
             }
+            if companion::may_start_hidden(app.handle()) {
+                startup_log("Tray companion: the main window stays hidden in the tray");
+                return Ok(());
+            }
+            // Nothing could bring a hidden window back (Issue #455): start as usual.
+            startup_log("Tray companion: no tray icon, so the main window shows");
             main_window.show()?;
             if let Err(error) = main_window.set_focus() {
                 startup_log(&format!("Main window focus failed: {error}"));
