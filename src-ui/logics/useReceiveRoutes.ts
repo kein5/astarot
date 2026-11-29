@@ -27,7 +27,7 @@ import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } f
 import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
-import { settingsWriteResponses } from "./common/settingsWriteResponses.ts";
+import { receiveReply } from "./common/ipcClient.ts";
 import { takeInlineRefusal } from "./configs/fieldErrors.ts";
 import { voiceErrorText } from "./voice/voiceErrorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
@@ -232,7 +232,7 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/run/audio_device_switched", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/config_file_unreadable", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
     { endpoint: "/run/config_save_failed", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
-    // The reply goes to the button that asked (settingsWriteResponses), which says what came of it.
+    // The reply goes to the button that asked (requestCommand, ipcClient.ts), which says what came of it.
     { endpoint: "/run/export_vocabulary", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/secret_store_failed", ns: null, hook_name: null, method_name: null }, // A 400: shown by the error handling.
     // Fire-and-forget actions from the VR settings (sample text, sent repeatedly while
@@ -545,6 +545,9 @@ export const useReceiveRoutes = () => {
     const receiveLine = (message: unknown) => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
+        // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
+        // request first; the routes below still handle the line as any other.
+        receiveReply(parsed_data);
         if (endpoint === SETTINGS_SNAPSHOT && !settingsWindow) return;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
@@ -553,7 +556,6 @@ export const useReceiveRoutes = () => {
         }
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
         pendingRequestRecovery.receive(parsed_data, asyncStdoutToPython);
-        settingsWriteResponses.receive(parsed_data);
         // A field that says the refusal of its own save waits for this answer (fieldErrors.ts). Any
         // answer that is not a success ends that wait here, whatever its status, so it never
         // outlives the save and keeps a later notice back (#1324); the field ends it on a success.

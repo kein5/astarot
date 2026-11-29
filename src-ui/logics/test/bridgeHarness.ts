@@ -10,7 +10,7 @@ import type { HookRuntime } from "./hookHarness.ts";
 import * as recovery from "../common/pendingRequestRecovery.ts";
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
-import * as settingsResponses from "../common/settingsWriteResponses.ts";
+import { createInFlightRequests } from "../common/inFlightRequests.ts";
 import * as meterValue from "../common/meterValue.ts";
 import * as utils from "../utils.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
@@ -211,7 +211,7 @@ export const loadBridgeRoutes = async (
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/settingsWriteResponses.ts": settingsResponses,
+        "./common/ipcClient.ts": { receiveReply: createInFlightRequests().receive },
         "./configs/fieldErrors.ts": fieldErrors,
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });

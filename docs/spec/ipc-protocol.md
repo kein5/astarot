@@ -43,10 +43,12 @@ flowchart LR
 | `endpoint` | String | The endpoint requested |
 | `data` | String (optional) | The value passed through `JSON.stringify`, then encoded as Base64. Omitted in requests that have no value |
 | `origin` | String (optional) | Who the request is for: `vr_panel` for a request the main window relays for the VR panel (the core allows only its list), `settings` for the settings window's (set by the shell). Omitted for the main window's own |
+| `request_id` | String (optional) | A name for this one request, which its answer repeats (#1327). The UI sets it on the requests whose answer the caller reads (`requestCommand` in `src-ui/logics/common/ipcClient.ts`) and on language writes. The core repeats a non-empty string of up to 128 bytes and leaves any other value out of the answer |
 
-- Each line holds one JSON object and ends with a newline (`src-ui/logics/common/useStdoutToPython.ts`).
+- Each line holds one JSON object and ends with a newline (`src-ui/logics/common/ipcClient.ts`).
 - The sidecar decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
-- Requests carry no sequence number. Responses are matched by `endpoint`. Language changes are managed through the owner described below. For saving the voice, RVC, speech server and real-time speech recognition settings and hotkeys, responses are matched in send order within the same endpoint. A response to a state read does not confirm a save. When a transport error during a write leaves it unknown whether the request arrived, further sends to the same save target stop until that response arrives or the session ends.
+- A request with a `request_id` is matched with the answer that repeats it, and only with that answer: a read of the same setting, a later write or the other window's write does not settle it. The UI waits up to 30 seconds for that answer (`REQUEST_REPLY_WAIT_MS` in `src-ui/logics/common/inFlightRequests.ts`), and the wait also ends when the session stops. A late answer settles nothing; the receive routes handle it as any other line. A write whose transport failed after it started is reported as not confirmed, and a later write to the same setting is sent, because its answer names its own request. Writes are never resent.
+- Commands and reads that carry no `request_id` are matched by `endpoint`, and only the receive routes handle their answers. Language changes are managed through the owner described below.
 
 ### Responses and notifications (sidecar → UI, stdout)
 
@@ -60,6 +62,7 @@ flowchart LR
 | `endpoint` | String | For a response, the same endpoint as the request; for a notification, `/run/…` |
 | `result` | Any | The result. For an error, the error body |
 | `origin` | String (optional) | The request's `origin`, when it had one (#1236). Notifications have none |
+| `request_id` | String (optional) | The request's `request_id`, when it had one (#1327). Notifications have none |
 
 Each window shows the notices of the answers to its own requests: the settings window those with `origin` `settings`, the main window every other line, the notifications among them (`noticesHere` in `src-ui/logics/common/settingsWindow.ts`). Both windows still read every line, so a setting changed in one is changed in the other.
 
@@ -185,7 +188,7 @@ Both `failed` and `stopped` set `IsBackendReady` to false and disable global hot
 
 The core is started, given input and stopped with the Tauri commands `backend_start`, `backend_write` and `backend_kill` (`src-tauri/src/backend_host.rs`). All three accept calls only from the `main` window and return `backend_forbidden` to other windows. Input and stop work only when the session ID handed out at start matches the current run. A new start stops the previous run first. The app does not include the shell plugin (up to 0.4 it started the Python sidecar). Links open only through the opener plugin's list. The UI does not read or write files or make HTTP requests itself, so the app does not include the fs and http plugins (security audit SEC-05). `src-ui/logics/common/appPermissions.test.ts` checks the permission list against how the UI makes its calls.
 
-These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/common/sidecarSession.test.ts` and `useStdoutToPython.test.ts`, which simulate spawn and child-process events.
+These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/common/sidecarSession.test.ts` and `ipcClient.test.ts`, which simulate spawn and child-process events.
 
 ## Concurrency and locks
 
@@ -202,7 +205,7 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 
 ### Matching language changes
 
-Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds, it shows "Not confirmed" but keeps ownership of the request and waits for the final response. This keeps a late response from being mistaken for another request's. So if a response is lost, the languages cannot be changed until the sidecar is started again. The ID is not sent to the sidecar.
+Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds, it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the sidecar is started again. The ID goes to the sidecar as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
 
 ## Watchdog and shutdown
 
@@ -306,10 +309,12 @@ flowchart LR
 | `endpoint` | 文字列 | 要求するエンドポイント |
 | `data` | 文字列（省略可） | 値を`JSON.stringify`したものをBase64にした文字列。値がない要求では省略する |
 | `origin` | 文字列（省略可） | 要求の出どころ。メインウィンドウがVR UIの代わりに送る要求は`vr_panel`（中核はその一覧のものだけを受け付ける）、設定ウィンドウの要求は`settings`（シェルが付ける）。メインウィンドウ自身の要求では省略する |
+| `request_id` | 文字列（省略可） | この1つの要求の名前。応答がそのまま返す（#1327）。UIは、呼び出し元が応答を読む要求（`src-ui/logics/common/ipcClient.ts`の`requestCommand`）と言語の書き込みに付ける。中核は128バイト以下の空でない文字列だけを返し、それ以外の値は応答に入れない |
 
-- 1行に1つのJSONを書き、改行で終える（`src-ui/logics/common/useStdoutToPython.ts`）。
+- 1行に1つのJSONを書き、改行で終える（`src-ui/logics/common/ipcClient.ts`）。
 - サイドカーは`data`をBase64から戻してJSONとして読む（`native/core/src/protocol.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
-- 要求に通し番号はない。応答は`endpoint`で対応づける。言語の変更は後述の所有者で管理する。音声・RVC・音声サーバー・リアルタイム音声認識の設定とホットキーの保存は、同じエンドポイント内で送信順に応答を対応づける。状態の取得応答では保存を確定しない。書き込み中の輸送エラーで到達したか分からなくなった場合は、その応答が届くかセッションが終わるまで、同じ保存先への追加送信を止める。
+- `request_id`のある要求は、それを返す応答とだけ対応づける。同じ設定の読み取り、後の書き込み、もう一方のウィンドウの書き込みへの応答では確定しない。UIはその応答を最大30秒待ち（`src-ui/logics/common/inFlightRequests.ts`の`REQUEST_REPLY_WAIT_MS`）、セッションが止まったときも待つのをやめる。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みの途中で輸送が失敗した要求は「確定していない」として返し、同じ設定への次の書き込みは送る。次の書き込みの応答は、その要求の名前を返すからである。書き込みは再送しない。
+- `request_id`のない命令と読み取りは`endpoint`で対応づけ、応答は受信の振り分けだけが扱う。言語の変更は後述の所有者で管理する。
 
 ### 応答と通知（サイドカー → UI、stdout）
 
@@ -323,6 +328,7 @@ flowchart LR
 | `endpoint` | 文字列 | 応答なら要求と同じエンドポイント、通知なら`/run/…` |
 | `result` | 任意 | 結果。エラーのときはエラーの本体 |
 | `origin` | 文字列（省略可） | 要求に`origin`があったときの、その値（#1236）。通知にはない |
+| `request_id` | 文字列（省略可） | 要求に`request_id`があったときの、その値（#1327）。通知にはない |
 
 各ウィンドウは、自分の要求への応答の知らせだけを出す。設定ウィンドウは`origin`が`settings`のもの、メインウィンドウはそれ以外のすべての行で、通知もこちらに入る（`src-ui/logics/common/settingsWindow.ts`の`noticesHere`）。両方のウィンドウがすべての行を読むので、一方で変えた設定はもう一方にも反映される。
 
@@ -448,7 +454,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 中核の起動・入力・終了は、Tauriのコマンド`backend_start`、`backend_write`、`backend_kill`で行う（`src-tauri/src/backend_host.rs`）。3つとも`main`ウィンドウからの呼び出しだけを受け付け、ほかのウィンドウには`backend_forbidden`を返す。入力と終了は、起動のときに渡したセッションIDが今の実行と一致するときだけ働く。新しく起動すると、前の実行を止めてから始める。アプリはshellプラグインを入れない（0.4まではPythonのサイドカーの起動に使っていた）。リンクはopenerプラグインの一覧だけで開く。UIはファイルの読み書きとHTTPの要求を自分でしないので、fsとhttpのプラグインはアプリに入れない（セキュリティ監査SEC-05）。`src-ui/logics/common/appPermissions.test.ts`が、権限の一覧とUIの呼び出し方を照合する。
 
-これらは`src-ui/logics/useReceiveRoutes.test.ts`、`src-ui/logics/common/sidecarSession.test.ts`、`useStdoutToPython.test.ts`で、spawnと子プロセスのイベントを模擬して検証する。
+これらは`src-ui/logics/useReceiveRoutes.test.ts`、`src-ui/logics/common/sidecarSession.test.ts`、`ipcClient.test.ts`で、spawnと子プロセスのイベントを模擬して検証する。
 
 ## 並行性とロック
 
@@ -465,7 +471,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 ### 言語の変更の対応づけ
 
-`selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。遅れて届いた応答を別の要求のものと取り違えないためである。そのため応答が失われると、サイドカーを起動し直すまで言語を変えられない。IDはサイドカーには送らない。
+`selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、サイドカーを起動し直すまで言語を変えられない。IDは要求の`request_id`としてサイドカーに送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
 
 ## 監視と終了
 

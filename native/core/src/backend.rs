@@ -12,6 +12,7 @@ use crate::config::{Config, Environment};
 use crate::controller::{self, Core, Services};
 use crate::dispatch::{self, Dispatcher, Output};
 use crate::log::Log;
+use crate::protocol::ReplyTo;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::panic::AssertUnwindSafe;
@@ -77,12 +78,12 @@ struct LineOutput {
 
 impl Output for LineOutput {
     fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
-        self.answer_for(status, endpoint, result, None);
+        self.answer_for(status, endpoint, result, &ReplyTo::default());
     }
 
-    fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, origin: Option<&Value>) {
+    fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, to: &ReplyTo) {
         self.log.response(status, endpoint, result);
-        (self.sink.line)(crate::protocol::response_line_for(status, endpoint, result, origin));
+        (self.sink.line)(crate::protocol::response_line_for(status, endpoint, result, to));
     }
 
     fn received(&self, endpoint: &str, data: &Value) {

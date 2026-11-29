@@ -1,85 +1,32 @@
 import { store } from "@store";
-import { encode } from "js-base64";
-import { useNotificationStatus } from "./useNotificationStatus";
-import { useI18n } from "@useI18n";
-import { pendingRequestRecovery, sendWithRecovery, type BackendResponse } from "./pendingRequestRecovery.ts";
-import { expectBackendExit, undoExpectedExit, type ExpectedExitToken } from "./sidecarExitExpectation.ts";
-import { settingsWriteResponses } from "./settingsWriteResponses.ts";
-import { sendToMain } from "./vrPanelSend.ts";
-import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
-    failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed } from "../main/languageMutations";
+import { requestCommand, sendCommand } from "./ipcClient.ts";
+import type { IpcReply } from "./ipcClient.ts";
+import type { BackendResponse } from "./pendingRequestRecovery.ts";
+import { isAwaitedSettingsWrite } from "./settingsWriteResponses.ts";
 import type { LanguageMutationRequest } from "../main/languageMutationCoordinator.ts";
 
-// One line to the backend (docs/spec/ipc-protocol.md): data is the value as base64 JSON.
-interface BackendRequest {
-    endpoint: string;
-    data?: string;
-    origin?: string;
-}
+// The way the callers that have not moved to ipcClient.ts send (#1327). It is kept until they have
+// all moved: sendCommand for every endpoint, except the settings writes that answer with their own
+// response (settingsWriteResponses.ts), which go through requestCommand and give that response.
 
-// false when the request could not be sent. A settings write answers with its own response
-// (settingsWriteResponses), or false when that never came.
+// false when the request could not be sent. A settings write answers with its own response, or
+// false when that never came.
 export type StdoutResult = boolean | BackendResponse;
 
 export type AsyncStdoutToPython = (path: string, value?: unknown,
     languageRequest?: Partial<LanguageMutationRequest>, origin?: string) => Promise<StdoutResult>;
 
-export const useStdoutToPython = (): { asyncStdoutToPython: AsyncStdoutToPython } => {
-    const { showNotification_Error } = useNotificationStatus();
-    const { t } = useI18n();
-    // origin: "vr_panel" when the main window relays a request of the VR panel. The backend
-    // then checks the path against its own list too (src-python/models/vr_panel_policy.py).
-    const asyncStdoutToPython: AsyncStdoutToPython = async (path, value = undefined, languageRequest = undefined, origin = undefined) => {
-        const is_language_write = isLanguageMutation(path);
-        const request: LanguageMutationRequest | undefined = is_language_write ? { ...languageRequest, endpoint: path,
-            requestId: languageRequest?.requestId ?? createLanguageRequestId(),
-            source: languageRequest?.source ?? (store.is_vr_panel ? "vr" : "pc"),
-            expectedSnapshot: languageRequest?.expectedSnapshot ?? getLanguageSnapshot() } : undefined;
-        const pendingVersion = pendingRequestRecovery.beginSend(path);
-        let writeAttempted = false, languageRejected = false;
-        const session = store.backend_session;
-        const backend_subprocess = store.backend_subprocess;
-        const settingsRequest = store.is_vr_panel ? null : settingsWriteResponses.begin(path);
-        let exitToken: ExpectedExitToken | null = null;
-        const sent = await sendWithRecovery(async () => {
-            if (settingsRequest === false) return false;
-            // The main window owns the sidecar and restores mirrored atoms on failure.
-            if (store.is_vr_panel) {
-                await sendToMain("vr-panel-stdout", { path, value, languageRequest: request });
-                return true;
-            }
-            // request is set exactly for a language write.
-            if (request && !beginLanguageMutation(request)) {
-                languageRejected = true;
-                return false;
-            }
-            const send_object: BackendRequest = { endpoint: path };
-            if (value !== undefined) send_object.data = encode(JSON.stringify(value));
-            if (origin !== undefined) send_object.origin = origin;
-            if (!backend_subprocess) return false;
-            exitToken = expectBackendExit(session, path);
-            writeAttempted = true;
-            const sent = await backend_subprocess.write(JSON.stringify(send_object) + "\n") !== false;
-            return sent && store.backend_session === session && store.backend_subprocess === backend_subprocess;
-        }, () => {
-            settingsWriteResponses.fail(settingsRequest, writeAttempted);
-            // An old write completion owns neither the new session's exit latch
-            // nor its pending controls. Uncertain writes are never replayed.
-            if (store.backend_session !== session || store.backend_subprocess !== backend_subprocess) return;
-            if (languageRejected) return;
-            // Without a session there is no exit token to undo (expectBackendExit gave null).
-            if (session) undoExpectedExit(session, exitToken);
-            if (request) {
-                // Preserve language ownership when a write may have reached Python.
-                if (writeAttempted) languageMutationWriteUnconfirmed(request.requestId);
-                else failLanguageMutationBeforeSend(request.requestId);
-            } else failLanguageRead(path);
-            const restored = pendingRequestRecovery.failSend(path, value, pendingVersion);
-            if (restored && !store.backend_stopped) {
-                showNotification_Error(t("common_error.request_send_failed"), { category_id: "request_send_failed" });
-            }
-        });
-        return sent && settingsRequest ? settingsRequest.response : sent;
-    };
-    return { asyncStdoutToPython };
+// The answer as these callers read it: the core's line, or false without one.
+const lineOf = (reply: IpcReply): BackendResponse | false =>
+    reply.ok || reply.reason === "refused" ? { endpoint: reply.endpoint, status: reply.status, result: reply.result } : false;
+
+// origin: "vr_panel" when the main window relays a request of the VR panel. The core then checks
+// the path against its own list (native/core/src/dispatch.rs).
+export const asyncStdoutToPython: AsyncStdoutToPython = async (path, value = undefined, languageRequest = undefined, origin = undefined) => {
+    const options = { origin, language: languageRequest };
+    // The VR panel hands every request to the main window, which reads the answer.
+    if (!store.is_vr_panel && isAwaitedSettingsWrite(path)) return lineOf(await requestCommand(path, value, options));
+    return sendCommand(path, value, options);
 };
+
+export const useStdoutToPython = (): { asyncStdoutToPython: AsyncStdoutToPython } => ({ asyncStdoutToPython });

@@ -8,7 +8,7 @@ import { hooks, loadModule, stubGlobals, eventTarget, find, componentNamed, isRe
 import type { HookRuntime } from "../test/hookHarness.ts";
 import { flush } from "../test/bridgeHarness.ts";
 import { rebaseDraft } from "./draftRebase.ts";
-import { createSettingsWriteResponses } from "../common/settingsWriteResponses.ts";
+import { createWriteAnswers } from "../test/writeAnswers.ts";
 
 interface Request {
     endpoint: string;
@@ -20,7 +20,7 @@ async function setup(context: TestContext) {
     const runtimes: HookRuntime[] = [];
     context.onTestFinished(() => runtimes.forEach(runtime => { runtime.unmount(); }));
     stubGlobals(context, { window: eventTarget() });
-    const owners = createSettingsWriteResponses(), requests: Request[] = [], forms: (() => ReactElement)[] = [];
+    const owners = createWriteAnswers(), requests: Request[] = [], forms: (() => ReactElement)[] = [];
     // What useVoice answers, as far as the two forms read it.
     const state: { settings: Record<string, unknown>; error: unknown; [key: string]: unknown } = {
         settings: { routing: "external", output_device: "output-a", monitor_volume: "35" }, error: null,
@@ -29,8 +29,6 @@ async function setup(context: TestContext) {
             if (!endpoint.startsWith("/set/")) return true;
             const owner = owners.begin(endpoint);
             requests.push({ endpoint, data });
-            // A write while none is owned stops here, as reading its response did.
-            assert.ok(owner);
             return owner.response;
         },
     };
