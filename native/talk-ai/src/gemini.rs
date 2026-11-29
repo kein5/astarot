@@ -2,8 +2,7 @@
 //! credential only to the Gemini Developer API. The server handles turn detection and barge-in.
 
 use crate::connection::{self, Key, Network, Socket};
-use crate::conversation::Event;
-use crate::protocol::Status;
+use crate::conversation::{Event, Status};
 use crate::talk::{Closed, Control, Failure, Media, OnUpdate, POLL, Talk, Update};
 use astarot_net_transport::Cancel;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
