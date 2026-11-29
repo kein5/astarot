@@ -27,7 +27,7 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, ok, ok_true};
 use crate::errors::{ErrorReply, UiErrorCode};
-use crate::protocol::truthy;
+use crate::protocol::input::TextIfAny;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use crate::config::keys;
@@ -177,31 +177,26 @@ impl Core {
     }
 }
 
-/// `str(data) if data else None`.
-fn target_version(data: &Value) -> Option<String> {
-    truthy(data).then(|| super::settings::python_str(data))
-}
-
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/available_releases", OPEN, |core, _| {
         let updates = Arc::clone(&core.services().software_updates);
         ok(Value::Array(updates.releases(&core.config().read(keys::SELECTED_RELEASE_CHANNEL))))
     });
-    b.with("/run/update_software", OPEN, |core, data| {
-        core.run_software_update("/run/update_software", target_version(data));
+    // The version to update to: `str(data) if data else None`.
+    b.command("/run/update_software", OPEN, |core, TextIfAny(version)| {
+        core.run_software_update("/run/update_software", version);
         ok_true()
     });
     // Kept for the IPC contract; the same update (#288).
-    b.with("/run/update_cuda_software", OPEN, |core, data| {
-        core.run_software_update("/run/update_cuda_software", target_version(data));
+    b.command("/run/update_cuda_software", OPEN, |core, TextIfAny(version)| {
+        core.run_software_update("/run/update_cuda_software", version);
         ok_true()
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{UpdateChecks, target_version};
-    use serde_json::json;
+    use super::UpdateChecks;
 
     #[test]
     fn a_check_reports_only_in_the_turn_it_started_in() {
@@ -214,14 +209,5 @@ mod tests {
         assert!(!reported);
         assert!(checks.report_in(checks.current(), || reported = true));
         assert!(reported);
-    }
-
-    #[test]
-    fn the_version_is_python_str_of_a_truthy_value() {
-        assert_eq!(target_version(&json!(null)), None);
-        assert_eq!(target_version(&json!("")), None);
-        assert_eq!(target_version(&json!(0)), None);
-        assert_eq!(target_version(&json!("0.5.0")), Some("0.5.0".into()));
-        assert_eq!(target_version(&json!(true)), Some("True".into()));
     }
 }

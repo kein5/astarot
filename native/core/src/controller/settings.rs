@@ -1,10 +1,11 @@
 //! Endpoints that read or write one setting, with the checks and error codes of their Python
 //! handlers.
 
-use super::{Core, error, ok, python_float, python_int};
+use super::{Core, error, ok};
 use crate::config::{Setting, keys};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::{FromRequest, Int, Measure, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -58,7 +59,7 @@ pub fn store<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErrorCode) -
 pub fn store_text(core: &Arc<Core>, key: Setting<String>, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let text = python_str(data);
+        let Text(text) = Text::from_request(data);
         match core.config().write_json(key, json!(text)) {
             Ok(value) => ok(value),
             Err(_) => error(code, core.config().read_json(key)),
@@ -75,7 +76,8 @@ pub fn integer(
 ) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let stored = python_int(data).filter(|v| allowed(*v, &core)).and_then(|v| core.config().write_json(key, json!(v)).ok());
+        let Int(value) = Int::from_request(data);
+        let stored = value.filter(|v| allowed(*v, &core)).and_then(|v| core.config().write_json(key, json!(v)).ok());
         match stored {
             Some(value) => ok(value),
             None => error(code, core.config().read_json(key)),
@@ -86,7 +88,7 @@ pub fn integer(
 /// `setTransparency` and its kind: `int(data)` or a general error with a message.
 pub fn integer_or_message(core: &Arc<Core>, key: Setting<i64>, message: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |data| match python_int(data) {
+    move |data| match Int::from_request(data).0 {
         Some(value) => match core.config().write_json(key, json!(value)) {
             Ok(value) => ok(value),
             Err(_) => Reply::status(500, "Internal error"),
@@ -99,7 +101,8 @@ pub fn integer_or_message(core: &Arc<Core>, key: Setting<i64>, message: &'static
 pub fn threshold(core: &Arc<Core>, key: Setting<f64>, message: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let stored = (!data.is_boolean()).then(|| python_float(data)).flatten().and_then(|v| core.config().write_json(key, json!(v)).ok());
+        let Measure(value) = Measure::from_request(data);
+        let stored = value.and_then(|v| core.config().write_json(key, json!(v)).ok());
         match stored {
             Some(value) => ok(value),
             None => Reply::error(crate::errors::ErrorReply::new(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(key)).message(message)),
@@ -115,7 +118,7 @@ pub fn transcription_model(
 ) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let name = json!(python_str(data));
+        let name = json!(Text::from_request(data).0);
         let offered = core.config().read(list).contains(&name);
         if offered && core.config().write_json(key, name).is_ok() {
             if key == keys::SELECTED_DEEPGRAM_MODEL && core.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() == "Deepgram" {
@@ -125,17 +128,6 @@ pub fn transcription_model(
             return ok(core.config().read_json(key));
         }
         error(UiErrorCode::ModelTranscriptionInvalid, core.config().read_json(key))
-    }
-}
-
-/// Python's `str(value)` for the values the UI sends.
-pub fn python_str(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        other => other.to_string(),
     }
 }
 

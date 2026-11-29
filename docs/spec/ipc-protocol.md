@@ -46,7 +46,8 @@ flowchart LR
 | `request_id` | String (optional) | A name for this one request, which its answer repeats (#1327). The UI sets it on the requests whose answer the caller reads (`requestCommand` in `src-ui/logics/common/ipcClient.ts`) and on language writes. The core repeats a non-empty string of up to 128 bytes and leaves any other value out of the answer |
 
 - Each line holds one JSON object and ends with a newline (`src-ui/logics/common/ipcClient.ts`).
-- The sidecar decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
+- The sidecar decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol/wire.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
+- An endpoint then reads the value as the Python handler did: `str(data)`, `int(data)` or `float(data)`, or its own shape. These rules are in `native/core/src/protocol/` only (`coerce.rs` and the typed inputs of `input.rs`); a handler receives the value as its type.
 - A request with a `request_id` is matched with the answer that repeats it, and only with that answer: a read of the same setting, a later write or the other window's write does not settle it. The UI waits up to 30 seconds for that answer (`REQUEST_REPLY_WAIT_MS` in `src-ui/logics/common/inFlightRequests.ts`), and the wait also ends when the session stops. A late answer settles nothing; the receive routes handle it as any other line. A write whose transport failed after it started is reported as not confirmed, and a later write to the same setting is sent, because its answer names its own request. Writes are never resent.
 - Commands and reads that carry no `request_id` are matched by `endpoint`, and only the receive routes handle their answers. Language changes are managed through the owner described below.
 
@@ -312,7 +313,8 @@ flowchart LR
 | `request_id` | 文字列（省略可） | この1つの要求の名前。応答がそのまま返す（#1327）。UIは、呼び出し元が応答を読む要求（`src-ui/logics/common/ipcClient.ts`の`requestCommand`）と言語の書き込みに付ける。中核は128バイト以下の空でない文字列だけを返し、それ以外の値は応答に入れない |
 
 - 1行に1つのJSONを書き、改行で終える（`src-ui/logics/common/ipcClient.ts`）。
-- サイドカーは`data`をBase64から戻してJSONとして読む（`native/core/src/protocol.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
+- サイドカーは`data`をBase64から戻してJSONとして読む（`native/core/src/protocol/wire.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
+- そのあと、エンドポイントはPythonのハンドラーと同じように値を読む（`str(data)`、`int(data)`、`float(data)`、またはエンドポイント自身の形）。この決まりは`native/core/src/protocol/`の中だけにある（`coerce.rs`と`input.rs`の型付きの入力）。ハンドラーは値をその型で受け取る。
 - `request_id`のある要求は、それを返す応答とだけ対応づける。同じ設定の読み取り、後の書き込み、もう一方のウィンドウの書き込みへの応答では確定しない。UIはその応答を最大30秒待ち（`src-ui/logics/common/inFlightRequests.ts`の`REQUEST_REPLY_WAIT_MS`）、セッションが止まったときも待つのをやめる。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みの途中で輸送が失敗した要求は「確定していない」として返し、同じ設定への次の書き込みは送る。次の書き込みの応答は、その要求の名前を返すからである。書き込みは再送しない。
 - `request_id`のない命令と読み取りは`endpoint`で対応づけ、応答は受信の振り分けだけが扱う。言語の変更は後述の所有者で管理する。
 

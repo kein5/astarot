@@ -13,6 +13,7 @@ use crate::config::Setting;
 use crate::errors::UiErrorCode;
 use crate::dispatch::Routes;
 use crate::protocol::Reply;
+use crate::protocol::input::{FromRequest, Int, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use crate::config::keys;
@@ -37,6 +38,18 @@ impl Builder<'_> {
     pub(crate) fn with(&mut self, endpoint: &str, wait: bool, handler: impl Fn(&Arc<Core>, &Value) -> Reply + Send + Sync + 'static) {
         let core = Arc::clone(self.core);
         self.routes.add(endpoint, wait, move |data| handler(&core, data));
+    }
+
+    /// A handler that takes its request's value as `I`, decoded at the boundary
+    /// ([`crate::protocol::input`]).
+    pub(crate) fn command<I: FromRequest>(
+        &mut self,
+        endpoint: &str,
+        wait: bool,
+        handler: impl Fn(&Arc<Core>, I) -> Reply + Send + Sync + 'static,
+    ) {
+        let core = Arc::clone(self.core);
+        self.routes.add(endpoint, wait, move |data| handler(&core, I::from_request(data)));
     }
 
     pub(crate) fn get<T: 'static>(&mut self, endpoint: &str, wait: bool, key: Setting<T>) {
@@ -87,8 +100,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     });
     b.with("/get/data/selectable_transcription_engines", WAIT, |core, _| ok(json!(core.selectable_transcription_engines())));
     b.get("/get/data/selected_transcription_engine", WAIT, keys::SELECTED_TRANSCRIPTION_ENGINE);
-    b.with("/set/data/selected_transcription_engine", WAIT, |core, data| {
-        let engine = super::settings::python_str(data);
+    b.command("/set/data/selected_transcription_engine", WAIT, |core, Text(engine)| {
         // Only an engine of the list can be chosen. Anything else (the retired Whisper and
         // Google, an unknown name, a value that is not a name) is refused and nothing stops:
         // Python's setter raised and the request answered 500 (#278).
@@ -124,8 +136,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/release_channel", OPEN, keys::SELECTED_RELEASE_CHANNEL);
     // A channel the user sets is theirs from then on: it no longer follows the version (#466).
     // Another channel than before is checked for updates again (#1017).
-    b.with("/set/data/release_channel", OPEN, |core, data| {
-        let channel = json!(super::settings::python_str(data));
+    b.command("/set/data/release_channel", OPEN, |core, Text(channel)| {
+        let channel = json!(channel);
         let config = core.config();
         let before = config.read_json(keys::SELECTED_RELEASE_CHANNEL);
         match config.set_many(&[(keys::SELECTED_RELEASE_CHANNEL.name(), channel), (keys::RELEASE_CHANNEL_CHOSEN.name(), json!(true))]) {
@@ -179,7 +191,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.add("/set/data/rvc_block_ms", OPEN, move |data: &Value| {
         let reply = rvc_block(data);
         let automatic = json!(astarot_voice_conversion::worker::AUTO_BLOCK_MS);
-        if super::python_int(data) == Some(0) && asking.config().read_json(keys::RVC_BLOCK_MS) == automatic {
+        if Int::from_request(data).0 == Some(0) && asking.config().read_json(keys::RVC_BLOCK_MS) == automatic {
             // Unwritten (a full disk), the kept length is used as before; the choice is saved.
             let runtimes = asking.config().environment().state_dir.join(crate::shipped_libraries::RUNTIMES_FOLDER);
             let _ = astarot_voice_conversion::worker::ask_block_timing(&runtimes);
@@ -237,9 +249,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/selectable_ctranslate2_weight_type_dict", OPEN, keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
     b.get("/get/data/selected_ctranslate2_weight_type", OPEN, keys::CTRANSLATE2_WEIGHT_TYPE);
     b.get("/get/data/selected_translation_compute_type", OPEN, keys::SELECTED_TRANSLATION_COMPUTE_TYPE);
-    b.with("/set/data/selected_translation_compute_type", OPEN, |core, data| {
+    b.command("/set/data/selected_translation_compute_type", OPEN, |core, Text(compute_type)| {
         // Python let a refused type raise: 500.
-        match core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, json!(super::settings::python_str(data))) {
+        match core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, json!(compute_type)) {
             Ok(value) => ok(value),
             Err(_) => Reply::status(500, "Internal error"),
         }
