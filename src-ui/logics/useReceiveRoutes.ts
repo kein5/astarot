@@ -544,10 +544,10 @@ export const useReceiveRoutes = () => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
-        // request first; the routes below still handle the line as any other. A refusal of a request
-        // whose caller says it under its field, or says nothing, raises no notice as well (#1328).
+        // request first; the routes below still handle the line as any other. A refusal (400) of a
+        // request whose caller says it under its field, or says nothing, raises no notice as well (#1328).
         const errorPolicy = receiveReply(parsed_data);
-        const saidInline = status !== 200 && (errorPolicy === "inline" || errorPolicy === "silent");
+        const saidInline = errorPolicy === "inline" || errorPolicy === "silent";
         if (endpoint === SETTINGS_SNAPSHOT && !settingsWindow) return;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
