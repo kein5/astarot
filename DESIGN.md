@@ -238,6 +238,8 @@ Mute has one name everywhere: 「ミュート」 / "Mute" on both top bars at ev
 
 Stop has one name too (#476): 「読み上げを停止」 / "Stop speech" on both top bars, the TTS page's status and the hotkey. Only the main top bar shortens it to 「停止」 / "Stop", and only in a column narrower than 56rem; its accessible name and tooltip stay the full words, and the tooltip adds that the queue is cleared.
 
+Talk AI's voice is stopped on its own band, not by "Stop speech" (decided on 2026-11-29 in PR #1497 ★5, #1499). The band across the top of the main window and of the settings window says what is sent while a conversation is open: a hollow ring that breathes while it connects (still under reduced motion), a filled dot while the voice is sent, a screen mark beside the words while the screen is shared, and a warning badge while the answer plays into the virtual microphone, where others hear it. Beside 「対話を終える」 / "End conversation" it has 「応答を止める」 / "Stop the answer" and, for a service that waits for the user to finish, 「話し終えた」 / "Done speaking"; from the main window a button opens the Talk AI page. Mute silences Talk AI's answer in the virtual microphone as it does speech, and its tooltip says so. The Talk AI page opens on the conversation and the screen; whom to talk with, the key and the server's address are in a setup fold under them, open while the chosen partner is not set up, and a card never says "Ready", since nothing is checked before a start (#1524).
+
 ## Elevation & Depth
 
 Group controls with spacing, alignment and quiet borders. A dim backdrop identifies modal scope. Avoid decorative elevation in routine forms. One dialog is seen at a time: where a dialog opens another from inside it, as the translation review opens its model's review and consent, the first steps back, its dimming too, until the other closes (`Dialog`'s `stepsBack`).
@@ -455,6 +457,8 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 ミュートはどこでも1つの名前です。両方の上のバーでどの幅でも「ミュート」、音声経路の行のラベルも「ミュート」で、ホットキーでは「ミュートの切り替え」です。何を消音するか（読み上げか、仮想マイク全体か）は、名前ではなく吹き出しと行の説明に入れます。行のボタンは「ミュートする」と「ミュートを解除」で、利用者をそこへ案内する通知は「ミュートを解除」を引きます。
 
 停止も1つの名前です（#476）。両方の上のバー、TTSのページの状態、ホットキーで「読み上げを停止」です。メインの上のバーだけが、列が56remより狭いときに限って「停止」に縮めます。アクセシブルな名前と吹き出しは省略しない言葉のままで、吹き出しは待ち行列を空にすることも添えます。
+
+おしゃべりAIの声は、「読み上げを停止」ではなく、おしゃべりAIの帯で止めます（2026-11-29 の PR #1497 の ★5 の決定、#1499）。メインのウィンドウと設定のウィンドウの上の帯は、対話が開いている間、送っているものを示します。接続中は息をするように明滅する輪（動きを減らす設定では止まったまま）、声を送っている間は塗りつぶした丸、画面を共有している間は言葉の横に画面の印、応答を仮想マイクへ流している間は周りにも聞こえることを示す警告のバッジです。「対話を終える」の横に「応答を止める」と、利用者が話し終えるのを待つサービスでは「話し終えた」を置きます。メインのウィンドウからは、おしゃべりAIのページを開くボタンもあります。ミュートは、読み上げと同じく、仮想マイクへ流すおしゃべりAIの応答も止め、吹き出しにもそう書きます。おしゃべりAIのページは対話と画面から始まり、話す相手、キー、サーバーのアドレスはその下の設定の折りたたみにあります。選んだ相手の設定が済んでいない間は開いています。始める前には何も確かめないので、カードに「使える」とは書きません（#1524）。
 
 ## 高さと奥行き
 

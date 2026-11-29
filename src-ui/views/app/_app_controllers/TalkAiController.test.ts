@@ -29,6 +29,7 @@ async function load(context: TestContext, { settingsWindow = true, settingsOpen 
         "@store": { sessionRegistry: { backend_stopped: false } },
         "../../../logics/talk_ai/useTalkAiSession.ts": session,
         "../../../logics/talk_ai/talkAi.ts": talkAi,
+        "../../../logics/talk_ai/talkView.ts": talkView,
         "../../../logics/common/settingsWindow.ts": {
             settingsHaveAWindow: () => settingsWindow,
             isSettingsWindowOpen: async () => open.value,

@@ -611,3 +611,25 @@ test("every settings search result leads to an element its page marks with the r
     }
     assert.ok(checked > 150, String(checked));
 });
+
+// #1499: Talk AI's page has its texts under talk_ai.*, outside config_page. Its parts are found by
+// their texts and by the services' names, in either language, and each leads to the part its page
+// marks with the result's id.
+test("Talk AI's page is found by its parts' texts and the services' names, and each leads to its part", async () => {
+    for (const language of ["en", "ja"]) {
+        const s = await loadSearch({ language });
+        const t = tOf(language);
+        const found = (query: string) => s.search(searchable(query)).filter(result => result.tab === "talk_ai").map(result => result.setting_id);
+        assert.ok(found(t("talk_ai.section_label")).includes("talk_ai"), language);
+        assert.ok(found(t("talk_ai.conversation.title")).includes("talk_ai_conversation"), language);
+        assert.ok(found(t("talk_ai.screen.title")).includes("talk_ai_screen"), language);
+        assert.ok(found(t("talk_ai.screen.detail.label")).includes("talk_ai_screen"), language);
+        for (const name of ["OpenAI Realtime", "vLLM-Omni"]) assert.ok(found(name).includes("talk_ai_providers"), `${language} ${name}`);
+        // In Japanese, the English words find the same parts.
+        assert.ok(found(tOf("en")("talk_ai.screen.title")).includes("talk_ai_screen"), language);
+        const result = s.search(searchable(t("talk_ai.screen.title"))).find(item => item.setting_id === "talk_ai_screen");
+        assert.deepEqual([result?.label, result?.tab_label], [t("talk_ai.screen.title"), menuName(language, "talk_ai")]);
+    }
+    const source = drawnSource("talk_ai");
+    for (const id of ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers"]) assert.ok(markedById(source, id), id);
+});

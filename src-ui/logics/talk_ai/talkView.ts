@@ -45,6 +45,10 @@ export const INITIAL_VIEW: TalkView = Object.freeze({
 // window's start waits for its answer, the entry it started with.
 export const partnerName = (view: Pick<TalkView, "status" | "partner">): string => view.status.provider_name ?? view.partner?.name ?? "";
 
+// Whether the open (or last) conversation is with a server of the user's own: the catalog says.
+export const partnerIsLocal = (view: Pick<TalkView, "status" | "catalog">): boolean =>
+    view.catalog?.find(item => item.id === view.status.provider_id)?.cloud === false;
+
 // The view after a status: what waited for a session that ended is dropped with it. A start still
 // waiting for its answer keeps its voice: an older poll may say "idle" before the answer comes.
 // When a conversation ends, the answer goes back to the user's own output for the next one

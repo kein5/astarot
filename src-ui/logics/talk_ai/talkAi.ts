@@ -177,8 +177,11 @@ export const screenRequest = (sessionId: number, destination: string, source: Sc
 export const sessionRequest = (sessionId: number) => ({ session_id: sessionId });
 
 // The words of a code (the core's fixed codes, docs/spec/ipc-protocol.md): i18next takes the first
-// key it has, so a code without words of its own gets the general sentence with the code.
-export const errorKeys = (code: string): string[] => [`talk_ai.errors.${code}`, "talk_ai.errors.other"];
+// key it has, so a code without words of its own gets the general sentence with the code. A server
+// of the user's own (local) has words of its own for a few codes first (#1524): one that does not
+// answer is more often not running than the network is down.
+export const errorKeys = (code: string, local = false): string[] =>
+    [...(local ? [`talk_ai.errors_local.${code}`] : []), `talk_ai.errors.${code}`, "talk_ai.errors.other"];
 
 // The choices of the screen settings (#969, decision 5). The core takes any value in its range;
 // one saved outside these (by hand in config.json) is offered too, so it is shown as it is.

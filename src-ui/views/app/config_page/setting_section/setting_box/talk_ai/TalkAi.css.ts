@@ -6,18 +6,15 @@ export const container = style({ display: "flex", flexDirection: "column" });
 
 export const section = style({ display: "flex", flexDirection: "column", gap: "1.2rem", minWidth: 0 });
 
-// The conversation's phase in words. The colour only repeats them (DESIGN.md "Roles in settings").
-export const status = style({
-    margin: 0,
-    fontSize: "1.4rem",
-    lineHeight: 1.5,
-    color: fallbackVar(vars.dark_basic_text_color, "#edf3ff"),
-    selectors: {
-        "&[data-phase='connecting']": { color: fallbackVar(vars.vox_state_warning, "#e0b25c") },
-        "&[data-phase='ready']": { color: fallbackVar(vars.vox_state_active, "#c9a8ff") },
-        "&[data-phase='failed']": { color: fallbackVar(vars.vox_state_failed, "#f08a8a") },
-    },
-});
+// A section's rows on one settings group's ground (#1233): the readout, the rows and the buttons.
+export const group = style({ display: "flex", flexDirection: "column", gap: "1.2rem", minWidth: 0 });
+
+// The conversation's phase in words, in an environment readout whose tone repeats them (DESIGN.md
+// "Roles in settings").
+export const status = style({ margin: 0 });
+
+// The partner chosen, named beside Start (#1540).
+export const partner = style({ margin: 0, fontSize: "1.4rem", lineHeight: 1.5, fontWeight: 500 });
 
 // A short line about what applies now, beside the controls it is about.
 export const note = style({

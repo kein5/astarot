@@ -3297,14 +3297,18 @@ talk_ai:
         group_help:
             api: "Connects to an internet service. It needs an API key and is billed."
             local: "Connects to a vLLM-Omni server running on your PC or in your LAN. You set up the server and the model; ASTAROT downloads neither."
+        # The setup fold's line (#1499): the partner chosen, and what is set for it.
+        status: "{{name}} · {{state}}"
     badge:
         cloud: "Cloud"
         local: "Local"
         vision: "Sees the screen"
         voice_only: "Voice only"
+    # A card's state (#1524): nothing is checked before a start, so no card says "Ready".
     state:
         in_use: "In use"
-        ready: "Ready"
+        key_set: "API key set"
+        address_set: "Address set (not checked)"
         not_set: "No API key"
     fact:
         destination: "Address"
@@ -3317,7 +3321,7 @@ talk_ai:
         key: "API key"
         cost: "Cost"
         cost_value: "Billed to the account of your API key"
-    use: "Talk with this"
+    use: "Choose this partner"
     key:
         label: "OpenAI API key"
         desc: "The key for OpenAI Realtime. It is kept apart from the OpenAI key for translation. A saved key is not shown on screen."
@@ -3332,6 +3336,11 @@ talk_ai:
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
     conversation:
         title: "Conversation"
+    # The partner chosen, beside Start (#1540); it is chosen in the "Who you talk with" fold below.
+    partner:
+        label: "Talk with"
+        desc: "Choose whom to talk with under \"Who you talk with\" below. The API key or the server's address is set there too."
+        none: "Not chosen yet"
     status:
         idle: "No conversation."
         starting: "Starting a conversation with {{name}}…"
@@ -3381,6 +3390,12 @@ talk_ai:
             auto: "Let the service choose (default)"
             low: "Low"
             high: "High"
+        # The values in use, on the line of the screen's "More settings" fold (#1499).
+        summary: "Every {{seconds}} s · {{px}} px · {{detail}}"
+        detail_short:
+            auto: "Auto"
+            low: "Low"
+            high: "High"
     consent:
         title: "Start a Talk AI conversation?"
         what: "Your microphone's voice goes to {{name}}, and the AI answers by voice."
@@ -3411,6 +3426,10 @@ talk_ai:
         connecting: "Connecting to {{name}}…"
         voice: "Sending your microphone's voice to {{name}}"
         screen: "Also sending the screen ({{source}})"
+        # The answer goes into the virtual microphone: people around you in VRChat hear it (#1499).
+        virtual_mic: "Playing to the virtual mic: others hear it"
+        # From the main window, the Talk AI page in the settings.
+        settings: "Talk AI settings"
     ended_with_error: "The Talk AI conversation stopped. {{reason}}"
     errors:
         other: "It did not work ({{code}})."
@@ -3458,3 +3477,7 @@ talk_ai:
         talk_event_not_json: "The service sent an answer that could not be read."
         talk_event_without_type: "The service sent an answer that could not be read."
         talk_event_bad_audio: "The service sent audio that could not be read."
+    # For a server of the user's own (#1524): an address that does not answer is more often a server
+    # that is not running than a network that is down.
+    errors_local:
+        talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."

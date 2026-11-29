@@ -19,28 +19,41 @@ import { HintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton } from "../_components/page_pointer/PagePointer";
+import { EnvReadout } from "../_components/env_readout/EnvReadout";
+import type { EnvReadoutProgress, EnvReadoutTone } from "../_components/env_readout/EnvReadout";
+import { SetupSection } from "../_components/setup_section/SetupSection";
+import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { EntryWithSaveButtonContainer } from "../_templates/Templates";
-import { CatalogFacts, CatalogLayoutSwitch, CatalogList, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
+import { CatalogFacts, CatalogList, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import type { CatalogLayout } from "../advanced_settings/catalogLayout";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
 import { TalkAiConsentDialog, TalkAiScreenDialog } from "./TalkAiDialogs";
 import * as styles from "./TalkAi.css.ts";
 
-// The words of a code the core sent, or the general sentence with the code.
-export const talkErrorText = (t: TFunction, code: string): string => t(errorKeys(code), { code });
+// The words of a code the core sent, or the general sentence with the code. A server of the user's
+// own (local) has words of its own for a few codes: an address that does not answer means the
+// server is not running more often than the network is down (#1524).
+export const talkErrorText = (t: TFunction, code: string, local = false): string => t(errorKeys(code, local), { code });
 
-// The page of Talk AI (#388, ADR-018). It was there only while its experimental feature was on (#969,
-// decision 2); it graduated with no switch. It starts with the choice the rest follows: whom to talk with, in the speech
-// recognition page's order (decided on 2026-11-27, #1266 ★17): the local group and its server's
-// address, then the API group and its key, each system's setting under its cards. Then the
-// conversation, then the screen. Nothing is sent from here until
-// the user starts a conversation and consents to it in the dialog; the screen has a consent of its
-// own (talkAi.ts). While a conversation runs, the settings it was started with stay as they are:
-// the core ends a conversation when one of them changes.
+// The page of Talk AI (#388, ADR-018). It graduated with no switch. A returning user comes to talk:
+// the conversation and the screen come first, in sight, each on a settings group's ground (#1233).
+// Whom to talk with, the server's address and the API key are set once: they are in a setup fold
+// under them, which stays open while the chosen partner is not set up (decided on 2026-11-29 in PR
+// #1497 ★3, #1499). Inside it the catalog keeps the speech recognition page's order (#1266 ★17):
+// the local group and its server's address, then the API group and its key. Nothing is sent from
+// here until the user starts a conversation and consents to it in the dialog; the screen has a
+// consent of its own (talkAi.ts). While a conversation runs, the settings it was started with stay
+// as they are: the core ends a conversation when one of them changes.
 export const TalkAi = () => {
     const { t } = useI18n();
     const { asyncStdoutToPython } = useStdoutToPython();
+    const { view } = useTalkAiSession();
+    const { settings } = useVoice();
+    const selected = useSelected(view);
+    // The consent for a start, asked from the conversation's Start or from the chosen card's (#1540).
+    const [consenting, setConsenting] = useState(false);
+    const virtualMic = virtualMicDevice(settings);
     // Asked again when the page opens: the key may have been set, and the local address changed.
     useEffect(() => {
         for (const endpoint of ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_key", "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status"]) {
@@ -55,15 +68,17 @@ export const TalkAi = () => {
                     {/* What leaves the PC, in a sentence that stays on screen (DESIGN.md "Principles"). */}
                     <Lead text={t("talk_ai.lead")} details={t("talk_ai.lead_details")} />
                 </div>
-                <Providers />
-                <Conversation />
+                <Conversation onStart={() => setConsenting(true)} />
                 <ScreenSharing />
+                <Providers onStart={() => setConsenting(true)} />
+                {consenting && selected && <TalkAiConsentDialog provider={selected} output={view.output}
+                    device={view.output === "virtual_mic" ? virtualMic : null} onClose={() => setConsenting(false)} />}
             </div>
         </HintDescriptions>
     );
 };
 
-// The selected entry of the catalog; the first one until the saved choice is known.
+// The selected entry of the catalog; none until the saved choice is known.
 const useSelected = (view: TalkView): TalkProvider | null => {
     const { currentTalkAiProvider } = useTalkAi();
     const catalog = view.catalog ?? [];
@@ -75,45 +90,65 @@ const useLocked = (view: TalkView) => isActive(view.status) || (view.pending !==
 
 const usable = (item: TalkProvider, key: TalkKey | null) => !item.cloud || key?.configured === true;
 
-const Providers = () => {
+// Whether a start can be asked for now: a partner that is set up, and no conversation open or on its way.
+const useCanStart = (view: TalkView, selected: TalkProvider | null) =>
+    selected !== null && usable(selected, view.key) && !useLocked(view);
+
+// What a card says of its entry (#1524): "Ready" is never said, since nothing was checked before a
+// start. An API with its key says the key is set; a server of one's own says its address is set,
+// not that it answers. The badge's look repeats the words (catalogLayout.tsx).
+type CardState = "in_use" | "key_set" | "address_set" | "not_set";
+const cardState = (item: TalkProvider, selected: boolean, key: TalkKey | null): CardState =>
+    !usable(item, key) ? "not_set" : selected ? "in_use" : item.cloud ? "key_set" : "address_set";
+const CARD_LOOKS: Readonly<Record<CardState, string>> = { in_use: "in_use", key_set: "ready", address_set: "address_set", not_set: "not_set" };
+
+// Whom to talk with and how to reach it, set once (PR #1497 ★3): a setup fold whose line names the
+// partner and what is set, open while the partner chosen is not set up.
+const Providers = ({ onStart }: { onStart: () => void }) => {
     const { t } = useI18n();
     const { view } = useTalkAiSession();
     const layout = useCatalogLayout();
     const selected = useSelected(view);
     const catalog = view.catalog;
+    const ready = selected !== null && usable(selected, view.key);
+    const status = selected
+        ? t("talk_ai.providers.status", { name: selected.name, state: t(`talk_ai.state.${cardState(selected, false, view.key)}`) })
+        : undefined;
     return (
-        <section className={catalogStyles.container} aria-label={t("talk_ai.providers.title")}>
-            <div className={`${catalogStyles.catalog_head} ${catalogStyles.section_head}`}>
-                <SectionLabelComponent label={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} />
-                <CatalogLayoutSwitch />
-            </div>
-            {catalog === null
-                ? <p>{t("talk_ai.providers.loading")}</p>
-                : (["local", "api"] as const).map(group => {
-                    const items = catalog.filter(item => item.cloud === (group === "api"));
-                    if (items.length === 0) return null;
-                    // Each system's setting under its cards, whichever is chosen: the key is set
-                    // before an API is used (#1266 ★17). On the settings group's ground, so it
-                    // ends on the page's right edge as the other rows do (#1233, #1266 K-2).
-                    return <div key={group} data-catalog-group={group}>
-                        <SectionLabelComponent sub label={t(`talk_ai.providers.group.${group}`)} desc={t(`talk_ai.providers.group_help.${group}`)} />
-                        <CatalogList layout={layout}>
-                            {items.map(item => <ProviderCard key={item.id} item={item} selected={selected?.id === item.id} layout={layout} />)}
-                        </CatalogList>
-                        <div data-settings-group>{group === "api" ? <KeyRow /> : <LocalUrlRow />}</div>
-                    </div>;
-                })}
-        </section>
+        <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status} needed={catalog !== null && !ready}>
+            <section className={catalogStyles.container} aria-label={t("talk_ai.providers.title")} data-setting-id="talk_ai_providers">
+                {/* No layout switch here: two or three cards need no other layout (#1540). They
+                    follow the layout chosen in the other catalogs. */}
+                {catalog === null
+                    ? <p>{t("talk_ai.providers.loading")}</p>
+                    : (["local", "api"] as const).map(group => {
+                        const items = catalog.filter(item => item.cloud === (group === "api"));
+                        if (items.length === 0) return null;
+                        // Each system's setting under its cards, whichever is chosen: the key is set
+                        // before an API is used (#1266 ★17). On the settings group's ground, so it
+                        // ends on the page's right edge as the other rows do (#1233, #1266 K-2).
+                        return <div key={group} data-catalog-group={group}>
+                            <SectionLabelComponent sub label={t(`talk_ai.providers.group.${group}`)} desc={t(`talk_ai.providers.group_help.${group}`)} />
+                            <CatalogList layout={layout}>
+                                {items.map(item => <ProviderCard key={item.id} item={item} selected={selected?.id === item.id} layout={layout} onStart={onStart} />)}
+                            </CatalogList>
+                            <div data-settings-group>{group === "api" ? <KeyRow /> : <LocalUrlRow />}</div>
+                        </div>;
+                    })}
+            </section>
+        </SetupSection>
     );
 };
 
-const ProviderCard = ({ item, selected, layout }: { item: TalkProvider; selected: boolean; layout: CatalogLayout }) => {
+// A card of the catalog. Choosing it is one press ("Choose this partner"); the chosen card offers
+// the conversation's start right there, as the conversation above does (#1540).
+const ProviderCard = ({ item, selected, layout, onStart }: { item: TalkProvider; selected: boolean; layout: CatalogLayout; onStart: () => void }) => {
     const { t } = useI18n();
     const { view } = useTalkAiSession();
     const { currentTalkAiProvider, setTalkAiProvider } = useTalkAi();
     const locked = useLocked(view);
-    const ready = usable(item, view.key);
-    const state = selected ? (ready ? "in_use" : "not_set") : (ready ? "ready" : "not_set");
+    const canStart = useCanStart(view, selected ? item : null);
+    const state = cardState(item, selected, view.key);
     const badges = <>
         <Badge>{t(item.cloud ? "talk_ai.badge.cloud" : "talk_ai.badge.local")}</Badge>
         <Badge tone={item.vision ? "active" : undefined}>{t(item.vision ? "talk_ai.badge.vision" : "talk_ai.badge.voice_only")}</Badge>
@@ -122,7 +157,7 @@ const ProviderCard = ({ item, selected, layout }: { item: TalkProvider; selected
         <CardHeader><div className={catalogStyles.card_head}>
             <CardTitle>{item.name}</CardTitle>
             {layout === "list" && badges}
-            <CatalogState state={state}>{t(`talk_ai.state.${state}`)}</CatalogState>
+            <CatalogState state={CARD_LOOKS[state]}>{t(`talk_ai.state.${state}`)}</CatalogState>
         </div>
         {layout === "grid" && <div className={catalogStyles.card_badges}>{badges}</div>}
         </CardHeader>
@@ -137,12 +172,14 @@ const ProviderCard = ({ item, selected, layout }: { item: TalkProvider; selected
             {item.cloud && <div><dt>{t("talk_ai.fact.cost")}</dt><dd>{t("talk_ai.fact.cost_value")}</dd></div>}
         </dl></CatalogFacts>
         {/* A missing key is said by the card's state and by why Start waits, not again here (#1266 K-5). */}
-        {!selected && <CardFooter>
+        <CardFooter>
             <div className={catalogStyles.actions}>
-                <Button tone="primary" disabled={locked || currentTalkAiProvider.state === "pending"}
-                    onClick={() => void setTalkAiProvider(item.id)}>{t("talk_ai.use")}</Button>
+                {selected
+                    ? <Button tone="primary" disabled={!canStart} onClick={onStart}>{t("talk_ai.start")}</Button>
+                    : <Button tone="primary" disabled={locked || currentTalkAiProvider.state === "pending"}
+                        onClick={() => void setTalkAiProvider(item.id)}>{t("talk_ai.use")}</Button>}
             </div>
-        </CardFooter>}
+        </CardFooter>
     </Card>;
 };
 
@@ -172,7 +209,8 @@ const KeyRow = () => {
     };
     const openKeyPage = () => { if (isTauri()) void openUrl(openai_auth_key_url).catch(() => {}); };
     // Where a kept key is; no key is said by the cards' state and by Start (#1266 K-5).
-    return <FormRow label={t("talk_ai.key.label")} description={t("talk_ai.key.desc")} status={view.key?.configured ? t(keyState(view.key)) : undefined}
+    return <div data-setting-id="talk_ai_key"><FormRow label={t("talk_ai.key.label")} description={t("talk_ai.key.desc")}
+        status={view.key?.configured ? t(keyState(view.key)) : undefined}
         actions={<div className={catalogStyles.actions}>
             {view.key?.configured && <Button tone="danger" disabled={busy || locked} onClick={() => void setKey(null)}>{t("talk_ai.key.remove")}</Button>}
             <Button onClick={openKeyPage}>{t("config_page.common.open_auth_key_webpage")}</Button>
@@ -181,7 +219,7 @@ const KeyRow = () => {
         <TextField type="password" mono autoComplete="off" spellCheck={false} value={value} readOnly={busy || locked}
             placeholder={t(view.key?.configured ? "talk_ai.key.placeholder_replace" : "talk_ai.key.placeholder")}
             onChange={event => setValue(event.target.value)} onKeyDown={onKeyDown} onBlur={save} />
-    </FormRow>;
+    </FormRow></div>;
 };
 
 // The address of the user's vLLM-Omni server. It saves by itself (#1111); a refused address is
@@ -211,65 +249,86 @@ const LocalUrlRow = () => {
     />;
 };
 
-// The phase of the conversation, in words, with the reason it stopped.
-const statusText = (t: TFunction, view: TalkView, name: string): string => {
+// The phase of the conversation, in words, with the reason it stopped; its tone repeats the words
+// (DESIGN.md "Environment readout"), and starting and connecting show the working mark.
+const statusOf = (t: TFunction, view: TalkView, name: string, local: boolean): { words: string; tone: EnvReadoutTone; progress?: EnvReadoutProgress } => {
     const { status } = view;
-    if (view.pending === "start") return t("talk_ai.status.starting", { name });
-    if (view.pending === "stop") return t("talk_ai.status.stopping");
-    if (status.phase === "connecting") return t("talk_ai.status.connecting", { name });
-    if (status.phase === "ready") return t(status.screen_source ? "talk_ai.status.ready_screen" : "talk_ai.status.ready", { name });
-    if (status.phase === "failed") return t("talk_ai.status.failed", { reason: status.error ? talkErrorText(t, status.error) : t("talk_ai.errors.other", { code: "-" }) });
-    return t("talk_ai.status.idle");
+    if (view.pending === "start") return { words: t("talk_ai.status.starting", { name }), tone: "warning", progress: "working" };
+    if (view.pending === "stop") return { words: t("talk_ai.status.stopping"), tone: "warning", progress: "working" };
+    if (status.phase === "connecting") return { words: t("talk_ai.status.connecting", { name }), tone: "warning", progress: "working" };
+    if (status.phase === "ready") return { words: t(status.screen_source ? "talk_ai.status.ready_screen" : "talk_ai.status.ready", { name }), tone: "active" };
+    if (status.phase === "failed") return { words: t("talk_ai.status.failed", { reason: status.error ? talkErrorText(t, status.error, local) : t("talk_ai.errors.other", { code: "-" }) }), tone: "failed" };
+    return { words: t("talk_ai.status.idle"), tone: "neutral" };
 };
 
-// Starting, ending and steering a conversation, and where its answer is played.
-const Conversation = () => {
+// Starting, ending and steering a conversation, and where its answer is played. The partner is
+// named here, beside Start, so a start does not need the catalog (#1540); changing it is in the
+// fold below.
+const Conversation = ({ onStart }: { onStart: () => void }) => {
     const { t } = useI18n();
     const { view, stop, interrupt, endTurn, setOutput } = useTalkAiSession();
     const { settings } = useVoice();
     const selected = useSelected(view);
-    const [consenting, setConsenting] = useState(false);
     const active = isActive(view.status);
     const locked = useLocked(view);
+    const canStart = useCanStart(view, selected);
     const virtualMic = virtualMicDevice(settings);
     const ready = selected !== null && usable(selected, view.key);
+    const local = selected !== null && !selected.cloud;
+    const name = view.status.provider_name ?? selected?.name ?? "";
+    const readout = statusOf(t, view, name, local);
     // A refusal of starting or of the voice is said here; the key's and the screen's at their rows.
     const startError = view.error && ["/set/enable/talk_ai", "/set/enable/talk_ai_audio", "/set/disable/talk_ai"].includes(view.error.endpoint) ? view.error.code : null;
     return (
-        <section className={styles.section} aria-label={t("talk_ai.conversation.title")}>
+        <section className={styles.section} aria-label={t("talk_ai.conversation.title")} data-setting-id="talk_ai_conversation">
             <SectionLabelComponent label={t("talk_ai.conversation.title")} />
-            <p role="status" className={styles.status} data-phase={view.status.phase}>{statusText(t, view, view.status.provider_name ?? selected?.name ?? "")}</p>
-            {/* The core ends a conversation when what it started with changes; those controls wait. */}
-            {active && <p className={styles.note}>{t("talk_ai.locked")}</p>}
-            <FormRow label={t("talk_ai.output.label")} description={t("talk_ai.output.desc")}>
-                <Select value={view.output} disabled={locked} onChange={event => setOutput(event.target.value === "virtual_mic" ? "virtual_mic" : "headphones")}>
-                    <SelectOption value="headphones">{t("talk_ai.output.headphones")}</SelectOption>
-                    <SelectOption value="virtual_mic" disabled={!virtualMic}>{t("talk_ai.output.virtual_mic")}</SelectOption>
-                </Select>
-            </FormRow>
-            {!virtualMic && <div className={styles.note}>
-                <p>{t("talk_ai.output.virtual_mic_missing")}</p>
-                <PageLinkButton tab="tts" />
-            </div>}
-            {/* In the control column, aligned to the rows' right end (#473, #1096, #1266 K-3). */}
-            <div className={`${catalogStyles.actions} ${catalogStyles.control_column}`}>
-                <Button tone="primary" disabled={!ready || locked} onClick={() => setConsenting(true)}>{t("talk_ai.start")}</Button>
-                <Button tone="quiet" disabled={!active || view.pending === "stop"} onClick={() => void stop()}>{t("talk_ai.stop")}</Button>
-                {active && view.status.phase === "ready" && <Button onClick={() => void interrupt()}>{t("talk_ai.interrupt")}</Button>}
-                {active && view.status.phase === "ready" && selected && !selected.cloud &&
-                    <Button onClick={() => void endTurn()}>{t("talk_ai.end_turn")}</Button>}
+            <div data-settings-group className={styles.group}>
+                <EnvReadout tone={readout.tone} progress={readout.progress} reserveMark>
+                    <p className={styles.status} data-phase={view.status.phase}>{readout.words}</p>
+                </EnvReadout>
+                {/* The core ends a conversation when what it started with changes; those controls wait. */}
+                {active && <p className={styles.note}>{t("talk_ai.locked")}</p>}
+                <FormRow label={t("talk_ai.partner.label")} description={t("talk_ai.partner.desc")}
+                    status={selected ? t(`talk_ai.state.${cardState(selected, false, view.key)}`) : undefined}>
+                    <p className={styles.partner} data-partner={selected?.id ?? ""}>{selected?.name ?? t("talk_ai.partner.none")}</p>
+                </FormRow>
+                <FormRow label={t("talk_ai.output.label")} description={t("talk_ai.output.desc")}>
+                    <Select value={view.output} disabled={locked} onChange={event => setOutput(event.target.value === "virtual_mic" ? "virtual_mic" : "headphones")}>
+                        <SelectOption value="headphones">{t("talk_ai.output.headphones")}</SelectOption>
+                        <SelectOption value="virtual_mic" disabled={!virtualMic}>{t("talk_ai.output.virtual_mic")}</SelectOption>
+                    </Select>
+                </FormRow>
+                {!virtualMic && <div className={styles.note}>
+                    <p>{t("talk_ai.output.virtual_mic_missing")}</p>
+                    <PageLinkButton tab="tts" />
+                </div>}
+                {/* In the control column, aligned to the rows' right end (#473, #1096, #1266 K-3). */}
+                <div className={`${catalogStyles.actions} ${catalogStyles.control_column}`}>
+                    <Button tone="primary" disabled={!canStart} onClick={onStart}>{t("talk_ai.start")}</Button>
+                    <Button tone="quiet" disabled={!active || view.pending === "stop"} onClick={() => void stop()}>{t("talk_ai.stop")}</Button>
+                    {active && view.status.phase === "ready" && <Button onClick={() => void interrupt()}>{t("talk_ai.interrupt")}</Button>}
+                    {active && view.status.phase === "ready" && view.status.manual_turns &&
+                        <Button onClick={() => void endTurn()}>{t("talk_ai.end_turn")}</Button>}
+                </div>
+                {/* What a disabled Start waits for, under it in the control column (#1096). */}
+                {!ready && selected && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.start_needs_key")}</p>}
+                {local && <p className={styles.note}>{t("talk_ai.end_turn_help")}</p>}
+                {startError && <p role="alert" className={styles.problem}>{talkErrorText(t, startError, local)}</p>}
             </div>
-            {/* What a disabled Start waits for, under it in the control column (#1096). */}
-            {!ready && selected && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.start_needs_key")}</p>}
-            {selected && !selected.cloud && <p className={styles.note}>{t("talk_ai.end_turn_help")}</p>}
-            {startError && <p role="alert" className={styles.problem}>{talkErrorText(t, startError)}</p>}
-            {consenting && selected && <TalkAiConsentDialog provider={selected} output={view.output} device={view.output === "virtual_mic" ? virtualMic : null}
-                onClose={() => setConsenting(false)} />}
         </section>
     );
 };
 
-// Showing the screen: where it is taken from, how often and how large, and the consent of its own.
+// The screen settings in use, on one line: "Every 1 s · 1024 px · Auto".
+const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: unknown) => t("talk_ai.screen.summary", {
+    seconds: seconds(Number(interval)),
+    px: Number(edge),
+    detail: t(`talk_ai.screen.detail_short.${DETAIL_CHOICES.find(choice => choice === detail) ?? "auto"}`),
+});
+
+// Showing the screen: where it is taken from and the consent of its own, in sight. How often, how
+// large and how closely it is read are set once to taste: they are in 「詳細設定」, whose line shows
+// the values in use (#554, #1499).
 const ScreenSharing = () => {
     const { t } = useI18n();
     const { view, stopScreen, setSource } = useTalkAiSession();
@@ -284,44 +343,50 @@ const ScreenSharing = () => {
     const sources = view.sources.length > 0 ? view.sources : [...SCREEN_SOURCES];
     const intervals = choicesWith(INTERVAL_CHOICES_MS, currentTalkAiScreenIntervalMs.data, "interval");
     const edges = choicesWith(LONG_EDGE_CHOICES, currentTalkAiScreenLongEdge.data, "edge");
+    const detail = DETAIL_CHOICES.find(choice => choice === currentTalkAiScreenDetail.data) ?? "auto";
     const screenError = view.error && ["/set/enable/talk_ai_screen", "/set/disable/talk_ai_screen"].includes(view.error.endpoint) ? view.error.code : null;
     return (
-        <section className={styles.section} aria-label={t("talk_ai.screen.title")}>
+        <section className={styles.section} aria-label={t("talk_ai.screen.title")} data-setting-id="talk_ai_screen">
             <SectionLabelComponent label={t("talk_ai.screen.title")} desc={t("talk_ai.screen.intro")} />
-            {selected && !vision && <p className={styles.note}>{t("talk_ai.screen.no_vision", { name: selected.name })}</p>}
-            <FormRow label={t("talk_ai.screen.source.label")} description={t("talk_ai.screen.source.desc")}>
-                <Select value={view.source} disabled={!vision || sharing} onChange={event => { if (isScreenSource(event.target.value)) setSource(event.target.value); }}>
-                    {sources.map(source => <SelectOption key={source} value={source}>{t(`talk_ai.screen.source.${source}`)}</SelectOption>)}
-                </Select>
-            </FormRow>
-            <FormRow label={t("talk_ai.screen.interval.label")} description={t("talk_ai.screen.interval.desc")}>
-                <Select value={String(currentTalkAiScreenIntervalMs.data)} disabled={locked || currentTalkAiScreenIntervalMs.state === "pending"}
-                    onChange={event => void setTalkAiScreenIntervalMs(Number(event.target.value))}>
-                    {intervals.map(ms => <SelectOption key={ms} value={String(ms)}>
-                        {t(ms === 1000 ? "talk_ai.screen.interval.default" : "talk_ai.screen.interval.value", { seconds: seconds(ms) })}</SelectOption>)}
-                </Select>
-            </FormRow>
-            <FormRow label={t("talk_ai.screen.long_edge.label")} description={t("talk_ai.screen.long_edge.desc")}>
-                <Select value={String(currentTalkAiScreenLongEdge.data)} disabled={locked || currentTalkAiScreenLongEdge.state === "pending"}
-                    onChange={event => void setTalkAiScreenLongEdge(Number(event.target.value))}>
-                    {edges.map(px => <SelectOption key={px} value={String(px)}>
-                        {t(px === 1024 ? "talk_ai.screen.long_edge.default" : "talk_ai.screen.long_edge.value", { px })}</SelectOption>)}
-                </Select>
-            </FormRow>
-            <FormRow label={t("talk_ai.screen.detail.label")} description={t("talk_ai.screen.detail.desc")}>
-                <Select value={String(currentTalkAiScreenDetail.data)} disabled={locked || currentTalkAiScreenDetail.state === "pending"}
-                    onChange={event => void setTalkAiScreenDetail(event.target.value)}>
-                    {DETAIL_CHOICES.map(detail => <SelectOption key={detail} value={detail}>{t(`talk_ai.screen.detail.${detail}`)}</SelectOption>)}
-                </Select>
-            </FormRow>
-            <div className={`${catalogStyles.actions} ${catalogStyles.control_column}`}>
-                <Button tone="primary" disabled={!canShare} onClick={() => setConsenting(true)}>{t("talk_ai.screen.start")}</Button>
-                {sharing && <Button tone="quiet" disabled={view.pending === "stop"} onClick={() => void stopScreen()}>{t("talk_ai.screen.stop")}</Button>}
+            <div data-settings-group className={styles.group}>
+                {selected && !vision && <p className={styles.note}>{t("talk_ai.screen.no_vision", { name: selected.name })}</p>}
+                <FormRow label={t("talk_ai.screen.source.label")} description={t("talk_ai.screen.source.desc")}>
+                    <Select value={view.source} disabled={!vision || sharing} onChange={event => { if (isScreenSource(event.target.value)) setSource(event.target.value); }}>
+                        {sources.map(source => <SelectOption key={source} value={source}>{t(`talk_ai.screen.source.${source}`)}</SelectOption>)}
+                    </Select>
+                </FormRow>
+                <div className={`${catalogStyles.actions} ${catalogStyles.control_column}`}>
+                    <Button tone="primary" disabled={!canShare} onClick={() => setConsenting(true)}>{t("talk_ai.screen.start")}</Button>
+                    {sharing && <Button tone="quiet" disabled={view.pending === "stop"} onClick={() => void stopScreen()}>{t("talk_ai.screen.stop")}</Button>}
+                </div>
+                {vision && view.status.phase !== "ready" && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.screen.needs_conversation")}</p>}
+                {screenError && <p role="alert" className={styles.problem}>{talkErrorText(t, screenError)}</p>}
             </div>
-            {vision && view.status.phase !== "ready" && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.screen.needs_conversation")}</p>}
-            {screenError && <p role="alert" className={styles.problem}>{talkErrorText(t, screenError)}</p>}
+            <AdvancedSection status={screenSummary(t, currentTalkAiScreenIntervalMs.data, currentTalkAiScreenLongEdge.data, detail)}>
+                <FormRow label={t("talk_ai.screen.interval.label")} description={t("talk_ai.screen.interval.desc")}>
+                    <Select value={String(currentTalkAiScreenIntervalMs.data)} disabled={locked || currentTalkAiScreenIntervalMs.state === "pending"}
+                        onChange={event => void setTalkAiScreenIntervalMs(Number(event.target.value))}>
+                        {intervals.map(ms => <SelectOption key={ms} value={String(ms)}>
+                            {t(ms === 1000 ? "talk_ai.screen.interval.default" : "talk_ai.screen.interval.value", { seconds: seconds(ms) })}</SelectOption>)}
+                    </Select>
+                </FormRow>
+                <FormRow label={t("talk_ai.screen.long_edge.label")} description={t("talk_ai.screen.long_edge.desc")}>
+                    <Select value={String(currentTalkAiScreenLongEdge.data)} disabled={locked || currentTalkAiScreenLongEdge.state === "pending"}
+                        onChange={event => void setTalkAiScreenLongEdge(Number(event.target.value))}>
+                        {edges.map(px => <SelectOption key={px} value={String(px)}>
+                            {t(px === 1024 ? "talk_ai.screen.long_edge.default" : "talk_ai.screen.long_edge.value", { px })}</SelectOption>)}
+                    </Select>
+                </FormRow>
+                <FormRow label={t("talk_ai.screen.detail.label")} description={t("talk_ai.screen.detail.desc")}>
+                    <Select value={String(currentTalkAiScreenDetail.data)} disabled={locked || currentTalkAiScreenDetail.state === "pending"}
+                        onChange={event => void setTalkAiScreenDetail(event.target.value)}>
+                        {DETAIL_CHOICES.map(choice => <SelectOption key={choice} value={choice}>{t(`talk_ai.screen.detail.${choice}`)}</SelectOption>)}
+                    </Select>
+                </FormRow>
+            </AdvancedSection>
             {consenting && selected && <TalkAiScreenDialog provider={selected} source={view.source}
-                interval={Number(currentTalkAiScreenIntervalMs.data)} edge={Number(currentTalkAiScreenLongEdge.data)} onClose={() => setConsenting(false)} />}
+                interval={Number(currentTalkAiScreenIntervalMs.data)} edge={Number(currentTalkAiScreenLongEdge.data)} detail={detail}
+                onClose={() => setConsenting(false)} />}
         </section>
     );
 };
