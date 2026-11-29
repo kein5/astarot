@@ -14,6 +14,7 @@
 
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, error, ok};
+use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
@@ -135,7 +136,7 @@ impl Core {
 
     /// `setOpenAICompatibleURL` and `setCustomWhisperURL`: a new destination for a saved key
     /// needs the key again, so the URL changes only while no key is saved.
-    fn set_endpoint_url(&self, key: &str, credentials: &str, provider: &str, invalid: &'static str, data: &Value) -> Reply {
+    fn set_endpoint_url(&self, key: &str, credentials: &str, provider: &str, invalid: UiErrorCode, data: &Value) -> Reply {
         let url = match data {
             Value::String(s) => s.trim().to_string(),
             _ => return error(invalid, self.config().get(key)),
@@ -149,7 +150,7 @@ impl Core {
         }
         let saved = &self.config().get(credentials)[provider];
         if saved.as_str().is_some_and(|s| !s.is_empty()) {
-            return error("CREDENTIAL_REENTRY_REQUIRED", self.config().get(key));
+            return error(UiErrorCode::CredentialReentryRequired, self.config().get(key));
         }
         if self.config().set(key, json!(url)).is_err() {
             return Reply::status(500, "Internal error");
@@ -186,7 +187,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     });
     b.get("/get/data/openai_compatible_url", OPEN, "OPENAI_COMPATIBLE_URL");
     b.with("/set/data/openai_compatible_url", OPEN, |core, data| {
-        core.set_endpoint_url("OPENAI_COMPATIBLE_URL", "AUTH_KEYS", "OpenAI_Compatible", "CONNECTION_OPENAI_COMPATIBLE_URL_INVALID", data)
+        core.set_endpoint_url("OPENAI_COMPATIBLE_URL", "AUTH_KEYS", "OpenAI_Compatible", UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
     });
     b.get("/get/data/selectable_openai_compatible_model_list", OPEN, "SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST");
     b.get("/get/data/selected_openai_compatible_model", OPEN, "SELECTED_OPENAI_COMPATIBLE_MODEL");
@@ -212,7 +213,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             "TRANSCRIPTION_CUSTOM_URL",
             "TRANSCRIPTION_AUTH_KEYS",
             "Custom_Whisper",
-            "CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID",
+            UiErrorCode::ConnectionTranscriptionCustomUrlInvalid,
             data,
         )
     });

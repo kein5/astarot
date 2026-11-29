@@ -64,10 +64,14 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready } }),
             useWindow: () => ({ asyncQuitApp: () => { state.quits++; } }),
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
+        // The hexagram's own setting, TRAY_COMPANION_HEXAGRAM, with its edge, monitor and wheel hint (#355).
         "@logics_configs": { useAppearance: () => ({ currentTheme: { state: "ok", data: state.theme } }),
             useSavedPhrases: () => ({ currentSavedPhrases: { state: "ok", data: state.phrases } }),
-            useExperimentalFeature: (id: string) => (id === "tray_companion" && state.on) || (id === "saved_phrases" && state.phrasesOn),
-            useExperimentalFeatures: () => ({ currentTrayCompanionEdge: { state: "ok", data: state.edge },
+            // Only the saved phrases are an experimental feature now (#445); the tray companion
+            // graduated, and its hexagram is useTrayCompanion's (#355).
+            useExperimentalFeature: (id: string) => id === "saved_phrases" && state.phrasesOn,
+            useTrayCompanion: () => ({ currentTrayCompanionHexagram: { state: "ok", data: state.on },
+                currentTrayCompanionEdge: { state: "ok", data: state.edge },
                 setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
                 currentTrayCompanionMonitor: { state: "ok", data: state.monitor },
                 setTrayCompanionMonitor: (value: unknown) => { state.monitorSaved.push(value); },

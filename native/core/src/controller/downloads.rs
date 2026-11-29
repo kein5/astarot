@@ -29,10 +29,6 @@ use astarot_ops::downloads::user_models::{self, UserModels};
 use astarot_ops::downloads::{Downloads, Error};
 use astarot_ops::telemetry::Telemetry;
 
-/// The codes answered with 409: the request may pass once the state changes.
-const CONFLICTS: [&str; 7] = ["download_busy", "downloads_closed", "stale_job", "download_not_ready", "settings_changed", "model_target_busy",
-    // A check of a model that is not on the PC: it may pass once the model is downloaded (#1263).
-    "model_not_downloaded"];
 /// How long the hardware probe may take (`HardwareProbe(timeout=3)`).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long shutdown waits for a download, an apply or a probe (`close(timeout=2)`).
@@ -249,7 +245,8 @@ fn to_value(json: astarot_ops::json::Json) -> Value {
 
 /// `_modelDownloadFailure`.
 fn failure(code: &str) -> Reply {
-    Reply::status(if CONFLICTS.contains(&code) { 409 } else { 400 }, json!({ "error_code": code }))
+    // 409 for a state that may pass ([`crate::errors::refusal_status`]), 400 otherwise.
+    Reply::status(crate::errors::refusal_status(code), json!({ "error_code": code }))
 }
 
 fn answer(result: Result<astarot_ops::json::Json, Error>, other: &str) -> Reply {
@@ -338,4 +335,43 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             Err(_) => failure("download_apply_failed"),
         }
     });
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use crate::errors::{Family, UiErrorCode, refusal_status};
+    use astarot_ops::downloads::{transcription_catalog as asr_catalog, translation_catalog as mt_catalog};
+    use std::collections::HashSet;
+
+    #[test]
+    fn the_refusals_answered_with_409_are_those_the_endpoints_listed() {
+        // The lists `CONFLICTS` of downloads.rs, translation_catalog.rs and transcription_catalog.rs
+        // held until #1350.
+        let listed = [
+            "download_busy",
+            "downloads_closed",
+            "stale_job",
+            "download_not_ready",
+            "settings_changed",
+            "model_target_busy",
+            "model_not_downloaded",
+            super::super::translation_catalog::IN_USE,
+            super::super::translation_catalog::UNUSABLE,
+            super::super::translation_catalog::KEY_UNREADABLE,
+            mt_catalog::codes::EXISTS,
+            super::super::transcription_catalog::UNUSABLE,
+            super::super::transcription_catalog::KEY_UNREADABLE,
+            asr_catalog::codes::EXISTS,
+            asr_catalog::codes::UNREADABLE,
+        ];
+        for code in listed {
+            assert_eq!(refusal_status(code), 409, "{code}");
+        }
+        let table: HashSet<&str> = UiErrorCode::ALL.iter().filter(|code| code.metadata().family == Family::Refusal).map(|code| code.as_str()).collect();
+        assert_eq!(table, HashSet::from(listed));
+        // The others are answered with 400, the codes of the full body and the failures too.
+        for code in ["download_request_invalid", mt_catalog::codes::UNREADABLE, "TRANSLATION_MODEL_MISSING", "speech_server_exited", "", "free text"] {
+            assert_eq!(refusal_status(code), 400, "{code}");
+        }
+    }
 }

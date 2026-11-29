@@ -465,6 +465,12 @@ impl Log {
             file.write("ERROR", "error", &redact_home_in(&redact_urls_in(what), &self.homes));
         }
     }
+
+    /// A failure by its code and why it happened (#1350): `CODE: origin: reason (detail)`. A
+    /// cause holds fixed names and numbers only, never the text or the value that caused it.
+    pub fn diagnostic(&self, code: impl std::fmt::Display, cause: &crate::errors::DiagnosticCause) {
+        self.error(&format!("{code}: {cause}"));
+    }
 }
 
 #[cfg(test)]
@@ -511,6 +517,21 @@ mod tests {
         for text in [r"C:\Users\Taro2\a", r"C:\Users\Taro.old\a", r"C:\Users\Taro_b", r"C:\Users\TARO~12\a", r"C:\Users\Taro-x"] {
             assert_eq!(redact_home_in(text, &homes), text);
         }
+    }
+
+    #[test]
+    fn a_diagnostic_line_holds_the_code_and_the_cause_only() {
+        use crate::errors::{Detail, DiagnosticCause, UiErrorCode};
+        let dir = std::env::temp_dir().join(format!("vrct-log-diagnostic-{}", std::process::id()));
+        let log = Log::new(&dir).with_home("/home/taro");
+        let cause = DiagnosticCause::new("/home/taro/models", "said: hello").with(Detail::OsError(13));
+        log.diagnostic(UiErrorCode::TranslationModelLoadFailed, &cause);
+        log.diagnostic(UiErrorCode::SpeechServerExited, &DiagnosticCause::new("speech_server.launch", "exited").with(Detail::ExitStatus(1)));
+        let text = std::fs::read_to_string(dir.join("error.log")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("TRANSLATION_MODEL_LOAD_FAILED: unnamed: unnamed (os error 13)"), "{text}");
+        assert!(text.contains("speech_server_exited: speech_server.launch: exited (exit status 1)"), "{text}");
+        assert!(!text.contains("taro") && !text.contains("hello"), "{text}");
     }
 
     #[test]

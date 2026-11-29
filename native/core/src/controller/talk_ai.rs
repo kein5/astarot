@@ -5,7 +5,7 @@ use super::{Core, ok};
 use crate::config::Kept;
 use crate::protocol::Reply;
 use astarot_talk_ai::{
-    Closed, Event, Key, Network, Options, Service, SessionSettings, Talk, Turns, Update,
+    Closed, Event, Key, Network, Options, Service, SessionSettings, Talk, Turns, Update, openai,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -114,13 +114,12 @@ fn invalid(code: &str) -> Reply {
     Reply::status(400, json!({ "error_code": code }))
 }
 
-fn enabled(core: &Core) -> bool {
-    core.config().get("EXPERIMENTAL_FEATURES")["talk_ai"].as_bool() == Some(true)
-}
-
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
-    if core.shutdown_requested() || !enabled(core) {
+    // Talk AI graduated from the experimental features (#388): no switch gates it any more. What
+    // still gates a conversation is the user's consent to the destination below, every time. While
+    // the app is closing, none starts.
+    if core.shutdown_requested() {
         return Reply::conflict("talk_disabled");
     }
     if session
@@ -180,7 +179,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
             Turns::server_vad()
         },
     };
-    session.talk = Some(Arc::new(Talk::start(
+    session.talk = Some(Arc::new(openai::start(
         service,
         settings,
         Options {

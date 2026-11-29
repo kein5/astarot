@@ -727,6 +727,29 @@ config_page:
                 label: "Accent"
                 desc: "主なボタン、使用中の項目、オンの状態、キーボードのフォーカスの色合いです。明るさはテーマが決めます。"
             accent_near_states: "このAccentは警告やエラーの色に近いため、オンの状態と見分けにくくなります。"
+        # The system tray, where the app lives in every run, and the hexagram overlay with its switch
+        # (TRAY_COMPANION_HEXAGRAM): two sections of their own (#355).
+        tray_section_label: "システムトレイ"
+        tray_section_desc: "ASTAROTはトレイに常駐します。メイン画面を開かずにトレイで始まり、メイン画面を閉じてもトレイに残ります。コントロールパネルとメイン画面は、トレイのアイコンから開けます。"
+        hexagram_section_label: "六芒星のオーバーレイ"
+        tray_companion_hexagram:
+            label: "六芒星を画面の端に出す"
+            desc: "画面の端に隠れた六芒星から機能を切り替えます。マウスを画面の端に近づけると六芒星が半分出てきます。ホイールで回し、三角形に載せると出る札を押すと、その機能が切り替わります。六芒星の中心からも、コントロールパネルを開けます。"
+        tray_companion_edge:
+            label: "六芒星を隠す画面の端"
+            desc: "マウスをこの端の真ん中に近づけると、六芒星が出てきます。"
+            right: "右"
+            left: "左"
+            top: "上"
+            bottom: "下"
+        tray_companion_monitor:
+            label: "六芒星を出すモニター"
+            desc: "モニターが複数あるときに選びます。選んだモニターを外している間は、メインのモニターに出します。"
+            primary: "メインのモニター（既定）"
+            display: "ディスプレイ {{number}}（{{width}}×{{height}}）"
+            is_primary: "（メイン）"
+            missing: "接続されていないモニター（前に選んだもの）"
+            unknown: "前に選んだモニター（一覧を読み取れません）"
 
     translation:
         setup_title: "モデルと処理デバイス"
@@ -1305,33 +1328,6 @@ config_page:
         # src-ui/logics/configs/experimentalFeatures.ts の機能ごとに1つ:
         # <id>: { label: "...", desc: "何をするか。実験中であること…" }
         items:
-            tray_companion:
-                label: "六芒星のオーバーレイで操作する"
-                lead: "次の起動からはメイン画面を開かずにトレイで始まります。"
-                desc: "画面の端に隠れた六芒星とデスクトップの字幕でASTAROTを使います。マウスを画面の端に近づけると六芒星が半分出てきます。ホイールで回し、三角形に載せると出る札を押すと、その機能が切り替わります。試験中の機能です。"
-                edge:
-                    label: "六芒星を隠す画面の端"
-                    desc: "マウスをこの端の真ん中に近づけると、六芒星が出てきます。"
-                    right: "右"
-                    left: "左"
-                    top: "上"
-                    bottom: "下"
-                monitor:
-                    label: "六芒星を出すモニター"
-                    desc: "モニターが複数あるときに選びます。選んだモニターを外している間は、メインのモニターに出します。"
-                    primary: "メインのモニター（既定）"
-                    display: "ディスプレイ {{number}}（{{width}}×{{height}}）"
-                    is_primary: "（メイン）"
-                    missing: "接続されていないモニター（前に選んだもの）"
-                    unknown: "前に選んだモニター（一覧を読み取れません）"
-            talk_ai:
-                label: "おしゃべりAI"
-                lead: "設定に「おしゃべりAI」のページが加わります。声や画面を送るのは、そのページで対話を始めて同意したときだけです。"
-                desc: "画面を見せながら、AIと声で話します。対話の相手は外部のサービスで、OpenAI RealtimeのAPIキーか、自分で動かすvLLM-Omniのサーバーが要ります。試験中の機能です。"
-                # The row to the page it adds, while it is on (#1266 K-4).
-                page:
-                    label: "おしゃべりAIのページ"
-                    desc: "メニューの「声と読み取り」に加わるページです。対話の相手を選んで、対話を始めます。"
             saved_phrases:
                 label: "定型文"
                 lead: "設定に「定型文」のページが加わります。8つまでの文を書き、それぞれにホットキーを付けます。"
@@ -3397,7 +3393,8 @@ talk_ai:
         other: "うまくいきませんでした（{{code}}）。"
         talk_request_failed: "うまくいきませんでした。もう一度試してください。"
         backend_unavailable: "ASTAROTの処理部分に届きませんでした。アプリを起動し直してください。"
-        talk_disabled: "実験的機能の「おしゃべりAI」がオフです。"
+        # Only while the app is closing: no switch turns Talk AI on or off (#388).
+        talk_disabled: "アプリを終了しているところなので、おしゃべりAIを始められません。"
         talk_already_running: "すでに対話しています。"
         talk_consent_required: "同意を確かめられませんでした。もう一度始めてください。"
         talk_key_required: "OpenAIのAPIキーがありません。「OpenAIのAPIキー」に入れてください。"

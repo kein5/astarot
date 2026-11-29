@@ -37,8 +37,9 @@ test("the end of initialization starts each feature afresh, asks for its state a
     const r = await loadRecordedRoutes();
     r.receive("/run/initialization_complete", 200, {});
     assert.deepEqual(r.calls, [
-        // The domains first (state/domainLifecycle.ts): the downloads, the two catalogs and the
-        // runtimes, whose ready asks for what each shows (their own tests say what), then the rest.
+        // The domains (state/domainLifecycle.ts), in the order they were made: each goes back to how
+        // it was before any answer, and the ones that show the core's state ask for it (their ready;
+        // domainLifecycles.test.ts says what each asks).
         call("useModelDownloads.ready"),
         call("useTranslationCatalog.ready"),
         call("useTranscriptionCatalog.ready"),
@@ -49,18 +50,9 @@ test("the end of initialization starts each feature afresh, asks for its state a
         call("useGpuCheck.reset"),
         call("useFirstRunSetup.reset"),
         call("useTalkAiSession.reset"),
-        call("useVoice.reset"),
-        call("useVoice.send", "/get/data/voice_settings"),
-        call("useVoice.send", "/get/data/direct_voice_sources"),
-        call("useSpeechServers.reset"),
-        call("useSpeechServers.send", "/get/data/speech_server_settings"),
-        call("useSpeechServers.send", "/get/data/speech_server_state"),
-        call("useRealtimeASR.reset"),
-        call("useRealtimeASR.send", "/get/data/realtime_asr_settings"),
-        call("useRealtimeASR.send", "/get/data/realtime_asr_state"),
-        call("useRealtimeASR.send", "/get/data/realtime_asr_models"),
-        call("useRealtimeASR.send", "/get/data/realtime_asr_endpoints", { source: "mic" }),
-        call("useRealtimeASR.send", "/get/data/realtime_asr_endpoints", { source: "speaker" }),
+        call("useVoice.ready"),
+        call("useSpeechServers.ready"),
+        call("useRealtimeASR.ready"),
         call("useIsBackendReady.updateIsBackendReady", true),
         call("languageMutations.resetLanguageMutations"),
     ]);
@@ -86,7 +78,8 @@ test("everything the routes ask the core for is a request the core answers", asy
     for (const endpoint of ["/run/enable_tts", "/run/start_speech_server", "/run/start_direct_voice"]) r.receive(endpoint, 500, {});
     for (const endpoint of Object.keys(featureResyncReads)) r.receive(endpoint, 500, {});
     const unknown = sent(r).filter(endpoint => typeof endpoint !== "string" || !requests.has(endpoint));
-    assert.ok(sent(r).length > 40, String(sent(r).length));
+    // The domains' own reads at the start are their tests' (domainLifecycles.test.ts).
+    assert.ok(sent(r).length > 30, String(sent(r).length));
     assert.deepEqual(unknown, []);
 });
 
@@ -109,7 +102,7 @@ test("an answer a newer write has overtaken is dropped, not handed to its route"
     r.receive("/get/data/voice_settings", 200, { mode: "original" });
     assert.deepEqual(r.calls, []);
     r.receive("/get/data/voice_settings", 200, { mode: "original" });
-    assert.deepEqual(r.argsOf("useVoice.updateSettings"), [[{ mode: "original" }]]);
+    assert.deepEqual(r.argsOf("useVoice.updateSettings"), [[{ mode: "original" }, "/get/data/voice_settings"]]);
 });
 
 for (const status of [400, 404, 423, 500]) test(`a message the backend could not send (${status}) settles its row`, async () => {
@@ -250,7 +243,7 @@ test("the TTS switch keeps the speech servers in step, and a refusal reads the v
         const r = await loadRecordedRoutes();
         r.receive(endpoint, 200, { enabled: true });
         assert.deepEqual(callsOf(r), [call("useSpeechServers.send", "/get/data/speech_server_state"),
-            call("useVoice.updateStatus", { enabled: true })], endpoint);
+            call("useVoice.updateStatus", { enabled: true }, endpoint)], endpoint);
         r.clear();
         r.receive(endpoint, 409, { error_code: "tts_engine_missing" });
         assert.deepEqual(callsOf(r), [call("useSpeechServers.send", "/get/data/speech_server_state"),
@@ -473,10 +466,10 @@ test("the language mutations see a failure before it is handled and an answer af
 test("the stop's answer is told to the stop button after the voice status it carries", async () => {
     const r = await loadRecordedRoutes();
     r.receive("/run/stop_voice", 200, { active: false });
-    assert.deepEqual(callsOf(r), [call("useVoice.updateStatus", { active: false }), call("useStopVoice.answered")]);
+    assert.deepEqual(callsOf(r), [call("useVoice.updateStatus", { active: false }, "/run/stop_voice"), call("useStopVoice.answered")]);
     r.clear();
     r.receive("/run/mute_voice", 200, { muted: true });
-    assert.deepEqual(callsOf(r), [call("useVoice.updateRoute", { muted: true })]);
+    assert.deepEqual(callsOf(r), [call("useVoice.updateRoute", { muted: true }, "/run/mute_voice")]);
 });
 
 test("a 400 goes to the error handling with what its result says, and whether a field says it", async () => {
@@ -531,11 +524,11 @@ test("a stopped backend settles every request still waiting", async () => {
     r.backendStopped();
     assert.equal(restored, 1);
     assert.deepEqual(r.calls, [call("useMessage.failSentMessageLog", undefined), call("languageMutations.resetLanguageMutations"),
-        call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"), call("useRealtimeASR.backendStopped"),
         call("useModelDownloads.backendStopped"), call("useTranslationCatalog.backendStopped"), call("useTranscriptionCatalog.backendStopped"),
         call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
         call("useVoiceAudition.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
-        call("useTalkAiSession.backendStopped")]);
+        call("useTalkAiSession.backendStopped"), call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"),
+        call("useRealtimeASR.backendStopped")]);
 });
 
 // A feature's state: its hook's values, or, for a domain that keeps its own polls (state/, #1326),
@@ -559,23 +552,26 @@ const domainStore = (r: RecordedRoutes, module: string, name: string) => {
         get: (field: string): unknown => Reflect.apply(get, store, [field]) };
 };
 const downloads = (r: RecordedRoutes) => domainStore(r, "./voice/useModelDownloads", "modelDownloads");
+const voice = (r: RecordedRoutes) => domainStore(r, "./voice/useVoice", "voice");
+const speech = (r: RecordedRoutes) => domainStore(r, "./voice/useSpeechServers", "speechServers");
+const realtime = (r: RecordedRoutes) => domainStore(r, "./transcription/useRealtimeASR", "realtimeASR");
 const runtimes = (r: RecordedRoutes) => domainStore(r, "./voice/useVcRuntimes", "vcRuntimes");
 
 // The polls the routes keep while a feature is busy: what each asks for, how often, and the states
 // that count as busy. None asks while the backend is stopped, and each stops when its feature is
 // idle again or the routes are gone.
 const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; idle: FeatureState[] }[] = [
-    { poll: "the voice status", call: call("useVoice.send", "/get/data/voice_status"), every: 1000,
-        busy: [{ useVoice: { settings: {}, status: {} } }], idle: [{ useVoice: { settings: null, status: {} } }] },
-    { poll: "the speech servers", call: call("useSpeechServers.send", "/get/data/speech_server_state"), every: 500,
+    { poll: "the voice status", call: call("ipcClient.sendOrRequest", "/get/data/voice_status", undefined, undefined), every: 1000,
+        busy: [r => voice(r).set("settings", {})], idle: [r => voice(r).set("settings", null)] },
+    { poll: "the speech servers", call: call("ipcClient.sendOrRequest", "/get/data/speech_server_state", undefined, undefined), every: 500,
         busy: [
-            ...["preparing", "ready", "stopping"].map(state => ({ useSpeechServers: { state: { tts: { state: "stopped" }, asr: { state } }, pending: {} } })),
-            { useSpeechServers: { state: {}, pending: { asr: "start" } } },
-            { useVoice: { settings: null, status: { tts_server_starting: true } } },
+            ...["preparing", "ready", "stopping"].map(state => (r: RecordedRoutes) => speech(r).set("state", { tts: { state: "stopped" }, asr: { state } })),
+            r => speech(r).set("pending", { asr: { generation: 1 } }),
+            r => voice(r).set("status", { tts_server_starting: true }),
         ],
         idle: [
-            { useSpeechServers: { state: { asr: { state: "stopped" } }, pending: {} } },
-            { useVoice: { settings: null, status: { tts_server_starting: "true" } } },
+            r => speech(r).set("state", { asr: { state: "stopped" } }),
+            r => voice(r).set("status", { tts_server_starting: "true" }),
         ] },
     { poll: "the model download hardware", call: call("ipcClient.sendCommand", "/get/data/model_download_hardware", undefined), every: 500,
         busy: [r => downloads(r).set("hardware", { phase: "probing", devices: [] })],
@@ -599,12 +595,12 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
     { poll: "the running GPU check", call: call("ipcClient.sendCommand", "/get/data/gpu_check_state"), every: 1000,
         busy: [...["pending", "running"].map(phase => (r: RecordedRoutes) => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase }))],
         idle: [r => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase: "idle" })] },
-    { poll: "realtime recognition", call: call("useRealtimeASR.send", "/get/data/realtime_asr_state"), every: 500,
+    { poll: "realtime recognition", call: call("ipcClient.sendOrRequest", "/get/data/realtime_asr_state", undefined, undefined), every: 500,
         // A stopping source is polled until it has stopped (#1302).
-        busy: [{ useRealtimeASR: { state: { speaker: { requested: false }, mic: { requested: true } } } },
-            { useRealtimeASR: { state: { speaker: { requested: false, state: "stopping" } } } }],
-        idle: [{ useRealtimeASR: { state: { speaker: { requested: false } } } },
-            { useRealtimeASR: { state: { speaker: { requested: false, state: "closed" }, mic: { requested: false, state: "failed" } } } }] },
+        busy: [r => realtime(r).set("state", { speaker: { requested: false }, mic: { requested: true } }),
+            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } })],
+        idle: [r => realtime(r).set("state", { speaker: { requested: false } }),
+            r => realtime(r).set("state", { speaker: { requested: false, state: "closed" }, mic: { requested: false, state: "failed" } })] },
 ];
 const fakeTimers = () => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
 
@@ -656,12 +652,15 @@ for (const { poll, call: asked, every, busy, idle } of POLLS) {
 
 test("the voice status is asked once the voice settings came, before the first second", async () => {
     fakeTimers();
-    const r = await loadRecordedRoutes({ values: { useVoice: { settings: {}, status: {} } } });
-    assert.deepEqual(r.argsOf("useVoice.send"), [["/get/data/voice_status"], ["/get/data/voice_route"], ["/get/data/direct_voice_state"]]);
+    const r = await loadRecordedRoutes();
+    voice(r).set("settings", {});
+    const asked = () => r.argsOf("ipcClient.sendOrRequest").map(([endpoint]) => endpoint);
+    assert.deepEqual(asked(), ["/get/data/voice_status", "/get/data/voice_route", "/get/data/direct_voice_state"]);
+    // Drawn again while the core is stopped: nothing is asked.
     r.store.backend_stopped = true;
     r.runtime.remount();
     r.render();
-    assert.equal(r.argsOf("useVoice.send").length, 3);
+    assert.equal(asked().length, 3);
 });
 
 test("a model download request unanswered for ten seconds is given up", async () => {

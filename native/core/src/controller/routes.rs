@@ -9,6 +9,7 @@ use super::settings::{
     vad_switch, vr_panel_font_size,
 };
 use super::{Core, languages, ok, ok_true};
+use crate::errors::UiErrorCode;
 use crate::dispatch::Routes;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
@@ -91,7 +92,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         // Python's setter raised and the request answered 500 (#278).
         let listed = core.config().get("SELECTABLE_TRANSCRIPTION_ENGINE_LIST");
         if !listed.as_array().is_some_and(|engines| engines.contains(&json!(engine))) {
-            return super::error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get("SELECTED_TRANSCRIPTION_ENGINE"));
+            return super::error(UiErrorCode::ValidationConfigValueInvalid, core.config().get("SELECTED_TRANSCRIPTION_ENGINE"));
         }
         // An engine the start-up left unchecked is checked first (#457); one that fails is
         // not selected.
@@ -133,7 +134,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
                 }
                 ok(now)
             }
-            Err(_) => super::error("VALIDATION_CONFIG_VALUE_INVALID", config.get("SELECTED_RELEASE_CHANNEL")),
+            Err(_) => super::error(UiErrorCode::ValidationConfigValueInvalid, config.get("SELECTED_RELEASE_CHANNEL")),
         }
     });
 
@@ -169,7 +170,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // starts: 0 (the default) lets the worker choose. Refused unless 0 or 20 to 200 ms in
     // steps of 20; the saved value stays.
     b.get("/get/data/rvc_block_ms", OPEN, "RVC_BLOCK_MS");
-    let rvc_block = integer(core, "RVC_BLOCK_MS", "VALIDATION_RVC_BLOCK_MS", |v, _| u32::try_from(v).is_ok_and(crate::config::schema::is_valid_rvc_block));
+    let rvc_block = integer(core, "RVC_BLOCK_MS", UiErrorCode::ValidationRvcBlockMs, |v, _| u32::try_from(v).is_ok_and(crate::config::schema::is_valid_rvc_block));
     // Choosing Automatic, again or not, has the GPU timed again at the next start instead of
     // using the length kept for that voice model and GPU (decided 2026-11-21).
     let asking = Arc::clone(core);
@@ -196,24 +197,24 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let textbox = integer_or_message(core, "TEXTBOX_UI_SCALING", "Textbox UI scaling must be a number");
     b.add("/set/data/textbox_ui_scaling", OPEN, textbox);
     b.get("/get/data/message_box_ratio", OPEN, "MESSAGE_BOX_RATIO");
-    let ratio = store(core, "MESSAGE_BOX_RATIO", "VALIDATION_CONFIG_VALUE_INVALID");
+    let ratio = store(core, "MESSAGE_BOX_RATIO", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/message_box_ratio", OPEN, ratio);
     b.get("/get/data/send_message_button_type", OPEN, "SEND_MESSAGE_BUTTON_TYPE");
-    let button = store(core, "SEND_MESSAGE_BUTTON_TYPE", "VALIDATION_CONFIG_VALUE_INVALID");
+    let button = store(core, "SEND_MESSAGE_BUTTON_TYPE", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/send_message_button_type", OPEN, button);
     b.switch("show_resend_button", "SHOW_RESEND_BUTTON", true);
     b.get("/get/data/font_family", OPEN, "FONT_FAMILY");
-    let font = store(core, "FONT_FAMILY", "VALIDATION_CONFIG_VALUE_INVALID");
+    let font = store(core, "FONT_FAMILY", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/font_family", OPEN, font);
     b.get("/get/data/ui_language", OPEN, "UI_LANGUAGE");
-    let ui_language = store(core, "UI_LANGUAGE", "VALIDATION_CONFIG_VALUE_INVALID");
+    let ui_language = store(core, "UI_LANGUAGE", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/ui_language", OPEN, ui_language);
     b.get("/get/data/main_window_geometry", OPEN, "MAIN_WINDOW_GEOMETRY");
-    let geometry = store(core, "MAIN_WINDOW_GEOMETRY", "VALIDATION_CONFIG_VALUE_INVALID");
+    let geometry = store(core, "MAIN_WINDOW_GEOMETRY", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/main_window_geometry", OPEN, geometry);
     // The settings window's own (#1236), applied by the app before the window shows.
     b.get("/get/data/settings_window_geometry", OPEN, "SETTINGS_WINDOW_GEOMETRY");
-    let geometry = store(core, "SETTINGS_WINDOW_GEOMETRY", "VALIDATION_CONFIG_VALUE_INVALID");
+    let geometry = store(core, "SETTINGS_WINDOW_GEOMETRY", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/settings_window_geometry", OPEN, geometry);
 
     // Compute device and the local translation
@@ -248,66 +249,62 @@ pub fn routes(core: &Arc<Core>) -> Routes {
 
     // Transcription settings
     b.get("/get/data/mic_threshold", OPEN, "MIC_THRESHOLD");
-    let mic_threshold = integer(core, "MIC_THRESHOLD", "VALIDATION_MIC_THRESHOLD", |v, c| {
+    let mic_threshold = integer(core, "MIC_THRESHOLD", UiErrorCode::ValidationMicThreshold, |v, c| {
         v >= 0 && v <= c.config().get("MAX_MIC_THRESHOLD").as_i64().unwrap_or(0)
     });
     b.add("/set/data/mic_threshold", OPEN, mic_threshold);
     b.switch("mic_automatic_threshold", "MIC_AUTOMATIC_THRESHOLD", true);
     b.get("/get/data/mic_record_timeout", OPEN, "MIC_RECORD_TIMEOUT");
-    let record = integer(core, "MIC_RECORD_TIMEOUT", "VALIDATION_MIC_RECORD_TIMEOUT", |v, c| {
+    let record = integer(core, "MIC_RECORD_TIMEOUT", UiErrorCode::ValidationMicRecordTimeout, |v, c| {
         v >= 0 && v <= c.config().get("MIC_PHRASE_TIMEOUT").as_i64().unwrap_or(0)
     });
     b.add("/set/data/mic_record_timeout", OPEN, record);
     b.get("/get/data/mic_phrase_timeout", OPEN, "MIC_PHRASE_TIMEOUT");
-    let phrase = integer(core, "MIC_PHRASE_TIMEOUT", "VALIDATION_MIC_PHRASE_TIMEOUT", |v, c| {
+    let phrase = integer(core, "MIC_PHRASE_TIMEOUT", UiErrorCode::ValidationMicPhraseTimeout, |v, c| {
         v >= c.config().get("MIC_RECORD_TIMEOUT").as_i64().unwrap_or(0)
     });
     b.add("/set/data/mic_phrase_timeout", OPEN, phrase);
     b.get("/get/data/mic_max_phrases", OPEN, "MIC_MAX_PHRASES");
-    let phrases = integer(core, "MIC_MAX_PHRASES", "VALIDATION_MIC_MAX_PHRASES", |v, _| v >= 0);
+    let phrases = integer(core, "MIC_MAX_PHRASES", UiErrorCode::ValidationMicMaxPhrases, |v, _| v >= 0);
     b.add("/set/data/mic_max_phrases", OPEN, phrases);
     b.get("/get/data/hotkeys", OPEN, "HOTKEYS");
-    let hotkeys = store(core, "HOTKEYS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let hotkeys = store(core, "HOTKEYS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/hotkeys", OPEN, hotkeys);
     // The saved phrases (#445): the UI sends a slot's phrase as typed text when its hotkey or the
     // tray companion's control panel asks for it.
     b.get("/get/data/saved_phrases", OPEN, "SAVED_PHRASES");
-    let saved_phrases = store(core, "SAVED_PHRASES", "VALIDATION_CONFIG_VALUE_INVALID");
+    let saved_phrases = store(core, "SAVED_PHRASES", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/saved_phrases", OPEN, saved_phrases);
     b.get("/get/data/experimental_features", OPEN, "EXPERIMENTAL_FEATURES");
-    let experimental = store(core, "EXPERIMENTAL_FEATURES", "VALIDATION_CONFIG_VALUE_INVALID");
-    b.with("/set/data/experimental_features", OPEN, move |core, data| {
-        let mut session = core.talk_ai.lock().unwrap();
-        let reply = experimental(data);
-        if reply.status == 200 && reply.result["talk_ai"].as_bool() != Some(true) {
-            session.stop();
-        }
-        reply
-    });
+    let experimental = store(core, "EXPERIMENTAL_FEATURES", UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/experimental_features", OPEN, experimental);
     b.get("/get/data/usage_presets", OPEN, "USAGE_PRESETS");
-    let presets = store(core, "USAGE_PRESETS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let presets = store(core, "USAGE_PRESETS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
     b.get("/get/data/catalog_layout", OPEN, "CATALOG_LAYOUT");
-    let layout = store(core, "CATALOG_LAYOUT", "VALIDATION_CONFIG_VALUE_INVALID");
+    let layout = store(core, "CATALOG_LAYOUT", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/catalog_layout", OPEN, layout);
     b.get("/get/data/theme", OPEN, "THEME");
-    let theme = store(core, "THEME", "VALIDATION_CONFIG_VALUE_INVALID");
+    let theme = store(core, "THEME", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/theme", OPEN, theme);
     // What the AI translation providers are asked besides the text (#392).
     b.get("/get/data/llm_translation_temperature", OPEN, "LLM_TRANSLATION_TEMPERATURE");
-    let temperature = store(core, "LLM_TRANSLATION_TEMPERATURE", "VALIDATION_CONFIG_VALUE_INVALID");
+    let temperature = store(core, "LLM_TRANSLATION_TEMPERATURE", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/llm_translation_temperature", OPEN, temperature);
     b.get("/get/data/llm_translation_instructions", OPEN, "LLM_TRANSLATION_INSTRUCTIONS");
-    let instructions = store(core, "LLM_TRANSLATION_INSTRUCTIONS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let instructions = store(core, "LLM_TRANSLATION_INSTRUCTIONS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/llm_translation_instructions", OPEN, instructions);
+    // The tray companion's hexagram (#355), the one switch it kept when it left the experimental
+    // features.
+    b.switch("tray_companion_hexagram", "TRAY_COMPANION_HEXAGRAM", true);
     b.get("/get/data/tray_companion_edge", OPEN, "TRAY_COMPANION_EDGE");
-    let edge = store(core, "TRAY_COMPANION_EDGE", "VALIDATION_CONFIG_VALUE_INVALID");
+    let edge = store(core, "TRAY_COMPANION_EDGE", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/tray_companion_edge", OPEN, edge);
     b.get("/get/data/tray_companion_monitor", OPEN, "TRAY_COMPANION_MONITOR");
-    let monitor = store(core, "TRAY_COMPANION_MONITOR", "VALIDATION_CONFIG_VALUE_INVALID");
+    let monitor = store(core, "TRAY_COMPANION_MONITOR", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/tray_companion_monitor", OPEN, monitor);
     b.get("/get/data/tray_companion_wheel_hint_shown", OPEN, "TRAY_COMPANION_WHEEL_HINT_SHOWN");
-    let hinted = store(core, "TRAY_COMPANION_WHEEL_HINT_SHOWN", "VALIDATION_CONFIG_VALUE_INVALID");
+    let hinted = store(core, "TRAY_COMPANION_WHEEL_HINT_SHOWN", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/tray_companion_wheel_hint_shown", OPEN, hinted);
     b.get("/get/data/mic_avg_logprob", OPEN, "MIC_AVG_LOGPROB");
     let logprob = threshold(core, "MIC_AVG_LOGPROB", "Mic average logprob must be finite and between -2 and 0");
@@ -330,23 +327,23 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     });
 
     b.get("/get/data/speaker_threshold", OPEN, "SPEAKER_THRESHOLD");
-    let speaker_threshold = integer(core, "SPEAKER_THRESHOLD", "VALIDATION_SPEAKER_THRESHOLD", |v, c| {
+    let speaker_threshold = integer(core, "SPEAKER_THRESHOLD", UiErrorCode::ValidationSpeakerThreshold, |v, c| {
         v >= 0 && v <= c.config().get("MAX_SPEAKER_THRESHOLD").as_i64().unwrap_or(0)
     });
     b.add("/set/data/speaker_threshold", OPEN, speaker_threshold);
     b.switch("speaker_automatic_threshold", "SPEAKER_AUTOMATIC_THRESHOLD", true);
     b.get("/get/data/speaker_record_timeout", OPEN, "SPEAKER_RECORD_TIMEOUT");
-    let speaker_record = integer(core, "SPEAKER_RECORD_TIMEOUT", "VALIDATION_SPEAKER_RECORD_TIMEOUT", |v, c| {
+    let speaker_record = integer(core, "SPEAKER_RECORD_TIMEOUT", UiErrorCode::ValidationSpeakerRecordTimeout, |v, c| {
         v >= 0 && v <= c.config().get("SPEAKER_PHRASE_TIMEOUT").as_i64().unwrap_or(0)
     });
     b.add("/set/data/speaker_record_timeout", OPEN, speaker_record);
     b.get("/get/data/speaker_phrase_timeout", OPEN, "SPEAKER_PHRASE_TIMEOUT");
-    let speaker_phrase = integer(core, "SPEAKER_PHRASE_TIMEOUT", "VALIDATION_SPEAKER_PHRASE_TIMEOUT", |v, c| {
+    let speaker_phrase = integer(core, "SPEAKER_PHRASE_TIMEOUT", UiErrorCode::ValidationSpeakerPhraseTimeout, |v, c| {
         v >= 0 && v >= c.config().get("SPEAKER_RECORD_TIMEOUT").as_i64().unwrap_or(0)
     });
     b.add("/set/data/speaker_phrase_timeout", OPEN, speaker_phrase);
     b.get("/get/data/speaker_max_phrases", OPEN, "SPEAKER_MAX_PHRASES");
-    let speaker_phrases = integer(core, "SPEAKER_MAX_PHRASES", "VALIDATION_SPEAKER_MAX_PHRASES", |v, _| v >= 0);
+    let speaker_phrases = integer(core, "SPEAKER_MAX_PHRASES", UiErrorCode::ValidationSpeakerMaxPhrases, |v, _| v >= 0);
     b.add("/set/data/speaker_max_phrases", OPEN, speaker_phrases);
     b.get("/get/data/speaker_avg_logprob", OPEN, "SPEAKER_AVG_LOGPROB");
     let speaker_logprob = threshold(core, "SPEAKER_AVG_LOGPROB", "Speaker average logprob must be finite and between -2 and 0");
@@ -397,22 +394,22 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Captions over the desktop (drawn by the UI in its own window)
     b.switch("overlay_desktop", "OVERLAY_DESKTOP", true);
     b.get("/get/data/overlay_desktop_settings", OPEN, "OVERLAY_DESKTOP_SETTINGS");
-    let desktop = store(core, "OVERLAY_DESKTOP_SETTINGS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let desktop = store(core, "OVERLAY_DESKTOP_SETTINGS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/overlay_desktop_settings", OPEN, desktop);
     b.get("/get/data/overlay_desktop_placement", OPEN, "OVERLAY_DESKTOP_PLACEMENT");
-    let placement = store(core, "OVERLAY_DESKTOP_PLACEMENT", "VALIDATION_CONFIG_VALUE_INVALID");
+    let placement = store(core, "OVERLAY_DESKTOP_PLACEMENT", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/overlay_desktop_placement", OPEN, placement);
     b.get("/get/data/io_flow_overlay_settings", OPEN, "IO_FLOW_OVERLAY_SETTINGS");
-    let io_flow = store(core, "IO_FLOW_OVERLAY_SETTINGS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let io_flow = store(core, "IO_FLOW_OVERLAY_SETTINGS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/io_flow_overlay_settings", OPEN, io_flow);
     b.switch("overlay_show_only_translated_messages", "OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", true);
 
     // Others
     b.get("/get/data/send_message_format_parts", OPEN, "SEND_MESSAGE_FORMAT_PARTS");
-    let send_format = store(core, "SEND_MESSAGE_FORMAT_PARTS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let send_format = store(core, "SEND_MESSAGE_FORMAT_PARTS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/send_message_format_parts", OPEN, send_format);
     b.get("/get/data/received_message_format_parts", OPEN, "RECEIVED_MESSAGE_FORMAT_PARTS");
-    let received_format = store(core, "RECEIVED_MESSAGE_FORMAT_PARTS", "VALIDATION_CONFIG_VALUE_INVALID");
+    let received_format = store(core, "RECEIVED_MESSAGE_FORMAT_PARTS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/received_message_format_parts", OPEN, received_format);
     b.switch("auto_clear_message_box", "AUTO_CLEAR_MESSAGE_BOX", true);
     b.switch("send_only_translated_messages", "SEND_ONLY_TRANSLATED_MESSAGES", true);
@@ -461,7 +458,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/ocr_chatbox_filter", OPEN, "OCR_CHATBOX_FILTER");
     b.get("/get/data/ocr_use_chatbox_detector", OPEN, "OCR_USE_CHATBOX_DETECTOR");
     b.get("/get/data/ocr_portal_restore_token", OPEN, "OCR_PORTAL_RESTORE_TOKEN");
-    let portal = store(core, "OCR_PORTAL_RESTORE_TOKEN", "VALIDATION_CONFIG_VALUE_INVALID");
+    let portal = store(core, "OCR_PORTAL_RESTORE_TOKEN", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/ocr_portal_restore_token", OPEN, portal);
 
     // Advanced settings

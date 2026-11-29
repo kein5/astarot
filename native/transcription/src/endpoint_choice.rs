@@ -30,11 +30,11 @@ pub(crate) fn refused_name(name: &str) -> bool {
 /// refused with `asr_capture_endpoint_invalid` or `asr_capture_feedback_endpoint`; a node that
 /// is missing or not of the kind asked for, with the graph's own code.
 pub(crate) fn select(graph: &[Value], name: &str, source: Source) -> Result<Endpoint, String> {
-    let endpoint = graph::endpoint(graph, name, media_class(source)).map_err(|e| e.code)?;
+    let endpoint = graph::endpoint(graph, name, media_class(source)).map_err(|e| e.code().to_owned())?;
     if refused_name(name) {
         return Err("asr_capture_endpoint_invalid".into());
     }
-    let node = graph::node(graph, name).map_err(|e| e.code)?;
+    let node = graph::node(graph, name).map_err(|e| e.code().to_owned())?;
     let props = graph::props(node);
     if props.is_some_and(|p| graph::has_route_marker(p) || p.contains_key(LEGACY_CAPTURE_MARKER)) {
         return Err("asr_capture_feedback_endpoint".into());

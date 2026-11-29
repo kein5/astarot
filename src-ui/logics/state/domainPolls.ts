@@ -15,10 +15,10 @@ interface PollBase {
 }
 
 // `every`: the time between two questions, in ms; the first is asked that long after the domain
-// became busy, and none while the core is stopped. `after`: a wait, in ms, that starts again at each
+// became busy (at once as well with `now`), and none while the core is stopped. `after`: a wait, in ms, that starts again at each
 // change of the state while the domain is busy, and asks once when it ends, whether the core runs or
 // not (a request's answer that never came).
-export type DomainPoll = PollBase & ({ readonly every: number } | { readonly after: number });
+export type DomainPoll = PollBase & ({ readonly every: number; readonly now?: boolean } | { readonly after: number });
 
 const polls = new WeakMap<object, Map<string, DomainPoll>>();
 
@@ -39,11 +39,14 @@ export const registerDomainPoll = (store: object, name: string, poll: DomainPoll
 export const domainPollNames = (store: object): string[] => [...pollsOf(store).keys()];
 
 // A question asked every so often while the domain is busy, and not while the core is stopped.
-const repeat = (poll: PollBase & { readonly every: number }, stopped: () => boolean) => {
+const repeat = (poll: PollBase & { readonly every: number; readonly now?: boolean }, stopped: () => boolean) => {
     let timer: ReturnType<typeof setInterval> | null = null;
+    const ask = () => { if (!stopped()) poll.ask(); };
     const changed = () => {
         if (poll.busy()) {
-            timer ??= setInterval(() => { if (!stopped()) poll.ask(); }, poll.every);
+            if (timer !== null) return;
+            if (poll.now) ask();
+            timer = setInterval(ask, poll.every);
         } else if (timer !== null) {
             clearInterval(timer);
             timer = null;

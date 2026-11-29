@@ -172,3 +172,22 @@ test("a domain's polls ask while the fields they read say it is busy", async con
     vi.advanceTimersByTime(5000);
     assert.equal(asked.length, 3);
 });
+
+test("a domain's poll follows another domain's atoms it watches", async context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const { runtime, createDomainStore } = await setup();
+    const asked: string[] = [];
+    const voice = createDomainStore("voice", { starting: false });
+    const speech = createDomainStore("speechServers", { active: false });
+    speech.poll({ every: 500, fields: ["active"], watch: [voice.atoms.starting], ask: () => asked.push("state"),
+        busy: () => speech.get("active") || voice.get("starting") });
+    const stop = startDomainPolls(runtime.store, () => false);
+    voice.set("starting", true);
+    vi.advanceTimersByTime(500);
+    assert.deepEqual(asked, ["state"]);
+    voice.set("starting", false);
+    vi.advanceTimersByTime(2000);
+    assert.deepEqual(asked, ["state"]);
+    stop();
+});

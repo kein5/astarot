@@ -727,6 +727,29 @@ config_page:
                 label: "Accent"
                 desc: "The hue of the main buttons, the item in use, the active state and the keyboard focus. Its lightness is set by the theme."
             accent_near_states: "This accent is close to the colors of warnings and errors, so the active state may be hard to tell from them."
+        # The system tray, where the app lives in every run, and the hexagram overlay with its switch
+        # (TRAY_COMPANION_HEXAGRAM): two sections of their own (#355).
+        tray_section_label: "System tray"
+        tray_section_desc: "ASTAROT stays in the system tray. It starts there without opening the main window, and stays there when the main window is closed. The control panel and the main window open from the tray icon."
+        hexagram_section_label: "Hexagram overlay"
+        tray_companion_hexagram:
+            label: "Show the hexagram at the screen edge"
+            desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Turn it with the wheel, hover a triangle, and press the label that comes out to switch that feature. The control panel also opens from the hexagram's middle."
+        tray_companion_edge:
+            label: "Screen edge for the hexagram"
+            desc: "Bring the mouse to the middle of this edge and the hexagram comes out."
+            right: "Right"
+            left: "Left"
+            top: "Top"
+            bottom: "Bottom"
+        tray_companion_monitor:
+            label: "Monitor for the hexagram"
+            desc: "Choose one when there are several monitors. While the chosen monitor is unplugged, the hexagram uses the primary one."
+            primary: "Primary monitor (default)"
+            display: "Display {{number}} ({{width}}×{{height}})"
+            is_primary: "(primary)"
+            missing: "Monitor not connected (chosen before)"
+            unknown: "Monitor chosen before (the monitor list cannot be read)"
 
     translation:
         setup_title: "Model and device"
@@ -1306,33 +1329,6 @@ config_page:
         # One entry per feature in src-ui/logics/configs/experimentalFeatures.ts:
         # <id>: { label: "...", desc: "What it does. Experimental: ..." }
         items:
-            tray_companion:
-                label: "Hexagram overlay"
-                lead: "From the next start the app opens in the tray without its main window."
-                desc: "Use ASTAROT through a hexagram hidden at the edge of the screen and the desktop captions. Bring the mouse to the edge and half of the hexagram comes out. Turn it with the wheel, hover a triangle, and press the label that comes out to switch that feature. This feature is still being tested."
-                edge:
-                    label: "Screen edge for the hexagram"
-                    desc: "Bring the mouse to the middle of this edge and the hexagram comes out."
-                    right: "Right"
-                    left: "Left"
-                    top: "Top"
-                    bottom: "Bottom"
-                monitor:
-                    label: "Monitor for the hexagram"
-                    desc: "Choose one when there are several monitors. While the chosen monitor is unplugged, the hexagram uses the primary one."
-                    primary: "Primary monitor (default)"
-                    display: "Display {{number}} ({{width}}×{{height}})"
-                    is_primary: "(primary)"
-                    missing: "Monitor not connected (chosen before)"
-                    unknown: "Monitor chosen before (the monitor list cannot be read)"
-            talk_ai:
-                label: "Talk AI"
-                lead: "Settings gain a \"Talk AI\" page. Your voice and screen are sent only once you start a conversation there and agree."
-                desc: "Talk with an AI by voice while showing it your screen. The AI is an outside service: you need an OpenAI Realtime API key or a vLLM-Omni server you run yourself. This feature is still being tested."
-                # The row to the page it adds, while it is on (#1266 K-4).
-                page:
-                    label: "Talk AI page"
-                    desc: "The page added under \"Voice and reading\" in the menu, where you choose whom to talk with and start a conversation."
             saved_phrases:
                 label: "Saved phrases"
                 lead: "Settings gain a \"Saved phrases\" page, where you write up to 8 phrases and give each a hotkey."
@@ -3398,7 +3394,8 @@ talk_ai:
         other: "It did not work ({{code}})."
         talk_request_failed: "It did not work. Try again."
         backend_unavailable: "The request did not reach ASTAROT's engine. Restart the app."
-        talk_disabled: "The experimental feature \"Talk AI\" is off."
+        # Only while the app is closing: no switch turns Talk AI on or off (#388).
+        talk_disabled: "Talk AI cannot start while the app is closing."
         talk_already_running: "A conversation is already on."
         talk_consent_required: "The consent could not be confirmed. Start again."
         talk_key_required: "There is no OpenAI API key. Enter it under \"OpenAI API key\"."

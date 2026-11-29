@@ -14,6 +14,9 @@ import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
+import * as routeState from "../voice/routeState.ts";
+import * as pendingVoiceRequest from "../voice/pendingVoiceRequest.ts";
+import * as realtimeCaptionState from "../transcription/realtimeCaptionState.ts";
 import { allReceivers, receiverName, registerReceivers } from "../state/domainReceivers.ts";
 import { allDomainLifecycles, registerDomainLifecycle } from "../state/domainLifecycle.ts";
 import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
@@ -49,11 +52,7 @@ export interface RecorderOptions {
 // A translation: the key, and the parameters when there are any.
 export const translate = (key: string, params?: Record<string, unknown>) => params === undefined ? key : `${key} ${JSON.stringify(params)}`;
 
-const IDLE: HookValues = {
-    useVoice: { settings: null, status: {} },
-    useSpeechServers: { state: {}, pending: {} },
-    useRealtimeASR: { state: {} },
-};
+const IDLE: HookValues = {};
 
 // The part of what the window shares outside the atoms (store.ts) the routes read and change.
 export interface RoutesStore {
@@ -69,8 +68,10 @@ export const ACTIVE_SETUP_PHASES = ["queued", "verifying"];
 // routes import them, with the file each is loaded from and the pure modules it reads. They are
 // loaded for real, so their registrations are the real ones; each is then replaced by a recorder
 // named as the hook's function was ("useVoiceAudition.updateState").
-// A domain's pure modules, or the way to load them on the routes' runtime.
-type DomainDependencies = Record<string, unknown> | ((runtime: HookRuntime) => Promise<Record<string, unknown>>);
+// A domain's pure modules, or the way to load them on the routes' runtime, given the domains loaded
+// before it.
+type DomainDependencies = Record<string, unknown>
+    | ((runtime: HookRuntime, loaded: Readonly<Record<string, Record<string, unknown>>>) => Promise<Record<string, unknown>>);
 const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useModelDownloads", "../voice/useModelDownloads.ts", {}],
     ["./translation/useTranslationCatalog", "../translation/useTranslationCatalog.ts", async runtime => ({
@@ -84,6 +85,10 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./support/useGpuCheck", "../support/useGpuCheck.ts", { "./gpuCheck.ts": gpuCheckShapes }],
     ["./setup/useFirstRunSetup", "../setup/useFirstRunSetup.ts", {}],
     ["./talk_ai/useTalkAiSession", "../talk_ai/useTalkAiSession.ts", { "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes }],
+    ["./voice/useVoice", "../voice/useVoice.ts", { "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest }],
+    // The speech servers read the voice status (the TTS switch starting a bundled server).
+    ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],
+    ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": {}, "./realtimeCaptionState": realtimeCaptionState }],
 ];
 // A recorder under the name of the function it stands in for, so the route table names it so too.
 const named = <F extends (...args: never[]) => unknown>(name: string, fn: F): F => Object.defineProperty(fn, "name", { value: name });
@@ -130,9 +135,9 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     // through them, as it set a hook's values.
     const domains: Record<string, Record<string, unknown>> = {};
     for (const [module, file, dependencies] of DOMAINS) {
-        const given = typeof dependencies === "function" ? await dependencies(runtime) : dependencies;
+        const given = typeof dependencies === "function" ? await dependencies(runtime, domains) : dependencies;
         domains[module] = await loadModule(new URL(file, import.meta.url), runtime,
-            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand") }, ...given });
+            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand"), sendOrRequest: record("ipcClient.sendOrRequest") }, ...given });
     }
     for (const [endpoint, { owner, handler }] of allReceivers(runtime.store)) {
         registerReceivers(runtime.store, owner, { [endpoint]: named(handler.name, recorded(receiverName(owner, handler))) });
@@ -154,9 +159,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "@useI18n": { useI18n: () => ({ t: translate, i18n: { exists, getFixedT: (language: string) => (key: string) => `${language}:${key}` } }) },
         "@useStdoutToPython": { useStdoutToPython: () => recorder("useStdoutToPython") },
         "@logics_common": namespace(), "@logics_main": namespace(), "@logics_configs": namespace(),
-        "./transcription/useRealtimeASR": namespace(),
         ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
-        "./voice/useVoice": namespace(), "./voice/useSpeechServers": namespace(),
         "./flow/useIoFlow": namespace(), "./flow/useGpuMemory": namespace(),
         "./_useBackendErrorHandling": { _useBackendErrorHandling: () => recorder("_useBackendErrorHandling") },
         "./configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },

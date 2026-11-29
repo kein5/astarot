@@ -85,8 +85,9 @@ async function setup(context: TestContext, { supported = true, fail = () => null
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@logics_configs": {
-            useExperimentalFeature: (id: string) => id === "tray_companion" && state.companion === true,
+            // The tray companion's hexagram (TRAY_COMPANION_HEXAGRAM, #355), which the captions do not follow.
             useAppearance: () => ({ currentSelectedFontFamily: { data: "Yu Gothic UI" } }),
+            useTrayCompanion: () => ({ currentTrayCompanionHexagram: { data: state.companion === true } }),
             useVr: () => ({
                 currentIsEnabledOverlayDesktop: { data: state.enabled },
                 currentOverlayDesktopSettings: { data: state.settings },
@@ -140,14 +141,17 @@ test("the window opens only while the setting is on, and closes when it is turne
     assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: false, position: "top", placement: null });
 });
 
-test("the tray companion (an experimental feature) shows the captions with the setting off", async context => {
+// #355, decided on 2026-11-29: the captions follow their own setting only. While it was an
+// experimental feature the overlay showed them with the setting off; the hexagram does not.
+test("the tray companion's hexagram does not show the captions: they follow their own setting", async context => {
     const s = await setup(context);
     s.state.companion = true;
     await s.render();
-    assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: true, position: "bottom", placement: null });
-    s.state.ready = false;
+    assert.equal(s.of("caption_overlay_set").every(args => args?.open === false), true);
+    assert.deepEqual(s.of("caption_overlay_update"), []);
+    s.state.enabled = true;
     await s.render();
-    assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: false, position: "bottom", placement: null });
+    assert.equal(s.of("caption_overlay_set").at(-1)?.open, true);
 });
 
 test("the backend not being ready keeps the window closed", async context => {

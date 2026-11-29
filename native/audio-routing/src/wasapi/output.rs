@@ -15,7 +15,9 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::CLSCTX_ALL;
 
 use super::{enumerator, friendly_name, named, Com, MtaUsage};
+use astarot_error_codes::{Detail, DiagnosticCause};
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::graph::OutputOption;
 use crate::naming::{device_host, device_name, output_identity, same_output, WASAPI_HOST};
 use crate::router::{Output, PlaybackToken};
@@ -50,7 +52,7 @@ pub fn enumerate_outputs(keep: &[String]) -> Result<Vec<OutputOption>> {
 
 /// Identity of the OS default output. For the monitor only: speech never uses a default.
 pub fn default_output() -> Result<String> {
-    let missing = || Error::speech("output_missing");
+    let missing = || Error::new(Code::OutputMissing);
     let _com = Com::init().map_err(|_| missing())?;
     let _lock = audio_op_lock().lock();
     let enumerator = enumerator().map_err(|_| missing())?;
@@ -76,8 +78,9 @@ pub struct WindowsOutput {
 // use them; the output is used by one thread at a time.
 unsafe impl Send for WindowsOutput {}
 
-fn lost(_: windows::core::Error) -> Error {
-    Error::speech("output_disconnected")
+/// The output stopped answering: its `HRESULT` stays as the cause.
+fn lost(error: windows::core::Error) -> Error {
+    Error::caused(Code::OutputDisconnected, DiagnosticCause::new("audio_routing.wasapi_output", "com_call_failed").with(Detail::OsError(error.code().0)))
 }
 
 impl WindowsOutput {
@@ -93,7 +96,7 @@ impl WindowsOutput {
         let mut matches: Vec<_> =
             named(&enumerator, eRender)?.into_iter().filter(|(_, name, _)| if wasapi { output_identity(WASAPI_HOST, name) == identity } else { same_output(identity, name) }).collect();
         if matches.len() != 1 {
-            return Err(Error::speech("output_missing_or_ambiguous"));
+            return Err(Error::new(Code::OutputMissingOrAmbiguous));
         }
         let (_, _, device) = matches.remove(0);
         let block = 2 * channels as usize;
@@ -107,10 +110,10 @@ impl WindowsOutput {
             cbSize: 0,
         };
         unsafe {
-            let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|_| Error::speech("output_missing"))?;
+            let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|_| Error::new(Code::OutputMissing))?;
             client
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, BUFFER_DURATION, 0, &format, None)
-                .map_err(|_| Error::speech("output_format_unsupported"))?;
+                .map_err(|_| Error::new(Code::OutputFormatUnsupported))?;
             let buffer_frames = client.GetBufferSize().map_err(lost)?;
             let render: IAudioRenderClient = client.GetService().map_err(lost)?;
             Ok(Self { client, render, buffer_frames, block, strict_underflow, started: false, _mta: mta })
@@ -140,7 +143,7 @@ impl Output for WindowsOutput {
             token.check()?;
             let padding = self.padding()?;
             if self.started && padding == 0 && self.strict_underflow {
-                return Err(Error::speech("output_underflow"));
+                return Err(Error::new(Code::OutputUnderflow));
             }
             let room = (self.buffer_frames - padding) as usize;
             if room == 0 {

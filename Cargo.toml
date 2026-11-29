@@ -17,6 +17,7 @@ members = [
     "native/audio-routing",
     "native/browser-core-bridge",
     "native/core",
+    "native/error-codes",
     "native/net-transport",
     "native/ocr-runtime",
     "native/onnx-runtime",

@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（522件: 削除 13、取得 231、実行 54、有効化 47、無効化 49、設定 128）
+## 要求（525件: 削除 13、取得 232、実行 54、有効化 48、無効化 50、設定 128）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -131,12 +131,15 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/llm_translation_temperature` | 設定 | 可 | useTranslation.setSuccessLLMTranslationTemperature |  |
 | `/get/data/llm_translation_instructions` | 取得 | 可 | useTranslation.updateFromBackendLLMTranslationInstructions | ログで伏せる |
 | `/set/data/llm_translation_instructions` | 設定 | 可 | useTranslation.setSuccessLLMTranslationInstructions | ログで伏せる |
-| `/get/data/tray_companion_edge` | 取得 | 可 | useExperimentalFeatures.updateFromBackendTrayCompanionEdge |  |
-| `/set/data/tray_companion_edge` | 設定 | 可 | useExperimentalFeatures.setSuccessTrayCompanionEdge |  |
-| `/get/data/tray_companion_monitor` | 取得 | 可 | useExperimentalFeatures.updateFromBackendTrayCompanionMonitor |  |
-| `/set/data/tray_companion_monitor` | 設定 | 可 | useExperimentalFeatures.setSuccessTrayCompanionMonitor |  |
-| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useExperimentalFeatures.updateFromBackendTrayCompanionWheelHintShown |  |
-| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useExperimentalFeatures.setSuccessTrayCompanionWheelHintShown |  |
+| `/get/data/tray_companion_hexagram` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
+| `/set/enable/tray_companion_hexagram` | 有効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
+| `/set/disable/tray_companion_hexagram` | 無効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
+| `/get/data/tray_companion_edge` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
+| `/set/data/tray_companion_edge` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionEdge |  |
+| `/get/data/tray_companion_monitor` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
+| `/set/data/tray_companion_monitor` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
+| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
+| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
 | `/get/data/mic_avg_logprob` | 取得 | 可 | useTranscription.updateFromBackendMicAvgLogprob |  |
 | `/set/data/mic_avg_logprob` | 設定 | 可 | useTranscription.setSuccessMicAvgLogprob |  |
 | `/get/data/mic_no_speech_prob` | 取得 | 可 | useTranscription.updateFromBackendMicNoSpeechProb |  |
@@ -662,7 +665,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/vad_unavailable`
 
 
-## UIだけにあるルート（64件）
+## UIだけにあるルート（65件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -725,6 +728,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
 - `/set/data/telemetry`
+- `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`

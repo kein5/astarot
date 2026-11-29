@@ -12,6 +12,7 @@
 //!
 //! [`transcription_languages.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/transcription_languages.py
 
+use crate::errors::UiErrorCode;
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
@@ -114,7 +115,7 @@ pub const DEFAULT_TRANSLATION_WEIGHT: &str = "m2m100_418M-ct2-int8";
 /// default; the UI is told once ([`RETIRED_TRANSLATION_WEIGHT_RESET`]).
 pub const RETIRED_TRANSLATION_WEIGHTS: [&str; 1] = ["nllb-200-3.3B-ct2-int8"];
 /// The notice of a saved choice of a retired weight that loaded as the default.
-pub const RETIRED_TRANSLATION_WEIGHT_RESET: &str = "WEIGHT_CTRANSLATE2_RETIRED";
+pub const RETIRED_TRANSLATION_WEIGHT_RESET: UiErrorCode = UiErrorCode::WeightCtranslate2Retired;
 
 /// The languages OCR can read beyond "auto" (`ocr_languages.SELECTABLE_LANGUAGES`).
 pub const OCR_SOURCE_LANGUAGES: [&str; 7] = ["auto", "Arabic", "Hindi", "Korean", "Russian", "Thai", "Ukrainian"];

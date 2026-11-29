@@ -1097,6 +1097,7 @@ impl Config {
         self.migrate_usage_presets(&saved);
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
+        self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
         if !self.get_bool("RELEASE_CHANNEL_CHOSEN") {
@@ -1163,6 +1164,20 @@ impl Config {
         if !chose_bundled && realtime["server"] == "bundled" {
             realtime["server"] = json!("external");
             self.set_loading("REALTIME_ASR_SETTINGS", realtime);
+        }
+    }
+
+    /// The tray companion graduated from the experimental features (#355): it lives in the tray in
+    /// every run, and only its hexagram has a switch. A file saved before keeps the feature as
+    /// `EXPERIMENTAL_FEATURES.tray_companion`, which the features' check now drops: the hexagram
+    /// takes its value. On stays on; off or absent stays off. A file that already has
+    /// `TRAY_COMPANION_HEXAGRAM` keeps what it says.
+    fn migrate_tray_companion(&self, saved: &Map<String, Value>) {
+        if saved.contains_key("TRAY_COMPANION_HEXAGRAM") {
+            return;
+        }
+        if saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get("tray_companion")).and_then(Value::as_bool) == Some(true) {
+            self.set_loading("TRAY_COMPANION_HEXAGRAM", json!(true));
         }
     }
 

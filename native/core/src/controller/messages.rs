@@ -18,7 +18,7 @@
 
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -64,7 +64,7 @@ pub struct Spec {
     /// Readings of the original when the own language is Japanese (mic, chat); else when the
     /// detected language is.
     pub readings_by_own_language: bool,
-    pub vram_code: &'static str,
+    pub vram_code: UiErrorCode,
     pub vram_notification: &'static str,
     /// The switch that must be on for the outputs; `None` for always.
     pub feature: Option<&'static str>,
@@ -94,7 +94,7 @@ pub const MIC: Spec = Spec {
     repeat_of_sent: Some(true),
     multi_target: true,
     readings_by_own_language: true,
-    vram_code: "TRANSLATION_VRAM_MIC",
+    vram_code: UiErrorCode::TranslationVramMic,
     vram_notification: "error_translation_mic_vram_overflow",
     feature: Some("ENABLE_TRANSCRIPTION_SEND"),
     chatbox: Some("SEND_MESSAGE_TO_VRC"),
@@ -116,7 +116,7 @@ pub const SPEAKER: Spec = Spec {
     repeat_of_sent: Some(false),
     multi_target: false,
     readings_by_own_language: false,
-    vram_code: "TRANSLATION_VRAM_SPEAKER",
+    vram_code: UiErrorCode::TranslationVramSpeaker,
     vram_notification: "error_translation_speaker_vram_overflow",
     feature: Some("ENABLE_TRANSCRIPTION_RECEIVE"),
     chatbox: Some("SEND_RECEIVED_MESSAGE_TO_VRC"),
@@ -173,7 +173,7 @@ pub const CHAT: Spec = Spec {
     kind: "chat",
     word_filter: false,
     repeat_of_sent: None,
-    vram_code: "TRANSLATION_VRAM_CHAT",
+    vram_code: UiErrorCode::TranslationVramChat,
     vram_notification: "error_translation_chat_vram_overflow",
     feature: None,
     clipboard: false,
@@ -776,7 +776,7 @@ impl Core {
                         self.fall_back_to_local(&snapshot);
                         self.notify_error(
                             super::run_endpoint("error_translation_engine"),
-                            ErrorReply::new("TRANSLATION_ENGINE_LIMIT", Value::Null),
+                            ErrorReply::new(UiErrorCode::TranslationEngineLimit, Value::Null),
                         );
                     }
                 }
@@ -789,7 +789,7 @@ impl Core {
                     let _ = config.set("ENABLE_TRANSLATION", json!(false));
                     self.notify_error(
                         super::run_endpoint("enable_translation"),
-                        ErrorReply::new("TRANSLATION_DISABLED_VRAM", json!(false)),
+                        ErrorReply::new(UiErrorCode::TranslationDisabledVram, json!(false)),
                     );
                     if spec.push.is_some() {
                         return None;
@@ -1179,15 +1179,15 @@ impl Core {
         current: &dyn Fn() -> bool,
         failures: &mut Vec<Value>,
     ) {
-        let failure = json!({ "output": output, "error_code": "MESSAGE_OUTPUT_FAILED" });
+        let failure = json!({ "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
         failures.push(failure);
         self.step(&format!("Message output failed: {output}"));
         if current() {
             let data =
-                json!({ "id": id, "source": spec.kind, "output": output, "error_code": "MESSAGE_OUTPUT_FAILED" });
+                json!({ "id": id, "source": spec.kind, "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
             self.notify_error(
                 super::run_endpoint("message_output_error"),
-                ErrorReply::new("MESSAGE_OUTPUT_FAILED", data),
+                ErrorReply::new(UiErrorCode::MessageOutputFailed, data),
             );
         }
     }

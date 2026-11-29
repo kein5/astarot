@@ -2,7 +2,7 @@
 //! handlers.
 
 use super::{Core, error, ok, python_float, python_int};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub fn vad_switch(core: &Arc<Core>, key: &'static str, on: bool) -> impl Fn(&Val
     move |_| {
         let refused = || core.vad_unavailable_reason().or_else(|| core.vad_server_unreachable());
         if let Some(reason) = on.then(refused).flatten() {
-            return Reply::error(ErrorReply::new("VAD_UNAVAILABLE", core.config().get(key)).details(json!({ "reason": reason })));
+            return Reply::error(ErrorReply::new(UiErrorCode::VadUnavailable, core.config().get(key)).details(json!({ "reason": reason })));
         }
         if core.config().get_bool(key) != on {
             let _ = core.config().set(key, json!(on));
@@ -45,7 +45,7 @@ pub fn vad_switch(core: &Arc<Core>, key: &'static str, on: bool) -> impl Fn(&Val
 
 /// A value stored through its check; a refusal answers `code` with the current value
 /// (`_configValidationErrorResponse`).
-pub fn store(core: &Arc<Core>, key: &'static str, code: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn store(core: &Arc<Core>, key: &'static str, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| match core.config().set(key, data.clone()) {
         Ok(value) => ok(value),
@@ -54,7 +54,7 @@ pub fn store(core: &Arc<Core>, key: &'static str, code: &'static str) -> impl Fn
 }
 
 /// `str(data)` stored through its check (release channel, compute type).
-pub fn store_text(core: &Arc<Core>, key: &'static str, code: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn store_text(core: &Arc<Core>, key: &'static str, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
         let text = python_str(data);
@@ -69,7 +69,7 @@ pub fn store_text(core: &Arc<Core>, key: &'static str, code: &'static str) -> im
 pub fn integer(
     core: &Arc<Core>,
     key: &'static str,
-    code: &'static str,
+    code: UiErrorCode,
     allowed: impl Fn(i64, &Core) -> bool + Send + Sync + 'static,
 ) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
@@ -90,7 +90,7 @@ pub fn integer_or_message(core: &Arc<Core>, key: &'static str, message: &'static
             Ok(value) => ok(value),
             Err(_) => Reply::status(500, "Internal error"),
         },
-        None => Reply::error(crate::errors::ErrorReply::new("GENERAL_EXCEPTION", core.config().get(key)).message(message)),
+        None => Reply::error(crate::errors::ErrorReply::new(UiErrorCode::GeneralException, core.config().get(key)).message(message)),
     }
 }
 
@@ -101,7 +101,7 @@ pub fn threshold(core: &Arc<Core>, key: &'static str, message: &'static str) -> 
         let stored = (!data.is_boolean()).then(|| python_float(data)).flatten().and_then(|v| core.config().set(key, json!(v)).ok());
         match stored {
             Some(value) => ok(value),
-            None => Reply::error(crate::errors::ErrorReply::new("VALIDATION_CONFIG_VALUE_INVALID", core.config().get(key)).message(message)),
+            None => Reply::error(crate::errors::ErrorReply::new(UiErrorCode::ValidationConfigValueInvalid, core.config().get(key)).message(message)),
         }
     }
 }
@@ -119,7 +119,7 @@ pub fn transcription_model(core: &Arc<Core>, list: &'static str, key: &'static s
             }
             return ok(core.config().get(key));
         }
-        error("MODEL_TRANSCRIPTION_INVALID", core.config().get(key))
+        error(UiErrorCode::ModelTranscriptionInvalid, core.config().get(key))
     }
 }
 
@@ -139,7 +139,7 @@ pub fn vr_panel_font_size(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send +
     move |data| {
         let valid = (data.is_i64() || data.is_u64()) && data.as_i64().is_some_and(|v| (14..=28).contains(&v));
         if !valid {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get("OVERLAY_VR_PANEL_FONT_SIZE"));
+            return error(UiErrorCode::ValidationConfigValueInvalid, core.config().get("OVERLAY_VR_PANEL_FONT_SIZE"));
         }
         let _ = core.config().set("OVERLAY_VR_PANEL_FONT_SIZE", data.clone());
         ok(core.config().get("OVERLAY_VR_PANEL_FONT_SIZE"))

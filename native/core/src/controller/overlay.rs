@@ -18,7 +18,7 @@ use super::routes::{Builder, OPEN, WAIT};
 use super::settings::switch;
 use super::{Core, error, ok, ok_true, python_float, python_round};
 use crate::config::schema::default_launcher;
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -330,19 +330,19 @@ impl Core {
     fn set_overlay_font_family(&self, data: &Value) -> Reply {
         let current = || self.config().get("OVERLAY_FONT_FAMILY");
         let Some(family) = data.as_str().map(str::trim) else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", current());
+            return error(UiErrorCode::ValidationConfigValueInvalid, current());
         };
         if !family.is_empty() && !valid_family_name(family) {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", current());
+            return error(UiErrorCode::ValidationConfigValueInvalid, current());
         }
         if let Some(vr) = self.vr()
             && !family.is_empty()
             && !vr.subtitles.renderer.library().has_family(family)
         {
-            return error("OVERLAY_FONT_NOT_FOUND", current());
+            return error(UiErrorCode::OverlayFontNotFound, current());
         }
         if self.config().set("OVERLAY_FONT_FAMILY", json!(family)).is_err() {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", current());
+            return error(UiErrorCode::ValidationConfigValueInvalid, current());
         }
         if let Some(vr) = self.vr() {
             vr.subtitles.renderer.set_font_family(Some(family));
@@ -402,7 +402,7 @@ impl Core {
             let _ = self.config().set(key, json!(true));
             if !self.sync_overlay_running() || !self.config().get_bool(key) {
                 let _ = self.config().set(key, json!(false));
-                return error("OVERLAY_RUNTIME_FAILED", json!(false));
+                return error(UiErrorCode::OverlayRuntimeFailed, json!(false));
             }
         }
         ok(self.config().get(key))
@@ -421,7 +421,7 @@ impl Core {
 
     fn enable_vr_panel(&self) -> Reply {
         if !self.vr_panel_supported() {
-            return error("OVERLAY_VR_PANEL_UNSUPPORTED", json!(false));
+            return error(UiErrorCode::OverlayVrPanelUnsupported, json!(false));
         }
         self.enable_log("OVERLAY_VR_PANEL")
     }
@@ -449,7 +449,7 @@ impl Core {
                 self.apply_log_settings(surface);
                 ok(value)
             }
-            Err(_) => error("VALIDATION_CONFIG_VALUE_INVALID", self.config().get(key)),
+            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, self.config().get(key)),
         }
     }
 
@@ -469,7 +469,7 @@ impl Core {
         let current = || self.config().get("OVERLAY_VR_PANEL_SETTINGS")["opacity"].clone();
         let opacity = match python_float(data) {
             Some(value) if (0.2..=1.0).contains(&value) => value,
-            _ => return error("VALIDATION_CONFIG_VALUE_INVALID", current()),
+            _ => return error(UiErrorCode::ValidationConfigValueInvalid, current()),
         };
         {
             let _guard = self.vr_window_lock.lock().unwrap();
@@ -489,7 +489,7 @@ impl Core {
         let tracker = || self.config().get("OVERLAY_VR_LAUNCHER_SETTINGS")["tracker"].clone();
         let hand = match data.as_str() {
             Some(hand @ ("LeftHand" | "RightHand")) => hand,
-            _ => return error("VALIDATION_CONFIG_VALUE_INVALID", tracker()),
+            _ => return error(UiErrorCode::ValidationConfigValueInvalid, tracker()),
         };
         let changed = {
             let _guard = self.vr_window_lock.lock().unwrap();
@@ -527,7 +527,7 @@ impl Core {
     fn set_vr_panel_anchor(&self, data: &Value) -> Reply {
         let anchor = data.as_str().filter(|a| PANEL_ANCHORS.contains(a));
         let Some(anchor) = anchor else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", self.config().get("OVERLAY_VR_PANEL_SETTINGS")["tracker"].clone());
+            return error(UiErrorCode::ValidationConfigValueInvalid, self.config().get("OVERLAY_VR_PANEL_SETTINGS")["tracker"].clone());
         };
         if let Some(vr) = self.vr() {
             vr.engine.request_anchor(anchor);
@@ -547,7 +547,7 @@ impl Core {
 
     fn set_vr_panel_tooltip(&self, data: &Value) -> Reply {
         let Ok(tooltip) = validate_tooltip(data) else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", Value::Null);
+            return error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
         };
         if let Some(vr) = self.vr() {
             vr.engine.set_tooltip(tooltip);
@@ -559,7 +559,7 @@ impl Core {
     fn set_vr_panel_layout_rendered(&self, data: &Value) -> Reply {
         let sizes: Option<Vec<i64>> = data.as_array().filter(|list| list.len() == 2).and_then(|list| list.iter().map(Value::as_i64).collect());
         let Some(sizes) = sizes else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", Value::Null);
+            return error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
         };
         if let Some(vr) = self.vr() {
             let side = |v: i64| u32::try_from(v).unwrap_or(0);
@@ -786,7 +786,7 @@ impl Core {
                         vr.engine.shutdown();
                     }
                 }
-                let error = ErrorReply::new("OVERLAY_RUNTIME_FAILED", json!({ "reason": reason }));
+                let error = ErrorReply::new(UiErrorCode::OverlayRuntimeFailed, json!({ "reason": reason }));
                 self.run(400, super::run_endpoint("message_output_error"), error.into_body());
             }
             Event::Layout(layout) => self.notify("vr_panel_layout", layout),

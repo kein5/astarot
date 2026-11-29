@@ -20,17 +20,9 @@ const makesAtoms = (source: string) => [...source.matchAll(/import\s*(type\s*)?\
 
 // The makers of atoms, and the derived atoms that read a domain's own (atom(get => ...)).
 const MAKERS = ["logics/state/createDomainStore.ts", "logics/store.ts", "logics/translation/translationCatalogState.ts"];
-// The modules that still make their atoms by hand: each moves onto createDomainStore in a later
-// pull request of #1331, and leaves this list then.
-const NOT_YET_MOVED = [
-    "logics/transcription/useRealtimeASR.ts",
-    "logics/voice/useSpeechServers.ts",
-    "logics/voice/useVoice.ts",
-];
-
 test("only the factories and the derived atoms make atoms with jotai's atom", () => {
     const found = sources(root).filter(path => makesAtoms(readFileSync(path, "utf8"))).map(path => relative(root, path).replaceAll("\\", "/")).sort();
-    assert.deepEqual(found, [...MAKERS, ...NOT_YET_MOVED].sort());
+    assert.deepEqual(found, [...MAKERS].sort());
 });
 
 test("the check finds atom among the names a module imports from jotai, over several lines too", () => {
