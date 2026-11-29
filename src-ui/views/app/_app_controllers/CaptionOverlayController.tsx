@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore_MessageLogs, useStore_SpeakerNames } from "@store";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady, useNotificationStatus } from "@logics_common";
-import { useAppearance, useVr, useExperimentalFeature } from "@logics_configs";
+import { useAppearance, useTrayCompanion, useVr } from "@logics_configs";
 import { captionLines, stampLines } from "../../../logics/captionOverlay/lines";
 import type { CaptionSnapshot, CaptionStamp } from "../../../logics/captionOverlay/lines";
 import { placementOf, steppedFontSize } from "../../../logics/captionOverlay/adjust";
@@ -39,8 +39,9 @@ export const CaptionOverlayController = () => {
         setOverlayDesktopPlacement } = useVr();
     const { currentMessageLogs } = useStore_MessageLogs();
     const { currentSpeakerNames } = useStore_SpeakerNames();
-    // The tray companion (an experimental feature) has no window of its own to show captions in.
-    const trayCompanion = useExperimentalFeature("tray_companion");
+    // The tray companion (TRAY_COMPANION) has no window of its own to show captions in.
+    const { currentTrayCompanion } = useTrayCompanion();
+    const trayCompanion = currentTrayCompanion.data === true;
     const { currentSelectedFontFamily } = useAppearance();
     const { currentIsBackendReady } = useIsBackendReady();
     const { currentIoFlow, currentIoTraces } = useIoFlow();

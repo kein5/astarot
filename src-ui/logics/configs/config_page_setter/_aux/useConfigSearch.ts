@@ -94,8 +94,11 @@ const TAB_LABEL_KEYS: Readonly<Record<string, string>> = {
 };
 
 // 親項目（前提条件）の依存関係。{ 項目: { parent_id, required_label } }。
-// 今はない（Whisper のモデルと処理デバイスの項目は #288 で削除した）。
-const PREREQUISITES: Readonly<Record<string, Prerequisite>> = {};
+// 六芒星を隠す端と出すモニターは、六芒星のオーバーレイのスイッチがオンの間だけ出る（#355）。
+const PREREQUISITES: Readonly<Record<string, Prerequisite>> = {
+    tray_companion_edge: { parent_id: "tray_companion" },
+    tray_companion_monitor: { parent_id: "tray_companion" },
+};
 
 // オブジェクト内のすべての文字列値を再帰的に収集
 const collectStrings = (obj: unknown): string[] => {

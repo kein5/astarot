@@ -278,6 +278,48 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "transparency",
     },
 
+    // The hexagram overlay (tray companion, #355), on the appearance page. A category of its own: the
+    // VR panel is sent the appearance settings (vrPanelWire.ts), and it has no use for these.
+    {
+        // The hexagram overlay (tray companion, #355): the app lives in the system tray, with a
+        // hexagram at a screen edge and a small control panel (src-tauri/src/companion.rs). Off by
+        // default; on, the next launch starts in the tray. It used to be an experimental feature;
+        // the core carries a saved EXPERIMENTAL_FEATURES.tray_companion over to it.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanion",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "tray_companion",
+    },
+    {
+        // The screen edge the hexagram hides at.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionEdge",
+        default_value: "right",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_edge",
+    },
+    {
+        // The monitor the hexagram shows on; empty for the primary monitor.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionMonitor",
+        default_value: "",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_monitor",
+    },
+    {
+        // The hexagram has told, the first time it came out, that the wheel turns it (#536).
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionWheelHintShown",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_wheel_hint_shown",
+    },
+
     // Translation
     // CTranslate2/Whisper weights
     {
@@ -1525,24 +1567,6 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "experimental_features",
     },
     {
-        // The screen edge the tray companion's hexagram hides at (experimental feature tray_companion).
-        Category: "ExperimentalFeatures",
-        Base_Name: "TrayCompanionEdge",
-        default_value: "right",
-        ui_template_id: "select",
-        logics_template_id: "get_set",
-        base_endpoint_name: "tray_companion_edge",
-    },
-    {
-        // The monitor the hexagram shows on; empty for the primary monitor.
-        Category: "ExperimentalFeatures",
-        Base_Name: "TrayCompanionMonitor",
-        default_value: "",
-        ui_template_id: "select",
-        logics_template_id: "get_set",
-        base_endpoint_name: "tray_companion_monitor",
-    },
-    {
         // The update channel (#466): "stable" or "beta". The backend keeps the one set here; until
         // then it is the running build's, set again at every start.
         Category: "ExperimentalFeatures",
@@ -1551,15 +1575,6 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "select",
         logics_template_id: "get_set",
         base_endpoint_name: "release_channel",
-    },
-    {
-        // The hexagram has told, the first time it came out, that the wheel turns it (#536).
-        Category: "ExperimentalFeatures",
-        Base_Name: "TrayCompanionWheelHintShown",
-        default_value: false,
-        ui_template_id: "toggle",
-        logics_template_id: "get_set",
-        base_endpoint_name: "tray_companion_wheel_hint_shown",
     },
 
     // Talk AI (#388, experimental feature talk_ai). Changing one of these ends a conversation in

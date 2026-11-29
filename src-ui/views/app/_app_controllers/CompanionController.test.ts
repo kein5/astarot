@@ -60,9 +60,10 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready } }),
             useWindow: () => ({ asyncQuitApp: () => { state.quits++; } }),
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
+        // The overlay's own setting, TRAY_COMPANION, with its edge, monitor and wheel hint (#355).
         "@logics_configs": { useAppearance: () => ({ currentTheme: { state: "ok", data: state.theme } }),
-            useExperimentalFeature: (id: string) => id === "tray_companion" && state.on,
-            useExperimentalFeatures: () => ({ currentTrayCompanionEdge: { state: "ok", data: state.edge },
+            useTrayCompanion: () => ({ currentTrayCompanion: { state: "ok", data: state.on },
+                currentTrayCompanionEdge: { state: "ok", data: state.edge },
                 setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
                 currentTrayCompanionMonitor: { state: "ok", data: state.monitor },
                 setTrayCompanionMonitor: (value: unknown) => { state.monitorSaved.push(value); },

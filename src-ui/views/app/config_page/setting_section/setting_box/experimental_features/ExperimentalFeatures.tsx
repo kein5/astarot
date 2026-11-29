@@ -1,5 +1,3 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import * as styles from "./ExperimentalFeatures.css.ts";
 import { useI18n } from "@useI18n";
 import { useExperimentalFeatures, useVr } from "@logics_configs";
@@ -19,7 +17,6 @@ import { ActionButtonContainer, SwitchContainer, DropdownMenuContainer } from ".
 import { SectionLabelComponent } from "../_components";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
-import { EDGES } from "../../../../../../logics/companion/hexagram.ts";
 
 type Current = { state?: string; data?: unknown };
 
@@ -27,9 +24,6 @@ type ListProps = {
     features: readonly ExperimentalFeature[];
     current: Current;
     setValues: (values: ExperimentalFeatureValues) => unknown;
-    // The tray companion's own settings: the screen edge its hexagram hides at, and the monitor.
-    edge?: { current: Current; set: (edge: string) => unknown };
-    monitor?: { current: Current; set: (monitor: string) => unknown; list: () => Promise<MonitorInfo[]> };
     // The VR panel (VR UI), listed here with the features on trial (#554, Q-05).
     vrPanel?: VrPanelProps;
     // The update channel (#466): Stable, the default, or Beta.
@@ -40,28 +34,17 @@ type ListProps = {
 // so whoever had it on keeps it on after it moved here from the VR page.
 type VrPanelProps = { current: Current; toggle: () => unknown; resetLauncher: () => unknown };
 
-// A connected monitor, as src-tauri/src/companion.rs (companion_monitors) lists it.
-export type MonitorInfo = { id: string; number: number; width: number; height: number; primary: boolean };
-
-// While the page is open the list is read again now and then, so a monitor plugged in or out shows.
-export const MONITORS_EVERY_MS = 3000;
-const PRIMARY_OPTION = "@primary";
-
 // Features that came from the experimental branch after their hands-on checks. Every one is
 // off until the user turns it on here (Issue #361).
 export const ExperimentalFeatures = () => {
     const { currentIsEnabledOverlayVrPanel, toggleIsEnabledOverlayVrPanel } = useVr();
     const { asyncStdoutToPython } = useStdoutToPython();
-    const { currentExperimentalFeatures, setExperimentalFeatures, currentTrayCompanionEdge, setTrayCompanionEdge,
-        currentTrayCompanionMonitor, setTrayCompanionMonitor, currentReleaseChannel, setReleaseChannel } = useExperimentalFeatures();
+    const { currentExperimentalFeatures, setExperimentalFeatures, currentReleaseChannel, setReleaseChannel } = useExperimentalFeatures();
     return (
         <ExperimentalFeatureList
             features={EXPERIMENTAL_FEATURES}
             current={currentExperimentalFeatures}
             setValues={setExperimentalFeatures}
-            edge={{ current: currentTrayCompanionEdge, set: setTrayCompanionEdge }}
-            monitor={{ current: currentTrayCompanionMonitor, set: setTrayCompanionMonitor,
-                list: () => invoke<MonitorInfo[]>("companion_monitors") }}
             vrPanel={{ current: currentIsEnabledOverlayVrPanel, toggle: toggleIsEnabledOverlayVrPanel,
                 resetLauncher: () => asyncStdoutToPython("/run/vr_launcher_reset") }}
             channel={{ current: currentReleaseChannel, set: setReleaseChannel }}
@@ -69,9 +52,9 @@ export const ExperimentalFeatures = () => {
     );
 };
 
-// The rows' general descriptions and the trial notice are hints here (#614, #1013). The sentence
-// that says the app will start differently stays on screen.
-export const ExperimentalFeatureList = ({ features, current, setValues, edge, monitor, vrPanel, channel }: ListProps) => {
+// The rows' general descriptions and the trial notice are hints here (#614, #1013). A sentence that
+// says what turning a feature on changes beyond it stays on screen.
+export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel, channel }: ListProps) => {
     const { t } = useI18n();
     return (
         <HintDescriptions>
@@ -90,15 +73,13 @@ export const ExperimentalFeatureList = ({ features, current, setValues, edge, mo
                             <SwitchContainer
                                 setting_id={`experimental_features.${id}`}
                                 label={t(experimentalFeatureLabelKey(id))}
-                                // The tray companion changes how the app starts, which is read before it is
-                                // turned on: that sentence stays on screen, and how it is used is the hint.
+                                // What turning it on changes beyond the feature is read before it is turned
+                                // on: that sentence stays on screen, and how it is used is the hint.
                                 lead={lead ? t(lead) : undefined}
                                 desc={t(experimentalFeatureDescKey(id))}
                                 variable={{ state: current.state, data: enabled }}
                                 toggleFunction={() => setValues(experimentalFeatureRequest(id, !enabled))}
                             />
-                            {id === "tray_companion" && enabled && edge && <TrayCompanionEdge {...edge} />}
-                            {id === "tray_companion" && enabled && monitor && <TrayCompanionMonitor {...monitor} />}
                             {/* The page it adds is in another group of the menu: a row leads there
                                 (DESIGN.md "Roles in settings", #1266 K-4). */}
                             {id === "talk_ai" && enabled && <PagePointer label={t("config_page.experimental_features.items.talk_ai.page.label")}
@@ -136,7 +117,7 @@ const ReleaseChannelItem = ({ current, set }: NonNullable<ListProps["channel"]>)
 };
 
 // The wrist launcher and windows inside VR, from upstream VRCT and still on trial in VR.
-// The launcher's reset is shown with it while it is on, like the tray companion's settings.
+// The launcher's reset is shown with it while it is on.
 const VrPanelItem = ({ current, toggle, resetLauncher }: VrPanelProps) => {
     const { t } = useI18n();
     const key = "config_page.experimental_features.items.vr_panel";
@@ -159,70 +140,5 @@ const VrPanelItem = ({ current, toggle, resetLauncher }: VrPanelProps) => {
                 onclickFunction={resetLauncher}
             />}
         </div>
-    );
-};
-
-// Where the tray companion's hexagram hides: shown under its switch while it is on.
-const TrayCompanionEdge = ({ current, set }: NonNullable<ListProps["edge"]>) => {
-    const { t } = useI18n();
-    const key = "config_page.experimental_features.items.tray_companion.edge";
-    const list = Object.fromEntries(EDGES.map(edge => [edge, t(`${key}.${edge}`)]));
-    return (
-        <DropdownMenuContainer
-            setting_id="experimental_features.tray_companion.edge"
-            dropdown_id="tray_companion_edge"
-            label={t(`${key}.label`)}
-            desc={t(`${key}.desc`)}
-            selected_id={typeof current.data === "string" ? current.data : "right"}
-            list={list}
-            selectFunction={(selected: { selected_id: string }) => set(selected.selected_id)}
-            state={current.state}
-        />
-    );
-};
-
-// Which monitor the hexagram shows on: the primary one (the default), or one connected now. A
-// chosen monitor that is unplugged stays chosen and is listed as not connected; the hexagram uses
-// the primary monitor meanwhile and goes back to it when it is plugged in again.
-const TrayCompanionMonitor = ({ current, set, list }: NonNullable<ListProps["monitor"]>) => {
-    const { t } = useI18n();
-    // null until the first list arrives: the saved monitor is not called unplugged before then.
-    const [monitors, setMonitors] = useState<MonitorInfo[] | null>(null);
-    // The last read failed. Without a list the saved monitor said "Loading" for as long as the
-    // reads kept failing (#563); it now says that the list cannot be read.
-    const [failed, setFailed] = useState(false);
-    useEffect(() => {
-        let live = true;
-        const read = () => list().then(next => {
-            if (!live) return;
-            setMonitors(next);
-            setFailed(false);
-        }, () => { if (live) setFailed(true); });
-        read();
-        const timer = setInterval(read, MONITORS_EVERY_MS);
-        return () => { live = false; clearInterval(timer); };
-    }, []);
-    const key = "config_page.experimental_features.items.tray_companion.monitor";
-    const selected = typeof current.data === "string" ? current.data : "";
-    // The primary monitor is saved as an empty name; the list gives it an id of its own.
-    const options: Record<string, string> = { [PRIMARY_OPTION]: t(`${key}.primary`) };
-    for (const item of monitors ?? []) {
-        const name = t(`${key}.display`, { number: item.number, width: item.width, height: item.height });
-        options[item.id] = item.primary ? `${name} ${t(`${key}.is_primary`)}` : name;
-    }
-    if (selected && !(selected in options)) {
-        options[selected] = t(monitors ? `${key}.missing` : failed ? `${key}.unknown` : "common.loading");
-    }
-    return (
-        <DropdownMenuContainer
-            setting_id="experimental_features.tray_companion.monitor"
-            dropdown_id="tray_companion_monitor"
-            label={t(`${key}.label`)}
-            desc={t(`${key}.desc`)}
-            selected_id={selected || PRIMARY_OPTION}
-            list={options}
-            selectFunction={(choice: { selected_id: string }) => set(choice.selected_id === PRIMARY_OPTION ? "" : choice.selected_id)}
-            state={current.state}
-        />
     );
 };

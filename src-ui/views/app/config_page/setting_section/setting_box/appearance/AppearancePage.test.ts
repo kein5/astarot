@@ -33,6 +33,7 @@ async function appearancePage(values: Record<string, unknown> = {}, options: { l
         "@logics_common": { useWindow: () => ({ asyncUpdateBreakPoint: breakPoint }) },
         "@logics_configs": { useAppearance: () => settings },
         "./ThemePicker": { ThemeContainer: "theme" },
+        "./TrayCompanion": { TrayCompanion: "tray-companion" },
         "../_templates/Templates": { SliderContainer: "slider", DropdownMenuContainer: "dropdown", RadioButtonContainer: "radio", SwitchContainer: "switch" },
         "../_components": { SectionLabelComponent: "section-label" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
@@ -50,11 +51,13 @@ async function appearancePage(values: Record<string, unknown> = {}, options: { l
     return { module, calls, values, page, row, breakPoint };
 }
 
-test("the page puts the language, the size and the theme first, and the rest in the advanced fold whose line shows two of them", async () => {
+test("the page puts the language, the size and the theme first, then the hexagram overlay, and the rest in the advanced fold whose line shows two of them", async () => {
     const p = await appearancePage({ currentMessageLogUiScaling: ok(120), currentTransparency: ok(null) });
     const tree = p.page();
     assert.equal(tree.type, "hints");
-    const [first, fold] = [tree.props.children.props.children].flat();
+    const [first, tray, fold] = [tree.props.children.props.children].flat();
+    // The hexagram overlay (#355) changes how the app starts: its section stays outside the fold.
+    assert.equal(tray.type, "tray-companion");
     assert.deepEqual(nodesIn(first).map(node => componentName(node) ?? node.type).filter(name => name !== "div"),
         ["section-label", "UiLanguageContainer", "UiScalingContainer", "theme"]);
     assert.equal(findIn(first, node => node.type === "section-label").props.label, "config_page.appearance.section_label_display");

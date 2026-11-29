@@ -9,7 +9,7 @@ import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
 import { Button, Switch } from "../kit/index.ts";
 
-// The tray companion's control panel (experimental feature "tray_companion", Issue #355): the main
+// The tray companion's control panel (the setting TRAY_COMPANION, Issue #355): the main
 // screen's feature switches, in its order and under its names (#1235), opened from the tray or from
 // the handle beside the captions. The hidden main window owns the state; this page only shows it
 // and asks. A switch the main window cannot turn on brings it forward to say why or to set it up

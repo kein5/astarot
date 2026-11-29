@@ -726,6 +726,27 @@ config_page:
                 label: "Accent"
                 desc: "主なボタン、使用中の項目、オンの状態、キーボードのフォーカスの色合いです。明るさはテーマが決めます。"
             accent_near_states: "このAccentは警告やエラーの色に近いため、オンの状態と見分けにくくなります。"
+        section_label_tray_companion: "トレイと六芒星"
+        # The hexagram overlay (TRAY_COMPANION, #355); it used to be an experimental feature.
+        tray_companion:
+            label: "六芒星のオーバーレイで操作する"
+            lead: "次の起動からはメイン画面を開かずにトレイで始まります。"
+            desc: "画面の端に隠れた六芒星とデスクトップの字幕でASTAROTを使います。マウスを画面の端に近づけると六芒星が半分出てきます。ホイールで回し、三角形に載せると出る札を押すと、その機能が切り替わります。"
+        tray_companion_edge:
+            label: "六芒星を隠す画面の端"
+            desc: "マウスをこの端の真ん中に近づけると、六芒星が出てきます。"
+            right: "右"
+            left: "左"
+            top: "上"
+            bottom: "下"
+        tray_companion_monitor:
+            label: "六芒星を出すモニター"
+            desc: "モニターが複数あるときに選びます。選んだモニターを外している間は、メインのモニターに出します。"
+            primary: "メインのモニター（既定）"
+            display: "ディスプレイ {{number}}（{{width}}×{{height}}）"
+            is_primary: "（メイン）"
+            missing: "接続されていないモニター（前に選んだもの）"
+            unknown: "前に選んだモニター（一覧を読み取れません）"
 
     translation:
         setup_title: "モデルと処理デバイス"
@@ -1282,25 +1303,6 @@ config_page:
         # src-ui/logics/configs/experimentalFeatures.ts の機能ごとに1つ:
         # <id>: { label: "...", desc: "何をするか。実験中であること…" }
         items:
-            tray_companion:
-                label: "六芒星のオーバーレイで操作する"
-                lead: "次の起動からはメイン画面を開かずにトレイで始まります。"
-                desc: "画面の端に隠れた六芒星とデスクトップの字幕でASTAROTを使います。マウスを画面の端に近づけると六芒星が半分出てきます。ホイールで回し、三角形に載せると出る札を押すと、その機能が切り替わります。試験中の機能です。"
-                edge:
-                    label: "六芒星を隠す画面の端"
-                    desc: "マウスをこの端の真ん中に近づけると、六芒星が出てきます。"
-                    right: "右"
-                    left: "左"
-                    top: "上"
-                    bottom: "下"
-                monitor:
-                    label: "六芒星を出すモニター"
-                    desc: "モニターが複数あるときに選びます。選んだモニターを外している間は、メインのモニターに出します。"
-                    primary: "メインのモニター（既定）"
-                    display: "ディスプレイ {{number}}（{{width}}×{{height}}）"
-                    is_primary: "（メイン）"
-                    missing: "接続されていないモニター（前に選んだもの）"
-                    unknown: "前に選んだモニター（一覧を読み取れません）"
             talk_ai:
                 label: "おしゃべりAI"
                 lead: "設定に「おしゃべりAI」のページが加わります。声や画面を送るのは、そのページで対話を始めて同意したときだけです。"

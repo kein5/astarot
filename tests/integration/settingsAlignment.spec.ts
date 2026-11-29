@@ -10,7 +10,8 @@ test.use({
     viewport: { width: 1280, height: 800 },
     settings: {
         OVERLAY_VR_PANEL: true,
-        EXPERIMENTAL_FEATURES: { tray_companion: true },
+        // The hexagram overlay's edge and monitor rows show while it is on (#355).
+        TRAY_COMPANION: true,
     },
 });
 

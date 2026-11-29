@@ -85,8 +85,9 @@ async function setup(context: TestContext, { supported = true, fail = () => null
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@logics_configs": {
-            useExperimentalFeature: (id: string) => id === "tray_companion" && state.companion === true,
+            // The tray companion is its own setting, TRAY_COMPANION (#355).
             useAppearance: () => ({ currentSelectedFontFamily: { data: "Yu Gothic UI" } }),
+            useTrayCompanion: () => ({ currentTrayCompanion: { data: state.companion === true } }),
             useVr: () => ({
                 currentIsEnabledOverlayDesktop: { data: state.enabled },
                 currentOverlayDesktopSettings: { data: state.settings },
@@ -140,7 +141,7 @@ test("the window opens only while the setting is on, and closes when it is turne
     assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: false, position: "top", placement: null });
 });
 
-test("the tray companion (an experimental feature) shows the captions with the setting off", async context => {
+test("the tray companion shows the captions with the setting off", async context => {
     const s = await setup(context);
     s.state.companion = true;
     await s.render();

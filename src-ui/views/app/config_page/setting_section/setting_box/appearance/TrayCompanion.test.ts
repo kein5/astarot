@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { test, vi } from "vitest";
+import type { TestContext } from "vitest";
+import { hooks, loadModule, draw, drawWith } from "../../../../../../logics/test/hookHarness.ts";
+import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { flush } from "../../../../../../logics/test/bridgeHarness.ts";
+import * as hexagram from "../../../../../../logics/companion/hexagram.ts";
+
+// The hexagram overlay's settings on the appearance page (TrayCompanion.tsx, #355): its switch, the
+// setting TRAY_COMPANION, and while it is on the edge its hexagram hides at and the monitor. It
+// was an experimental feature; these tests came with it from the experimental features page.
+
+type Props = Parameters<typeof import("./TrayCompanion.tsx").TrayCompanionSettings>[0];
+interface Monitor {
+    id: string;
+    number: number;
+    width: number;
+    height: number;
+    primary: boolean;
+}
+type Current = { state?: string; data?: unknown };
+
+async function load(context: TestContext) {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    const toggles: number[] = [];
+    const module = await loadModule<typeof import("./TrayCompanion.tsx")>(new URL("./TrayCompanion.tsx", import.meta.url), runtime, {
+        "@tauri-apps/api/core": { invoke: async () => [] },
+        "@logics_configs": { useTrayCompanion: () => ({}) },
+        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
+        "../_components": { SectionLabelComponent: "heading" },
+        "../../../../../../logics/companion/hexagram.ts": hexagram,
+    });
+    const props = (current: Current, more: Partial<Props> = {}): Props => ({
+        current, toggle: () => { toggles.push(1); },
+        edge: { current: { state: "ok", data: "right" }, set: () => {} },
+        monitor: { current: { state: "ok", data: "" }, set: () => {}, list: async () => [] },
+        ...more,
+    });
+    const render = (given: Props): TreeNode => runtime.render(module.TrayCompanionSettings, given);
+    return { module, runtime, render, props, toggles };
+}
+
+const flat = (tree: TreeNode | null): TreeNode[] => {
+    // The list the test reads next: one that is not drawn fails here, as reading it did.
+    assert.ok(tree);
+    return [tree.props.children].flat(Infinity).filter(Boolean);
+};
+// The edge and monitor choosers, which are components of their own under the switch.
+const choosers = (tree: TreeNode) => flat(tree).filter(item => typeof item.type === "function");
+
+test("the switch has its heading and keeps the sentence about the next start on screen, and is off until the backend says on", async context => {
+    const s = await load(context);
+    const section = s.render(s.props({ state: "ok", data: false }));
+    const [heading, toggle, ...rest] = flat(section);
+    assert.equal(heading.type, "heading");
+    assert.equal(heading.props.label, "config_page.appearance.section_label_tray_companion");
+    assert.equal(toggle.type, "switch");
+    assert.deepEqual([toggle.props.setting_id, toggle.props.label, toggle.props.lead, toggle.props.desc, toggle.props.keep_desc],
+        ["tray_companion", "config_page.appearance.tray_companion.label", "config_page.appearance.tray_companion.lead",
+            "config_page.appearance.tray_companion.desc", undefined]);
+    assert.deepEqual(toggle.props.variable, { state: "ok", data: false });
+    assert.deepEqual(rest, [], "off: no edge or monitor to choose");
+    toggle.props.toggleFunction();
+    assert.deepEqual(s.toggles, [1]);
+    // Anything but a confirmed true is off; a pending change shows as busy.
+    for (const data of [undefined, null, "true", 1]) {
+        const off = flat(s.render(s.props({ state: "pending", data })))[1];
+        assert.deepEqual(off.props.variable, { state: "pending", data: false }, String(data));
+    }
+});
+
+test("while it is on, the edge its hexagram hides at can be chosen under its switch", async context => {
+    const s = await load(context);
+    const edges: unknown[] = [];
+    const edge = { current: { state: "ok", data: "right" }, set: (value: string) => { edges.push(value); } };
+    const on = s.render(s.props({ state: "ok", data: true }, { edge }));
+    const [chooser] = choosers(on);
+    assert.ok(chooser);
+    const dropdown = draw(chooser);
+    assert.equal(dropdown.type, "dropdown");
+    assert.equal(dropdown.props.setting_id, "tray_companion_edge");
+    assert.equal(dropdown.props.selected_id, "right");
+    assert.deepEqual(Object.keys(dropdown.props.list), ["right", "left", "top", "bottom"]);
+    assert.equal(dropdown.props.list.top, "config_page.appearance.tray_companion_edge.top");
+    assert.equal(dropdown.props.desc, "config_page.appearance.tray_companion_edge.desc");
+    dropdown.props.selectFunction({ selected_id: "top" });
+    assert.deepEqual(edges, ["top"]);
+});
+
+test("the monitor is chosen under the edge: the primary one by default, one connected now, or one unplugged", async context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const s = await load(context);
+    const saved: unknown[] = [];
+    let reads = 0;
+    const connected = [
+        { id: "\\\\.\\DISPLAY2", number: 1, width: 1920, height: 1080, primary: false },
+        { id: "\\\\.\\DISPLAY1", number: 2, width: 2560, height: 1600, primary: true },
+    ];
+    const monitor = (data: string) => ({ current: { state: "ok", data }, set: (value: string) => { saved.push(value); },
+        list: async () => { reads++; return connected; } });
+    const chooser = (props: Props["monitor"]) => {
+        const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor: props })))[1];
+        // The chooser the test draws next: one that is not there fails here, as drawing it did.
+        assert.ok(item);
+        return item;
+    };
+    // Rendered twice: the first render reads the list, the second shows it.
+    let item = chooser(monitor(""));
+    drawWith(s.runtime, item);
+    await flush();
+    let dropdown = drawWith(s.runtime, item);
+    assert.equal(dropdown.type, "dropdown");
+    assert.equal(dropdown.props.setting_id, "tray_companion_monitor");
+    assert.equal(dropdown.props.selected_id, "@primary", "nothing chosen: the primary monitor");
+    assert.deepEqual(Object.keys(dropdown.props.list), ["@primary", "\\\\.\\DISPLAY2", "\\\\.\\DISPLAY1"]);
+    assert.match(dropdown.props.list["\\\\.\\DISPLAY1"], /is_primary/);
+    dropdown.props.selectFunction({ selected_id: "\\\\.\\DISPLAY2" });
+    dropdown.props.selectFunction({ selected_id: "@primary" });
+    assert.deepEqual(saved, ["\\\\.\\DISPLAY2", ""], "the primary option saves an empty name");
+    // The list is read again while the page is open.
+    const before = reads;
+    vi.advanceTimersByTime(s.module.MONITORS_EVERY_MS);
+    assert.equal(reads, before + 1);
+    // A chosen monitor that is unplugged stays chosen, listed as not connected.
+    item = chooser(monitor("\\\\.\\DISPLAY3"));
+    dropdown = drawWith(s.runtime, item);
+    assert.equal(dropdown.props.selected_id, "\\\\.\\DISPLAY3");
+    assert.equal(dropdown.props.list["\\\\.\\DISPLAY3"], "config_page.appearance.tray_companion_monitor.missing");
+});
+
+test("before the monitor list arrives, the chosen monitor is not called unplugged", async context => {
+    const s = await load(context);
+    // The list never answers (or is refused) yet.
+    const monitor = { current: { state: "ok", data: "\\\\.\\DISPLAY2" }, set: () => {}, list: () => new Promise<Monitor[]>(() => {}) };
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[1];
+    assert.ok(item);
+    drawWith(s.runtime, item);
+    await flush();
+    const dropdown = drawWith(s.runtime, item);
+    assert.equal(dropdown.props.selected_id, "\\\\.\\DISPLAY2");
+    assert.equal(dropdown.props.list["\\\\.\\DISPLAY2"], "common.loading");
+});
+
+// #563: the errors were dropped, so a list that kept failing showed "Loading" for good.
+test("when the monitor list cannot be read, the chosen monitor says so instead of loading for good", async context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const s = await load(context);
+    let answer: () => Promise<Monitor[]> = () => Promise.reject(new Error("read_failed"));
+    const monitor = { current: { state: "ok", data: "\\\\.\\DISPLAY2" }, set: () => {}, list: () => answer() };
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[1];
+    assert.ok(item);
+    drawWith(s.runtime, item);
+    await flush();
+    let dropdown = drawWith(s.runtime, item);
+    assert.equal(dropdown.props.selected_id, "\\\\.\\DISPLAY2", "the choice itself stays");
+    assert.equal(dropdown.props.list["\\\\.\\DISPLAY2"], "config_page.appearance.tray_companion_monitor.unknown");
+    // The next read that works shows the list again.
+    answer = async () => [{ id: "\\\\.\\DISPLAY2", number: 1, width: 1920, height: 1080, primary: false }];
+    vi.advanceTimersByTime(s.module.MONITORS_EVERY_MS);
+    await flush();
+    dropdown = drawWith(s.runtime, item);
+    assert.match(dropdown.props.list["\\\\.\\DISPLAY2"], /tray_companion_monitor\.display/);
+});
+
+test("the section reads the switch, the edge and the monitor from the tray companion's settings", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    const calls: string[] = [];
+    const settings = {
+        currentTrayCompanion: { state: "ok", data: true }, toggleTrayCompanion: () => { calls.push("toggle"); },
+        currentTrayCompanionEdge: { state: "ok", data: "left" }, setTrayCompanionEdge: (edge: string) => { calls.push(`edge ${edge}`); },
+        currentTrayCompanionMonitor: { state: "ok", data: "" }, setTrayCompanionMonitor: (name: string) => { calls.push(`monitor ${name}`); },
+    };
+    const invoked: string[] = [];
+    const module = await loadModule<typeof import("./TrayCompanion.tsx")>(new URL("./TrayCompanion.tsx", import.meta.url), runtime, {
+        "@tauri-apps/api/core": { invoke: async (command: string) => { invoked.push(command); return []; } },
+        "@logics_configs": { useTrayCompanion: () => settings },
+        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
+        "../_components": { SectionLabelComponent: "heading" },
+        "../../../../../../logics/companion/hexagram.ts": hexagram,
+    });
+    const tree = runtime.render(module.TrayCompanion, {});
+    const props = tree.props as Props;
+    assert.equal(props.current, settings.currentTrayCompanion);
+    props.toggle();
+    props.edge.set("top");
+    props.monitor.set("\\\\.\\DISPLAY2");
+    await props.monitor.list();
+    assert.deepEqual(calls, ["toggle", "edge top", "monitor \\\\.\\DISPLAY2"]);
+    assert.deepEqual(invoked, ["companion_monitors"]);
+    assert.equal(props.edge.current, settings.currentTrayCompanionEdge);
+    assert.equal(props.monitor.current, settings.currentTrayCompanionMonitor);
+});

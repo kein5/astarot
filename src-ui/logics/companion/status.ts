@@ -1,7 +1,7 @@
 import { isEdge, type Edge } from "./hexagram.ts";
 import { themeSetting, type ThemeSetting } from "../theme/themes.ts";
 
-// The tray companion (experimental feature "tray_companion", Issue #355). The main window
+// The tray companion (the setting TRAY_COMPANION, Issue #355). The main window
 // reports only the switches and the words the tray menu needs; never what was said or typed.
 // The shapes match `Status` in src-tauri/src/companion.rs.
 
@@ -129,7 +129,7 @@ export type Toggles = {
     // The main page's own handlers, with their checks and notices; null before it has rendered.
     toggleTts?: (() => unknown) | null;
     toggleRvc?: (() => unknown) | null;
-    // Save TRAY_COMPANION_EDGE and TRAY_COMPANION_MONITOR, as the experimental features page does.
+    // Save TRAY_COMPANION_EDGE and TRAY_COMPANION_MONITOR, as the appearance page does.
     setEdge?: (edge: Edge) => unknown;
     setMonitor?: (monitor: string) => unknown;
     // Save TRAY_COMPANION_WHEEL_HINT_SHOWN as true: the hexagram has told of the wheel (#536).

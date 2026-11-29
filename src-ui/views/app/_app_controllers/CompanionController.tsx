@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
 import { store, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
 import { useIsBackendReady, useNotificationStatus, useWindow } from "@logics_common";
-import { useAppearance, useExperimentalFeature, useExperimentalFeatures } from "@logics_configs";
+import { useAppearance, useTrayCompanion } from "@logics_configs";
 import { useMainFunction } from "@logics_main";
 import { useBackendStartup } from "../../../logics/common/useBackendStartup";
 import { useTranscriptionConsent } from "../../../logics/transcription/useTranscriptionConsent";
@@ -13,9 +13,6 @@ import { companionStatus, FEATURES, runAction, SWITCH_IDS, type Feature } from "
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
-
-// The experimental feature that keeps the app in the system tray (src-tauri/src/companion.rs).
-export const TRAY_COMPANION = "tray_companion";
 
 // How long after a switch pressed in the tray, the hexagram or its panel an error notice is
 // taken as that switch's answer. The engine may wait about 20 s for a busy lock before it
@@ -31,9 +28,11 @@ const showMain = () => invoke("companion_show_main").catch(error => console.erro
 // and runs what the panel and the hexagram ask for. Turned off, it puts the main window back.
 export const CompanionController = () => {
     const { t, i18n } = useI18n();
-    const on = useExperimentalFeature(TRAY_COMPANION);
-    const { currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
-        setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useExperimentalFeatures();
+    // The setting that keeps the app in the system tray (TRAY_COMPANION, src-tauri/src/companion.rs):
+    // on only once the backend has said so.
+    const { currentTrayCompanion, currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
+        setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useTrayCompanion();
+    const on = currentTrayCompanion.data === true;
     const { currentTheme } = useAppearance();
     const savedTheme = JSON.stringify(currentTheme?.data ?? null);
     const { currentIsBackendReady } = useIsBackendReady();

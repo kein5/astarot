@@ -130,6 +130,10 @@ const descIn = (language: string, namespace: string, key: string): string => {
 const menuName = (language: string, page: string) => textIn(language, `config_page.side_menu_labels.${page}`);
 const describe = (results: readonly ConfigSearchEntry[]) => JSON.stringify(results.map(result => [result.tab, result.setting_id, result.label]));
 
+// Settings shown only under another one while it is on: the search leads to the other one until
+// then. The hexagram overlay's edge and monitor are drawn while its switch is on (#355).
+const SHOWN_UNDER: Readonly<Record<string, string>> = { tray_companion_edge: "tray_companion", tray_companion_monitor: "tray_companion" };
+
 test("every setting text of a page is found by its label, on its own page, under the menu's name for the page", async () => {
     for (const language of ["en", "ja"]) {
         const s = await loadSearch({ language });
@@ -142,7 +146,7 @@ test("every setting text of a page is found by its label, on its own page, under
                 const result = results.find(item => item.setting_id === id && item.tab === namespace && (label.includes("{{") || item.label === clean(label)));
                 assert.ok(result, `${language} ${namespace}.${key}: ${describe(results)}`);
                 assert.equal(result.tab_label, menuName(language, namespace), `${namespace}.${key}`);
-                assert.equal(result.prereq, null, `${namespace}.${key}`);
+                assert.equal(result.prereq?.parent_id ?? null, SHOWN_UNDER[key] ?? null, `${namespace}.${key}`);
                 const desc = descIn(language, namespace, key);
                 if (desc) assert.equal(result.desc, clean(desc), `${namespace}.${key}`);
                 found++;
