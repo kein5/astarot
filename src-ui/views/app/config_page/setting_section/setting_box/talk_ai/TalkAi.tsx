@@ -238,7 +238,7 @@ const Conversation = () => {
     return (
         <section className={styles.section} aria-label={t("talk_ai.conversation.title")}>
             <SectionLabelComponent label={t("talk_ai.conversation.title")} />
-            <p role="status" className={styles.status} data-phase={view.status.phase}>{statusText(t, view, selected?.name ?? "")}</p>
+            <p role="status" className={styles.status} data-phase={view.status.phase}>{statusText(t, view, view.status.provider_name ?? selected?.name ?? "")}</p>
             {/* The core ends a conversation when what it started with changes; those controls wait. */}
             {active && <p className={styles.note}>{t("talk_ai.locked")}</p>}
             <FormRow label={t("talk_ai.output.label")} description={t("talk_ai.output.desc")}>

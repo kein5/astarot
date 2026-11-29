@@ -23,6 +23,7 @@ async function load(context: TestContext) {
         });
     const module = await loadModule<typeof import("./TalkAiIndicator.tsx")>(new URL("./TalkAiIndicator.tsx", import.meta.url), runtime, {
         "../../../../logics/talk_ai/useTalkAiSession.ts": session, "../../../../logics/talk_ai/talkAi.ts": talkAi,
+        "../../../../logics/talk_ai/talkView.ts": talkView,
     });
     // The hook's own functions, read as the page reads them (the band calls the hook first, so
     // both use the same hook slots).
@@ -92,4 +93,27 @@ test("the band ends the conversation, and goes when the conversation ends", asyn
     s.api().updateStatus({ session_id: 3, phase: "failed", error: "talk_unreachable" });
     assert.equal(s.draw(), null);
     assert.equal(s.asked(talkView.AUDIO).length, 1, "only the first conversation's voice");
+});
+
+// The settings window and the main window each draw the band (#1498). The window that did not start
+// the conversation reads whom it is with from the core's status, and asks for neither the voice nor
+// the screen: only the window that holds the user's consent does.
+test("a window that did not start the conversation shows it from the status and asks for nothing", async context => {
+    const s = await load(context);
+    s.api().updateStatus({ session_id: 4, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "connecting" });
+    const connecting = s.draw();
+    assert.equal(connecting?.props["data-talk-ai-indicator"], "connecting");
+    s.api().updateStatus({ session_id: 4, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", sending_audio: true,
+        screen_source: "monitor", sending_screen: true });
+    const band = s.draw();
+    assert.equal(band?.props["data-talk-ai-indicator"], "sending");
+    assert.match(words(band), /talk_ai\.indicator\.screen/);
+    s.draw();
+    assert.deepEqual(s.asked(talkView.AUDIO), []);
+    assert.deepEqual(s.asked(talkView.SCREEN), []);
+    // The name is the status's, over the entry a start of this window named.
+    assert.equal(talkView.partnerName({ status: talkAi.readStatus({ session_id: 4, provider_name: "OpenAI Realtime", phase: "ready" }), partner: null }),
+        "OpenAI Realtime");
+    assert.equal(talkView.partnerName({ status: talkAi.IDLE_STATUS, partner: { id: "vllm_omni", name: "vLLM-Omni" } }), "vLLM-Omni");
+    assert.equal(talkView.partnerName({ status: talkAi.IDLE_STATUS, partner: null }), "");
 });

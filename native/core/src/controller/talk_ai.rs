@@ -24,6 +24,24 @@ const SECRET: &str = "TALK_AI/openai";
 pub(super) const OPENAI_URL: &str = "wss://api.openai.com/v1/realtime";
 const OPENAI_MODEL: &str = "gpt-realtime";
 
+/// A destination of the catalog: the id the settings and the consent name it by, and the name the
+/// windows show. The status carries both, so every window says whom the open conversation is with
+/// without knowing which one started it (#1498).
+#[derive(Clone, Copy)]
+struct Provider {
+    id: &'static str,
+    name: &'static str,
+}
+
+const OPENAI: Provider = Provider {
+    id: "openai",
+    name: "OpenAI Realtime",
+};
+const VLLM_OMNI: Provider = Provider {
+    id: "vllm_omni",
+    name: "vLLM-Omni",
+};
+
 /// Validate a local endpoint without resolving names. The web transport repeats the LAN check
 /// at connection time for plaintext connections.
 pub(crate) fn valid_local_url(url: &str) -> bool {
@@ -54,6 +72,7 @@ pub(super) struct Session {
 
 struct State {
     id: u64,
+    provider: Provider,
     local: bool,
     audio: Option<Arc<audio::Audio>>,
     /// The hold on the microphone while the audio is sent ([`super::microphone`]): let go with
@@ -76,7 +95,7 @@ impl Session {
 
     fn status(&self) -> Value {
         self.state.as_ref().map_or_else(
-            || json!({ "session_id": null, "phase": "idle", "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null }),
+            || json!({ "session_id": null, "provider_id": null, "provider_name": null, "phase": "idle", "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null, "share_output": false }),
             |state| state.lock().unwrap().status(),
         )
     }
@@ -86,11 +105,15 @@ impl State {
     fn status(&self) -> Value {
         json!({
             "session_id": self.id,
+            "provider_id": self.provider.id,
+            "provider_name": self.provider.name,
             "phase": self.phase,
             "error": self.error,
             "sending_audio": self.audio.as_ref().is_some_and(|audio| audio.sending()),
             "sending_screen": self.screen.as_ref().is_some_and(|screen| screen.sending()),
-            "screen_source": self.screen.as_ref().map(|screen| screen.source())
+            "screen_source": self.screen.as_ref().map(|screen| screen.source()),
+            // The answer goes into the virtual microphone, where others hear it.
+            "share_output": self.audio.as_ref().is_some_and(|audio| audio.shares_output())
         })
     }
 
@@ -132,7 +155,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     }
 
     let provider = core.config().read_json(keys::TALK_AI_PROVIDER);
-    let local = provider == "vllm_omni";
+    let local = provider == VLLM_OMNI.id;
     let url = if local {
         core.config().read_json(keys::TALK_AI_LOCAL_URL)
     } else {
@@ -157,6 +180,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     session.stop();
     let state = Arc::new(Mutex::new(State {
         id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+        provider: if local { VLLM_OMNI } else { OPENAI },
         local,
         audio: None,
         microphone: None,
@@ -264,8 +288,8 @@ fn set_key(core: &Core, data: &Value) -> Reply {
 
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
-        { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
-        { "id": "vllm_omni", "name": "vLLM-Omni", "vision": false, "cloud": false, "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
+        { "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
+        { "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": false, "cloud": false, "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
           "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }
     ])));
     b.get("/get/data/talk_ai_provider", OPEN, keys::TALK_AI_PROVIDER);

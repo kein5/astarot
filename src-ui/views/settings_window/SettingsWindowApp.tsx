@@ -16,6 +16,8 @@ import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 
 import { useAsyncFetchFonts } from "../app/_app_controllers/StartPythonController";
 import { VirtualMicGuideController } from "../app/_app_controllers/VirtualMicGuideController";
+import { TalkAiViewController } from "../app/_app_controllers/TalkAiController";
+import { TalkAiIndicator } from "../app/others/talk_ai_indicator/TalkAiIndicator";
 import { ConfigPage } from "../app/config_page/ConfigPage";
 import { WindowTitleBar } from "../app/others";
 import { WindowShell } from "../app/window_shell/WindowShell";
@@ -36,6 +38,7 @@ export const SettingsWindowApp = () => (
         <SettingsNavigationController />
         <SharedWindowFollower />
         <SettingsWindowTitle />
+        <TalkAiViewController />
         <Contents />
     </WindowShell>
 );
@@ -65,6 +68,9 @@ const Contents = () => {
         <>
             <WindowGeometryController saveGeometry={drawn.current && connected} />
             <WindowTitleBar />
+            {/* While Talk AI sends, the same band as over the main window says so and ends it
+                (ADR-018, #1498): the conversation is started on this window's Talk AI page. */}
+            {drawn.current && <TalkAiIndicator />}
             {disconnected && (
                 <EnvReadout tone="warning" className={windowStyles.disconnected}>
                     <p data-settings-disconnected="">{t("studio.settings_disconnected")}</p>

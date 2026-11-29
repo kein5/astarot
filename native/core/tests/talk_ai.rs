@@ -28,7 +28,11 @@ fn a_conversation_requires_fresh_consent_for_the_selected_destination() {
         ui.request("/set/enable/talk_ai", Some(consent))["result"]["error_code"],
         "talk_key_required"
     );
-    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "idle");
+    let idle = ui.ok("/get/data/talk_ai_status", None);
+    assert_eq!(idle["phase"], "idle");
+    assert_eq!(idle["provider_id"], json!(null));
+    assert_eq!(idle["provider_name"], json!(null));
+    assert_eq!(idle["share_output"], false);
     ui.stop();
 }
 
@@ -135,6 +139,9 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
         })),
     );
     let session_id = initial["session_id"].clone();
+    // Every window reads whom the conversation is with from the status (#1498).
+    assert_eq!(initial["provider_id"], "vllm_omni");
+    assert_eq!(initial["provider_name"], "vLLM-Omni");
     wait_until(|| ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
     let blocked = ui.request(
         "/set/enable/talk_ai_audio",
@@ -152,9 +159,11 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
             .iter()
             .any(|output| output.device == "monitor:" && output.bytes == [1, 0, 2, 0])
     });
+    let sending = ui.ok("/get/data/talk_ai_status", None);
+    assert_eq!(sending["sending_audio"], true);
     assert_eq!(
-        ui.ok("/get/data/talk_ai_status", None)["sending_audio"],
-        true
+        sending["share_output"], false,
+        "the answer plays on the user's own output"
     );
     let blocked = ui.request("/set/enable/transcription_send", None);
     assert_eq!(blocked["result"]["error_code"], "talk_microphone_in_use");
@@ -303,6 +312,83 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     latest.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(opened.load(Ordering::SeqCst), 1);
     ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+    ui.stop();
+}
+
+/// The status says when the answer goes into the virtual microphone, where others hear it, so every
+/// window can say so on its band (#1498, #1499).
+#[test]
+fn the_status_says_when_the_answer_goes_into_the_virtual_microphone() {
+    use astarot_transcription::capture::Source;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket
+            .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"],
+            "session.update"
+        );
+        socket
+            .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+            .unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = FakeVoice::new().platform();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({
+            "provider": "vllm_omni", "destination": address, "consent": {"audio": true}
+        })),
+    );
+    assert_eq!(started["share_output"], false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let audio = ui.ok(
+        "/set/enable/talk_ai_audio",
+        Some(json!({
+            "session_id": started["session_id"], "indicator_visible": true,
+            "output": "astarot.managed.tts", "share_output": true
+        })),
+    );
+    assert_eq!(audio["share_output"], true);
+    assert_eq!(audio["provider_name"], "vLLM-Omni");
+    let stopped = ui.ok("/set/disable/talk_ai", None);
+    assert_eq!(stopped["share_output"], false);
+    assert_eq!(stopped["provider_id"], json!(null));
     server.join().unwrap();
     ui.stop();
 }

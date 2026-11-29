@@ -250,7 +250,7 @@ The OpenAI key is registered by passing a string to `/set/data/talk_ai_auth_key`
 
 Talk AI was the experimental feature `talk_ai` and graduated by the decision of 2026-11-29 (#388). No switch comes before a conversation any more; what gates it is the consent. To start a conversation, the user's consent to the destination and to sending the voice is obtained, and `provider`, `destination` and `consent: { audio: true }` are passed to `/set/enable/talk_ai`. The user consents at every connection. While the app is closing, a start is refused with `talk_disabled`. A change of the destination and quitting the app stop the conversation. `/set/disable/talk_ai` stops it too.
 
-`/get/data/talk_ai_status` returns `phase` (`idle`, `connecting`, `ready`, `failed`), `error` (a fixed code or `null`), `sending_audio` and `sending_screen`. At the stage that handles the connection and the consent, neither audio nor screen is captured, and both sending states are `false`.
+`/get/data/talk_ai_status` returns `phase` (`idle`, `connecting`, `ready`, `failed`), `error` (a fixed code or `null`), `sending_audio` and `sending_screen`. At the stage that handles the connection and the consent, neither audio nor screen is captured, and both sending states are `false`. It also returns whom the conversation is with as `provider_id` and `provider_name` (the catalog's `id` and `name`), and as `share_output` whether the answer is being played into a virtual microphone. Without a conversation, these are `null`, `null` and `false`. Every window draws the sending state from these fields, whichever window started the conversation (#1498).
 
 `/run/talk_ai_status` notifies when the session has connected and when it ended. It carries the same `session_id` as the responses.
 
@@ -265,6 +265,8 @@ The settings are `talk_ai_screen_interval_ms` (250 to 10000 ms, default 1000), `
 `/get/data/talk_ai_status` returns the capture source as `screen_source` and the JPEG sending state as `sending_screen`. `/set/disable/talk_ai_screen` stops the sharing whose `session_id` matches; it also discards the pictures waiting to be sent, so it ends the conversation. When capture fails, the conversation ends and a fixed error code is returned.
 
 In the UI (stage 6), the settings have a "Talk AI" page in the "Voice and reading" group of the menu. It is shown whatever the usage presets. While Talk AI was an experimental feature, the page was there only while the feature was on (#969, decision 2), whatever the presets; since it graduated it is always there. Every start asks for consent on a confirmation screen that shows the destination, what is sent and where the answer plays; playing the answer into the virtual microphone takes a consent of its own that others hear it. After `phase: "ready"`, a band at the top of the window, over both the main page and the settings, says that the voice is being sent, and `/set/enable/talk_ai_audio` is sent after the band is drawn. Screen sharing likewise asks for consent on its own confirmation screen, and `/set/enable/talk_ai_screen` is sent after the band also shows the screen. While a conversation is open, the destination and the screen settings cannot be changed, because the core stops the conversation when they change. While a conversation is open, the UI asks for `/get/data/talk_ai_status` every second.
+
+Since the settings have a window of their own (#1236), the main window and the settings window each draw the band under their title bar (#1498). Only the window where the user consented, which is the settings window in the app, sends `/set/enable/talk_ai_audio` and `/set/enable/talk_ai_screen`, after its own band is drawn. The other window draws the band from the status. The main window asks for the status every second, and the settings window is sent the answers; the settings window also reads it once when it connects. When a conversation ends with a failure, the settings window says so while it is open, and the main window says so otherwise, so the notice appears once.
 
 ---
 
@@ -518,7 +520,7 @@ OpenAI のキーは `/set/data/talk_ai_auth_key` に文字列を渡して登録�
 
 おしゃべりAIは実験的機能 `talk_ai` だったが、2026-11-29 の決定で卒業した（#388）。対話の前のスイッチはもうなく、対話を始めるかどうかは同意で決まる。対話を始めるには、接続先と音声の送信について利用者の同意を取り、`/set/enable/talk_ai` に `provider`、`destination`、`consent: { audio: true }` を渡す。利用者が接続のたびに同意する。アプリを終了している間は、`talk_disabled` で始めるのを断る。接続先の変更とアプリの終了で対話を停止する。`/set/disable/talk_ai` でも停止できる。
 
-`/get/data/talk_ai_status` は `phase`（`idle`、`connecting`、`ready`、`failed`）、`error`（固定コードまたは `null`）、`sending_audio`、`sending_screen` を返す。接続と同意を扱う段階では音声と画面を取り込まず、送信状態はどちらも `false`。
+`/get/data/talk_ai_status` は `phase`（`idle`、`connecting`、`ready`、`failed`）、`error`（固定コードまたは `null`）、`sending_audio`、`sending_screen` を返す。接続と同意を扱う段階では音声と画面を取り込まず、送信状態はどちらも `false`。対話の相手を `provider_id` と `provider_name`（カタログの `id` と `name`）で、応答の声を仮想マイクへ流しているかを `share_output` で返す。対話がないときは `null`、`null`、`false`。どのウィンドウが対話を始めたかによらず、各ウィンドウはこの項目から送信の状態を描く（#1498）。
 
 `/run/talk_ai_status` はセッションの接続完了と切断を通知する。応答と同じ `session_id` が入る。
 
@@ -533,3 +535,5 @@ OpenAI のキーは `/set/data/talk_ai_auth_key` に文字列を渡して登録�
 `/get/data/talk_ai_status` は取り込み元を `screen_source`、JPEGの送信状態を `sending_screen` で返す。`/set/disable/talk_ai_screen` は `session_id` が一致する共有を止め、送信待ちの画像も破棄するため対話を終了する。取り込みが失敗したときは対話を終了し、固定のエラーコードを返す。
 
 画面（段階6）では、設定のメニューの「声と読み取り」に「おしゃべりAI」のページを出す。用途に関係なく出す。実験的機能だったころは、機能がオンの間だけ、用途に関係なく出していた（#969 の決まったこと 2）。卒業してからは常に出す。対話を始めるたびに、接続先、送るもの、応答の声の出し先を示す確認の画面で同意を取る。応答の声を仮想マイクへ流すときは、周りにも聞こえることへの同意を別に取る。`phase: "ready"` を受けたら、ウィンドウの上（メインの画面と設定の両方の上）に、声を送っていることを示す帯を出し、帯を描いたあとで `/set/enable/talk_ai_audio` を送る。画面共有も別の確認の画面で同意を取り、帯に画面を足して描いたあとで `/set/enable/talk_ai_screen` を送る。対話の間は、接続先と画面の送り方の設定を変えられないようにする。変えると中核が対話を止めるためである。対話が開いている間は、`/get/data/talk_ai_status` を1秒ごとに問い合わせる。
+
+設定が専用のウィンドウになってから（#1236）、メインのウィンドウと設定のウィンドウは、それぞれのタイトルバーの下に帯を描く（#1498）。`/set/enable/talk_ai_audio` と `/set/enable/talk_ai_screen` を送るのは、利用者が同意したウィンドウ（アプリでは設定のウィンドウ）だけで、自分の帯を描いたあとに送る。もう一方のウィンドウは状態から帯を描く。状態を1秒ごとに問い合わせるのはメインのウィンドウで、設定のウィンドウには答えが届く。設定のウィンドウは、つながったときにも1回読む。失敗で対話が終わったときは、設定のウィンドウが開いていればそこで、開いていなければメインのウィンドウで知らせ、知らせは1回だけ出る。

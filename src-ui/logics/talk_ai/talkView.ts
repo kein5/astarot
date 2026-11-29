@@ -23,7 +23,8 @@ export interface TalkView {
     // The last refusal or failure, with the request it answered (an endpoint), for the page.
     error: { code: string; endpoint: string } | null;
     pending: TalkRequest | null;
-    // Whom the open conversation is with: the entry chosen when it started. The status does not say.
+    // Whom the conversation this window starts is with, until the core's status names it
+    // (partnerName): the entry chosen when this window started it.
     partner: { id: string; name: string } | null;
     // The voice to start once the session is ready and the indicator says so.
     audio: AudioChoice | null;
@@ -39,6 +40,10 @@ export const INITIAL_VIEW: TalkView = Object.freeze({
     catalog: null, key: null, sources: [], status: IDLE_STATUS, error: null, pending: null, partner: null,
     audio: null, screen: null, output: "headphones", source: "window",
 });
+
+// Whom the open conversation is with: the core's status says, in every window (#1498); while this
+// window's start waits for its answer, the entry it started with.
+export const partnerName = (view: Pick<TalkView, "status" | "partner">): string => view.status.provider_name ?? view.partner?.name ?? "";
 
 // The view after a status: what waited for a session that ended is dropped with it. A start still
 // waiting for its answer keeps its voice: an older poll may say "idle" before the answer comes.
