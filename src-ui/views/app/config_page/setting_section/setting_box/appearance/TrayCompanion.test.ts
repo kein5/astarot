@@ -32,6 +32,7 @@ async function load(context: TestContext) {
         "@logics_configs": { useTrayCompanion: () => ({}) },
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
         "../_components": { SectionLabelComponent: "heading" },
+        "../_components/lead/Lead": { Lead: "lead" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const props = (current: Current, more: Partial<Props> = {}): Props => ({
@@ -52,13 +53,28 @@ const flat = (tree: TreeNode | null): TreeNode[] => {
 // The edge and monitor choosers, which are components of their own under the switch.
 const choosers = (tree: TreeNode) => flat(tree).filter(item => typeof item.type === "function");
 
-test("the section says the app lives in the tray, and the hexagram's switch has its description as a hint, off until the backend says on", async context => {
+// #355, decided on 2026-11-29: the system tray and the hexagram overlay are two things, so they are
+// two sections of their own. The tray has nothing to set: its section says how the app lives there,
+// in a sentence that stays on screen.
+test("the system tray is a section of its own that says how the app lives there", async context => {
+    const s = await load(context);
+    const tray = s.runtime.render(s.module.SystemTray, {});
+    const [heading, lead, ...rest] = flat(tray);
+    assert.equal(heading.type, "heading");
+    assert.equal(heading.props.label, "config_page.appearance.tray_section_label");
+    assert.equal(heading.props.desc, undefined);
+    assert.equal(lead.type, "lead");
+    assert.equal(lead.props.text, "config_page.appearance.tray_section_desc");
+    assert.deepEqual(rest, [], "nothing to set");
+});
+
+test("the hexagram overlay is a section of its own, with its switch's description as a hint, off until the backend says on", async context => {
     const s = await load(context);
     const section = s.render(s.props({ state: "ok", data: false }));
     const [heading, toggle, ...rest] = flat(section);
     assert.equal(heading.type, "heading");
-    assert.equal(heading.props.label, "config_page.appearance.tray_section_label");
-    assert.equal(heading.props.desc, "config_page.appearance.tray_section_desc");
+    assert.equal(heading.props.label, "config_page.appearance.hexagram_section_label");
+    assert.equal(heading.props.desc, undefined);
     assert.equal(toggle.type, "switch");
     assert.deepEqual([toggle.props.setting_id, toggle.props.label, toggle.props.lead, toggle.props.desc, toggle.props.keep_desc],
         // No sentence stays on screen: the switch changes nothing beyond the hexagram (#355, 2026-11-29).
@@ -222,6 +238,7 @@ test("the section reads the switch, the edge and the monitor from the tray compa
         "@logics_configs": { useTrayCompanion: () => settings },
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
         "../_components": { SectionLabelComponent: "heading" },
+        "../_components/lead/Lead": { Lead: "lead" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const tree = runtime.render(module.TrayCompanion, {});

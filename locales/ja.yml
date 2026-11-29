@@ -726,9 +726,11 @@ config_page:
                 label: "Accent"
                 desc: "主なボタン、使用中の項目、オンの状態、キーボードのフォーカスの色合いです。明るさはテーマが決めます。"
             accent_near_states: "このAccentは警告やエラーの色に近いため、オンの状態と見分けにくくなります。"
-        # The tray companion (#355): the tray in every run, and the hexagram's switch (TRAY_COMPANION_HEXAGRAM).
-        tray_section_label: "トレイと六芒星"
+        # The system tray, where the app lives in every run, and the hexagram overlay with its switch
+        # (TRAY_COMPANION_HEXAGRAM): two sections of their own (#355).
+        tray_section_label: "システムトレイ"
         tray_section_desc: "ASTAROTはトレイに常駐します。メイン画面を開かずにトレイで始まり、メイン画面を閉じてもトレイに残ります。コントロールパネルとメイン画面は、トレイのアイコンから開けます。"
+        hexagram_section_label: "六芒星のオーバーレイ"
         tray_companion_hexagram:
             label: "六芒星を画面の端に出す"
             desc: "画面の端に隠れた六芒星から機能を切り替えます。マウスを画面の端に近づけると六芒星が半分出てきます。ホイールで回し、三角形に載せると出る札を押すと、その機能が切り替わります。六芒星の中心からも、コントロールパネルを開けます。"

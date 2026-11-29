@@ -726,9 +726,11 @@ config_page:
                 label: "Accent"
                 desc: "The hue of the main buttons, the item in use, the active state and the keyboard focus. Its lightness is set by the theme."
             accent_near_states: "This accent is close to the colors of warnings and errors, so the active state may be hard to tell from them."
-        # The tray companion (#355): the tray in every run, and the hexagram's switch (TRAY_COMPANION_HEXAGRAM).
-        tray_section_label: "Tray and hexagram"
+        # The system tray, where the app lives in every run, and the hexagram overlay with its switch
+        # (TRAY_COMPANION_HEXAGRAM): two sections of their own (#355).
+        tray_section_label: "System tray"
         tray_section_desc: "ASTAROT stays in the system tray. It starts there without opening the main window, and stays there when the main window is closed. The control panel and the main window open from the tray icon."
+        hexagram_section_label: "Hexagram overlay"
         tray_companion_hexagram:
             label: "Show the hexagram at the screen edge"
             desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Turn it with the wheel, hover a triangle, and press the label that comes out to switch that feature. The control panel also opens from the hexagram's middle."

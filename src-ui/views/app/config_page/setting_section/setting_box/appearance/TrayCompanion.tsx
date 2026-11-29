@@ -4,6 +4,7 @@ import { useI18n } from "@useI18n";
 import { useTrayCompanion } from "@logics_configs";
 import { SwitchContainer, DropdownMenuContainer } from "../_templates/Templates";
 import { SectionLabelComponent } from "../_components";
+import { Lead } from "../_components/lead/Lead";
 import { EDGES } from "../../../../../../logics/companion/hexagram.ts";
 
 type Current = { state?: string; data?: unknown };
@@ -22,9 +23,23 @@ type SettingsProps = {
     monitor: { current: Current; set: (monitor: string) => unknown; list: () => Promise<MonitorInfo[]> };
 };
 
-// The tray companion (Issue #355, src-tauri/src/companion.rs). The app lives in the system tray in
-// every run, with its control panel, and the section's heading says so; only the hexagram hidden
-// at a screen edge has a switch (TRAY_COMPANION_HEXAGRAM), off by default.
+// The system tray and the hexagram overlay are two things (#355, decided on 2026-11-29), shown as
+// two sections of their own, never as one feature.
+
+// The system tray: the app lives there in every run, with its control panel. Nothing to set, so the
+// section says it in a sentence that stays on screen: closing the main window does not quit.
+export const SystemTray = () => {
+    const { t } = useI18n();
+    return (
+        <div>
+            <SectionLabelComponent label={t("config_page.appearance.tray_section_label")} />
+            <Lead text={t("config_page.appearance.tray_section_desc")} />
+        </div>
+    );
+};
+
+// The hexagram overlay (src-tauri/src/companion.rs): the hexagram hidden at a screen edge, the one
+// thing here with a switch (TRAY_COMPANION_HEXAGRAM), off by default.
 export const TrayCompanion = () => {
     const { currentTrayCompanionHexagram, toggleTrayCompanionHexagram, currentTrayCompanionEdge, setTrayCompanionEdge,
         currentTrayCompanionMonitor, setTrayCompanionMonitor } = useTrayCompanion();
@@ -39,18 +54,16 @@ export const TrayCompanion = () => {
     );
 };
 
-// The section, with the tray described in its heading's hint; the hexagram's switch, and while it is
-// on, where the hexagram hides and on which monitor. The switch changes nothing beyond the hexagram
-// (the captions follow their own setting), so it keeps no sentence on screen; how the hexagram is
-// used is the hint (#614).
+// The hexagram overlay's section: its switch, and while it is on, where the hexagram hides and on
+// which monitor. The switch changes nothing beyond the hexagram (the captions follow their own
+// setting), so it keeps no sentence on screen; how the hexagram is used is the hint (#614).
 export const TrayCompanionSettings = ({ current, toggle, edge, monitor }: SettingsProps) => {
     const { t } = useI18n();
     const key = "config_page.appearance.tray_companion_hexagram";
     const on = current.data === true;
     return (
         <div>
-            <SectionLabelComponent label={t("config_page.appearance.tray_section_label")}
-                desc={t("config_page.appearance.tray_section_desc")} />
+            <SectionLabelComponent label={t("config_page.appearance.hexagram_section_label")} />
             <SwitchContainer
                 setting_id="tray_companion_hexagram"
                 label={t(`${key}.label`)}

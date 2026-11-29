@@ -200,9 +200,9 @@ test("IA-03: the VRChat page keeps the chatbox in sight; what is set once, and t
 
 test("the design and hotkeys pages keep a first start's settings in sight and fold the rest", () => {
     const appearance = pageParts(read("appearance/Appearance.tsx"), "Appearance");
-    // The theme (#965) is drawn as its colours and stays in sight with the window's size. The
-    // hexagram overlay (#355) changes how the app starts, so it stays in sight too.
-    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer", "TrayCompanion"]);
+    // The theme (#965) is drawn as its colours and stays in sight with the window's size. The system
+    // tray and the hexagram overlay (#355) stay in sight too, as two sections of their own.
+    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer", "SystemTray", "TrayCompanion"]);
     assert.deepEqual(appearance.fold, ["MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer",
         "SendMessageButtonTypeContainer", "ShowResendButtonContainer", "AutoClearMessageInputBoxContainer",
         "ConvertMessageToHiraganaContainer", "ConvertMessageToRomajiContainer"]);
