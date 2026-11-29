@@ -13,9 +13,9 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::downloads::hardware::{parse_devices, Device};
+use crate::downloads::hardware::{devices_command, parse_devices, Device, OUTPUT_LIMIT};
 use crate::json::Json;
-use crate::process::{devices_command, Owned, Waited, OUTPUT_LIMIT};
+use crate::process::{run, Keep, RunError};
 
 pub const TIMEOUT: Duration = Duration::from_secs(3);
 pub const MAX_GPUS: usize = 4;
@@ -144,12 +144,13 @@ pub fn summarize(rows: &[Device], drivers: impl FnOnce(&[String]) -> Vec<(String
 
 /// The rows of `speech devices --json` from `binary`, or an empty list when it fails.
 pub fn devices(binary: &Path, timeout: Duration) -> Result<Vec<Device>, String> {
-    let child = Owned::spawn(devices_command(binary)).map_err(|_| "spawn".to_string())?;
-    match child.wait(timeout).map_err(|_| "wait".to_string())? {
-        Waited::TimedOut => Err("timeout".into()),
-        Waited::Exited(status, output) if !status.success() || output.len() > OUTPUT_LIMIT => Ok(Vec::new()),
-        Waited::Exited(_, output) => {
-            let value: serde_json::Value = serde_json::from_slice(&output).map_err(|_| "invalid".to_string())?;
+    match run(devices_command(binary), Keep::First(OUTPUT_LIMIT), Keep::Nothing, timeout) {
+        Err(RunError::Spawn(_)) => Err("spawn".into()),
+        Err(RunError::TimedOut) => Err("timeout".into()),
+        Err(_) => Err("wait".into()),
+        Ok(output) if !output.status.success() || output.stdout.truncated => Ok(Vec::new()),
+        Ok(output) => {
+            let value: serde_json::Value = serde_json::from_slice(&output.stdout.bytes).map_err(|_| "invalid".to_string())?;
             parse_devices(&value).map_err(str::to_string)
         }
     }
