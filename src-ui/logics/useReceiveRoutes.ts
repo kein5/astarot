@@ -1,12 +1,20 @@
 import { sessionRegistry } from "@store";
 import { useEffect } from "react";
+import { getDefaultStore } from "jotai";
 import { useI18n } from "@useI18n";
 import * as realtime from "./transcription/useRealtimeASR";
-import * as virtualMic from "./voice/useVirtualMic";
-import * as voiceAudition from "./voice/useVoiceAudition";
-import * as stopVoice from "./voice/useStopVoice";
-import * as gpuCheck from "./support/useGpuCheck";
-import * as firstRunSetup from "./setup/useFirstRunSetup";
+// The domains that register their own receivers, what they do when the core stops or starts and
+// what they poll (state/createDomainStore.ts, #1326). Imported here so that they are registered in
+// every window that receives the core's lines; the routes call only these functions of theirs.
+import { failCheck as failVirtualMicCheck } from "./voice/useVirtualMic";
+import { fail as failAudition } from "./voice/useVoiceAudition";
+import { answered as stopVoiceAnswered, failed as stopVoiceFailed } from "./voice/useStopVoice";
+import { fail as failGpuCheck } from "./support/useGpuCheck";
+import "./setup/useFirstRunSetup";
+import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
+import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
+import { allReceivers } from "./state/domainReceivers.ts";
+import { startDomainPolls } from "./state/domainPolls.ts";
 import * as common from "@logics_common";
 import * as main from "@logics_main";
 import * as configs from "@logics_configs";
@@ -18,7 +26,6 @@ import * as transcriptionCatalog from "./transcription/useTranscriptionCatalog";
 import * as vcRuntimes from "./voice/useVcRuntimes";
 import * as flow from "./flow/useIoFlow";
 import * as gpuMemory from "./flow/useGpuMemory";
-import * as talkAi from "./talk_ai/useTalkAiSession";
 import { _useBackendErrorHandling } from "./_useBackendErrorHandling";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
 import { useStdoutToPython } from "@useStdoutToPython";
@@ -170,15 +177,6 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/run/realtime_caption", ns: common, hook_name: "useMessage", method_name: "updateRealtimeCaption" },
     // Names for the voices speaker diarization tells apart (#447).
     { endpoint: "/set/data/speaker_names", ns: common, hook_name: "useSpeakerNames", method_name: "updateNames" },
-    // The move from the removed Whisper engine to speech.cpp (#288).
-    // The virtual microphone guide and its check on Windows (#321).
-    { endpoint: "/get/data/virtual_mic_notice", ns: virtualMic, hook_name: "useVirtualMic", method_name: "updateNotice" },
-    { endpoint: "/set/disable/virtual_mic_notice", ns: virtualMic, hook_name: "useVirtualMic", method_name: "updateNotice" },
-    { endpoint: "/get/data/virtual_mic_status", ns: virtualMic, hook_name: "useVirtualMic", method_name: "updateStatus" },
-    { endpoint: "/get/data/first_run_setup", ns: firstRunSetup, hook_name: "useFirstRunSetup", method_name: "updateNotice" },
-    { endpoint: "/set/disable/first_run_setup", ns: firstRunSetup, hook_name: "useFirstRunSetup", method_name: "updateNotice" },
-    { endpoint: "/run/virtual_mic_test", ns: virtualMic, hook_name: "useVirtualMic", method_name: "updateResult" },
-    { endpoint: "/run/virtual_mic_level", ns: virtualMic, hook_name: "useVirtualMic", method_name: "updateLevel" },
     { endpoint: "/get/data/io_flow", ns: flow, hook_name: "useIoFlow", method_name: "updateIoFlow" },
     { endpoint: "/run/io_trace", ns: flow, hook_name: "useIoFlow", method_name: "addIoTrace" },
     { endpoint: "/get/data/gpu_memory", ns: gpuMemory, hook_name: "useGpuMemory", method_name: "updateGpuMemory" },
@@ -200,30 +198,10 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/get/data/direct_voice_state", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
     { endpoint: "/run/start_direct_voice", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
     { endpoint: "/run/stop_direct_voice", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
-    // The voice audition of the TTS catalog (#415).
-    { endpoint: "/get/data/voice_audition_state", ns: voiceAudition, hook_name: "useVoiceAudition", method_name: "updateState" },
-    { endpoint: "/run/start_voice_audition", ns: voiceAudition, hook_name: "useVoiceAudition", method_name: "updateState" },
-    { endpoint: "/run/stop_voice_audition", ns: voiceAudition, hook_name: "useVoiceAudition", method_name: "updateState" },
-    // Talk AI (#388): the catalog, whether the key is kept, the screen sources and the conversation.
-    // Its settings (the provider, the local address, the screen's interval, size and detail) are
-    // routed from SETTINGS_ARRAY.
-    { endpoint: "/get/data/talk_ai_catalog", ns: talkAi, hook_name: "useTalkAiSession", method_name: "updateCatalog" },
-    { endpoint: "/get/data/talk_ai_auth_key", ns: talkAi, hook_name: "useTalkAiSession", method_name: "updateKey" },
-    { endpoint: "/set/data/talk_ai_auth_key", ns: talkAi, hook_name: "useTalkAiSession", method_name: "answerKey" },
-    { endpoint: "/get/data/talk_ai_screen_sources", ns: talkAi, hook_name: "useTalkAiSession", method_name: "updateSources" },
-    { endpoint: "/get/data/talk_ai_status", ns: talkAi, hook_name: "useTalkAiSession", method_name: "updateStatus" },
-    { endpoint: "/run/talk_ai_status", ns: talkAi, hook_name: "useTalkAiSession", method_name: "updateStatus" },
-    { endpoint: "/set/enable/talk_ai", ns: talkAi, hook_name: "useTalkAiSession", method_name: "answer" },
-    { endpoint: "/set/disable/talk_ai", ns: talkAi, hook_name: "useTalkAiSession", method_name: "answer" },
-    { endpoint: "/set/enable/talk_ai_audio", ns: talkAi, hook_name: "useTalkAiSession", method_name: "answer" },
-    { endpoint: "/set/enable/talk_ai_screen", ns: talkAi, hook_name: "useTalkAiSession", method_name: "answer" },
-    { endpoint: "/set/disable/talk_ai_screen", ns: talkAi, hook_name: "useTalkAiSession", method_name: "answer" },
-    // Stopping the answer and ending the user's turn answer true; the status says the rest.
+    // Talk AI (#388): stopping the answer and ending the user's turn answer true; the status says the
+    // rest. Its other answers go to its domain (useTalkAiSession.ts).
     { endpoint: "/set/data/talk_ai_interrupt", ns: null, hook_name: null, method_name: null },
     { endpoint: "/set/data/talk_ai_end_turn", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/get/data/gpu_check_state", ns: gpuCheck, hook_name: "useGpuCheck", method_name: "updateState" },
-    { endpoint: "/run/start_gpu_check", ns: gpuCheck, hook_name: "useGpuCheck", method_name: "updateAnswer" },
-    { endpoint: "/run/stop_gpu_check", ns: gpuCheck, hook_name: "useGpuCheck", method_name: "updateAnswer" },
     // Common
     { endpoint: "/run/feed_watchdog", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/initialization_progress", ns: common, hook_name: "useInitProgress", method_name: "updateInitProgress" },
@@ -455,26 +433,9 @@ export const useReceiveRoutes = () => {
         return () => clearInterval(timer);
     }, [runtimeActive, sendRuntime]);
     const { state: realtimeState, send: sendRealtime, updateError: updateRealtimeError, reset: resetRealtime, backendStopped: stopRealtimePending } = realtime.useRealtimeASR();
-    const { failCheck: failVirtualMicCheck, reset: resetVirtualMic, backendStopped: stopVirtualMicCheck } = virtualMic.useVirtualMic();
-    const { audition, poll: pollAudition, fail: failAudition, reset: resetAudition, backendStopped: stopAudition } = voiceAudition.useVoiceAudition();
-    const { answered: stopVoiceAnswered, failed: stopVoiceFailed, reset: resetStopVoice } = stopVoice.useStopVoice();
-    // Asked only while an audition plays, to show when it has ended.
-    const auditionPlaying = audition.phase === "playing";
-    useEffect(() => {
-        if (!auditionPlaying) return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && pollAudition(), 300);
-        return () => clearInterval(timer);
-    }, [auditionPlaying, pollAudition]);
-    const { check: gpuCheckState, poll: pollGpuCheck, fail: failGpuCheck, reset: resetGpuCheck, backendStopped: stopGpuCheck } = gpuCheck.useGpuCheck();
-    // Asked only while a GPU check runs (#288), to show its step and, at the end, its report.
-    const gpuCheckRunning = gpuCheckState.phase !== "idle";
-    useEffect(() => {
-        if (!gpuCheckRunning) return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && pollGpuCheck(), 1000);
-        return () => clearInterval(timer);
-    }, [gpuCheckRunning, pollGpuCheck]);
-    const { reset: resetFirstRunSetup } = firstRunSetup.useFirstRunSetup();
-    const { fail: failTalkAi, reset: resetTalkAi, backendStopped: stopTalkAi } = talkAi.useTalkAiSession();
+    // The polls the domains keep while they are busy (an audition that plays, a GPU check that
+    // runs), for as long as the routes are drawn in this window.
+    useEffect(() => startDomainPolls(getDefaultStore(), () => sessionRegistry.backend_stopped === true), []);
     // Polled while a source is asked to run, and while one is stopping (#1302): the core reports a
     // stopping session as no longer asked to run, and does not send its end. A settings change
     // that stops the captions (another server, another model) left "Stopping captions" for good.
@@ -507,8 +468,9 @@ export const useReceiveRoutes = () => {
 
     const noop = () => {};
 
-    const routes: InitializationRoutes = Object.fromEntries(
-        ROUTE_META_LIST.map(({ endpoint, hook_name, method_name, url_method_name }): [string, (value: unknown) => void] => {
+    // The route table's receivers, and those the domains registered (state/domainReceivers.ts).
+    const routes: InitializationRoutes = Object.fromEntries([
+        ...ROUTE_META_LIST.map(({ endpoint, hook_name, method_name, url_method_name }): [string, (value: unknown) => void] => {
             const result_obj = (hook_name === null ? undefined : hook_results[hook_name]) || {};
             const fn = method_name === null ? undefined : fieldOf(result_obj, method_name);
             if (url_method_name) return [endpoint, value => {
@@ -521,8 +483,10 @@ export const useReceiveRoutes = () => {
             return [endpoint, isCallable(fn)
                 ? (hook_name === "useModelDownloads" && method_name !== null && method_name.startsWith("acknowledge") ? value => fn(value, endpoint) : fn)
                 : noop];
-        })
-    );
+        }),
+        ...[...allReceivers(getDefaultStore())].map(([endpoint, receiver]): [string, (value: unknown) => void] =>
+            [endpoint, value => receiver.receive(value, endpoint)]),
+    ]);
     // The sent message rows (useMessage), which a failed send or a stopped backend settles.
     const failSentMessageLog = (payload?: unknown) =>
         callable(fieldOf(hook_results.useMessage, "failSentMessageLog"), "useMessage.failSentMessageLog")(payload);
@@ -709,12 +673,7 @@ export const useReceiveRoutes = () => {
             sendSpeech("/get/data/speech_server_settings");
             sendSpeech("/get/data/speech_server_state");
             resetRealtime();
-            resetVirtualMic();
-            resetAudition();
-            resetStopVoice();
-            resetGpuCheck();
-            resetFirstRunSetup();
-            resetTalkAi();
+            readyDomains(getDefaultStore());
             sendRealtime("/get/data/realtime_asr_settings");
             sendRealtime("/get/data/realtime_asr_state");
             sendRealtime("/get/data/realtime_asr_models");
@@ -842,11 +801,7 @@ export const useReceiveRoutes = () => {
         stopDownloadPending();
         stopRuntimePending();
         stopRealtimePending();
-        stopVirtualMicCheck();
-        stopAudition();
-        resetStopVoice();
-        stopGpuCheck();
-        stopTalkAi();
+        stopDomains(getDefaultStore());
     };
     return { receiveRoutes, backendStopped };
 };

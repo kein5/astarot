@@ -23,18 +23,12 @@ const MAKERS = ["logics/state/createDomainStore.ts", "logics/store.ts", "logics/
 // The modules that still make their atoms by hand: each moves onto createDomainStore in a later
 // pull request of #1331, and leaves this list then.
 const NOT_YET_MOVED = [
-    "logics/setup/useFirstRunSetup.ts",
-    "logics/support/useGpuCheck.ts",
-    "logics/talk_ai/useTalkAiSession.ts",
     "logics/transcription/useRealtimeASR.ts",
     "logics/transcription/useTranscriptionCatalog.ts",
     "logics/translation/useTranslationCatalog.ts",
     "logics/voice/useModelDownloads.ts",
     "logics/voice/useSpeechServers.ts",
-    "logics/voice/useStopVoice.ts",
     "logics/voice/useVcRuntimes.ts",
-    "logics/voice/useVirtualMic.ts",
-    "logics/voice/useVoiceAudition.ts",
     "logics/voice/useVoice.ts",
 ];
 

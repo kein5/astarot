@@ -10,7 +10,7 @@ afterEach(() => { vi.useRealTimers(); });
 async function setup(sendResult: unknown = true) {
     const runtime = hooks(), sent: string[] = [];
     const { useStopVoice } = await loadModule<typeof import("./useStopVoice.ts")>(new URL("./useStopVoice.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); return sendResult; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return sendResult; } },
         "./stopVoice.ts": shapes,
     });
     return { stop: () => runtime.render(useStopVoice), sent };

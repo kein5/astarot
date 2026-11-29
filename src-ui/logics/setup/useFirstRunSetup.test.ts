@@ -8,7 +8,7 @@ async function setup(context: TestContext) {
     context.onTestFinished(() => runtime.unmount());
     const sent: unknown[][] = [];
     const { useFirstRunSetup } = await loadModule<typeof import("./useFirstRunSetup.ts")>(new URL("./useFirstRunSetup.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: unknown[]) => { sent.push(args); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (...args: unknown[]) => { sent.push(args); return true; } },
     });
     return { runtime, sent, render: () => runtime.render(useFirstRunSetup) };
 }

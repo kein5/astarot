@@ -248,6 +248,13 @@ Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to 
 - The order of the move and what remains are in [the TypeScript migration plan](typescript-migration.md).
 - Keep TypeScript source in a form that becomes JavaScript by erasing the types alone (a form that also runs as it is under Node's type stripping). Use only erasable syntax (no `enum`, `namespace` or constructor parameter properties), write type-only imports as `import type`, and write relative imports with the extension, as in `./name.ts`. `erasableSyntaxOnly`, `verbatimModuleSyntax` and `allowImportingTsExtensions` in `tsconfig.json` check this.
 
+### Domain state in the UI
+
+- A part of the UI keeps its state with `createDomainStore` (`src-ui/logics/state/`, #1331): it names its fields and their first values once, and gets an atom per field that React and the receive handlers read and write, one setter per field, `reset` and the `observation_id` check of a polled snapshot (`accept`). The settings and the main switches keep `createAtomWithHook` (`store.ts`).
+- A domain that takes the core's answers says so where it is made: `receive` for its 200 answers by endpoint, `lifecycle` for what it does when the core stops (`backendStopped`) and when it has started (`backendReady`), and `poll` for what it asks again while it is busy. The receive routes (`useReceiveRoutes.ts`) run them in every window that receives the core's lines; there is no central list to add them to (#1326).
+- Name such a domain after its hook without `use` (`useGpuCheck` gives `gpuCheck`). The IPC reference names its receivers by the hook (`useGpuCheck.updateState`), from the route manifest that `mise run spec` writes.
+- `src-ui/logics/state/domainStores.test.ts` lists the modules that still make atoms by hand. A new module does not join the list.
+
 ### UI tests (Vitest)
 
 The UI tests run on Vitest. The configuration is `vitest.config.js`; it does not read the app's Vite configuration (the SVG, YAML and vanilla-extract plugins). The environment is Node, with no DOM.
@@ -835,6 +842,13 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - `any`、`as unknown as`、`@ts-ignore`、`@ts-expect-error` は使いません。バックエンドから届く値は `unknown` として受けて絞り込みます。既存の実行時の形の検査も残します。`check --scope tooling` の `test_typescript_strictness.py` がこれらを数えます。
 - 移す順序と残りの範囲は [TypeScript 移行計画](typescript-migration.md) にあります。
 - TypeScriptのソースは、型を消すだけでJavaScriptになる形にそろえます（Nodeの型の除去でもそのまま動く形です）。消去できる構文だけを使い（`enum`、`namespace`、コンストラクター引数のプロパティは使いません）、型だけのimportは `import type` にし、相対importは `./name.ts` のように拡張子まで書きます。`tsconfig.json` の `erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` がこれを確かめます。
+
+### UIのドメインの状態
+
+- UIの一部分は、状態を `createDomainStore`（`src-ui/logics/state/`、#1331）で持ちます。フィールドと最初の値を一度だけ並べると、Reactと受信の処理が読み書きするフィールドごとのatom、フィールドごとのsetter、`reset`、問い合わせた状態の `observation_id` の確認（`accept`）ができます。設定とメインのスイッチは `createAtomWithHook`（`store.ts`）のままです。
+- 中核の応答を受け取るドメインは、作るところでそれを書きます。エンドポイントごとの200の応答は `receive`、中核が止まったとき（`backendStopped`）と起動したとき（`backendReady`）にすることは `lifecycle`、処理中に繰り返し問い合わせることは `poll` です。受信の経路（`useReceiveRoutes.ts`）が、中核の行を受け取るどのウィンドウでもこれを動かします。足すための中央の一覧はありません（#1326）。
+- そうしたドメインには、フックの名前から `use` を除いた名前を付けます（`useGpuCheck` なら `gpuCheck`）。IPCの参照は、`mise run spec` が書く経路の一覧から、受信先をフックの名前で書きます（`useGpuCheck.updateState`）。
+- `src-ui/logics/state/domainStores.test.ts` が、まだatomを手で作っているモジュールを並べます。新しいモジュールはこの一覧に入れません。
 
 ### UIの試験（Vitest）
 

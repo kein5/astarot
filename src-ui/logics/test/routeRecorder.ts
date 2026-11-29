@@ -6,6 +6,14 @@ import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
 import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
+import * as virtualMicShapes from "../voice/virtualMic.ts";
+import * as voiceAuditionShapes from "../voice/voiceAudition.ts";
+import * as stopVoiceShapes from "../voice/stopVoice.ts";
+import * as gpuCheckShapes from "../support/gpuCheck.ts";
+import * as talkAiShapes from "../talk_ai/talkAi.ts";
+import * as talkViewShapes from "../talk_ai/talkView.ts";
+import { allReceivers, receiverName, registerReceivers } from "../state/domainReceivers.ts";
+import { allDomainLifecycles, registerDomainLifecycle } from "../state/domainLifecycle.ts";
 import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
 
 // useReceiveRoutes.ts as it runs, with every hook it calls replaced by a recorder: each function a
@@ -59,6 +67,21 @@ export interface RoutesStore {
 // The phases of a runtime's setup that the routes poll for (useVcRuntimes.ts's activeSetupPhases).
 export const ACTIVE_SETUP_PHASES = ["queued", "verifying"];
 
+// The domains that register their own receivers, lifecycles and polls (state/, #1326), as the
+// routes import them, with the file each is loaded from and the pure modules it reads. They are
+// loaded for real, so their registrations are the real ones; each is then replaced by a recorder
+// named as the hook's function was ("useVoiceAudition.updateState").
+const DOMAINS: readonly (readonly [string, string, Record<string, unknown>])[] = [
+    ["./voice/useVirtualMic", "../voice/useVirtualMic.ts", { "./virtualMic.ts": virtualMicShapes }],
+    ["./voice/useVoiceAudition", "../voice/useVoiceAudition.ts", { "./voiceAudition.ts": voiceAuditionShapes }],
+    ["./voice/useStopVoice", "../voice/useStopVoice.ts", { "./stopVoice.ts": stopVoiceShapes }],
+    ["./support/useGpuCheck", "../support/useGpuCheck.ts", { "./gpuCheck.ts": gpuCheckShapes }],
+    ["./setup/useFirstRunSetup", "../setup/useFirstRunSetup.ts", {}],
+    ["./talk_ai/useTalkAiSession", "../talk_ai/useTalkAiSession.ts", { "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes }],
+];
+// A recorder under the name of the function it stands in for, so the route table names it so too.
+const named = <F extends (...args: never[]) => unknown>(name: string, fn: F): F => Object.defineProperty(fn, "name", { value: name });
+
 export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     const calls: Call[] = [];
     const values: HookValues = { ...IDLE, ...options.values };
@@ -92,6 +115,27 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
             return key.startsWith("use") ? () => recorder(key) : undefined;
         },
     });
+    // A domain's module as the routes import it: each function they call from it is recorded under
+    // the hook's name ("useVoiceAudition.fail").
+    const domainModule = (hook: string) => new Proxy<Record<string | symbol, unknown>>({ __esModule: true }, {
+        get: (target, key) => key in target ? target[key] : typeof key === "string" ? recorded(`${hook}.${key}`) : undefined,
+    });
+    // The domains as loaded, by the path the routes import them from: a test sets a domain's state
+    // through them, as it set a hook's values.
+    const domains: Record<string, Record<string, unknown>> = {};
+    for (const [module, file, pure] of DOMAINS) {
+        domains[module] = await loadModule(new URL(file, import.meta.url), runtime,
+            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand") }, ...pure });
+    }
+    for (const [endpoint, { owner, handler }] of allReceivers(runtime.store)) {
+        registerReceivers(runtime.store, owner, { [endpoint]: named(handler.name, recorded(receiverName(owner, handler))) });
+    }
+    for (const [name, { backendStopped, backendReady }] of allDomainLifecycles(runtime.store)) {
+        registerDomainLifecycle(runtime.store, name, {
+            backendStopped: backendStopped && recorded(receiverName(name, backendStopped)),
+            backendReady: backendReady && recorded(receiverName(name, backendReady)),
+        });
+    }
     const store: RoutesStore = {
         backend_subprocess: null, backend_session: null,
     };
@@ -103,10 +147,8 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "@useI18n": { useI18n: () => ({ t: translate, i18n: { exists, getFixedT: (language: string) => (key: string) => `${language}:${key}` } }) },
         "@useStdoutToPython": { useStdoutToPython: () => recorder("useStdoutToPython") },
         "@logics_common": namespace(), "@logics_main": namespace(), "@logics_configs": namespace(),
-        "./transcription/useRealtimeASR": namespace(), "./voice/useVirtualMic": namespace(),
-        "./voice/useVoiceAudition": namespace(), "./voice/useStopVoice": namespace(),
-        "./support/useGpuCheck": namespace(), "./setup/useFirstRunSetup": namespace(),
-        "./talk_ai/useTalkAiSession": namespace(),
+        "./transcription/useRealtimeASR": namespace(),
+        ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
         "./voice/useVoice": namespace(), "./voice/useSpeechServers": namespace(),
         "./voice/useModelDownloads": namespace(), "./translation/useTranslationCatalog": namespace(),
         "./transcription/useTranscriptionCatalog": namespace(),
@@ -132,7 +174,15 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     const argsOf = (name: string) => calls.filter(call => call.name === name).map(call => call.args);
     // The names called, in order.
     const names = () => calls.map(call => call.name);
-    return { calls, argsOf, names, values, store, recovery, requests, runtime, render, routeTable: module.ROUTE_META_LIST,
+    // The route table the routes run with: the table's own routes, and the receivers the domains
+    // registered, named as the hook's functions are.
+    const routeTable = [...module.ROUTE_META_LIST, ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
+        const [hook_name, method_name] = receiverName(owner, handler).split(".");
+        return { endpoint, ns: null, hook_name, method_name, url_method_name: undefined };
+    })];
+    // The endpoints whose receivers the domains registered: each is told the endpoint it answers.
+    const domainRoutes = new Set(allReceivers(runtime.store).keys());
+    return { calls, argsOf, names, values, store, recovery, requests, runtime, render, routeTable, domainRoutes, domains,
         staticRouteTable: module.STATIC_ROUTE_META_LIST,
         receiveRoutes: (message: unknown) => routes.receiveRoutes(message),
         backendStopped: () => routes.backendStopped(),
