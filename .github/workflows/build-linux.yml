@@ -38,6 +38,9 @@ concurrency:
 
 jobs:
   candidate:
+    # The name is a required check of the main ruleset, as release.yml's "Windows candidate (not a
+    # release)" is: rename it only together with the ruleset.
+    name: Linux candidate (not a release)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # id-token and attestations sign the build provenance of a manual candidate (second security
