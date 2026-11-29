@@ -16,7 +16,13 @@ webpki-roots = { workspace = true }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Networking_WinSock"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Networking_WinSock",
+    # The proxy of the Internet Settings (src/proxy.rs).
+    "Win32_System_Registry",
+    # WSAIoctl's overlapped argument, for the loopback connect (src/socket.rs).
+    "Win32_System_IO",
+] }
 
 [dev-dependencies]
 # A certificate of its own for the loopback TLS server of the tests.
