@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { createStore } from "jotai/vanilla";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { domainNames, readyDomains, stopDomains } from "./domainLifecycle.ts";
+import { receiverOf } from "./domainReceivers.ts";
+import { domainPollNames, startDomainPolls } from "./domainPolls.ts";
 
 type Factory = typeof import("./createDomainStore.ts");
 
@@ -126,4 +128,47 @@ test("a domain says what it does when the core stops and starts, on its window's
     assert.equal(voice.get("pending"), false);
     // Another test's store has none of them.
     assert.deepEqual(domainNames(createStore()), []);
+});
+
+test("a domain's receivers are its own, on its window's store", async () => {
+    const { runtime, createDomainStore } = await setup();
+    const check = createDomainStore("gpuCheck", { phase: "idle" });
+    const updateState = (value: { phase: string }) => check.set("phase", value.phase);
+    check.receive({ "/get/data/gpu_check_state": updateState });
+    const receiver = receiverOf(runtime.store, "/get/data/gpu_check_state");
+    assert.equal(receiver?.owner, "gpuCheck");
+    receiver?.receive({ phase: "running" }, "/get/data/gpu_check_state");
+    assert.equal(check.get("phase"), "running");
+    assert.equal(receiverOf(createStore(), "/get/data/gpu_check_state"), undefined);
+});
+
+test("a domain's polls ask while the fields they read say it is busy", async context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const { runtime, createDomainStore } = await setup();
+    const asked: string[] = [];
+    const audition = createDomainStore("voiceAudition", { phase: "idle", other: 0, stage: "none" });
+    audition.poll({ every: 300, fields: ["phase"], busy: () => audition.get("phase") === "playing", ask: () => asked.push("state") });
+    audition.poll({ every: 500, fields: ["stage"], busy: () => audition.get("stage") === "loading", ask: () => asked.push("stage") });
+    assert.deepEqual(domainPollNames(runtime.store), ["voiceAudition.0", "voiceAudition.1"]);
+    const stop = startDomainPolls(runtime.store, () => false);
+    audition.set("phase", "playing");
+    vi.advanceTimersByTime(300);
+    assert.deepEqual(asked, ["state"]);
+    // A field the poll does not read changes nothing.
+    audition.set("other", 1);
+    vi.advanceTimersByTime(300);
+    assert.deepEqual(asked, ["state", "state"]);
+    audition.set("stage", "loading");
+    audition.set("phase", "ended");
+    vi.advanceTimersByTime(500);
+    assert.deepEqual(asked, ["state", "state", "stage"]);
+    stop();
+    vi.advanceTimersByTime(5000);
+    assert.equal(asked.length, 3);
+    // Stopped polls no longer follow the fields: a domain busy again asks nothing.
+    audition.set("phase", "idle");
+    audition.set("phase", "playing");
+    vi.advanceTimersByTime(5000);
+    assert.equal(asked.length, 3);
 });

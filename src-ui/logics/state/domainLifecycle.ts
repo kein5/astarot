@@ -34,6 +34,8 @@ export const registerDomainLifecycle = (store: object, name: string, lifecycle: 
 
 // The names of the domains of a store, in the order they were made.
 export const domainNames = (store: object): string[] => [...domainsOf(store).keys()];
+// Each domain's handlers, by its name, in the order the domains were made.
+export const allDomainLifecycles = (store: object): ReadonlyMap<string, DomainLifecycle> => domainsOf(store);
 
 // Each domain's handler, in the order the domains were made, as the routes called them one after
 // another before.

@@ -4,13 +4,20 @@ import { acceptObservation, resetObservations } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
 import { registerDomainLifecycle } from "./domainLifecycle.ts";
 import type { DomainLifecycle } from "./domainLifecycle.ts";
+import { registerReceivers } from "./domainReceivers.ts";
+import type { ReceiveHandler } from "./domainReceivers.ts";
+import { registerDomainPoll } from "./domainPolls.ts";
 
 // One way to keep the state of a part of the UI (#1331): a domain (the voice settings, a model
 // catalog, a dialog's request) names its fields and their first values once, and gets an atom per
 // field, read and written on the window's store from React and from outside it (a receive handler,
-// a timer), a way back to the first values, the check of a polled snapshot's observation_id, and a
-// place to say what it does when the core stops or starts (domainLifecycle.ts). A field holds a
-// value, never a function: jotai takes a function as the way to read a derived atom.
+// a timer), a way back to the first values, the check of a polled snapshot's observation_id, and the
+// places to say what it does when the core stops or starts (domainLifecycle.ts), which of the core's
+// answers it takes (domainReceivers.ts) and what it asks again while it is busy (domainPolls.ts). A
+// field holds a value, never a function: jotai takes a function as the way to read a derived atom.
+//
+// A domain that takes answers is named after its hook without "use" (useVoiceAudition gives the
+// domain voiceAudition), as the IPC reference names its functions (domainReceivers.receiverName).
 //
 // The settings and the main switches keep createAtomWithHook (store.ts), whose { state, data } and
 // pending requests their pages read.
@@ -25,6 +32,15 @@ export interface DomainStoreOptions<O> {
     // The fields that hold a polled snapshot, which accept takes one only when its observation_id is
     // newer than the last one taken.
     observed?: readonly O[];
+}
+
+export interface DomainPollOptions<S> {
+    // The time between two questions, in ms.
+    every: number;
+    // The fields busy reads: a change of any of them reads it again.
+    fields: readonly (keyof S)[];
+    busy: () => boolean;
+    ask: () => unknown;
 }
 
 export interface DomainStore<S extends object, O extends keyof S = never> {
@@ -45,6 +61,10 @@ export interface DomainStore<S extends object, O extends keyof S = never> {
     reset(fields?: readonly (keyof S)[]): void;
     // What the domain does when the core stops and when it has started.
     lifecycle(handlers: DomainLifecycle): void;
+    // The functions that take the core's 200 answers of these endpoints.
+    receive(handlers: Readonly<Record<string, ReceiveHandler>>): void;
+    // A question the domain asks every so often while it is busy, and not while the core is stopped.
+    poll(options: DomainPollOptions<S>): void;
 }
 
 // The atoms and the setters, made field by field from the first values: each field's atom holds
@@ -79,6 +99,7 @@ export const createDomainStore = <S extends object, O extends ObservedField<S> =
     const set = <K extends keyof S>(field: K, value: SetStateAction<S[K]>): void => store().set(atoms[field], value);
     const setters = byField(initial, field => (value: never) => store().set(Reflect.get(atoms, field), value));
     const fields = fieldsOf(initial);
+    let polls = 0;
     return {
         name, atoms, get, set, setters,
         useValue: field => useAtomValue(atoms[field]),
@@ -88,5 +109,14 @@ export const createDomainStore = <S extends object, O extends ObservedField<S> =
             for (const field of only) set(field, initial[field]);
         },
         lifecycle: handlers => registerDomainLifecycle(store(), name, handlers),
+        receive: handlers => registerReceivers(store(), name, handlers),
+        poll: ({ every, fields: read, busy, ask }) => {
+            const target = store();
+            registerDomainPoll(target, `${name}.${polls++}`, { every, busy, ask,
+                subscribe: changed => {
+                    const unsubscribe = read.map(field => target.sub(atoms[field], changed));
+                    return () => { for (const stop of unsubscribe) stop(); };
+                } });
+        },
     };
 };
