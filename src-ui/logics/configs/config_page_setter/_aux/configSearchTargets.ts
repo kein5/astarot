@@ -32,6 +32,9 @@ export const NOT_SETTINGS: ReadonlySet<string> = new Set([
     "device.check_volume", "device.label_auto_select", "device.label_host", "device.label_device",
     // The words of the translation page's 「詳細設定」 line: the values in use there (#1266).
     "translation.llm_temperature_default", "translation.llm_instructions_set", "translation.llm_instructions_unset",
+    // The saved phrases' page sentences (#445), and what the hotkeys' notices call a slot and say
+    // of an empty one.
+    "saved_phrases.lead", "saved_phrases.lead_details", "saved_phrases.hotkey_action", "saved_phrases.empty_notice",
 ]);
 
 // Parts of a larger setting with no place of their own: the search leads to the setting.
@@ -46,6 +49,9 @@ export const SETTING_TARGETS: Readonly<Record<string, string>> = {
     "ocr.source_language": "ocr_source_language",
     // The local translation engine's name is an option of the engine choice at the page's head (#1266 ★4).
     "translation.section_label_ai_translation": "select_translation_engine",
+    // The saved phrases' slots and their keys (#445) lead to the first slot.
+    "saved_phrases.slot": "saved_phrase_1",
+    "saved_phrases.hotkey": "saved_phrase_1",
 };
 
 // The data-setting-id the search looks for first (it falls back to the label).

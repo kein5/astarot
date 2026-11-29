@@ -34,7 +34,8 @@ import { OverlayFontFamily } from "./OverlayFontFamily";
 import { SteamVrAutoLaunch } from "./SteamVrAutoLaunch";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
 import type { AtomState } from "@store";
-import type { StdoutResult } from "../../../../../../logics/common/useStdoutToPython.ts";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import type { OverlayLogSettings } from "../../../../../../logics/configs/config_page_setter/settingTypes.ts";
 
 // The steps and limits of an overlay log's sliders (ui_configs.overlay_small_log, the same for both logs).
@@ -164,7 +165,7 @@ export const Vr = () => {
 type OverlaySettingsContainerProps = {
     current_overlay_settings: OverlayLogSettings;
     state: string;
-    setOverlaySettings: (value?: unknown) => Promise<StdoutResult>;
+    setOverlaySettings: (value?: unknown, write?: WriteOptions) => Promise<StdoutResult>;
     ui_configs: OverlayLimits;
     default_ui_configs: OverlayLogSettings;
     id: string;
@@ -225,7 +226,7 @@ const OverlaySettingsContainer = ({
         const version = editVersion.current;
         pendingWrites.current++;
         try {
-            const response = await setOverlaySettings(settingsRef.current);
+            const response = await setOverlaySettings(settingsRef.current, AWAIT_ANSWER);
             if (version !== editVersion.current) return;
             const reply = typeof response === "object" && response !== null ? response : null;
             const confirmed = reply?.status === 200 ? answeredSettings(reply.result)

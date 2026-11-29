@@ -5,18 +5,19 @@
 // entries as text.
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import type { CTranslate2WeightStatus, ui_configs } from "@ui_configs";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import type { DeviceOption } from "@utils";
 import type vr_layout from "../../../views/vr/vr_layout.json";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
 import type { TelemetryPreview } from "../../common/telemetryRows.ts";
 import type { ExperimentalFeatureValues } from "../experimentalFeatures.ts";
 import type { ThemeSetting } from "../../theme/themes.ts";
+import type { SavedPhrases } from "../../savedPhrases/savedPhrases.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi" | "SavedPhrases";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -306,6 +307,9 @@ export interface SettingValues {
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;
+
+    // SavedPhrases (#445): every slot's phrase, "" for a slot without one.
+    SavedPhrases: SavedPhrases;
 }
 
 export type SettingName = keyof SettingValues;
@@ -345,7 +349,7 @@ type PayloadOf<E extends Entry> = E extends { response_transform: infer R extend
 
 type Send = () => Promise<StdoutResult>;
 // The value the setting's request carries, passed through to the backend as it is.
-type SendValue = (value?: unknown) => Promise<StdoutResult>;
+type SendValue = (value?: unknown, write?: WriteOptions) => Promise<StdoutResult>;
 type Receive<P> = (payload: P) => void;
 
 type Getters = "get_list" | "get_only" | "get_set" | "get_set_delete" | "toggle_enable_disable";

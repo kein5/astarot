@@ -52,7 +52,7 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
     // Saves by itself (#1111, decided 3): a choice at once, a slider when let go, typed text when
     // focus leaves the form or on Enter.
     const form = useSettingsDraft(settings, error, updateError, {
-        write: value => send("/set/data/voice_settings", value), canSave: validVoiceSettings, patch: true });
+        write: (value, write) => send("/set/data/voice_settings", value, write), canSave: validVoiceSettings, patch: true });
     const { draft, setDraft, saving } = form;
     useEffect(() => {
         send("/get/data/voice_settings");
@@ -248,7 +248,7 @@ export const TtsOutputDeviceSettings = ({ title }: { title: string }) => {
     const { settings, devices, error, send, updateError } = useVoice();
     // Saves by itself (#1111): the device is a choice, saved at once.
     const form = useSettingsDraft(settings, error, updateError, {
-        write: value => send("/set/data/voice_settings", value), canSave: validVoiceSettings, patch: true });
+        write: (value, write) => send("/set/data/voice_settings", value, write), canSave: validVoiceSettings, patch: true });
     const { draft, setDraft, saving } = form;
     useEffect(() => {
         send("/get/data/voice_settings");

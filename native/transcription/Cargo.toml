@@ -21,6 +21,8 @@ astarot-audio-routing = { path = "../audio-routing", default-features = false }
 astarot-error-codes = { path = "../error-codes" }
 # The HTTP client of the cloud engines (TLS with the Mozilla roots, no redirects, the system proxy).
 astarot-translation = { path = "../translation" }
+# The realtime recognition's WebSocket and its connection (#1343).
+astarot-net-transport = { path = "../net-transport" }
 
 [features]
 # Linux: list the PipeWire endpoints for realtime recognition and capture them, through

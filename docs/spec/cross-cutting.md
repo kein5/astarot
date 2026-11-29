@@ -51,7 +51,7 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 
 - Escape in a text field puts the saved value back (in a group, the group's saved values).
 - An API key or another credential left empty keeps the saved value; only Enter on the empty field deletes it.
-- A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice.
+- A value a field refuses is not sent. What is wrong and what kind of value would do is said under the field, which is marked invalid. A refusal by the core of a field's own save is said there too, in the words of its error code, and no notice is shown as well; the core's other reports on the same endpoint keep their notice. The field's save says so of itself: it is sent with `errorPolicy: "inline"` and names itself with its `request_id` (`requestCommand` in `src-ui/logics/common/ipcClient.ts`, #1328), so only the answer to that save is taken as the field's. The words come from one resolver with one order of keys (`src-ui/logics/errors/errorText.ts`).
 - A field or group confirms a save on a success response to the request it sent. A send failure, a rejection or a response timeout does not confirm it: the edit stays and can be fixed and saved again, or put back with Escape. A failed edit does not overwrite a confirmed value. A word filter whose save failed goes back to the saved list and says so.
 - A field stays usable while a save waits; an edit made meanwhile is saved once that save ends.
 - No "saved" notice is shown. Leaving a page or closing Settings with a refused or unsaved value drops it, and nothing asks first.
@@ -210,7 +210,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 
 ## Hotkeys and the settings screen
 
-- While the settings window shows the Hotkeys page, all hotkeys are disabled, so that features do not run while keys are being entered. The rest of the settings window pauses nothing (#1236, decided on 2026-11-26). In a browser, where the settings are a page, the hotkeys are disabled while it is open.
+- While the settings window shows the Hotkeys page or the Saved phrases page (whose slots have their own keys; the page of the experimental feature `saved_phrases`, #445), all hotkeys are disabled, so that features do not run while keys are being entered. The rest of the settings window pauses nothing (#1236, decided on 2026-11-26). In a browser, where the settings are a page, the hotkeys are disabled while it is open.
 - `GlobalHotKeyController` manages all hotkey registration. It watches whether the backend is ready, whether an update is in progress, whether the settings page is open and whether the settings window shows the Hotkeys page, and also the hotkeys confirmed by save responses. Even if a save response arrives after Settings closes, it unregisters the old keys and registers the new ones. Deleted keys are unregistered too. The completion or callback of an old asynchronous registration does not revert the new state.
 - Changing or deleting a hotkey sends only the key of the edited action. The edits are kept while waiting for the native conflict check, and duplicates are checked against both the confirmed keys and the keys awaiting a response. When the check finishes, the latest content is checked again, and older edits to the same action are not sent.
 - In a hotkey field, Tab and Shift+Tab move focus, and Escape cancels a combination that is only partly entered and goes back to the saved display. These keys are not saved. Losing focus also cancels a combination that is only partly entered. Other key combinations are saved when the keys are released.
@@ -232,6 +232,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - Code that belongs to a feature runs only when the feature is on. The UI checks with `useExperimentalFeature(id)`, and the backend with `experimental_features.is_enabled(config.EXPERIMENTAL_FEATURES, id)`. Both treat features not in the list and values not yet confirmed as off.
 - A switch sends only its feature's value with `/set/data/experimental_features` and shows the value confirmed by the response. It is saved immediately, and the format is in [Data formats and storage](data-and-persistence.md#その他).
 - When there are no items, the page says that there are no features to try. These cannot be changed from the VR UI (they are not on the list of requests it may relay).
+- Saved phrases (`saved_phrases`, #445, [UC-21](use-cases.md#uc-21-定型文をキー1つで送る)): while it is on, the settings gain the "Saved phrases" page (`FEATURE_TABS`, as Talk AI does), its hotkeys are bound and the hexagram overlay's panel offers the phrases. Off, none of that is there and nothing is sent; the phrases (`SAVED_PHRASES`) and their keys are kept.
 - The VR UI is also listed on this page as a feature under test (Q-05 in #554). However, it is not put in the `EXPERIMENTAL_FEATURES` dictionary; it keeps the existing saved value `OVERLAY_VR_PANEL` and `/set/enable/overlay_vr_panel` and `/set/disable/overlay_vr_panel` as they are. The storage format does not change, so users who had it on keep it on. The action that resets the launcher position appears under it only while the VR UI is on. The "Captions and VR" page holds only a row that leads here.
 
 ### Tray icon
@@ -247,6 +248,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - While it is on, the app can start in the tray without showing the main window. The main window is still created, and it keeps starting the backend and driving the desktop captions. Because no way to test this feature has been decided, it was added as an experimental feature, off by default, without going through testing on real hardware on the experimental branch.
 - At startup, the Rust side reads `config.json` from the settings folder found by the same rules as the backend. If `EXPERIMENTAL_FEATURES.tray_companion` is `true`, the app starts in the tray without showing the main window. If the file cannot be read or is corrupted, or the value is not `true`, the app starts normally. After startup, the main window switches it with `companion_set` to match the setting's value.
 - The control panel has the state (starting, stopped, recognizing), the main screen's feature switches, and a button that opens the main window. It closes on Esc, on its close button and when it loses focus. The switches only call the main window's existing toggles, so the consent and confirmation flows do not change.
+- While the experimental feature `saved_phrases` is also on, under the switches, the panel offers the saved phrases that have words in them, by their slot's number and their words on one line (#445, [UC-21](use-cases.md#uc-21-定型文をキー1つで送る)). Pressing one asks the main window to send it as typed text, as the slot's hotkey does. The main window reports the phrases with the switches; they are words the user wrote in the settings, not conversation. The panel grows by one row per phrase, up to the height of the work area, and scrolls beyond it.
 - The panel's switches are the same six as the main screen's, in its order and under its names: Translation, Mic input, Listening, Chat reading (OCR), Text to speech (TTS) and Voice changer (RVC) (#1235). Each shows the same state as the main screen's switch, both ways, because the main window owns it and reports every change. A switch the main window cannot turn on does not fail silently. One whose main switch is greyed out says so in the panel and, when pressed, brings the main window forward with the reason. A refusal from the engine is an error notice that brings the main window forward. A dialog the switch opens (consent, a model to set up) brings it forward too, as for the hexagram's labels. A test reads the main screen's list of switches, so a switch added there without the panel fails it.
 - While it is on, the desktop captions are shown without changing the saved settings.
 - A hexagram magic circle (the shape of the ASTAROT symbol) is hidden at an edge of the screen and operated from there. The edge is chosen with the setting `TRAY_COMPANION_EDGE` (right, left, top, bottom; right by default), which appears under the hexagram overlay switch on the Experimental page. The edge is the edge of the work area (inside the taskbar), and the hexagram appears at its middle.
@@ -323,7 +325,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 - 文字の欄でEscを押すと、保存してある値に戻す（組では組の保存してある値）。
 - APIキーなどの認証情報は、空のまま欄を離れても保存してある値を残す。消すのは空の欄でEnterを押したときだけ。
-- 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。
+- 欄が断った値は送らない。何が違い、どんな値ならよいかを欄の下に出し、欄を正しくない印にする。欄自身の保存を中核が断ったときもそのエラーコードの文でそこに出し、通知は重ねて出さない。同じエンドポイントでの中核のほかの知らせは通知のまま。欄の保存は、自分でそう名乗る。`errorPolicy: "inline"`を付け、`request_id`で自分を名指して送る（`src-ui/logics/common/ipcClient.ts`の`requestCommand`、#1328）ので、その保存への応答だけを欄のものとして扱う。文は、キーの順が1つに決まった1つの引き方から取る（`src-ui/logics/errors/errorText.ts`）。
 - 欄と組は、送った要求への成功応答で保存を確定する。送信失敗・拒否・応答待ちの期限切れでは確定せず、編集内容を残して直してから保存し直すか、Escで戻せる。確定済みの値は失敗した編集で上書きしない。保存に失敗した単語フィルターは保存してある一覧に戻し、そのことを伝える。
 - 保存を待つ間も欄は使え、その間の変更は待っている保存が終わってから保存する。
 - 「保存しました」の通知は出さない。断られた値や保存していない値のままページを移るか設定を閉じると、その値は捨て、先に何も聞かない。
@@ -482,7 +484,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 ## ホットキーと設定画面
 
-- 設定のウィンドウがホットキーのページを出している間は、すべてのホットキーを無効にする。キーの入力中に機能が動かないためである。設定のウィンドウのほかのページでは、何も止めない（#1236、2026-11-26 の決定）。設定がページになるブラウザーでは、開いている間は無効にする。
+- 設定のウィンドウがホットキーのページか定型文のページ（枠ごとにキーを持つ。実験的機能`saved_phrases`のページ、#445）を出している間は、すべてのホットキーを無効にする。キーの入力中に機能が動かないためである。設定のウィンドウのほかのページでは、何も止めない（#1236、2026-11-26 の決定）。設定がページになるブラウザーでは、開いている間は無効にする。
 - ホットキーの登録は`GlobalHotKeyController`が一括して管理する。バックエンドの準備、更新中かどうか、設定のページの開閉、設定のウィンドウがホットキーのページを出しているかどうかに加え、保存応答で確認したホットキーの内容を監視する。設定画面を閉じた後に保存応答が届いても、古いキーを解除して新しい内容を登録する。削除したキーも解除する。古い非同期登録の完了やコールバックでは新しい状態を戻さない。
 - ホットキーの変更・削除は、編集した操作のキーだけを送る。ネイティブの競合確認を待つ間も編集内容を保持し、確認済みのキーと応答待ちのキーの両方で重複を調べる。確認が終わった時点でも最新の内容を調べ、同じ操作への古い編集は送らない。
 - ホットキー欄ではTab／Shift+Tabでフォーカスを移動し、Escapeで入力途中の組み合わせを取り消して保存済みの表示に戻す。これらのキーは保存しない。フォーカスが外れた場合も入力途中の組み合わせを取り消す。ほかのキーの組み合わせはキーを離したときに保存する。
@@ -504,6 +506,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 - 機能に属するコードはオンのときだけ通る。UIは`useExperimentalFeature(id)`、バックエンドは`experimental_features.is_enabled(config.EXPERIMENTAL_FEATURES, id)`で確かめる。どちらも一覧にない機能やまだ確認できていない値はオフとして扱う。
 - スイッチはその機能の値だけを`/set/data/experimental_features`で送り、応答で確認した値を表示する。保存は即時で、形は[データ形式と保存](data-and-persistence.md#その他)にある。
 - 項目がないときは、試せる機能がないことをページに出す。VRパネルからは変えられない（中継を許す一覧に載せていない）。
+- 定型文（`saved_phrases`、#445、[UC-21](use-cases.md#uc-21-定型文をキー1つで送る)）: オンの間は、設定に「定型文」のページが加わり（おしゃべりAIと同じく`FEATURE_TABS`）、そのホットキーを登録し、六芒星のオーバーレイのパネルが定型文を出す。オフの間はどれもなく、何も送らない。文（`SAVED_PHRASES`）とキーは保つ。
 - VRパネル（VR UI）も試験中の機能として、このページに並べる（#554 の Q-05）。ただし`EXPERIMENTAL_FEATURES`の辞書には入れず、前からの保存値`OVERLAY_VR_PANEL`と`/set/enable/overlay_vr_panel`・`/set/disable/overlay_vr_panel`をそのまま使う。保存の形が変わらないので、オンにしていた人はオンのまま引き継ぐ。ランチャーの位置を戻す操作は、VRパネルがオンの間だけその下に出す。「字幕とVR」のページには、ここへ移る行だけを置く。
 
 ### トレイアイコン
@@ -519,6 +522,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 - オンの間は、メイン画面を出さずにトレイで起動できる。メイン画面はそのまま作られ、バックエンドの起動とデスクトップ字幕の駆動を続ける。動作確認の方法が決まっていないため、この機能は experimental ブランチでの実機の確認を経ずに、既定オフの実験的機能として載せた。
 - 起動時は、Rust 側がバックエンドと同じ規則で求めた設定フォルダの`config.json`を読む。`EXPERIMENTAL_FEATURES.tray_companion`が`true`ならメイン画面を出さずにトレイで始める。読めない、壊れている、`true`でないときは通常どおり起動する。起動したあとは、メイン画面が設定の値に合わせて`companion_set`で切り替える。
 - コントロールパネルは状態（起動中、停止中、認識中）、メイン画面の機能のスイッチ、メイン画面を開くボタンを持つ。Esc、閉じるボタン、フォーカスが外れたときに閉じる。スイッチはメイン画面の既存の切り替えを呼ぶだけで、同意や確認の流れは変わらない。
+- 実験的機能`saved_phrases`もオンの間は、スイッチの下に、文のある定型文を、枠の番号と1行にした文で出す（#445、[UC-21](use-cases.md#uc-21-定型文をキー1つで送る)）。押すと、枠のホットキーと同じく、メイン画面に入力として送るよう頼む。定型文はメイン画面がスイッチと一緒に知らせる。利用者が設定に書いた文で、会話の中身ではない。パネルは定型文1つにつき1行ずつ高くなり、作業領域の高さで止まって、その先はスクロールする。
 - パネルのスイッチは、メイン画面と同じ6つを、メイン画面の順と名前で並べる。翻訳、マイク入力、聞き取り、チャット読み取り（OCR）、テキスト読み上げ（TTS）、ボイスチェンジャー（RVC）である（#1235）。状態はメイン画面が持ち、変わるたびに知らせるので、どちらで変えても両方にそろう。メイン画面がオンにできないスイッチは、黙って失敗しない。メインのスイッチが灰色のものは、パネルでもそう表示し、押すと理由と一緒にメイン画面を出す。エンジンが断ったときはエラーの知らせになり、メイン画面を出す。スイッチが開くダイアログ（同意、モデルの準備）もメイン画面を出す。六芒星の札と同じ扱いである。メイン画面のスイッチの一覧は試験が読むので、メイン画面にスイッチを足してパネルに足さないと、その試験が落ちる。
 - オンの間は、保存された設定を変えずにデスクトップ字幕を表示する。
 - 六芒星の魔法陣（ASTAROT のシンボルの形）を画面の端に隠しておき、そこから操作する。どの端に隠すかは設定の`TRAY_COMPANION_EDGE`（右、左、上、下。既定は右）で選び、実験的機能のページで六芒星のオーバーレイのスイッチの下に出す。端は作業領域の端（タスクバーの内側）で、六芒星はその中央に出る。

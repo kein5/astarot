@@ -3,11 +3,12 @@
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use astarot_net_transport::http::{read_response, send_request};
+use astarot_net_transport::{connect_address, Cancel, Socket};
 use serde_json::Value;
 
 use super::mdns::{Mdns, ServiceSpec};
@@ -138,22 +139,18 @@ pub fn host_info_json(name: &str, osc_port: u16) -> String {
     )
 }
 
-/// Read a request head before `deadline`, never more than 64 KiB.
-fn read_head(stream: &mut TcpStream, deadline: Instant, stopping: &AtomicBool) -> io::Result<Vec<u8>> {
+/// Read a request head before the socket's deadline, never more than 64 KiB. The reads wait
+/// with poll (WSAPoll on Windows) and look at the service's stop between slices of 20 ms, so
+/// that stopping the service does not wait for a slow peer, without a short socket timeout
+/// that would leave a Windows socket in no defined state (#1343).
+fn read_head(socket: &mut Socket) -> io::Result<Vec<u8>> {
     let mut head = Vec::new();
     let mut buffer = [0u8; 2048];
     while !head.windows(4).any(|w| w == b"\r\n\r\n") && !head.windows(2).any(|w| w == b"\n\n") {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || head.len() > MAX_HEAD || stopping.load(Ordering::SeqCst) {
-            return Err(io::ErrorKind::TimedOut.into());
+        if head.len() > MAX_HEAD {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        // Short reads, so that stopping the service does not wait for a slow peer.
-        stream.set_read_timeout(Some(left.min(POLL_INTERVAL)))?;
-        let read = match stream.read(&mut buffer) {
-            Ok(read) => read,
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
-            Err(e) => return Err(e),
-        };
+        let read = socket.read(&mut buffer)?;
         if read == 0 {
             break;
         }
@@ -168,13 +165,14 @@ struct ServiceState {
     root: Node,
 }
 
-fn serve_one(mut stream: TcpStream, state: &RwLock<ServiceState>, stopping: &AtomicBool) {
-    // An absolute deadline also stops a peer that drips partial headers.
-    let deadline = Instant::now() + HTTP_REQUEST_TIMEOUT;
+fn serve_one(stream: TcpStream, state: &RwLock<ServiceState>, stopping: &Cancel) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_write_timeout(Some(HTTP_REQUEST_TIMEOUT));
-    let Ok(head) = read_head(&mut stream, deadline, stopping) else {
-        let _ = stream.shutdown(Shutdown::Both);
+    let mut stream = Socket::new(stream, stopping.clone());
+    // An absolute deadline also stops a peer that drips partial headers.
+    stream.set_deadline(Some(Instant::now() + HTTP_REQUEST_TIMEOUT));
+    let Ok(head) = read_head(&mut stream) else {
+        let _ = stream.tcp().shutdown(Shutdown::Both);
         return;
     };
     let text = String::from_utf8_lossy(&head);
@@ -204,7 +202,7 @@ fn serve_one(mut stream: TcpStream, state: &RwLock<ServiceState>, stopping: &Ato
             format!("HTTP/1.0 {status} {reason}\r\nContent-type: text/json\r\nConnection: close\r\n\r\n{body}");
         let _ = stream.write_all(response.as_bytes());
     }
-    let _ = stream.shutdown(Shutdown::Both);
+    let _ = stream.tcp().shutdown(Shutdown::Both);
 }
 
 /// The value of a request header, if present (the first one, case-insensitive name).
@@ -225,7 +223,7 @@ fn host_allowed(host: Option<&str>) -> bool {
 pub struct QueryService {
     state: Arc<RwLock<ServiceState>>,
     http_port: u16,
-    stopping: Arc<AtomicBool>,
+    stopping: Cancel,
     http_thread: Option<JoinHandle<()>>,
     mdns: Option<Mdns>,
 }
@@ -238,11 +236,11 @@ impl QueryService {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let http_port = listener.local_addr()?.port();
-        let stopping = Arc::new(AtomicBool::new(false));
+        let stopping = Cancel::new();
         let serving_state = state.clone();
         let serving_stop = stopping.clone();
         let http_thread = thread::Builder::new().name("osc_query_http".into()).spawn(move || {
-            while !serving_stop.load(Ordering::SeqCst) {
+            while !serving_stop.is_cancelled() {
                 match listener.accept() {
                     Ok((stream, _)) => serve_one(stream, &serving_state, &serving_stop),
                     Err(_) => thread::sleep(POLL_INTERVAL),
@@ -285,7 +283,7 @@ impl QueryService {
     }
 
     fn shutdown(&mut self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.stopping.cancel();
         if let Some(mdns) = self.mdns.take() {
             mdns.close();
         }
@@ -316,75 +314,24 @@ pub enum ClientError {
 pub fn get_json(ip: IpAddr, port: u16, path: &str) -> Result<Option<Value>, ClientError> {
     let deadline = Instant::now() + HTTP_REQUEST_TIMEOUT;
     let address = SocketAddr::new(ip, port);
-    let mut stream = TcpStream::connect_timeout(&address, HTTP_REQUEST_TIMEOUT).map_err(|_| ClientError::Transport)?;
+    let tcp = connect_address(&address, HTTP_REQUEST_TIMEOUT).map_err(|_| ClientError::Transport)?;
+    tcp.set_write_timeout(Some(HTTP_REQUEST_TIMEOUT)).map_err(|_| ClientError::Transport)?;
+    let mut socket = Socket::new(tcp, Cancel::new());
+    socket.set_deadline(Some(deadline));
     let host = match ip {
         IpAddr::V4(v4) => format!("{v4}:{port}"),
         IpAddr::V6(v6) => format!("[{v6}]:{port}"),
     };
-    let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: ASTAROT\r\nAccept: */*\r\nConnection: close\r\n\r\n"
-    );
-    stream.set_write_timeout(Some(HTTP_REQUEST_TIMEOUT)).map_err(|_| ClientError::Transport)?;
-    stream.write_all(request.as_bytes()).map_err(|_| ClientError::Transport)?;
-    let mut raw = Vec::new();
-    let mut buffer = [0u8; 8192];
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || raw.len() > MAX_HEAD + MAX_BODY {
-            return Err(ClientError::Transport);
-        }
-        stream.set_read_timeout(Some(left)).map_err(|_| ClientError::Transport)?;
-        match stream.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => raw.extend_from_slice(&buffer[..n]),
-            Err(_) => return Err(ClientError::Transport),
-        }
-        if let Some(body) = complete_body(&raw) {
-            return finish(&raw, body);
-        }
+    let headers = [("Host", host.as_str()), ("User-Agent", "ASTAROT"), ("Accept", "*/*"), ("Connection", "close")];
+    send_request(&mut socket, "GET", path, &headers, b"").map_err(|_| ClientError::Transport)?;
+    // The body by its length or chunks, or to the end of the connection.
+    let mut answer = read_response(socket, "GET").map_err(|_| ClientError::Transport)?;
+    let body = answer.body.read_up_to(MAX_BODY + 1).map_err(|_| ClientError::Transport)?;
+    if body.len() > MAX_BODY {
+        return Err(ClientError::Transport);
     }
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or(ClientError::Transport)?;
-    finish(&raw, raw[end + 4..].to_vec())
-}
-
-fn status(raw: &[u8]) -> Option<u16> {
-    let line = raw.split(|&b| b == b'\n').next()?;
-    std::str::from_utf8(line).ok()?.split_whitespace().nth(1)?.parse().ok()
-}
-
-fn finish(raw: &[u8], body: Vec<u8>) -> Result<Option<Value>, ClientError> {
-    if status(raw).ok_or(ClientError::Transport)? != 200 {
+    if answer.status != 200 {
         return Ok(None);
     }
     serde_json::from_slice(&body).map(Some).map_err(|_| ClientError::Json)
-}
-
-/// The body once the response is complete by its length or chunks.
-fn complete_body(raw: &[u8]) -> Option<Vec<u8>> {
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
-    let body = &raw[end + 4..];
-    let header = |name: &str| {
-        head.lines()
-            .skip(1)
-            .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_string()))
-    };
-    if header("transfer-encoding").is_some_and(|v| v.contains("chunked")) {
-        let mut out = Vec::new();
-        let mut at = 0;
-        loop {
-            let line_end = body.get(at..)?.windows(2).position(|w| w == b"\r\n")? + at;
-            let size = std::str::from_utf8(&body[at..line_end]).ok()?.split(';').next()?.trim().to_string();
-            let size = usize::from_str_radix(&size, 16).ok()?;
-            at = line_end + 2;
-            if size == 0 {
-                return Some(out);
-            }
-            let end = at.checked_add(size)?;
-            out.extend_from_slice(body.get(at..end)?);
-            at = end.checked_add(2)?;
-        }
-    }
-    let length: usize = header("content-length")?.parse().ok()?;
-    (body.len() >= length).then(|| body[..length].to_vec())
 }

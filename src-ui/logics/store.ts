@@ -431,6 +431,15 @@ export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys } = createA
     toggle_voice_mute: null,
     toggle_tts: null,
     toggle_rvc: null,
+    // The saved phrases' slots (#445, logics/savedPhrases/savedPhrases.ts).
+    saved_phrase_1: null,
+    saved_phrase_2: null,
+    saved_phrase_3: null,
+    saved_phrase_4: null,
+    saved_phrase_5: null,
+    saved_phrase_6: null,
+    saved_phrase_7: null,
+    saved_phrase_8: null,
 }), "Hotkeys");
 
 // The flow panel (logics/flow): where the user's voice and chat go now, and the stage times (ms)

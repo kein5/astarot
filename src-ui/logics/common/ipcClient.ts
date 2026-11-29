@@ -5,13 +5,13 @@ import { encode } from "js-base64";
 import { noticesQuiet } from "./noticeScope.ts";
 import { pendingRequestRecovery, sendWithRecovery } from "./pendingRequestRecovery.ts";
 import { expectBackendExit, undoExpectedExit, type ExpectedExitToken } from "./sidecarExitExpectation.ts";
-import { createInFlightRequests, type InFlightRequests, type IpcReply, type ReplyLine } from "./inFlightRequests.ts";
+import { createInFlightRequests, type ErrorPolicy, type InFlightRequests, type IpcReply, type ReplyLine } from "./inFlightRequests.ts";
 import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
     failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed } from "../main/languageMutations";
 import type { LanguageMutationRequest } from "../main/languageMutationCoordinator.ts";
 
-export type { IpcReply } from "./inFlightRequests.ts";
+export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
 
 // The two ways the UI talks to the core (docs/spec/ipc-protocol.md, #1327).
 //
@@ -42,13 +42,17 @@ export interface SendOptions {
 export interface RequestOptions extends SendOptions {
     // How long the call waits for the answer (REQUEST_REPLY_WAIT_MS when not given).
     timeoutMs?: number;
+    // Who says a refusal of the request: "notify" (the notice, when not given), "inline" (the
+    // caller, under its field) or "silent" (inFlightRequests.ts, #1328).
+    errorPolicy?: ErrorPolicy;
 }
 
 export interface IpcClient {
     sendCommand(endpoint: string, payload?: unknown, options?: SendOptions): Promise<boolean>;
     requestCommand(endpoint: string, payload?: unknown, options?: RequestOptions): Promise<IpcReply>;
-    // Every line from the core goes here first: true when it answered a waiting request.
-    receiveReply(line: ReplyLine): boolean;
+    // Every line from the core goes here first: the error policy of the waiting request it
+    // answered, or null when it answered none.
+    receiveReply(line: ReplyLine): ErrorPolicy | null;
 }
 
 export interface IpcClientDependencies {
@@ -119,11 +123,11 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
         return transmitted === "sent" || transmitted === "relayed";
     };
 
-    const requestCommand = async (endpoint: string, payload?: unknown, { origin, language, timeoutMs }: RequestOptions = {}) => {
+    const requestCommand = async (endpoint: string, payload?: unknown, { origin, language, timeoutMs, errorPolicy }: RequestOptions = {}) => {
         const request = languageRequestOf(endpoint, language);
         // The wait starts before the line goes, so an answer that comes before the write returns
         // still finds it.
-        const waiting = requests.begin(request?.requestId ?? createRequestId(), endpoint, timeoutMs);
+        const waiting = requests.begin(request?.requestId ?? createRequestId(), endpoint, timeoutMs, errorPolicy);
         const transmitted = await transmit(endpoint, payload, origin, request, waiting.requestId);
         if (transmitted !== "sent") waiting.end(transmitted);
         return waiting.reply;

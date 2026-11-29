@@ -27,8 +27,9 @@ const LIMIT: u64 = 10 * 1024 * 1024;
 /// user adds (#413, core only), `vocabulary`: the term dictionary in the realtime speech
 /// recognition settings, which holds the names of people and places (#446, core only), and
 /// `speaker_names`: the names a user gives the voices that speaker diarization tells apart
-/// (#447, core only).
-pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 13] = [
+/// (#447, core only), and `saved_phrases`: the phrases a user saves to speak and send (#445,
+/// core only).
+pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 14] = [
     "auth_key",
     "api_key",
     "password",
@@ -42,6 +43,7 @@ pub const SENSITIVE_ENDPOINT_MARKERS: [&str; 13] = [
     "transcription_catalog",
     "vocabulary",
     "speaker_names",
+    "saved_phrases",
 ];
 
 /// Notifications that are never written to the log.

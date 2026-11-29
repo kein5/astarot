@@ -220,7 +220,6 @@ export const OcrWindowTitle_Box = () => {
         variable: currentOcrWindowTitle.data,
         state: currentOcrWindowTitle.state,
         setFunction: setOcrWindowTitle,
-        endpoint: "/set/data/ocr_window_title",
         validate: value => value.trim() ? null : t("config_page.ocr.window_title.errors.empty"),
     });
 
