@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 # The host's environment for the programs it starts under the AppImage (#924, item 22).
 astarot-app-identity = { path = "../app-identity" }
+# The HTTP requests to the servers it owns (#1343).
+astarot-net-transport = { path = "../net-transport" }
 # The servers and the commands it starts, owned so that none outlives its owner (#1348).
 astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }

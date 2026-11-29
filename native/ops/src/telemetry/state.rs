@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use jiff::{Timestamp, Zoned};
+use jiff::{Timestamp, ZonedDateTime};
 
 use crate::json::{Json, Object};
 
@@ -38,7 +38,7 @@ fn day_of(at: Timestamp) -> String {
 }
 
 /// When an event went out, in the PC's local time, to the minute: `2026-11-21 09:05`.
-fn sent_at(at: &Zoned) -> String {
+fn sent_at(at: &ZonedDateTime) -> String {
     at.strftime("%Y-%m-%d %H:%M").to_string()
 }
 
@@ -217,7 +217,7 @@ impl TelemetryState {
 
     /// Keeps what was sent, as it went out (the latest [`SENT_LIMIT`]).
     pub fn record_sent(&self, body: &Object, accepted: bool) {
-        let row = SentRow { at: sent_at(&Zoned::now()), accepted, body: body.clone() };
+        let row = SentRow { at: sent_at(&ZonedDateTime::now()), accepted, body: body.clone() };
         let mut inner = self.inner.lock().unwrap();
         inner.data.sent.push(row);
         let skip = inner.data.sent.len().saturating_sub(SENT_LIMIT);
@@ -257,7 +257,7 @@ mod tests {
         // 08:30 in UTC+9 is still the day before in UTC.
         let at: Timestamp = "2026-11-21T08:30:59+09:00".parse().unwrap();
         assert_eq!(day_of(at), "2026-11-20");
-        let local = at.to_zoned(jiff::tz::TimeZone::fixed(jiff::tz::offset(9)));
+        let local = at.to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(9)));
         assert_eq!(sent_at(&local), "2026-11-21 08:30");
         assert_eq!(sent_at(&local.with_time_zone(jiff::tz::TimeZone::UTC)), "2026-11-20 23:30");
     }

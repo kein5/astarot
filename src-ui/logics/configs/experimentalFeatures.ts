@@ -4,9 +4,10 @@
 // checks, and waits here until it graduates into a normal setting. Each one is off until the
 // user turns it on in the "Experimental features" page, and its code runs only while it is on.
 //
-// The ids are also listed in src-python/models/experimental_features.py (FEATURE_IDS) and
-// native/core/src/config/schema.rs (EXPERIMENTAL_FEATURE_IDS); a backend test keeps the three
-// lists equal. Each entry here is { id }, and its name and description are the locale keys
+// The ids are also listed in native/core/src/config/schema.rs (EXPERIMENTAL_FEATURE_IDS), and
+// experimentalFeatures.test.ts keeps the two lists equal. Up to 0.5 the Python backend had a third
+// list (src-python/models/experimental_features.py), which went with it in 0.6.0. Each entry here
+// is { id }, and its name and description are the locale keys
 // config_page.experimental_features.items.<id>.label and .desc (in en.yml and ja.yml).
 //
 // No hooks here: the settings page and the code a feature gates read the same helpers.
@@ -24,6 +25,10 @@ export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.free
     // the screen. On, settings gain its page (settingsMenu.ts, FEATURE_TABS); nothing is sent until
     // the user starts a conversation there and consents to it.
     { id: "talk_ai" },
+    // Saved phrases (#445): eight phrases, each sent as typed text with its own hotkey or from the
+    // tray companion's control panel. On, settings gain its page (FEATURE_TABS), and its hotkeys
+    // are bound; off, none of them is, and nothing is sent.
+    { id: "saved_phrases" },
 ]);
 
 const KNOWN_IDS = new Set(EXPERIMENTAL_FEATURES.map(feature => feature.id));
@@ -39,8 +44,9 @@ export const isExperimentalFeatureEnabled = (values: unknown, id: string): boole
 export const experimentalFeatureLabelKey = (id: string): string => `config_page.experimental_features.items.${id}.label`;
 export const experimentalFeatureDescKey = (id: string): string => `config_page.experimental_features.items.${id}.desc`;
 // What turning a feature on changes beyond the feature, in a sentence that stays on screen
-// (#614): the tray companion makes the app start in the tray, and Talk AI adds a settings page.
-const FEATURES_WITH_LEAD: readonly string[] = ["tray_companion", "talk_ai"];
+// (#614): the tray companion makes the app start in the tray, and Talk AI and the saved phrases
+// add a settings page.
+const FEATURES_WITH_LEAD: readonly string[] = ["tray_companion", "talk_ai", "saved_phrases"];
 export const experimentalFeatureLeadKey = (id: string): string | null =>
     FEATURES_WITH_LEAD.includes(id) ? `config_page.experimental_features.items.${id}.lead` : null;
 

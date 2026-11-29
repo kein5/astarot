@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { fieldOf, hooks, loadModule, unchecked } from "../../test/hookHarness.ts";
@@ -9,11 +10,12 @@ import * as utils from "../../utils.ts";
 import { ctranslate2_weight_type_status } from "../../ui_configs.ts";
 import type { SaveButtonLogicOptions, SettingLogicsEntry, SliderLogicOptions } from "./useSettingsLogics.ts";
 import type { StdoutResult } from "../../common/useStdoutToPython.ts";
-import * as fieldErrors from "../fieldErrors.ts";
 
 // A save the test answers later, with the value it was asked to save.
 interface PendingSave {
     value: unknown;
+    // What the save said of itself (#1328).
+    write: unknown;
     resolve: (answer: unknown) => void;
 }
 
@@ -21,12 +23,12 @@ async function setup(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), requests: PendingSave[] = [];
     context.onTestFinished(() => runtime.unmount());
-    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_common": {}, "@utils": {},
     });
     const props: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: value => new Promise<StdoutResult>(resolve => requests.push({ value, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })) };
+        setFunction: (value, write) => new Promise<StdoutResult>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })) };
     let last: ReturnType<typeof useSaveButtonLogic> | undefined;
     const render = () => {
         runtime.render(useSaveButtonLogic, props);
@@ -118,22 +120,21 @@ test("a key left empty is put back, and only Enter on the empty field deletes it
     assert.equal(deletes, 1, "Enter on the empty field deletes the key");
 });
 
-// A refusal of the field's own save is said under it in its code's words (fieldErrors.ts).
-test("a field that saves by itself waits for its own answer and says a coded refusal in that code's words", async context => {
-    const fieldErrors = await import("../fieldErrors.ts");
+// A refusal of the field's own save is said under it in its code's words (#1111). The save says so
+// of itself (#1328), so the receive routes raise no notice for it as well.
+test("a field that saves by itself says a coded refusal in that code's words, and its save says the field says it", async context => {
     const s = await setup(context);
-    s.props.endpoint = "/set/data/openai_auth_key";
     s.render();
     s.render().onChangeFunction("sk-bad");
     const saving = s.render().saveFunction();
     s.requests[0].resolve({ status: 400, result: { error_code: "AUTH_OPENAI_FAILED", data: "old" } }); await saving;
-    assert.equal(fieldErrors.takeInlineRefusal("/set/data/openai_auth_key"), true, "the refusal is the field's to say");
+    assert.deepEqual(s.requests[0].write, { errorPolicy: "inline" });
     assert.deepEqual(s.render().error, ["backend_errors.AUTH_OPENAI_FAILED", "config_page.auto_save.save_failed"]);
     s.render().onChangeFunction("sk-good");
     const accepted = s.render().saveFunction();
     s.props.variable = "sk-good";
     s.requests[1].resolve({ status: 200, result: "sk-good" }); await accepted;
-    assert.equal(fieldErrors.takeInlineRefusal("/set/data/openai_auth_key"), false, "an accepted save leaves no refusal to take");
+    assert.equal(s.render().error, null, "an accepted save takes the words away");
 });
 
 test("batched transport failure and thrown saves preserve text until explicit discard", async context => {
@@ -174,7 +175,7 @@ test("VR sliders can hand edits to the parent debounce synchronously", async () 
     const writes: number[] = [], runtime = hooks();
     const props: SliderLogicOptions = { variable: 0, min: 0, max: 1, setter_timing: "on_change", debounce_ms: 0,
         setterFunction: value => writes.push(value) };
-    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_common": {}, "@utils": {}, 
     });
     // Set for both timings; a missing one fails on the assertion below, as the TypeError did.
@@ -200,7 +201,7 @@ test("text acknowledgement preserves an edit back to the old value in a batched 
 // test put there, and a setting that is not named has no store hook.
 async function loadTemplates(stores: Record<string, Record<string, unknown>>) {
     const runtime = hooks(), sent: SentRequest[] = [];
-    const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": { getStoreHook: (name: string) => name in stores ? () => stores[name] : undefined },
         "@utils": utils, "@logics_common": { useNotificationStatus: () => ({ showNotification_SaveSuccess: () => {} }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...request: SentRequest) => { sent.push(request); return true; } }) },
@@ -396,7 +397,7 @@ async function slider(context: TestContext, props: Partial<SliderLogicOptions> =
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), writes: number[] = [];
     context.onTestFinished(() => runtime.unmount());
-    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_common": {}, "@utils": {}, 
     });
     const options: SliderLogicOptions = { variable: 0, state: "ok", min: 0, max: 1, setterFunction: (value: number) => { writes.push(value); }, ...props };
@@ -547,12 +548,12 @@ async function field(context: TestContext, props: Partial<SaveButtonLogicOptions
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), requests: PendingSave[] = [], deletes: number[] = [];
     context.onTestFinished(() => runtime.unmount());
-    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@utils": {}, "@logics_common": {},
     });
     const options: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: value => new Promise<StdoutResult>(resolve => requests.push({ value, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })),
+        setFunction: (value, write) => new Promise<StdoutResult>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })),
         ...props };
     const render = () => runtime.render(useSaveButtonLogic, options);
     // The field's state as the tests read it, from a render (the save bar that listed it is gone):
@@ -677,7 +678,7 @@ test("a save that fails after a newer save began leaves the newer one alone", as
     const first = f.render().saveFunction();
     f.render();
     vi.advanceTimersByTime(5000); f.render();
-    f.options.setFunction = value => new Promise<StdoutResult>(resolve => f.requests.push({ value, resolve: answer => resolve(unchecked<StdoutResult>(answer)) }));
+    f.options.setFunction = (value, write) => new Promise<StdoutResult>(resolve => f.requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) }));
     const second = f.render().saveFunction();
     f.render();
     fail(new Error("late"));
@@ -821,4 +822,39 @@ test("while its setting waits, a field that saves by itself keeps the note on a 
     f.render();
     await f.render().saveFunction();
     assert.equal(f.render().error, "not that");
+});
+
+// The UI's own code, tests left out.
+const sources = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() ? sources(new URL(`${entry.name}/`, dir))
+        : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [new URL(entry.name, dir)] : []);
+// The object that starts at `start` (an opening brace), up to the brace that closes it.
+const objectAt = (text: string, start: number) => {
+    let depth = 0;
+    for (let index = start; index < text.length; index++) {
+        if (text[index] === "{") depth++;
+        else if (text[index] === "}" && --depth === 0) return text.slice(start, index + 1);
+    }
+    assert.fail(`no end to the object at ${start}`);
+};
+
+// #1328: a field that saves by itself gives its write the inline policy, so the receive routes
+// raise no notice for the refusal it says. A setting's own setter passes it on; a function of the
+// field's own has to pass it on too, which TypeScript cannot hold it to (a function with fewer
+// parameters fits the type).
+test("every field that saves by itself passes its write's policy on to the setter", () => {
+    const fields = sources(new URL("../../../", import.meta.url)).flatMap(file => {
+        const text = readFileSync(file, "utf8");
+        return [...text.matchAll(/useSaveButtonLogic\(\{/g)].map(match => ({ file: file.pathname, options: objectAt(text, (match.index ?? 0) + match[0].length - 1) }));
+    });
+    assert.ok(fields.length > 20, String(fields.length));
+    for (const { file, options } of fields) {
+        for (const name of ["setFunction", "deleteFunction"]) {
+            const given = new RegExp(`\\b${name}:\\s*([^\\n]+)`).exec(options)?.[1];
+            if (given === undefined) continue;
+            // A setter as it is, or an arrow that hands `write` to it.
+            assert.ok(/^[\w.[\]`${}]+,?$/.test(given.trim()) || /^\(value: unknown, write: WriteOptions\) => \w+\(.*, write\),?$/.test(given.trim()),
+                `${name} in ${file} passes the write on: ${given}`);
+        }
+    }
 });

@@ -103,6 +103,8 @@ export const ExperimentalFeatureList = ({ features, current, setValues, edge, mo
                                 (DESIGN.md "Roles in settings", #1266 K-4). */}
                             {id === "talk_ai" && enabled && <PagePointer label={t("config_page.experimental_features.items.talk_ai.page.label")}
                                 description={t("config_page.experimental_features.items.talk_ai.page.desc")} tab="talk_ai" />}
+                            {id === "saved_phrases" && enabled && <PagePointer label={t("config_page.experimental_features.items.saved_phrases.page.label")}
+                                description={t("config_page.experimental_features.items.saved_phrases.page.desc")} tab="saved_phrases" />}
                         </div>
                     );
                 })}

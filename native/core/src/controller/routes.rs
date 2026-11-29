@@ -270,6 +270,11 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/hotkeys", OPEN, "HOTKEYS");
     let hotkeys = store(core, "HOTKEYS", UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/hotkeys", OPEN, hotkeys);
+    // The saved phrases (#445): the UI sends a slot's phrase as typed text when its hotkey or the
+    // tray companion's control panel asks for it.
+    b.get("/get/data/saved_phrases", OPEN, "SAVED_PHRASES");
+    let saved_phrases = store(core, "SAVED_PHRASES", UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/saved_phrases", OPEN, saved_phrases);
     b.get("/get/data/experimental_features", OPEN, "EXPERIMENTAL_FEATURES");
     let experimental = store(core, "EXPERIMENTAL_FEATURES", UiErrorCode::ValidationConfigValueInvalid);
     b.with("/set/data/experimental_features", OPEN, move |core, data| {

@@ -315,3 +315,43 @@ test("a group's element saves a choice at once, a slider when let go and a line 
         else { render().discard(); render(); }
     }
 });
+
+// #1327: a form reads the answer to its save, so its write says it waits for the answer, and each
+// form's own write function passes that on to the request. TypeScript accepts a write that drops
+// it (a function with fewer parameters fits the type), so the forms' sources are read here.
+test("a form's write waits for its answer, and every form passes that on", async context => {
+    const runtime = hooks(), given: unknown[][] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const awaitAnswer = { awaited: true };
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft }, "@useStdoutToPython": { AWAIT_ANSWER: awaitAnswer },
+    });
+    const write: DraftWrite<{ a: number }> = async (...args) => { given.push(args); return unchecked<StdoutResult>({ status: 200, result: { a: 2 } }); };
+    const saved = { a: 1 };
+    const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
+    render();
+    render().setDraft({ a: 2 });
+    await render().submit(write);
+    assert.deepEqual(given, [[{ a: 2 }, awaitAnswer]]);
+
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const sources = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? sources(new URL(`${entry.name}/`, dir))
+            : /\.tsx$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [new URL(entry.name, dir)] : []);
+    const forms = sources(new URL("../../views/", import.meta.url)).map(file => ({ file: file.pathname, text: readFileSync(file, "utf8") }))
+        .filter(({ text }) => text.includes("useSettingsDraft("));
+    assert.ok(forms.length >= 10, String(forms.length));
+    for (const { file, text } of forms) {
+        // An arrow given as the form's write, or a write function of the form's own.
+        const writes = [...text.matchAll(/\bwrite: (?:\(([^)]*)\)|(\w+)) => ([^\n]*)/g), ...text.matchAll(/\bconst write = (?:async )?(?:\(([^)]*)\)|(\w+)) =>([^\n]*)/g)]
+            .map(([, listed, single, body]) => [listed ?? single, body]);
+        for (const [params, body] of writes) {
+            // A form that says its own refusal sends with INLINE (saveInline or the setter given it),
+            // which waits for the answer as well.
+            const inline = /saveInline\(|INLINE/.test(body) || /saveInline\(/.test(text) || /, INLINE\)/.test(text);
+            assert.ok(inline || (params.includes(",") && /, (write|answer)\)/.test(body)),
+                `the write in ${file} passes on that it waits for its answer: ${body}`);
+        }
+    }
+});

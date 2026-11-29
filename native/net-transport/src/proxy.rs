@@ -11,8 +11,9 @@
 //!
 //! The settings are read again for each request, as requests read them.
 
-use crate::http::is_local_host;
+use crate::url::{is_local_host, Url};
 use std::collections::BTreeMap;
+use std::io::{self, Read, Write};
 use std::net::IpAddr;
 
 /// A proxy to go through.
@@ -344,6 +345,57 @@ fn registry() -> Option<Settings> {
 #[cfg(not(windows))]
 fn registry() -> Option<Settings> {
     None
+}
+
+/// The proxy the environment or Windows' Internet Settings name for `url`, read now: none for
+/// plain HTTP, this PC, the LAN and the hosts the settings leave out.
+pub fn system_proxy_for(url: &Url) -> Option<Proxy> {
+    url.tls.then(|| Settings::current().proxy_for(&url.host, url.port)).flatten()
+}
+
+/// Why a proxy opened no tunnel.
+#[derive(Debug)]
+pub enum TunnelError {
+    /// The authorization has a line break, which would end the request's head.
+    Authorization,
+    /// The proxy answered, but not with 2xx (a 407 for a refused authorization).
+    Refused,
+    /// The answer was not HTTP, longer than 16 KiB, or never came whole.
+    Malformed,
+    /// The connection failed or timed out.
+    Io(io::Error),
+}
+
+/// Asks the proxy on `stream` for a tunnel to `host:port` (`CONNECT`), with `authorization` as
+/// its `Proxy-Authorization`. The answer is read a byte at a time, so that nothing of the tunnel
+/// is read as part of it.
+pub fn tunnel(stream: &mut (impl Read + Write), host: &str, port: u16, authorization: Option<&str>) -> Result<(), TunnelError> {
+    let target = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+    let mut head = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: ASTAROT\r\n");
+    if let Some(authorization) = authorization {
+        if authorization.contains(['\r', '\n']) {
+            return Err(TunnelError::Authorization);
+        }
+        head.push_str(&format!("Proxy-Authorization: {authorization}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).map_err(TunnelError::Io)?;
+    stream.flush().map_err(TunnelError::Io)?;
+    let mut answer = Vec::new();
+    let mut byte = [0u8; 1];
+    while !answer.ends_with(b"\r\n\r\n") {
+        if answer.len() > 16 * 1024 || stream.read(&mut byte).map_err(TunnelError::Io)? == 0 {
+            return Err(TunnelError::Malformed);
+        }
+        answer.push(byte[0]);
+    }
+    let mut headers = [httparse::EMPTY_HEADER; 64];
+    let mut response = httparse::Response::new(&mut headers);
+    match response.parse(&answer) {
+        Ok(httparse::Status::Complete(_)) if response.code.is_some_and(|code| (200..300).contains(&code)) => Ok(()),
+        Ok(httparse::Status::Complete(_)) => Err(TunnelError::Refused),
+        _ => Err(TunnelError::Malformed),
+    }
 }
 
 #[cfg(test)]

@@ -24,7 +24,7 @@ test("chat reading has a page of its own, and search lists it there", async () =
     const runtime = hooks();
     let tab = "ocr";
     const pages = Object.fromEntries(["Device", "Tts", "Rvc", "Appearance", "Translation", "Transcription", "Vrchat", "Ocr",
-        "AdvancedSettings", "Vr", "Hotkeys", "AboutVrct", "Updater", "TalkAi"].map(name => [name, name]));
+        "AdvancedSettings", "Vr", "Hotkeys", "AboutVrct", "Updater", "TalkAi", "SavedPhrases"].map(name => [name, name]));
     let features: Record<string, boolean> = {};
     const opened: string[] = [];
     const { SettingBox } = await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
@@ -42,6 +42,16 @@ test("chat reading has a page of its own, and search lists it there", async () =
         assert.ok(page);
         assert.equal(page.type, "Vrchat");
     }
+    // The saved phrases' page is there only while their experimental feature is on (#445).
+    tab = "saved_phrases";
+    features = { saved_phrases: true };
+    const phrases = runtime.render(SettingBox);
+    assert.ok(phrases);
+    assert.equal(drawWith(runtime, phrases)?.type, "SavedPhrases");
+    features = {};
+    const phrasesOff = runtime.render(SettingBox);
+    assert.ok(phrasesOff);
+    assert.equal(drawWith(runtime, phrasesOff), null);
     // Talk AI's page is there only while its experimental feature is on (#969, decision 2).
     tab = "talk_ai";
     features = { talk_ai: true };
@@ -69,7 +79,7 @@ test("the side menu groups its pages in the order a conversation uses them, each
     const runtime = hooks();
     const svg = (name: string) => (name.endsWith(".svg?react") ? icon(name) : name);
     const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
-        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner"];
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message"];
     const sidebar = await loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "device" }, updateSelectedConfigTabId() {} }),
             useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: false } }) },
@@ -91,18 +101,20 @@ test("the side menu groups its pages in the order a conversation uses them, each
     ]);
     const tabs = menuTabs(runtime, tree).map(node => node.props.tab_id);
     assert.deepEqual(tabs, groups.flatMap(group => group.tabs));
-    // Talk AI (#388) joins the voice and reading group while its feature is on.
-    menuFeatures = { talk_ai: true };
+    // Talk AI (#388) and the saved phrases (#445) join the voice and reading group while their
+    // feature is on.
+    menuFeatures = { talk_ai: true, saved_phrases: true };
     const withTalkAi = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
-    assert.deepEqual(withTalkAi.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "talk_ai"]);
-    tabs.push("talk_ai");
+    assert.deepEqual(withTalkAi.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]);
+    tabs.push("talk_ai", "saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
         /createAtomWithHook\("translation", "SelectedConfigTabId"\)/, "settings open on the first page of the menu");
     const shown = (id: string) => sidebar.TabIcon({ tab_id: id, className: "" });
     assert.ok(shown("ocr"));
     assert.ok(shown("talk_ai"));
+    assert.ok(shown("saved_phrases"));
     const ocrIcon = shown("ocr"), vrchatIcon = shown("vrchat");
     assert.ok(ocrIcon && vrchatIcon);
     assert.notEqual(ocrIcon.type, vrchatIcon.type);
@@ -121,7 +133,7 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
     const names: Record<string, string> = { "config_page.side_menu_labels.transcription": "Speech recognition (ASR)" };
     const svg = (name: string) => icon(name);
     const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
-        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner"];
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message"];
     const sidebar = await loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => names[key] ?? key }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "device" }, updateSelectedConfigTabId() {} }),

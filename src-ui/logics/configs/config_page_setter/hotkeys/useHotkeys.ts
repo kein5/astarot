@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
 import { store, useStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { AWAIT_ANSWER, useStdoutToPython } from "@useStdoutToPython";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
 import { register, unregister, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -12,6 +12,8 @@ import type { Window as AppWindow } from "@tauri-apps/api/window";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { voiceActions } from "../../../voice/voiceActions.ts";
+import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
+import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
 
 // What quick_chat_shortcut_platform answers (quick_chat.rs).
@@ -164,6 +166,9 @@ export const useHotkeys = () => {
         return appWindow;
     };
     const { t, i18n } = useI18n();
+    // The saved phrases' keys are bound only while their experimental feature is on (#445).
+    const savedPhrasesOn = useExperimentalFeature("saved_phrases");
+    const bound = (actionKey: string) => savedPhrasesOn || !isSavedPhraseId(actionKey);
 
     const { asyncStdoutToPython } = useStdoutToPython();
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
@@ -293,6 +298,12 @@ export const useHotkeys = () => {
                 break;
             }
             default: {
+                // A saved phrase's slot (#445): sent as typed text by the main window
+                // (SavedPhrasesController), which says so when the slot has no phrase.
+                if (isSavedPhraseId(actionKey)) {
+                    if (savedPhrasesOn) savedPhraseActions.send?.(actionKey);
+                    break;
+                }
                 console.warn(`No handler defined for action: ${actionKey}`);
                 break;
             }
@@ -304,7 +315,7 @@ export const useHotkeys = () => {
         if (!isCurrent()) return;
         portalHandler = runAction;
         const shortcuts: Record<string, string[]> = {};
-        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys) shortcuts[actionKey] = keys;
+        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
         if (Object.keys(shortcuts).length || portalBound) await bindPortalShortcuts(shortcuts, isCurrent);
         // Whatever the bind came to, the keys the desktop has now work. After a failed bind, they
         // are the ones in force before it, which Rust binds again (Restore::Restored in
@@ -388,7 +399,7 @@ export const useHotkeys = () => {
             pendingHotkeys();
             closeNotification();
             edit.sent = true;
-            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey });
+            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, undefined, undefined, AWAIT_ANSWER);
             return response !== false && (response === true || !response?.status || response.status === 200);
         } finally {
             if (pendingEdits.get(targetActionKey) === edit) pendingEdits.delete(targetActionKey);
@@ -415,7 +426,7 @@ export const useHotkeys = () => {
                 const failedHotkeys: { actionKey: string; hotkey: string }[] = [];
 
                 for (const [actionKey, hotkeyRaw] of hotkeyEntries) {
-                    if (!hotkeyRaw) continue;
+                    if (!hotkeyRaw || !bound(actionKey)) continue;
 
                     const shortcut = parseHotkey(hotkeyRaw);
                     try {
@@ -531,6 +542,6 @@ const getHotkeyActionLabel = (actionKey: string, t: TFunction) => {
         case "toggle_rvc":
             return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.rvc") });
         default:
-            return actionKey;
+            return isSavedPhraseId(actionKey) ? t("config_page.saved_phrases.hotkey_action", { number: savedPhraseNumber(actionKey) }) : actionKey;
     }
 };

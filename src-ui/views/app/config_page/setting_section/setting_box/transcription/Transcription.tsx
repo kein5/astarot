@@ -437,7 +437,6 @@ const CloudAuthKey_Box = ({ engine }: { engine: CloudTranscriptionEngine }) => {
         state: current.state,
         setFunction: transcription[`set${engine.base}AuthKey`],
         deleteFunction: transcription[`delete${engine.base}AuthKey`],
-        endpoint: `/set/data/${engine.key}_auth_key`,
     });
 
     return (

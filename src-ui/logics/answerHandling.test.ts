@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { test, vi } from "vitest";
 import { featureResyncReads } from "./common/pendingRequestRecovery.ts";
-import * as fieldErrors from "./configs/fieldErrors.ts";
 import { expectBackendExit } from "./common/sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./common/sidecarExitExpectation.ts";
 import { requests } from "./test/ipcReference.ts";
@@ -486,9 +485,9 @@ test("the stop's answer is told to the stop button after the voice status it car
 test("a 400 goes to the error handling with what its result says, and whether a field says it", async () => {
     const r = await loadRecordedRoutes();
     const result = { error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key" };
-    // The key field waits for the answer to its own save (#1324): the first refusal is its.
-    fieldErrors.awaitInlineAnswer("/set/data/deepl_auth_key");
-    r.receive("/set/data/deepl_auth_key", 400, result);
+    // The key field's own save says its refusal (#1328): its answer names it.
+    r.requests.begin("key-save", "/set/data/deepl_auth_key", undefined, "inline");
+    r.receiveRoutes({ endpoint: "/set/data/deepl_auth_key", status: 400, result, request_id: "key-save" });
     r.receive("/set/data/deepl_auth_key", 400, { error_code: 1, message: false });
     assert.deepEqual(r.argsOf("_useBackendErrorHandling.errorHandling_Backend"), [
         [{ error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key", endpoint: "/set/data/deepl_auth_key", result, saidInline: true }],

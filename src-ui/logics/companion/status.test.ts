@@ -6,12 +6,13 @@ import { unchecked } from "../test/hookHarness.ts";
 const t = (key: string) => `t:${key}`;
 const off = { on: false, pending: false, blocked: false };
 
-test("the reported state holds only the six switches, the UI language, the theme and the tray's words", () => {
+test("the reported state holds only the six switches, the UI language, the theme, the tray's words and the saved phrases", () => {
     const theme = { preset: "forest", custom: { base: "#15261c", accent: "#62c98c" } };
     const status = companionStatus({ ready: true, mic: { state: "ok", data: true },
         translation: { state: "pending", data: false }, listening: { state: "ok", data: true },
         ocr: { state: "ok", data: false }, tts: { on: true, pending: false }, rvc: { on: false, pending: true },
-        edge: "bottom", monitor: "\\\\.\\DISPLAY2", hinted: true, theme, language: "ja", t });
+        edge: "bottom", monitor: "\\\\.\\DISPLAY2", hinted: true, theme, language: "ja", t,
+        phrases: { saved_phrase_2: { text: "hello" }, saved_phrase_1: { text: "" } } });
     assert.deepEqual(status, {
         ready: true,
         mic: { on: true, pending: false, blocked: false },
@@ -25,6 +26,8 @@ test("the reported state holds only the six switches, the UI language, the theme
         monitor: "\\\\.\\DISPLAY2",
         hinted: true,
         theme,
+        // Only a slot with words in it, by its slot (#445).
+        phrases: [{ id: "saved_phrase_2", label: "hello" }],
         menu: { start: "t:companion.menu_start", stop: "t:companion.menu_stop", panel: "t:companion.menu_panel",
             main: "t:companion.menu_main", settings: "t:companion.menu_settings", quit: "t:companion.menu_quit", monitor: "t:companion.menu_monitor",
             primary: "t:companion.menu_monitor_primary", display: "t:companion.menu_monitor_display",
@@ -110,4 +113,15 @@ test("a monitor chosen in the tray menu is saved by name, and an empty name mean
     assert.equal(runAction("monitor:", toggles), true);
     assert.deepEqual(monitors, ["\\\\.\\DISPLAY2", ""]);
     assert.equal(runAction("monitor:x", { ...toggles, setMonitor: undefined }), false);
+});
+
+// #445: a saved phrase is sent by the main window's sender; a slot it does not know is not asked for.
+test("a saved phrase's slot asks the sender, and says whether something went out", () => {
+    const asked: string[] = [];
+    const sendSavedPhrase = (id: string) => { asked.push(id); return id === "saved_phrase_1"; };
+    assert.equal(runAction("saved_phrase_1", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), true);
+    assert.equal(runAction("saved_phrase_2", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), false);
+    assert.equal(runAction("saved_phrase_9", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), false);
+    assert.equal(runAction("saved_phrase_1", { toggleTranscriptionSend() {}, toggleTranslation() {} }), false, "no sender yet");
+    assert.deepEqual(asked, ["saved_phrase_1", "saved_phrase_2"]);
 });

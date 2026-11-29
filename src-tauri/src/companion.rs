@@ -34,6 +34,10 @@ const HANDLE_TITLE: &str = "ASTAROT Hexagram";
 /// name stays on one line beside its longest state words, in English and Japanese; the panel's
 /// content then measured 403 px high in Chromium, and the list scrolls should a font need more.
 const PANEL_SIZE: (f64, f64) = (340.0, 420.0);
+/// What the saved phrases under the switches add to the panel's height (#445), in logical px: their
+/// heading, and each phrase's row. Taller than the work area, the panel stops there and scrolls.
+const PHRASES_HEADING: f64 = 34.0;
+const PHRASE_ROW: f64 = 40.0;
 /// The hexagram's plate (its outer circle) as the handle page draws it, radius in logical px
 /// (views/companion_handle: OPEN_RADIUS × 1.22).
 const STAR_PLATE: f64 = 71.0;
@@ -64,15 +68,22 @@ const MAX_MONITOR_NAME: usize = 256;
 const DISPLAYS_EVERY: u32 = 25;
 const LANGUAGES: [&str; 5] = ["en", "ja", "ko", "zh-Hans", "zh-Hant"];
 /// What the panel, the hexagram and the tray may ask the main window to do: a switch to toggle,
-/// (from the hexagram's common settings) the edge it hides at, or (from the hexagram, the first
-/// time it comes out) to keep that it has told the wheel turns it (#536).
+/// (from the hexagram's common settings) the edge it hides at, (from the hexagram, the first
+/// time it comes out) to keep that it has told the wheel turns it (#536), or (from the panel) to
+/// send a saved phrase (#445).
 const ACTIONS: [&str; 11] = [
     "toggle_mic", "toggle_translation", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc",
     "edge_right", "edge_left", "edge_top", "edge_bottom", "wheel_hint_seen",
 ];
+/// The saved phrases' slots (#445; SAVED_PHRASE_IDS in native/core/src/config/schema.rs). The
+/// main window sends the slot's phrase as typed text.
+const PHRASES: [&str; 8] = [
+    "saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4",
+    "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8",
+];
 
 /// The id in the experimental features list (src-ui/logics/configs/experimentalFeatures.ts,
-/// src-python/models/experimental_features.py, native/core/src/config/schema.rs).
+/// native/core/src/config/schema.rs).
 pub const FEATURE_ID: &str = "tray_companion";
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -151,7 +162,16 @@ fn default_missing_label() -> String {
     "Monitor not connected".into()
 }
 
-/// What the main window reports. Only switches and words of the UI: no captions.
+/// A saved phrase the panel offers (#445): its slot and its words on one line, as the user wrote
+/// them in the settings.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct PhraseButton {
+    id: String,
+    label: String,
+}
+
+/// What the main window reports. Only switches, words of the UI and the saved phrases' buttons:
+/// no captions.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Status {
     /// The backend is running and the switches can be used.
@@ -183,6 +203,10 @@ pub struct Status {
     /// The app's theme (#965, #1105), for the control panel; none means the default theme.
     #[serde(default)]
     theme: Option<crate::quick_chat::ThemeSetting>,
+    /// The saved phrases with words in them, in their order (#445). A main window of an earlier
+    /// build sends none.
+    #[serde(default)]
+    phrases: Vec<PhraseButton>,
 }
 
 fn default_edge() -> String {
@@ -204,6 +228,7 @@ impl Default for Status {
             monitor: String::new(),
             hinted: None,
             theme: None,
+            phrases: Vec::new(),
             menu: MenuLabels {
                 start: "Start recognition".into(),
                 stop: "Stop recognition".into(),
@@ -228,6 +253,13 @@ fn valid_label(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= MAX_LABEL && !value.chars().any(char::is_control)
 }
 
+/// At most one button per slot, each a slot of [`PHRASES`] with a label.
+fn valid_phrases(phrases: &[PhraseButton]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    phrases.len() <= PHRASES.len()
+        && phrases.iter().all(|phrase| PHRASES.contains(&phrase.id.as_str()) && seen.insert(phrase.id.as_str()) && valid_label(&phrase.label))
+}
+
 fn validate(status: &Status) -> Result<(), String> {
     let menu = &status.menu;
     if !LANGUAGES.contains(&status.language.as_str())
@@ -238,6 +270,7 @@ fn validate(status: &Status) -> Result<(), String> {
             .theme
             .as_ref()
             .is_none_or(crate::quick_chat::ThemeSetting::is_valid)
+        || !valid_phrases(&status.phrases)
         || ![&menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display, &menu.missing]
             .iter()
             .all(|label| valid_label(label))
@@ -323,7 +356,7 @@ fn request<R: Runtime>(app: &AppHandle<R>, action: &str) -> Result<(), String> {
     let monitor_ok = action
         .strip_prefix("monitor:")
         .is_some_and(|name| name.is_empty() || inner.displays.iter().any(|display| display.name == name));
-    if !ACTIONS.contains(&action) && !monitor_ok {
+    if !ACTIONS.contains(&action) && !PHRASES.contains(&action) && !monitor_ok {
         return Err("companion_invalid".into());
     }
     if inner.actions.len() >= MAX_ACTIONS {
@@ -387,6 +420,11 @@ fn build_panel<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<WebviewW
         .build()
 }
 
+/// The panel's height in logical px, with `phrases` saved phrases under the switches (#445).
+fn panel_height(phrases: usize) -> f64 {
+    if phrases == 0 { PANEL_SIZE.1 } else { PANEL_SIZE.1 + PHRASES_HEADING + PHRASE_ROW * phrases as f64 }
+}
+
 /// Opens the panel at `anchor`, or closes it when it is open.
 pub(crate) fn toggle_panel<R: Runtime>(app: &AppHandle<R>, anchor: Anchor) -> Result<(), String> {
     toggle_panel_by(app, (anchor.right, anchor.top), move |size, work, _| place(anchor, size, work))
@@ -417,8 +455,10 @@ fn toggle_panel_by<R: Runtime>(
         .or(app.primary_monitor().map_err(|error| error.to_string())?)
         .ok_or("companion_no_monitor")?;
     let scale = monitor.scale_factor();
-    let size = ((PANEL_SIZE.0 * scale).round() as u32, (PANEL_SIZE.1 * scale).round() as u32);
     let work = monitor.work_area();
+    let phrases = state.lock()?.status.phrases.len();
+    let height = (panel_height(phrases) * scale).round().min(f64::from(work.size.height));
+    let size = ((PANEL_SIZE.0 * scale).round() as u32, height as u32);
     let (x, y) = position(size, (work.position.x, work.position.y, work.size.width, work.size.height), scale);
     // Move first: a move to a monitor with another scale makes Windows rescale the window,
     // which would undo a size set before it. Then size it, and place it again at that size.
@@ -1596,6 +1636,34 @@ mod tests {
         // The settings page numbers them as the tray menu does: left to right.
         let infos = monitor_infos(&displays);
         assert_eq!(infos.iter().map(|info| (info.number, info.primary)).collect::<Vec<_>>(), [(1, false), (2, true)]);
+    }
+
+    #[test]
+    fn a_status_offers_each_saved_phrase_once_with_words_on_one_line() {
+        // #445: the panel's buttons send the slot's phrase; the label is what the button shows.
+        let phrase = |id: &str, label: &str| PhraseButton { id: id.into(), label: label.into() };
+        let mut status = Status::default();
+        status.phrases = vec![phrase("saved_phrase_1", "こんにちは"), phrase("saved_phrase_8", &"あ".repeat(MAX_LABEL))];
+        assert!(validate(&status).is_ok());
+        for phrases in [
+            vec![phrase("saved_phrase_9", "x")],
+            vec![phrase("toggle_mic", "x")],
+            vec![phrase("saved_phrase_1", "x"), phrase("saved_phrase_1", "y")],
+            vec![phrase("saved_phrase_2", " ")],
+            vec![phrase("saved_phrase_2", "a\nb")],
+            vec![phrase("saved_phrase_2", &"あ".repeat(MAX_LABEL + 1))],
+        ] {
+            status.phrases = phrases;
+            assert_eq!(validate(&status), Err("companion_invalid".into()), "{:?}", status.phrases);
+        }
+        // A main window of an earlier build reports none.
+        let mut older = serde_json::to_value(Status::default()).unwrap().as_object().unwrap().clone();
+        older.remove("phrases");
+        assert!(serde_json::from_value::<Status>(serde_json::Value::Object(older)).unwrap().phrases.is_empty());
+        assert!(PHRASES.iter().all(|id| !ACTIONS.contains(id)));
+        // Each phrase makes the panel taller; without one it keeps the switches' height.
+        assert_eq!(panel_height(0), PANEL_SIZE.1);
+        assert_eq!(panel_height(2), PANEL_SIZE.1 + PHRASES_HEADING + 2.0 * PHRASE_ROW);
     }
 
     #[test]

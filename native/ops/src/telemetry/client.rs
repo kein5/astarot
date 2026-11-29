@@ -13,12 +13,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use astarot_net_transport::http::{host_header, read_response, send_request};
+use astarot_net_transport::{client_config, open, Cancel, ClientConfig};
 use jiff::Timestamp;
-use rustls::ClientConfig;
 
 use super::hardware::Hardware;
 use crate::json::{Json, Object};
-use crate::net;
+use crate::url;
 
 /// The receiver (Cloudflare Workers).
 pub const ENDPOINT: &str = "https://vrct-vox-telemetry.kei9d09.workers.dev/v1/events";
@@ -53,7 +54,7 @@ fn target(endpoint: &str) -> Option<Target> {
     if endpoint.is_empty() {
         return None;
     }
-    let url = net::urlsplit(endpoint).ok()?;
+    let url = url::urlsplit(endpoint).ok()?;
     let port = url.port().ok()?;
     let user = url.username().is_some_and(|u| !u.is_empty());
     let password = url.password().is_some_and(|p| !p.is_empty());
@@ -197,7 +198,7 @@ impl IngestClient {
     /// Builds the TLS settings on the caller's thread, before anything is sent.
     pub fn prepare(&mut self) {
         if self.target.as_ref().is_some_and(|t| t.scheme == Scheme::Https) && self.tls.is_none() {
-            self.tls = Some(net::tls_config());
+            self.tls = Some(client_config());
         }
     }
 
@@ -271,12 +272,12 @@ impl Sender {
         let data = body.to_python_compact_ascii();
         let t = &self.target;
         let (tls, default) = match t.scheme {
-            Scheme::Https => (Some(self.tls.clone().unwrap_or_else(net::tls_config)), 443),
+            Scheme::Https => (Some(self.tls.clone().unwrap_or_else(client_config)), 443),
             Scheme::Http => (None, 80),
         };
         let attempt = || -> std::io::Result<bool> {
-            let (mut stream, _) = net::connect(&t.host, t.port, self.timeout, tls)?;
-            let host = net::host_header(&t.host, t.port, default);
+            let mut stream = open(&t.host, t.port, self.timeout, tls, Cancel::new())?;
+            let host = host_header(&t.host, t.port, default);
             let length = data.len().to_string();
             // http.client's own two headers, then ours: only what HTTP needs, the key and the name.
             let headers = [
@@ -288,8 +289,8 @@ impl Sender {
                 // The receiver does not read it (ADR-014, 8; checked against its source on 2026-11-20).
                 ("User-Agent", "ASTAROT"),
             ];
-            net::send_request(&mut stream, "POST", &t.path, &headers, data.as_bytes())?;
-            let mut response = net::read_response(stream, "POST")?;
+            send_request(&mut stream, "POST", &t.path, &headers, data.as_bytes())?;
+            let mut response = read_response(stream, "POST")?;
             let answer = response.body.read_up_to(ANSWER_LIMIT)?;
             if response.status != 200 {
                 return Ok(false);
