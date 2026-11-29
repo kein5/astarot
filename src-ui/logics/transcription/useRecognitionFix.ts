@@ -1,4 +1,4 @@
-import { atom, useAtom } from "jotai";
+import { createDomainStore } from "../state/createDomainStore.ts";
 import type { RecognitionFix } from "./recognitionFix";
 
 // A model download started from the fix (#1225): the switch it fixes, the catalog id, the job id
@@ -13,12 +13,15 @@ export interface RecognitionFixWait {
 
 // Main-window only. A refused Mic transcription or Listening switch opens the fix; a newer refusal
 // replaces the one shown. The wait for a download outlives the dialog.
-const requestAtom = atom<RecognitionFix | null>(null);
-const waitingAtom = atom<RecognitionFixWait | null>(null);
+interface RecognitionFixState {
+    request: RecognitionFix | null;
+    waiting: RecognitionFixWait | null;
+}
+const fixes = createDomainStore<RecognitionFixState>("recognitionFix", { request: null, waiting: null });
 
 export const useRecognitionFix = () => {
-    const [request, setRequest] = useAtom(requestAtom);
-    const [waiting, setWaiting] = useAtom(waitingAtom);
+    const request = fixes.useValue("request"), waiting = fixes.useValue("waiting");
+    const { request: setRequest, waiting: setWaiting } = fixes.setters;
     const open = (fix: RecognitionFix) => setRequest(fix);
     return { request, open, setRequest, waiting, setWaiting };
 };
