@@ -327,6 +327,10 @@ fn start_run(
     let mut options = Options::new(environment(&executable, app.package_info().version.to_string()));
     // A run started again keeps the failed run's record in process.log.
     options.continue_logs = continue_logs;
+    // The windows read the core's state through the shell's copy, which takes this run's changes
+    // from now on, numbered after the last run's (ui_state, #1352).
+    options.first_generation = app.state::<crate::ui_state::UiState>().begin_run(&session);
+    options.ui_observer = Some(crate::ui_state::observer(app.clone(), session.clone()));
     options.services.translation.retire_legacy_weights = CORE_IS_DEFAULT;
     // The update endpoints use the update page's updater (app_update.rs; decision 20).
     options.services.software_updates = std::sync::Arc::new(crate::app_update::CoreUpdates::new(app.clone()));

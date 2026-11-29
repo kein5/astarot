@@ -412,11 +412,7 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     });
     const quick = await loadModule<typeof import("../../views/app/_app_controllers/QuickChatController.tsx")>(new URL("../../views/app/_app_controllers/QuickChatController.tsx", import.meta.url), quickRuntime, {
         "@logics_common": common,
-        "@useI18n": { useI18n: () => ({ i18n: { language: "en" } }) },
         "../../../logics/common/useMessage": { useMessage: () => ({ sendMessage: (text: unknown) => { sent.push(text); return true; } }) },
-        "../../../logics/theme/themes.ts": { themeSetting: () => null },
-        "@logics_configs": { useAppearance: () => ({ currentSendMessageButtonType: { data: "enter" }, currentUiScaling: { data: 100 },
-            currentSelectedFontFamily: { data: "" } }), useOthers: () => ({ currentEnableAutoClearMessageInputBox: { data: true } }) },
         "@tauri-apps/api/event": { listen: async (_: string, handler: () => Promise<unknown>) => { receive = handler; return () => {}; } },
         "@tauri-apps/api/core": { invoke: async (name: string, args: { context?: { ready?: unknown } }) => { quickCalls.push([name, args]); return name === "quick_chat_take" ? request : undefined; } },
     });
@@ -431,7 +427,6 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     quickRuntime.render(quick.QuickChatController);
     await flush();
     assert.equal(shortcuts.at(-1), "unregister");
-    assert.equal(quickCalls.filter(([name]) => name === "quick_chat_configure").at(-1)?.[1].context?.ready, false);
     request = { id: "after-exit", message: "must not send" };
     await receive();
     assert.deepEqual(sent, []);

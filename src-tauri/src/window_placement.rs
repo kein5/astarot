@@ -3,8 +3,9 @@
 //! The main window is made hidden (tauri.conf.json, `visible: false`). The saved geometry
 //! (`MAIN_WINDOW_GEOMETRY` in config.json) used to reach the window only once the backend had
 //! started, through the UI: the window showed centred, then jumped to the saved place, or to the
-//! top left on a first launch. Here it is read and applied before the window is shown, so the
-//! window appears once, where it stays. The rules are the ones the UI used
+//! top left on a first launch. Here it is applied before the window is shown, so the window
+//! appears once, where it stays. It is read where every window's settings are read (`ui_state`,
+//! #1352): from the saved settings at launch, from the core while a run goes. The rules are the ones the UI used
 //! (`src-ui/logics/common/useWindow.ts`, `windowGeometry.ts`), except that a first launch is
 //! centred on its monitor instead of put at the top left.
 //!
@@ -12,7 +13,10 @@
 //! by the same rules each time it is made; its first time, it is centred on the main window's
 //! monitor.
 
-use astarot_core::config::bootstrap::{BootstrapConfig, SavedWindow};
+use astarot_core::config::bootstrap::SavedWindow;
+#[cfg(test)]
+use astarot_core::config::bootstrap::BootstrapConfig;
+#[cfg(test)]
 use std::path::Path;
 
 /// A window's place and size, read from the saved settings by the core's pre-start reader
@@ -51,8 +55,14 @@ pub struct Monitor {
 
 /// The geometry `window` was saved with in `config.json` in `state_dir`, read now, or `None` when
 /// there is none to read ([`BootstrapConfig::window_geometry`]).
-pub fn saved(state_dir: &Path, window: SavedWindow) -> Option<Geometry> {
+#[cfg(test)]
+fn saved(state_dir: &Path, window: SavedWindow) -> Option<Geometry> {
     BootstrapConfig::load(state_dir).window_geometry(window)
+}
+
+/// The geometry `window` was last saved with, as the windows read the settings (`ui_state`).
+pub fn saved_now<R: tauri::Runtime, M: tauri::Manager<R>>(manager: &M, window: SavedWindow) -> Option<Geometry> {
+    crate::ui_state::slices(manager).windows.of(window)
 }
 
 /// Where the window goes. `fallback` is the monitor used when the saved place is on none of
@@ -100,8 +110,8 @@ fn monitor(m: &tauri::Monitor) -> Monitor {
 
 /// Moves and sizes the hidden main window to its saved place. Failures are logged; the window
 /// then shows where it was made (centred).
-pub fn apply(window: &tauri::WebviewWindow, state_dir: &Path) {
-    apply_saved(window, saved(state_dir, SavedWindow::Main), window);
+pub fn apply(window: &tauri::WebviewWindow) {
+    apply_saved(window, saved_now(window, SavedWindow::Main), window);
 }
 
 /// Moves and sizes the hidden `window` to `saved`. `near` is the window whose monitor it goes to
