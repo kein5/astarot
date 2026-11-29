@@ -170,6 +170,10 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
         for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
             hotkeys.shift_remove(slot);
         }
+        // Talk AI's hotkeys are the core's own (#1501).
+        for action in astarot_core::config::schema::TALK_AI_HOTKEYS {
+            hotkeys.shift_remove(action);
+        }
     }
     if let Some(Value::Object(keys)) = saved.get_mut("AUTH_KEYS") {
         for engine in CORE_ONLY_AUTH_KEYS {

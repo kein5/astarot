@@ -4,6 +4,7 @@ import { audioRequest, isActive, readCatalog, readKey, readSources, screenReques
 import type { AnswerOutput, AudioChoice, ScreenSource, TalkProvider } from "./talkAi.ts";
 import { AUDIO, INITIAL_VIEW, KEY, SCREEN, SCREEN_STOP, START, STATUS, STOP, answered, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
+import { talkAiActions } from "./talkAiActions.ts";
 
 export type { TalkView } from "./talkView.ts";
 
@@ -114,6 +115,16 @@ talkAiSession.receive({
     "/set/disable/talk_ai_screen": answer,
 });
 talkAiSession.lifecycle({ backendStopped, backendReady: reset });
+
+// For the hotkeys, the tray menu, the control panel and the sending pill (#1501): only what an open
+// conversation can take. Ending one already ending, or ending a turn the service ends itself,
+// asks nothing.
+talkAiActions.stop = () => {
+    const now = current();
+    if (isActive(now.status) && now.pending !== "stop") void stop();
+};
+talkAiActions.interrupt = () => { void interrupt(); };
+talkAiActions.endTurn = () => { if (current().status.manual_turns) void endTurn(); };
 
 export const useTalkAiSession = () => ({
     view: talkAiSession.useValue("view"), start, sendAudio, share, sendScreen, stop, stopScreen, interrupt, endTurn, setKey, setOutput, setSource,

@@ -402,6 +402,10 @@ export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys, update: up
     toggle_voice_mute: null,
     toggle_tts: null,
     toggle_rvc: null,
+    // Talk AI's (#1501, TALK_AI_HOTKEYS in native/core/src/config/schema.rs).
+    talk_ai_stop: null,
+    talk_ai_interrupt: null,
+    talk_ai_end_turn: null,
     // The saved phrases' slots (#445, logics/savedPhrases/savedPhrases.ts).
     saved_phrase_1: null,
     saved_phrase_2: null,

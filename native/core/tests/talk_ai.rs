@@ -33,6 +33,7 @@ fn a_conversation_requires_fresh_consent_for_the_selected_destination() {
     assert_eq!(idle["provider_id"], json!(null));
     assert_eq!(idle["provider_name"], json!(null));
     assert_eq!(idle["share_output"], false);
+    assert_eq!(idle["manual_turns"], false);
     ui.stop();
 }
 
@@ -142,6 +143,7 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
     // Every window reads whom the conversation is with from the status (#1498).
     assert_eq!(initial["provider_id"], "vllm_omni");
     assert_eq!(initial["provider_name"], "vLLM-Omni");
+    assert_eq!(initial["manual_turns"], true, "the local server waits for the user's turn to end");
     wait_until(|| ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
     let blocked = ui.request(
         "/set/enable/talk_ai_audio",

@@ -95,7 +95,7 @@ impl Session {
 
     fn status(&self) -> Value {
         self.state.as_ref().map_or_else(
-            || json!({ "session_id": null, "provider_id": null, "provider_name": null, "phase": "idle", "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null, "share_output": false }),
+            || json!({ "session_id": null, "provider_id": null, "provider_name": null, "phase": "idle", "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null, "share_output": false, "manual_turns": false }),
             |state| state.lock().unwrap().status(),
         )
     }
@@ -113,7 +113,9 @@ impl State {
             "sending_screen": self.screen.as_ref().is_some_and(|screen| screen.sending()),
             "screen_source": self.screen.as_ref().map(|screen| screen.source()),
             // The answer goes into the virtual microphone, where others hear it.
-            "share_output": self.audio.as_ref().is_some_and(|audio| audio.shares_output())
+            "share_output": self.audio.as_ref().is_some_and(|audio| audio.shares_output()),
+            // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
+            "manual_turns": self.local
         })
     }
 

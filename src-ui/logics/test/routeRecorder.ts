@@ -12,6 +12,7 @@ import * as stopVoiceShapes from "../voice/stopVoice.ts";
 import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
+import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
 import * as routeState from "../voice/routeState.ts";
@@ -85,7 +86,8 @@ type DomainDependencies = Record<string, unknown>
     | ((runtime: HookRuntime, loaded: Readonly<Record<string, Record<string, unknown>>>) => Promise<Record<string, unknown>>);
 // What the hotkeys' module reads as it loads, besides the store: nothing of the desktop.
 const HOTKEYS_DEPENDENCIES = { "@store": {}, "@logics_common": {}, "@logics_main": {}, "@tauri-apps/plugin-global-shortcut": {},
-    "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../useExperimentalFeature.ts": {} };
+    "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
+    "../../useExperimentalFeature.ts": {} };
 
 const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useModelDownloads", "../voice/useModelDownloads.ts", {}],
@@ -99,7 +101,8 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useStopVoice", "../voice/useStopVoice.ts", { "./stopVoice.ts": stopVoiceShapes }],
     ["./support/useGpuCheck", "../support/useGpuCheck.ts", { "./gpuCheck.ts": gpuCheckShapes }],
     ["./setup/useFirstRunSetup", "../setup/useFirstRunSetup.ts", {}],
-    ["./talk_ai/useTalkAiSession", "../talk_ai/useTalkAiSession.ts", { "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes }],
+    ["./talk_ai/useTalkAiSession", "../talk_ai/useTalkAiSession.ts", { "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
+        "./talkAiActions.ts": talkAiActionSlots }],
     ["./voice/useVoice", "../voice/useVoice.ts", { "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest }],
     // The speech servers read the voice status (the TTS switch starting a bundled server).
     ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],

@@ -28,11 +28,13 @@ export interface TalkStatus {
     sending_screen: boolean;
     screen_source: string | null;
     share_output: boolean;
+    // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
+    manual_turns: boolean;
 }
 
 export const IDLE_STATUS: TalkStatus = Object.freeze({
     session_id: null, provider_id: null, provider_name: null, phase: "idle", error: null, sending_audio: false, sending_screen: false,
-    screen_source: null, share_output: false,
+    screen_source: null, share_output: false, manual_turns: false,
 });
 
 const PHASES: readonly TalkPhase[] = ["idle", "connecting", "ready", "failed"];
@@ -55,6 +57,7 @@ export const readStatus = (value: unknown): TalkStatus => {
         sending_screen: value.sending_screen === true,
         screen_source: text(value.screen_source),
         share_output: value.share_output === true,
+        manual_turns: value.manual_turns === true,
     };
 };
 

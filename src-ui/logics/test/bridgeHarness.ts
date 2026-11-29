@@ -19,6 +19,7 @@ import * as stopVoiceShapes from "../voice/stopVoice.ts";
 import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
+import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
 import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
@@ -225,7 +226,7 @@ export const loadBridgeRoutes = async (
     // Talk AI (#388): the real hook, which keeps the conversation the routes answer.
     const talkAi = await loadModule<typeof import("../talk_ai/useTalkAiSession.ts")>(new URL("../talk_ai/useTalkAiSession.ts", import.meta.url), localRuntime, {
         "../common/ipcClient.ts": { sendCommand: send },
-        "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
+        "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes, "./talkAiActions.ts": talkAiActionSlots,
     });
     // The parts of every window that take the core's answers on their own (#1326): the real
     // modules, whose notices the test reads with the others.
@@ -259,7 +260,8 @@ export const loadBridgeRoutes = async (
     const hotkeys = await loadModule<typeof import("../configs/config_page_setter/hotkeys/useHotkeys.ts")>(
         new URL("../configs/config_page_setter/hotkeys/useHotkeys.ts", import.meta.url), localRuntime, {
         "@store": stores, "@logics_common": common, "@logics_main": main, "@tauri-apps/plugin-global-shortcut": {},
-        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../useExperimentalFeature.ts": {},
+        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
+        "../../useExperimentalFeature.ts": {},
     });
     // The requests that wait for their answer, which the routes settle first (ipcClient.ts).
     const requests = createInFlightRequests();

@@ -12,6 +12,7 @@ import type { Window as AppWindow } from "@tauri-apps/api/window";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { voiceActions } from "../../../voice/voiceActions.ts";
+import { talkAiActions } from "../../../talk_ai/talkAiActions.ts";
 import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
 import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
@@ -309,6 +310,19 @@ export const useHotkeys = () => {
                 voiceActions.toggleRvc?.();
                 break;
             }
+            // Talk AI's (#1501): only an open conversation takes them, and none starts one.
+            case "talk_ai_stop": {
+                talkAiActions.stop?.();
+                break;
+            }
+            case "talk_ai_interrupt": {
+                talkAiActions.interrupt?.();
+                break;
+            }
+            case "talk_ai_end_turn": {
+                talkAiActions.endTurn?.();
+                break;
+            }
             default: {
                 // A saved phrase's slot (#445): sent as typed text by the main window
                 // (SavedPhrasesController), which says so when the slot has no phrase.
@@ -553,6 +567,10 @@ const getHotkeyActionLabel = (actionKey: string, t: TFunction) => {
             return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.tts") });
         case "toggle_rvc":
             return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.rvc") });
+        case "talk_ai_stop":
+        case "talk_ai_interrupt":
+        case "talk_ai_end_turn":
+            return t(`config_page.hotkeys.${actionKey}.label`);
         default:
             return isSavedPhraseId(actionKey) ? t("config_page.saved_phrases.hotkey_action", { number: savedPhraseNumber(actionKey) }) : actionKey;
     }
