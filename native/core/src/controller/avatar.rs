@@ -3,22 +3,19 @@
 //! the user turns it on; each part has its own switch and each value its own parameter name
 //! (`AVATAR_PARAMETERS`, [`crate::config::schema::AVATAR_PARAMETER_NAMES`]).
 //!
-//! - Speech (`speech`): `speaking` is true while text to speech is heard; `emotion` is the number of
-//!   the first Irodori-TTS emoji in the spoken text, its place in [`EMOJIS`] (1 to 39), and 0
-//!   without one. The same emoji gives the voice its style and the avatar its expression.
-//! - State (`state`): `translating` follows the translation switch; `rvc` is true while the voice
-//!   changer runs.
-//! - Controls (`controls`): a button of the avatar's menu (a bool or int parameter that goes from
-//!   off to on) works the translation, text to speech or single-line captions switch, or picks the
-//!   language of the user or of the other person (the name's prefix, `/` and a BCP-47 tag). The main
-//!   window does it (`/run/avatar_parameter_control`), through the same code as its own switch or
-//!   language choice, so its checks and notices apply. What an avatar sends as it loads only sets
-//!   where the buttons start: nothing is worked by it.
+//! - State (`state`): `speaking` is true while text to speech is heard; `translating` follows the
+//!   translation switch; `rvc` is true while the voice changer runs.
+//! - Controls (`controls`): a toggle of the avatar's menu (a bool, int or float parameter) sets the
+//!   translation, text to speech or single-line captions switch to its value, on or off, or, when
+//!   it turns on, picks the language of the user or of the other person (the name's prefix, `/`
+//!   and a BCP-47 tag). The main window does it (`/run/avatar_parameter_control`), through the
+//!   same code as its own switch or language choice, so its checks and notices apply. An avatar
+//!   that loads with a toggle on sets that switch, as a toggle does.
 //!
 //! What is sent: a value only when it changes, and every value again after an avatar change, as
 //! VRChat sets a new avatar's parameters to their defaults. A part turned off, a renamed
-//! parameter and the whole link turned off reset what they had sent (false, 0) once, so the avatar
-//! does not keep showing an old state. Receiving needs VRChat on this PC and OSCQuery on, as mic
+//! parameter and the whole link turned off reset what they had sent (false) once, so the avatar
+//! does not keep showing an old state. Receiving needs VRChat on the same PC and OSCQuery on, as mic
 //! mute sync does; sending goes to the OSC destination.
 //!
 //! Nothing here logs text, names or values.
@@ -31,87 +28,18 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How often the link looks at the app's state while it is on.
 const TICK: Duration = Duration::from_millis(100);
 /// How often it looks while it is off, for the switch.
 const IDLE_TICK: Duration = Duration::from_millis(500);
-/// How long after an avatar change the values from the avatar are taken as its defaults loading.
-const LOADING: Duration = Duration::from_secs(2);
-
-/// Irodori-TTS's emojis, in the order of its list ([EMOJI_ANNOTATIONS.md] of Irodori-TTS-500M-v2,
-/// MIT). `emotion` is an emoji's place here, from 1. Text-style variation selectors (U+FE0F) are
-/// ignored when the text is read.
-///
-/// [EMOJI_ANNOTATIONS.md]: https://huggingface.co/Aratako/Irodori-TTS-500M-v2/blob/main/EMOJI_ANNOTATIONS.md
-pub const EMOJIS: [&str; 39] = [
-    "\u{1F442}",                   // 1 whisper
-    "\u{1F62E}\u{200D}\u{1F4A8}", // 2 breath, sigh
-    "\u{23F8}",                    // 3 pause
-    "\u{1F92D}",                   // 4 giggle
-    "\u{1F975}",                   // 5 panting
-    "\u{1F4E2}",                   // 6 echo
-    "\u{1F60F}",                   // 7 teasing
-    "\u{1F97A}",                   // 8 trembling, unsure
-    "\u{1F32C}",                   // 9 out of breath
-    "\u{1F62E}",                   // 10 gasp
-    "\u{1F445}",                   // 11 licking, chewing
-    "\u{1F48B}",                   // 12 lip noise
-    "\u{1FAF6}",                   // 13 gently
-    "\u{1F62D}",                   // 14 sobbing, sadness
-    "\u{1F631}",                   // 15 scream
-    "\u{1F62A}",                   // 16 sleepy
-    "\u{23E9}",                    // 17 fast
-    "\u{1F4DE}",                   // 18 over a phone
-    "\u{1F422}",                   // 19 slowly
-    "\u{1F964}",                   // 20 gulp
-    "\u{1F927}",                   // 21 coughing, sneezing
-    "\u{1F612}",                   // 22 tut
-    "\u{1F630}",                   // 23 flustered
-    "\u{1F606}",                   // 24 joyful
-    "\u{1F620}",                   // 25 angry
-    "\u{1F632}",                   // 26 surprised
-    "\u{1F971}",                   // 27 yawn
-    "\u{1F616}",                   // 28 in pain
-    "\u{1F61F}",                   // 29 worried
-    "\u{1FAE3}",                   // 30 shy
-    "\u{1F644}",                   // 31 exasperated
-    "\u{1F60A}",                   // 32 cheerful
-    "\u{1F44C}",                   // 33 nodding
-    "\u{1F64F}",                   // 34 pleading
-    "\u{1F974}",                   // 35 drunk
-    "\u{1F3B5}",                   // 36 humming
-    "\u{1F910}",                   // 37 muffled
-    "\u{1F60C}",                   // 38 relieved
-    "\u{1F914}",                   // 39 questioning
-];
-
-/// The number of the first of [`EMOJIS`] in `text`, or 0. Where two start at the same place, the
-/// longer one counts (the sigh before the gasp it starts with).
-pub fn emotion_of(text: &str) -> i32 {
-    let text: String = text.chars().filter(|c| *c != '\u{FE0F}').collect();
-    let mut best: Option<(usize, usize, usize)> = None;
-    for (index, emoji) in EMOJIS.iter().enumerate() {
-        if let Some(at) = text.find(emoji) {
-            let better = match best {
-                None => true,
-                Some((best_at, best_len, _)) => at < best_at || (at == best_at && emoji.len() > best_len),
-            };
-            if better {
-                best = Some((at, emoji.len(), index));
-            }
-        }
-    }
-    best.map_or(0, |(_, _, index)| index as i32 + 1)
-}
 
 /// `AVATAR_PARAMETERS` as the link reads it, with whether the experimental feature is on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSettings {
     /// The experimental feature `avatar_parameters` is on.
     pub enabled: bool,
-    pub speech: bool,
     pub state: bool,
     pub controls: bool,
     /// Each part's parameter name; an empty one sends and hears nothing.
@@ -134,7 +62,7 @@ impl LinkSettings {
             })
             .collect();
         let enabled = features.get(FEATURE_ID).and_then(Value::as_bool) == Some(true);
-        Self { enabled, speech: switch("speech", true), state: switch("state", true), controls: switch("controls", true), names }
+        Self { enabled, state: switch("state", true), controls: switch("controls", true), names }
     }
 
     fn name(&self, part: &str) -> Option<&str> {
@@ -147,8 +75,6 @@ impl LinkSettings {
 pub struct Observed {
     /// Text to speech is heard now.
     pub speaking: bool,
-    /// The spoken text's emotion ([`emotion_of`]); 0 while nothing is heard.
-    pub emotion: i32,
     pub translating: bool,
     pub rvc: bool,
 }
@@ -164,11 +90,8 @@ pub fn desired(settings: &LinkSettings, observed: Observed) -> Vec<(String, OscA
             values.push((name.to_string(), value));
         }
     };
-    if settings.speech {
-        put("speaking", OscArg::Bool(observed.speaking));
-        put("emotion", OscArg::Int(if observed.speaking { observed.emotion } else { 0 }));
-    }
     if settings.state {
+        put("speaking", OscArg::Bool(observed.speaking));
         put("translating", OscArg::Bool(observed.translating));
         put("rvc", OscArg::Bool(observed.rvc));
     }
@@ -199,12 +122,12 @@ pub fn plan(sent: &HashMap<String, OscArg>, desired: &[(String, OscArg)]) -> Vec
     sends
 }
 
-/// What a button of the avatar asks for.
+/// What a toggle of the avatar works.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
-    ToggleTranslation,
-    ToggleTts,
-    ToggleCaptions,
+    Translation,
+    Tts,
+    Captions,
     /// The user's own language, by BCP-47 tag.
     YourLanguage(String),
     /// The other person's language, by BCP-47 tag.
@@ -212,18 +135,20 @@ pub enum Control {
 }
 
 impl Control {
-    pub fn to_json(&self) -> Value {
+    /// What the main window is asked for when the toggle says `on`: a switch is set to it; a
+    /// language is chosen when its toggle turns on, and nothing is asked when it turns off.
+    pub fn request(&self, on: bool) -> Option<Value> {
         match self {
-            Self::ToggleTranslation => json!({ "action": "toggle_translation" }),
-            Self::ToggleTts => json!({ "action": "toggle_tts" }),
-            Self::ToggleCaptions => json!({ "action": "toggle_captions" }),
-            Self::YourLanguage(tag) => json!({ "action": "your_language", "language": tag }),
-            Self::TargetLanguage(tag) => json!({ "action": "target_language", "language": tag }),
+            Self::Translation => Some(json!({ "action": "toggle_translation", "on": on })),
+            Self::Tts => Some(json!({ "action": "toggle_tts", "on": on })),
+            Self::Captions => Some(json!({ "action": "toggle_captions", "on": on })),
+            Self::YourLanguage(tag) => on.then(|| json!({ "action": "your_language", "language": tag })),
+            Self::TargetLanguage(tag) => on.then(|| json!({ "action": "target_language", "language": tag })),
         }
     }
 }
 
-/// A BCP-47 tag as a language button carries it: letters, digits and `-`, at most 35 characters.
+/// A BCP-47 tag as a language toggle carries it: letters, digits and `-`, at most 35 characters.
 fn valid_tag(tag: &str) -> bool {
     !tag.is_empty() && tag.len() <= 35 && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
@@ -235,13 +160,13 @@ pub fn control_for(settings: &LinkSettings, name: &str) -> Option<Control> {
     }
     let is = |part: &str| settings.name(part) == Some(name);
     if is("toggle_translation") {
-        return Some(Control::ToggleTranslation);
+        return Some(Control::Translation);
     }
     if is("toggle_tts") {
-        return Some(Control::ToggleTts);
+        return Some(Control::Tts);
     }
     if is("toggle_captions") {
-        return Some(Control::ToggleCaptions);
+        return Some(Control::Captions);
     }
     let below = |part: &str| {
         settings.name(part).and_then(|prefix| name.strip_prefix(prefix)).and_then(|rest| rest.strip_prefix('/')).filter(|tag| valid_tag(tag))
@@ -252,9 +177,9 @@ pub fn control_for(settings: &LinkSettings, name: &str) -> Option<Control> {
     below("target_language").map(|tag| Control::TargetLanguage(tag.to_string()))
 }
 
-/// Whether a button is pressed: a bool as it is, a number when it is not 0 (an int) or at least
-/// one half (a float). Anything else says nothing.
-pub fn pressed(value: Option<&OscArg>) -> Option<bool> {
+/// Whether a toggle is on: a bool as it is, a number when it is not 0 (an int) or at least one
+/// half (a float). Anything else says nothing.
+pub fn toggled(value: Option<&OscArg>) -> Option<bool> {
     match value? {
         OscArg::Bool(on) => Some(*on),
         OscArg::Int(value) => Some(*value != 0),
@@ -268,13 +193,10 @@ pub fn pressed(value: Option<&OscArg>) -> Option<bool> {
 struct LinkState {
     /// What the avatar was last sent, by parameter name.
     sent: HashMap<String, OscArg>,
-    /// What the avatar's buttons last said, by parameter name.
+    /// What the avatar's toggles last said, by parameter name, while the controls work.
     heard: HashMap<String, bool>,
-    /// Until then, the avatar's values only set where its buttons start (an avatar loading).
-    loading_until: Option<Instant>,
     /// Text to speech became audible in the speech in progress.
     audible: bool,
-    emotion: i32,
 }
 
 /// The link's thread and the right to stop it.
@@ -302,40 +224,31 @@ impl Core {
         LinkSettings::read(&self.config().get("AVATAR_PARAMETERS"), &self.config().get("EXPERIMENTAL_FEATURES"))
     }
 
-    /// Text to speech became audible (the voice's first audio): the speech's emotion comes from
-    /// its text.
-    pub(crate) fn avatar_speech_heard(&self, original: &str, translated: Option<&str>) {
-        let emotion = match emotion_of(original) {
-            0 => translated.map_or(0, emotion_of),
-            found => found,
-        };
-        let mut state = self.avatar.state();
-        state.audible = true;
-        state.emotion = emotion;
+    /// Text to speech became audible (the voice's first audio).
+    pub(crate) fn avatar_speech_heard(&self) {
+        self.avatar.state().audible = true;
     }
 
     /// VRChat sent an avatar parameter, or changed the avatar (OSC's receive thread).
     fn avatar_heard(&self, address: &str, args: &[OscArg]) {
         if address == AVATAR_CHANGE {
             let mut state = self.avatar.state();
-            // The new avatar starts at its defaults: everything is sent again, and what it sends
-            // as it loads presses no button.
+            // The new avatar starts at its defaults: everything is sent again, and each of its
+            // toggles sets its switch as it loads.
             state.sent.clear();
             state.heard.clear();
-            state.loading_until = Some(Instant::now() + LOADING);
             return;
         }
         let Some(name) = address.strip_prefix(AVATAR_PARAMETERS) else { return };
         let Some(control) = control_for(&self.avatar_settings(), name) else { return };
-        let Some(on) = pressed(args.first()) else { return };
-        let press = {
-            let mut state = self.avatar.state();
-            let before = state.heard.insert(name.to_string(), on);
-            let loading = state.loading_until.is_some_and(|until| Instant::now() < until);
-            on && before != Some(true) && !loading
-        };
-        if press {
-            self.notify("avatar_parameter_control", control.to_json());
+        let Some(on) = toggled(args.first()) else { return };
+        // A toggle that says again what it said (a float that moves within on or off) asks for
+        // nothing more.
+        if self.avatar.state().heard.insert(name.to_string(), on) == Some(on) {
+            return;
+        }
+        if let Some(request) = control.request(on) {
+            self.notify("avatar_parameter_control", request);
         }
     }
 
@@ -348,9 +261,13 @@ impl Core {
         let mut state = self.avatar.state();
         if !active {
             state.audible = false;
-            state.emotion = 0;
         }
-        let observed = Observed { speaking: active && state.audible, emotion: state.emotion, translating, rvc };
+        // While the controls do not work, what the toggles said is forgotten: when they work
+        // again, a toggle's next value sets its switch.
+        if !settings.enabled || !settings.controls {
+            state.heard.clear();
+        }
+        let observed = Observed { speaking: active && state.audible, translating, rvc };
         let wanted = desired(&settings, observed);
         for (name, value) in plan(&state.sent, &wanted) {
             if adapters.send_avatar_parameter(&name, value.clone()) {
@@ -441,21 +358,9 @@ mod tests {
     }
 
     #[test]
-    fn the_first_irodori_emoji_of_the_text_is_its_emotion() {
-        assert_eq!(emotion_of("こんにちは"), 0);
-        assert_eq!(emotion_of("やった😊"), 32);
-        assert_eq!(emotion_of("😭でも😊"), 14, "the first one counts");
-        assert_eq!(emotion_of("ふう\u{1F62E}\u{200D}\u{1F4A8}"), 2, "the sigh, not the gasp it starts with");
-        assert_eq!(emotion_of("えっ\u{1F62E}"), 10);
-        assert_eq!(emotion_of("\u{23F8}\u{FE0F}"), 3, "a variation selector does not hide it");
-        assert_eq!(emotion_of("🙂"), 0, "an emoji Irodori-TTS does not list");
-        assert_eq!(EMOJIS.iter().collect::<std::collections::HashSet<_>>().len(), EMOJIS.len());
-    }
-
-    #[test]
     fn the_settings_read_their_defaults_and_names() {
         let settings = LinkSettings::read(&json!({}), &json!({}));
-        assert!(!settings.enabled && settings.speech && settings.state && settings.controls);
+        assert!(!settings.enabled && settings.state && settings.controls);
         assert_eq!(settings.names["speaking"], "ASTAROT/Speaking");
         assert!(!LinkSettings::read(&json!({}), &json!({ "avatar_parameters": "yes" })).enabled, "only a true turns it on");
         let renamed = with(json!({ "names": { "speaking": "Talking", "rvc": "" } }));
@@ -465,18 +370,16 @@ mod tests {
 
     #[test]
     fn the_avatar_gets_what_the_switches_and_names_ask_for() {
-        let seen = Observed { speaking: true, emotion: 32, translating: true, rvc: false };
+        let seen = Observed { speaking: true, translating: true, rvc: false };
         assert_eq!(desired(&LinkSettings::read(&json!({}), &json!({})), seen), Vec::new(), "off by default");
         assert_eq!(desired(&on(), seen), vec![
             ("ASTAROT/Speaking".to_string(), OscArg::Bool(true)),
-            ("ASTAROT/Emotion".to_string(), OscArg::Int(32)),
             ("ASTAROT/Translating".to_string(), OscArg::Bool(true)),
             ("ASTAROT/RVC".to_string(), OscArg::Bool(false)),
         ]);
-        let quiet = Observed { speaking: false, emotion: 32, ..seen };
-        assert_eq!(desired(&on(), quiet)[1].1, OscArg::Int(0), "no emotion while nothing is heard");
-        let state_only = with(json!({ "speech": false, "names": { "rvc": "" } }));
-        assert_eq!(desired(&state_only, seen), vec![("ASTAROT/Translating".to_string(), OscArg::Bool(true))]);
+        let renamed = with(json!({ "names": { "speaking": "", "rvc": "" } }));
+        assert_eq!(desired(&renamed, seen), vec![("ASTAROT/Translating".to_string(), OscArg::Bool(true))]);
+        assert_eq!(desired(&with(json!({ "state": false })), seen), Vec::new(), "the state turned off");
     }
 
     #[test]
@@ -493,11 +396,11 @@ mod tests {
     }
 
     #[test]
-    fn a_button_is_a_switch_or_a_language_by_its_name() {
+    fn a_toggle_is_a_switch_or_a_language_by_its_name() {
         let settings = on();
-        assert_eq!(control_for(&settings, "ASTAROT/Toggle/Translation"), Some(Control::ToggleTranslation));
-        assert_eq!(control_for(&settings, "ASTAROT/Toggle/TTS"), Some(Control::ToggleTts));
-        assert_eq!(control_for(&settings, "ASTAROT/Toggle/Captions"), Some(Control::ToggleCaptions));
+        assert_eq!(control_for(&settings, "ASTAROT/Toggle/Translation"), Some(Control::Translation));
+        assert_eq!(control_for(&settings, "ASTAROT/Toggle/TTS"), Some(Control::Tts));
+        assert_eq!(control_for(&settings, "ASTAROT/Toggle/Captions"), Some(Control::Captions));
         assert_eq!(control_for(&settings, "ASTAROT/Lang/Mine/ja-JP"), Some(Control::YourLanguage("ja-JP".into())));
         assert_eq!(control_for(&settings, "ASTAROT/Lang/Theirs/en-US"), Some(Control::TargetLanguage("en-US".into())));
         for other in ["ASTAROT/Lang/Mine", "ASTAROT/Lang/Mine/", "ASTAROT/Lang/MineX/ja", "ASTAROT/Lang/Mine/ja/JP", "MuteSelf", "ASTAROT/Speaking"] {
@@ -506,18 +409,27 @@ mod tests {
         let off = with(json!({ "controls": false }));
         assert_eq!(control_for(&off, "ASTAROT/Toggle/TTS"), None);
         assert_eq!(control_for(&LinkSettings::read(&json!({}), &json!({})), "ASTAROT/Toggle/TTS"), None);
-        assert_eq!(Control::TargetLanguage("en-US".into()).to_json(), json!({ "action": "target_language", "language": "en-US" }));
     }
 
     #[test]
-    fn a_button_is_pressed_by_a_true_bool_a_number_or_half_a_float() {
-        assert_eq!(pressed(Some(&OscArg::Bool(true))), Some(true));
-        assert_eq!(pressed(Some(&OscArg::Bool(false))), Some(false));
-        assert_eq!(pressed(Some(&OscArg::Int(2))), Some(true));
-        assert_eq!(pressed(Some(&OscArg::Int(0))), Some(false));
-        assert_eq!(pressed(Some(&OscArg::Float(0.5))), Some(true));
-        assert_eq!(pressed(Some(&OscArg::Float(0.25))), Some(false));
-        assert_eq!(pressed(Some(&OscArg::String("1".into()))), None);
-        assert_eq!(pressed(None), None);
+    fn a_switch_follows_its_toggle_and_a_language_is_chosen_when_its_toggle_turns_on() {
+        assert_eq!(Control::Translation.request(true), Some(json!({ "action": "toggle_translation", "on": true })));
+        assert_eq!(Control::Tts.request(false), Some(json!({ "action": "toggle_tts", "on": false })));
+        assert_eq!(Control::Captions.request(false), Some(json!({ "action": "toggle_captions", "on": false })));
+        assert_eq!(Control::YourLanguage("ja-JP".into()).request(true), Some(json!({ "action": "your_language", "language": "ja-JP" })));
+        assert_eq!(Control::TargetLanguage("en-US".into()).request(true), Some(json!({ "action": "target_language", "language": "en-US" })));
+        assert_eq!(Control::TargetLanguage("en-US".into()).request(false), None, "a language is not unchosen");
+    }
+
+    #[test]
+    fn a_toggle_is_on_by_a_true_bool_a_number_or_half_a_float() {
+        assert_eq!(toggled(Some(&OscArg::Bool(true))), Some(true));
+        assert_eq!(toggled(Some(&OscArg::Bool(false))), Some(false));
+        assert_eq!(toggled(Some(&OscArg::Int(2))), Some(true));
+        assert_eq!(toggled(Some(&OscArg::Int(0))), Some(false));
+        assert_eq!(toggled(Some(&OscArg::Float(0.5))), Some(true));
+        assert_eq!(toggled(Some(&OscArg::Float(0.25))), Some(false));
+        assert_eq!(toggled(Some(&OscArg::String("1".into()))), None);
+        assert_eq!(toggled(None), None);
     }
 }

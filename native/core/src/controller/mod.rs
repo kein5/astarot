@@ -171,7 +171,7 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     // The core's own (#1384): what SteamVR holds of starting ASTAROT with itself, when SteamVR
     // comes or goes.
     ("steamvr_auto_launch", "/run/steamvr_auto_launch"),
-    // A button of the avatar asks the main window to work a switch or a language (#382).
+    // A toggle of the avatar asks the main window to set a switch or choose a language (#382).
     ("avatar_parameter_control", "/run/avatar_parameter_control"),
 ];
 

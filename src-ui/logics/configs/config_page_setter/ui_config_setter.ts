@@ -1224,7 +1224,7 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "vrchat_osc_presence",
     },
     // The avatar link (#382, logics/avatarParameters/avatarParameters.ts): what goes to the user's
-    // own avatar and what its buttons do. A set names what it changes.
+    // own avatar and what its toggles do. A set names what it changes.
     {
         Category: "Others",
         Base_Name: "AvatarParameters",

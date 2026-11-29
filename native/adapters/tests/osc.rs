@@ -463,8 +463,8 @@ fn an_avatar_parameter_reaches_the_destination_with_its_value() {
     let handler = OscHandler::new("127.0.0.1", port).unwrap();
     handler.send_parameter("/avatar/parameters/ASTAROT/Speaking", OscArg::Bool(true)).unwrap();
     assert_eq!(receive(&socket), vec![OscMessage::new("/avatar/parameters/ASTAROT/Speaking", vec![OscArg::Bool(true)])]);
-    handler.send_parameter("/avatar/parameters/ASTAROT/Emotion", OscArg::Int(32)).unwrap();
-    assert_eq!(receive(&socket), vec![OscMessage::new("/avatar/parameters/ASTAROT/Emotion", vec![OscArg::Int(32)])]);
+    handler.send_parameter("/avatar/parameters/Counter", OscArg::Int(32)).unwrap();
+    assert_eq!(receive(&socket), vec![OscMessage::new("/avatar/parameters/Counter", vec![OscArg::Int(32)])]);
     handler.osc_server_stop().unwrap();
     handler.send_parameter("/avatar/parameters/ASTAROT/Speaking", OscArg::Bool(false)).unwrap();
     socket.set_read_timeout(Some(Duration::from_millis(200))).unwrap();

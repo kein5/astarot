@@ -10,7 +10,7 @@ import {
 const KEY = "config_page.experimental_features.items.avatar_parameters";
 
 // The avatar link's settings (#382), under its switch on the experimental features page while it
-// is on: each part's switch (speech, the app's state, the avatar's buttons) and, while a part is
+// is on: each part's switch (the app's state, the avatar's toggles) and, while a part is
 // on, the name of each of its parameters, which matches the avatar's.
 export const AvatarParametersSettings = () => {
     const { t } = useI18n();

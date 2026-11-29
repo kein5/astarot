@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
     AVATAR_PARAMETER_DEFAULT_NAMES, AVATAR_PARAMETER_GROUPS, AVATAR_PARAMETER_MAX_CHARS, AVATAR_PARAMETER_PARTS, DEFAULT_AVATAR_PARAMETERS,
-    avatarControlActions, avatarControlOf, avatarParameterNameProblem, avatarParameters, languageOfTag, runAvatarControl,
+    avatarControlActions, avatarControlOf, avatarParameterNameProblem, avatarParameters, followToggle, languageOfTag, runAvatarControl,
     type AvatarControlActions,
 } from "./avatarParameters.ts";
 import { useAvatarParameterControl } from "./useAvatarParameterControl.ts";
@@ -16,14 +16,15 @@ test("the parts, their default names and the longest name are the core's", () =>
     const core = [...table.matchAll(/\("(\w+)", "([^"]+)"\)/g)].map(([, part, name]) => [part, name]);
     assert.deepEqual(core, AVATAR_PARAMETER_PARTS.map(part => [part, AVATAR_PARAMETER_DEFAULT_NAMES[part]]));
     assert.match(schema, new RegExp(`pub const AVATAR_PARAMETER_MAX_CHARS: usize = ${AVATAR_PARAMETER_MAX_CHARS};`));
-    assert.match(schema, /\[\("speech", true\), \("state", true\), \("controls", true\)\]/);
+    assert.match(schema, /AVATAR_PARAMETER_SWITCHES: \[\(&str, bool\); 2\] = \[\("state", true\), \("controls", true\)\]/);
+    assert.ok(!(AVATAR_PARAMETER_PARTS as readonly string[]).includes("emotion"), "no emotion is sent");
     assert.deepEqual(Object.values(AVATAR_PARAMETER_GROUPS).flat().sort(), [...AVATAR_PARAMETER_PARTS].sort(), "every part is under one switch");
 });
 
 test("the setting is read with the defaults where the core said nothing", () => {
     assert.deepEqual(avatarParameters(null), DEFAULT_AVATAR_PARAMETERS);
-    const read = avatarParameters({ speech: "yes", state: false, names: { rvc: "", speaking: 3 } });
-    assert.deepEqual([read.speech, read.state, read.controls], [true, false, true]);
+    const read = avatarParameters({ state: false, controls: "yes", names: { rvc: "", speaking: 3 } });
+    assert.deepEqual([read.state, read.controls], [false, true]);
     assert.equal(read.names.rvc, "");
     assert.equal(read.names.speaking, "ASTAROT/Speaking");
     assert.deepEqual(avatarParameters({ names: null }).names, DEFAULT_AVATAR_PARAMETERS.names);
@@ -38,10 +39,11 @@ test("a name the core would refuse is said before it is sent", () => {
     for (const odd of ["/ASTAROT", "ASTAROT/", "A//B"]) assert.equal(avatarParameterNameProblem(odd), "slash", odd);
 });
 
-test("a button's request names a switch, or a language by its tag", () => {
-    assert.deepEqual(avatarControlOf({ action: "toggle_tts" }), { action: "toggle_tts" });
+test("a toggle's request names a switch and its value, or a language by its tag", () => {
+    assert.deepEqual(avatarControlOf({ action: "toggle_tts", on: false }), { action: "toggle_tts", on: false });
     assert.deepEqual(avatarControlOf({ action: "your_language", language: "ja-JP" }), { action: "your_language", language: "ja-JP" });
-    for (const odd of [null, "toggle_tts", {}, { action: "quit" }, { action: "target_language" }, { action: "target_language", language: "" }]) {
+    for (const odd of [null, "toggle_tts", {}, { action: "quit" }, { action: "toggle_tts" }, { action: "toggle_tts", on: 1 },
+        { action: "target_language" }, { action: "target_language", language: "" }]) {
         assert.equal(avatarControlOf(odd), null, JSON.stringify(odd));
     }
     assert.deepEqual(languageOfTag("ja-JP"), { language: "Japanese", country: "Japan" });
@@ -52,33 +54,45 @@ test("a button's request names a switch, or a language by its tag", () => {
 const recorder = () => {
     const done: unknown[] = [];
     const actions: AvatarControlActions = {
-        toggleTranslation: () => done.push("translation"), toggleTts: () => done.push("tts"), toggleCaptions: () => done.push("captions"),
+        setTranslation: on => done.push(["translation", on]), setTts: on => done.push(["tts", on]), setCaptions: on => done.push(["captions", on]),
         setYourLanguage: language => done.push(["yours", language]), setTargetLanguage: language => done.push(["theirs", language]),
     };
     return { done, actions };
 };
 
-test("a button works the switch or picks the language it asks for, and nothing else", () => {
+test("a toggle sets the switch to its value or picks the language it asks for, and nothing else", () => {
     const { done, actions } = recorder();
-    for (const action of ["toggle_translation", "toggle_tts", "toggle_captions"]) assert.equal(runAvatarControl({ action }, actions), true);
+    assert.equal(runAvatarControl({ action: "toggle_translation", on: true }, actions), true);
+    assert.equal(runAvatarControl({ action: "toggle_tts", on: false }, actions), true);
+    assert.equal(runAvatarControl({ action: "toggle_captions", on: true }, actions), true);
     assert.equal(runAvatarControl({ action: "your_language", language: "ja-JP" }, actions), true);
     assert.equal(runAvatarControl({ action: "target_language", language: "en-US" }, actions), true);
     assert.equal(runAvatarControl({ action: "target_language", language: "xx-YY" }, actions), false, "a language no choice has");
     assert.equal(runAvatarControl({ action: "unknown" }, actions), false);
-    assert.equal(runAvatarControl({ action: "toggle_tts" }, { ...actions, toggleTts: null }), false, "before the main page has its switch");
-    assert.deepEqual(done, ["translation", "tts", "captions", ["yours", { language: "Japanese", country: "Japan" }],
+    assert.equal(runAvatarControl({ action: "toggle_tts", on: true }, { ...actions, setTts: null }), false, "before the main page has its switch");
+    assert.deepEqual(done, [["translation", true], ["tts", false], ["captions", true], ["yours", { language: "Japanese", country: "Japan" }],
         ["theirs", { language: "English", country: "United States" }]]);
+});
+
+test("a switch is pressed only when it is not already at the toggle's value and not changing", () => {
+    const pressed: string[] = [];
+    const press = () => pressed.push("pressed");
+    followToggle({ state: "ok", data: false }, press)(true);
+    followToggle({ state: "ok", data: true }, press)(true);
+    followToggle({ state: "pending", data: false }, press)(true);
+    followToggle({ state: "error", data: true }, press)(false);
+    assert.deepEqual(pressed, ["pressed", "pressed"], "off to on, and on to off after an error; not when it is there or changing");
 });
 
 test("the route runs the main window's handler, and nothing in a window without one", () => {
     const heard: unknown[] = [];
     const { runAvatarParameterControl } = useAvatarParameterControl();
-    runAvatarParameterControl({ action: "toggle_tts" });
+    runAvatarParameterControl({ action: "toggle_tts", on: true });
     avatarControlActions.run = payload => { heard.push(payload); return true; };
     try {
-        runAvatarParameterControl({ action: "toggle_tts" });
+        runAvatarParameterControl({ action: "toggle_tts", on: true });
     } finally {
         avatarControlActions.run = null;
     }
-    assert.deepEqual(heard, [{ action: "toggle_tts" }]);
+    assert.deepEqual(heard, [{ action: "toggle_tts", on: true }]);
 });

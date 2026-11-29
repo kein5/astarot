@@ -39,14 +39,17 @@ const switches = (tree: unknown) => nodesIn(tree).filter((node: TreeNode) => nod
 test("each part has its switch and, while it is on, the names of its parameters", async () => {
     const s = await setup({ state: false });
     assert.deepEqual(switches(s.tree).map(node => [node.props.setting_id, node.props.variable.data, node.props.label, node.props.desc]), [
-        ["experimental_features.avatar_parameters.speech", true, `${KEY}.speech.label`, `${KEY}.speech.desc`],
         ["experimental_features.avatar_parameters.state", false, `${KEY}.state.label`, `${KEY}.state.desc`],
         ["experimental_features.avatar_parameters.controls", true, `${KEY}.controls.label`, `${KEY}.controls.desc`]]);
-    assert.deepEqual(s.names.map(node => node.props.part), ["speaking", "emotion",
-        "toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"], "a part that is off hides its names");
-    switches(s.tree)[1].props.toggleFunction();
+    assert.deepEqual(s.names.map(node => node.props.part),
+        ["toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"], "a part that is off hides its names");
+    switches(s.tree)[0].props.toggleFunction();
     assert.deepEqual(s.sets, [{ state: true }], "a switch names only itself");
     s.runtime.unmount();
+    const all = await setup({});
+    assert.deepEqual(all.names.map(node => node.props.part), ["speaking", "translating", "rvc",
+        "toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"], "the state's names, speaking among them");
+    all.runtime.unmount();
 });
 
 test("a name saves only itself and keeps its own value from the core's answer", async () => {

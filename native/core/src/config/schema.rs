@@ -473,10 +473,9 @@ fn credentials(name: &'static str) -> Check {
 
 /// The avatar link's parameters (#382, `AVATAR_PARAMETERS.names`): what each part is called in the
 /// avatar, below `/avatar/parameters/`, by default. The two languages are prefixes: a language's
-/// button is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`).
-pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
+/// toggle is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`).
+pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 8] = [
     ("speaking", "ASTAROT/Speaking"),
-    ("emotion", "ASTAROT/Emotion"),
     ("translating", "ASTAROT/Translating"),
     ("rvc", "ASTAROT/RVC"),
     ("toggle_translation", "ASTAROT/Toggle/Translation"),
@@ -486,10 +485,10 @@ pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
     ("target_language", "ASTAROT/Lang/Theirs"),
 ];
 
-/// The avatar link's parts: what it sends of speech, what it sends of the app's state and whether
-/// the avatar's buttons work the app. The link itself is the experimental feature
-/// `avatar_parameters` (`EXPERIMENTAL_FEATURES`).
-const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 3] = [("speech", true), ("state", true), ("controls", true)];
+/// The avatar link's parts: what it sends of the app's state and whether the avatar's toggles work
+/// the app. The link itself is the experimental feature `avatar_parameters`
+/// (`EXPERIMENTAL_FEATURES`).
+const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 2] = [("state", true), ("controls", true)];
 
 /// The longest avatar parameter name, in characters.
 pub const AVATAR_PARAMETER_MAX_CHARS: usize = 64;
@@ -513,7 +512,7 @@ fn avatar_parameters_default() -> Value {
     Value::Object(value)
 }
 
-/// `AVATAR_PARAMETERS` (#382): `{speech, state, controls, names: {part: name}}`. A request
+/// `AVATAR_PARAMETERS` (#382): `{state, controls, names: {part: name}}`. A request
 /// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
 /// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
 /// A saved file keeps what it can read.

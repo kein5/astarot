@@ -13,11 +13,11 @@ test("the avatar link turns on from the experimental features, and a parameter's
     await app.openSettings("Experimental");
     const linked = page.getByRole("switch", { name: /^Link with your avatar's parameters/ });
     await expect(linked).not.toBeChecked();
-    await expect(page.getByRole("switch", { name: "Send speech", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("switch", { name: "Send the app's state", exact: true })).toHaveCount(0);
     await linked.click();
     await expect(linked).toBeChecked();
     await expect.poll(() => saved(app.settings(), "EXPERIMENTAL_FEATURES").avatar_parameters).toBe(true);
-    await expect(page.getByRole("switch", { name: "Send speech", exact: true })).toBeChecked();
+    await expect(page.getByRole("switch", { name: "Send the app's state", exact: true })).toBeChecked();
 
     const name = page.getByLabel("Speaking", { exact: true });
     await expect(name).toHaveValue("ASTAROT/Speaking");

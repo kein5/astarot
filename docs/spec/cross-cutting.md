@@ -232,7 +232,7 @@ The table below gives a rough estimate of the wait before falling back. It assum
 - Code that belongs to a feature runs only when the feature is on. The UI checks with `useExperimentalFeature(id)`, and the backend with `experimental_features.is_enabled(config.EXPERIMENTAL_FEATURES, id)`. Both treat features not in the list and values not yet confirmed as off.
 - A switch sends only its feature's value with `/set/data/experimental_features` and shows the value confirmed by the response. It is saved immediately, and the format is in [Data formats and storage](data-and-persistence.md#その他).
 - When there are no items, the page says that there are no features to try. These cannot be changed from the VR UI (they are not on the list of requests it may relay).
-- The avatar link (`avatar_parameters`, #382, [UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)): while it is on, its parts and the parameters' names are set under its switch on this page, and the core sends the avatar's parameters and hears its buttons ([External interfaces](external-interfaces.md#アバターとの連携382)). Off, nothing is sent or heard, and what had been sent is reset once; the settings (`AVATAR_PARAMETERS`) are kept.
+- The avatar link (`avatar_parameters`, #382, [UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)): while it is on, its parts and the parameters' names are set under its switch on this page, and the core sends the avatar's parameters and hears its toggles ([External interfaces](external-interfaces.md#アバターとの連携382)). Off, nothing is sent or heard, and what had been sent is reset once; the settings (`AVATAR_PARAMETERS`) are kept.
 - The VR UI is also listed on this page as a feature under test (Q-05 in #554). However, it is not put in the `EXPERIMENTAL_FEATURES` dictionary; it keeps the existing saved value `OVERLAY_VR_PANEL` and `/set/enable/overlay_vr_panel` and `/set/disable/overlay_vr_panel` as they are. The storage format does not change, so users who had it on keep it on. The action that resets the launcher position appears under it only while the VR UI is on. The "Captions and VR" page holds only a row that leads here.
 
 ### Tray icon
@@ -505,7 +505,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 - 機能に属するコードはオンのときだけ通る。UIは`useExperimentalFeature(id)`、バックエンドは`experimental_features.is_enabled(config.EXPERIMENTAL_FEATURES, id)`で確かめる。どちらも一覧にない機能やまだ確認できていない値はオフとして扱う。
 - スイッチはその機能の値だけを`/set/data/experimental_features`で送り、応答で確認した値を表示する。保存は即時で、形は[データ形式と保存](data-and-persistence.md#その他)にある。
 - 項目がないときは、試せる機能がないことをページに出す。VRパネルからは変えられない（中継を許す一覧に載せていない）。
-- アバターとの連携（`avatar_parameters`、#382、[UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)）: オンの間は、このページのスイッチの下で部分とパラメーターの名前を設定し、中核がアバターのパラメーターを送り、ボタンを受け取る（[外部インターフェース](external-interfaces.md#アバターとの連携382)）。オフの間は何も送らず受けず、送っていた値は1回だけ戻す。設定（`AVATAR_PARAMETERS`）は保つ。
+- アバターとの連携（`avatar_parameters`、#382、[UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)）: オンの間は、このページのスイッチの下で部分とパラメーターの名前を設定し、中核がアバターのパラメーターを送り、トグルを受け取る（[外部インターフェース](external-interfaces.md#アバターとの連携382)）。オフの間は何も送らず受けず、送っていた値は1回だけ戻す。設定（`AVATAR_PARAMETERS`）は保つ。
 - VRパネル（VR UI）も試験中の機能として、このページに並べる（#554 の Q-05）。ただし`EXPERIMENTAL_FEATURES`の辞書には入れず、前からの保存値`OVERLAY_VR_PANEL`と`/set/enable/overlay_vr_panel`・`/set/disable/overlay_vr_panel`をそのまま使う。保存の形が変わらないので、オンにしていた人はオンのまま引き継ぐ。ランチャーの位置を戻す操作は、VRパネルがオンの間だけその下に出す。「字幕とVR」のページには、ここへ移る行だけを置く。
 
 ### トレイアイコン

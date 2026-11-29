@@ -329,8 +329,8 @@ impl Voice {
             // The flow panel: when this message became audible, how long its synthesis took,
             // and by which path.
             if let Some(core) = started.upgrade() {
-                // The avatar link (#382): speech is heard now, with its text's emotion.
-                core.avatar_speech_heard(&event.original_text, event.translated_text.as_deref());
+                // The avatar link (#382): speech is heard now.
+                core.avatar_speech_heard();
                 if let Some(voice) = core.voice().cloned() {
                     let conversion = if converted { voice.direct.health().round_trip_ms } else { None };
                     voice.traces.speech_started(&event.event_id, timestamp, converted, conversion, Some(timestamp - asked));

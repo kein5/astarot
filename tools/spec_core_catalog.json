@@ -4278,12 +4278,10 @@
       "key": "AVATAR_PARAMETERS",
       "kind": "immediate",
       "default": {
-        "speech": true,
         "state": true,
         "controls": true,
         "names": {
           "speaking": "ASTAROT/Speaking",
-          "emotion": "ASTAROT/Emotion",
           "translating": "ASTAROT/Translating",
           "rvc": "ASTAROT/RVC",
           "toggle_translation": "ASTAROT/Toggle/Translation",

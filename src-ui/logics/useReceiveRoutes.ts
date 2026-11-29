@@ -317,7 +317,7 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/set/enable/main_window_sidebar_compact_mode", ns: main, hook_name: "useIsMainPageCompactMode", method_name: "updateIsMainPageCompactMode" },
     { endpoint: "/set/disable/main_window_sidebar_compact_mode", ns: main, hook_name: "useIsMainPageCompactMode", method_name: "updateIsMainPageCompactMode" },
 
-    // A button of the user's avatar (#382): the main window works the switch or language it names.
+    // A toggle of the user's avatar (#382): the main window sets the switch or chooses the language it names.
     { endpoint: "/run/avatar_parameter_control", ns: avatarControl, hook_name: "useAvatarParameterControl", method_name: "runAvatarParameterControl" },
 
     // Main Functions

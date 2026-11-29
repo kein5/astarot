@@ -2008,13 +2008,13 @@ fn realtime_recognition_refuses_the_cable_the_voice_plays_into() {
 }
 
 #[test]
-fn the_avatar_hears_speech_with_the_emotion_of_its_emoji() {
-    // #382: while text to speech is heard, the avatar's `speaking` is on and `emotion` is the
-    // number of the text's first Irodori-TTS emoji (😊 is 32); both go back once it ends.
+fn the_avatar_hears_speech_while_it_is_heard() {
+    // #382: while text to speech is heard, the avatar's `speaking` is on; it goes back once the
+    // speech ends.
     let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
     vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
     let port = vrchat.local_addr().unwrap().port();
-    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "state": false } });
+    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "" } } });
     let run = start(saved, Platform::Windows);
     let server = FakeTts::speechcpp(8.0);
     speaking(&run, &server);
@@ -2036,15 +2036,16 @@ fn the_avatar_hears_speech_with_the_emotion_of_its_emoji() {
     };
     use astarot_adapters::osc::OscArg;
     let seen = |name: &str, value: OscArg| heard.lock().unwrap().iter().any(|(n, v)| n == name && *v == value);
-    eventually("the avatar starts quiet", || seen("ASTAROT/Speaking", OscArg::Bool(false)) && seen("ASTAROT/Emotion", OscArg::Int(0)));
+    eventually("the avatar starts quiet", || seen("ASTAROT/Speaking", OscArg::Bool(false)));
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "やった😊" })));
-    eventually("the avatar hears the speech", || seen("ASTAROT/Speaking", OscArg::Bool(true)) && seen("ASTAROT/Emotion", OscArg::Int(32)));
+    eventually("the avatar hears the speech", || seen("ASTAROT/Speaking", OscArg::Bool(true)));
     eventually("the bus counts it", || run.status()["completed"] == 1);
     eventually("the avatar is quiet again", || {
         let heard = heard.lock().unwrap();
         let last = |name: &str| heard.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone());
-        last("ASTAROT/Speaking") == Some(OscArg::Bool(false)) && last("ASTAROT/Emotion") == Some(OscArg::Int(0))
+        last("ASTAROT/Speaking") == Some(OscArg::Bool(false))
     });
+    assert!(!heard.lock().unwrap().iter().any(|(name, _)| name != "ASTAROT/Speaking"), "only the parameters named are sent");
     listening.store(false, Ordering::SeqCst);
     reader.join().unwrap();
     assert!(!run.process_log().contains("やった"), "the text reached the log");

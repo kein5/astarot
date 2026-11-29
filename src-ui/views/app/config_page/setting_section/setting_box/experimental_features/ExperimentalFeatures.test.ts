@@ -151,6 +151,9 @@ test("while the avatar link is on, its settings are under its switch", async con
         .find(item => item.type === "avatar-settings");
     assert.equal(settings(false), undefined, "off: nothing under the switch");
     assert.ok(settings(true));
+    // Under its own switch only: another feature that is on does not get them.
+    const others = children(s.render({ features: [{ id: "talk_ai" }], current: { state: "ok", data: { talk_ai: true } }, setValues: () => {} }));
+    assert.equal(others.find(item => item.type === "avatar-settings"), undefined);
 });
 
 // #1266 K-4: the page Talk AI adds is in another group of the menu; while it is on, a row under its

@@ -27,7 +27,7 @@ export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.free
     { id: "talk_ai" },
     // The avatar link (#382): avatar parameters between ASTAROT and the user's own avatar in
     // VRChat, over OSC (native/core/src/controller/avatar.rs). On, its parts and the parameters'
-    // names are set under its switch; off, nothing is sent and no button of the avatar is heard.
+    // names are set under its switch; off, nothing is sent and no toggle of the avatar is heard.
     { id: "avatar_parameters" },
 ]);
 
