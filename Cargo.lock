@@ -166,6 +166,7 @@ name = "astarot-adapters"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "futures-util",
  "if-addrs",
  "rcgen",
@@ -339,7 +340,7 @@ dependencies = [
 name = "astarot-talk-ai"
 version = "0.0.0"
 dependencies = [
- "astarot-translation",
+ "astarot-net-transport",
  "base64 0.23.1",
  "proptest",
  "serde_json",
@@ -351,6 +352,7 @@ name = "astarot-transcription"
 version = "0.0.0"
 dependencies = [
  "astarot-audio-routing",
+ "astarot-net-transport",
  "astarot-translation",
  "serde_json",
  "tungstenite",
