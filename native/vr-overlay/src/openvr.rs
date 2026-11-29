@@ -433,14 +433,7 @@ impl Session for OpenVrSession {
         if process_id == 0 {
             return Ok(None);
         }
-        let mut key = StringBuffer::new(MAX_APPLICATION_KEY);
-        let error = call!(self.applications, applications::KEY_BY_PROCESS_ID, fn(u32, *mut c_char, u32) -> i32,
-            process_id, key.as_mut_ptr(), key.size());
-        if error != 0 {
-            // A scene process SteamVR has no manifest for.
-            return Ok(None);
-        }
-        let key = key.c_str().ok_or_else(|| VrError("getApplicationKeyByProcessId: the key does not end within its buffer".into()))?.to_owned();
+        let Some(key) = application_key(self.applications, process_id)? else { return Ok(None) };
         let name = property_string(self.applications, &key, PROPERTY_NAME)
             .map_err(|error| VrError(format!("getApplicationPropertyString: VRApplicationError {error}")))?;
         Ok(Some(SceneApp { key: key.to_string_lossy().into_owned(), name, process_id }))
@@ -469,15 +462,7 @@ impl Session for OpenVrSession {
 
     fn tip_offset(&mut self, device: Device) -> Option<Mat4> {
         let render_models = self.render_models?;
-        let mut name = StringBuffer::new(RENDER_MODEL_NAME_SIZE);
-        let mut error = 0i32;
-        let length = call!(self.system, system::STRING_PROPERTY, fn(u32, i32, *mut c_char, u32, *mut i32) -> u32,
-            device, PROP_RENDER_MODEL_NAME, name.as_mut_ptr(), name.size(), &mut error);
-        if error != 0 || length <= 1 || length > name.size() {
-            return None;
-        }
-        // Handed back to the runtime, so it must end within the buffer.
-        let name = name.c_str()?;
+        let name = render_model_name(self.system, device)?;
         let state = self.controller_bytes(device)?;
         let tip = CString::new("tip").expect("no NUL");
         let mode = [0u8; 4]; // RenderModel_ControllerMode_State_t { bScrollWheelVisible: false }
@@ -530,6 +515,33 @@ impl Session for OpenVrSession {
         let key = CString::new(key).map_err(|_| ApplicationError::INVALID_PARAMETER)?;
         Ok(call!(table, applications::GET_AUTO_LAUNCH, fn(*const c_char) -> bool, key.as_ptr()))
     }
+}
+
+/// The application key of the process `process_id` (`GetApplicationKeyByProcessId`); `None` for a
+/// process SteamVR has no manifest for, an error for a key that does not end within its
+/// `k_unMaxApplicationKeyLength` bytes.
+fn application_key(applications: *const *const c_void, process_id: u32) -> Result<Option<CString>, VrError> {
+    let mut key = StringBuffer::new(MAX_APPLICATION_KEY);
+    let error = call!(applications, applications::KEY_BY_PROCESS_ID, fn(u32, *mut c_char, u32) -> i32,
+        process_id, key.as_mut_ptr(), key.size());
+    if error != 0 {
+        return Ok(None);
+    }
+    let key = key.c_str().ok_or_else(|| VrError("getApplicationKeyByProcessId: the key does not end within its buffer".into()))?;
+    Ok(Some(key.to_owned()))
+}
+
+/// A device's render model name (`GetStringTrackedDeviceProperty`), to hand back to the runtime:
+/// `None` when it refuses, gives an empty name, or gives one that does not end within the buffer.
+fn render_model_name(system: *const *const c_void, device: Device) -> Option<CString> {
+    let mut name = StringBuffer::new(RENDER_MODEL_NAME_SIZE);
+    let mut error = 0i32;
+    let length = call!(system, system::STRING_PROPERTY, fn(u32, i32, *mut c_char, u32, *mut i32) -> u32,
+        device, PROP_RENDER_MODEL_NAME, name.as_mut_ptr(), name.size(), &mut error);
+    if error != 0 || length <= 1 || length > name.size() {
+        return None;
+    }
+    name.c_str().map(CStr::to_owned)
 }
 
 /// A path as OpenVR takes it: UTF-8, without NUL.
@@ -696,6 +708,75 @@ mod tests {
         assert_eq!(read(property_not_ended as *const c_void), Ok("a".repeat(300)), "grown once, cut at its end");
         assert_eq!(read(property_too_long as *const c_void).map(|value| value.len()), Ok(MAX_PROPERTY_SIZE), "never larger than the cap");
         assert_eq!(read(property_not_set as *const c_void), Err(PROPERTY_NOT_SET));
+    }
+
+    /// Writes `text` at the start of `value` when it fits in `size`, as the runtime would.
+    unsafe fn write(text: &[u8], value: *mut c_char, size: u32) {
+        if text.len() <= size as usize {
+            unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), value.cast::<u8>(), text.len()) };
+        }
+    }
+
+    /// `getApplicationKeyByProcessId`: process 1 has a key, 2 has none, 3 fills the whole buffer.
+    unsafe extern "system" fn key_of(process_id: u32, value: *mut c_char, size: u32) -> i32 {
+        match process_id {
+            1 => unsafe { write(b"steam.app.438100\0", value, size) },
+            2 => return 1, // a refusal: SteamVR knows no manifest for it
+            _ => unsafe { std::ptr::write_bytes(value.cast::<u8>(), b'k', size as usize) },
+        }
+        0
+    }
+
+    #[test]
+    fn a_scene_key_is_read_only_when_it_ends_within_its_buffer() {
+        let table = table_with(applications::KEY_BY_PROCESS_ID, key_of as *const c_void);
+        assert_eq!(application_key(table.as_ptr(), 1).unwrap(), Some(c"steam.app.438100".to_owned()));
+        assert_eq!(application_key(table.as_ptr(), 2).unwrap(), None, "a process without a manifest");
+        assert!(application_key(table.as_ptr(), 3).is_err(), "no NUL within the 128 bytes");
+    }
+
+    /// `getStringTrackedDeviceProperty` for the render model name, by device: 1 a name, 2 a
+    /// refusal, 3 an empty name, 4 a length past the buffer, 5 a full buffer with no NUL, 6 a name
+    /// that fills the buffer up to its NUL.
+    unsafe extern "system" fn model_name_of(device: u32, _: i32, value: *mut c_char, size: u32, error: *mut i32) -> u32 {
+        unsafe { *error = 0 };
+        match device {
+            6 => {
+                unsafe {
+                    std::ptr::write_bytes(value.cast::<u8>(), b'm', size as usize - 1);
+                    *value.add(size as usize - 1) = 0;
+                }
+                size
+            }
+            1 => {
+                unsafe { write(b"oculus_quest2_controller_left\0", value, size) };
+                30
+            }
+            2 => {
+                unsafe { *error = 1 };
+                0
+            }
+            3 => {
+                unsafe { write(b"\0", value, size) };
+                1
+            }
+            4 => size + 1,
+            _ => {
+                unsafe { std::ptr::write_bytes(value.cast::<u8>(), b'm', size as usize) };
+                size
+            }
+        }
+    }
+
+    #[test]
+    fn a_render_model_name_is_handed_back_only_when_it_ends_within_its_buffer() {
+        let table = table_with(system::STRING_PROPERTY, model_name_of as *const c_void);
+        assert_eq!(render_model_name(table.as_ptr(), 1), Some(c"oculus_quest2_controller_left".to_owned()));
+        let full = render_model_name(table.as_ptr(), 6).expect("a name as long as the buffer holds");
+        assert_eq!(full.as_bytes().len(), RENDER_MODEL_NAME_SIZE - 1);
+        for device in [2, 3, 4, 5] {
+            assert_eq!(render_model_name(table.as_ptr(), device), None, "device {device}");
+        }
     }
 
     #[test]
