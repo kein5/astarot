@@ -6,7 +6,6 @@ on:
   pull_request:
   push:
     branches: [develop, main]
-  merge_group:
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,12 +41,12 @@ jobs:
       - name: Git hook settings (hk)
         if: ${{ !cancelled() }}
         run: python3 tools/dev.py check --scope hooks
-      # Keys and tokens in the commits this run adds: a pull request's, a push's or the merge
-      # queue's. A new branch's push has no earlier commit; its pull request is checked instead.
+      # Keys and tokens in the commits this run adds: a pull request's or a push's. A new
+      # branch's push has no earlier commit; its pull request is checked instead.
       - name: Secrets in new commits (gitleaks)
         if: ${{ !cancelled() }}
         env:
-          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -z "$COMMIT_BASE" ] || [ "$COMMIT_BASE" = "0000000000000000000000000000000000000000" ]; then
             echo "No earlier commit to compare with; nothing to scan."
