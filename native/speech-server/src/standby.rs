@@ -132,7 +132,7 @@ impl Inner {
             .is_ok_and(|response| response.status == 200);
             let mut shared = self.shared.lock().unwrap();
             shared.token = None;
-            if !spoken || token.is_set() {
+            if !spoken || token.is_cancelled() {
                 failed = !self.stop.load(Ordering::SeqCst);
                 break;
             }

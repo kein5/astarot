@@ -1,8 +1,9 @@
 //! Opening the WebSocket to a conversation service.
 //!
 //! `wss://` goes over TLS with the Mozilla roots, through the system proxy when one is set;
-//! `ws://` only to this PC and the LAN (vLLM-Omni on the user's own machine), as the translation
-//! providers' requests do (`astarot_translation::http`). The key goes in a sensitive request header. No error carries the URL, a header or a body.
+//! `ws://` only to this PC and the LAN (vLLM-Omni on the user's own machine), under the network
+//! policy of the shared transport (`astarot_net_transport::open_url`, #1343), as the translation
+//! providers' requests are. The key goes in a sensitive request header. No error carries the URL, a header or a body.
 
 use std::fmt;
 use std::time::Duration;
@@ -10,7 +11,8 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{HandshakeError, WebSocket};
-use astarot_translation::http::{self, Cancel, HttpError, Stream, Timeouts, Url};
+use astarot_net_transport::proxy::system_proxy_for;
+use astarot_net_transport::{open_url, Cancel, OpenError as Unopened, Stream, Timeouts, Url};
 
 /// The most one event from the service may hold: an answer's audio comes in small parts.
 const MAX_EVENT: usize = 16 * 1024 * 1024;
@@ -133,13 +135,14 @@ fn open_socket(service: &Service, gemini: bool, network: Network, wait: Duration
         return Err(OpenError::Unreachable);
     }
     let proxy = match network {
-        Network::SystemProxy => http::system_proxy_for(&url),
+        Network::SystemProxy => system_proxy_for(&url),
         Network::Direct | Network::LoopbackOnly => None,
     };
     let timeouts = Timeouts { connect: wait, read: wait, write: wait };
-    let stream = http::open_stream(&url, timeouts, Some(cancel), proxy.as_ref()).map_err(|error| match error {
-        HttpError::Cancelled => OpenError::Cancelled,
-        HttpError::Url => OpenError::Url,
+    let stream = open_url(&url, timeouts, Some(cancel), proxy.as_ref()).map_err(|error| match error {
+        _ if cancel.is_cancelled() => OpenError::Cancelled,
+        Unopened::Cancelled => OpenError::Cancelled,
+        Unopened::Refused => OpenError::Url,
         _ => OpenError::Unreachable,
     })?;
     let mut request = target.into_client_request().map_err(|_| OpenError::Url)?;
@@ -161,7 +164,7 @@ fn open_socket(service: &Service, gemini: bool, network: Network, wait: Duration
         HandshakeError::Failure(tungstenite::Error::Io(_)) | HandshakeError::Interrupted(_) => OpenError::Broken,
         HandshakeError::Failure(_) => OpenError::Refused,
     })?;
-    socket.get_mut().set_read_limit(Some(poll)).map_err(|_| OpenError::Broken)?;
+    socket.get_mut().socket_mut().set_read_wait(Some(poll));
     Ok(socket)
 }
 

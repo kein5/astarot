@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { useI18n } from "@useI18n";
+import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
@@ -76,7 +77,7 @@ export const OcrModels = ({ ids, missing, onChanged, title, desc, note, settingI
 
     const busy = !!pending || Object.values(state.jobs).some(job => activePhases.includes(job.phase));
     const close = () => { closeDialog(); setSelected(null); setConsent(false); setLinkError(null); };
-    const failure = (code: unknown) => t(`model_downloads.errors.${code}`, { defaultValue: t("model_downloads.errors.download_failed") });
+    const failure = (code: unknown) => resolveErrorText(t, typeof code === "string" ? code : undefined, "model_download");
     const openLink = async (event: MouseEvent<HTMLAnchorElement>, url: string) => {
         if (!isTauri()) return;
         event.preventDefault();

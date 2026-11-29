@@ -613,6 +613,7 @@ config_page:
         ocr: "Chat reading (OCR)"
         vr: "Captions and VR"
         talk_ai: "Talk AI"
+        saved_phrases: "Saved phrases"
 
     # A button that opens another settings page names the page and what is done there (#537).
     # page is the tab's name above; action says what is done there ("Change the audio route").
@@ -1274,6 +1275,29 @@ config_page:
             label: "Mute or unmute"
         toggle_voice_switch:
             label: "Toggle {{name}}"
+        # The keys of the saved phrases are on their page (#445); this row leads there.
+        saved_phrases_pointer:
+            label: "Saved phrases"
+            desc: "The key that sends a saved phrase is set beside the phrase."
+            action: "Set the keys"
+
+    # Saved phrases (#445): eight slots, each sent from its hotkey or the hexagram overlay's panel.
+    saved_phrases:
+        lead: "Send a phrase you saved with one key, or from the hexagram overlay's panel, as if you typed it."
+        lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters."
+        section_label: "Phrases and their keys"
+        # Each slot's two rows are named by its number, so each field has a name of its own.
+        slot:
+            label: "Saved phrase {{number}}"
+        hotkey:
+            label: "Key for saved phrase {{number}}"
+        errors:
+            too_long: "This phrase is too long. Keep it to {{max}} characters."
+            line_break: "A phrase is one line. Remove the line breaks and tabs."
+        # The hotkeys' name for a slot (in their notices), and what is said when a slot without a
+        # phrase is sent.
+        hotkey_action: "Send saved phrase {{number}}"
+        empty_notice: "Saved phrase {{number}} is empty. Write it under Settings → \"Saved phrases\"."
 
     experimental_features:
         notice: "These features are still being tried out. Each one is off until you turn it on here, and only the ones you turn on run. They may change or go away in a later version. If something goes wrong, turn the feature off again."
@@ -1309,6 +1333,13 @@ config_page:
                 page:
                     label: "Talk AI page"
                     desc: "The page added under \"Voice and reading\" in the menu, where you choose whom to talk with and start a conversation."
+            saved_phrases:
+                label: "Saved phrases"
+                lead: "Settings gain a \"Saved phrases\" page, where you write up to 8 phrases and give each a hotkey."
+                desc: "Send a phrase you use often with one key, or from the hexagram overlay's panel. It is translated, sent to the chatbox and read aloud like text you type. This feature is still being tested."
+                page:
+                    label: "Saved phrases page"
+                    desc: "The page added under \"Voice and reading\" in the menu, where you write the phrases and their keys."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
@@ -2115,6 +2146,7 @@ voice_ui:
     rvc_highpass_on: "on"
     rvc_highpass_off: "off"
     rvc_index_required: "A retrieval index is required when the blend is greater than 0."
+
 quick_chat:
     label: "Open quick chat"
     message: "Message"
@@ -3208,6 +3240,9 @@ companion:
     open_settings: "Open settings"
     close: "Close"
     handle: "Open the control panel"
+    # The saved phrases (#445) under the switches: each button sends its phrase.
+    saved_phrases: "Saved phrases"
+    saved_phrase_send: "Send saved phrase {{number}}: {{text}}"
     # The tray menu reads on its own (#1234): the main switch it turns on and off, by its name there.
     menu_start: "Turn on Mic input"
     menu_stop: "Turn off Mic input"

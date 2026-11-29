@@ -20,13 +20,13 @@ test("an answer settles the request that names it, once, and only for its endpoi
     const { timers, waits } = manualTimers(), requests = createInFlightRequests(timers);
     const first = requests.begin("a", "/set/data/osc_port"), second = requests.begin("b", "/set/data/osc_port");
     assert.deepEqual(waits(), [REQUEST_REPLY_WAIT_MS, REQUEST_REPLY_WAIT_MS]);
-    assert.equal(requests.receive({ endpoint: "/get/data/osc_port", status: 200, result: 1, request_id: "a" }), false);
-    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 348, request_id: "a" }), false, "a log answers nothing");
-    for (const status of [399, 600, 700]) assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status, request_id: "a" }), false, String(status));
-    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 200, result: 1 }), false);
-    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 400, result: { error_code: "X" }, request_id: "b" }), true);
-    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 200, result: 2, request_id: "a" }), true);
-    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 200, result: 3, request_id: "a" }), false);
+    assert.equal(requests.receive({ endpoint: "/get/data/osc_port", status: 200, result: 1, request_id: "a" }), null);
+    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 348, request_id: "a" }), null, "a log answers nothing");
+    for (const status of [399, 600, 700]) assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status, request_id: "a" }), null, String(status));
+    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 200, result: 1 }), null);
+    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 400, result: { error_code: "X" }, request_id: "b" }), "notify");
+    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 200, result: 2, request_id: "a" }), "notify");
+    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 200, result: 3, request_id: "a" }), null);
     assert.deepEqual(await first.reply, { ok: true, endpoint: "/set/data/osc_port", status: 200, result: 2 });
     assert.deepEqual(await second.reply, { ok: false, reason: "refused", endpoint: "/set/data/osc_port", status: 400, result: { error_code: "X" } });
     assert.deepEqual(waits(), [], "an answered request leaves no timer");
@@ -38,7 +38,7 @@ test("a request ends without an answer when its wait runs out, when it is ended,
     const late = requests.begin("late", "/x", 10);
     fire();
     assert.deepEqual(await late.reply, { ok: false, reason: "unconfirmed" });
-    assert.equal(requests.receive({ endpoint: "/x", status: 200, request_id: "late" }), false, "a late answer settles nothing");
+    assert.equal(requests.receive({ endpoint: "/x", status: 200, request_id: "late" }), null, "a late answer settles nothing");
     const unsent = requests.begin("unsent", "/x");
     unsent.end("not_sent");
     unsent.end("unconfirmed");
@@ -53,7 +53,7 @@ test("a request begun again under a request_id still waiting is the one its answ
     const { timers } = manualTimers(), requests = createInFlightRequests(timers);
     const first = requests.begin("same", "/x"), second = requests.begin("same", "/x");
     first.end("not_sent");
-    assert.equal(requests.receive({ endpoint: "/x", status: 200, result: "two", request_id: "same" }), true);
+    assert.equal(requests.receive({ endpoint: "/x", status: 200, result: "two", request_id: "same" }), "notify");
     assert.deepEqual(await second.reply, { ok: true, endpoint: "/x", status: 200, result: "two" });
     assert.deepEqual(await first.reply, { ok: false, reason: "not_sent" });
 });
@@ -75,4 +75,16 @@ test("without timers of its own, a request waits on the page's timers, and an an
     } finally {
         vi.useRealTimers();
     }
+});
+
+// #1328: the answer tells the receive routes who says a refusal of the request that asked.
+test("an answer gives the error policy of the request it settled", () => {
+    const { timers } = manualTimers(), requests = createInFlightRequests(timers);
+    requests.begin("plain", "/x");
+    requests.begin("field", "/x", undefined, "inline");
+    requests.begin("quiet", "/x", undefined, "silent");
+    assert.equal(requests.receive({ endpoint: "/x", status: 400, request_id: "field" }), "inline");
+    assert.equal(requests.receive({ endpoint: "/x", status: 400, request_id: "quiet" }), "silent");
+    assert.equal(requests.receive({ endpoint: "/x", status: 400, request_id: "plain" }), "notify");
+    assert.equal(requests.receive({ endpoint: "/x", status: 400, request_id: "field" }), null, "once");
 });

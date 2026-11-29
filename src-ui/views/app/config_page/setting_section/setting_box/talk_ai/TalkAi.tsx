@@ -195,7 +195,6 @@ const LocalUrlRow = () => {
         variable: currentTalkAiLocalUrl.data,
         state: currentTalkAiLocalUrl.state,
         setFunction: setTalkAiLocalUrl,
-        endpoint: "/set/data/talk_ai_local_url",
     });
     return <EntryWithSaveButtonContainer
         setting_id="talk_ai.local_url"

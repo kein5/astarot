@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { generateLocalizedDocumentUrl } from "@ui_configs";
 import { useI18n } from "@useI18n";
+import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
@@ -104,7 +105,7 @@ export const RecognitionFixController = () => {
         } else if (refused) {
             setWaiting(null);
             showNotification_Error(refused === "model_target_busy" ? t("recognition_fix.server_running")
-                : t(`model_downloads.errors.${refused}`, { defaultValue: t("model_downloads.errors.download_failed") }), { category_id: "recognition_fix_apply" });
+                : resolveErrorText(t, refused, "model_download"), { category_id: "recognition_fix_apply" });
         }
     }, [arrived, abandoned, refused]);
 

@@ -26,6 +26,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-18 | Prepare the basic features in setup | — |
 | UC-19 | Listen to a sample of the text-to-speech voice | — |
 | UC-20 | Listen to a sample of the voice changer voice | — |
+| UC-21 | Send a saved phrase with one key | [Sending a chat message](sequences.md#チャットの送信) |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -230,6 +231,14 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - Not there yet: A bundled sample voice. An action that ends the recording early and moves on to conversion (stopping ends the whole sample).
 - Related: `/run/start_voice_audition` (`{"kind": "rvc", "entry", "source", "input", "seconds", "pitch", "index_rate"}`), `/run/stop_voice_audition`, `/get/data/voice_audition_state`, `native/core/src/controller/voice/audition.rs`, `native/voice-conversion/src/audition.rs`, `src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/VoiceAudition.tsx`, `src-ui/logics/voice/voiceAudition.ts`.
 
+## UC-21 Send a saved phrase with one key
+
+- Trigger: With the experimental feature "Saved phrases" on (Settings → "Experimental", off by default), the user presses the hotkey of one of the 8 saved phrases, or a saved phrase in the control panel of the hexagram overlay (#445). The phrases and their hotkeys are written under Settings → "Saved phrases", a page there only while the feature is on; none is there at first.
+- Main flow: The main window sends the slot's phrase as text typed in the input box is sent (UC-02): a "Sending…" line appears in the log, the text is translated, sent to the chatbox and read aloud by the switches and settings in force then. The voice changer applies to the speech only while its switch is on. Stop speech and Mute work on it as on any other speech.
+- When it cannot be sent: While the feature is off, the phrases' hotkeys are not bound, the page is not in the menu, the panel offers none, and nothing is sent; the phrases and their keys are kept. A slot without a phrase is not sent, and a notice names the slot and where to write it. While the main window cannot send typed text (before the engine is ready, while the app updates itself, while the settings are a page of the main window), nothing is sent. The control panel offers only the phrases that have words in them, and only while the hexagram overlay (an experimental feature) is on.
+- Not there yet: The playback deck's file slots (a recorded or prepared audio file played as it is) and recording a phrase's speech into such a file, from the extended plan of #445. The VR UI does not offer the phrases.
+- Related: `/get/data/saved_phrases`, `/set/data/saved_phrases`, `/set/data/hotkeys` (`saved_phrase_1` to `saved_phrase_8`), `/run/send_message_box`, `src-ui/logics/savedPhrases/savedPhrases.ts`, `src-ui/views/app/_app_controllers/SavedPhrasesController.tsx`, `src-ui/views/app/config_page/setting_section/setting_box/saved_phrases/SavedPhrases.tsx`.
+
 ---
 
 # ユースケース（日本語版）
@@ -258,6 +267,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-18 | 初期設定で基本機能を準備する | — |
 | UC-19 | 読み上げの声を試聴する | — |
 | UC-20 | ボイスチェンジャーの声を試聴する | — |
+| UC-21 | 定型文をキー1つで送る | [チャットの送信](sequences.md#チャットの送信) |
 
 ## UC-01 起動して使える状態にする
 
@@ -461,3 +471,11 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - 使えないとき: 未取得のカードには何も足さない。ピッチかインデックスの比率の値が正しくないとき、ライブの変換が動いているとき、「転送する入力」が選ばれていないとき、モニターがオフのとき、ミュート中は、ボタンの代わりに理由を1行で出す。中核は、モデルのファイルがない（`voice_audition_model_missing`）、実行環境がない（`vc_runtime_missing`）、workerがない（`vc_engine_unavailable`）、DirectMLを選んだのにその実行環境がない（`vc_directml_missing`）、マイクから録る方法がない（`voice_audition_input_unavailable`）ときも断る。マイクを開けないとき（`asr_capture_stream_create_failed`など）、開いても5秒たって音が届かないとき（`asr_capture_start_timeout`）、録った声がほとんど無音のとき（`voice_audition_recording_silent`）、workerが準備や変換に失敗したとき（`vc_gpu_unavailable`など）は、そのコードをカードに出す。
 - まだないこと: 同梱のサンプルの声。録音を途中で終えて変換に進む操作（止めると試聴ごと終わる）。
 - 関係: `/run/start_voice_audition`（`{"kind": "rvc", "entry", "source", "input", "seconds", "pitch", "index_rate"}`）、`/run/stop_voice_audition`、`/get/data/voice_audition_state`、`native/core/src/controller/voice/audition.rs`、`native/voice-conversion/src/audition.rs`、`src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/VoiceAudition.tsx`、`src-ui/logics/voice/voiceAudition.ts`。
+
+## UC-21 定型文をキー1つで送る
+
+- きっかけ: 実験的機能「定型文」（「設定」→「実験的機能」、既定はオフ）をオンにした状態で、8つある定型文のどれかのホットキーを押すか、六芒星のオーバーレイのコントロールパネルで定型文を押す（#445）。定型文とそのホットキーは、機能がオンの間だけある「設定」→「定型文」のページで書く。最初はどれも空である。
+- 主な流れ: メイン画面が、その枠の文を入力欄から送るときと同じように送る（UC-02）。ログに「送信中…」の行が出て、そのときのスイッチと設定に従って翻訳し、チャットボックスへ送り、読み上げる。ボイスチェンジャーは、そのスイッチがオンの間だけ読み上げにかかる。読み上げの停止とミュートは、ほかの読み上げと同じく効く。
+- 送れないとき: 機能がオフの間は、定型文のホットキーを登録せず、ページはメニューになく、パネルにも出さず、何も送らない。文とキーは保つ。文のない枠は送らず、どの枠かとどこで書くかをお知らせで伝える。メイン画面が入力を送れない間（中核の準備ができる前、アプリの更新中、設定がメイン画面のページになっている間）は何も送らない。コントロールパネルは文のある定型文だけを出し、六芒星のオーバーレイ（実験的機能）がオンの間だけ使える。
+- まだないこと: #445の拡張仕様にある再生デッキのファイルの枠（録った音声ファイルや用意した音声ファイルをそのまま鳴らす）と、定型文の読み上げをそのファイルに録ること。VR UIには定型文を出さない。
+- 関係: `/get/data/saved_phrases`、`/set/data/saved_phrases`、`/set/data/hotkeys`（`saved_phrase_1`〜`saved_phrase_8`）、`/run/send_message_box`、`src-ui/logics/savedPhrases/savedPhrases.ts`、`src-ui/views/app/_app_controllers/SavedPhrasesController.tsx`、`src-ui/views/app/config_page/setting_section/setting_box/saved_phrases/SavedPhrases.tsx`。
