@@ -26,6 +26,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-18 | Prepare the basic features in setup | — |
 | UC-19 | Listen to a sample of the text-to-speech voice | — |
 | UC-20 | Listen to a sample of the voice changer voice | — |
+| UC-22 | Show the app's state on your avatar and work it from the avatar | — |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -230,6 +231,14 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - Not there yet: A bundled sample voice. An action that ends the recording early and moves on to conversion (stopping ends the whole sample).
 - Related: `/run/start_voice_audition` (`{"kind": "rvc", "entry", "source", "input", "seconds", "pitch", "index_rate"}`), `/run/stop_voice_audition`, `/get/data/voice_audition_state`, `native/core/src/controller/voice/audition.rs`, `native/voice-conversion/src/audition.rs`, `src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/VoiceAudition.tsx`, `src-ui/logics/voice/voiceAudition.ts`.
 
+## UC-22 Show the app's state on your avatar and work it from the avatar
+
+- Trigger: The user turns on "Link with your avatar's parameters" on the VRChat page of Settings (#382), with an avatar that has parameters made for ASTAROT.
+- Main flow: While text to speech is heard, the avatar's speaking parameter is on and its emotion parameter is the number of the first Irodori-TTS emoji of the text, so the same emoji gives the voice and the expression. The avatar also gets whether translation is on and whether the voice changer runs. A button of the avatar's menu switches translation, text to speech or the single-line captions, or chooses the user's or the other person's language, as the main window's own controls do.
+- When it goes wrong: An avatar without the parameters ignores them. Receiving needs VRChat on the same PC and OSCQuery on; without it the buttons do nothing, while sending goes on. A language tag no language has does nothing. What an avatar sends while it loads works nothing.
+- Not here: the avatar's side (the parameters, the menu, the badges, a Prefab for them), which is to be made apart from ASTAROT. The defaults are the names such a Prefab would use.
+- Related: `/get/data/avatar_parameters`, `/set/data/avatar_parameters`, `/run/avatar_parameter_control`, OSC `/avatar/parameters/*` ([External interfaces](external-interfaces.md#アバターとの連携382)), `native/core/src/controller/avatar.rs`, `src-ui/logics/avatarParameters/avatarParameters.ts`.
+
 ---
 
 # ユースケース（日本語版）
@@ -258,6 +267,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-18 | 初期設定で基本機能を準備する | — |
 | UC-19 | 読み上げの声を試聴する | — |
 | UC-20 | ボイスチェンジャーの声を試聴する | — |
+| UC-22 | アバターのパラメーターで状態を見せ、操作する | — |
 
 ## UC-01 起動して使える状態にする
 
@@ -461,3 +471,11 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - 使えないとき: 未取得のカードには何も足さない。ピッチかインデックスの比率の値が正しくないとき、ライブの変換が動いているとき、「転送する入力」が選ばれていないとき、モニターがオフのとき、ミュート中は、ボタンの代わりに理由を1行で出す。中核は、モデルのファイルがない（`voice_audition_model_missing`）、実行環境がない（`vc_runtime_missing`）、workerがない（`vc_engine_unavailable`）、DirectMLを選んだのにその実行環境がない（`vc_directml_missing`）、マイクから録る方法がない（`voice_audition_input_unavailable`）ときも断る。マイクを開けないとき（`asr_capture_stream_create_failed`など）、開いても5秒たって音が届かないとき（`asr_capture_start_timeout`）、録った声がほとんど無音のとき（`voice_audition_recording_silent`）、workerが準備や変換に失敗したとき（`vc_gpu_unavailable`など）は、そのコードをカードに出す。
 - まだないこと: 同梱のサンプルの声。録音を途中で終えて変換に進む操作（止めると試聴ごと終わる）。
 - 関係: `/run/start_voice_audition`（`{"kind": "rvc", "entry", "source", "input", "seconds", "pitch", "index_rate"}`）、`/run/stop_voice_audition`、`/get/data/voice_audition_state`、`native/core/src/controller/voice/audition.rs`、`native/voice-conversion/src/audition.rs`、`src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/VoiceAudition.tsx`、`src-ui/logics/voice/voiceAudition.ts`。
+
+## UC-22 アバターのパラメーターで状態を見せ、操作する
+
+- きっかけ: ASTAROT用のパラメーターを持つアバターで、設定の「VRChat」のページの「アバターのパラメーターと連携する」をオンにする（#382）。
+- 主な流れ: 読み上げが聞こえている間、アバターの読み上げ中のパラメーターがオンになり、感情のパラメーターが文の最初のIrodori-TTSの絵文字の番号になる。同じ絵文字で、声と表情がそろう。翻訳がオンかどうかと、ボイスチェンジャーが動いているかどうかもアバターに送る。アバターのメニューのボタンで、メイン画面の操作と同じように、翻訳、テキスト読み上げ、一行の字幕を切り替え、自分か相手の言語を選ぶ。
+- うまくいかないとき: パラメーターのないアバターは値を無視する。受信には同じPCで動くVRChatとオンのOSCQueryが要り、ないとボタンは働かないが、送信は続く。どの言語にもない言語タグでは何もしない。アバターの読み込み中に届く値では何もしない。
+- ここにないもの: アバターの側（パラメーター、メニュー、バッジ、それらのPrefab）。ASTAROTとは別に作る。既定の名前は、そのPrefabが使う名前とする。
+- 関係: `/get/data/avatar_parameters`、`/set/data/avatar_parameters`、`/run/avatar_parameter_control`、OSCの`/avatar/parameters/*`（[外部インターフェース](external-interfaces.md#アバターとの連携382)）、`native/core/src/controller/avatar.rs`、`src-ui/logics/avatarParameters/avatarParameters.ts`。

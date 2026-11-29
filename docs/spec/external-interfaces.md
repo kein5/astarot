@@ -13,7 +13,9 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 | Send | `/chatbox/input` | `[文字列, true, 通知音]` (a string, `true`, the notification sound) | "Send message to VRChat" is on (input box and microphone), or "Send received message to VRChat" is on (speaker). An empty string is not sent |
 | Send | `/chatbox/typing` | `[真偽]` (a boolean) | The typing indicator. `true` is sent only while "Send message to VRChat" is on. `false`, which clears an indicator the app turned on, is sent even after the send setting has been turned off |
 | Receive | `/avatar/parameters/MuteSelf` | Boolean | VRC mic mute sync |
-| Receive | `/avatar/change` | — | When the avatar changes, `MuteSelf` is read again |
+| Receive | `/avatar/change` | — | When the avatar changes, `MuteSelf` is read again, and the avatar link sends all its values again |
+| Send | `/avatar/parameters/<name>` | A boolean or an integer | The avatar link is on (`AVATAR_PARAMETERS.enabled`, off by default; #382). Only a changed value is sent |
+| Receive | `/avatar/parameters/*` | A boolean, an integer or a float | The avatar link's controls are on; only the names it was given are read |
 
 - The destination is `OSC_IP_ADDRESS` and `OSC_PORT` (default `127.0.0.1:9000`). The notification sound is `NOTIFICATION_VRC_SFX`.
 - If the saved destination cannot be opened at startup (for example, a `config.json` edited by hand), the destination address is reset to `127.0.0.1` and saved, and sending and receiving start there. After initialization, `VALIDATION_CANNOT_SET_IP` is sent as a 400 notification on `/set/data/osc_ip_address`, with the address in use in `data`. If `127.0.0.1` cannot be opened either, the same notification is sent with the saved value left as it is, and nothing is sent. The Python version could not start in this case.
@@ -36,6 +38,24 @@ The points where ASTAROT exchanges data with other programs. The interface betwe
 - On `/avatar/change`, the app first mutes, then schedules a re-read. Running and waiting jobs are merged into one, and further notifications keep only the latest generation. The generation is checked before the query and before the result is applied, so a `true` that arrived later is not overwritten. On shutdown, intake is closed, waiting jobs are cancelled and the executor is shut down too. A query never recreates the discovery browser.
 - Turning sync on or off, the sync at startup and changes from reception pause and resume transcription through the same Controller lock that microphone start, stop and device changes use. Operations triggered by reception use the microphone operation queue. The microphone lock is not held while waiting for a query. While the state is unknown, such as at startup or right after sync is turned on, transcription is also paused and delivery of results stops.
 - The sent text has no length limit and is not split. Handling VRChat's limits is listed in the [open issues](open-issues.md).
+
+### The avatar link (#382)
+
+`native/core/src/controller/avatar.rs`. Avatar parameters between ASTAROT and the user's own avatar, set on the VRChat page of Settings ("Avatar parameters", in "More settings"). It is off by default, and each part has a switch of its own (`speech`, `state`, `controls`) and a parameter name for each value ([UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)). A name is below `/avatar/parameters/`; an empty name turns that value off.
+
+| Part | Default name | Type | Value |
+|---|---|---|---|
+| Speech | `ASTAROT/Speaking` | Bool | On while text to speech is heard: from its first audio until the speech ends, also through the voice changer |
+| Speech | `ASTAROT/Emotion` | Int | The place of the first Irodori-TTS emoji of the spoken text in its list (`EMOJIS`, 1 to 39, from Irodori-TTS-500M-v2's `EMOJI_ANNOTATIONS.md`), 0 without one and while nothing is heard. The original text is read first, then the translation |
+| State | `ASTAROT/Translating` | Bool | The translation switch is on |
+| State | `ASTAROT/RVC` | Bool | The voice changer (RVC) runs |
+| Controls | `ASTAROT/Toggle/Translation`, `ASTAROT/Toggle/TTS`, `ASTAROT/Toggle/Captions` | Bool or int (a float from 0.5) | Switches translation, text to speech or the single-line captions in VR |
+| Controls | `ASTAROT/Lang/Mine/<tag>`, `ASTAROT/Lang/Theirs/<tag>` | Bool or int | Chooses the user's language, or the other person's first language, of the preset in use. `<tag>` is a BCP-47 tag (`ja-JP`, `en-US`) as the transcription languages list them |
+
+- The link looks at the app's state every 100 ms while it is on (every 500 ms while it is off) and sends a value only when it changes. After `/avatar/change` it sends every value again, as VRChat sets a new avatar's parameters to their defaults. A part turned off, a renamed parameter, the link turned off and the end of the run reset what had been sent (false, 0) once. Values go to the OSC destination; nothing is sent while there is no OSC link.
+- A control acts when its value goes from off to on (a button of the avatar's menu): once per press, however long it is held. The first value of a name after the start counts as a press when it is on. For 2 seconds after `/avatar/change`, values only set where the buttons start, so what an avatar sends as it loads works nothing. The core tells the main window with `/run/avatar_parameter_control` (`{"action": "toggle_translation" | "toggle_tts" | "toggle_captions"}`, or `{"action": "your_language" | "target_language", "language": <tag>}`), and the main window runs the same switch or language choice as its own controls, with their checks and notices. Other windows hear the notification and do nothing. A tag no language has does nothing.
+- Receiving needs the conditions of receiving above (VRChat on this PC, OSCQuery on). One target hears every avatar parameter; it is not advertised, since the tree already holds `MuteSelf`. VRChat sends its avatar parameters to a service whose tree holds one of them (not checked with VRChat, #382).
+- Names are at most 64 characters of ASCII letters, digits, `_`, `-`, `.` and `/`, with no `/` at either end and no empty step; OSC's pattern characters are refused. Nothing of the link writes text, names or values to the log.
 
 ## WebSocket server
 
@@ -478,7 +498,9 @@ ASTAROTが他のプログラムとやり取りする口。UIとサイドカー�
 | 送信 | `/chatbox/input` | `[文字列, true, 通知音]` | 「VRChatにメッセージを送信する」がオン（入力欄とマイク）、または「受信したメッセージをVRChatに送信する」がオン（スピーカー）。空の文字列は送らない |
 | 送信 | `/chatbox/typing` | `[真偽]` | 入力中の表示。`true`は「VRChatにメッセージを送信する」がオンのときだけ送る。アプリがオンにした表示を消す`false`は、送信設定がオフになった後も送る |
 | 受信 | `/avatar/parameters/MuteSelf` | 真偽 | VRCマイクミュート同期 |
-| 受信 | `/avatar/change` | — | アバターが変わったら`MuteSelf`を読み直す |
+| 受信 | `/avatar/change` | — | アバターが変わったら`MuteSelf`を読み直し、アバターとの連携は全部の値を送り直す |
+| 送信 | `/avatar/parameters/<名前>` | 真偽か整数 | アバターとの連携がオンのとき（`AVATAR_PARAMETERS.enabled`、既定はオフ、#382）。変わった値だけを送る |
+| 受信 | `/avatar/parameters/*` | 真偽、整数、小数 | アバターとの連携の操作がオンのとき。付けた名前だけを読む |
 
 - 送信先は`OSC_IP_ADDRESS`と`OSC_PORT`（既定`127.0.0.1:9000`）。通知音は`NOTIFICATION_VRC_SFX`。
 - 起動時に保存済みの送信先を開けないとき（手で書き換えた`config.json`など）は、送信先のアドレスを`127.0.0.1`に戻して保存し、送信と受信をそこで始める。初期化の後に`/set/data/osc_ip_address`の400通知で`VALIDATION_CANNOT_SET_IP`を送り、`data`に使っているアドレスを入れる。`127.0.0.1`も開けないときは保存済みの値のまま同じ通知を送り、送信はしない。Python 版はこの場合に起動できなかった。
@@ -501,6 +523,24 @@ ASTAROTが他のプログラムとやり取りする口。UIとサイドカー�
 - `/avatar/change`ではまずミュートにして、再読み込みを予約する。実行中または待機中のジョブは1件にまとめ、追加の通知は最新の世代だけを保持する。問い合わせ前と結果の反映前に世代を確かめ、後から届いた`true`を上書きしない。停止時には受付を閉じ、待機中のジョブを取り消し、executorも終了する。問い合わせから探索ブラウザーを作り直すことはない。
 - 同期のオン・オフ、起動時の同期、受信による変更は、マイクの開始・停止・デバイス変更と共通のControllerロックを通して一時停止・再開する。受信からの操作はマイク操作キューを使う。問い合わせを待つ間はマイクのロックを保持しない。起動時や同期をオンにした直後など状態が不明な間も、文字起こしを一時停止して結果の配送を止める。
 - 送る文の長さに上限や分割の処理はない。VRChat側の制限への対応は[未決事項](open-issues.md)にある。
+
+### アバターとの連携（#382）
+
+`native/core/src/controller/avatar.rs`。ASTAROTと利用者自身のアバターの間のアバターパラメーター。設定の「VRChat」のページ（「詳細設定」の中の「アバターのパラメーター」）で設定する。既定はオフで、部分ごとのスイッチ（`speech`、`state`、`controls`）と、値ごとのパラメーターの名前を持つ（[UC-22](use-cases.md#uc-22-アバターのパラメーターで状態を見せ操作する)）。名前は`/avatar/parameters/`の下で、空の名前はその値を止める。
+
+| 部分 | 既定の名前 | 型 | 値 |
+|---|---|---|---|
+| 読み上げ | `ASTAROT/Speaking` | 真偽 | 読み上げが聞こえている間オン。最初の音から読み上げの終わりまでで、ボイスチェンジャーを通すときも同じ |
+| 読み上げ | `ASTAROT/Emotion` | 整数 | 読み上げる文の最初のIrodori-TTSの絵文字が、その一覧（`EMOJIS`、1〜39。Irodori-TTS-500M-v2の`EMOJI_ANNOTATIONS.md`）の何番目か。絵文字がないときと何も聞こえていない間は0。元の文を先に、次に訳文を見る |
+| 状態 | `ASTAROT/Translating` | 真偽 | 翻訳のスイッチがオン |
+| 状態 | `ASTAROT/RVC` | 真偽 | ボイスチェンジャー（RVC）が動いている |
+| 操作 | `ASTAROT/Toggle/Translation`、`ASTAROT/Toggle/TTS`、`ASTAROT/Toggle/Captions` | 真偽か整数（小数は0.5から） | 翻訳、テキスト読み上げ、VRの一行の字幕を切り替える |
+| 操作 | `ASTAROT/Lang/Mine/<タグ>`、`ASTAROT/Lang/Theirs/<タグ>` | 真偽か整数 | 使っているプリセットの自分の言語か、相手の1つ目の言語を選ぶ。`<タグ>`は音声認識の言語一覧にあるBCP-47のタグ（`ja-JP`、`en-US`） |
+
+- 連携は、オンの間は100ミリ秒ごと（オフの間は500ミリ秒ごと）にアプリの状態を見て、値が変わったときだけ送る。`/avatar/change`の後は全部の値を送り直す。VRChatは新しいアバターのパラメーターを既定の値にするためである。部分をオフにしたとき、名前を変えたとき、連携をオフにしたとき、実行の終わりには、送っていた値を1回だけ戻す（false、0）。値はOSCの送信先に送り、OSCのつながりがない間は何も送らない。
+- 操作は、値がオフからオンになったときに働く（アバターのメニューのボタン）。押し続けても1回だけである。起動後に名前ごとに最初に届いた値は、オンなら押したことになる。`/avatar/change`の後の2秒間は、値をボタンの始まりとして覚えるだけで、アバターの読み込み中に届く値では何もしない。中核は`/run/avatar_parameter_control`（`{"action": "toggle_translation" | "toggle_tts" | "toggle_captions"}`、または`{"action": "your_language" | "target_language", "language": <タグ>}`）でメイン画面に伝え、メイン画面が自分の操作と同じスイッチや言語の選択を、その確認とお知らせごと動かす。ほかのウィンドウは通知を受けても何もしない。どの言語にもないタグでは何もしない。
+- 受信には上の受信の条件（お使いのPCで動くVRChat、OSCQueryがオン）が要る。1つの受け口が全部のアバターパラメーターを受ける。木にはすでに`MuteSelf`があるので、この受け口は公開しない。VRChatは、木にアバターパラメーターのどれかを持つサービスに送る（VRChatでは確かめていない、#382）。
+- 名前は64文字までで、英字、数字、`_`、`-`、`.`、`/`だけを使い、両端に`/`を置かず、空の段を作らない。OSCのパターンの文字は断る。連携は、文、名前、値をログに書かない。
 
 ## WebSocketサーバー
 
