@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { hooks, loadModule, find, findIn, componentName, draw as drawElement, fieldOf, stubGlobals, eventTarget, unchecked } from "../../../../../../logics/test/hookHarness.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
 import type { StdoutResult } from "../../../../../../logics/common/useStdoutToPython.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 
 const draftPath = "../../../../../../logics/voice/useSettingsDraft.tsx";
 const importsPath = "../../../../../../../logics/voice/useSettingsDraft";
@@ -38,13 +37,13 @@ async function setup(context: TestContext, kind: "word" | "message") {
     if (kind === "word") {
         const state = { currentMicWordFilterList: saved, setMicWordFilterList: send,
             updateMicWordFilterList: (fn: (current: typeof saved) => unknown) => { saved.data = fn(saved); saved.state = "ok"; } };
-        const { WordFilter } = await loadModule<typeof import("./word_filter/WordFilter.tsx")>(new URL("./word_filter/WordFilter.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
+        const { WordFilter } = await loadModule<typeof import("./word_filter/WordFilter.tsx")>(new URL("./word_filter/WordFilter.tsx", import.meta.url), runtime, { "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
             ...common, "@logics_configs": { useTranscription: () => state },
             "@store": { useStore_IsOpenedMicWordFilterList: () => ({ currentIsOpenedMicWordFilterList: { data: true }, updateIsOpenedMicWordFilterList() {} }) },
         });
         draw = () => runtime.render(WordFilter, {});
     } else {
-        const { MessageFormat } = await loadModule<typeof import("./message_format/MessageFormat.tsx")>(new URL("./message_format/MessageFormat.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
+        const { MessageFormat } = await loadModule<typeof import("./message_format/MessageFormat.tsx")>(new URL("./message_format/MessageFormat.tsx", import.meta.url), runtime, { "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
             ...common, "react-i18next": { useTranslation: () => ({ t: (key: string) => key }) },
             "@store": { useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: false } }) },
             "@logics_configs": {}, "@common_components": { ResetButton: "reset" },

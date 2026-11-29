@@ -1,7 +1,7 @@
 import { atom, useAtom, useStore } from "jotai";
 import { useCallback } from "react";
 import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { sameValue } from "../common/polledState.ts";
 import type { AsrProfile } from "../main/setupNeeds.ts";
 
@@ -155,14 +155,15 @@ export const useSpeechServers = () => {
         atoms.set(buildsAtom, { cpu_build: null, gpu_build: null });
     }, [atoms]);
     // data: what the page sends; a settings form sends its draft as it is.
-    const send = useCallback(async (endpoint: string, data?: SpeechServerRequestData | null): Promise<StdoutResult> => {
+    // `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327).
+    const send = useCallback(async (endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<StdoutResult> => {
         if (!["/get/data/speech_server_state", "/get/data/speech_server_devices"].includes(endpoint)) setError(null);
         if (["/run/start_speech_server", "/run/stop_speech_server"].includes(endpoint)) {
             const known = servers.find(name => name === data?.profile);
             const generation = (known ? atoms.get(stateAtom)[known]?.generation : undefined) ?? -1;
             atoms.set(pendingAtom, { ...atoms.get(pendingAtom), [`${data?.profile}`]: { generation } });
         }
-        const response = await asyncStdoutToPython(endpoint, data);
+        const response = await (write ? asyncStdoutToPython(endpoint, data, undefined, undefined, write) : asyncStdoutToPython(endpoint, data));
         if (response === false) updateError("backend_unavailable");
         return response;
     }, [atoms, setError, updateError]);

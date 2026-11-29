@@ -12,7 +12,6 @@ import type { SaveButtonLogicOptions } from "./config_page_setter/useSettingsLog
 import type { SettingsDraftOptions } from "../voice/useSettingsDraft.tsx";
 import type { EntryProps } from "../../views/app/config_page/setting_section/setting_box/_components/_atoms/_entry/_Entry.tsx";
 import type { EntryWithSaveButtonProps } from "../../views/app/config_page/setting_section/setting_box/_components/entry_with_save_button/EntryWithSaveButton.tsx";
-import * as fieldErrors from "./fieldErrors.ts";
 import * as fieldChecks from "./fieldChecks.ts";
 
 
@@ -32,13 +31,13 @@ const obsNumeric = [
 ] satisfies [string, string, number, number][];
 const box = "../../views/app/config_page/setting_section/setting_box/";
 async function settingsHarness({ host = "127.0.0.1" } = {}) {
-    const runtime = hooks(), drafts: unknown[] = [], sent: [string, unknown][] = [], copied: string[] = [],
+    const runtime = hooks(), drafts: unknown[] = [], sent: [string, unknown, unknown?][] = [], copied: string[] = [],
         ipc: [string, unknown][] = [], notices: string[] = [], dialogs: boolean[] = [];
     let saveOptions: SaveButtonLogicOptions | undefined, draftOptions: SettingsDraftOptions<unknown> | undefined;
     const advanced: Record<string, unknown> = {};
     for (const name of ["OscPort", "WebsocketPort", "ObsBrowserSourcePort", "RvcBlockMs", ...obsNumeric.map(([name]) => `ObsBrowserSource${name}`)]) {
         advanced[`current${name}`] = { state: "ok", data: 2231 };
-        advanced[`set${name}`] = (value: unknown) => sent.push([name, value]);
+        advanced[`set${name}`] = (value: unknown, write?: unknown) => sent.push(write === undefined ? [name, value] : [name, value, write]);
     }
     Object.assign(advanced, {
         currentWebsocketHost: { data: host }, currentWebsocketAuthToken: { data: "test+token&あ" },
@@ -55,7 +54,6 @@ async function settingsHarness({ host = "127.0.0.1" } = {}) {
         "../../../../../../logics/configs/obsBrowserSourceUrl": { buildObsBrowserSourceUrl, buildWebsocketUrl },
         "../../../../../../logics/configs/logDestination": {},
         "../../../../../../logics/configs/networkPortInput": { parsePortInput, PORT_INPUT_LIMITS },
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../../../../../../logics/configs/fieldChecks.ts": fieldChecks,
         "../../../../../../logics/configs/rvcBlockChoices": { rvcBlockChoiceId, rvcBlockChoices },
         // A minimal draft: the saved pair, edited in place, submitted through the given write.
@@ -120,9 +118,10 @@ test("all three production port fields enforce range and send numeric IPC values
         assert.deepEqual(s.drafts, []);
         for (const value of ["", "1", "65535"]) row.props.onChangeFunction(value);
         assert.deepEqual(s.drafts, ["", "1", "65535"]);
-        s.saveOptions.setFunction("80");
-        assert.equal(s.sent.at(-1)?.[1], 80);
-        s.saveOptions.setFunction("");
+        // The port's own write hands its policy on to the setter (#1328).
+        s.saveOptions.setFunction("80", { errorPolicy: "inline" });
+        assert.deepEqual(s.sent.at(-1)?.slice(1), [80, { errorPolicy: "inline" }]);
+        s.saveOptions.setFunction("", { errorPolicy: "inline" });
         assert.equal(s.sent.at(-1)?.[1], null); // backend returns existing localized invalid-port error
     }
 });

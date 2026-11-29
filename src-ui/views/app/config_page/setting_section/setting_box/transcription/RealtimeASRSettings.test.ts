@@ -5,7 +5,6 @@ import { hooks, loadModule, find, findIn, nodesIn, isRecord, stubGlobals, compon
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
 import * as vocabularyTerms from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { RealtimeAsrSettings } from "../../../../../../logics/transcription/useRealtimeASR.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
 import { readLocale, textAt } from "../../../../../../logics/test/locales.ts";
 
@@ -70,7 +69,7 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
         updateError: error => { asr.error = error; },
     };
     const speech = { settings: models && { profiles: { asr: models.asr } }, state: {}, send: () => {} };
-    const { RealtimeASRSettings } = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    const { RealtimeASRSettings } = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
@@ -96,7 +95,6 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
         "../../../../../../logics/voice/useSettingsDraft": draftHooks,
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../_components/form_row/FormRow": { FormRow: "form-row" },
         "../_components/hint/HintCheck": { HintCheck: "hint-check" },
         "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
