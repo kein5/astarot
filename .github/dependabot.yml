@@ -80,5 +80,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 14
+    # Every action update in one group, so that a week's updates come together and the CI runs
+    # once for them (decision 16 of #1541).
+    groups:
+      github-actions:
+        patterns: ["*"]
     commit-message:
       prefix: ci

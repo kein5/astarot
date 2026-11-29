@@ -72,6 +72,14 @@ class DependabotDirectoryTests(unittest.TestCase):
             with self.subTest(action=folder):
                 self.assertTrue(any(fnmatch.fnmatchcase(folder, pattern) for pattern in directories), folder)
 
+    def test_every_action_update_goes_to_one_group(self):
+        # A week's action updates come together (decision 16 of #1541).
+        text = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+        entry = re.search(r"- package-ecosystem: github-actions\n(.*?)(?=\n  - package-ecosystem:|\Z)", text, re.S).group(1)
+        groups = re.findall(r"^      ([\w-]+):\n        patterns: \[(.*?)\]", entry, re.M)
+        self.assertEqual([(name, [item.strip().strip('"') for item in patterns.split(",")]) for name, patterns in groups],
+                         [("github-actions", ["*"])])
+
 
 if __name__ == "__main__":
     unittest.main()
