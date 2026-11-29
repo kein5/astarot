@@ -91,8 +91,9 @@ fn window_rect(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
     (w > 0 && h > 0).then_some((rect.left, rect.top, w, h))
 }
 
-fn os_error(operation: &str) -> Failure {
-    Failure::new("OSError", format!("{operation} failed"))
+/// A GDI call failed: the call's name.
+fn os_error(operation: &'static str) -> Failure {
+    Failure::new("ocr.capture.window", operation)
 }
 
 /// The window's own content into an offscreen bitmap; every handle is released.
@@ -110,7 +111,7 @@ fn print_window(hwnd: HWND, width: i32, height: i32) -> Result<BgrImage, Failure
 
 fn capture_bitmap(source: HDC, width: i32, height: i32, draw: impl FnOnce(HDC) -> bool) -> Result<BgrImage, Failure> {
     if width <= 0 || height <= 0 || u64::from(width as u32) * u64::from(height as u32) > 34_000_000 {
-        return Err(Failure::new("ValueError", "Unsupported capture dimensions"));
+        return Err(Failure::new("ocr.capture.window", "dimensions_unsupported"));
     }
     unsafe {
         let memory = CreateCompatibleDC(Some(source));
@@ -144,7 +145,7 @@ fn capture_bitmap(source: HDC, width: i32, height: i32, draw: impl FnOnce(HDC) -
                 let got = GetDIBits(memory, bitmap, 0, height as u32, Some(buffer.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
                 if got == height {
                     let data = buffer.as_chunks::<4>().0.iter().flat_map(|px| [px[0], px[1], px[2]]).collect();
-                    BgrImage::new(width as usize, height as usize, data).map_err(|error| Failure::new("ValueError", error.to_string()))
+                    BgrImage::new(width as usize, height as usize, data).map_err(|_| Failure::new("ocr.capture.window", "image_invalid"))
                 } else {
                     Err(os_error("GetDIBits"))
                 }
