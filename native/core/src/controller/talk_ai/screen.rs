@@ -46,6 +46,7 @@ struct NativeMonitor(MonitorCapture);
 use astarot_ocr_runtime::capture::hwnd::MonitorCapture;
 #[cfg(target_os = "linux")]
 use astarot_ocr_runtime::capture::x11::MonitorCapture;
+use crate::config::keys;
 
 #[cfg(any(windows, target_os = "linux"))]
 impl Reader for NativeMonitor {
@@ -94,13 +95,13 @@ impl Settings {
         Self {
             interval: Duration::from_millis(
                 core.config()
-                    .get("TALK_AI_SCREEN_INTERVAL_MS")
+                    .read_json(keys::TALK_AI_SCREEN_INTERVAL_MS)
                     .as_u64()
                     .unwrap_or(1000),
             ),
             edge: core
                 .config()
-                .get("TALK_AI_SCREEN_LONG_EDGE")
+                .read_json(keys::TALK_AI_SCREEN_LONG_EDGE)
                 .as_u64()
                 .unwrap_or(1024) as usize,
         }
@@ -108,7 +109,7 @@ impl Settings {
 }
 
 pub(super) fn detail(core: &Core) -> ImageDetail {
-    match core.config().get_str("TALK_AI_SCREEN_DETAIL").as_str() {
+    match core.config().read(keys::TALK_AI_SCREEN_DETAIL).as_str() {
         "low" => ImageDetail::Low,
         "high" => ImageDetail::High,
         _ => ImageDetail::Auto,
@@ -280,9 +281,9 @@ fn jpeg(frame: BgrImage, max_edge: usize) -> Result<Vec<u8>, &'static str> {
 
 pub(super) fn add(b: &mut Builder<'_>) {
     for (name, key) in [
-        ("talk_ai_screen_interval_ms", "TALK_AI_SCREEN_INTERVAL_MS"),
-        ("talk_ai_screen_long_edge", "TALK_AI_SCREEN_LONG_EDGE"),
-        ("talk_ai_screen_detail", "TALK_AI_SCREEN_DETAIL"),
+        ("talk_ai_screen_interval_ms", keys::TALK_AI_SCREEN_INTERVAL_MS.as_json()),
+        ("talk_ai_screen_long_edge", keys::TALK_AI_SCREEN_LONG_EDGE.as_json()),
+        ("talk_ai_screen_detail", keys::TALK_AI_SCREEN_DETAIL.as_json()),
     ] {
         b.get(&format!("/get/data/{name}"), OPEN, key);
         b.with(&format!("/set/data/{name}"), OPEN, move |core, data| {

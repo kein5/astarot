@@ -33,6 +33,7 @@ use astarot_speech_server::{Profile, bundle};
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::config::keys;
 
 /// The report's format, raised when a field changes meaning.
 pub const SCHEMA: u64 = 1;
@@ -468,8 +469,8 @@ impl Core {
             app_version: self.config().environment().version.clone(),
             builds,
             environment,
-            speech_settings: self.config().get("SPEECH_SERVER_SETTINGS"),
-            translation_devices: self.config().get("SELECTABLE_COMPUTE_DEVICE_LIST"),
+            speech_settings: self.config().read_json(keys::SPEECH_SERVER_SETTINGS),
+            translation_devices: self.config().read_json(keys::SELECTABLE_COMPUTE_DEVICE_LIST),
             busy,
         }
     }

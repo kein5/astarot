@@ -19,8 +19,8 @@
 //! A test checks that every key is in exactly one group, of the kind its schema entry says, and
 //! that every default is of the type its handle names. A value in memory has passed its key's
 //! check (or was stored by the core itself), so it is of that type; [`SettingValue::from_stored`]
-//! still gives a value for anything else, the one the untyped readers gave ([`Config::get_bool`]:
-//! `false`, [`Config::get_str`]: `""`).
+//! still gives a value for anything else, the one the untyped readers gave (`false` for a switch,
+//! `""` for a name).
 
 use super::{Config, Invalid};
 use serde_json::{Map, Value, json};
@@ -154,6 +154,12 @@ impl<T> Setting<T> {
     pub const fn name(&self) -> &'static str {
         self.name
     }
+
+    /// The same key, as the JSON it is stored as: for a list of keys of different types that are
+    /// only read and answered as they are.
+    pub const fn as_json(self) -> Setting<Value> {
+        Setting::new(self.name)
+    }
 }
 
 impl<T> Clone for Setting<T> {
@@ -175,6 +181,8 @@ impl<T> PartialEq for Setting<T> {
         self.name == other.name
     }
 }
+
+impl<T> Eq for Setting<T> {}
 
 /// What a group of keys holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +225,11 @@ impl Config {
     /// Stores a value the core worked out itself, without the check ([`Config::put`]).
     pub fn store_computed<T: SettingValue>(&self, setting: Setting<T>, value: T) {
         self.put(setting.name, value.to_stored());
+    }
+
+    /// [`Config::store_computed`] with the value as JSON: a list or an object the core built.
+    pub fn store_json<T>(&self, setting: Setting<T>, value: Value) {
+        self.put(setting.name, value);
     }
 }
 

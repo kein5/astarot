@@ -10,6 +10,7 @@ use astarot_talk_ai::{
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use crate::config::{Setting, keys};
 
 mod audio;
 mod screen;
@@ -130,10 +131,10 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         return Reply::conflict("talk_already_running");
     }
 
-    let provider = core.config().get("TALK_AI_PROVIDER");
+    let provider = core.config().read_json(keys::TALK_AI_PROVIDER);
     let local = provider == "vllm_omni";
     let url = if local {
-        core.config().get("TALK_AI_LOCAL_URL")
+        core.config().read_json(keys::TALK_AI_LOCAL_URL)
     } else {
         json!(core.services().talk_ai.cloud_url)
     };
@@ -233,9 +234,9 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     ok(session.status())
 }
 
-fn store(core: &Core, key: &str, data: &Value) -> Reply {
+fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
-    match core.config().set(key, data.clone()) {
+    match core.config().write_json(key, data.clone()) {
         Ok(value) => {
             session.stop();
             ok(value)
@@ -264,16 +265,16 @@ fn set_key(core: &Core, data: &Value) -> Reply {
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
         { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
-        { "id": "vllm_omni", "name": "vLLM-Omni", "vision": false, "cloud": false, "destination": core.config().get("TALK_AI_LOCAL_URL"),
+        { "id": "vllm_omni", "name": "vLLM-Omni", "vision": false, "cloud": false, "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
           "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }
     ])));
-    b.get("/get/data/talk_ai_provider", OPEN, "TALK_AI_PROVIDER");
-    b.get("/get/data/talk_ai_local_url", OPEN, "TALK_AI_LOCAL_URL");
+    b.get("/get/data/talk_ai_provider", OPEN, keys::TALK_AI_PROVIDER);
+    b.get("/get/data/talk_ai_local_url", OPEN, keys::TALK_AI_LOCAL_URL);
     b.with("/set/data/talk_ai_provider", OPEN, |core, data| {
-        store(core, "TALK_AI_PROVIDER", data)
+        store(core, keys::TALK_AI_PROVIDER, data)
     });
     b.with("/set/data/talk_ai_local_url", OPEN, |core, data| {
-        store(core, "TALK_AI_LOCAL_URL", data)
+        store(core, keys::TALK_AI_LOCAL_URL, data)
     });
     b.with("/get/data/talk_ai_auth_key", OPEN, |core, _| match core.config().secret(SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(SECRET) })),

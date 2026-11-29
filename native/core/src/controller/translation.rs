@@ -39,6 +39,7 @@ use std::time::{Duration, Instant};
 use astarot_translation::http::Transport;
 use astarot_translation::prompt::HistoryItem;
 use astarot_translation::providers::{self as providers, deepl, Access, Endpoints, Provider};
+use crate::config::{Setting, keys};
 
 // ------------------------------------------------------------------------- local translation
 
@@ -250,8 +251,8 @@ struct KeySpec {
     invalid: UiErrorCode,
     failed: UiErrorCode,
     model_invalid: UiErrorCode,
-    list: &'static str,
-    selected: &'static str,
+    list: Setting<Vec<Value>>,
+    selected: Setting<Option<String>>,
 }
 
 const KEY_PROVIDERS: [KeySpec; 5] = [
@@ -264,8 +265,8 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         invalid: UiErrorCode::AuthPlamoLength,
         failed: UiErrorCode::AuthPlamoFailed,
         model_invalid: UiErrorCode::ModelPlamoInvalid,
-        list: "SELECTABLE_PLAMO_MODEL_LIST",
-        selected: "SELECTED_PLAMO_MODEL",
+        list: keys::SELECTABLE_PLAMO_MODEL_LIST,
+        selected: keys::SELECTED_PLAMO_MODEL,
     },
     KeySpec {
         provider: Provider::Gemini,
@@ -276,8 +277,8 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         invalid: UiErrorCode::AuthGeminiLength,
         failed: UiErrorCode::AuthGeminiFailed,
         model_invalid: UiErrorCode::ModelGeminiInvalid,
-        list: "SELECTABLE_GEMINI_MODEL_LIST",
-        selected: "SELECTED_GEMINI_MODEL",
+        list: keys::SELECTABLE_GEMINI_MODEL_LIST,
+        selected: keys::SELECTED_GEMINI_MODEL,
     },
     KeySpec {
         provider: Provider::OpenAi,
@@ -288,8 +289,8 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         invalid: UiErrorCode::AuthOpenaiInvalid,
         failed: UiErrorCode::AuthOpenaiFailed,
         model_invalid: UiErrorCode::ModelOpenaiInvalid,
-        list: "SELECTABLE_OPENAI_MODEL_LIST",
-        selected: "SELECTED_OPENAI_MODEL",
+        list: keys::SELECTABLE_OPENAI_MODEL_LIST,
+        selected: keys::SELECTED_OPENAI_MODEL,
     },
     KeySpec {
         provider: Provider::Groq,
@@ -300,8 +301,8 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         invalid: UiErrorCode::AuthGroqInvalid,
         failed: UiErrorCode::AuthGroqFailed,
         model_invalid: UiErrorCode::ModelGroqInvalid,
-        list: "SELECTABLE_GROQ_MODEL_LIST",
-        selected: "SELECTED_GROQ_MODEL",
+        list: keys::SELECTABLE_GROQ_MODEL_LIST,
+        selected: keys::SELECTED_GROQ_MODEL,
     },
     KeySpec {
         provider: Provider::OpenRouter,
@@ -312,36 +313,36 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
         invalid: UiErrorCode::AuthOpenrouterInvalid,
         failed: UiErrorCode::AuthOpenrouterFailed,
         model_invalid: UiErrorCode::ModelOpenrouterInvalid,
-        list: "SELECTABLE_OPENROUTER_MODEL_LIST",
-        selected: "SELECTED_OPENROUTER_MODEL",
+        list: keys::SELECTABLE_OPENROUTER_MODEL_LIST,
+        selected: keys::SELECTED_OPENROUTER_MODEL,
     },
 ];
 
 /// The model list, the selection and the model error of a provider (`_resolveEngineSpec`).
-fn model_keys(provider: Provider) -> Option<(&'static str, &'static str, UiErrorCode)> {
+fn model_keys(provider: Provider) -> Option<(Setting<Vec<Value>>, Setting<Option<String>>, UiErrorCode)> {
     if let Some(spec) = KEY_PROVIDERS.iter().find(|s| s.provider == provider) {
         return Some((spec.list, spec.selected, spec.model_invalid));
     }
     match provider {
         Provider::OpenAiCompatible => Some((
-            "SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST",
-            "SELECTED_OPENAI_COMPATIBLE_MODEL",
+            keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST,
+            keys::SELECTED_OPENAI_COMPATIBLE_MODEL,
             UiErrorCode::ModelOpenaiCompatibleInvalid,
         )),
         Provider::LmStudio => {
-            Some(("SELECTABLE_LMSTUDIO_MODEL_LIST", "SELECTED_LMSTUDIO_MODEL", UiErrorCode::ModelLmstudioInvalid))
+            Some((keys::SELECTABLE_LMSTUDIO_MODEL_LIST, keys::SELECTED_LMSTUDIO_MODEL, UiErrorCode::ModelLmstudioInvalid))
         }
-        Provider::Ollama => Some(("SELECTABLE_OLLAMA_MODEL_LIST", "SELECTED_OLLAMA_MODEL", UiErrorCode::ModelOllamaInvalid)),
+        Provider::Ollama => Some((keys::SELECTABLE_OLLAMA_MODEL_LIST, keys::SELECTED_OLLAMA_MODEL, UiErrorCode::ModelOllamaInvalid)),
         _ => None,
     }
 }
 
 /// The setting that holds the address of a provider the user runs or chooses.
-fn url_key(provider: Provider) -> Option<&'static str> {
+fn url_key(provider: Provider) -> Option<Setting<String>> {
     match provider {
-        Provider::LmStudio => Some("LMSTUDIO_URL"),
-        Provider::Ollama => Some("OLLAMA_URL"),
-        Provider::OpenAiCompatible => Some("OPENAI_COMPATIBLE_URL"),
+        Provider::LmStudio => Some(keys::LMSTUDIO_URL),
+        Provider::Ollama => Some(keys::OLLAMA_URL),
+        Provider::OpenAiCompatible => Some(keys::OPENAI_COMPATIBLE_URL),
         _ => None,
     }
 }
@@ -589,23 +590,23 @@ impl Translators {
 impl Core {
     /// Sets an engine's entry of `SELECTABLE_TRANSLATION_ENGINE_STATUS`.
     pub(crate) fn set_engine_status(&self, engine: &str, available: bool) {
-        let mut status = self.config().get("SELECTABLE_TRANSLATION_ENGINE_STATUS");
+        let mut status = self.config().read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
         if let Some(map) = status.as_object_mut() {
             map.insert(engine.to_string(), json!(available));
         }
-        self.config().put("SELECTABLE_TRANSLATION_ENGINE_STATUS", status);
+        self.config().store_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, status);
     }
 
     fn engine_status(&self, engine: &str) -> bool {
-        self.config().get("SELECTABLE_TRANSLATION_ENGINE_STATUS")[engine] == true
+        self.config().read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS)[engine] == true
     }
 
     /// Stores a model list and its selection, and tells the UI.
-    fn publish_models(&self, list: &str, selected: &str, models: &[String], choice: Option<&str>) {
-        self.config().put(list, json!(models));
-        self.config().put(selected, choice.map_or(Value::Null, |c| json!(c)));
-        self.notify(&list.to_lowercase(), self.config().get(list));
-        self.notify(&selected.to_lowercase(), self.config().get(selected));
+    fn publish_models(&self, list: Setting<Vec<Value>>, selected: Setting<Option<String>>, models: &[String], choice: Option<&str>) {
+        self.config().store_json(list, json!(models));
+        self.config().store_json(selected, choice.map_or(Value::Null, |c| json!(c)));
+        self.notify(&list.name().to_lowercase(), self.config().read_json(list));
+        self.notify(&selected.name().to_lowercase(), self.config().read_json(selected));
     }
 
     fn connect(
@@ -624,7 +625,7 @@ impl Core {
     fn set_deepl_key(&self, data: &Value) -> Reply {
         let engine = "DeepL_API";
         let key = python_str(data);
-        let current = || self.config().get("AUTH_KEYS")[engine].clone();
+        let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if ![36, 39].contains(&key.chars().count()) {
             return error(UiErrorCode::AuthDeeplLength, current());
         }
@@ -634,7 +635,7 @@ impl Core {
             return error(UiErrorCode::AuthDeeplFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
+        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::DeepL, &connected);
@@ -648,7 +649,7 @@ impl Core {
     fn set_google_cloud_key(&self, data: &Value) -> Reply {
         let engine = Provider::GoogleCloud.engine();
         let key = python_str(data).trim().to_string();
-        let current = || self.config().get("AUTH_KEYS")[engine].clone();
+        let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if key.is_empty() || key.chars().any(char::is_whitespace) {
             return error(UiErrorCode::AuthGoogleCloudInvalid, current());
         }
@@ -658,7 +659,7 @@ impl Core {
             return error(UiErrorCode::AuthGoogleCloudFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
+        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::GoogleCloud, &connected);
@@ -670,7 +671,7 @@ impl Core {
     /// Papago's Client ID (core only). Like the URL of the OpenAI-compatible endpoint, it
     /// changes only while no secret is saved: the secret is checked with the ID.
     fn set_papago_client_id(&self, data: &Value) -> Reply {
-        let current = || self.config().get("PAPAGO_CLIENT_ID");
+        let current = || self.config().read_json(keys::PAPAGO_CLIENT_ID);
         let id = match data {
             Value::String(text) => text.trim().to_string(),
             _ => return error(UiErrorCode::AuthPapagoInvalid, current()),
@@ -682,11 +683,11 @@ impl Core {
         if current() == json!(id) {
             return ok(current());
         }
-        let secret = &self.config().get("AUTH_KEYS")[Provider::Papago.engine()];
+        let secret = &self.config().read_json(keys::AUTH_KEYS)[Provider::Papago.engine()];
         if secret.as_str().is_some_and(|s| !s.is_empty()) {
             return error(UiErrorCode::CredentialReentryRequired, current());
         }
-        if self.config().set("PAPAGO_CLIENT_ID", json!(id)).is_err() {
+        if self.config().write_json(keys::PAPAGO_CLIENT_ID, json!(id)).is_err() {
             return error(UiErrorCode::AuthPapagoInvalid, current());
         }
         ok(current())
@@ -696,8 +697,8 @@ impl Core {
     fn set_papago_key(&self, data: &Value) -> Reply {
         let engine = Provider::Papago.engine();
         let secret = python_str(data).trim().to_string();
-        let current = || self.config().get("AUTH_KEYS")[engine].clone();
-        let client_id = self.config().get_str("PAPAGO_CLIENT_ID");
+        let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
+        let client_id = self.config().read(keys::PAPAGO_CLIENT_ID);
         if secret.is_empty() || secret.chars().any(char::is_whitespace) || client_id.is_empty() {
             return error(UiErrorCode::AuthPapagoInvalid, current());
         }
@@ -707,10 +708,10 @@ impl Core {
             return error(UiErrorCode::AuthPapagoFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().get_str("PAPAGO_CLIENT_ID") != client_id {
+        if self.config().read(keys::PAPAGO_CLIENT_ID) != client_id {
             return error(UiErrorCode::AuthPapagoFailed, current());
         }
-        if self.config().update_credential("AUTH_KEYS", engine, Some(&secret)).is_err() {
+        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&secret)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::Papago, &connected);
@@ -723,11 +724,11 @@ impl Core {
     fn set_registry_key(&self, spec: &KeySpec, data: &Value) -> Reply {
         let engine = spec.provider.engine();
         let key = python_str(data);
-        let current = || self.config().get("AUTH_KEYS")[engine].clone();
+        let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if !key.starts_with(spec.prefix) || key.chars().count() < spec.min_length {
             return error(spec.invalid, current());
         }
-        let previous = self.config().get(spec.selected);
+        let previous = self.config().read_json(spec.selected);
         let base = fixed_url(&self.translation.endpoints, spec.provider, &key);
         let connected = match self.connect(spec.provider, &base, Some(&key), previous.as_str()) {
             Ok(connected) => connected,
@@ -738,10 +739,10 @@ impl Core {
             }
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().get(spec.selected) != previous {
+        if self.config().read_json(spec.selected) != previous {
             return error(spec.failed, current());
         }
-        if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
+        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(spec.provider, &connected);
@@ -756,38 +757,38 @@ impl Core {
         let (_, selected, invalid) = model_keys(provider).expect("a provider with models");
         let model = python_str(data);
         let Some(mut session) = self.translation.session(provider) else {
-            return error(invalid, self.config().get(selected));
+            return error(invalid, self.config().read_json(selected));
         };
         if !self.translation.models_of(provider, &session).contains(&model) {
-            return error(invalid, self.config().get(selected));
+            return error(invalid, self.config().read_json(selected));
         }
         session.model = Some(model.clone());
-        self.config().put(selected, json!(model));
+        self.config().store_json(selected, json!(model));
         self.translation.clients.lock().unwrap().insert(provider, session);
-        ok(self.config().get(selected))
+        ok(self.config().read_json(selected))
     }
 
     /// `setOpenAICompatibleAuthKey`.
     fn set_compatible_key(&self, data: &Value) -> Reply {
         let engine = "OpenAI_Compatible";
         let key = python_str(data).trim().to_string();
-        let current = || self.config().get("AUTH_KEYS")[engine].clone();
+        let current = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         if key.is_empty() {
             return error(UiErrorCode::AuthOpenaiCompatibleInvalid, current());
         }
-        let url = self.config().get_str("OPENAI_COMPATIBLE_URL");
-        let previous = self.config().get("SELECTED_OPENAI_COMPATIBLE_MODEL");
+        let url = self.config().read(keys::OPENAI_COMPATIBLE_URL);
+        let previous = self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
         let Ok(connected) = self.connect(Provider::OpenAiCompatible, &url, Some(&key), previous.as_str()) else {
             self.step("OpenAI-compatible endpoint: the key was not accepted");
             return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().get_str("OPENAI_COMPATIBLE_URL") != url
-            || self.config().get("SELECTED_OPENAI_COMPATIBLE_MODEL") != previous
+        if self.config().read(keys::OPENAI_COMPATIBLE_URL) != url
+            || self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL) != previous
         {
             return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         }
-        if self.config().update_credential("AUTH_KEYS", engine, Some(&key)).is_err() {
+        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.commit_compatible(&connected);
@@ -799,8 +800,8 @@ impl Core {
         self.translation.commit(Provider::OpenAiCompatible, connected);
         self.set_engine_status("OpenAI_Compatible", true);
         self.publish_models(
-            "SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST",
-            "SELECTED_OPENAI_COMPATIBLE_MODEL",
+            keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST,
+            keys::SELECTED_OPENAI_COMPATIBLE_MODEL,
             &connected.models,
             connected.session.model.as_deref(),
         );
@@ -811,7 +812,7 @@ impl Core {
     /// checked together before either is saved.
     pub(super) fn set_compatible_key_and_url(&self, data: &Value) -> Reply {
         let engine = "OpenAI_Compatible";
-        let current_key = || self.config().get("AUTH_KEYS")[engine].clone();
+        let current_key = || self.config().read_json(keys::AUTH_KEYS)[engine].clone();
         let failed = || error(UiErrorCode::AuthOpenaiCompatibleFailed, current_key());
         let Some(object) =
             data.as_object().filter(|o| o.len() == 2 && o.contains_key("url") && o.contains_key("auth_key"))
@@ -820,10 +821,10 @@ impl Core {
         };
         let url = match &object["url"] {
             Value::String(text) => text.trim().to_string(),
-            _ => return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().get("OPENAI_COMPATIBLE_URL")),
+            _ => return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL)),
         };
         if validate_api_url(&url, false).is_err() {
-            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().get("OPENAI_COMPATIBLE_URL"));
+            return error(UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, self.config().read_json(keys::OPENAI_COMPATIBLE_URL));
         }
         let key = match &object["auth_key"] {
             Value::Null => None,
@@ -832,9 +833,9 @@ impl Core {
         };
         let snapshot = || {
             (
-                self.config().get("OPENAI_COMPATIBLE_URL"),
-                self.config().get("AUTH_KEYS")[engine].clone(),
-                self.config().get("SELECTED_OPENAI_COMPATIBLE_MODEL"),
+                self.config().read_json(keys::OPENAI_COMPATIBLE_URL),
+                self.config().read_json(keys::AUTH_KEYS)[engine].clone(),
+                self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
             )
         };
         let previous = {
@@ -857,11 +858,11 @@ impl Core {
             if snapshot() != previous {
                 return failed();
             }
-            if self.config().set("OPENAI_COMPATIBLE_URL", json!(url)).is_err() {
+            if self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_err() {
                 return Reply::status(500, "Internal error");
             }
             if let (Some(key), Some(connected)) = (&key, &connected) {
-                if self.config().update_credential("AUTH_KEYS", engine, Some(key)).is_err() {
+                if self.config().update_credential(keys::AUTH_KEYS, engine, Some(key)).is_err() {
                     return Reply::status(500, "Internal error");
                 }
                 self.commit_compatible(connected);
@@ -872,7 +873,7 @@ impl Core {
             self.translation.forget(Provider::OpenAiCompatible);
             self.delete_translation_key(
                 engine,
-                Some(("SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST", "SELECTED_OPENAI_COMPATIBLE_MODEL")),
+                Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
             );
         }
         ok(json!({ "url": url, "auth_key": key }))
@@ -918,7 +919,7 @@ impl Core {
     /// Chooses the saved model when the server lists it, else the first, for the live session.
     fn choose_server_model(&self, provider: Provider, models: &[String]) -> String {
         let (_, selected, _) = model_keys(provider).expect("a provider with models");
-        let saved = self.config().get_str(selected);
+        let saved = self.config().read(selected).unwrap_or_default();
         let choice = if models.contains(&saved) { saved } else { models[0].clone() };
         if let Some(mut session) = self.translation.session(provider) {
             session.model = Some(choice.clone());
@@ -933,14 +934,14 @@ impl Core {
         let (list, selected, _) = model_keys(provider).expect("a provider with models");
         self.set_engine_status(provider.engine(), true);
         let models = self.local_server_models(provider);
-        self.config().put(list, json!(models));
-        self.notify(&list.to_lowercase(), self.config().get(list));
+        self.config().store_json(list, json!(models));
+        self.notify(&list.name().to_lowercase(), self.config().read_json(list));
         if models.is_empty() {
             return false;
         }
         let choice = self.choose_server_model(provider, &models);
-        self.config().put(selected, json!(choice));
-        self.notify(&selected.to_lowercase(), self.config().get(selected));
+        self.config().store_json(selected, json!(choice));
+        self.notify(&selected.name().to_lowercase(), self.config().read_json(selected));
         self.update_translation_engine_and_list();
         true
     }
@@ -949,7 +950,7 @@ impl Core {
     fn check_local_server(&self, provider: Provider) -> Reply {
         let code =
             if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioFailed } else { UiErrorCode::ConnectionOllamaFailed };
-        let base = self.config().get_str(url_key(provider).expect("a server the user runs"));
+        let base = self.config().read(url_key(provider).expect("a server the user runs"));
         if self.connect_local_server(provider, &base) && self.local_server_connected(provider) {
             return ok(json!(true));
         }
@@ -963,7 +964,7 @@ impl Core {
         let key = url_key(provider).expect("a server the user runs");
         let code =
             if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioUrlInvalid } else { UiErrorCode::ConnectionOllamaUrlInvalid };
-        let invalid = |core: &Core| error(code, core.config().get(key));
+        let invalid = |core: &Core| error(code, core.config().read_json(key));
         let url = match data {
             Value::String(text) => text.trim().to_string(),
             _ => return invalid(self),
@@ -975,11 +976,11 @@ impl Core {
             self.local_server_failed(provider);
             return invalid(self);
         }
-        if self.config().set(key, json!(url)).is_err() || !self.local_server_connected(provider) {
+        if self.config().write_json(key, json!(url)).is_err() || !self.local_server_connected(provider) {
             self.local_server_failed(provider);
             return invalid(self);
         }
-        ok(self.config().get(key))
+        ok(self.config().read_json(key))
     }
 
     // ------------------------------------------------------------ the local translation
@@ -988,9 +989,9 @@ impl Core {
     fn local_setup(&self) -> LocalSetup {
         let config = self.config();
         LocalSetup {
-            weight: config.get_str("CTRANSLATE2_WEIGHT_TYPE"),
-            device: config.get("SELECTED_TRANSLATION_COMPUTE_DEVICE"),
-            compute_type: config.get_str("SELECTED_TRANSLATION_COMPUTE_TYPE"),
+            weight: config.read(keys::CTRANSLATE2_WEIGHT_TYPE),
+            device: config.read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE),
+            compute_type: config.read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE),
         }
     }
 
@@ -1042,7 +1043,7 @@ impl Core {
             other => (python_str(other), false),
         };
         let config = self.config();
-        let selected = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
+        let selected = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
         if !accepted && super::lifecycle::non_commercial(&weight) && weight != selected {
             return error(
                 UiErrorCode::WeightCtranslate2LicenseConsentRequired,
@@ -1050,38 +1051,38 @@ impl Core {
             );
         }
         // Python let a refused weight raise: 500.
-        if config.set("CTRANSLATE2_WEIGHT_TYPE", json!(weight)).is_err() {
+        if config.write_json(keys::CTRANSLATE2_WEIGHT_TYPE, json!(weight)).is_err() {
             return Reply::status(500, "Internal error");
         }
         if accepted && super::lifecycle::non_commercial(&weight) {
-            let _ = config.set("CTRANSLATE2_LICENSE_NOTICE_SHOWN", json!(true));
+            let _ = config.write(keys::CTRANSLATE2_LICENSE_NOTICE_SHOWN, true);
         }
         self.update_translation_engine_and_list();
-        ok(config.get("CTRANSLATE2_WEIGHT_TYPE"))
+        ok(config.read_json(keys::CTRANSLATE2_WEIGHT_TYPE))
     }
 
     /// `setEnableTranslation`.
     fn enable_translation(&self) -> Reply {
         let config = self.config();
-        if config.get_bool("ENABLE_TRANSLATION") {
+        if config.read(keys::ENABLE_TRANSLATION) {
             return ok(json!(true));
         }
-        let engine = config.get("SELECTED_TRANSLATION_ENGINES")[config.get_str("SELECTED_TAB_NO")]
+        let engine = config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[config.read(keys::SELECTED_TAB_NO)]
             .as_str()
             .unwrap_or("")
             .to_string();
         if engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE) {
             // A connected provider does not need the local model.
-            let _ = config.set("ENABLE_TRANSLATION", json!(true));
+            let _ = config.write(keys::ENABLE_TRANSLATION, true);
             return ok(json!(true));
         }
         if self.translation.local.loaded().as_ref() == Some(&self.local_setup()) {
-            let _ = config.set("ENABLE_TRANSLATION", json!(true));
-            return ok(config.get("ENABLE_TRANSLATION"));
+            let _ = config.write(keys::ENABLE_TRANSLATION, true);
+            return ok(config.read_json(keys::ENABLE_TRANSLATION));
         }
         match self.load_local() {
             Ok(()) => {
-                let _ = config.set("ENABLE_TRANSLATION", json!(true));
+                let _ = config.write(keys::ENABLE_TRANSLATION, true);
                 self.report_local_placement();
             }
             Err(LocalError::OutOfMemory(message)) => {
@@ -1090,7 +1091,7 @@ impl Core {
                     super::run_endpoint("error_translation_enable_vram_overflow"),
                     ErrorReply::new(UiErrorCode::TranslationVramEnable, json!(message)),
                 );
-                let _ = config.set("ENABLE_TRANSLATION", json!(false));
+                let _ = config.write(keys::ENABLE_TRANSLATION, false);
                 self.notify_error(
                     super::run_endpoint("enable_translation"),
                     ErrorReply::new(UiErrorCode::TranslationDisabledVram, json!(false)),
@@ -1104,7 +1105,7 @@ impl Core {
                 return error(UiErrorCode::TranslationModelLoadFailed, json!(false));
             }
         }
-        ok(config.get("ENABLE_TRANSLATION"))
+        ok(config.read_json(keys::ENABLE_TRANSLATION))
     }
 
     /// `changeToCTranslate2Process`: after a provider failed, the tab's engine becomes the local
@@ -1112,12 +1113,12 @@ impl Core {
     pub(crate) fn fall_back_to_local(&self, snapshot: &super::messages::Snapshot) {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
-        let tab = config.get_str("SELECTED_TAB_NO");
-        let engines = config.get("SELECTED_TRANSLATION_ENGINES");
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let engines = config.read_json(keys::SELECTED_TRANSLATION_ENGINES);
         if tab != snapshot.tab
             || engines[&tab] != json!(snapshot.engine)
-            || config.get("SELECTED_YOUR_LANGUAGES")[&tab] != snapshot.your
-            || config.get("SELECTED_TARGET_LANGUAGES")[&tab] != snapshot.target
+            || config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab] != snapshot.your
+            || config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab] != snapshot.target
         {
             return;
         }
@@ -1125,10 +1126,10 @@ impl Core {
         self.set_engine_status(&engine, false);
         let mut engines = engines;
         engines[&tab] = json!(LOCAL_ENGINE);
-        let _ = config.set("SELECTED_TRANSLATION_ENGINES", engines);
+        let _ = config.write_json(keys::SELECTED_TRANSLATION_ENGINES, engines);
         self.fallback_unsupported_languages(&tab, LOCAL_ENGINE);
         let selectable = self.selectable_translation_engines();
-        self.notify("selected_translation_engines", config.get("SELECTED_TRANSLATION_ENGINES"));
+        self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
         self.notify("translation_engines", json!(selectable));
     }
 
@@ -1220,8 +1221,8 @@ impl Core {
         let glossary = self.translation_glossary(text);
         // What the user asks the AI providers for besides the text (#392); the others ignore it.
         let config = self.config();
-        let temperature = config.get_str("LLM_TRANSLATION_TEMPERATURE").parse::<f64>().ok();
-        let instructions = config.get_str("LLM_TRANSLATION_INSTRUCTIONS");
+        let temperature = config.read(keys::LLM_TRANSLATION_TEMPERATURE).parse::<f64>().ok();
+        let instructions = config.read(keys::LLM_TRANSLATION_INSTRUCTIONS);
         let request = providers::Translation {
             text,
             source: &source,
@@ -1256,8 +1257,8 @@ impl Core {
             history.items.clear();
             history.generation = current;
         }
-        let selected = config.get("SELECTED_TRANSLATION_ENGINES")[config.get_str("SELECTED_TAB_NO")] == json!(engine);
-        if !config.get_bool("ENABLE_TRANSLATION") || !selected || generation != current {
+        let selected = config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[config.read(keys::SELECTED_TAB_NO)] == json!(engine);
+        if !config.read(keys::ENABLE_TRANSLATION) || !selected || generation != current {
             return Vec::new();
         }
         labelled_history(&history.items, session)
@@ -1284,7 +1285,7 @@ impl Core {
             history.items.clear();
             history.generation = current;
         }
-        if !config.get_bool("ENABLE_TRANSLATION")
+        if !config.read(keys::ENABLE_TRANSLATION)
             || !snapshot.translation_enabled
             || snapshot.history_generation != current
         {
@@ -1400,14 +1401,14 @@ impl Core {
     pub(crate) fn check_translation_engines(&self, local_available: bool) -> Map<String, Value> {
         let config = self.config();
         let engines: Vec<String> = config
-            .get("SELECTABLE_TRANSLATION_ENGINE_LIST")
+            .read_json(keys::SELECTABLE_TRANSLATION_ENGINE_LIST)
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|e| e.as_str().map(str::to_string))
             .collect();
         let in_use = self.translation_engines_in_use();
-        let keys = config.get("AUTH_KEYS");
+        let keys = config.read_json(keys::AUTH_KEYS);
         let results: Vec<(String, Checked)> = std::thread::scope(|scope| {
             let handles: Vec<_> = engines
                 .iter()
@@ -1446,16 +1447,16 @@ impl Core {
                     self.translation.commit(provider, connected);
                 }
                 if let (Some((models, choice)), Some((list, selected, _))) = (models, model_keys(provider)) {
-                    config.put(list, json!(models));
-                    config.put(selected, choice.as_ref().map_or(Value::Null, |c| json!(c)));
+                    config.store_json(list, json!(models));
+                    config.store_json(selected, choice.as_ref().map_or(Value::Null, |c| json!(c)));
                 }
             }
             (_, Some(provider))
                 if matches!(provider, Provider::LmStudio | Provider::OpenAiCompatible | Provider::Ollama) =>
             {
                 let (list, selected, _) = model_keys(provider).expect("a provider with models");
-                config.put(list, json!([]));
-                let _ = config.set(selected, Value::Null);
+                config.store_json(list, json!([]));
+                let _ = config.write_json(selected, Value::Null);
             }
             _ => {}
         }
@@ -1464,7 +1465,7 @@ impl Core {
     /// The engines selected in some tab.
     fn translation_engines_in_use(&self) -> std::collections::HashSet<String> {
         self.config()
-            .get("SELECTED_TRANSLATION_ENGINES")
+            .read_json(keys::SELECTED_TRANSLATION_ENGINES)
             .as_object()
             .into_iter()
             .flat_map(|tabs| tabs.values())
@@ -1477,7 +1478,7 @@ impl Core {
     fn reaches_outside(&self, engine: &str) -> bool {
         let Some(provider) = Provider::from_engine(engine) else { return false };
         match url_key(provider) {
-            Some(key) => !crate::net_policy::is_loopback_url(&self.config().get_str(key)),
+            Some(key) => !crate::net_policy::is_loopback_url(&self.config().read(key)),
             None => true,
         }
     }
@@ -1490,8 +1491,8 @@ impl Core {
         let key = keys[engine].as_str().is_some_and(|k| !k.is_empty());
         let available = match provider {
             Provider::LmStudio | Provider::Ollama => false,
-            Provider::OpenAiCompatible => key && !config.get_str("OPENAI_COMPATIBLE_URL").is_empty(),
-            Provider::Papago => key && !config.get_str("PAPAGO_CLIENT_ID").is_empty(),
+            Provider::OpenAiCompatible => key && !config.read(keys::OPENAI_COMPATIBLE_URL).is_empty(),
+            Provider::Papago => key && !config.read(keys::PAPAGO_CLIENT_ID).is_empty(),
             _ => key,
         };
         Checked { available, deferred: true, ..Checked::NONE }
@@ -1511,12 +1512,12 @@ impl Core {
         if !self.engine_status(engine) && !provider.local() {
             return false;
         }
-        let checked = self.check_engine(engine, &self.config().get("AUTH_KEYS"), false);
+        let checked = self.check_engine(engine, &self.config().read_json(keys::AUTH_KEYS), false);
         self.set_engine_status(engine, checked.available);
         self.apply_checked(engine, Some(&checked));
         if let Some((list, selected, _)) = model_keys(provider) {
-            self.notify(&list.to_lowercase(), self.config().get(list));
-            self.notify(&selected.to_lowercase(), self.config().get(selected));
+            self.notify(&list.name().to_lowercase(), self.config().read_json(list));
+            self.notify(&selected.name().to_lowercase(), self.config().read_json(selected));
         }
         checked.available
     }
@@ -1533,27 +1534,27 @@ impl Core {
         let key = keys[engine].as_str().filter(|k| !k.is_empty()).map(str::to_string);
         let connected = match provider {
             Provider::LmStudio | Provider::Ollama => {
-                let url = config.get_str(url_key(provider).expect("a server the user runs"));
+                let url = config.read(url_key(provider).expect("a server the user runs"));
                 if url.is_empty() || !self.connect_local_server(provider, &url) {
                     return none;
                 }
                 return self.local_server_checked(provider);
             }
             Provider::OpenAiCompatible => {
-                let url = config.get_str("OPENAI_COMPATIBLE_URL");
+                let url = config.read(keys::OPENAI_COMPATIBLE_URL);
                 let Some(key) = key.filter(|_| !url.is_empty()) else { return none };
-                let selected = config.get("SELECTED_OPENAI_COMPATIBLE_MODEL");
+                let selected = config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
                 self.connect(provider, &url, Some(&key), selected.as_str())
             }
             Provider::Papago => {
-                let client_id = config.get_str("PAPAGO_CLIENT_ID");
+                let client_id = config.read(keys::PAPAGO_CLIENT_ID);
                 let Some(key) = key.filter(|_| !client_id.is_empty()) else { return none };
                 let base = fixed_url(&self.translation.endpoints, provider, &key);
                 self.translation.connect(provider, &base, Some(&key), Some(&client_id), None)
             }
             _ => {
                 let Some(key) = key else { return none };
-                let selected = model_keys(provider).map(|(_, selected, _)| config.get(selected)).unwrap_or(Value::Null);
+                let selected = model_keys(provider).map(|(_, selected, _)| config.read_json(selected)).unwrap_or(Value::Null);
                 let base = fixed_url(&self.translation.endpoints, provider, &key);
                 self.connect(provider, &base, Some(&key), selected.as_str())
             }

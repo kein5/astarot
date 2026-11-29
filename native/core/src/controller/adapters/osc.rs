@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::net::IpAddr;
 use std::sync::{Arc, Weak};
 use astarot_adapters::osc::{OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
+use crate::config::keys;
 
 const AVATAR_CHANGE: &str = "/avatar/change";
 
@@ -76,16 +77,16 @@ impl Adapters {
         // Python's ip_address also takes an integer; the handler then fails to open it.
         let Some(ip) = data.as_str().filter(|ip| valid_ip(ip)).map(str::to_string) else {
             let code = if data.is_u64() { UiErrorCode::ValidationCannotSetIp } else { UiErrorCode::ValidationInvalidIp };
-            return error(code, self.config.get("OSC_IP_ADDRESS"));
+            return error(code, self.config.read_json(keys::OSC_IP_ADDRESS));
         };
         let changed = self.change_destination(|osc| osc.set_ip_address(&ip), &ip, None);
         let reply = match changed {
             Ok(()) => {
-                let _ = self.config.set("OSC_IP_ADDRESS", json!(ip));
-                ok(self.config.get("OSC_IP_ADDRESS"))
+                let _ = self.config.write_json(keys::OSC_IP_ADDRESS, json!(ip));
+                ok(self.config.read_json(keys::OSC_IP_ADDRESS))
             }
             // The handler already went back to the previous destination.
-            Err(_) => error(UiErrorCode::ValidationCannotSetIp, self.config.get("OSC_IP_ADDRESS")),
+            Err(_) => error(UiErrorCode::ValidationCannotSetIp, self.config.read_json(keys::OSC_IP_ADDRESS)),
         };
         self.publish_osc_readiness(false);
         reply
@@ -93,15 +94,15 @@ impl Adapters {
 
     fn set_osc_port(self: &Arc<Self>, data: &Value) -> Reply {
         if !is_valid_port(data) {
-            return error(UiErrorCode::ValidationOscPortInvalid, self.config.get("OSC_PORT"));
+            return error(UiErrorCode::ValidationOscPortInvalid, self.config.read_json(keys::OSC_PORT));
         }
         let port = port_of(data);
         let _control = self.osc_control.lock().unwrap();
-        let ip = self.config.get_str("OSC_IP_ADDRESS");
+        let ip = self.config.read(keys::OSC_IP_ADDRESS);
         let reply = match self.change_destination(|osc| osc.set_port(port), &ip, Some(port)) {
             Ok(()) => {
-                let _ = self.config.set("OSC_PORT", json!(port));
-                ok(self.config.get("OSC_PORT"))
+                let _ = self.config.write_json(keys::OSC_PORT, json!(port));
+                ok(self.config.read_json(keys::OSC_PORT))
             }
             // Python let the failure raise.
             Err(_) => Reply::status(500, "Internal error"),
@@ -127,9 +128,9 @@ impl Adapters {
             return change(osc.as_ref());
         }
         // The saved destination never opened: open the new one.
-        let port = port.unwrap_or_else(|| port_of(&self.config.get("OSC_PORT")));
+        let port = port.unwrap_or_else(|| port_of(&self.config.read_json(keys::OSC_PORT)));
         let osc = (self.open_osc)(ip, port).map_err(OscError::from)?;
-        if !self.config.get_bool("OSC_QUERY") {
+        if !self.config.read(keys::OSC_QUERY) {
             osc.set_query_allowed(false)?;
         }
         *self.osc.lock().unwrap() = Some(osc);
@@ -143,8 +144,8 @@ impl Adapters {
     fn set_osc_query(self: &Arc<Self>, on: bool) -> Reply {
         let generation = {
             let _control = self.osc_control.lock().unwrap();
-            if self.config.get_bool("OSC_QUERY") != on {
-                let _ = self.config.set("OSC_QUERY", json!(on));
+            if self.config.read(keys::OSC_QUERY) != on {
+                let _ = self.config.write(keys::OSC_QUERY, on);
             }
             let running = || self.osc().is_some_and(|osc| osc.query_enabled());
             let was_running = running();
@@ -161,19 +162,19 @@ impl Adapters {
             self.publish_osc_readiness(false);
             // Started again with sync still on: held back until VRChat answers, as at start-up.
             let started = !was_running && running();
-            self.with_mute(|state| (started && self.config.get_bool("VRC_MIC_MUTE_SYNC")).then(|| self.invalidate(state)))
+            self.with_mute(|state| (started && self.config.read(keys::VRC_MIC_MUTE_SYNC)).then(|| self.invalidate(state)))
         };
         if let Some(generation) = generation {
             self.query_mute_now(generation);
         }
-        ok(self.config.get("OSC_QUERY"))
+        ok(self.config.read_json(keys::OSC_QUERY))
     }
 
     // ---------------------------------------------------------------- typing and sending
 
     fn typing(&self) -> Reply {
         let mut active = self.typing.lock().unwrap();
-        if self.config.get_bool("SEND_MESSAGE_TO_VRC") {
+        if self.config.read(keys::SEND_MESSAGE_TO_VRC) {
             if self.send_typing(true).is_err() {
                 return Reply::status(500, "Internal error");
             }
@@ -208,13 +209,13 @@ impl Adapters {
     /// Turning sending off also ends the typing indicator, under the typing lock.
     fn set_send_message_to_vrc(&self, on: bool) -> Reply {
         let mut active = self.typing.lock().unwrap();
-        if self.config.get_bool("SEND_MESSAGE_TO_VRC") != on {
-            let _ = self.config.set("SEND_MESSAGE_TO_VRC", json!(on));
+        if self.config.read(keys::SEND_MESSAGE_TO_VRC) != on {
+            let _ = self.config.write(keys::SEND_MESSAGE_TO_VRC, on);
         }
         if !on && self.stop_typing_locked(&mut active).is_err() {
             self.step("OSC: the typing indicator could not be cleared");
         }
-        ok(self.config.get("SEND_MESSAGE_TO_VRC"))
+        ok(self.config.read_json(keys::SEND_MESSAGE_TO_VRC))
     }
 
     /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell.
@@ -251,7 +252,7 @@ impl Adapters {
         }
         if self.osc().is_some_and(|osc| osc.query_enabled()) {
             // `_initVrcMicMuteSync`: a saved sync starts held back until VRChat answers.
-            let generation = self.with_mute(|state| self.config.get_bool("VRC_MIC_MUTE_SYNC").then(|| self.invalidate(state)));
+            let generation = self.with_mute(|state| self.config.read(keys::VRC_MIC_MUTE_SYNC).then(|| self.invalidate(state)));
             if let Some(generation) = generation {
                 self.query_mute_now(generation);
             }
@@ -263,7 +264,7 @@ impl Adapters {
     /// could not be opened), as a refused change would tell it.
     pub(super) fn notify_osc_startup(&self) {
         if self.osc_unopened.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            let body = crate::errors::ErrorReply::new(UiErrorCode::ValidationCannotSetIp, self.config.get("OSC_IP_ADDRESS")).into_body();
+            let body = crate::errors::ErrorReply::new(UiErrorCode::ValidationCannotSetIp, self.config.read_json(keys::OSC_IP_ADDRESS)).into_body();
             self.run(400, "/set/data/osc_ip_address", body);
         }
     }
@@ -279,9 +280,9 @@ impl Adapters {
             self.run(200, "/run/enable_osc_query", json!({ "data": true, "disabled_functions": [] }));
             return;
         }
-        let remote = !uses_osc_query(&self.config.get_str("OSC_IP_ADDRESS"));
+        let remote = !uses_osc_query(&self.config.read(keys::OSC_IP_ADDRESS));
         // OSCQuery turned off is the reason first: it would not run for this PC either (#559).
-        let turned_off = !self.config.get_bool("OSC_QUERY");
+        let turned_off = !self.config.read(keys::OSC_QUERY);
         let reason = if turned_off {
             "turned_off"
         } else if remote {
@@ -293,11 +294,11 @@ impl Adapters {
         // at start-up, with nothing stopped, the UI gets no warning to show.
         let chosen = remote || turned_off;
         let (warn, stopped) = self.with_mute(|state| {
-            if self.config.get_bool("VRC_MIC_MUTE_SYNC") {
+            if self.config.read(keys::VRC_MIC_MUTE_SYNC) {
                 self.invalidate(state);
                 (self.mic_mute.sync_lost)();
                 self.run(200, "/set/disable/transcription_send", json!(false));
-                let _ = self.config.set("VRC_MIC_MUTE_SYNC", json!(false));
+                let _ = self.config.write(keys::VRC_MIC_MUTE_SYNC, false);
                 self.invalidate(state);
                 self.run(200, "/set/disable/vrc_mic_mute_sync", json!(false));
                 (true, true)
@@ -370,12 +371,12 @@ impl Adapters {
             let ready = self.osc().is_some_and(|osc| osc.query_enabled());
             self.with_mute(|state| {
                 if !ready {
-                    return Err(error(UiErrorCode::VrcMicMuteSyncOscDisabled, self.config.get("VRC_MIC_MUTE_SYNC")));
+                    return Err(error(UiErrorCode::VrcMicMuteSyncOscDisabled, self.config.read_json(keys::VRC_MIC_MUTE_SYNC)));
                 }
-                if self.config.get_bool("VRC_MIC_MUTE_SYNC") {
+                if self.config.read(keys::VRC_MIC_MUTE_SYNC) {
                     return Ok(None);
                 }
-                let _ = self.config.set("VRC_MIC_MUTE_SYNC", json!(true));
+                let _ = self.config.write(keys::VRC_MIC_MUTE_SYNC, true);
                 Ok(Some(self.invalidate(state)))
             })
         };
@@ -385,19 +386,19 @@ impl Adapters {
             Ok(Some(generation)) => {
                 // The query waits outside both locks and applies only if sync is still wanted.
                 self.query_mute_now(generation);
-                ok(self.config.get("VRC_MIC_MUTE_SYNC"))
+                ok(self.config.read_json(keys::VRC_MIC_MUTE_SYNC))
             }
         }
     }
 
     fn disable_mute_sync(&self) -> Reply {
         self.with_mute(|state| {
-            if self.config.get_bool("VRC_MIC_MUTE_SYNC") {
-                let _ = self.config.set("VRC_MIC_MUTE_SYNC", json!(false));
+            if self.config.read(keys::VRC_MIC_MUTE_SYNC) {
+                let _ = self.config.write(keys::VRC_MIC_MUTE_SYNC, false);
                 self.invalidate(state);
             }
         });
-        ok(self.config.get("VRC_MIC_MUTE_SYNC"))
+        ok(self.config.read_json(keys::VRC_MIC_MUTE_SYNC))
     }
 
     /// Runs `f` under the mic lock and tells the recognition whether VRChat holds the
@@ -426,16 +427,16 @@ impl Adapters {
             return Ok(false);
         }
         let Some(osc) = self.osc() else { return Ok(false) };
-        osc.send_message(text, self.config.get_bool("NOTIFICATION_VRC_SFX"), Some(current))
+        osc.send_message(text, self.config.read(keys::NOTIFICATION_VRC_SFX), Some(current))
     }
 
     fn held_back(&self, state: &MuteState) -> bool {
-        self.config.get_bool("VRC_MIC_MUTE_SYNC") && state.muted != Some(false)
+        self.config.read(keys::VRC_MIC_MUTE_SYNC) && state.muted != Some(false)
     }
 
     /// Whether a query or a message for `generation` may still change the state.
     fn current(&self, state: &MuteState, generation: u64) -> bool {
-        state.admitted && !self.shutting_down() && self.config.get_bool("VRC_MIC_MUTE_SYNC") && generation == state.generation
+        state.admitted && !self.shutting_down() && self.config.read(keys::VRC_MIC_MUTE_SYNC) && generation == state.generation
     }
 
     /// `invalidateMuteSelfStatus`: a query in flight no longer counts, and with sync on the
@@ -443,7 +444,7 @@ impl Adapters {
     fn invalidate(&self, state: &mut MuteState) -> u64 {
         state.generation += 1;
         state.pending = None;
-        if self.config.get_bool("VRC_MIC_MUTE_SYNC") {
+        if self.config.read(keys::VRC_MIC_MUTE_SYNC) {
             state.muted = Some(true);
         }
         state.generation

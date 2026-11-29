@@ -292,8 +292,8 @@ impl Config {
 
     /// A value as `config.json` held it when the app started, before any check or move;
     /// `null` when the file did not have it.
-    pub fn saved_at_start(&self, name: &str) -> Value {
-        self.state.lock().unwrap().file.saved.get(name).cloned().unwrap_or(Value::Null)
+    pub fn saved_at_start<T>(&self, setting: super::Setting<T>) -> Value {
+        self.state.lock().unwrap().file.saved.get(setting.name()).cloned().unwrap_or(Value::Null)
     }
 
     /// The store this run keeps the keys in.
@@ -857,7 +857,7 @@ impl Config {
         self.migrate_tray_companion(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
-        if !self.get_bool("RELEASE_CHANNEL_CHOSEN") {
+        if !self.read(super::keys::RELEASE_CHANNEL_CHOSEN) {
             let channel = if ["-beta", "-rc"].iter().any(|m| self.env.version.contains(m)) { "beta" } else { "stable" };
             self.put_loading("SELECTED_RELEASE_CHANNEL", json!(channel));
         }

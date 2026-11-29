@@ -28,12 +28,13 @@ use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
 use astarot_speech_server::settings::{normalize_settings, start_options};
 use astarot_speech_server::{Code, Profile, StartOptions, builds, codes, devices};
+use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: &str = "SPEECH_SERVER_SETTINGS";
+const SETTINGS_KEY: Setting<Value> = keys::SPEECH_SERVER_SETTINGS;
 /// Whether the launch starts the bundled servers of the features set up to use them, before any
 /// switch is turned on (#1154, "B" of the model decided on 2026-11-28). Off by default: loading a
 /// model is heavy for a session that does not use the feature. It turns no switch on.
-pub(crate) const START_AT_LAUNCH: &str = "START_SPEECH_SERVERS_AT_LAUNCH";
+pub(crate) const START_AT_LAUNCH: Setting<bool> = keys::START_SPEECH_SERVERS_AT_LAUNCH;
 /// How long the launch waits for one server before it starts the next. A started server
 /// enforces its own start timeout; this only bounds the wait.
 const LAUNCH_WAIT: Duration = Duration::from_secs(120 + 5);
@@ -166,7 +167,7 @@ impl SpeechServers {
 
     /// The options a start of `profile` would use, with its files checked.
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
-        start_options(&core.config().get(SETTINGS_KEY), profile)
+        start_options(&core.config().read_json(SETTINGS_KEY), profile)
     }
 
     /// Puts a downloaded model file into a profile's settings (`applyModelDownload`): refused
@@ -184,13 +185,13 @@ impl SpeechServers {
         if self.is_running(profile) {
             return Err("model_target_busy");
         }
-        let mut settings = core.config().get(SETTINGS_KEY);
+        let mut settings = core.config().read_json(SETTINGS_KEY);
         let slot = &mut settings["profiles"][profile.name()][field];
         if slot.as_str() != Some(expected) {
             return Err("settings_changed");
         }
         *slot = json!(path);
-        core.config().set(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+        core.config().write_json(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
     }
 
     /// The state of each profile, as the Settings page polls it.
@@ -307,7 +308,7 @@ impl Core {
     /// switch that uses it, which takes it over when it is turned on; from then on the server
     /// stops with that switch, as one the switch started (#1396).
     pub(crate) fn start_speech_servers_at_launch(self: &Arc<Self>) {
-        if !self.config().get_bool(START_AT_LAUNCH) {
+        if !self.config().read(START_AT_LAUNCH) {
             return;
         }
         let core = Arc::clone(self);
@@ -368,7 +369,7 @@ impl Core {
 }
 
 fn get_settings(core: &Core) -> Reply {
-    ok(core.config().get(SETTINGS_KEY))
+    ok(core.config().read_json(SETTINGS_KEY))
 }
 
 fn set_settings(core: &Core, data: &Value) -> Reply {
@@ -378,7 +379,7 @@ fn set_settings(core: &Core, data: &Value) -> Reply {
     let vad = core.vad_available();
     {
         let _settings = core.speech.settings_lock.lock().unwrap();
-        if core.config().set(SETTINGS_KEY, settings.to_json()).is_err() {
+        if core.config().write_json(SETTINGS_KEY, settings.to_json()).is_err() {
             return refused(400, codes::SETTINGS_INVALID);
         }
     }
