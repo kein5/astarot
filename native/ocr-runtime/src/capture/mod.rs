@@ -16,6 +16,8 @@ pub mod portal;
 pub mod process;
 
 #[cfg(windows)]
+mod gdi;
+#[cfg(windows)]
 pub mod hwnd;
 #[cfg(target_os = "linux")]
 pub mod x11;
