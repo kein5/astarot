@@ -593,6 +593,12 @@ The `core-integration` job in CI runs the tests of `native/core` with cargo-next
 
 "Weekly CI failures" (`.github/workflows/ci-failures.yml`) counts the CI failures of the last 7 days every Monday and shows them as a table in the job summary. It covers the runs for pushes to develop and for pull requests, and for each workflow and job it gives the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. It does not read logs, so check each job's log to see what failed. Locally, `python3 -m tools.ci_failures --days 7` prints the same table (you need to be logged in to `gh`).
 
+### OpenSSF Scorecard
+
+"Scorecard supply-chain security" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on develop: on each push, every Wednesday, when a branch protection rule changes, and by hand. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
+
+The Scorecard API accepts the published results only from a workflow that keeps its rules ([Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)), and only for the default branch. So, unlike the other workflows, the job runs on `ubuntu-latest`, a runner label that the API accepts, and has no `env`, no `defaults` and no `run` steps. `tests/voice/test_security_regressions.py` pins these rules. If the default branch changes from develop, change the branch in the workflow too.
+
 ---
 
 # ASTAROTの開発（日本語版）
@@ -1187,3 +1193,9 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 ### CIの失敗の週ごとの集計
 
 「Weekly CI failures」（`.github/workflows/ci-failures.yml`）が、毎週月曜に直近7日のCIの失敗を数え、ジョブの要約に表で出します。対象はdevelopへのpushとPRの実行で、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。ログは読まないので、何が落ちたかは各ジョブのログで確かめます。手元では `python3 -m tools.ci_failures --days 7` で同じ表が出ます（`gh` のログインが要ります）。
+
+### OpenSSF Scorecardによる計測
+
+「Scorecard supply-chain security」（`.github/workflows/scorecard.yml`）が、developで[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは、pushのたび、毎週水曜、ブランチの保護の規則が変わったとき、手動で動かしたときです。READMEのバッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
+
+ScorecardのAPIが受け付けるのは、決まり（[Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)）を守ったワークフローが出した、既定のブランチの結果だけです。そのため、ほかのワークフローと違い、ジョブはAPIが受け付けるランナーの名前の`ubuntu-latest`で動かし、`env`、`defaults`、`run`のステップを持ちません。この決まりは`tests/voice/test_security_regressions.py`で固定しています。既定のブランチをdevelopから変えるときは、ワークフローのブランチも変えます。
