@@ -254,6 +254,7 @@ Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to 
 - A domain that takes the core's answers says so where it is made: `receive` for its 200 answers by endpoint, `lifecycle` for what it does when the core stops (`backendStopped`) and when it has started (`backendReady`), and `poll` for what it asks again while it is busy. The receive routes (`useReceiveRoutes.ts`) run them in every window that receives the core's lines; there is no central list to add them to (#1326).
 - Name such a domain after its hook without `use` (`useGpuCheck` gives `gpuCheck`). The IPC reference names its receivers by the hook (`useGpuCheck.updateState`), from the route manifest that `mise run spec` writes.
 - The settings take their answers the same way, by category. Each setting's template says which endpoints it takes answers on and which function takes each (`settingAnswers.ts`), and `ui_config_setter.ts` registers them for the category its hook is named after (`useTranslation`'s for `translation`). An answer no template makes, such as one that saves two settings, is written there by hand.
+- A part whose state is in `createAtomWithHook` atoms (the main switches, the message log, the meters and others) registers its answers in its module with `registerReceivers`, under its hook's name without `use`, and writes the atoms with the update `createAtomWithHook` gives for use outside React. An endpoint whose answer the UI only takes is listed in `ANSWER_ONLY_ENDPOINTS` (`useReceiveRoutes.ts`); the routes log an endpoint in neither as invalid.
 - `src-ui/logics/state/domainStores.test.ts` checks that no module makes atoms by hand, but for the factories and the derived atoms that read a domain's own.
 
 ### UI tests (Vitest)
@@ -856,6 +857,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - 中核の応答を受け取るドメインは、作るところでそれを書きます。エンドポイントごとの200の応答は `receive`、中核が止まったとき（`backendStopped`）と起動したとき（`backendReady`）にすることは `lifecycle`、処理中に繰り返し問い合わせることは `poll` です。受信の経路（`useReceiveRoutes.ts`）が、中核の行を受け取るどのウィンドウでもこれを動かします。足すための中央の一覧はありません（#1326）。
 - そうしたドメインには、フックの名前から `use` を除いた名前を付けます（`useGpuCheck` なら `gpuCheck`）。IPCの参照は、`mise run spec` が書く経路の一覧から、受信先をフックの名前で書きます（`useGpuCheck.updateState`）。
 - 設定も同じ形で、カテゴリごとに応答を受け取ります。各設定のテンプレートが、応答を受け取るエンドポイントと、それぞれを受け取る関数を決め（`settingAnswers.ts`）、`ui_config_setter.ts` がそれを、フックの名前に当たるカテゴリに登録します（`useTranslation` の分は `translation`）。2つの設定を保存する応答のように、どのテンプレートも作らない応答は、そこに手で書きます。
+- 状態を `createAtomWithHook` のatomに持つ部分（メインのスイッチ、会話のログ、音量のメーターなど）は、モジュールの中で `registerReceivers` を使い、フックの名前から `use` を除いた名前で応答を登録します。atomには、`createAtomWithHook` が返す、Reactの外から使う更新で書きます。応答を受け取るだけのエンドポイントは `ANSWER_ONLY_ENDPOINTS`（`useReceiveRoutes.ts`）に並べます。どちらにもないエンドポイントは、受信の経路が無効なエンドポイントとしてログに書きます。
 - `src-ui/logics/state/domainStores.test.ts` が、仕組みと、ドメインのatomを読む派生のatomのほかに、atomを手で作るモジュールがないことを確かめます。
 
 ### UIの試験（Vitest）

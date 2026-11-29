@@ -49,6 +49,14 @@ export interface RecorderOptions {
     hooks?: (runtime: HookRuntime) => Promise<Record<string, () => unknown>>;
 }
 
+// An endpoint the routes take a 200 answer on, and the function that takes it as the IPC reference
+// names it ("useVoice", "updateStatus"), or none for one whose answer is only taken.
+export interface RouteEntry {
+    endpoint: string;
+    hook_name: string | null;
+    method_name: string | null;
+}
+
 // A translation: the key, and the parameters when there are any.
 export const translate = (key: string, params?: Record<string, unknown>) => params === undefined ? key : `${key} ${JSON.stringify(params)}`;
 
@@ -111,6 +119,10 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./common/useMessage", "../common/useMessage.ts", { "@store": {}, i18next: {}, "../transcription/useRealtimeASR": {},
         "../transcription/realtimeCaptionState": {}, "./messageLogLimit": {} }],
     ["./common/useVolume", "../common/useVolume.ts", { "@store": {} }],
+    ["./main/useMainFunction", "../main/useMainFunction.ts", { "@store": {} }],
+    ["./main/useIsMainPageCompactMode", "../main/useIsMainPageCompactMode.ts", { "@store": {} }],
+    ["./main/useMessageInputBoxRatio", "../main/useMessageInputBoxRatio.ts", { "@store": {}, "@utils": {} }],
+    ["./main/useLanguageSettings", "../main/useLanguageSettings.ts", { "@store": {}, "./languageMutations": {}, "@ui_configs": {} }],
 ];
 // A recorder under the name of the function it stands in for, so the route table names it so too.
 const named = <F extends (...args: never[]) => unknown>(name: string, fn: F): F => Object.defineProperty(fn, "name", { value: name });
@@ -182,7 +194,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "@store": windowState(store),
         "@useI18n": { useI18n: () => ({ t: translate, i18n: { exists, getFixedT: (language: string) => (key: string) => `${language}:${key}` } }) },
         "@useStdoutToPython": { useStdoutToPython: () => recorder("useStdoutToPython") },
-        "@logics_common": namespace(), "@logics_main": namespace(), "@logics_configs": namespace(),
+        "@logics_common": namespace(),
         ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
         "./_useBackendErrorHandling": { _useBackendErrorHandling: () => recorder("_useBackendErrorHandling") },
         "./configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },
@@ -204,16 +216,16 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     const argsOf = (name: string) => calls.filter(call => call.name === name).map(call => call.args);
     // The names called, in order.
     const names = () => calls.map(call => call.name);
-    // The route table the routes run with: the table's own routes, and the receivers the domains
-    // registered, named as the hook's functions are.
-    const routeTable = [...module.ROUTE_META_LIST, ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
-        const [hook_name, method_name] = receiverName(owner, handler).split(".");
-        return { endpoint, ns: null, hook_name, method_name };
-    })];
+    // The route table the routes run with: the endpoints whose answers are only taken, and the
+    // receivers the settings and the domains registered, named as the hooks' functions are.
+    const routeTable: RouteEntry[] = [...module.ANSWER_ONLY_ENDPOINTS.map(endpoint => ({ endpoint, hook_name: null, method_name: null })),
+        ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
+            const [hook_name, method_name] = receiverName(owner, handler).split(".");
+            return { endpoint, hook_name, method_name };
+        })];
     // The endpoints whose receivers the domains registered: each is told the endpoint it answers.
     const domainRoutes = new Set(allReceivers(runtime.store).keys());
     return { calls, argsOf, names, values, store, recovery, requests, runtime, render, routeTable, domainRoutes, domains,
-        staticRouteTable: module.STATIC_ROUTE_META_LIST,
         receiveRoutes: (message: unknown) => routes.receiveRoutes(message),
         backendStopped: () => routes.backendStopped(),
         // The answer as the backend sends it.

@@ -32,12 +32,16 @@ import "./flow/useGpuMemory";
 // The log's messages and notices, and the meters.
 import { failSentMessageLog } from "./common/useMessage";
 import "./common/useVolume";
+// The main page: the main switches, the rail, the composer's height and the language settings.
+import "./main/useMainFunction";
+import "./main/useIsMainPageCompactMode";
+import "./main/useMessageInputBoxRatio";
+import "./main/useLanguageSettings";
 import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
 import { startDomainPolls } from "./state/domainPolls.ts";
 import * as common from "@logics_common";
-import * as main from "@logics_main";
 import { send as sendVoice, updateDirectError, updateError as updateVoiceError, updateTtsError } from "./voice/useVoice";
 import { send as sendSpeech, updateError as updateSpeechError } from "./voice/useSpeechServers";
 import { updateError as updateDownloadError } from "./voice/useModelDownloads";
@@ -63,18 +67,6 @@ const INIT_FIELD_VALIDATORS = createInitializationValidators(SETTINGS_ARRAY);
 // What the settings window asks for when it opens (#1236): the settings as the start-up sends them.
 const SETTINGS_SNAPSHOT = "/run/settings_snapshot";
 
-// A module whose hooks the routes call by name (@logics_common, a feature's hooks).
-type RouteNamespace = Readonly<Record<string, unknown>>;
-
-// Where the answers to an endpoint go: the hook (`hook_name`, from `ns`) and its function
-// (`method_name`). Endpoints the UI only receives name none.
-interface RouteMeta {
-    endpoint: string;
-    ns: RouteNamespace | null;
-    hook_name: string | null;
-    method_name: string | null;
-}
-
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 // A field of a value the backend sent, read as `value?.[name]` reads it.
 const fieldOf = (value: unknown, name: string): unknown => isRecord(value) ? value[name] : undefined;
@@ -83,16 +75,6 @@ const errorCodeOf = (result: unknown): string | undefined => {
     const code = fieldOf(result, "error_code");
     return typeof code === "string" ? code : undefined;
 };
-
-// A hook, or one of the functions a hook returns, that the route table names.
-type Callable = (...args: unknown[]) => unknown;
-
-// The route table names the hook and its function as strings, so TypeScript cannot follow them. The result
-// goes to the named function as the backend sent it, unchecked (docs/spec/ipc-protocol.md):
-// the function's own parameter type is the declaration of the shape the core sends. This guard
-// is the one place that says so. It checks only that the field is a function, as the routes
-// always did.
-const isCallable = (value: unknown): value is Callable => typeof value === "function";
 
 // A reply or a notice from the backend (docs/spec/ipc-protocol.md). A log (status 348) names no
 // endpoint and is read with the endpoint "", as before. A message without a numeric status, or
@@ -128,106 +110,59 @@ const expiredSpeech: { count: number | null } = { count: null };
 
 const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "load_failed"];
 
-export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
+// The endpoints whose answers the UI takes and does nothing more with (#1326): the settings and the
+// domains register the functions that take the others' (domainReceivers.ts). Exported for its tests.
+export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
     // Talk AI (#388): stopping the answer and ending the user's turn answer true; the status says the
     // rest. Its other answers go to its domain (useTalkAiSession.ts).
-    { endpoint: "/set/data/talk_ai_interrupt", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/set/data/talk_ai_end_turn", ns: null, hook_name: null, method_name: null },
+    "/set/data/talk_ai_interrupt",
+    "/set/data/talk_ai_end_turn",
     // Common
-    { endpoint: "/run/feed_watchdog", ns: null, hook_name: null, method_name: null },
+    "/run/feed_watchdog",
 
-    { endpoint: "/run/update_software", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/audio_device_switched", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/config_file_unreadable", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
-    { endpoint: "/run/config_save_failed", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
+    "/run/update_software",
+    "/run/audio_device_switched",
+    "/run/config_file_unreadable", // Shown by receiveRoutes itself.
+    "/run/config_save_failed", // Shown by receiveRoutes itself.
     // The reply goes to the button that asked (requestCommand, ipcClient.ts), which says what came of it.
-    { endpoint: "/run/export_vocabulary", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/secret_store_failed", ns: null, hook_name: null, method_name: null }, // A 400: shown by the error handling.
+    "/run/export_vocabulary",
+    "/run/secret_store_failed", // A 400: shown by the error handling.
     // Fire-and-forget actions from the VR settings (sample text, sent repeatedly while
     // started, and launcher reset): the answer needs no handling, but without a route
     // each one was logged as an invalid endpoint.
-    { endpoint: "/run/send_text_overlay", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/vr_launcher_reset", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/config_save_recovered", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
-    { endpoint: "/run/translation_compute_device_fallback", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
+    "/run/send_text_overlay",
+    "/run/vr_launcher_reset",
+    "/run/config_save_recovered", // Shown by receiveRoutes itself.
+    "/run/translation_compute_device_fallback", // Shown by receiveRoutes itself.
 
     // VR UI のウィンドウ開閉の応答 (VR画面が状態を持つので受け取るだけ)
-    { endpoint: "/run/vr_panel_windows", ns: null, hook_name: null, method_name: null },
+    "/run/vr_panel_windows",
     // ログウィンドウの呼び戻しの応答
-    { endpoint: "/run/vr_panel_recall_log", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/vr_panel_layout_rendered", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/vr_panel_tooltip", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/update_cuda_software", ns: null, hook_name: null, method_name: null },
+    "/run/vr_panel_recall_log",
+    "/run/vr_panel_layout_rendered",
+    "/run/vr_panel_tooltip",
+    "/run/update_cuda_software",
 
     // The app places the window before it shows it (src-tauri/src/window_placement.rs); moving it
     // again here, once the engine was ready, made it jump.
-    { endpoint: "/get/data/main_window_geometry", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/set/data/main_window_geometry", ns: null, hook_name: null, method_name: null },
+    "/get/data/main_window_geometry",
+    "/set/data/main_window_geometry",
     // The settings window's own place, applied the same way when it is made (#1236).
-    { endpoint: "/get/data/settings_window_geometry", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/set/data/settings_window_geometry", ns: null, hook_name: null, method_name: null },
+    "/get/data/settings_window_geometry",
+    "/set/data/settings_window_geometry",
     // The settings window's snapshot, read like the start-up's (receiveLine).
-    { endpoint: "/run/settings_snapshot", ns: null, hook_name: null, method_name: null },
+    "/run/settings_snapshot",
 
     // Typing in the message box: the answers need no handling.
-    { endpoint: "/run/typing_message_box", ns: null, hook_name: null, method_name: null },
-    { endpoint: "/run/stop_typing_message_box", ns: null, hook_name: null, method_name: null },
+    "/run/typing_message_box",
+    "/run/stop_typing_message_box",
 
-    // Main Page
-    // Page Controls
-    { endpoint: "/get/data/main_window_sidebar_compact_mode", ns: main, hook_name: "useIsMainPageCompactMode", method_name: "updateIsMainPageCompactMode" },
-    { endpoint: "/get/data/foreground", ns: main, hook_name: "useMainFunction", method_name: "restoreForeground" },
-    { endpoint: "/set/enable/foreground", ns: main, hook_name: "useMainFunction", method_name: "updateForegroundStatus" },
-    { endpoint: "/set/disable/foreground", ns: main, hook_name: "useMainFunction", method_name: "updateForegroundStatus" },
-    { endpoint: "/set/enable/main_window_sidebar_compact_mode", ns: main, hook_name: "useIsMainPageCompactMode", method_name: "updateIsMainPageCompactMode" },
-    { endpoint: "/set/disable/main_window_sidebar_compact_mode", ns: main, hook_name: "useIsMainPageCompactMode", method_name: "updateIsMainPageCompactMode" },
-
-    // Main Functions
-    { endpoint: "/set/enable/translation", ns: main, hook_name: "useMainFunction", method_name: "updateTranslationStatus" },
-    { endpoint: "/set/disable/translation", ns: main, hook_name: "useMainFunction", method_name: "updateTranslationStatus" },
-    { endpoint: "/set/enable/transcription_send", ns: main, hook_name: "useMainFunction", method_name: "updateTranscriptionSendStatus" },
-    { endpoint: "/set/disable/transcription_send", ns: main, hook_name: "useMainFunction", method_name: "updateTranscriptionSendStatus" },
-    { endpoint: "/set/enable/transcription_receive", ns: main, hook_name: "useMainFunction", method_name: "updateTranscriptionReceiveStatus" },
-    { endpoint: "/set/disable/transcription_receive", ns: main, hook_name: "useMainFunction", method_name: "updateTranscriptionReceiveStatus" },
-    { endpoint: "/set/enable/ocr_capture", ns: main, hook_name: "useMainFunction", method_name: "updateOcrCaptureStatus" },
-    { endpoint: "/set/disable/ocr_capture", ns: main, hook_name: "useMainFunction", method_name: "updateOcrCaptureStatus" },
-
-    // Language Settings
-    { endpoint: "/get/data/selected_tab_no", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedPresetTabNumber" },
-    { endpoint: "/set/data/selected_tab_no", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedPresetTabNumber" },
-
-    { endpoint: "/get/data/selected_your_languages", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedYourLanguages" },
-    { endpoint: "/set/data/selected_your_languages", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedYourLanguages" },
-    { endpoint: "/run/selected_your_languages", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedYourLanguages" },
-    { endpoint: "/get/data/selected_target_languages", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedTargetLanguages" },
-    { endpoint: "/set/data/selected_target_languages", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedTargetLanguages" },
-    { endpoint: "/run/selected_target_languages", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedTargetLanguages" },
-
-    { endpoint: "/get/data/selectable_translation_engines", ns: main, hook_name: "useLanguageSettings", method_name: "updateTranslatorAvailability" },
-    { endpoint: "/run/translation_engines", ns: main, hook_name: "useLanguageSettings", method_name: "updateTranslatorAvailability" },
-
-    { endpoint: "/get/data/selected_translation_engines", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedTranslationEngines" },
-    { endpoint: "/set/data/selected_translation_engines", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedTranslationEngines" },
-    { endpoint: "/run/selected_translation_engines", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectedTranslationEngines" },
-
-    { endpoint: "/run/swap_your_language_and_target_language", ns: main, hook_name: "useLanguageSettings", method_name: "updateBothSelectedLanguages" },
-
-    // Language Selector
-    { endpoint: "/get/data/selectable_language_list", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectableLanguageList" },
-    { endpoint: "/run/selectable_language_list", ns: main, hook_name: "useLanguageSettings", method_name: "updateSelectableLanguageList" },
-
-
-    // Message Input Box
-    { endpoint: "/get/data/message_box_ratio", ns: main, hook_name: "useMessageInputBoxRatio", method_name: "updateMessageInputBoxRatio" },
-    { endpoint: "/set/data/message_box_ratio", ns: main, hook_name: "useMessageInputBoxRatio", method_name: "updateMessageInputBoxRatio" },
-
-
-    // // Not Implemented.
-    { endpoint: "/run/shutdown", ns: null, hook_name: null, method_name: null }, // Not implemented on UI.
+    // Not implemented.
+    "/run/shutdown", // Not implemented on UI.
     // The update channels are the two the settings offer (#466); the list adds nothing.
-    { endpoint: "/get/data/selectable_release_channels", ns: null, hook_name: null, method_name: null },
+    "/get/data/selectable_release_channels",
     // The app updater (src-tauri/src/app_update.rs) lists releases itself; nothing asks the backend.
-    { endpoint: "/get/data/available_releases", ns: null, hook_name: null, method_name: null },
+    "/get/data/available_releases",
 ];
 
 // The top bar's stop and mute (StopActions.tsx), which hotkeys press as well.
@@ -272,31 +207,14 @@ export const useReceiveRoutes = () => {
         console.error(`Invalid endpoint: ${parsed_data.endpoint}\nresult: ${JSON.stringify(parsed_data.result)}`);
     };
 
-    const hook_results: Record<string, unknown> = {};
-    ROUTE_META_LIST.forEach(({ ns, hook_name }) => {
-        if (ns && hook_name && !(hook_name in hook_results)) {
-            const hookFn = ns[hook_name];
-            if (isCallable(hookFn)) {
-                hook_results[hook_name] = hookFn();
-            } else {
-                console.warn(`Hook not found on namespace: ${hook_name}`);
-                hook_results[hook_name] = {};
-            }
-        }
-    });
-
     const noop = () => {};
 
-    // The route table's receivers, and those the domains registered (state/domainReceivers.ts).
+    // The endpoints whose answers are only taken, and the receivers the settings and the domains
+    // registered (state/domainReceivers.ts). The value goes to the receiver as the backend sent it,
+    // checked only by the endpoint's codec when it has one (logics/ipc/codecs,
+    // docs/spec/ipc-protocol.md).
     const routes: InitializationRoutes = Object.fromEntries([
-        ...ROUTE_META_LIST.map(({ endpoint, hook_name, method_name }): [string, (value: unknown) => void] => {
-            const result_obj = (hook_name === null ? undefined : hook_results[hook_name]) || {};
-            const fn = method_name === null ? undefined : fieldOf(result_obj, method_name);
-            if (fn === undefined && method_name !== null) {
-                console.error("Method not found.", { endpoint, hook_name, method_name, result_obj, fn });
-            }
-            return [endpoint, isCallable(fn) ? fn : noop];
-        }),
+        ...ANSWER_ONLY_ENDPOINTS.map((endpoint): [string, (value: unknown) => void] => [endpoint, noop]),
         ...[...allReceivers(getDefaultStore())].map(([endpoint, receiver]): [string, (value: unknown) => void] =>
             [endpoint, value => receiver.receive(value, endpoint)]),
     ]);
@@ -594,7 +512,3 @@ export const useReceiveRoutes = () => {
 
 
 
-
-// The routes of the table above; the settings and the domains register theirs (domainReceivers.ts).
-// Exported for its tests.
-export const ROUTE_META_LIST: readonly RouteMeta[] = STATIC_ROUTE_META_LIST;

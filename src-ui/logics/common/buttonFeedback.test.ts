@@ -17,6 +17,7 @@ import * as settingsWindowModule from "./settingsWindow.ts";
 import * as breakPointModule from "./breakPoint.ts";
 import { find, findIn, held, isInitializer, isUpdater, kitStandIns, loaded, refOf, typeScriptAware, unchecked, windowState } from "../test/hookHarness.ts";
 import type { Slot, TreeNode } from "../test/hookHarness.ts";
+import * as domainReceivers from "../state/domainReceivers.ts";
 
 type Deps = readonly unknown[] | undefined;
 
@@ -117,7 +118,7 @@ type ActionButtonProps = import("../../views/app/config_page/setting_section/set
 const actionPath = "app/config_page/setting_section/setting_box/_components/action_button/ActionButton.tsx";
 
 test("Settings pauses transcription with intent and restores it; user OFF has no pause intent", async () => {
-    const runtime = hooks(), requests: [string, unknown][] = [];
+    const runtime = hooks(), requests: [string, unknown][] = [], answers = {};
     let open = true, memory: unknown;
     const state: Record<string, { data: boolean; state: string }> = {};
     const stores: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
@@ -132,6 +133,9 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     const { useMainFunction } = await load<typeof import("../main/useMainFunction.ts")>("../logics/main/useMainFunction.ts", runtime, {
         "@store": stores,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => requests.push([endpoint, data]) }) },
+        // The module registers the switches' answers on the window's store as it loads (#1326); the
+        // test reads none of them.
+        jotai: { getDefaultStore: () => answers }, "../state/domainReceivers": domainReceivers,
     });
     const { ConfigPageCloseTriggerController } = await load<typeof import("../../views/app/_app_controllers/ConfigPageCloseTriggerController.tsx")>("app/_app_controllers/ConfigPageCloseTriggerController.tsx", runtime, {
         "@store": { useStore_MainFunctionsStateMemory: () => ({
