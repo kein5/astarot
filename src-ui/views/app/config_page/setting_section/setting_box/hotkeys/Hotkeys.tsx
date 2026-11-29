@@ -1,4 +1,4 @@
-import { useHotkeys } from "@logics_configs";
+import { useExperimentalFeature, useHotkeys } from "@logics_configs";
 import * as styles from "./Hotkeys.css.ts";
 import { HotkeysEntryContainer } from "../_templates/Templates";
 import { useI18n } from "@useI18n";
@@ -27,6 +27,7 @@ export const Hotkeys = () => {
     const { t } = useI18n();
     const { currentHotkeys } = useHotkeys();
     const assigned = ADVANCED_HOTKEYS.filter(id => !!currentHotkeys.data?.[id]?.length).length;
+    const savedPhrasesOn = useExperimentalFeature("saved_phrases");
     // The hotkeys wait while this page is shown, so a key pressed to record it does not act. In a
     // page of the main window they wait while the settings are open; in the settings window
     // (#1236) the main window, which runs them, pauses them until this page goes.
@@ -45,10 +46,11 @@ export const Hotkeys = () => {
             <AdvancedSection status={t("config_page.advanced_status.hotkeys", { count: assigned })}>
                 <QuickChatHotkeyContainer />
                 <ToggleHotkeysContainer />
-                {/* The saved phrases' keys are beside the phrases (#445). */}
-                <PagePointer label={t("config_page.hotkeys.saved_phrases_pointer.label")}
+                {/* The saved phrases' keys are beside the phrases, on the page their experimental
+                    feature adds (#445). */}
+                {savedPhrasesOn && <PagePointer label={t("config_page.hotkeys.saved_phrases_pointer.label")}
                     description={t("config_page.hotkeys.saved_phrases_pointer.desc")}
-                    tab="saved_phrases" action={t("config_page.hotkeys.saved_phrases_pointer.action")} />
+                    tab="saved_phrases" action={t("config_page.hotkeys.saved_phrases_pointer.action")} />}
             </AdvancedSection>
         </div>
         </HintDescriptions>

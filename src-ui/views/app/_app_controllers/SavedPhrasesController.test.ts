@@ -9,11 +9,12 @@ import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts
 async function setup(context: TestContext) {
     const runtime = hooks(), sent: string[] = [], warnings: [string, unknown][] = [];
     const state = { phrases: { saved_phrase_1: { text: "こんにちは" }, saved_phrase_2: { text: "" } } as unknown,
-        ready: true, updating: false, settingsOpen: false };
+        ready: true, updating: false, settingsOpen: false, on: true };
     const { SavedPhrasesController } = await loadModule<typeof import("./SavedPhrasesController.tsx")>(new URL("./SavedPhrasesController.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: Record<string, unknown>) => `${key}:${JSON.stringify(options ?? {})}` }) },
         "../../../logics/common/useMessage": { useMessage: () => ({ sendMessage: async (text: string) => { sent.push(text); return true; } }) },
-        "@logics_configs": { useSavedPhrases: () => ({ currentSavedPhrases: { state: "ok", data: state.phrases } }) },
+        "@logics_configs": { useSavedPhrases: () => ({ currentSavedPhrases: { state: "ok", data: state.phrases } }),
+            useExperimentalFeature: (id: string) => id === "saved_phrases" && state.on },
         "@logics_common": {
             useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready } }),
             useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: state.updating } }),
@@ -50,10 +51,11 @@ test("an empty slot is not sent, and the user is told which one and where to wri
         "only a known slot is named");
 });
 
-test("nothing is sent while the main window could not send typed text, and nothing is said", async context => {
+test("nothing is sent while the main window could not send typed text or the feature is off, and nothing is said", async context => {
     const s = await setup(context);
-    for (const change of [() => { s.state.ready = false; }, () => { s.state.updating = true; }, () => { s.state.settingsOpen = true; }]) {
-        s.state.ready = true; s.state.updating = false; s.state.settingsOpen = false;
+    for (const change of [() => { s.state.ready = false; }, () => { s.state.updating = true; }, () => { s.state.settingsOpen = true; },
+        () => { s.state.on = false; }]) {
+        s.state.ready = true; s.state.updating = false; s.state.settingsOpen = false; s.state.on = true;
         change();
         await s.render();
         assert.equal(s.send("saved_phrase_1"), false);

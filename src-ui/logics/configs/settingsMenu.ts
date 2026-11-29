@@ -14,7 +14,8 @@ export const SETTINGS_MENU_GROUPS: readonly SettingsMenuGroup[] = Object.freeze(
     { id: "conversation", tabs: Object.freeze(["translation", "transcription", "vrchat", "vr"]) },
     // The features that speak, change the voice or read the chatbox, the phrases saved to send with
     // one key (#445), and Talk AI, which listens, answers by voice and can be shown the screen
-    // (#388; it is in the menu only while it is on).
+    // (#388). The saved phrases and Talk AI are in the menu only while their experimental feature
+    // is on (FEATURE_TABS).
     { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]) },
     // Set once and seldom changed. The devices are chosen at the first start (#557).
     { id: "comfort", tabs: Object.freeze(["device", "appearance", "hotkeys"]) },
@@ -37,7 +38,7 @@ export const visibleMenuGroups = (isShown: (tab: string) => boolean): SettingsMe
 
 // Pages that exist only while an experimental feature is on (#969, decision 2): the page, and the
 // feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings.
-export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({ talk_ai: "talk_ai" });
+export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({ talk_ai: "talk_ai", saved_phrases: "saved_phrases" });
 
 export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean): boolean => {
     const feature = FEATURE_TABS[tab];

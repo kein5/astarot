@@ -38,7 +38,7 @@ export const SettingBox = () => {
         case "hotkeys":
             return <Hotkeys />;
         case "saved_phrases":
-            return <SavedPhrases />;
+            return <FeaturePage feature="saved_phrases"><SavedPhrases /></FeaturePage>;
         case "advanced_settings":
             return <AdvancedSettings />;
         case "experimental_features":

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useHotkeys } from "@logics_configs";
+import { useExperimentalFeature, useHotkeys } from "@logics_configs";
 import { useIsBackendReady, useIsSoftwareUpdating, useIsOpenedConfigPage } from "@logics_common";
 import { useStore_IsHotkeysPageOpen } from "@store";
 
@@ -13,6 +13,8 @@ export const GlobalHotKeyController = () => {
     // Pending saves retain the acknowledged data. Compare content so status-only
     // updates do not rebind, but a reply arriving after Settings closes does.
     const hotkeys = JSON.stringify(currentHotkeys.data);
+    // The saved phrases' keys come and go with their experimental feature (#445).
+    const savedPhrasesOn = useExperimentalFeature("saved_phrases");
 
     useEffect(() => {
         const is_backend_ready = currentIsBackendReady.data;
@@ -24,7 +26,7 @@ export const GlobalHotKeyController = () => {
             unregisterAll();
         }
         return () => { unregisterAll(); };
-    }, [currentIsBackendReady.data, currentIsSoftwareUpdating.data, currentIsOpenedConfigPage.data, currentIsHotkeysPageOpen.data, hotkeys]);
+    }, [currentIsBackendReady.data, currentIsSoftwareUpdating.data, currentIsOpenedConfigPage.data, currentIsHotkeysPageOpen.data, hotkeys, savedPhrasesOn]);
 
     return null;
 };

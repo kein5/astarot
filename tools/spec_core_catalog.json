@@ -4305,7 +4305,8 @@
       "kind": "immediate",
       "default": {
         "tray_companion": false,
-        "talk_ai": false
+        "talk_ai": false,
+        "saved_phrases": false
       }
     },
     {

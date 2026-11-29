@@ -33,8 +33,9 @@ interface State {
     hinted: boolean;
     hintedSaved: unknown[];
     theme: unknown;
-    // SAVED_PHRASES as the settings hold it (#445).
+    // SAVED_PHRASES as the settings hold it, and whether their experimental feature is on (#445).
     phrases: unknown;
+    phrasesOn: boolean;
     tray: boolean;
 }
 
@@ -43,7 +44,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         toggles: string[] = [], notices: [string, unknown][] = [];
     const state: State = { on, ready: false, mic: { state: "ok", data: false }, request: null, setup: null, blocks: {}, notice: null,
         startup: "running", queue: [], quits: 0, edge: "right", edgeSaved: [], monitor: "", monitorSaved: [],
-        hinted: false, hintedSaved: [], theme: null, phrases: null,
+        hinted: false, hintedSaved: [], theme: null, phrases: null, phrasesOn: false,
         // Whether the app has a tray icon to put the main window away in.
         tray: true };
     const store: { companion_hide?: () => Promise<void> } = {};
@@ -65,7 +66,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
         "@logics_configs": { useAppearance: () => ({ currentTheme: { state: "ok", data: state.theme } }),
             useSavedPhrases: () => ({ currentSavedPhrases: { state: "ok", data: state.phrases } }),
-            useExperimentalFeature: (id: string) => id === "tray_companion" && state.on,
+            useExperimentalFeature: (id: string) => (id === "tray_companion" && state.on) || (id === "saved_phrases" && state.phrasesOn),
             useExperimentalFeatures: () => ({ currentTrayCompanionEdge: { state: "ok", data: state.edge },
                 setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
                 currentTrayCompanionMonitor: { state: "ok", data: state.monitor },
@@ -314,6 +315,9 @@ test("the saved phrases reach the panel by their words, and one pressed there is
     s.state.ready = true;
     s.state.phrases = { saved_phrase_1: { text: "  こんにちは \u3000 はじめまして " }, saved_phrase_2: { text: " " },
         saved_phrase_4: { text: "マイクないです" } };
+    await s.render();
+    assert.deepEqual(s.published().phrases, [], "their experimental feature off: the panel offers none");
+    s.state.phrasesOn = true;
     await s.render();
     assert.deepEqual(s.published().phrases, [
         { id: "saved_phrase_1", label: "こんにちは はじめまして" }, { id: "saved_phrase_4", label: "マイクないです" }]);

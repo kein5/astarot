@@ -83,7 +83,7 @@ const PHRASES: [&str; 8] = [
 ];
 
 /// The id in the experimental features list (src-ui/logics/configs/experimentalFeatures.ts,
-/// src-python/models/experimental_features.py, native/core/src/config/schema.rs).
+/// native/core/src/config/schema.rs).
 pub const FEATURE_ID: &str = "tray_companion";
 
 static ENABLED: AtomicBool = AtomicBool::new(false);

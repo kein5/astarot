@@ -8,7 +8,7 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 async function quickChat(platform: string, inSettingsWindow = false) {
     const runtime = hooks(), calls: unknown[] = [];
     const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
-        "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true,
+        "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true,
             openQuickChat: () => calls.push("open quick chat") }) },
         "@tauri-apps/api/core": { invoke: async (command: string) => { calls.push(command); return platform; } },
         "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: (open: boolean) => calls.push(["settings open", open]) }) },
@@ -57,7 +57,7 @@ test("in the settings window the Hotkeys page pauses the hotkeys while it is sho
     for (const inSettingsWindow of [true, false]) {
         const runtime = hooks(), calls: unknown[] = [];
         const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
-            "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
+            "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
             "@tauri-apps/api/core": { invoke: async () => "native" },
             "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: () => {} }) },
             "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
@@ -90,7 +90,7 @@ test("a platform whose Quick Chat key needs a note shows it above the button", a
 test("the Hotkeys page leads to the saved phrases, where their keys are set", async () => {
     const runtime = hooks();
     const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
-        "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
+        "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
         "@tauri-apps/api/core": { invoke: async () => "native" },
         "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage() {} }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },

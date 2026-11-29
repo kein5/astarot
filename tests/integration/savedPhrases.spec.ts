@@ -1,7 +1,10 @@
 // #445: a saved phrase saves through the core when focus leaves its field, as the other fields that
 // save by themselves do (#1111). A phrase the core would refuse is said under the field and never
-// sent. Each slot's two fields have names of their own.
+// sent. Each slot's two fields have names of their own. The page is there while the experimental
+// feature is on.
 import { expect, test } from "./fixtures";
+
+test.use({ settings: { EXPERIMENTAL_FEATURES: { saved_phrases: true } } });
 
 const phrase = (settings: Record<string, unknown>, slot: string): unknown => {
     const phrases = settings.SAVED_PHRASES;

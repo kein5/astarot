@@ -37,7 +37,7 @@
 | `MIC_NO_SPEECH_PROB` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |
 | `HOTKEYS` | 検証 `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 |
 | `SAVED_PHRASES` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 |
-| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"tray_companion": false, "talk_ai": false}` | 即時 |
+| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"tray_companion": false, "talk_ai": false, "saved_phrases": false}` | 即時 |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int（250〜10_000） | `1000` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_LONG_EDGE` | int（256〜2048） | `1024` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_DETAIL` | str、独自の検証 | `"auto"` | 2秒後にまとめて |

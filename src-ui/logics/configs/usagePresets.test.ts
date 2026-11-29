@@ -33,11 +33,10 @@ test("each preset names main switches and settings pages that exist", () => {
 });
 
 test("the table follows the design: what each preset shows", () => {
-    // docs/design/information-architecture/README.md, 「用途の候補」, and the saved phrases' page
-    // (#445), which talking in text without speaking uses most.
+    // docs/design/information-architecture/README.md, 「用途の候補」.
     const expected = {
         basic: [["translation", "transcription_send", "transcription_receive"], ["translation", "transcription", "vrchat", "vr", "device"]],
-        nonverbal: [["translation", "transcription_receive", "ocr", "tts"], ["translation", "transcription", "vrchat", "vr", "tts", "ocr", "saved_phrases"]],
+        nonverbal: [["translation", "transcription_receive", "ocr", "tts"], ["translation", "transcription", "vrchat", "vr", "tts", "ocr"]],
         multilingual: [["translation", "transcription_send", "transcription_receive", "tts"], ["translation", "transcription", "vrchat", "vr", "tts"]],
         voice_changer: [["translation", "transcription_send", "rvc"], ["translation", "vrchat", "rvc", "device"]],
         all: [[...MAIN_SWITCHES], [...SETTINGS_MENU_TABS]],
@@ -48,7 +47,7 @@ test("the table follows the design: what each preset shows", () => {
             tabs.filter(tab => !ALWAYS_SHOWN_TABS.includes(tab)), id);
     }
     // Design, hotkeys and the app's own pages are in every preset.
-    assert.deepEqual([...ALWAYS_SHOWN_TABS], ["appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct", "talk_ai"]);
+    assert.deepEqual([...ALWAYS_SHOWN_TABS], ["appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct", "talk_ai", "saved_phrases"]);
 });
 
 test("several presets show what any of them shows (Q-09)", () => {

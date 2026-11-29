@@ -13,6 +13,7 @@ import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { voiceActions } from "../../../voice/voiceActions.ts";
 import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
+import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
 
 // What quick_chat_shortcut_platform answers (quick_chat.rs).
@@ -165,6 +166,9 @@ export const useHotkeys = () => {
         return appWindow;
     };
     const { t, i18n } = useI18n();
+    // The saved phrases' keys are bound only while their experimental feature is on (#445).
+    const savedPhrasesOn = useExperimentalFeature("saved_phrases");
+    const bound = (actionKey: string) => savedPhrasesOn || !isSavedPhraseId(actionKey);
 
     const { asyncStdoutToPython } = useStdoutToPython();
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
@@ -297,7 +301,7 @@ export const useHotkeys = () => {
                 // A saved phrase's slot (#445): sent as typed text by the main window
                 // (SavedPhrasesController), which says so when the slot has no phrase.
                 if (isSavedPhraseId(actionKey)) {
-                    savedPhraseActions.send?.(actionKey);
+                    if (savedPhrasesOn) savedPhraseActions.send?.(actionKey);
                     break;
                 }
                 console.warn(`No handler defined for action: ${actionKey}`);
@@ -311,7 +315,7 @@ export const useHotkeys = () => {
         if (!isCurrent()) return;
         portalHandler = runAction;
         const shortcuts: Record<string, string[]> = {};
-        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys) shortcuts[actionKey] = keys;
+        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
         if (Object.keys(shortcuts).length || portalBound) await bindPortalShortcuts(shortcuts, isCurrent);
         // Whatever the bind came to, the keys the desktop has now work. After a failed bind, they
         // are the ones in force before it, which Rust binds again (Restore::Restored in
@@ -422,7 +426,7 @@ export const useHotkeys = () => {
                 const failedHotkeys: { actionKey: string; hotkey: string }[] = [];
 
                 for (const [actionKey, hotkeyRaw] of hotkeyEntries) {
-                    if (!hotkeyRaw) continue;
+                    if (!hotkeyRaw || !bound(actionKey)) continue;
 
                     const shortcut = parseHotkey(hotkeyRaw);
                     try {

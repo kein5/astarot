@@ -126,19 +126,34 @@ test("every listed feature has a name and a description in English and Japanese"
     }
 });
 
-test("the tray companion and Talk AI are listed and stay off until the user turns them on", async context => {
+test("the tray companion, Talk AI and the saved phrases are listed and stay off until the user turns them on", async context => {
     const s = await load(context);
     const tree = s.runtime.render(s.module.ExperimentalFeatures, {});
     const list = inside(draw(tree));
     const switches = children(list).filter(item => item.type === "switch");
-    assert.deepEqual(switches.map(item => item.props.setting_id), ["experimental_features.tray_companion", "experimental_features.talk_ai"]);
+    assert.deepEqual(switches.map(item => item.props.setting_id),
+        ["experimental_features.tray_companion", "experimental_features.talk_ai", "experimental_features.saved_phrases"]);
     assert.equal(switches[0].props.label, "config_page.experimental_features.items.tray_companion.label");
     assert.equal(switches[1].props.label, "config_page.experimental_features.items.talk_ai.label");
-    assert.deepEqual(switches.map(item => item.props.variable.data), [false, false]);
-    switches[0].props.toggleFunction();
-    switches[1].props.toggleFunction();
+    assert.equal(switches[2].props.label, "config_page.experimental_features.items.saved_phrases.label");
+    assert.deepEqual(switches.map(item => item.props.variable.data), [false, false, false]);
+    for (const item of switches) item.props.toggleFunction();
     // Each switch asks for its own feature only; the core keeps the others as they are.
-    assert.deepEqual(s.writes, [{ tray_companion: true }, { talk_ai: true }]);
+    assert.deepEqual(s.writes, [{ tray_companion: true }, { talk_ai: true }, { saved_phrases: true }]);
+});
+
+// #445: the saved phrases' page is in another group of the menu; while they are on, a row under
+// their switch leads there.
+test("while the saved phrases are on, a row under their switch opens their page", async context => {
+    const s = await load(context);
+    const features = [{ id: "saved_phrases" }];
+    const pointer = (on: boolean) => children(s.render({ features, current: { state: "ok", data: { saved_phrases: on } }, setValues: () => {} }))
+        .find(item => item.type === "page-pointer");
+    assert.equal(pointer(false), undefined, "off: no page to open");
+    const row = pointer(true);
+    assert.ok(row);
+    assert.deepEqual([row.props.label, row.props.description, row.props.tab],
+        ["config_page.experimental_features.items.saved_phrases.page.label", "config_page.experimental_features.items.saved_phrases.page.desc", "saved_phrases"]);
 });
 
 // #1266 K-4: the page Talk AI adds is in another group of the menu; while it is on, a row under its
@@ -330,10 +345,13 @@ test("the features' descriptions are left to become hints; the tray companion ke
     const tray = children(inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
     const item = "config_page.experimental_features.items.tray_companion";
     const talk = "config_page.experimental_features.items.talk_ai";
-    // Talk AI keeps its sentence on screen too: turning it on adds a settings page (#388).
+    const phrases = "config_page.experimental_features.items.saved_phrases";
+    // Talk AI and the saved phrases keep their sentence on screen too: turning either on adds a
+    // settings page (#388, #445).
     assert.deepEqual(tray.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
         [["experimental_features.tray_companion", `${item}.lead`, `${item}.desc`, undefined],
-            ["experimental_features.talk_ai", `${talk}.lead`, `${talk}.desc`, undefined]]);
+            ["experimental_features.talk_ai", `${talk}.lead`, `${talk}.desc`, undefined],
+            ["experimental_features.saved_phrases", `${phrases}.lead`, `${phrases}.desc`, undefined]]);
     // A feature that changes nothing about the start keeps nothing on screen.
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))

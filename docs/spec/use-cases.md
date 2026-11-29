@@ -233,9 +233,9 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 
 ## UC-21 Send a saved phrase with one key
 
-- Trigger: The user presses the hotkey of one of the 8 saved phrases, or a saved phrase in the control panel of the hexagram overlay (#445). The phrases and their hotkeys are written under Settings → "Saved phrases"; none is there at first.
+- Trigger: With the experimental feature "Saved phrases" on (Settings → "Experimental", off by default), the user presses the hotkey of one of the 8 saved phrases, or a saved phrase in the control panel of the hexagram overlay (#445). The phrases and their hotkeys are written under Settings → "Saved phrases", a page there only while the feature is on; none is there at first.
 - Main flow: The main window sends the slot's phrase as text typed in the input box is sent (UC-02): a "Sending…" line appears in the log, the text is translated, sent to the chatbox and read aloud by the switches and settings in force then. The voice changer applies to the speech only while its switch is on. Stop speech and Mute work on it as on any other speech.
-- When it cannot be sent: A slot without a phrase is not sent, and a notice names the slot and where to write it. While the main window cannot send typed text (before the engine is ready, while the app updates itself, while the settings are a page of the main window), nothing is sent. The control panel offers only the phrases that have words in them, and only while the hexagram overlay (an experimental feature) is on.
+- When it cannot be sent: While the feature is off, the phrases' hotkeys are not bound, the page is not in the menu, the panel offers none, and nothing is sent; the phrases and their keys are kept. A slot without a phrase is not sent, and a notice names the slot and where to write it. While the main window cannot send typed text (before the engine is ready, while the app updates itself, while the settings are a page of the main window), nothing is sent. The control panel offers only the phrases that have words in them, and only while the hexagram overlay (an experimental feature) is on.
 - Not there yet: The playback deck's file slots (a recorded or prepared audio file played as it is) and recording a phrase's speech into such a file, from the extended plan of #445. The VR UI does not offer the phrases.
 - Related: `/get/data/saved_phrases`, `/set/data/saved_phrases`, `/set/data/hotkeys` (`saved_phrase_1` to `saved_phrase_8`), `/run/send_message_box`, `src-ui/logics/savedPhrases/savedPhrases.ts`, `src-ui/views/app/_app_controllers/SavedPhrasesController.tsx`, `src-ui/views/app/config_page/setting_section/setting_box/saved_phrases/SavedPhrases.tsx`.
 
@@ -474,8 +474,8 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 
 ## UC-21 定型文をキー1つで送る
 
-- きっかけ: 8つある定型文のどれかのホットキーを押すか、六芒星のオーバーレイのコントロールパネルで定型文を押す（#445）。定型文とそのホットキーは「設定」→「定型文」で書く。最初はどれも空である。
+- きっかけ: 実験的機能「定型文」（「設定」→「実験的機能」、既定はオフ）をオンにした状態で、8つある定型文のどれかのホットキーを押すか、六芒星のオーバーレイのコントロールパネルで定型文を押す（#445）。定型文とそのホットキーは、機能がオンの間だけある「設定」→「定型文」のページで書く。最初はどれも空である。
 - 主な流れ: メイン画面が、その枠の文を入力欄から送るときと同じように送る（UC-02）。ログに「送信中…」の行が出て、そのときのスイッチと設定に従って翻訳し、チャットボックスへ送り、読み上げる。ボイスチェンジャーは、そのスイッチがオンの間だけ読み上げにかかる。読み上げの停止とミュートは、ほかの読み上げと同じく効く。
-- 送れないとき: 文のない枠は送らず、どの枠かとどこで書くかをお知らせで伝える。メイン画面が入力を送れない間（中核の準備ができる前、アプリの更新中、設定がメイン画面のページになっている間）は何も送らない。コントロールパネルは文のある定型文だけを出し、六芒星のオーバーレイ（実験的機能）がオンの間だけ使える。
+- 送れないとき: 機能がオフの間は、定型文のホットキーを登録せず、ページはメニューになく、パネルにも出さず、何も送らない。文とキーは保つ。文のない枠は送らず、どの枠かとどこで書くかをお知らせで伝える。メイン画面が入力を送れない間（中核の準備ができる前、アプリの更新中、設定がメイン画面のページになっている間）は何も送らない。コントロールパネルは文のある定型文だけを出し、六芒星のオーバーレイ（実験的機能）がオンの間だけ使える。
 - まだないこと: #445の拡張仕様にある再生デッキのファイルの枠（録った音声ファイルや用意した音声ファイルをそのまま鳴らす）と、定型文の読み上げをそのファイルに録ること。VR UIには定型文を出さない。
 - 関係: `/get/data/saved_phrases`、`/set/data/saved_phrases`、`/set/data/hotkeys`（`saved_phrase_1`〜`saved_phrase_8`）、`/run/send_message_box`、`src-ui/logics/savedPhrases/savedPhrases.ts`、`src-ui/views/app/_app_controllers/SavedPhrasesController.tsx`、`src-ui/views/app/config_page/setting_section/setting_box/saved_phrases/SavedPhrases.tsx`。

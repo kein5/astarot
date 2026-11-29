@@ -1333,6 +1333,13 @@ config_page:
                 page:
                     label: "Talk AI page"
                     desc: "The page added under \"Voice and reading\" in the menu, where you choose whom to talk with and start a conversation."
+            saved_phrases:
+                label: "Saved phrases"
+                lead: "Settings gain a \"Saved phrases\" page, where you write up to 8 phrases and give each a hotkey."
+                desc: "Send a phrase you use often with one key, or from the hexagram overlay's panel. It is translated, sent to the chatbox and read aloud like text you type. This feature is still being tested."
+                page:
+                    label: "Saved phrases page"
+                    desc: "The page added under \"Voice and reading\" in the menu, where you write the phrases and their keys."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"

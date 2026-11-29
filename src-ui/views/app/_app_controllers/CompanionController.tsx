@@ -37,9 +37,11 @@ export const CompanionController = () => {
         setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useExperimentalFeatures();
     const { currentTheme } = useAppearance();
     const savedTheme = JSON.stringify(currentTheme?.data ?? null);
-    // The saved phrases the panel offers (#445): their words change only in the settings.
+    // The saved phrases the panel offers (#445), while their experimental feature is on: their words
+    // change only in the settings.
     const { currentSavedPhrases } = useSavedPhrases();
-    const savedPhrases = JSON.stringify(currentSavedPhrases?.data ?? null);
+    const phrasesOn = useExperimentalFeature("saved_phrases");
+    const savedPhrases = JSON.stringify(phrasesOn ? currentSavedPhrases?.data ?? null : null);
     const { currentIsBackendReady } = useIsBackendReady();
     const main = useMainFunction();
     const { asyncQuitApp } = useWindow();

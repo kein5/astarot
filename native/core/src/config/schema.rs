@@ -566,11 +566,13 @@ fn hotkeys() -> Check {
     })
 }
 
-/// Experimental features the user turns on one by one ([`src-python/models/experimental_features.py`],
-/// Issue #361). The Python backend and the UI list the same ids; a backend test keeps them equal.
+/// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
+/// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
+/// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
+/// `saved_phrases` is #445.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai", "saved_phrases"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())

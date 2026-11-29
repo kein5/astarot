@@ -42,9 +42,16 @@ test("chat reading has a page of its own, and search lists it there", async () =
         assert.ok(page);
         assert.equal(page.type, "Vrchat");
     }
-    // The saved phrases have a page of their own, whatever the experimental features (#445).
+    // The saved phrases' page is there only while their experimental feature is on (#445).
     tab = "saved_phrases";
-    assert.equal(runtime.render(SettingBox)?.type, "SavedPhrases");
+    features = { saved_phrases: true };
+    const phrases = runtime.render(SettingBox);
+    assert.ok(phrases);
+    assert.equal(drawWith(runtime, phrases)?.type, "SavedPhrases");
+    features = {};
+    const phrasesOff = runtime.render(SettingBox);
+    assert.ok(phrasesOff);
+    assert.equal(drawWith(runtime, phrasesOff), null);
     // Talk AI's page is there only while its experimental feature is on (#969, decision 2).
     tab = "talk_ai";
     features = { talk_ai: true };
@@ -88,19 +95,19 @@ test("the side menu groups its pages in the order a conversation uses them, each
     // #554 (Q-02, Q-03): four groups with headings; the devices are with the settings set once.
     assert.deepEqual(groups.map(group => [group.id, group.tabs]), [
         ["conversation", ["translation", "transcription", "vrchat", "vr"]],
-        // The saved phrases (#445) are sent and read aloud as typed text is.
-        ["voice_and_reading", ["tts", "rvc", "ocr", "saved_phrases"]],
+        ["voice_and_reading", ["tts", "rvc", "ocr"]],
         ["comfort", ["device", "appearance", "hotkeys"]],
         ["app", ["updater", "advanced_settings", "experimental_features", "about_vrct"]],
     ]);
     const tabs = menuTabs(runtime, tree).map(node => node.props.tab_id);
     assert.deepEqual(tabs, groups.flatMap(group => group.tabs));
-    // Talk AI (#388) joins the voice and reading group while its feature is on.
-    menuFeatures = { talk_ai: true };
+    // Talk AI (#388) and the saved phrases (#445) join the voice and reading group while their
+    // feature is on.
+    menuFeatures = { talk_ai: true, saved_phrases: true };
     const withTalkAi = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
     assert.deepEqual(withTalkAi.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]);
-    tabs.push("talk_ai");
+    tabs.push("talk_ai", "saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
         /createAtomWithHook\("translation", "SelectedConfigTabId"\)/, "settings open on the first page of the menu");
