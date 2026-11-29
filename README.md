@@ -6,7 +6,8 @@
 </h1>
 
 <!-- Badges read their values from GitHub (Actions, Releases, the repository, the `badges` branch
-     published by publish-badges.yml, or docs/testing/badges/ for milestone measurements), except
+     published by publish-badges.yml, or docs/testing/badges/ for milestone measurements) or from
+     SonarCloud (code quality and maintainability), except
      License, Platform and Discord: License and Platform follow LICENSE and the release files, and Discord
      links to the permanent invite. Keep docs/readmes/README.ja.md the same.
      UI mutation (docs/testing/badges/mutation-ui.json) and E2E tests (docs/testing/badges/tests-e2e.json)
@@ -23,6 +24,10 @@
   <a href="/docs/testing/overview.md"><img alt="ui line coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-ui.json"></a>
   <a href="/docs/testing/overview.md"><img alt="rust line coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
   <a href="/docs/testing/overview.md"><img alt="rust mutation score for the fixed core files" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Maintainability (SonarCloud)" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
+</p>
+<p align="center">
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Code quality (SonarCloud)" src="https://sonarcloud.io/api/project_badges/quality_gate?project=kein5_astarot"></a>
 </p>
 <p align="center">
   <a href="https://github.com/kein5/astarot/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/kein5/astarot?label=release"></a>
