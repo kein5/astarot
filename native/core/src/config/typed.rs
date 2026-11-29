@@ -307,6 +307,8 @@ groups! {
         /// The monitor it shows on; empty for the primary one.
         tray_companion_monitor: String = TRAY_COMPANION_MONITOR,
         tray_companion_wheel_hint_shown: bool = TRAY_COMPANION_WHEEL_HINT_SHOWN,
+        /// The tray companion's hexagram at a screen edge (#355).
+        tray_companion_hexagram: bool = TRAY_COMPANION_HEXAGRAM,
     }
 
     /// The hotkeys, and the saved phrases they send.
@@ -687,7 +689,7 @@ mod tests {
         let ocr = config.ocr();
         assert_eq!((ocr.poll_interval_ms, ocr.window_title.as_str(), ocr.chatbox_filter), (500, "VRChat", true));
         assert!(!config.switches().translation);
-        assert!(!config.experimental().is_on("talk_ai"));
+        assert!(!config.experimental().is_on("saved_phrases"));
         assert_eq!(config.fixed().version, "0.0.0");
         config.close();
     }

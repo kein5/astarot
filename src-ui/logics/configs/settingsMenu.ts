@@ -14,8 +14,8 @@ export const SETTINGS_MENU_GROUPS: readonly SettingsMenuGroup[] = Object.freeze(
     { id: "conversation", tabs: Object.freeze(["translation", "transcription", "vrchat", "vr"]) },
     // The features that speak, change the voice or read the chatbox, the phrases saved to send with
     // one key (#445), and Talk AI, which listens, answers by voice and can be shown the screen
-    // (#388). The saved phrases and Talk AI are in the menu only while their experimental feature
-    // is on (FEATURE_TABS).
+    // (#388). The saved phrases are in the menu only while their experimental feature is on
+    // (FEATURE_TABS); Talk AI graduated with no switch.
     { id: "voice_and_reading", tabs: Object.freeze(["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]) },
     // Set once and seldom changed. The devices are chosen at the first start (#557).
     { id: "comfort", tabs: Object.freeze(["device", "appearance", "hotkeys"]) },
@@ -37,10 +37,14 @@ export const visibleMenuGroups = (isShown: (tab: string) => boolean): SettingsMe
         .filter(group => group.tabs.length > 0);
 
 // Pages that exist only while an experimental feature is on (#969, decision 2): the page, and the
-// feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings.
-export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({ talk_ai: "talk_ai", saved_phrases: "saved_phrases" });
+// feature (experimentalFeatures.ts). Off, the page is in neither the menu nor the settings
+// (SidebarSection.tsx, SettingBox.tsx). Talk AI's page was one until it graduated with no switch
+// (#388).
+export const FEATURE_TABS: Readonly<Record<string, string>> = Object.freeze({ saved_phrases: "saved_phrases" });
 
-export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean): boolean => {
-    const feature = FEATURE_TABS[tab];
+// `tabs` is the table above; tests give made-up ones.
+export const isTabAvailable = (tab: string, isFeatureOn: (id: string) => boolean,
+    tabs: Readonly<Record<string, string>> = FEATURE_TABS): boolean => {
+    const feature = tabs[tab];
     return feature === undefined || isFeatureOn(feature);
 };

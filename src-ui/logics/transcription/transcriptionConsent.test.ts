@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, kitStandIns, loadModule, find, findIn, drawWith, nodesIn } from "../test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, findIn, drawWith, nodesIn, windowState } from "../test/hookHarness.ts";
 import type { TreeNode } from "../test/hookHarness.ts";
 import { localeAt, readLocale, textAt } from "../test/locales.ts";
 import * as endpointPrivacy from "../common/endpointPrivacy.ts";
@@ -30,7 +30,7 @@ async function fixture(context: TestContext) {
     const runtime = hooks(), calls: Call[] = [];
     const consent = await loadModule<typeof import("./useTranscriptionConsent.ts")>(new URL("./useTranscriptionConsent.ts", import.meta.url), runtime);
     const states: Record<string, SwitchState> = {};
-    const mainStore: Record<string, unknown> = { store: { backend_subprocess: {} } };
+    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
     for (const name of ["Translation", "TranscriptionSend", "TranscriptionReceive", "OcrCapture", "Foreground"]) {
         states[name] = { data: false, state: "ok" };
         mainStore[`useStore_${name}Status`] = () => ({

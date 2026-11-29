@@ -130,6 +130,10 @@ const descIn = (language: string, namespace: string, key: string): string => {
 const menuName = (language: string, page: string) => textIn(language, `config_page.side_menu_labels.${page}`);
 const describe = (results: readonly ConfigSearchEntry[]) => JSON.stringify(results.map(result => [result.tab, result.setting_id, result.label]));
 
+// Settings shown only under another one while it is on: the search leads to the other one until
+// then. The hexagram overlay's edge and monitor are drawn while its switch is on (#355).
+const SHOWN_UNDER: Readonly<Record<string, string>> = { tray_companion_edge: "tray_companion_hexagram", tray_companion_monitor: "tray_companion_hexagram" };
+
 test("every setting text of a page is found by its label, on its own page, under the menu's name for the page", async () => {
     for (const language of ["en", "ja"]) {
         const s = await loadSearch({ language });
@@ -142,7 +146,7 @@ test("every setting text of a page is found by its label, on its own page, under
                 const result = results.find(item => item.setting_id === id && item.tab === namespace && (label.includes("{{") || item.label === clean(label)));
                 assert.ok(result, `${language} ${namespace}.${key}: ${describe(results)}`);
                 assert.equal(result.tab_label, menuName(language, namespace), `${namespace}.${key}`);
-                assert.equal(result.prereq, null, `${namespace}.${key}`);
+                assert.equal(result.prereq?.parent_id ?? null, SHOWN_UNDER[key] ?? null, `${namespace}.${key}`);
                 const desc = descIn(language, namespace, key);
                 if (desc) assert.equal(result.desc, clean(desc), `${namespace}.${key}`);
                 found++;
@@ -216,8 +220,8 @@ const stringsOf = (value: LocaleTree | undefined): string[] => value === undefin
     : typeof value === "string" ? [value] : Object.values(value).flatMap(stringsOf);
 // Settings whose search adds more than their texts: language names, a section's description, or
 // the texts a label names.
-const ADDED = new Set(["ocr.source_language", "appearance.ui_language", "ocr.section_title", "hotkeys.toggle_translation",
-    "hotkeys.toggle_transcription_send", "hotkeys.toggle_transcription_receive", "hotkeys.toggle_voice_switch"]);
+const ADDED = new Set(["ocr.source_language", "appearance.ui_language", "ocr.section_title", "appearance.tray_section_label",
+    "hotkeys.toggle_translation", "hotkeys.toggle_transcription_send", "hotkeys.toggle_transcription_receive", "hotkeys.toggle_voice_switch"]);
 
 test("a setting is searched by all its texts: in English once, in Japanese with the English ones after them", async () => {
     for (const language of ["en", "ja"]) {
@@ -245,6 +249,12 @@ test("a setting is searched by all its texts: in English once, in Japanese with 
     const ja = await loadSearch({ language: "ja" });
     assert.deepEqual(ja.search(searchable(title("ja"))).find(item => item.setting_id === "section_title")?.searchTarget,
         [title("ja"), title("en"), sectionDesc("ja"), sectionDesc("en")].map(searchable));
+    // The tray companion's section (#355) is found by what its heading's hint says: the app lives in
+    // the tray, and the panel opens from the tray icon.
+    const tray = (language: string, key: string) => textIn(language, `config_page.appearance.${key}`) ?? "";
+    assert.deepEqual(ja.search(searchable(tray("ja", "tray_section_label"))).find(item => item.setting_id === "tray_section_label")?.searchTarget,
+        [tray("ja", "tray_section_label"), tray("en", "tray_section_label"), tray("ja", "tray_section_desc"), tray("en", "tray_section_desc")].map(searchable));
+    assert.ok(ja.search(searchable("コントロールパネル")).some(item => item.setting_id === "tray_section_label"));
 });
 
 test("the OCR source language is found by the names of the languages it offers and the one chosen", async () => {

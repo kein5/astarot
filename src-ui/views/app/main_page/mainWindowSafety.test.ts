@@ -73,7 +73,7 @@ const stateLine = (row: TreeNode): { shown: unknown; kept?: unknown } | null => 
     return words?.props?.words ? { shown: words.props.current, kept: words.props.words } : { shown: words };
 };
 // Test data: the engine's child process, only there: the switches check that one runs, nothing more.
-const runningChild = () => unchecked<NonNullable<BridgeStore["stores"]["store"]["backend_subprocess"]>>({});
+const runningChild = () => unchecked<NonNullable<BridgeStore["stores"]["sessionRegistry"]["backend_subprocess"]>>({});
 // Test data: a t of the test's own, which answers the key or records what it is asked.
 const translate = (t: (key: string, options?: { page?: string }) => string) => unchecked<TFunction>(t);
 
@@ -113,7 +113,7 @@ const loadSwitches = async (b: BridgeStore, voice: object = {}, setup: SwitchSet
 
 for (const key of ["Enter", " "]) test(`holding ${JSON.stringify(key)} cannot restart a main function after its stop acknowledgement`, async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     const s = await loadSwitches(b);
     for (const [name, endpoint] of [["Translation", "translation"], ["TranscriptionSend", "transcription_send"],
         ["TranscriptionReceive", "transcription_receive"], ["OcrCapture", "ocr_capture"]] as const) {
@@ -139,7 +139,7 @@ for (const key of ["Enter", " "]) test(`holding ${JSON.stringify(key)} cannot re
 
 test("TTS and RVC ignore held keys but allow a fresh press to cancel their pending starts", async () => {
     const b = await loadBridgeStore(), sent: string[] = [];
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_generation: 1 }, ttsPending: { intent: true }, directOwner: "rvc",
         directPending: { intent: true }, directState: { observation_id: "one", pending: true },
@@ -159,7 +159,7 @@ test("TTS and RVC ignore held keys but allow a fresh press to cancel their pendi
 
 test("the TTS and RVC hotkeys press the switches with the state of the moment", async () => {
     const b = await loadBridgeStore(), sent: unknown[][] = [];
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice: Record<string, unknown> = { status: { tts_generation: 4 }, directState: {}, send: (...args: unknown[]) => sent.push(args) };
     const s = await loadSwitches(b, voice);
@@ -182,7 +182,7 @@ test("the TTS and RVC hotkeys press the switches with the state of the moment", 
 
 test("disconnected main switches hide retained activity and reject clicks, keys and stale handlers", async () => {
     const b = await loadBridgeStore(), sent: string[] = [];
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_enabled: true, tts_generation: 1 }, directOwner: "rvc",
         directState: { observation_id: "one", requested: true }, send: (endpoint: string) => sent.push(endpoint) };
@@ -191,8 +191,8 @@ test("disconnected main switches hide retained activity and reject clicks, keys 
         b.runtime.store.set(b.stores[`Atom_${name}Status`], { data: true, state: "ok" });
     const live = b.runtime.render(s.MainFunctionSwitch);
     const main = s.useMainFunction();
-    b.stores.store.backend_subprocess = null;
-    b.stores.store.backend_stopped = true;
+    b.stores.sessionRegistry.backend_subprocess = null;
+    b.stores.sessionRegistry.backend_stopped = true;
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: false, state: "ok" });
     for (const item of live.props.children) item.props.toggleFunction();
     for (const name of MAIN_FUNCTIONS) {
@@ -247,7 +247,7 @@ test("while the engine starts, the switches are locked placeholders, not disconn
 
 test("VR main-function actions still use the mirrored transport without owning a child", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.is_vr_panel = true;
+    b.stores.windowContext.is_vr_panel = true;
     const s = await loadSwitches(b);
     const main = s.useMainFunction();
     main.toggleTranscriptionSend();
@@ -326,7 +326,7 @@ test("main language and log div buttons activate only on fresh Enter or Space pr
 
 test("a switch whose setup is missing is greyed, says why, and its icon leads to the setup", async () => {
     const b = await loadBridgeStore(), sent: string[] = [], prepared: string[] = [];
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_generation: 1 }, directState: {}, send: (endpoint: string) => sent.push(endpoint) };
     const setup: SwitchSetup = { compact: false, prepared, blocks: {
@@ -418,7 +418,7 @@ test("a switch that misses several things names them all", async () => {
 // their captions start, or stopped on an error.
 test("the caption switches say when their captions start and when they stopped on an error", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {} });
     const status = () => {
@@ -442,7 +442,7 @@ test("the caption switches say when their captions start and when they stopped o
 // "Starting captions" or "Stopped on an error" comes or goes. The other switches draw no empty line.
 test("the caption switches keep the room for their state while it is empty", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {} });
     const lines = () => {
@@ -466,7 +466,7 @@ test("the caption switches keep the room for their state while it is empty", asy
 
 test("a switch that is on stays usable when its setup goes missing, so it can be turned off", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     b.runtime.store.set(b.stores.Atom_OcrCaptureStatus, { data: true, state: "ok" });
     const s = await loadSwitches(b, { status: {}, directState: {} },
@@ -482,7 +482,7 @@ test("a switch that is on stays usable when its setup goes missing, so it can be
 
 test("a feature's settings button shows the feature's state in its icon: on, or on its way", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const s = await loadSwitches(b, { status: {}, directState: {} }, { compact: false, blocks: {} });
     const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
@@ -499,7 +499,7 @@ test("a feature's settings button shows the feature's state in its icon: on, or 
 
 test("in the icon rail a blocked switch names itself in its tooltip and has no button", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const s = await loadSwitches(b, { status: {}, directState: {} },
         { compact: true, blocks: { ocr: { reason: "ocr_models", action: "ocr" } } });
@@ -516,7 +516,7 @@ test("in the icon rail a blocked switch names itself in its tooltip and has no b
 
 test("each feature's icon is a named button to its settings, the same while starting and once ready", async () => {
     const b = await loadBridgeStore(), prepared: string[] = [];
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     const voice = { status: { tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
     const name = (type: unknown) => typeof type === "function" ? type.name : type;
     const shape = (rows: TreeNode[]) => rows.map(node => {
@@ -558,7 +558,7 @@ test("each feature's icon is a named button to its settings, the same while star
 
 test("while the engine is away no switch is blocked for a missing setup", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: false, state: "ok" });
     const s = await loadSwitches(b, { status: {}, directState: {} },
         { compact: false, blocks: { ocr: { reason: "ocr_models", action: "ocr" } } });
@@ -571,7 +571,7 @@ test("while the engine is away no switch is blocked for a missing setup", async 
 
 test("#554: the uses picked in settings choose the switches in sight; one that is on stays, and 「ほかの機能」 shows the rest", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_enabled: false, tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
     const s = await loadSwitches(b, voice, { compact: false, blocks: {}, presets: ["basic"] });
@@ -613,7 +613,7 @@ test("#554: the uses picked in settings choose the switches in sight; one that i
 
 test("#955: a switch the first-run setup leads to stands out and stays in sight until it is turned on", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_enabled: false, tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
     const setup: SwitchSetup = { compact: false, blocks: {}, presets: ["basic"], leads: ["tts", "translation"], settled: [] };
@@ -657,7 +657,7 @@ test("#955: a switch the first-run setup leads to stands out and stays in sight 
 
 test("#554: every switch is in sight while the uses are not known, and with everything picked", async () => {
     const b = await loadBridgeStore();
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     const voice = { status: { tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
     for (const presets of [null, ["all"], ["basic", "nonverbal", "voice_changer"]]) {
         const s = await loadSwitches(b, voice, { compact: false, blocks: {}, presets });
@@ -668,7 +668,7 @@ test("#554: every switch is in sight while the uses are not known, and with ever
 
 test("D-19: each row is the label of the kit's switch, named as the row was; its words are read only as that name", async () => {
     const b = await loadBridgeStore(), sent: string[] = [];
-    b.stores.store.backend_subprocess = runningChild();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     b.runtime.store.set(b.stores.Atom_TranslationStatus, { data: true, state: "ok" });
     const voice = { status: { tts_generation: 1, tts_server_starting: true }, ttsPending: { intent: true },

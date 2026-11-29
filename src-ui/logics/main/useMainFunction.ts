@@ -1,4 +1,4 @@
-import { store } from "@store";
+import { windowContext, sessionRegistry } from "@store";
 import type { AtomPayload, UpdateOptions } from "@store";
 
 import {
@@ -19,7 +19,7 @@ export interface SwitchIntent {
 type UpdateSwitch = (payload: AtomPayload<boolean>, options?: UpdateOptions) => void;
 
 export const useMainFunction = () => {
-    const appWindow = store.appWindow;
+    const appWindow = windowContext.appWindow;
 
     const {
         currentTranslationStatus,
@@ -49,7 +49,7 @@ export const useMainFunction = () => {
 
     const { asyncStdoutToPython } = useStdoutToPython();
 
-    // Each window sets store.appWindow at its start, before anything can press a switch.
+    // Each window sets windowContext.appWindow at its start, before anything can press a switch.
     const windowToChange = () => {
         if (!appWindow) throw new TypeError("This window's handle is not set");
         return appWindow;
@@ -60,7 +60,7 @@ export const useMainFunction = () => {
         // pause the inputs while they are open ({ reason: "settings_pause" }) and
         // bring them back on leaving ({ reason: "settings_resume" }).
         const setFn = (to_enable: boolean, intent?: SwitchIntent) => {
-            if (!store.is_vr_panel && (!store.backend_subprocess || store.backend_stopped)) return;
+            if (!windowContext.is_vr_panel && (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped)) return;
             pendingFn();
             if (to_enable) {
                 asyncStdoutToPython(`/set/enable/${endpointName}`, intent);
@@ -69,7 +69,7 @@ export const useMainFunction = () => {
             }
         };
         const toggleFn = () => {
-            if (!store.is_vr_panel && (!store.backend_subprocess || store.backend_stopped)) return;
+            if (!windowContext.is_vr_panel && (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped)) return;
             // updater は data を返す必要がある(returnしないとdataがundefinedになる)。
             // またsetFn(バックエンドへの送信という副作用)はupdater内で呼ばず、
             // dataを変更せずstateのみpendingにしてから同期的に外側で呼び出す。

@@ -6,7 +6,7 @@ import * as speakerStyles from "./SpeakerNames.css.ts";
 import { SpeakerNamesEditor, speakerInk, speakersText } from "./SpeakerNames.tsx";
 import { MessageSubMenuContainer } from "./message_sub_menu_container/MessageSubMenuContainer";
 import { Tooltip } from "../../../../../../common_components/tooltip/Tooltip";
-import { store } from "@store";
+import { windowContext } from "@store";
 import type { MessageActions } from "../../../../../../../logics/common/MessageActions";
 import type { SessionSpeakerNames } from "../../../../../../../logics/common/speakerNames.ts";
 import type { MessageLogContent, MessageLogRow, MessageLogText, TransliterationToken } from "../../../../../../../logics/transcription/realtimeCaptionState";
@@ -89,7 +89,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     // Who spoke, where the server told the voices apart: "A", or "A・B" when two share a caption,
     // with the names the user gave them.
     const speakers_text = !is_sent_message && speakers?.length ? speakersText(t, speakers, speaker_names) : null;
-    const can_name = !!speakers_text && !!nameSpeakers && !!realtime?.namespace && !store.is_vr_panel;
+    const can_name = !!speakers_text && !!nameSpeakers && !!realtime?.namespace && !windowContext.is_vr_panel;
     // Only the label takes the voice's color; the words keep the log's (#1036).
     const speaker_ink = speakers_text ? speakerInk(speakers) : undefined;
     const speaker_style = speaker_ink ? { color: speaker_ink } : undefined;
@@ -134,7 +134,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
                         </>
                         : <p className={clsx(styles.category, message_type_class_name)} style={speaker_style}>{speakers_text}</p>)}
                     {/* The VR atlas needs static pixels while a send is pending. Its label above shows the state. */}
-                    {(is_sent_message || is_realtime) && is_pending && !store.is_vr_panel && <span className={styles.loader} aria-hidden="true"></span>}
+                    {(is_sent_message || is_realtime) && is_pending && !windowContext.is_vr_panel && <span className={styles.loader} aria-hidden="true"></span>}
                 </div>
                 {can_name && is_naming && !continues && speakers && <SpeakerNamesEditor labels={speakers} names={speaker_names}
                     onSave={names => nameSpeakers(realtime.namespace, names)} onClose={closeNaming} />}
@@ -150,7 +150,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
             </div>
             {/* VRパネルでは、レーザーの誤操作で過去のメッセージを再送しないよう出さない */}
             {/* Rendered whenever enabled so the keyboard can reach it; shown on hover or focus. */}
-            {showResendButton && is_sent_message && !store.is_vr_panel ? (
+            {showResendButton && is_sent_message && !windowContext.is_vr_panel ? (
                 <MessageSubMenuContainer
                     is_shown={is_hovered}
                     setIsHovered={lockHoverState}

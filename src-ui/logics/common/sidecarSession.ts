@@ -25,7 +25,7 @@ export interface SidecarSession {
     early?: Array<{ readonly [key: string]: unknown }>;
 }
 
-// The fields of the shared UI store (store.ts) the session owner reads and writes.
+// The fields of the core's run (state/sessionRegistry.ts) the session owner reads and writes.
 export interface SidecarSessionStore {
     backend_session: SidecarSession | null;
     backend_subprocess: BackendChild | null;
@@ -61,8 +61,8 @@ export interface SidecarSessionOwner {
     retry(): Promise<boolean>;
 }
 
-// Kept on the shared UI store, not a component ref. Mounts attach to this owner;
-// only a deliberate retry of a failed start can replace its session.
+// Kept in the window's session registry (state/sessionRegistry.ts), not a component ref. Mounts
+// attach to this owner; only a deliberate retry of a failed start can replace its session.
 export const createSidecarSessionOwner = ({ store, createCommand, setInterval, clearInterval, rejoins = false }: SidecarSessionOwnerOptions): SidecarSessionOwner => {
     const clients = new Set<SidecarHandlersGetter>();
     let lastClient: SidecarHandlersGetter | undefined;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 
-import { store, useStore_IsBreakPoint, useStore_SelectedConfigTabId } from "@store";
+import { windowContext, sessionRegistry, useStore_IsBreakPoint, useStore_SelectedConfigTabId } from "@store";
 import { useReceiveRoutes } from "@useReceiveRoutes";
 import { useStdoutToPython } from "@useStdoutToPython";
 import { useI18n } from "@useI18n";
@@ -91,7 +91,7 @@ const SettingsBackendController = () => {
     const { asyncStdoutToPython } = useStdoutToPython();
     const { asyncFetchFonts } = useAsyncFetchFonts();
     const joiner = useRef<ReturnType<typeof createRunJoiner> | null>(null);
-    joiner.current ??= createRunJoiner(store);
+    joiner.current ??= createRunJoiner(sessionRegistry);
     const runs = joiner.current;
     const ended = (phase: SidecarPhase) => {
         if (phase !== "failed" && phase !== "stopped") return;
@@ -116,8 +116,8 @@ const SettingsBackendController = () => {
     handlersRef.current = handlers;
 
     useEffect(() => {
-        store.backend_session_owner ??= createSidecarSessionOwner({
-            store,
+        sessionRegistry.backend_session_owner ??= createSidecarSessionOwner({
+            store: sessionRegistry,
             createCommand: () => createAttachedBackendCommand({
                 invoke,
                 Channel,
@@ -127,7 +127,7 @@ const SettingsBackendController = () => {
             clearInterval,
             rejoins: true,
         });
-        return store.backend_session_owner.attach(() => handlersRef.current);
+        return sessionRegistry.backend_session_owner.attach(() => handlersRef.current);
     }, []);
     useTauriListener(SETTINGS_BACKEND_RUN, () => runs.runStarted(),
         { onError: error => console.error("The next run of the engine cannot be heard", error) });
@@ -187,7 +187,7 @@ const SettingsWindowTitle = () => {
     const title = t("studio.settings_window_title");
     useEffect(() => {
         document.title = title;
-        store.appWindow?.setTitle(title).catch(error => console.warn("The settings window's title could not be set", error));
+        windowContext.appWindow?.setTitle(title).catch(error => console.warn("The settings window's title could not be set", error));
     }, [title]);
     return null;
 };

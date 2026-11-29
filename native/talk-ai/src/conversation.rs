@@ -4,7 +4,8 @@
 //!
 //! A service's adapter reads the service's messages as [`ProviderEvent`]s and writes the
 //! [`ProviderCommand`]s the conversation returns as the service's messages, or as none where the
-//! service has no such thing. OpenAI Realtime's is [`crate::protocol::OpenAi`].
+//! service has no such thing: [`crate::openai::OpenAi`] for OpenAI Realtime, and Gemini Live's in
+//! [`crate::gemini`]. A service that gives its answers no IDs has them numbered by its adapter.
 //!
 //! The service makes an answer's audio faster than it plays. When the user cuts in, the app stops
 //! playing it, and the service is told where the user stopped hearing it
