@@ -248,6 +248,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-net-transport"
+version = "0.0.0"
+dependencies = [
+ "httparse",
+ "libc",
+ "rcgen",
+ "rustls",
+ "webpki-roots",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "astarot-ocr-runtime"
 version = "0.1.0"
 dependencies = [
@@ -287,16 +299,14 @@ name = "astarot-ops"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
- "httparse",
+ "astarot-net-transport",
  "jiff 1.0.0",
  "libc",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "uuid",
- "webpki-roots",
  "windows-sys 0.61.2",
 ]
 

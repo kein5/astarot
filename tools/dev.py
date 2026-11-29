@@ -27,7 +27,7 @@ GROUPS = {"quick": ("tooling", "node", "lint"),
           "all": ("tooling", "node", "ui", "voice", "lint", "rust", "integration", "workflows", "crates", "links", "hooks")}
 # The native crates with tests of their own, tested one by one (each with its own package selected,
 # so that Cargo turns on only the features it asks for).
-NATIVE_CRATES = ("native/app-identity", "native/speech-server", "native/ops", "native/audio-routing", "native/adapters", "native/translation",
+NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/speech-server", "native/ops", "native/audio-routing", "native/adapters", "native/translation",
                  "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai")

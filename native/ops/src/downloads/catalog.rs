@@ -9,7 +9,7 @@
 use serde::{Serialize, Serializer};
 
 use super::speechcpp;
-use crate::net::quote;
+use crate::url::quote;
 
 pub const CATALOG_VERSION: &str = "2026-11-21.1";
 

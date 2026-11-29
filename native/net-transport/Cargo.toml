@@ -1,0 +1,23 @@
+[package]
+name = "astarot-net-transport"
+version = "0.0.0"
+description = "The cancellable socket, TLS and HTTP/1.1 transport the ASTAROT crates share"
+edition = "2024"
+publish = false
+
+# The versions come from the workspace (the root Cargo.toml), the ones the crates that used
+# their own transport had.
+[dependencies]
+httparse = { workspace = true }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+webpki-roots = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Networking_WinSock"] }
+
+[dev-dependencies]
+# A certificate of its own for the loopback TLS server of the tests.
+rcgen = { workspace = true, features = ["ring", "pem"] }

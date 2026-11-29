@@ -679,8 +679,8 @@ fn transport_rejects_unapproved_urls() {
 }
 
 /// Routes every connection to `port` on this PC, whatever the URL's host.
-fn to_loopback(port: u16) -> impl Fn(&str, u16) -> io::Result<(crate::net::Stream, crate::net::Abort)> {
-    move |_: &str, _: u16| crate::net::connect("127.0.0.1", port, Duration::from_secs(5), None)
+fn to_loopback(port: u16) -> impl Fn(&str, u16) -> io::Result<(astarot_net_transport::Stream, astarot_net_transport::Cancel)> {
+    move |_: &str, _: u16| transport::connect("127.0.0.1", port, Duration::from_secs(5), None)
 }
 
 #[test]
@@ -751,7 +751,7 @@ fn stalled_server() -> (crate::testing::Server, Arc<Flag>, Arc<Flag>) {
 // A body that stalls after its first byte ends as soon as the manager closes, on Windows too:
 // there a read blocked on the socket did not end when another thread shut the socket down, and
 // closing waited for the read's timeout (15 s, #884). Reads now wait with poll and look whether
-// they were stopped (`net::Socket`).
+// they were stopped (`astarot_net_transport::Socket`).
 #[test]
 fn real_stopped_http_body_is_aborted_on_close() {
     let s = setup();
