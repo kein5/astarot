@@ -5,7 +5,7 @@ use super::{Core, ok};
 use crate::config::Kept;
 use crate::protocol::Reply;
 use astarot_talk_ai::{
-    Closed, Event, Key, Network, Options, Service, SessionSettings, Talk, Turns, Update,
+    Closed, Event, Key, Network, Options, Service, SessionSettings, Talk, Turns, Update, openai,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -180,7 +180,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
             Turns::server_vad()
         },
     };
-    session.talk = Some(Arc::new(Talk::start(
+    session.talk = Some(Arc::new(openai::start(
         service,
         settings,
         Options {
