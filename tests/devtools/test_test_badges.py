@@ -148,6 +148,14 @@ class TestBadgesTests(unittest.TestCase):
         self.assertIn("core", data["label"].lower())
         self.assertEqual(data["message"], "96.0%")
 
+    def test_checked_in_typescript_mutation_badge_matches_schema(self):
+        path = ROOT / "docs/testing/badges/mutation-ui.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["schemaVersion"], 1)
+        self.assertEqual(data["label"], "typescript mutation")
+        self.assertEqual(data["message"], "74.7%")
+        self.assertEqual(data["color"], subject.coverage_color(74.7))
+
 
 if __name__ == "__main__":
     unittest.main()
