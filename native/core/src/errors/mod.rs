@@ -119,3 +119,13 @@ pub fn report_failure(area: &str, code: &str) {
         report(reported);
     }
 }
+
+/// The status of an answer that names only its code (`{"error_code"}`): 409 for a refusal the
+/// table holds ([`Family::Refusal`]: the request may pass once the state changes), 400 for any
+/// other.
+pub fn refusal_status(code: &str) -> u16 {
+    UiErrorCode::from_wire(code)
+        .filter(|known| known.metadata().family == Family::Refusal)
+        .and_then(|known| known.metadata().status_class.http_status())
+        .unwrap_or(400)
+}

@@ -32,7 +32,7 @@ fn a_wire_string_is_written_as_its_family_writes_them() {
         let wire = code.as_str();
         let (upper, ok) = match code.metadata().family {
             Family::Reply(_) => (true, wire.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')),
-            Family::Failure(_) => (false, wire.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')),
+            Family::Failure(_) | Family::Refusal => (false, wire.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')),
         };
         assert!(ok, "{wire}: the codes of the full error body are upper case ({upper}), the failures lower case");
     }
@@ -56,13 +56,23 @@ fn the_full_error_body_is_answered_with_400_and_a_failure_is_no_answer() {
                 assert_eq!(code.body(), None);
                 assert_eq!(code.area(), Some(area));
             }
+            Family::Refusal => {
+                assert_eq!(metadata.status_class, StatusClass::Conflict, "{code}: the table lists the refusals answered with 409");
+                assert_eq!(metadata.status_class.http_status(), Some(409));
+                assert!(!metadata.reported_to_telemetry, "{code}");
+                assert_eq!((code.body(), code.area()), (None, None));
+            }
         }
     }
 }
 
 #[test]
 fn only_the_expected_states_are_kept_out_of_the_usage_events() {
-    let unreported: HashSet<&str> = UiErrorCode::ALL.iter().filter(|code| !code.metadata().reported_to_telemetry).map(|code| code.as_str()).collect();
+    let unreported: HashSet<&str> = UiErrorCode::ALL
+        .iter()
+        .filter(|code| !code.metadata().reported_to_telemetry && code.metadata().family != Family::Refusal)
+        .map(|code| code.as_str())
+        .collect();
     assert_eq!(
         unreported,
         HashSet::from(["STEAMVR_AUTO_LAUNCH_UNAVAILABLE", "TRANSLATION_MODEL_MISSING", "WEIGHT_CTRANSLATE2_RETIRED", "VAD_UNAVAILABLE"]),
@@ -90,6 +100,6 @@ fn the_specification_s_codes_come_first_in_its_order() {
     let families: Vec<bool> = UiErrorCode::ALL.iter().map(|code| matches!(code.metadata().family, Family::Reply(_))).collect();
     let replies = families.iter().take_while(|reply| **reply).count();
     assert_eq!(replies, 115, "the 115 codes of docs/spec/reference/error-codes.md");
-    assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the failures");
+    assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the others");
     assert_eq!(UiErrorCode::ALL[0].as_str(), "OVERLAY_RUNTIME_FAILED");
 }
