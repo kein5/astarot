@@ -31,6 +31,8 @@ const answers: Record<string, unknown> = {
     pick_folder: null,
     pick_file: null,
     caption_overlay_supported: false,
+    // The hexagram can come out here: the settings say nothing of Wayland (#1503).
+    companion_hexagram_supported: true,
     screencast_support: { supported: false, active: false },
     quick_chat_shortcut_platform: "x11",
     // Nothing waits in the Quick Chat window or the companion.

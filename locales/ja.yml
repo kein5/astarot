@@ -736,6 +736,7 @@ config_page:
         tray_companion_hexagram:
             label: "六芒星を画面の端に出す"
             desc: "画面の端に隠れた六芒星から機能を切り替えます。マウスを画面の端に近づけると六芒星が半分出てきます。三角形を押すとその機能が切り替わり、載せると名前が出ます。ホイールか、外側の輪の両端の矢印で回します。中心を押すとコントロールパネルが開きます。"
+            unsupported: "このデスクトップ（ネイティブのWaylandのセッション）では、ASTAROTが画面の端のマウスを見られないので、六芒星は出てきません。X11かXWaylandが必要です。トレイのアイコンとコントロールパネルはいつもどおり使えます。"
         tray_companion_edge:
             label: "六芒星を隠す画面の端"
             desc: "マウスをこの端の、六芒星を置いた場所に近づけると出てきます。"
@@ -3243,8 +3244,9 @@ first_run_setup:
 # 実験中のコンパニオン形態（トレイ、字幕、コントロールパネル）。Issue #355
 companion:
     state_starting: "起動中"
-    state_listening: "認識中"
-    state_idle: "停止中"
+    # The panel's state (#1503): some of the six switches on, or none.
+    state_active: "使用中（{{count}}個オン）"
+    state_idle: "すべてオフ"
     "on": "オン"
     "off": "オフ"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.

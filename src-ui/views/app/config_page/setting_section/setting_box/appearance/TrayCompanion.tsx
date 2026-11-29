@@ -5,6 +5,7 @@ import { useTrayCompanion } from "@logics_configs";
 import { SwitchContainer, DropdownMenuContainer, ActionButtonContainer } from "../_templates/Templates";
 import { SectionLabelComponent } from "../_components";
 import { Lead } from "../_components/lead/Lead";
+import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { EDGES, isEdge } from "../../../../../../logics/companion/hexagram.ts";
 import SearchSvg from "@images/search.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
@@ -27,6 +28,9 @@ type SettingsProps = {
     position: { current: Current; set: (position: string) => unknown };
     // Brings the hexagram out for a moment where it is set to (companion_peek, #1502).
     peek: () => Promise<unknown>;
+    // Whether the hexagram can come out on this desktop (companion_hexagram_supported, #1503); null
+    // until the app has said.
+    supported: boolean | null;
 };
 
 // Where along its edge the hexagram can be (#1502, decision 9): a quarter, half or three quarters of
@@ -51,6 +55,14 @@ export const SystemTray = () => {
 // The hexagram overlay (src-tauri/src/companion.rs): the hexagram hidden at a screen edge, the one
 // thing here with a switch (TRAY_COMPANION_HEXAGRAM), off by default.
 export const TrayCompanion = () => {
+    // Native Wayland lets no app read the pointer outside its windows, so the hexagram cannot come
+    // out there (#1503). Asked once; a browser, which has no shell to ask, says nothing.
+    const [supported, setSupported] = useState<boolean | null>(null);
+    useEffect(() => {
+        let live = true;
+        invoke<boolean>("companion_hexagram_supported").then(value => { if (live) setSupported(value !== false); }, () => {});
+        return () => { live = false; };
+    }, []);
     const { currentTrayCompanionHexagram, toggleTrayCompanionHexagram, currentTrayCompanionEdge, setTrayCompanionEdge,
         currentTrayCompanionMonitor, setTrayCompanionMonitor, currentTrayCompanionPosition, setTrayCompanionPosition } = useTrayCompanion();
     return (
@@ -62,6 +74,7 @@ export const TrayCompanion = () => {
                 list: () => invoke<MonitorInfo[]>("companion_monitors") }}
             position={{ current: currentTrayCompanionPosition, set: setTrayCompanionPosition }}
             peek={() => invoke("companion_peek")}
+            supported={supported}
         />
     );
 };
@@ -71,7 +84,7 @@ export const TrayCompanion = () => {
 // nothing beyond the hexagram (the captions follow their own setting), so it keeps no sentence on
 // screen; how the hexagram is used is the hint (#614). Turning it on, or changing where it is, brings
 // it out for a moment by itself; the button does the same whenever asked (#1502, decision 6).
-export const TrayCompanionSettings = ({ current, toggle, edge, monitor, position, peek }: SettingsProps) => {
+export const TrayCompanionSettings = ({ current, toggle, edge, monitor, position, peek, supported }: SettingsProps) => {
     const { t } = useI18n();
     const key = "config_page.appearance.tray_companion_hexagram";
     const on = current.data === true;
@@ -85,6 +98,13 @@ export const TrayCompanionSettings = ({ current, toggle, edge, monitor, position
                 variable={{ state: current.state, data: on }}
                 toggleFunction={toggle}
             />
+            {/* Where the pointer cannot be read outside the app (native Wayland), a state of the
+                desktop said under the switch whether it is on or not, with what still works (#1503). */}
+            {supported === false && (
+                <EnvReadout tone="warning">
+                    <p data-setting-id="tray_companion_hexagram_unsupported">{t("config_page.appearance.tray_companion_hexagram.unsupported")}</p>
+                </EnvReadout>
+            )}
             {on && <TrayCompanionEdge {...edge} />}
             {on && <TrayCompanionPosition {...position} edge={edge.current.data} />}
             {on && <TrayCompanionMonitor {...monitor} />}

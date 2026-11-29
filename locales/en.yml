@@ -736,6 +736,7 @@ config_page:
         tray_companion_hexagram:
             label: "Show the hexagram at the screen edge"
             desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Press a triangle to switch its feature; rest on it to see its name. Turn the hexagram with the wheel or the arrows at the ends of its ring. Its middle opens the control panel."
+            unsupported: "On this desktop (a native Wayland session), ASTAROT cannot see the mouse at the screen edge, so the hexagram does not come out. It needs X11 or XWayland. The tray icon and the control panel work as usual."
         tray_companion_edge:
             label: "Screen edge for the hexagram"
             desc: "Bring the mouse to this edge, where the hexagram is set to be, and it comes out."
@@ -3244,8 +3245,9 @@ first_run_setup:
 # Experimental companion form (tray, captions, control panel); Issue #355.
 companion:
     state_starting: "Starting"
-    state_listening: "Listening"
-    state_idle: "Not listening"
+    # The panel's state (#1503): some of the six switches on, or none.
+    state_active: "In use ({{count}} on)"
+    state_idle: "All off"
     "on": "On"
     "off": "Off"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.

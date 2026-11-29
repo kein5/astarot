@@ -1,15 +1,19 @@
 import { fallbackVar, globalStyle, style } from "@vanilla-extract/css";
 import { vars } from "../theme/vars.css.ts";
 
-// The tray companion's control panel: a small popover, so every size is in rem of the UI scale.
+// The tray companion's control panel: a small popover, so every size is in rem of the UI scale. The
+// colours are the theme's; where a token is missing, the fallback is its Dark Plum and Lilac value
+// from variables.css, not the navy of the palette before the brand (#1503).
+// CompanionPanel.test.ts holds the fallbacks to variables.css.
 
 export const panel = style({
     display: "flex", flexDirection: "column", gap: "1.2rem", height: "100%", boxSizing: "border-box",
     padding: "1.4rem 1.6rem", fontSize: "1.4rem",
-    background: fallbackVar(vars.vox_canvas, "#0f1622"),
-    color: fallbackVar(vars.dark_basic_text_color, "#edf3ff"),
-    border: `.1rem solid ${fallbackVar(vars.dark_750_color, "#5a6e8a")}`,
-    borderRadius: "10px",
+    background: fallbackVar(vars.vox_canvas, "#261633"),
+    color: fallbackVar(vars.dark_basic_text_color, "#fafafc"),
+    border: `.1rem solid ${fallbackVar(vars.dark_750_color, "#614f70")}`,
+    // A dialog's corners (DESIGN.md, rounded.dialog).
+    borderRadius: "12px",
 });
 
 export const header = style({
@@ -20,16 +24,16 @@ export const title = style({ margin: 0, fontSize: "1.5rem", fontWeight: 600 });
 
 export const state = style({
     display: "inline-flex", alignItems: "center", gap: ".6rem", margin: 0, fontSize: "1.3rem",
-    color: fallbackVar(vars.dark_400_color, "#bccde2"),
-    selectors: { '&[data-state="listening"]': { color: fallbackVar(vars.dark_basic_text_color, "#edf3ff") } },
+    color: fallbackVar(vars.dark_400_color, "#d4ccdc"),
+    selectors: { '&[data-state="active"]': { color: fallbackVar(vars.dark_basic_text_color, "#fafafc") } },
 });
 
 export const dot = style({
     width: ".8rem", height: ".8rem", borderRadius: "50%", flexShrink: 0,
-    background: fallbackVar(vars.dark_600_color, "#798ca8"),
+    background: fallbackVar(vars.dark_600_color, "#988ba5"),
 });
 
-globalStyle(`${state}[data-state="listening"] ${dot}`, { background: fallbackVar(vars.primary_400_color, "#5b92ff") });
+globalStyle(`${state}[data-state="active"] ${dot}`, { background: fallbackVar(vars.primary_400_color, "#a47af5") });
 
 // The switches and the saved phrases under them. The window is sized to hold the six switches; the
 // phrases (#445), or a font that needs more room, make this part scroll, and the buttons below stay
@@ -43,7 +47,7 @@ export const switches = style({ display: "flex", flexDirection: "column", gap: "
 export const phrases = style({ display: "flex", flexDirection: "column", gap: ".6rem" });
 
 export const phrasesTitle = style({
-    margin: 0, fontSize: "1.3rem", fontWeight: 600, color: fallbackVar(vars.dark_400_color, "#bccde2"),
+    margin: 0, fontSize: "1.3rem", fontWeight: 600, color: fallbackVar(vars.dark_400_color, "#d4ccdc"),
 });
 
 export const phraseList = style({ display: "flex", flexDirection: "column", gap: ".6rem", margin: 0, padding: 0, listStyle: "none" });
@@ -52,7 +56,7 @@ export const phraseList = style({ display: "flex", flexDirection: "column", gap:
 export const phrase = style({ display: "flex", alignItems: "center", gap: ".8rem", width: "100%", justifyContent: "flex-start", textAlign: "start" });
 
 export const phraseNumber = style({
-    flexShrink: 0, minWidth: "1.6rem", fontVariantNumeric: "tabular-nums", color: fallbackVar(vars.dark_400_color, "#bccde2"),
+    flexShrink: 0, minWidth: "1.6rem", fontVariantNumeric: "tabular-nums", color: fallbackVar(vars.dark_400_color, "#d4ccdc"),
 });
 
 export const phraseLabel = style({ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" });
@@ -62,11 +66,11 @@ export const phraseLabel = style({ flex: 1, minWidth: 0, overflow: "hidden", tex
 export const switchRow = style({
     display: "flex", alignItems: "center", gap: "1rem", width: "100%", minHeight: "4.4rem", padding: ".6rem 1.2rem",
     boxSizing: "border-box", cursor: "pointer",
-    background: fallbackVar(vars.dark_900_color, "#1a2333"),
-    border: `.1rem solid ${fallbackVar(vars.dark_800_color, "#3a4a63")}`,
+    background: fallbackVar(vars.dark_900_color, "#2f1f3c"),
+    border: `.1rem solid ${fallbackVar(vars.dark_800_color, "#4e3d5d")}`,
     borderRadius: fallbackVar(vars.vox_radius, ".8rem"),
     selectors: {
-        '&:hover:not([data-disabled="true"])': { background: fallbackVar(vars.dark_850_color, "#222d40") },
+        '&:hover:not([data-disabled="true"])': { background: fallbackVar(vars.dark_850_color, "#3f2f4e") },
         '&[data-disabled="true"]': { cursor: "default" },
     },
 });
@@ -74,10 +78,10 @@ export const switchRow = style({
 export const switchLabel = style({ flex: 1, minWidth: 0, overflowWrap: "anywhere" });
 
 export const switchValue = style({
-    fontSize: "1.2rem", whiteSpace: "nowrap", color: fallbackVar(vars.dark_400_color, "#bccde2"),
+    fontSize: "1.2rem", whiteSpace: "nowrap", color: fallbackVar(vars.dark_400_color, "#d4ccdc"),
 });
 
-globalStyle(`${switchRow}[data-checked="true"] ${switchValue}`, { color: fallbackVar(vars.dark_basic_text_color, "#edf3ff") });
+globalStyle(`${switchRow}[data-checked="true"] ${switchValue}`, { color: fallbackVar(vars.dark_basic_text_color, "#fafafc") });
 // Its main switch is greyed out: drawn as such, still pressable to hear why (#562). The switch
 // itself is not disabled then, so the row dims it too; a disabled switch dims itself.
 globalStyle(`${switchRow}[data-disabled="true"] > span, ${switchRow}[data-blocked="true"] > span`, { opacity: 0.55 });
