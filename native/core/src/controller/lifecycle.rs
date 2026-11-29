@@ -132,7 +132,12 @@ impl Core {
         }
 
         self.step("Update settings");
-        self.notify("initialization_complete", Value::Object(self.snapshot_of(dispatcher.routes())));
+        let settings = self.snapshot_of(dispatcher.routes());
+        // What the switches show from now on: the watch sends it again only when it changes.
+        if let Some(readiness) = settings.get(super::readiness::ENDPOINT) {
+            self.readiness.sent(readiness.clone());
+        }
+        self.notify("initialization_complete", Value::Object(settings));
         self.notify_adapters_started();
         self.notify_after_start();
     }
@@ -233,6 +238,10 @@ impl Core {
 
     /// Work after the endpoints opened.
     pub fn after_init(self: &std::sync::Arc<Self>) {
+        // Each change of what the switches need goes out from now on (#1333).
+        if self.readiness.start(std::sync::Arc::downgrade(self)).is_err() {
+            self.log().error("The feature readiness watch could not be started");
+        }
         if self.services().translation.retire_legacy_weights {
             self.retire_legacy_translation_weights();
         }

@@ -424,7 +424,7 @@ impl Core {
     /// `_ocrModelReadiness`: whether the models of the selected language are on disk (sizes only),
     /// and the chatbox detector's model with whether it is on disk and wanted. Files only, so the
     /// start-up settings carry it and the chat reading page is drawn at its size from the start.
-    fn ocr_model_readiness(&self) -> Map<String, Value> {
+    pub(crate) fn ocr_model_readiness(&self) -> Map<String, Value> {
         let language = self.config().read_json(keys::OCR_SOURCE_LANGUAGE);
         let spec = language.as_str().and_then(astarot_ocr_runtime::languages::resolve_model_spec);
         let root = self.ocr_model_root();

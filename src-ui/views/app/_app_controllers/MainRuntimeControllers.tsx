@@ -13,7 +13,6 @@ import { OcrSharedWindowController } from "./OcrSharedWindowController";
 import { SettingsWindowController } from "./SettingsWindowController";
 import { AppUpdateController } from "./AppUpdateController";
 import { TalkAiController } from "./TalkAiController";
-import { SwitchBlocksController } from "./SwitchBlocksController";
 import { MicCaptureWaitController } from "./MicCaptureWaitController";
 import { VrVoiceControlsController } from "./VrVoiceControlsController";
 
@@ -26,8 +25,9 @@ import { VrVoiceControlsController } from "./VrVoiceControlsController";
 //   reading and the update check;
 // - once the engine has sent its settings (locked false): Talk AI's status;
 // - and while the pages are shown, not while the app updates itself: what follows the main
-//   switches (why one cannot be turned on, the microphone waiting to open, the VR panel's text to
-//   speech and stop), as it did when it was drawn with the pages.
+//   switches (the microphone waiting to open, the VR panel's text to speech and stop), as it did
+//   when it was drawn with the pages. Why a switch cannot be turned on is the core's answer
+//   (main/useSwitchBlocks.ts, #1333), taken with the core's other answers.
 export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
     const { currentIsSoftwareUpdating } = useIsSoftwareUpdating();
     const pagesShown = currentIsSoftwareUpdating.data === false;
@@ -48,7 +48,6 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <AppUpdateController />
             {!locked && <TalkAiController />}
             {!locked && pagesShown && <>
-                <SwitchBlocksController />
                 <MicCaptureWaitController />
                 <VrVoiceControlsController />
             </>}

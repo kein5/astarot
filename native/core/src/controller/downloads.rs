@@ -240,6 +240,25 @@ impl Core {
     }
 }
 
+impl Core {
+    /// Whether a model of the download catalog for the local translation's `weight` is being
+    /// downloaded, and whether the catalog has one (`setupNeeds.ts` read the catalog the same way
+    /// before #1333): the catalog lists a translation model by the weight it is made from, one
+    /// entry per variant ([`super::readiness::translation_catalog_ids`]).
+    pub(crate) fn translation_download_state(&self, weight: &str) -> (bool, Option<bool>) {
+        let ids = super::readiness::translation_catalog_ids(weight);
+        let ops = self.ops();
+        let listed: Vec<&str> = ops.downloads.entries().iter()
+            .filter(|entry| entry.target == "translation" && ids.iter().any(|id| *id == *entry.id))
+            .map(|entry| &*entry.id)
+            .collect();
+        let jobs = to_value(ops.downloads.state())["jobs"].clone();
+        // Still coming: not yet on this PC, and not failed or cancelled.
+        let downloading = listed.iter().any(|id| jobs[*id]["phase"].as_str().is_some_and(|phase| ["queued", "downloading", "verifying"].contains(&phase)));
+        (downloading, Some(!listed.is_empty()))
+    }
+}
+
 fn to_value(json: astarot_ops::json::Json) -> Value {
     serde_json::to_value(json).expect("plain JSON converts")
 }

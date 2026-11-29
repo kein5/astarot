@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（536件: 削除 13、取得 238、実行 53、有効化 48、無効化 50、設定 134）
+## 要求（537件: 削除 13、取得 239、実行 53、有効化 48、無効化 50、設定 134）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -552,6 +552,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/start_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/run/cancel_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
+| `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
 
 ## 通知（中核からUIへ、92件）

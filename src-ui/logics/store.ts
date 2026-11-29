@@ -278,11 +278,13 @@ export const { atomInstance: Atom_IsOpenedConfigPage, useHook: useStore_IsOpened
 // Hotkeys page, where the keys pressed are being recorded.
 export const { atomInstance: Atom_IsOpenedSettingsWindow, useHook: useStore_IsOpenedSettingsWindow } = createAtomWithHook(false, "IsOpenedSettingsWindow");
 export const { atomInstance: Atom_IsHotkeysPageOpen, useHook: useStore_IsHotkeysPageOpen } = createAtomWithHook(false, "IsHotkeysPageOpen");
-// Why each main switch cannot be turned on yet (main/switchBlocks.ts): {switch_id: {reason, action}}.
 export const { useHook: useStore_VrCustomTranslationModelNames } = createAtomWithHook(
     initial<Partial<Record<string, string>>>({}), "VrCustomTranslationModelNames", { is_state_ok: true });
-// The main window works it out once (SwitchBlocksController) and the VR panel reads the same value.
-export const { atomInstance: Atom_SwitchBlocks, useHook: useStore_SwitchBlocks } = createAtomWithHook(initial<SwitchBlocks>({}), "SwitchBlocks", { is_state_ok: true });
+// Why each main switch cannot be turned on yet (main/switchBlocks.ts): {switch_id: {reason, action}}.
+// The core answers it (/get/data/feature_readiness, main/useSwitchBlocks.ts, #1333) and the VR panel
+// reads the same value.
+export const { atomInstance: Atom_SwitchBlocks, useHook: useStore_SwitchBlocks, update: updateStore_SwitchBlocks } =
+    createAtomWithHook(initial<SwitchBlocks>({}), "SwitchBlocks", { is_state_ok: true });
 // Whether Mic input's microphone has taken long to open, as when Windows asks on the desktop whether
 // ASTAROT may use it (#1300, decided on 2026-11-28). The main window works it out
 // (MicCaptureWaitController) and the VR panel's launcher says it, as the question cannot be seen

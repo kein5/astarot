@@ -16,6 +16,7 @@ mod files;
 pub mod gpu_check;
 mod gpu_memory;
 pub mod ocr;
+pub mod readiness;
 mod overlay;
 mod languages;
 pub mod legacy_weights;
@@ -223,6 +224,8 @@ pub struct Core {
     talk_ai: OrderedMutex<talk_ai::Session>,
     /// Who has the microphone: the recognition or a Talk AI conversation ([`microphone`]).
     microphone: Arc<microphone::MicrophoneArbiter>,
+    /// Sends what the switches need again when it changes ([`readiness`], #1333).
+    readiness: Arc<readiness::Watch>,
 }
 
 impl Core {
@@ -260,6 +263,7 @@ impl Core {
             update_checks: Arc::default(),
             talk_ai: OrderedMutex::at(Level::TalkSession),
             microphone: Arc::default(),
+            readiness: readiness::Watch::new(),
         })
     }
 
@@ -273,6 +277,12 @@ impl Core {
 
     pub fn services(&self) -> &Services {
         &self.services
+    }
+
+    /// The watch that sends `/get/data/feature_readiness` again when it changes; every line the
+    /// host sends pokes it ([`readiness::Watch::poke`]).
+    pub(crate) fn readiness_watch(&self) -> &Arc<readiness::Watch> {
+        &self.readiness
     }
 
     /// A notification (`controller.run`).

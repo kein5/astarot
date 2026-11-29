@@ -34,6 +34,7 @@ import * as speakerNames from "../common/speakerNames.ts";
 import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
 import * as messageLogLimit from "../common/messageLogLimit.ts";
+import * as switchBlocksModule from "../main/switchBlocks.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -251,6 +252,9 @@ export const loadBridgeRoutes = async (
             "../transcription/realtimeCaptionState": realtimeCaptionStateModule, "./messageLogLimit": messageLogLimit }],
         ["./common/useVolume", {}],
         ["./main/useMainFunction", {}], ["./main/useIsMainPageCompactMode", {}], ["./main/useMessageInputBoxRatio", { "@utils": utils }],
+        // Why each main switch cannot be turned on yet, as the core answers it (#1333).
+        ["./main/useSwitchBlocks", { "./switchBlocks.ts": switchBlocksModule, "../translation/useTranslationSetup": {}, "../ocr/useOcrSetup": {},
+            "../setup/useFirstRunSetup": {} }],
     ] as const) {
         answering[module] = await loadModule(new URL(`.${module}.ts`, import.meta.url), localRuntime, { "@store": stores, ...dependencies });
     }

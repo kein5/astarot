@@ -84,6 +84,9 @@ struct LineOutput {
     log: Arc<Log>,
     /// Numbers each line and tells the shell of it (#1352).
     feed: Arc<Feed>,
+    /// Hears that a line went out: what the switches need may have changed (#1333). Set once
+    /// the core is made, which is after this output.
+    readiness: std::sync::OnceLock<Arc<controller::readiness::Watch>>,
 }
 
 impl Output for LineOutput {
@@ -95,6 +98,10 @@ impl Output for LineOutput {
         self.log.response(status, endpoint, result);
         let line = crate::protocol::response_line_for(status, endpoint, result, to);
         self.feed.send(line, status, endpoint, to.origin.as_ref(), &*self.sink.line);
+        // After the line, with no lock of the feed held: the watch only notes it.
+        if let Some(readiness) = self.readiness.get() {
+            readiness.poke();
+        }
     }
 
     fn received(&self, endpoint: &str, data: &Value) {
@@ -142,8 +149,9 @@ impl Backend {
         let store = (options.services.secret_store)(&options.env);
         let config = Config::open_with(options.env.clone(), store);
         let feed = Arc::new(Feed::new(Arc::clone(&config), options.ui_observer, options.first_generation));
-        let output = Arc::new(LineOutput { sink: sink.clone(), log: Arc::clone(&log), feed: Arc::clone(&feed) });
+        let output = Arc::new(LineOutput { sink: sink.clone(), log: Arc::clone(&log), feed: Arc::clone(&feed), readiness: std::sync::OnceLock::new() });
         let core = Core::new(config, Arc::clone(&log), output.clone(), options.services);
+        let _ = output.readiness.set(Arc::clone(core.readiness_watch()));
         let routes = controller::routes(&core);
         let stamp_core = Arc::clone(&core);
         let stamp: dispatch::Stamp = Arc::new(move |endpoint, data| stamp_core.stamp(endpoint, data));

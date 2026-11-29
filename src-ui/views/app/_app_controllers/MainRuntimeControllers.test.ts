@@ -5,7 +5,7 @@ import { hooks, loadModule, nodesIn } from "../../../logics/test/hookHarness.ts"
 const ALWAYS = ["StartPythonController", "WindowCloseController", "GlobalHotKeyController", "QuickChatController", "SavedPhrasesController", "CaptionOverlayController",
     "CompanionController", "IoFlowController", "ConfigPageCloseTriggerController", "VrPanelSyncController", "OcrSharedWindowController",
     "SettingsWindowController", "AppUpdateController"];
-const SWITCHES = ["SwitchBlocksController", "MicCaptureWaitController", "VrVoiceControlsController"];
+const SWITCHES = ["MicCaptureWaitController", "VrVoiceControlsController"];
 
 // #1335: what runs the app in the main window, apart from the shell and from what the window shows.
 // From the first frame: the engine's process, the window's close, the hotkeys, the other windows and
