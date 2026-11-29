@@ -1,16 +1,18 @@
 //! One owned llama.cpp server (`llama-server`) that runs a translation LLM such as
 //! TranslateGemma (ADR-015, stage 3 of docs/voice-stack/translation-llm-runtime-plan.md).
 //!
-//! It is owned the way a speech.cpp server is ([`crate::server`]): a separate process on the
-//! numeric loopback address, port 0 (the port is read from the line the server prints when it
-//! listens), checked with `/health`, stopped with the app, and watched until it ends. The
-//! executable is not bundled: the app fetches it after the user's consent
-//! (`astarot_voice_conversion::runtime::llamacpp_runtime`).
+//! The translation's server is hosted here, apart from the speech.cpp servers of
+//! `astarot-speech-server` and their profiles (#1349). It is owned the way a speech.cpp server is
+//! (`astarot_speech_server::server`), with the same loopback client, start environment and server
+//! states: a separate process on the numeric loopback address, port 0 (the port is read from the
+//! line the server prints when it listens), checked with `/health`, stopped with the app, and
+//! watched until it ends. The executable is not bundled: the app fetches it after the user's
+//! consent (`astarot_voice_conversion::runtime::llamacpp_runtime`).
 //!
 //! The device is named the way the speech.cpp servers name theirs: `cpu`, `auto`, `gpu` or a
 //! Vulkan device (`Vulkan1`). `auto` and `gpu` take the GPU speech.cpp would take
-//! ([`crate::devices::preferred_gpu`]), found in llama.cpp's own list by its name and
-//! description, so that both servers use the same GPU even where the two number them apart.
+//! ([`astarot_speech_server::devices::preferred_gpu`]), found in llama.cpp's own list by its name
+//! and description, so that both servers use the same GPU even where the two number them apart.
 //!
 //! Each start has its own API key (`LLAMA_API_KEY`, never on the command line): the server
 //! answers others on the PC only at `/health`. Nothing here logs or returns what the server
@@ -28,11 +30,13 @@ use std::time::{Duration, Instant};
 use astarot_ops::process::{run, Keep, OwnedChild};
 use serde_json::Value;
 
-use crate::devices::{not_a_compute_gpu, preferred_gpu, Environment};
-use crate::http::{request, Body};
-use crate::server::State;
-use crate::settings::is_named_gpu;
-use crate::Code;
+use astarot_speech_server::devices::{not_a_compute_gpu, preferred_gpu, Environment};
+use astarot_speech_server::http::{request, Body};
+use astarot_speech_server::settings::is_named_gpu;
+use astarot_speech_server::Code;
+
+/// The states of a server, the ones the speech.cpp servers go through.
+pub use astarot_speech_server::server::State;
 
 /// The fixed codes of a llama.cpp server.
 pub mod codes {
@@ -87,7 +91,7 @@ pub fn parse_list(text: &str) -> Vec<Listed> {
 
 /// The GPUs `binary --list-devices` prints, or None when it did not run to its end.
 pub fn list_devices(binary: &Path, environment: &Environment) -> Option<Vec<Listed>> {
-    let mut command = crate::devices::command(binary, environment);
+    let mut command = astarot_speech_server::devices::command(binary, environment);
     command.arg("--list-devices");
     let output = run(command, Keep::First(256 * 1024), Keep::First(256 * 1024), Duration::from_secs(30)).ok()?;
     let text = [output.stdout.bytes, output.stderr.bytes].concat();
@@ -367,7 +371,7 @@ impl Inner {
 
     fn watch(self: &Arc<Self>) -> Result<(), Code> {
         let deadline = Instant::now() + self.options.start_timeout;
-        let mut command = crate::devices::command(&self.options.binary, &self.options.environment);
+        let mut command = astarot_speech_server::devices::command(&self.options.binary, &self.options.environment);
         command.args(self.arguments()).env("LLAMA_API_KEY", &self.options.api_key).stdout(Stdio::null()).stderr(Stdio::piped());
         // Owned by this thread, which watches it until it ends (`run` ends it).
         let child = Arc::new(OwnedChild::spawn(command).map_err(|_| codes::LAUNCH_FAILED)?);

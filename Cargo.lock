@@ -222,6 +222,7 @@ dependencies = [
  "astarot-app-identity",
  "astarot-audio-routing",
  "astarot-error-codes",
+ "astarot-llama-server",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
@@ -253,6 +254,15 @@ dependencies = [
 [[package]]
 name = "astarot-error-codes"
 version = "0.0.0"
+
+[[package]]
+name = "astarot-llama-server"
+version = "0.0.0"
+dependencies = [
+ "astarot-ops",
+ "astarot-speech-server",
+ "serde_json",
+]
 
 [[package]]
 name = "astarot-model-catalog"
