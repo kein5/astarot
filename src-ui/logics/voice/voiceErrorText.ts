@@ -11,7 +11,7 @@ export type KeyExists = (key: string) => boolean;
 // lower case, but a few of the backend's error codes are upper case (VOICE_SETTINGS_INVALID).
 // `first` names lists to look in before those two, e.g. voice_setup_errors for the route's own codes.
 // The lists and their order are the resolver's (errors/errorText.ts, context "voice").
-export const voiceErrorText = (code: string, page: string, t: Translate, exists: KeyExists, first: string[] = []): string => {
+export const voiceErrorText = (code: string, page: string, t: Translate, exists: KeyExists, first?: string[]): string => {
     for (const key of errorTextKeys(code, "voice", { first })) {
         if (exists(key)) return t(key);
     }

@@ -6,6 +6,11 @@ test("a field's refusal is said in its code's words, or as could not be saved", 
     assert.deepEqual(errorTextKeys("AUTH_DEEPL_LENGTH", "setting"),
         ["common_error.deepl_auth_key_invalid_length", "backend_errors.AUTH_DEEPL_LENGTH", "config_page.auto_save.save_failed"]);
     assert.deepEqual(errorTextKeys("AUTH_OPENAI_FAILED", "setting"), ["backend_errors.AUTH_OPENAI_FAILED", "config_page.auto_save.save_failed"]);
+    // Every code whose words are outside backend_errors.
+    for (const [code, key] of [["AUTH_DEEPL_FAILED", "common_error.deepl_auth_key_failed_authentication"],
+        ["TRANSCRIPTION_API_AUTH_FAILED", "common_error.transcription_api_auth_failed"]]) {
+        assert.equal(errorTextKeys(code, "setting")[0], key, code);
+    }
     assert.deepEqual(errorTextKeys(undefined, "setting"), ["config_page.auto_save.save_failed"]);
     assert.equal(errorCodeOf({ error_code: "X" }), "X");
     assert.equal(errorCodeOf({ error_code: 1 }), undefined);
