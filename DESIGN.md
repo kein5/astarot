@@ -171,7 +171,7 @@ The VR panel draws into the headset in pixels of its own, which the window's wid
 
 Each step is about 1.17 times the one under it, so two steps differ at a glance; weight and color tell text of one step apart. 16px is the smallest: running text such as notes and tooltip help was already 16px, and only marks and short abbreviations were smaller. A size in between moves to the nearest step, not added. Left out are the log's text, which is the size picked with A−／A＋ (14 to 28px, 17px by default); the inputs and outputs window, which draws the desktop flow view (rem) 1.1 times larger; and the one-line and multi-line subtitle overlays, pictures that the native overlay draws at sizes of their own (`native/vr-overlay/src/subtitle.rs`). `src-ui/views/vr/fontSteps.test.ts` checks the VR panel.
 
-The tray companion's hexagram (the hexagram overlay, a setting on the Appearance page) is a small window at the screen's edge, drawn in px of its own that do not follow the UI size. It has three steps of its own, the front matter's `hexagram-*` (#568):
+The tray companion's hexagram (its switch is on the Appearance page) is a small window at the screen's edge, drawn in px of its own that do not follow the UI size. It has three steps of its own, the front matter's `hexagram-*` (#568):
 
 | Step | Use |
 |---|---|
@@ -389,7 +389,7 @@ VR UIはヘッドセットの中へ独自のピクセルで描き、その大き
 
 各段は1つ下の段の約1.17倍なので、2つの段の違いはひと目で分かります。同じ段の文字どうしは太さと色で見分けます。16pxがいちばん小さい段です。注記や吹き出しの説明のような続いた文はもともと16pxで、それより小さかったのは印と短い略語だけでした。間の大きさは足さずにいちばん近い段へ移します。ログの文字、「入力と出力」のウィンドウ、一行と複数行の字幕オーバーレイは段から外します。ログの文字はA−／A＋で選んだ大きさです（14〜28px、既定は17px）。「入力と出力」のウィンドウはデスクトップの流れの表示（rem）を1.1倍に描きます。一行と複数行の字幕オーバーレイは、ネイティブのオーバーレイが独自の大きさで描く画像です（`native/vr-overlay/src/subtitle.rs`）。`src-ui/views/vr/fontSteps.test.ts`がVR UIを確かめます。
 
-トレイのコンパニオンの六芒星（六芒星のオーバーレイ。デザインのページの設定）は画面の端の小さなウィンドウで、UIの大きさに従わない独自のpxで描きます。六芒星は独自の3つの段を持ちます。front matterの`hexagram-*`です（#568）。
+トレイのコンパニオンの六芒星（スイッチはデザインのページにある）は画面の端の小さなウィンドウで、UIの大きさに従わない独自のpxで描きます。六芒星は独自の3つの段を持ちます。front matterの`hexagram-*`です（#568）。
 
 | 段 | 使うところ |
 |---|---|

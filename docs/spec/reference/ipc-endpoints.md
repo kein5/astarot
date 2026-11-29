@@ -129,9 +129,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/llm_translation_temperature` | 設定 | 可 | useTranslation.setSuccessLLMTranslationTemperature |  |
 | `/get/data/llm_translation_instructions` | 取得 | 可 | useTranslation.updateFromBackendLLMTranslationInstructions | ログで伏せる |
 | `/set/data/llm_translation_instructions` | 設定 | 可 | useTranslation.setSuccessLLMTranslationInstructions | ログで伏せる |
-| `/get/data/tray_companion` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanion |  |
-| `/set/enable/tray_companion` | 有効化 | 可 | useTrayCompanion.setSuccessTrayCompanion |  |
-| `/set/disable/tray_companion` | 無効化 | 可 | useTrayCompanion.setSuccessTrayCompanion |  |
+| `/get/data/tray_companion_hexagram` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
+| `/set/enable/tray_companion_hexagram` | 有効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
+| `/set/disable/tray_companion_hexagram` | 無効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
 | `/get/data/tray_companion_edge` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
 | `/set/data/tray_companion_edge` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionEdge |  |
 | `/get/data/tray_companion_monitor` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
@@ -726,7 +726,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
 - `/set/data/telemetry`
-- `/set/data/tray_companion`
+- `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`

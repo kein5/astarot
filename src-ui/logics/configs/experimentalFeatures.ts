@@ -17,9 +17,9 @@ export type ExperimentalFeature = { readonly id: string };
 export type ExperimentalFeatureValues = Readonly<Record<string, boolean>>;
 
 // None is on trial now: the list stays for the next one, and the page says that there is nothing
-// to try. Graduated: the hexagram overlay (tray_companion, #355) is the setting TRAY_COMPANION on the
-// appearance page, and Talk AI (talk_ai, #388) is a page of the settings that needs no switch (its
-// conversations ask for consent each time).
+// to try. Graduated: the tray companion (tray_companion, #355) is always on, and its hexagram is the
+// setting TRAY_COMPANION_HEXAGRAM on the appearance page; Talk AI (talk_ai, #388) is a page of the
+// settings that needs no switch (its conversations ask for consent each time).
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.freeze([]);
 
 const KNOWN_IDS: ReadonlySet<string> = new Set(EXPERIMENTAL_FEATURES.map(feature => feature.id));

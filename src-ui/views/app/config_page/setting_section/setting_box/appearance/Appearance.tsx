@@ -3,7 +3,7 @@ import { LOG_FONT_SIZE } from "../../../../../../logics/main/logFontSize.ts";
 import { useI18n } from "@useI18n";
 import * as styles from "./Appearance.css.ts";
 import { ThemeContainer } from "./ThemePicker";
-import { TrayCompanion } from "./TrayCompanion";
+import { SystemTray, TrayCompanion } from "./TrayCompanion";
 import { ui_configs } from "@ui_configs";
 import { useStore_SelectableFontFamilyList } from "@store";
 
@@ -41,8 +41,9 @@ export const Appearance = () => {
 
     // The language and the size of the whole window are what a first start may need; the rest
     // is set once to taste, in 「詳細設定」 (#554). The theme (#965) is drawn as its colours, so
-    // it stays in sight with them. The hexagram overlay (#355) changes how the app starts, so its
-    // switch has a section of its own outside 「詳細設定」, with the sentence that says so.
+    // it stays in sight with them. The system tray, where the app lives in every run, and the
+    // hexagram overlay, which has a switch, are two sections of their own outside 「詳細設定」
+    // (#355, decided on 2026-11-29).
     // Reviewed against #614: the rows' descriptions are their labels' hints.
     return (
         <HintDescriptions>
@@ -53,6 +54,7 @@ export const Appearance = () => {
                 <UiScalingContainer />
                 <ThemeContainer />
             </div>
+            <SystemTray />
             <TrayCompanion />
             <AdvancedSection status={t("config_page.advanced_status.appearance", {
                 log: currentMessageLogUiScaling.data ?? "-", transparency: currentTransparency.data ?? "-" })}>

@@ -17,7 +17,7 @@ import { FROM_X, FROM_Y } from "./CompanionHandle.css.ts";
 import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 
-// The tray companion's hexagram (the setting TRAY_COMPANION, Issue #355): a magic
+// The tray companion's hexagram (the setting TRAY_COMPANION_HEXAGRAM, Issue #355): a magic
 // circle around a hexagram, the shape of the ASTAROT symbol. It hides at a screen edge (the
 // setting TRAY_COMPANION_EDGE). When the pointer comes near, the app shows this window and half
 // of the hexagram comes out over the edge (src-tauri/src/companion.rs). The mouse wheel turns it

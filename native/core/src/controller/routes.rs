@@ -288,8 +288,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/llm_translation_instructions", OPEN, "LLM_TRANSLATION_INSTRUCTIONS");
     let instructions = store(core, "LLM_TRANSLATION_INSTRUCTIONS", "VALIDATION_CONFIG_VALUE_INVALID");
     b.add("/set/data/llm_translation_instructions", OPEN, instructions);
-    // The hexagram overlay (#355), a setting of its own since it left the experimental features.
-    b.switch("tray_companion", "TRAY_COMPANION", true);
+    // The tray companion's hexagram (#355), the one switch it kept when it left the experimental
+    // features.
+    b.switch("tray_companion_hexagram", "TRAY_COMPANION_HEXAGRAM", true);
     b.get("/get/data/tray_companion_edge", OPEN, "TRAY_COMPANION_EDGE");
     let edge = store(core, "TRAY_COMPANION_EDGE", "VALIDATION_CONFIG_VALUE_INVALID");
     b.add("/set/data/tray_companion_edge", OPEN, edge);

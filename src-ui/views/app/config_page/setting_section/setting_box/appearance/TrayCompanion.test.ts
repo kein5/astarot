@@ -6,9 +6,10 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import { flush } from "../../../../../../logics/test/bridgeHarness.ts";
 import * as hexagram from "../../../../../../logics/companion/hexagram.ts";
 
-// The hexagram overlay's settings on the appearance page (TrayCompanion.tsx, #355): its switch, the
-// setting TRAY_COMPANION, and while it is on the edge its hexagram hides at and the monitor. It
-// was an experimental feature; these tests came with it from the experimental features page.
+// The tray companion's settings on the appearance page (TrayCompanion.tsx, #355): the section that
+// says the app lives in the tray, the hexagram's switch (TRAY_COMPANION_HEXAGRAM), and while it is on
+// the edge the hexagram hides at and the monitor. It was an experimental feature; these tests came
+// with it from the experimental features page.
 
 type Props = Parameters<typeof import("./TrayCompanion.tsx").TrayCompanionSettings>[0];
 interface Monitor {
@@ -31,6 +32,7 @@ async function load(context: TestContext) {
         "@logics_configs": { useTrayCompanion: () => ({}) },
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
         "../_components": { SectionLabelComponent: "heading" },
+        "../_components/lead/Lead": { Lead: "lead" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const props = (current: Current, more: Partial<Props> = {}): Props => ({
@@ -51,16 +53,33 @@ const flat = (tree: TreeNode | null): TreeNode[] => {
 // The edge and monitor choosers, which are components of their own under the switch.
 const choosers = (tree: TreeNode) => flat(tree).filter(item => typeof item.type === "function");
 
-test("the switch has its heading and keeps the sentence about the next start on screen, and is off until the backend says on", async context => {
+// #355, decided on 2026-11-29: the system tray and the hexagram overlay are two things, so they are
+// two sections of their own. The tray has nothing to set: its section says how the app lives there,
+// in a sentence that stays on screen.
+test("the system tray is a section of its own that says how the app lives there", async context => {
+    const s = await load(context);
+    const tray = s.runtime.render(s.module.SystemTray, {});
+    const [heading, lead, ...rest] = flat(tray);
+    assert.equal(heading.type, "heading");
+    assert.equal(heading.props.label, "config_page.appearance.tray_section_label");
+    assert.equal(heading.props.desc, undefined);
+    assert.equal(lead.type, "lead");
+    assert.equal(lead.props.text, "config_page.appearance.tray_section_desc");
+    assert.deepEqual(rest, [], "nothing to set");
+});
+
+test("the hexagram overlay is a section of its own, with its switch's description as a hint, off until the backend says on", async context => {
     const s = await load(context);
     const section = s.render(s.props({ state: "ok", data: false }));
     const [heading, toggle, ...rest] = flat(section);
     assert.equal(heading.type, "heading");
-    assert.equal(heading.props.label, "config_page.appearance.section_label_tray_companion");
+    assert.equal(heading.props.label, "config_page.appearance.hexagram_section_label");
+    assert.equal(heading.props.desc, undefined);
     assert.equal(toggle.type, "switch");
     assert.deepEqual([toggle.props.setting_id, toggle.props.label, toggle.props.lead, toggle.props.desc, toggle.props.keep_desc],
-        ["tray_companion", "config_page.appearance.tray_companion.label", "config_page.appearance.tray_companion.lead",
-            "config_page.appearance.tray_companion.desc", undefined]);
+        // No sentence stays on screen: the switch changes nothing beyond the hexagram (#355, 2026-11-29).
+        ["tray_companion_hexagram", "config_page.appearance.tray_companion_hexagram.label", undefined,
+            "config_page.appearance.tray_companion_hexagram.desc", undefined]);
     assert.deepEqual(toggle.props.variable, { state: "ok", data: false });
     assert.deepEqual(rest, [], "off: no edge or monitor to choose");
     toggle.props.toggleFunction();
@@ -209,7 +228,7 @@ test("the section reads the switch, the edge and the monitor from the tray compa
     context.onTestFinished(() => runtime.unmount());
     const calls: string[] = [];
     const settings = {
-        currentTrayCompanion: { state: "ok", data: true }, toggleTrayCompanion: () => { calls.push("toggle"); },
+        currentTrayCompanionHexagram: { state: "ok", data: true }, toggleTrayCompanionHexagram: () => { calls.push("toggle"); },
         currentTrayCompanionEdge: { state: "ok", data: "left" }, setTrayCompanionEdge: (edge: string) => { calls.push(`edge ${edge}`); },
         currentTrayCompanionMonitor: { state: "ok", data: "" }, setTrayCompanionMonitor: (name: string) => { calls.push(`monitor ${name}`); },
     };
@@ -219,11 +238,12 @@ test("the section reads the switch, the edge and the monitor from the tray compa
         "@logics_configs": { useTrayCompanion: () => settings },
         "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown" },
         "../_components": { SectionLabelComponent: "heading" },
+        "../_components/lead/Lead": { Lead: "lead" },
         "../../../../../../logics/companion/hexagram.ts": hexagram,
     });
     const tree = runtime.render(module.TrayCompanion, {});
     const props = tree.props as Props;
-    assert.equal(props.current, settings.currentTrayCompanion);
+    assert.equal(props.current, settings.currentTrayCompanionHexagram);
     props.toggle();
     props.edge.set("top");
     props.monitor.set("\\\\.\\DISPLAY2");

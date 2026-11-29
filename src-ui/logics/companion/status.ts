@@ -1,7 +1,7 @@
 import { isEdge, type Edge } from "./hexagram.ts";
 import { themeSetting, type ThemeSetting } from "../theme/themes.ts";
 
-// The tray companion (the setting TRAY_COMPANION, Issue #355). The main window
+// The tray companion (Issue #355), with its hexagram's setting TRAY_COMPANION_HEXAGRAM. The main window
 // reports only the switches and the words the tray menu needs; never what was said or typed.
 // The shapes match `Status` in src-tauri/src/companion.rs.
 

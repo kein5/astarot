@@ -278,19 +278,19 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "transparency",
     },
 
-    // The hexagram overlay (tray companion, #355), on the appearance page. A category of its own: the
-    // VR panel is sent the appearance settings (vrPanelWire.ts), and it has no use for these.
+    // The tray companion (#355), on the appearance page. A category of its own: the VR panel is sent
+    // the appearance settings (vrPanelWire.ts), and it has no use for these.
     {
-        // The hexagram overlay (tray companion, #355): the app lives in the system tray, with a
-        // hexagram at a screen edge and a small control panel (src-tauri/src/companion.rs). Off by
-        // default; on, the next launch starts in the tray. It used to be an experimental feature;
-        // the core carries a saved EXPERIMENTAL_FEATURES.tray_companion over to it.
+        // The hexagram at a screen edge (src-tauri/src/companion.rs), the one switch of the tray
+        // companion: the tray icon and the control panel are there in every run. Off by default.
+        // The tray companion used to be an experimental feature; the core carries a saved
+        // EXPERIMENTAL_FEATURES.tray_companion over to this switch.
         Category: "TrayCompanion",
-        Base_Name: "TrayCompanion",
+        Base_Name: "TrayCompanionHexagram",
         default_value: false,
         ui_template_id: "toggle",
         logics_template_id: "toggle_enable_disable",
-        base_endpoint_name: "tray_companion",
+        base_endpoint_name: "tray_companion_hexagram",
     },
     {
         // The screen edge the hexagram hides at.

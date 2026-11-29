@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useStore_MessageLogs, useStore_SpeakerNames } from "@store";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady, useNotificationStatus } from "@logics_common";
-import { useAppearance, useTrayCompanion, useVr } from "@logics_configs";
+import { useAppearance, useVr } from "@logics_configs";
 import { captionLines, stampLines } from "../../../logics/captionOverlay/lines";
 import type { CaptionSnapshot, CaptionStamp } from "../../../logics/captionOverlay/lines";
 import { placementOf, steppedFontSize } from "../../../logics/captionOverlay/adjust";
@@ -39,9 +39,6 @@ export const CaptionOverlayController = () => {
         setOverlayDesktopPlacement } = useVr();
     const { currentMessageLogs } = useStore_MessageLogs();
     const { currentSpeakerNames } = useStore_SpeakerNames();
-    // The tray companion (TRAY_COMPANION) has no window of its own to show captions in.
-    const { currentTrayCompanion } = useTrayCompanion();
-    const trayCompanion = currentTrayCompanion.data === true;
     const { currentSelectedFontFamily } = useAppearance();
     const { currentIsBackendReady } = useIsBackendReady();
     const { currentIoFlow, currentIoTraces } = useIoFlow();
@@ -62,8 +59,9 @@ export const CaptionOverlayController = () => {
     }, [asking]);
 
     const ready = supported && currentIsBackendReady.data === true;
-    // While it is on, the captions are on too, without changing the saved setting.
-    const captions = ready && (currentIsEnabledOverlayDesktop.data === true || trayCompanion);
+    // The captions follow their own setting only. The tray companion's hexagram does not show them
+    // (#355, decided on 2026-11-29), as the overlay did while it was an experimental feature.
+    const captions = ready && currentIsEnabledOverlayDesktop.data === true;
     const flowShown = ready && currentIoFlowOverlaySettings.data?.desktop === true;
     const enabled = captions || flowShown;
     const settings = currentOverlayDesktopSettings.data;
