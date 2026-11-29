@@ -1,7 +1,7 @@
 # Once a week, counts the CI failures of the last 7 days per workflow and job, and how many of
 # them passed when the same run was run again (tools/ci_failures.py; the CI audit of 2026-11-22,
 # item 7). It only writes the job summary: nothing is opened, sent or changed.
-name: Weekly CI failures
+name: "Report: weekly CI failures"
 on:
   schedule:
     - cron: "17 0 * * 1"

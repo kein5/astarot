@@ -1,4 +1,4 @@
-name: ASTAROT Linux candidate (no publication)
+name: "Release: Linux candidate"
 
 on:
   # One candidate per architecture carries both pinned speech.cpp builds (CPU and Vulkan).

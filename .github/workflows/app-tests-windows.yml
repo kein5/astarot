@@ -2,7 +2,7 @@
 # job (build-linux.yml, #881), which has the WebKitGTK the app builds against; on Windows they ran
 # in no workflow (the external review of develop 7a4b684). The paths are those of the app's code
 # in the Linux candidate's list. develop's pushes keep the Rust cache the pull requests read.
-name: App unit tests on Windows
+name: "CI: app unit tests on Windows"
 on:
   push:
     branches: [develop]

@@ -1,5 +1,5 @@
 # Build candidates only. Draft preparation is a separate manual workflow.
-name: Validate ASTAROT distribution
+name: "Release: Windows candidate"
 
 on:
   workflow_dispatch:

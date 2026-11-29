@@ -237,6 +237,17 @@ Apart from the tests of the product code, some scopes check the repository itsel
 - lychee does not read `site/`. The guide's pages link to each other by route (such as `requirements`), not by file, and the check after the site build (`tools/check_site_anchors.mjs`) covers those links. When you delete a file that other files link to, replace the links in dated records with GitHub links pinned to a commit from before the deletion.
 - In CI, only `crates` runs in a separate workflow, `rust-crates.yml`. It needs every dependency fetched, so it runs only for pull requests that change `Cargo.toml`, `Cargo.lock`, `deny.toml` or similar files, and for pushes to develop and main.
 
+## GitHub Actions workflows
+
+The workflows are in `.github/workflows/`. The audit of 2026-11-29 (`docs/ci/workflow-audit-2026-11-29.md`, #1541) lists them, the chains between them and what depends on their names. These rules come from its decisions.
+
+- A workflow's `name:` takes the form "<group>: <what>", without "ASTAROT", and the part after the colon starts in lower case unless it is a name. The groups are CI (the checks of a change), Release (the candidates, the draft, the back merge and the update channel), Publish (the badges, Bencher, Scorecard and the user guide) and Report (scheduled summaries). GitHub lists the workflows by name, so each group stands together in the Actions tab.
+- `workflow_run` follows a workflow by its name. When you rename a workflow, rename it in its followers in the same pull request; `tests/voice/test_security_regressions.py` fails otherwise.
+- The file names stay as they are. The README badges, the provenance check of `tools/prepare_release.py` and `tools/release_automation.py` name the files, and a renamed file starts a new history in the Actions tab.
+- The rulesets require checks by job name, with the matrix value when there is one (`headless (ubuntu-latest)`). Rename such a job only together with the ruleset. `commit-conventions` is a job of `repo-checks.yml`, which checks the repository itself.
+- The jobs that run in a matrix on both systems use `ubuntu-latest` and `windows-latest`, and the names of their checks contain these labels. The other Linux jobs name a fixed version (`ubuntu-24.04`), so that the Linux candidate and the tools do not change when GitHub moves its default. Scorecard uses `ubuntu-latest`, because its API accepts only the labels in its list. `pipeline-latency.yml` and `bencher-measures.yml` only send to Bencher, and may use either.
+- The caches are saved on develop only (`save-if` of `Swatinem/rust-cache`, `cache_save` of `jdx/mise-action`), and pull requests read them. A manual run of `build-linux.yml` or `release.yml` builds a release candidate and restores no cache. `tests/voice/test_security_regressions.py` checks both rules.
+
 ## TypeScript and styles in the UI (migration in progress)
 
 Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to TypeScript in stages. The move of the styles from SCSS Modules to vanilla-extract finished in #957. Until the move to TypeScript finishes, JavaScript and TypeScript are mixed. The conventions for the mixed period are below (a proposal set in the first stage, to be confirmed in review).
@@ -593,11 +604,11 @@ The `core-integration` job in CI runs the tests of `native/core` with cargo-next
 
 ### Weekly count of CI failures
 
-"Weekly CI failures" (`.github/workflows/ci-failures.yml`) counts the CI failures of the last 7 days every Monday and shows them as a table in the job summary. It covers the runs for pushes to develop and for pull requests, and for each workflow and job it gives the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. It does not read logs, so check each job's log to see what failed. Locally, `python3 -m tools.ci_failures --days 7` prints the same table (you need to be logged in to `gh`).
+"Report: weekly CI failures" (`.github/workflows/ci-failures.yml`) counts the CI failures of the last 7 days every Monday and shows them as a table in the job summary. It covers the runs for pushes to develop and for pull requests, and for each workflow and job it gives the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. It does not read logs, so check each job's log to see what failed. Locally, `python3 -m tools.ci_failures --days 7` prints the same table (you need to be logged in to `gh`).
 
 ### OpenSSF Scorecard
 
-"Scorecard supply-chain security" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on develop: on each push, every Wednesday, when a branch protection rule changes, and by hand. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
+"Publish: OpenSSF Scorecard" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on develop: on each push, every Wednesday, when a branch protection rule changes, and by hand. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
 
 The Scorecard API accepts the published results only from a workflow that keeps its rules ([Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)), and only for the default branch. So, unlike the other workflows, the job runs on `ubuntu-latest`, a runner label that the API accepts, and has no `env`, no `defaults` and no `run` steps. `tests/voice/test_security_regressions.py` pins these rules. If the default branch changes from develop, change the branch in the workflow too.
 
@@ -839,6 +850,17 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。2026-11-21の時点の例外は9件で、どれも同じメジャー版の中の更新では直らないものです（保守が終わったクレートと、GTK 3の `glib` 0.18）。
 - lycheeは `site/` を読みません。ガイドのページはファイルではなく道筋（`requirements` など）でつながっているためで、そのリンクはサイトのビルドのあとの検査（`tools/check_site_anchors.mjs`）が確かめます。リンク先のファイルを消したときは、日付の入った記録の中のリンクを、消す前のコミットに固定したGitHubのリンクに替えます。
 - CIでは `crates` だけを別のワークフロー `rust-crates.yml` で実行します。すべての依存の取得が要るので、`Cargo.toml`、`Cargo.lock`、`deny.toml` などを変えたPRと、developとmainへのpushだけで動きます。
+
+## GitHub Actionsのワークフロー
+
+ワークフローは`.github/workflows/`にあります。2026-11-29の監査（`docs/ci/workflow-audit-2026-11-29.md`、#1541）に、一覧、ワークフローのつながり、名前に頼っているものがあります。次の決まりは、その判断から来ています。
+
+- ワークフローの`name:`は「<まとまり>: <何をするか>」の形にし、「ASTAROT」は付けません。コロンの後は、名前でなければ小文字で始めます。まとまりは、CI（変更の検査）、Release（候補、下書き、mainからの戻し、更新のチャネル）、Publish（バッジ、Bencher、Scorecard、利用者のガイド）、Report（定期の要約）です。GitHubはワークフローを名前の順に並べるので、Actionsのタブでまとまりごとに並びます。
+- `workflow_run`は、追うワークフローを名前で見つけます。ワークフローの名前を変えるときは、追う側も同じPRで直します。直さないと`tests/voice/test_security_regressions.py`が落ちます。
+- ファイル名は変えません。READMEのバッジ、`tools/prepare_release.py`の来歴の検査、`tools/release_automation.py`がファイル名を使い、ファイル名を変えるとActionsのタブで履歴が分かれるためです。
+- ルールセットは、必須のチェックをジョブ名で指定します（matrixがあればその値も入り、`headless (ubuntu-latest)`のようになります）。そのジョブの名前は、ルールセットと一緒にしか変えません。`commit-conventions`は、リポジトリそのものを検査する`repo-checks.yml`のジョブです。
+- 両方のOSでmatrixを組むジョブは`ubuntu-latest`と`windows-latest`を使い、そのチェックの名前にもこの名前が入ります。ほかのLinuxのジョブは固定の版（`ubuntu-24.04`）を指定し、GitHubが既定の版を変えても、Linux候補や道具が変わらないようにします。ScorecardはAPIが一覧の名前しか受け付けないので`ubuntu-latest`です。`pipeline-latency.yml`と`bencher-measures.yml`はBencherに送るだけなので、どちらでも構いません。
+- キャッシュはdevelopでだけ保存し（`Swatinem/rust-cache`の`save-if`、`jdx/mise-action`の`cache_save`）、PRはそれを読みます。`build-linux.yml`と`release.yml`の手動の実行はリリース候補を作るので、キャッシュを戻しません。`tests/voice/test_security_regressions.py`が両方の決まりを確かめます。
 
 ## UIのTypeScriptとスタイル（移行中）
 
@@ -1196,10 +1218,10 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 ### CIの失敗の週ごとの集計
 
-「Weekly CI failures」（`.github/workflows/ci-failures.yml`）が、毎週月曜に直近7日のCIの失敗を数え、ジョブの要約に表で出します。対象はdevelopへのpushとPRの実行で、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。ログは読まないので、何が落ちたかは各ジョブのログで確かめます。手元では `python3 -m tools.ci_failures --days 7` で同じ表が出ます（`gh` のログインが要ります）。
+「Report: weekly CI failures」（`.github/workflows/ci-failures.yml`）が、毎週月曜に直近7日のCIの失敗を数え、ジョブの要約に表で出します。対象はdevelopへのpushとPRの実行で、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。ログは読まないので、何が落ちたかは各ジョブのログで確かめます。手元では `python3 -m tools.ci_failures --days 7` で同じ表が出ます（`gh` のログインが要ります）。
 
 ### OpenSSF Scorecardによる計測
 
-「Scorecard supply-chain security」（`.github/workflows/scorecard.yml`）が、developで[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは、pushのたび、毎週水曜、ブランチの保護の規則が変わったとき、手動で動かしたときです。READMEのバッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
+「Publish: OpenSSF Scorecard」（`.github/workflows/scorecard.yml`）が、developで[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは、pushのたび、毎週水曜、ブランチの保護の規則が変わったとき、手動で動かしたときです。READMEのバッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
 
 ScorecardのAPIが受け付けるのは、決まり（[Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)）を守ったワークフローが出した、既定のブランチの結果だけです。そのため、ほかのワークフローと違い、ジョブはAPIが受け付けるランナーの名前の`ubuntu-latest`で動かし、`env`、`defaults`、`run`のステップを持ちません。この決まりは`tests/voice/test_security_regressions.py`で固定しています。既定のブランチをdevelopから変えるときは、ワークフローのブランチも変えます。

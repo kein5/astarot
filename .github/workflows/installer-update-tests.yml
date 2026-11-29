@@ -1,4 +1,4 @@
-name: Windows installer update scenarios
+name: "CI: Windows installer update scenarios"
 
 on:
   workflow_dispatch:

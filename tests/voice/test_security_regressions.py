@@ -99,7 +99,7 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         # completes on develop. It runs from develop's copy, never on pull requests, and writes
         # only through tools.test_badges publish.
         assert set(document["on"]) == {"workflow_run", "workflow_dispatch"}
-        assert document["on"]["workflow_run"] == {"workflows": ["ASTAROT voice contracts (no models)"], "types": ["completed"]}
+        assert document["on"]["workflow_run"] == {"workflows": ["CI: tests and checks"], "types": ["completed"]}
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"publish"}
         job = document["jobs"]["publish"]
@@ -134,7 +134,7 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         # measuring run's artifacts and write the Bencher check and comment, nothing else; the
         # Bencher key reaches the two sending steps, and the step that sees whether it is set.
         assert set(document["on"]) == {"workflow_run"}
-        assert document["on"]["workflow_run"] == {"workflows": ["ASTAROT voice contracts (no models)"], "types": ["completed"]}
+        assert document["on"]["workflow_run"] == {"workflows": ["CI: tests and checks"], "types": ["completed"]}
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"send"}
         job = document["jobs"]["send"]
