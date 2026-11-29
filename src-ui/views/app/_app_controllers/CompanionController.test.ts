@@ -7,12 +7,12 @@ import * as status from "../../../logics/companion/status.ts";
 import * as voice from "../../../logics/voice/voiceActions.ts";
 import * as switchBlocks from "../../../logics/main/switchBlocks.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
-import type { CompanionStatus } from "../../../logics/companion/status.ts";
+import type { CompanionReport } from "../../../logics/companion/status.ts";
 
 // What the controller hands the native commands it calls.
 interface InvokeArgs {
     enabled?: boolean;
-    status?: CompanionStatus;
+    report?: CompanionReport;
 }
 // The switches, requests and settings the controller reads, and what it saved.
 interface State {
@@ -26,16 +26,9 @@ interface State {
     startup: string;
     queue: string[];
     quits: number;
-    edge: string;
     edgeSaved: unknown[];
-    monitor: string;
     monitorSaved: unknown[];
-    hinted: boolean;
     hintedSaved: unknown[];
-    theme: unknown;
-    // SAVED_PHRASES as the settings hold it, and whether their experimental feature is on (#445).
-    phrases: unknown;
-    phrasesOn: boolean;
     tray: boolean;
 }
 
@@ -43,8 +36,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
     const runtime = hooks(), calls: [string, InvokeArgs | undefined][] = [], listeners = new Map<string, () => unknown>(),
         toggles: string[] = [], notices: [string, unknown][] = [];
     const state: State = { on, ready: false, mic: { state: "ok", data: false }, request: null, setup: null, blocks: {}, notice: null,
-        startup: "running", queue: [], quits: 0, edge: "right", edgeSaved: [], monitor: "", monitorSaved: [],
-        hinted: false, hintedSaved: [], theme: null, phrases: null, phrasesOn: false,
+        startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [],
         // Whether the app has a tray icon to put the main window away in.
         tray: true };
     const store: { companion_hide?: () => Promise<void> } = {};
@@ -64,18 +56,11 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready } }),
             useWindow: () => ({ asyncQuitApp: () => { state.quits++; } }),
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
-        // The hexagram's own setting, TRAY_COMPANION_HEXAGRAM, with its edge, monitor and wheel hint (#355).
-        "@logics_configs": { useAppearance: () => ({ currentTheme: { state: "ok", data: state.theme } }),
-            useSavedPhrases: () => ({ currentSavedPhrases: { state: "ok", data: state.phrases } }),
-            // Only the saved phrases are an experimental feature now (#445); the tray companion
-            // graduated, and its hexagram is useTrayCompanion's (#355).
-            useExperimentalFeature: (id: string) => id === "saved_phrases" && state.phrasesOn,
-            useTrayCompanion: () => ({ currentTrayCompanionHexagram: { state: "ok", data: state.on },
-                currentTrayCompanionEdge: { state: "ok", data: state.edge },
-                setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
-                currentTrayCompanionMonitor: { state: "ok", data: state.monitor },
+        // The hexagram's settings the tray, the panel and the hexagram save (#355); the shell reads them
+        // and the hexagram's switch from the core (#1352).
+        "@logics_configs": {
+            useTrayCompanion: () => ({ setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
                 setTrayCompanionMonitor: (value: unknown) => { state.monitorSaved.push(value); },
-                currentTrayCompanionWheelHintShown: { state: "ok", data: state.hinted },
                 setTrayCompanionWheelHintShown: (value: unknown) => { state.hintedSaved.push(value); } }) },
         "@logics_main": { useMainFunction: () => ({ currentTranscriptionSendStatus: state.mic,
             currentTranslationStatus: { state: "ok", data: false },
@@ -94,11 +79,11 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
     await render(); await render();
     context.onTestFinished(() => runtime.unmount());
     const of = (name: string) => calls.filter(([command]) => command === name).map(([, args]) => args);
-    // The status the tray was told last, which the test needs to be there.
+    // The report the tray was given last, which the test needs to be there.
     const published = () => {
         const args = of("companion_publish").at(-1);
-        assert.ok(args?.status);
-        return args.status;
+        assert.ok(args?.report);
+        return args.report;
     };
     // The handler the controller listens with for an event, which the test needs to be there.
     const listener = (name: string) => {
@@ -120,9 +105,10 @@ test("while the overlay feature is off it only serves the app's tray icon", asyn
     await s.render();
     // The tray menu's words and the microphone's state, for the tray icon every run has.
     const reported = s.published();
-    assert.equal(reported.ready, true);
     assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
     assert.equal(reported.menu.quit, "companion.menu_quit");
+    // Only the switches and the words: the shell reads the settings from the core (#1352).
+    assert.deepEqual(Object.keys(reported).sort(), ["listening", "menu", "mic", "ocr", "rvc", "translation", "tts"]);
     // The tray's "start or stop recognition" and "quit" work.
     s.state.queue.push("toggle_mic");
     await s.listener("companion-requested")();
@@ -160,19 +146,10 @@ test("turned on, it reports the switches and runs what the tray and the panel as
     assert.deepEqual(s.of("companion_set"), []);
     await s.hide();
     assert.equal(s.of("companion_hide_main").length, 1);
-    assert.equal(s.published().ready, false);
-    assert.equal(s.published().hinted, null, "before the backend is ready, the wheel's hint is not known (#536)");
     s.state.ready = true; s.state.mic = { state: "ok", data: true };
     await s.render();
     const reported = s.published();
-    assert.equal(reported.ready, true);
     assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
-    assert.equal(reported.language, "ja");
-    assert.equal(reported.edge, "right");
-    assert.equal(reported.hinted, false, "the hexagram has not told of the wheel yet");
-    s.state.edge = "top";
-    await s.render();
-    assert.equal(s.published().edge, "top", "a changed edge is reported");
     assert.deepEqual(reported.ocr, { on: true, pending: false, blocked: false });
     voice.voiceActions.toggleTts = () => s.toggles.push("tts");
     voice.voiceActions.toggleRvc = () => s.toggles.push("rvc");
@@ -191,19 +168,12 @@ test("turned on, it reports the switches and runs what the tray and the panel as
     s.state.queue.push("monitor:\\\\.\\DISPLAY2");
     await s.listener("companion-requested")();
     assert.deepEqual(s.state.monitorSaved, ["\\\\.\\DISPLAY2"], "the tray's monitor menu saves the monitor");
-    s.state.monitor = "\\\\.\\DISPLAY2";
-    await s.render();
-    assert.equal(s.published().monitor, "\\\\.\\DISPLAY2", "the chosen monitor is reported");
+
     // #536: the hexagram told of the wheel; the main window keeps it.
     s.state.queue.push("wheel_hint_seen");
     await s.listener("companion-requested")();
     assert.deepEqual(s.state.hintedSaved, [true]);
-    s.state.hinted = true;
-    await s.render();
-    assert.equal(s.published().hinted, true);
-    s.state.theme = { preset: "lagoon", custom: { base: "#10272b", accent: "#3fc8c2" } };
-    await s.render();
-    assert.deepEqual(s.published().theme, s.state.theme, "a changed theme is reported to the panel");
+
     s.listener("companion-quit")();
     assert.equal(s.state.quits, 1);
 });
@@ -315,17 +285,11 @@ test("a failed start asks for the main window even before the settings arrive", 
 
 // #445: the panel offers the saved phrases with words in them, and a phrase pressed there is sent by
 // the main window's sender, as a hotkey's is. A phrase is not a switch: no answer is waited for.
-test("the saved phrases reach the panel by their words, and one pressed there is sent as typed text", async context => {
+// The buttons themselves the shell takes from the core (#1352).
+test("a saved phrase pressed on the panel is sent as typed text", async context => {
     const s = await setup(context, { on: true });
     s.state.ready = true;
-    s.state.phrases = { saved_phrase_1: { text: "  こんにちは \u3000 はじめまして " }, saved_phrase_2: { text: " " },
-        saved_phrase_4: { text: "マイクないです" } };
     await s.render();
-    assert.deepEqual(s.published().phrases, [], "their experimental feature off: the panel offers none");
-    s.state.phrasesOn = true;
-    await s.render();
-    assert.deepEqual(s.published().phrases, [
-        { id: "saved_phrase_1", label: "こんにちは はじめまして" }, { id: "saved_phrase_4", label: "マイクないです" }]);
     const sent: string[] = [];
     savedPhraseActions.send = id => { sent.push(id); return true; };
     context.onTestFinished(() => { savedPhraseActions.send = null; });

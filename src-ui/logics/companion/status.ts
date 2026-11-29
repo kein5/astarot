@@ -1,11 +1,12 @@
 import { isEdge, type Edge } from "./hexagram.ts";
-import { themeSetting, type ThemeSetting } from "../theme/themes.ts";
-import { filledSavedPhrases, isSavedPhraseId, savedPhraseLabel, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
+import type { ThemeSetting } from "../theme/themes.ts";
+import { isSavedPhraseId, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
 
 // The tray companion (Issue #355), with its hexagram's setting TRAY_COMPANION_HEXAGRAM. The main window
-// reports only the switches, the words the tray menu needs and the saved phrases' buttons (#445),
-// whose words the user wrote in the settings; never what was said or typed in a conversation.
-// The shapes match `Status` in src-tauri/src/companion.rs.
+// reports only the six switches and the words the tray menu needs (companionReport, `Report` in
+// src-tauri/src/companion.rs); never what was said or typed in a conversation. The shell adds the
+// settings the panel and the hexagram show, the saved phrases' buttons (#445) among them, from
+// the core (#1352): what they read back is `Status` there, CompanionStatus here.
 
 const LANGUAGES = ["en", "ja", "ko", "zh-Hans", "zh-Hant"] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -78,10 +79,10 @@ export type PanelState = "starting" | "listening" | "idle";
 
 const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.data === true, pending: value?.state === "pending", blocked });
 
-const isLanguage = (value: unknown): value is Language => (LANGUAGES as readonly unknown[]).includes(value);
-
-export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, rvc, blocked = {}, edge, monitor, hinted, theme, phrases, language, t }: {
-    ready: unknown;
+// What the main window reports (#1352): each switch as its main page shows it, and the menu's
+// words in the UI language.
+export type CompanionReport = { menu: MenuLabels } & Record<Feature, Switch>;
+export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, t }: {
     mic: StoreValue;
     translation: StoreValue;
     listening?: StoreValue;
@@ -91,28 +92,14 @@ export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, 
     rvc?: Partial<Switch>;
     // The switches whose main switch is greyed out now (activeSwitchBlock).
     blocked?: Partial<Record<Feature, boolean>>;
-    edge?: unknown;
-    monitor?: unknown;
-    hinted?: unknown;
-    theme?: unknown;
-    // SAVED_PHRASES as the settings hold it (#445).
-    phrases?: unknown;
-    language: unknown;
     t: (key: string) => string;
-}): CompanionStatus => ({
-    ready: ready === true,
+}): CompanionReport => ({
     mic: toSwitch(mic, blocked.mic === true),
     translation: toSwitch(translation, blocked.translation === true),
     listening: toSwitch(listening, blocked.listening === true),
     ocr: toSwitch(ocr, blocked.ocr === true),
     tts: { on: tts?.on === true, pending: tts?.pending === true, blocked: blocked.tts === true },
     rvc: { on: rvc?.on === true, pending: rvc?.pending === true, blocked: blocked.rvc === true },
-    language: isLanguage(language) ? language : "en",
-    edge: isEdge(edge) ? edge : "right",
-    monitor: typeof monitor === "string" ? monitor : "",
-    hinted: typeof hinted === "boolean" ? hinted : null,
-    theme: themeSetting(theme),
-    phrases: filledSavedPhrases(phrases).map(({ id, text }) => ({ id, label: savedPhraseLabel(text) })),
     menu: {
         start: t("companion.menu_start"),
         stop: t("companion.menu_stop"),
@@ -126,7 +113,6 @@ export const companionStatus = ({ ready, mic, translation, listening, ocr, tts, 
         missing: t("companion.menu_monitor_missing"),
     },
 });
-
 export const panelState = (status: CompanionStatus | null): PanelState => {
     if (!status?.ready) return "starting";
     return status.mic.on ? "listening" : "idle";

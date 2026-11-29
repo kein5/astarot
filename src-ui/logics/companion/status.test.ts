@@ -1,33 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { actionFor, companionStatus, edgeAction, FEATURES, panelState, runAction, SWITCH_IDS, WHEEL_HINT_SEEN } from "./status.ts";
+import { actionFor, companionReport, edgeAction, FEATURES, panelState, runAction, SWITCH_IDS, WHEEL_HINT_SEEN } from "./status.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
 const t = (key: string) => `t:${key}`;
 const off = { on: false, pending: false, blocked: false };
 
-test("the reported state holds only the six switches, the UI language, the theme, the tray's words and the saved phrases", () => {
-    const theme = { preset: "forest", custom: { base: "#15261c", accent: "#62c98c" } };
-    const status = companionStatus({ ready: true, mic: { state: "ok", data: true },
+// #1352: the main window reports only what it works out itself; the shell adds the settings the
+// panel and the hexagram show, and whether the core is ready, from the core.
+test("the report holds only the six switches and the tray's words", () => {
+    const report = companionReport({ mic: { state: "ok", data: true },
         translation: { state: "pending", data: false }, listening: { state: "ok", data: true },
-        ocr: { state: "ok", data: false }, tts: { on: true, pending: false }, rvc: { on: false, pending: true },
-        edge: "bottom", monitor: "\\\\.\\DISPLAY2", hinted: true, theme, language: "ja", t,
-        phrases: { saved_phrase_2: { text: "hello" }, saved_phrase_1: { text: "" } } });
-    assert.deepEqual(status, {
-        ready: true,
+        ocr: { state: "ok", data: false }, tts: { on: true, pending: false }, rvc: { on: false, pending: true }, t });
+    assert.deepEqual(report, {
         mic: { on: true, pending: false, blocked: false },
         translation: { on: false, pending: true, blocked: false },
         listening: { on: true, pending: false, blocked: false },
         ocr: off,
         tts: { on: true, pending: false, blocked: false },
         rvc: { on: false, pending: true, blocked: false },
-        language: "ja",
-        edge: "bottom",
-        monitor: "\\\\.\\DISPLAY2",
-        hinted: true,
-        theme,
-        // Only a slot with words in it, by its slot (#445).
-        phrases: [{ id: "saved_phrase_2", label: "hello" }],
         menu: { start: "t:companion.menu_start", stop: "t:companion.menu_stop", panel: "t:companion.menu_panel",
             main: "t:companion.menu_main", settings: "t:companion.menu_settings", quit: "t:companion.menu_quit", monitor: "t:companion.menu_monitor",
             primary: "t:companion.menu_monitor_primary", display: "t:companion.menu_monitor_display",
@@ -35,21 +26,15 @@ test("the reported state holds only the six switches, the UI language, the theme
     });
 });
 
-test("an unknown language or edge falls back to English and the right edge, and a missing switch reads as off", () => {
-    const status = companionStatus({ ready: undefined, mic: undefined, translation: { data: "yes" }, edge: "middle", theme: { preset: "bad", custom: { base: "nope", accent: "#123456" } }, language: "fr", t });
-    assert.equal(status.ready, false);
-    assert.equal(status.language, "en");
-    assert.equal(status.edge, "right");
-    assert.equal(status.monitor, "", "no monitor chosen: the primary one");
-    assert.equal(status.hinted, null, "the wheel's hint is not known yet: the hexagram does not tell of it");
-    assert.equal(status.theme, null, "an invalid theme falls back to the default theme");
-    for (const feature of FEATURES) assert.deepEqual(status[feature], off, feature);
+test("a missing switch reads as off", () => {
+    const report = companionReport({ mic: undefined, translation: { data: "yes" }, t });
+    for (const feature of FEATURES) assert.deepEqual(report[feature], off, feature);
 });
 
 test("a switch whose main switch is greyed out is reported as such, the others as not (#562)", () => {
-    const status = companionStatus({ ready: true, mic: { state: "ok", data: false }, translation: { state: "ok", data: false },
-        tts: { on: false, pending: false }, blocked: { mic: true, tts: true }, language: "ja", t });
-    assert.deepEqual(FEATURES.filter(feature => status[feature].blocked), ["mic", "tts"]);
+    const report = companionReport({ mic: { state: "ok", data: false }, translation: { state: "ok", data: false },
+        tts: { on: false, pending: false }, blocked: { mic: true, tts: true }, t });
+    assert.deepEqual(FEATURES.filter(feature => report[feature].blocked), ["mic", "tts"]);
 });
 
 test("the panel says starting until the backend is ready, then whether the microphone listens", () => {
@@ -103,7 +88,6 @@ test("the hexagram's wheel hint, once told, is kept", () => {
     assert.equal(runAction(WHEEL_HINT_SEEN, toggles), true);
     assert.equal(kept, 1);
     assert.equal(runAction(WHEEL_HINT_SEEN, { ...toggles, setHinted: undefined }), false);
-    assert.equal(companionStatus({ ready: true, mic: undefined, translation: undefined, hinted: false, language: "ja", t }).hinted, false);
 });
 
 test("a monitor chosen in the tray menu is saved by name, and an empty name means the primary one", () => {
