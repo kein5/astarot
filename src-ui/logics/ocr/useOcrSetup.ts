@@ -1,4 +1,4 @@
-import { atom, useAtom } from "jotai";
+import { createDomainStore } from "../state/createDomainStore.ts";
 
 // DOM queries return Element, which has no focus(); every HTML and SVG element has one.
 const isFocusable = (element: Element): element is Element & HTMLOrSVGElement =>
@@ -18,12 +18,10 @@ export interface OcrSetup {
 // its language are missing. The dialog it opens offers them, each with its review
 // (source, license, size, consent) before it downloads (#1241). The wait for the
 // downloads outlives the dialog.
-const requestAtom = atom(false);
-const waitingAtom = atom<readonly string[] | null>(null);
+const setup = createDomainStore<Pick<OcrSetup, "open" | "waiting">>("ocrSetup", { open: false, waiting: null });
 export const useOcrSetup = (): OcrSetup => {
-    const [open, setOpen] = useAtom(requestAtom);
-    const [waiting, setWaiting] = useAtom(waitingAtom);
-    return { open, show: () => setOpen(true), setOpen, waiting, setWaiting };
+    const { open: setOpen, waiting: setWaiting } = setup.setters;
+    return { open: setup.useValue("open"), show: () => setOpen(true), setOpen, waiting: setup.useValue("waiting"), setWaiting };
 };
 
 export interface FocusOcrModelsOptions {

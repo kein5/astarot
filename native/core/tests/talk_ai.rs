@@ -3,8 +3,10 @@ mod common;
 use common::{Setup, Ui};
 use serde_json::json;
 
+/// Talk AI graduated from the experimental features (#388): no switch comes first, and the consent
+/// to the selected destination is still asked for every conversation.
 #[test]
-fn the_experiment_requires_fresh_consent_for_the_selected_destination() {
+fn a_conversation_requires_fresh_consent_for_the_selected_destination() {
     let ui = Ui::with(Setup::default());
     let catalog = ui.ok("/get/data/talk_ai_catalog", None);
     assert_eq!(catalog[0]["vision"], true);
@@ -13,14 +15,6 @@ fn the_experiment_requires_fresh_consent_for_the_selected_destination() {
         "destination": catalog[0]["destination"],
         "consent": { "audio": true }
     });
-    assert_eq!(
-        ui.request("/set/enable/talk_ai", Some(consent.clone()))["result"]["error_code"],
-        "talk_disabled"
-    );
-    ui.ok(
-        "/set/data/experimental_features",
-        Some(json!({ "talk_ai": true })),
-    );
     for invalid in [
         json!(null),
         json!({ "provider": "openai", "destination": "wss://other.invalid", "consent": { "audio": true } }),
@@ -132,10 +126,6 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
     setup.services.voice = fake_voice.platform();
     let ui = Ui::with(setup);
     ui.ready();
-    ui.ok(
-        "/set/data/experimental_features",
-        Some(json!({"talk_ai": true})),
-    );
     ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
     ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
     let initial = ui.ok(
@@ -274,10 +264,6 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     };
     let ui = Ui::with(setup);
     ui.ready();
-    ui.ok(
-        "/set/data/experimental_features",
-        Some(json!({"talk_ai": true})),
-    );
     ui.ok(
         "/set/data/talk_ai_auth_key",
         Some(json!("test-loopback-key")),

@@ -161,7 +161,11 @@ test("the settings search finds the experimental features, the VR panel among th
     // A feature's own setting is shown while the feature is on; until then the search leads to its switch.
     assert.deepEqual(search("ランチャーの位置").filter(([tab]) => tab === "experimental_features"),
         [["experimental_features", "experimental_features.vr_panel.reset_launcher", "experimental_features.vr_panel"]]);
-    assert.ok(search("六芒星").some(([, id]) => id === "experimental_features.tray_companion"));
+    // The hexagram overlay graduated to the design page (#355); its edge and monitor show while it is on.
+    const hexagram = search("六芒星");
+    assert.ok(hexagram.some(([tab, id]) => tab === "appearance" && id === "tray_companion_hexagram"), JSON.stringify(hexagram));
+    assert.ok(hexagram.some(([tab, id, parent]) => tab === "appearance" && id === "tray_companion_edge" && parent === "tray_companion_hexagram"), JSON.stringify(hexagram));
+    assert.equal(hexagram.some(([, id]) => id === "experimental_features.tray_companion"), false, JSON.stringify(hexagram));
     // The page's notice and the buttons that open another page are not results; a button's
     // words lead to the row it sits on when they are in that row's group.
     assert.deepEqual(search("試験中の機能です。どれも最初はオフ"), []);
@@ -196,8 +200,9 @@ test("IA-03: the VRChat page keeps the chatbox in sight; what is set once, and t
 
 test("the design and hotkeys pages keep a first start's settings in sight and fold the rest", () => {
     const appearance = pageParts(read("appearance/Appearance.tsx"), "Appearance");
-    // The theme (#965) is drawn as its colours and stays in sight with the window's size.
-    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer"]);
+    // The theme (#965) is drawn as its colours and stays in sight with the window's size. The system
+    // tray and the hexagram overlay (#355) stay in sight too, as two sections of their own.
+    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer", "SystemTray", "TrayCompanion"]);
     assert.deepEqual(appearance.fold, ["MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer",
         "SendMessageButtonTypeContainer", "ShowResendButtonContainer", "AutoClearMessageInputBoxContainer",
         "ConvertMessageToHiraganaContainer", "ConvertMessageToRomajiContainer"]);

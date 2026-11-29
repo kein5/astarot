@@ -1,16 +1,19 @@
-//! Tray companion (experimental feature `tray_companion`, Issue #355, #361).
+//! Tray companion (Issue #355): the app lives in the system tray, in every run.
 //!
-//! While the user has turned it on in the settings' "Experimental features" page, the app
-//! lives in the system tray. The main window is still created: it keeps starting and talking
-//! to the backend and keeps driving the desktop caption overlay, as it always does. Around it
-//! come a tray icon with a menu, a small control panel for the everyday switches, and a small
-//! handle beside the caption overlay that opens the panel. With the feature on, the next launch
-//! starts in the tray without showing the main window, and closing the main window hides it.
+//! The tray icon, its menu and a small control panel for the everyday switches are always there.
+//! The app starts in the tray without showing the main window, and closing the main window hides
+//! it; where no tray icon can be seen, the main window shows and closing it quits, as nothing
+//! else could bring it back. The main window is still created: it keeps starting and talking to
+//! the backend and keeps driving the desktop caption overlay, as it always does.
 //!
-//! Off (the default), nothing here runs: no tray icon, panel or handle is made and every
-//! command but `companion_set` refuses. The main window turns the feature on and off through
-//! `companion_set` as the setting changes; at launch, before the backend has answered, the
-//! saved setting is read from config.json so that the main window need not flash up.
+//! Only the hexagram, a handle hidden at a screen edge that brings the main switches out, has a
+//! switch: the setting `TRAY_COMPANION_HEXAGRAM`, off by default, on the settings' appearance
+//! page. Off, no hexagram window is made, the pointer is not watched, and the hexagram's commands
+//! refuse; the panel still opens from the tray icon. The main window turns the hexagram on and off
+//! through `companion_set` as the setting changes; at launch, before the backend has answered, the
+//! saved setting is read from config.json so that the hexagram is there from the start. (All of
+//! this was the experimental feature `tray_companion`, #361, before it graduated by the decision
+//! of 2026-11-29.)
 //!
 //! As with the quick chat window, events carry no data: the panel reads the state back
 //! through a command that checks its label, and the main window takes the queued actions the
@@ -50,7 +53,7 @@ const OUT_ALONG: (f64, f64) = (580.0, 250.0);
 const HOT_DEPTH: f64 = 14.0;
 const STAY_MARGIN: f64 = 18.0;
 const HIDE_AFTER: Duration = Duration::from_millis(450);
-/// How often the pointer is looked at while the feature is on.
+/// How often the pointer is looked at while the hexagram is on.
 const WATCH_EVERY: Duration = Duration::from_millis(80);
 /// How long the pointer stays near the edge before the hexagram comes out (a few looks).
 const COME_OUT_AFTER: Duration = Duration::from_millis(160);
@@ -82,28 +85,28 @@ const PHRASES: [&str; 8] = [
     "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8",
 ];
 
-/// The id in the experimental features list (src-ui/logics/configs/experimentalFeatures.ts,
-/// native/core/src/config/schema.rs).
-pub const FEATURE_ID: &str = astarot_core::config::bootstrap::TRAY_COMPANION_FEATURE;
+/// The hexagram's setting in config.json (native/core/src/config/schema.rs).
+#[cfg(test)]
+const SETTING: &str = astarot_core::config::bootstrap::HEXAGRAM_SETTING;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
-/// What the main window last asked for. Turning the feature on takes a moment (two windows are
+/// What the main window last asked for. Turning the hexagram on takes a moment (its window is
 /// made); a request to turn it off in that moment is kept here and carried out once it is on.
 static WANTED: AtomicBool = AtomicBool::new(false);
-/// Held while `companion_set` turns the feature on or off.
+/// Held while `companion_set` turns the hexagram on or off.
 static SWITCHING: Mutex<()> = Mutex::new(());
 
-/// The feature is on in this run.
+/// The hexagram is on in this run. The tray icon and the panel do not depend on it.
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
-/// At launch: the feature was on when the app last saved its settings in `state_dir`. Anything
-/// unreadable counts as off, so a broken or missing file starts the app as usual
-/// ([`BootstrapConfig::tray_companion`]). The feature itself is on only once `install` has made
-/// its windows, so a failed start leaves it off.
-pub fn starts_in_tray(state_dir: &Path) -> bool {
-    let on = astarot_core::config::bootstrap::BootstrapConfig::load(state_dir).tray_companion();
+/// At launch: the hexagram was on when the app last saved its settings in `state_dir`. Anything
+/// unreadable counts as off, and a file saved while the tray companion was experimental goes by
+/// that feature's value ([`BootstrapConfig::hexagram`](astarot_core::config::bootstrap::BootstrapConfig::hexagram)).
+/// It is on only once `install` has made its window, so a failed start leaves it off.
+pub fn hexagram_saved_on(state_dir: &Path) -> bool {
+    let on = astarot_core::config::bootstrap::BootstrapConfig::load(state_dir).hexagram();
     WANTED.store(on, Ordering::SeqCst);
     on
 }
@@ -335,7 +338,8 @@ fn sender(label: &str, expected: &[&str]) -> Result<(), String> {
     if !expected.contains(&label) {
         return Err("companion_forbidden".into());
     }
-    if !enabled() {
+    // The panel is there in every run; the hexagram only while its switch is on.
+    if label == HANDLE && !enabled() {
         return Err("companion_off".into());
     }
     Ok(())
@@ -423,6 +427,16 @@ pub(crate) fn toggle_panel<R: Runtime>(app: &AppHandle<R>, anchor: Anchor) -> Re
     toggle_panel_by(app, (anchor.right, anchor.top), move |size, work, _| place(anchor, size, work))
 }
 
+/// At start-up: the control panel's window, made hidden so that its first opening shows it at once
+/// (decided on 2026-11-29). It is there in every run, whether or not the hexagram is on. Doing it
+/// twice changes nothing; a panel that could not be made now is made when it is first opened.
+pub(crate) fn prepare_panel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if app.get_webview_window(PANEL).is_none() {
+        build_panel(app).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Opens the panel where `position` puts it on the monitor at `point`, or closes it when it is open.
 fn toggle_panel_by<R: Runtime>(
     app: &AppHandle<R>,
@@ -438,6 +452,7 @@ fn toggle_panel_by<R: Runtime>(
     if state.lock()?.panel_hidden_at.take().is_some_and(|at| at.elapsed() < REOPEN_GUARD) {
         return Ok(());
     }
+    // Made at start-up (`prepare_panel`); made here only if that failed.
     let panel = match existing {
         Some(panel) => panel,
         None => build_panel(app).map_err(|error| error.to_string())?,
@@ -716,7 +731,7 @@ fn hide_window(handle: &WebviewWindow) {
 
 static WATCHING: AtomicBool = AtomicBool::new(false);
 
-/// While the feature is on, looks at the pointer a dozen times a second: near the hexagram's
+/// While the hexagram is on, looks at the pointer a dozen times a second: near the hexagram's
 /// edge it brings the hexagram out; away from it for a moment, it hides it again. Hidden, the
 /// hexagram has no window on the screen, so it takes no click from the game.
 fn watch(app: AppHandle) {
@@ -788,7 +803,7 @@ fn watch(app: AppHandle) {
 
 /// The panel closes like a popover: when it loses the focus, or is asked to close.
 pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
-    if window.label() != PANEL || !enabled() {
+    if window.label() != PANEL {
         return;
     }
     match event {
@@ -808,9 +823,9 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     }
 }
 
-/// The app's one tray icon, made at start-up whether or not the overlay feature is on: its menu
-/// opens the main window, starts and stops recognition and quits, and while the feature is on it
-/// also opens the control panel and chooses the hexagram's monitor. Doing it twice changes nothing.
+/// The app's one tray icon, made at start-up in every run: its menu opens the main window, the
+/// settings and the control panel, starts and stops recognition and quits, and while the hexagram
+/// is on it also chooses the hexagram's monitor. Doing it twice changes nothing.
 pub(crate) fn install_tray(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<CompanionState>();
     if state.lock()?.tray.is_none() {
@@ -827,18 +842,18 @@ pub(crate) fn install_tray(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Turns the overlay feature on: the panel and the hexagram's window, made hidden so that the
-/// first use shows them at once, and the pointer watch. Doing it twice changes nothing.
+/// Turns the hexagram on: its window, made hidden so that it shows at once when it comes out, and
+/// the pointer watch. Doing it twice changes nothing. The panel is made at start-up, apart from it.
 pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
     // Without a tray (a desktop with no tray support) the hexagram still works.
     if let Err(error) = install_tray(app) {
         crate::startup_log(&format!("Tray icon could not be made: {error}"));
     }
-    if let Err(error) = make_windows(app) {
-        // A start that failed half way leaves no window behind: the feature stays off, and
+    if let Err(error) = make_handle(app) {
+        // A start that failed half way leaves no window behind: the hexagram stays off, and
         // turning it off later would find nothing to undo (#563).
         if !enabled() {
-            destroy_windows(app);
+            destroy_handle(app);
         }
         return Err(error);
     }
@@ -849,28 +864,23 @@ pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn make_windows(app: &AppHandle) -> Result<(), String> {
-    if app.get_webview_window(PANEL).is_none() {
-        build_panel(app).map_err(|error| error.to_string())?;
-    }
-    // The hexagram's window is made hidden too; it shows only while the hexagram is out.
+fn make_handle(app: &AppHandle) -> Result<(), String> {
+    // The hexagram's window is made hidden; it shows only while the hexagram is out.
     if app.get_webview_window(HANDLE).is_none() {
         build_handle(app).map_err(|error| error.to_string())?;
     }
     Ok(())
 }
 
-fn destroy_windows(app: &AppHandle) {
-    for label in [PANEL, HANDLE] {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.destroy();
-        }
+fn destroy_handle(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(HANDLE) {
+        let _ = window.destroy();
     }
 }
 
-/// At launch with the feature on: whether the main window may stay hidden in the tray. Only a
-/// tray icon brings it back for sure, so without one it shows (Issue #455): the hexagram may never
-/// come out where the pointer cannot be read (native Wayland). On Linux the icon can be made yet
+/// At launch: whether the main window may stay hidden in the tray. Only a
+/// tray icon brings it back for sure, so without one it shows (Issue #455): the hexagram, when it
+/// is on, may never come out where the pointer cannot be read (native Wayland). On Linux the icon can be made yet
 /// not shown (Issue #422); asking the session bus takes up to two seconds, so the start-up does
 /// not wait for the answer, and the main window shows once it says no tray host is there.
 pub(crate) fn may_start_hidden(app: &AppHandle) -> bool {
@@ -899,19 +909,14 @@ pub(crate) fn may_start_hidden(app: &AppHandle) -> bool {
     has_tray
 }
 
-/// Turns the overlay feature off: the panel and the hexagram go, the tray icon stays with its
-/// overlay items greyed out, and the main window comes back if it was hidden in the tray.
+/// Turns the hexagram off: its window goes and the pointer is no longer watched. The tray icon and
+/// the panel stay, with the tray's monitor item greyed out; the main window stays where it is.
 pub(crate) fn uninstall(app: &AppHandle) -> Result<(), String> {
     ENABLED.store(false, Ordering::SeqCst);
-    let state = app.state::<CompanionState>();
-    {
-        let mut inner = state.lock()?;
-        inner.panel_hidden_at = None;
-        inner.out = None;
-    }
-    destroy_windows(app);
+    app.state::<CompanionState>().lock()?.out = None;
+    destroy_handle(app);
     tray::refresh_feature(app);
-    show_main(app)
+    Ok(())
 }
 mod tray {
     use super::{enabled, open_settings, pick, request, show_main, toggle_panel, Anchor, CompanionState, Status};
@@ -947,8 +952,8 @@ mod tray {
             .unwrap_or_else(|_| Status::default().menu);
         // Until the backend is ready there is nothing to start.
         let toggle = MenuItem::with_id(app, "toggle", &labels.start, false, None::<&str>)?;
-        // The overlay's items work only while the overlay feature is on.
-        let panel = MenuItem::with_id(app, "panel", &labels.panel, enabled(), None::<&str>)?;
+        // The panel opens in every run; the monitor item is the hexagram's, usable while it is on.
+        let panel = MenuItem::with_id(app, "panel", &labels.panel, true, None::<&str>)?;
         let main = MenuItem::with_id(app, "main", &labels.main, true, None::<&str>)?;
         // The settings open in a window of their own, beside the main window (#1236).
         let settings = MenuItem::with_id(app, "settings", &labels.settings, true, None::<&str>)?;
@@ -963,12 +968,12 @@ mod tray {
             // The display name (ADR-011); the tray's id (`TRAY`) keeps the internal name.
             .tooltip("ASTAROT")
             .menu(&menu)
-            // Left click opens the control panel while the overlay is on, else the main window;
-            // the menu is on the right button.
+            // Left click opens or closes the control panel, in every run; the menu is on the
+            // right button.
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id().as_ref() {
                 "toggle" => log(request(app, "toggle_mic"), "toggle"),
-                "panel" if enabled() => open_panel_near_cursor(app),
+                "panel" => open_panel_near_cursor(app),
                 "main" => log(show_main(app), "main window"),
                 "settings" => open_settings(app),
                 "quit" => quit_app(app),
@@ -984,10 +989,6 @@ mod tray {
                 } = event
                 {
                     let app = tray.app_handle().clone();
-                    if !enabled() {
-                        log(show_main(&app), "main window");
-                        return;
-                    }
                     let anchor = Anchor { right: position.x, top: position.y, bottom: position.y };
                     // Windows can hang when a window is made or shown from inside an
                     // event handler; let the event return first.
@@ -1113,19 +1114,18 @@ mod tray {
         });
     }
 
-    /// The overlay's items follow the feature: usable while it is on, greyed out while off.
+    /// The hexagram's monitor item follows its switch: usable while it is on, greyed out while off.
     pub fn refresh_feature(app: &AppHandle) {
         on_main(app, |app| {
             let Some(items) = items(app) else { return };
             // Read when it runs: a change queued from another thread shows the latest state.
-            let _ = items.panel.set_enabled(enabled());
             let _ = items.monitors.set_enabled(enabled());
         });
     }
 }
 
-/// The main window turns the feature on or off as the setting changes. Async: making the
-/// panel window from a synchronous command can hang on Windows.
+/// The main window turns the hexagram on or off as its setting changes. Async: making a window
+/// from a synchronous command can hang on Windows.
 #[tauri::command]
 pub async fn companion_set(window: WebviewWindow, enabled: bool) -> Result<(), String> {
     if window.label() != "main" {
@@ -1153,8 +1153,8 @@ pub async fn companion_set(window: WebviewWindow, enabled: bool) -> Result<(), S
         Ok(())
     }
 }
-/// The main window reports the switches and the words of the panel and the tray. The tray icon is
-/// there whether or not the overlay feature is on, so this is taken either way.
+/// The main window reports the switches and the words of the panel and the tray. The tray icon and
+/// the panel are there whether or not the hexagram is on, so this is taken either way.
 #[tauri::command]
 pub fn companion_publish(window: WebviewWindow, state: State<CompanionState>, status: Status) -> Result<(), String> {
     from_main(window.label())?;
@@ -1172,8 +1172,8 @@ pub fn companion_publish(window: WebviewWindow, state: State<CompanionState>, st
     Ok(())
 }
 
-/// The main window takes what the panel, the hexagram or the tray asked for (the tray asks
-/// whether or not the overlay feature is on).
+/// The main window takes what the panel, the hexagram or the tray asked for (the tray and the panel
+/// ask whether or not the hexagram is on).
 #[tauri::command]
 pub fn companion_take(window: WebviewWindow, state: State<CompanionState>) -> Result<Vec<String>, String> {
     from_main(window.label())?;
@@ -1181,7 +1181,7 @@ pub fn companion_take(window: WebviewWindow, state: State<CompanionState>) -> Re
 }
 
 /// The main window needs the user, for a consent dialog for example. It may be hidden in the tray
-/// whether or not the overlay feature is on.
+/// in any run.
 #[tauri::command]
 pub fn companion_show_main(window: WebviewWindow) -> Result<(), String> {
     from_main(window.label())?;
@@ -1352,7 +1352,7 @@ fn monitor_infos(displays: &[Display]) -> Vec<MonitorInfo> {
         .collect()
 }
 
-/// The monitors connected now, for the settings page. Answered whether or not the feature is on
+/// The monitors connected now, for the settings page. Answered whether or not the hexagram is on
 /// yet: just after it is turned on, its windows may still be in the making.
 #[tauri::command]
 pub fn companion_monitors(window: WebviewWindow) -> Result<Vec<MonitorInfo>, String> {
@@ -1392,21 +1392,28 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<CompanionStat
 mod tests {
     use super::*;
 
+    /// With the hexagram off, the panel still opens from the tray and answers; only the hexagram's
+    /// own window is refused (2026-11-29 decision on #1453).
     #[test]
-    fn a_missing_settings_file_starts_as_usual_and_off_refuses_every_window() {
+    fn with_the_hexagram_off_the_panel_still_works_and_only_the_hexagram_is_refused() {
         let folder = std::env::temp_dir().join("vrct-vox-companion-test-missing");
-        assert!(!starts_in_tray(&folder));
+        assert!(!hexagram_saved_on(&folder));
         assert!(!enabled());
-        assert_eq!(sender("main", &["main"]), Err("companion_off".into()));
+        assert_eq!(sender(PANEL, &[PANEL, HANDLE]), Ok(()));
+        assert_eq!(sender(PANEL, &[PANEL]), Ok(()));
+        assert_eq!(sender(HANDLE, &[PANEL, HANDLE]), Err("companion_off".into()));
+        assert_eq!(sender(HANDLE, &[HANDLE]), Err("companion_off".into()));
         assert_eq!(sender("quick_chat", &["main"]), Err("companion_forbidden".into()));
         assert_eq!(sender(HANDLE, &[PANEL]), Err("companion_forbidden".into()));
+        assert_eq!(sender("main", &[PANEL, HANDLE]), Err("companion_forbidden".into()));
     }
+
     #[test]
-    fn a_saved_on_setting_starts_in_the_tray_but_the_feature_waits_for_its_windows() {
+    fn a_saved_on_setting_asks_for_the_hexagram_but_it_waits_for_its_window() {
         let folder = std::env::temp_dir().join("vrct-vox-companion-test-saved-on");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("config.json"), format!(r#"{{"EXPERIMENTAL_FEATURES": {{"{FEATURE_ID}": true}}}}"#)).unwrap();
-        assert!(starts_in_tray(&folder));
+        std::fs::write(folder.join("config.json"), format!(r#"{{"{SETTING}": true}}"#)).unwrap();
+        assert!(hexagram_saved_on(&folder));
         // A failed install must leave it off: only install turns it on.
         assert!(!enabled());
         let _ = std::fs::remove_dir_all(&folder);

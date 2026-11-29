@@ -1,10 +1,7 @@
 use super::{Core, State, invalid, ok};
 use crate::protocol::Reply;
 use astarot_audio_routing::router::{CancelToken, Output, PlaybackToken};
-use astarot_talk_ai::{
-    Talk,
-    protocol::{BYTES_PER_MS, RATE},
-};
+use astarot_talk_ai::{BYTES_PER_MS, RATE, Talk};
 use astarot_transcription::{
     capture::{Source, Target},
     pcm,

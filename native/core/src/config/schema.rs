@@ -569,10 +569,14 @@ fn hotkeys() -> Check {
 /// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
 /// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
 /// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
-/// `saved_phrases` is #445.
+/// `saved_phrases` is #445. A feature that graduates leaves both lists, and a switch it keeps gets a
+/// key of its own, which [`super::Config`] fills from a saved value here: the tray companion
+/// (`tray_companion`) lives in the tray in every run, and its hexagram is `TRAY_COMPANION_HEXAGRAM`.
+/// Talk AI (`talk_ai`, #388) kept no switch: its conversations ask for consent each time. A saved id
+/// that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai", "saved_phrases"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -753,7 +757,14 @@ pub fn keys() -> Vec<Key> {
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The screen edge the tray companion's hexagram hides at (src-tauri/src/companion.rs).
+        // The tray companion's hexagram (#355; src-tauri/src/companion.rs): a handle hidden at a
+        // screen edge that brings the main switches out. The tray icon and the control panel are
+        // there in every run; only the hexagram has a switch. Off by default. Saved at once, since
+        // the app reads it from config.json at launch before the core answers. It was the
+        // experimental feature `tray_companion`; a saved one is carried over
+        // (`Config::migrate_tray_companion`).
+        immediate("TRAY_COMPANION_HEXAGRAM", b()),
+        // The screen edge the tray companion's hexagram hides at.
         key("TRAY_COMPANION_EDGE", one_of("TRAY_COMPANION_EDGE_LIST")),
         // The monitor it shows on, by the system's name for it; empty for the primary monitor.
         key("TRAY_COMPANION_MONITOR", managed(Ty::Str, false, |v, _| {
@@ -1032,6 +1043,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("CATALOG_LAYOUT", json!("grid")),
         // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
         ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
+        ("TRAY_COMPANION_HEXAGRAM", json!(false)),
         ("TRAY_COMPANION_EDGE", json!("right")),
         ("TRAY_COMPANION_MONITOR", json!("")),
         ("TRAY_COMPANION_WHEEL_HINT_SHOWN", json!(false)),
@@ -1181,7 +1193,7 @@ mod tests {
     use super::normalize_experimental_features;
     use serde_json::json;
 
-    // The real list is empty until a feature graduates, so these list made-up ones.
+    // None is on trial now (the real list is empty), so these list made-up ones.
     const IDS: &[&str] = &["first_trial", "second_trial"];
 
     #[test]

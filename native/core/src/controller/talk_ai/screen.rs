@@ -6,7 +6,7 @@ use super::{Builder, OPEN};
 use crate::protocol::Reply;
 use astarot_ocr_runtime::capture::{Platform, VrCapture, WindowCapture};
 use astarot_ocr_runtime::cv::Interpolation;
-use astarot_talk_ai::{Talk, protocol::ImageDetail};
+use astarot_talk_ai::{ImageDetail, Talk};
 use image::{ExtendedColorType, codecs::jpeg::JpegEncoder};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};

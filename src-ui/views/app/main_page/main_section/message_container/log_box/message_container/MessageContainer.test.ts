@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { readFile } from "node:fs/promises";
-import { hooks, loadModule, find, unchecked, findIn } from "../../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, findIn, windowState } from "../../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../../logics/test/hookHarness.ts";
 import { applyRealtimeCaption } from "../../../../../../../logics/transcription/realtimeCaptionState.ts";
 import { encodeLogUpdate, decodeLogUpdate } from "../../../../../../../logics/common/vrPanelWire.ts";
@@ -27,7 +27,7 @@ const load = async (runtime: HookRuntime, store: { is_vr_panel: boolean }, t: Tr
         "../../../../../../theme/vars.css.ts": { vars: Object.fromEntries(["a", "b", "c", "d"].map(voice => [`vox_speaker_${voice}`, `var(--vox_speaker_${voice})`])) },
     });
     const row = await loadModule<RowModule>(new URL("./MessageContainer.tsx", import.meta.url), runtime, {
-        "@store": { store }, "./message_sub_menu_container/MessageSubMenuContainer": {}, "./SpeakerNames.tsx": speakerNames, ...i18n,
+        "@store": windowState(store), "./message_sub_menu_container/MessageSubMenuContainer": {}, "./SpeakerNames.tsx": speakerNames, ...i18n,
     });
     return { ...row, speakerNames };
 };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { hooks, loadModule } from "../../../test/hookHarness.ts";
+import { hooks, loadModule, windowState } from "../../../test/hookHarness.ts";
 
 // The settings page's scroll position (useSettingBoxScrollPosition.ts): kept in the store, put back
 // on the page's scroll container, and set to the top.
@@ -16,7 +16,7 @@ const load = async (container: { current: { scrollTop: number } | null } | undef
         saved.value = { state: "ok", data: typeof value === "function" ? value(saved.value) : value };
     };
     const module = await loadModule<typeof import("./useSettingBoxScrollPosition.ts")>(new URL("./useSettingBoxScrollPosition.ts", import.meta.url), runtime, {
-        "@store": { store: { setting_box_scroll_container: container },
+        "@store": { ...windowState({ setting_box_scroll_container: container }),
             useStore_SettingBoxScrollPosition: () => ({ currentSettingBoxScrollPosition: saved.value, updateSettingBoxScrollPosition: update }) },
     });
     return { saved, updates, update, hook: () => runtime.render(module.useSettingBoxScrollPosition) };
