@@ -211,6 +211,18 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const speechRead: (endpoint: string) => unknown = view ? quiet : sendSpeech;
     const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
     const catalogRead: (endpoint: string) => unknown = view ? quiet : sendTranslationCatalog;
+    // A read a line asks again. When it does not go out while the core runs, what the window shows
+    // may be old, so it says the request was not sent, as ipcClient.ts does for a request whose
+    // control it gives back; one that failed on the way is logged too. With the core stopped nothing
+    // is said: the stop says it.
+    const askAgain = (endpoint: string) => {
+        const notSent = (error?: unknown) => {
+            if (error !== undefined) console.error("A read the core's answer called for could not be sent", endpoint, error);
+            if (sessionRegistry.backend_stopped === true) return;
+            showNotification_Error(t("common_error.request_send_failed"), { category_id: "request_send_failed" });
+        };
+        Promise.resolve(readAgain(endpoint)).then(sent => { if (sent === false) notSent(); }, notSent);
+    };
 
     const handleInvalidEndpoint = (parsed_data: { endpoint: string; result?: unknown }) => {
         console.error(`Invalid endpoint: ${parsed_data.endpoint}\nresult: ${JSON.stringify(parsed_data.result)}`);
@@ -280,7 +292,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
             failSentMessageLog(fieldOf(result, "data") ?? result);
         }
-        if (status === 500 && featureResyncReads[endpoint]) readAgain(featureResyncReads[endpoint]);
+        if (status === 500 && featureResyncReads[endpoint]) askAgain(featureResyncReads[endpoint]);
         if (status !== 200 && endpoint.includes("vc_runtime")) {
             updateRuntimeError(errorCodeOf(result) || "vc_runtime_failed");
             return;
@@ -295,7 +307,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         }
         // An entry was used: the custom Whisper server's address, key and models changed with it.
         if (status === 200 && endpoint === TRANSCRIPTION_CATALOG_USE) {
-            for (const read of TRANSCRIPTION_CATALOG_READS) readAgain(read);
+            for (const read of TRANSCRIPTION_CATALOG_READS) askAgain(read);
         }
         // The dictionary could not be written out: the button that asked says so (#792).
         if (status !== 200 && endpoint === "/run/export_vocabulary") return;
@@ -315,7 +327,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // An entry came, went or was used: the local models and the OpenAI-compatible engine
         // the settings show may have changed with it.
         if (status === 200 && TRANSLATION_CATALOG_CHANGES.includes(endpoint)) {
-            for (const read of TRANSLATION_CATALOG_READS) readAgain(read);
+            for (const read of TRANSLATION_CATALOG_READS) askAgain(read);
         }
         // The translation model in use changed, from the model list or a catalog card, or a model
         // came to be on the PC (a download of the model catalog, which the core applied and
@@ -328,7 +340,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             return;
         }
         // Enabling OBS also starts the WebSocket server it depends on.
-        if (status === 200 && endpoint === "/set/enable/obs_browser_source") readAgain("/get/data/websocket_server");
+        if (status === 200 && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
         // On Linux the Device page Mic choice is the default RVC input (`preferred`).
         if (status === 200 && ["/set/data/selected_mic_host", "/set/data/selected_mic_device",
             "/run/selected_mic_host", "/run/selected_mic_device"].includes(endpoint)) {
@@ -371,7 +383,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             return;
         }
         // The address of the local entry is in the catalog; a new one is read with it.
-        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) readAgain("/get/data/talk_ai_catalog");
+        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog");
         // The microphone is Talk AI's while it talks (#969, decision 9): turning recognition on
         // then is refused, and the switch goes back. Say why where the user pressed it.
         if (status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {

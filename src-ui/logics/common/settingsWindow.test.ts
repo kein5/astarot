@@ -382,6 +382,37 @@ test("the settings window's page waits for the narrow layout its width and UI si
     assert.equal(layoutSettled(false, 100, 870), true);
 });
 
+// #1325: a read that a line asks again, and that does not go out while the core runs, leaves the
+// window showing what may be old: the main window says the request was not sent, as ipcClient.ts
+// does, and logs one that failed on the way. With the core stopped the stop says it.
+test("a read a line asks again that does not go out says the request was not sent, unless the core stopped", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let sends: () => Promise<unknown> = async () => false;
+    const r = await loadRecordedRoutes({ values: { useStdoutToPython: { asyncStdoutToPython: () => sends() } } });
+    const notices = () => r.argsOf("useNotificationStatus.showNotification_Error");
+    const enabled = () => r.receive("/set/enable/obs_browser_source", 200, true);
+    enabled();
+    await flush();
+    assert.deepEqual(notices(), [["common_error.request_send_failed", { category_id: "request_send_failed" }]]);
+    // Sent: nothing is said.
+    sends = async () => true;
+    enabled();
+    await flush();
+    assert.equal(notices().length, 1);
+    // Failed on the way: said, and logged with the read.
+    sends = async () => { throw new Error("the channel is gone"); };
+    enabled();
+    await flush();
+    assert.equal(notices().length, 2);
+    assert.ok(error.mock.calls.some(call => call.includes("/get/data/websocket_server")), "the read is named in the log");
+    // The core has stopped: the stop says it.
+    r.store.backend_stopped = true;
+    sends = async () => false;
+    enabled();
+    await flush();
+    assert.equal(notices().length, 2);
+});
+
 // The settings window's contents through the end of a run (decided on 2026-11-26): the page drawn
 // once stays, out of reach (inert), under a readout that says the engine is not connected, and the
 // window's place is not saved while it is.
