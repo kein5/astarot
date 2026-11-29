@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 
 #[test]
@@ -62,10 +61,9 @@ fn without_the_local_translation_model_ai_models_are_reported_off() {
     assert_eq!(ui.on(0, "/run/translation_engines").last().unwrap()["result"], json!([]), "no engine is offered");
     ui.stop();
 
-    let services = Services {
-        translation_weight_available: Arc::new(|weight| weight == "m2m100_418M-ct2-int8"),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(|weight| weight == "m2m100_418M-ct2-int8");
+    });
     let ui = Ui::with(Setup { services, ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(ui.on(0, "/run/enable_ai_models")[0]["result"], true);
@@ -141,10 +139,9 @@ fn the_backend_stops_itself_when_the_watchdog_is_not_fed() {
 
 #[test]
 fn a_start_up_that_panics_ends_the_run_so_the_ui_can_say_it_could_not_start() {
-    let services = Services {
-        translation_weight_available: Arc::new(|_| panic!("a start-up step failed")),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(|_| panic!("a start-up step failed"));
+    });
     let dir = tempfile::tempdir().unwrap();
     let ui = Ui::with(Setup { services, dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_FAILED_EXIT));
@@ -161,13 +158,12 @@ fn a_start_up_that_panics_ends_the_run_so_the_ui_can_say_it_could_not_start() {
 
 #[test]
 fn a_start_up_that_does_not_end_in_time_ends_the_run_and_never_opens() {
-    let services = Services {
-        translation_weight_available: Arc::new(|_| {
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(|_| {
             std::thread::sleep(Duration::from_millis(1500));
             false
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let ui = Ui::with(Setup { services, startup_limit: Some(Duration::from_millis(200)), ..Setup::default() });
     assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
     // The start-up that ends later does not open the endpoints of a run that is over.
@@ -180,15 +176,14 @@ fn a_start_up_past_its_deadline_starts_nothing_once_it_goes_on() {
     // #427: the stop ran first; the start-up then went on and started the servers, the overlay
     // and the usage events, which nothing stopped any more.
     let slow = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let services = Services {
-        translation_weight_available: Arc::new(move |_| {
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(move |_| {
             if slow.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(1000));
             }
             false
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let dir = tempfile::tempdir().unwrap();
     let ui = Ui::with(Setup { services, startup_limit: Some(Duration::from_millis(200)), dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
@@ -490,7 +485,7 @@ fn the_end_of_the_run_waits_five_seconds_at_most_for_the_local_model_to_stop() {
     let dir = tempfile::tempdir().unwrap();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let local = Arc::new(StuckUnload(Arc::clone(&release)));
-    let services = Services { local_translation: Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>));
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services, ..Setup::default() });
     ui.ready();
     let began = Instant::now();

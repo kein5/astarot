@@ -21,6 +21,8 @@
 pub mod canvas;
 pub mod engine;
 pub mod fonts;
+#[cfg(windows)]
+mod gdi;
 pub mod layout;
 pub mod math;
 pub mod openvr;

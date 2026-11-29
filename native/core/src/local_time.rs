@@ -4,31 +4,31 @@
 //! (#879, RUSTSEC-2026-0543). Each takes the moment, so a test can give a fixed one; [`now`] is
 //! the PC's local time.
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 /// Now, in the PC's time zone.
-pub fn now() -> Zoned {
-    Zoned::now()
+pub fn now() -> ZonedDateTime {
+    ZonedDateTime::now()
 }
 
 /// The file a vocabulary export is written to: `vocabulary-20261121-090503.txt`.
-pub fn vocabulary_export_name(at: &Zoned) -> String {
+pub fn vocabulary_export_name(at: &ZonedDateTime) -> String {
     at.strftime("vocabulary-%Y%m%d-%H%M%S.txt").to_string()
 }
 
 /// The conversation log's file: `2026-11-21_09-05-03.log`.
-pub fn conversation_log_name(at: &Zoned) -> String {
+pub fn conversation_log_name(at: &ZonedDateTime) -> String {
     at.strftime("%Y-%m-%d_%H-%M-%S.log").to_string()
 }
 
 /// The time at the start of a conversation log's line, to the millisecond (cut, not rounded):
 /// `2026-11-21 09:05:03,042`.
-pub fn conversation_log_stamp(at: &Zoned) -> String {
+pub fn conversation_log_stamp(at: &ZonedDateTime) -> String {
     at.strftime("%Y-%m-%d %H:%M:%S,%3f").to_string()
 }
 
 /// The time of a message in the translation history: `09:05`.
-pub fn message_time(at: &Zoned) -> String {
+pub fn message_time(at: &ZonedDateTime) -> String {
     at.strftime("%H:%M").to_string()
 }
 
@@ -38,9 +38,9 @@ mod tests {
     use jiff::civil::date;
     use jiff::tz::{TimeZone, offset};
 
-    fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8, nanosecond: i32) -> Zoned {
+    fn at(year: i16, month: i8, day: i8, hour: i8, minute: i8, second: i8, nanosecond: i32) -> ZonedDateTime {
         let zone = TimeZone::fixed(offset(9));
-        date(year, month, day).at(hour, minute, second, nanosecond).to_zoned(zone).unwrap()
+        date(year, month, day).at(hour, minute, second, nanosecond).to_zoned_datetime(zone).unwrap()
     }
 
     #[test]

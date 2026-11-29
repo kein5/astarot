@@ -102,13 +102,13 @@ fn start_changed(
     if configure {
         saved["REALTIME_ASR_SETTINGS"] = settings(&asr);
     }
-    let mut services = Services { transcription_capture: capture.factory(), realtime_limits: limits, ..Setup::default().services };
+    let mut services = Setup::default().services.with(|s| { s.transcription.capture = capture.factory(); s.transcription.realtime_limits = limits; });
     if let Some(vr) = vr {
         common::warm_system_fonts();
-        services.vr = Arc::new(vr);
+        services.vr.runtime = Arc::new(vr);
     }
     if let Some(providers) = providers {
-        services.translation_endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
+        services.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
     }
     change(&mut services);
     let ui = Ui::with(Setup { saved: Some(saved), services, platform, ..Setup::default() });
@@ -278,7 +278,7 @@ fn a_final_that_reached_the_chatbox_is_delivered_though_it_expires_after() {
     // Decision 15 (`output_progress`): once the chatbox has it, a final is delivered, even when
     // its 2 seconds run out while the outputs after the chatbox (here the clipboard) still run.
     let run = start_changed(Platform::Linux, json!({ "ENABLE_CLIPBOARD": true }), true, None, None, RealtimeLimits::default(), |services| {
-        services.clipboard = Arc::new(|_: &str| {
+        services.messages.clipboard = Arc::new(|_: &str| {
             std::thread::sleep(Duration::from_millis(2300));
             true
         });
@@ -936,15 +936,14 @@ fn both_switches_turned_on_together_share_one_bundled_server_start() {
     capture.set_default(Source::Mic, Some("alsa.mic"));
     capture.set_default(Source::Speaker, Some("alsa.out"));
     let fake = env!("CARGO_BIN_EXE_fake-speech-core");
-    let services = Services {
-        transcription_capture: capture.factory(),
-        speech_server_launch: std::sync::Arc::new(move |_| {
+    let services = Setup::default().services.with(|s| {
+        s.transcription.capture = capture.factory();
+        s.speech_server_launch = std::sync::Arc::new(move |_| {
             let mut launch = astarot_speech_server::server::Launch::fixed(fake);
             launch.start_timeout = Duration::from_secs(10);
             launch
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "REALTIME_ASR_SETTINGS": realtime, "SPEECH_SERVER_SETTINGS": speech_settings });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
     ui.ready();
@@ -984,7 +983,7 @@ fn a_switch_without_the_bundled_server_says_the_bundle_is_missing() {
     capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
     capture.set_default(Source::Mic, Some("alsa.mic"));
     // The app's own launch: the bundle is looked for beside the app, and the test's app folder has none.
-    let services = Services { transcription_capture: capture.factory(), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.transcription.capture = capture.factory());
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "REALTIME_ASR_SETTINGS": realtime, "SPEECH_SERVER_SETTINGS": speech_settings });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
     ui.ready();

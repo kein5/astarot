@@ -78,12 +78,13 @@ pub fn platform() -> std::sync::Arc<dyn PanelSurface> {
 #[cfg(windows)]
 mod imp {
     use super::{Frame, PanelSurface, PointerInput, VR_PANEL_TITLE};
+    use crate::gdi::SelectedObject;
     use std::sync::Mutex;
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::core::BOOL;
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
-        DeleteDC, DeleteObject, GetDIBits, GetWindowDC, ReleaseDC, SelectObject,
+        DeleteDC, DeleteObject, GetDIBits, GetWindowDC, HDC, ReleaseDC,
     };
     use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -107,6 +108,52 @@ mod imp {
 
     fn hwnd(window: u64) -> HWND {
         HWND(window as usize as *mut core::ffi::c_void)
+    }
+
+    /// Draws into a bitmap compatible with `source` and reads it back, top row first, as BGRA;
+    /// every handle is released. `draw` paints into the memory DC while the bitmap is selected,
+    /// and the bitmap is read once it is selected out again, as `GetDIBits` requires (#1354).
+    /// `None` when GDI refuses a step or `draw` fails.
+    fn draw_and_read(source: HDC, width: i32, height: i32, draw: impl FnOnce(HDC) -> bool) -> Option<Vec<u8>> {
+        unsafe {
+            let memory = CreateCompatibleDC(Some(source));
+            if memory.is_invalid() {
+                return None;
+            }
+            let bitmap = CreateCompatibleBitmap(source, width, height);
+            let pixels = if bitmap.is_invalid() {
+                None
+            } else {
+                let drawn = match SelectedObject::select(memory, bitmap.into()) {
+                    // The bitmap leaves the DC when the guard goes, at the end of this arm.
+                    Some(_selected) => draw(memory),
+                    None => false,
+                };
+                let pixels = drawn
+                    .then(|| {
+                        let mut info = BITMAPINFO {
+                            bmiHeader: BITMAPINFOHEADER {
+                                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                                biWidth: width,
+                                biHeight: -height,
+                                biPlanes: 1,
+                                biBitCount: 32,
+                                biCompression: BI_RGB.0,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        };
+                        let mut pixels = vec![0u8; (width * height * 4) as usize];
+                        let rows = GetDIBits(memory, bitmap, 0, height as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+                        (rows == height).then_some(pixels)
+                    })
+                    .flatten();
+                let _ = DeleteObject(bitmap.into());
+                pixels
+            };
+            let _ = DeleteDC(memory);
+            pixels
+        }
     }
 
     unsafe extern "system" fn find_render_widget(child: HWND, found: LPARAM) -> BOOL {
@@ -169,33 +216,12 @@ mod imp {
                     return None;
                 }
                 let hdc = GetWindowDC(Some(hwnd));
-                let mdc = CreateCompatibleDC(Some(hdc));
-                let bitmap = CreateCompatibleBitmap(hdc, width, height);
-                let previous = SelectObject(mdc, bitmap.into());
-                let mut pixels = vec![0u8; (width * height * 4) as usize];
-                let printed = PrintWindow(hwnd, mdc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
-                if printed {
-                    let mut info = BITMAPINFO {
-                        bmiHeader: BITMAPINFOHEADER {
-                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                            biWidth: width,
-                            biHeight: -height,
-                            biPlanes: 1,
-                            biBitCount: 32,
-                            biCompression: BI_RGB.0,
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    };
-                    GetDIBits(mdc, bitmap, 0, height as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
-                }
-                SelectObject(mdc, previous);
-                let _ = DeleteObject(bitmap.into());
-                let _ = DeleteDC(mdc);
-                ReleaseDC(Some(hwnd), hdc);
-                if !printed {
+                if hdc.is_invalid() {
                     return None;
                 }
+                let pixels = draw_and_read(hdc, width, height, |memory| PrintWindow(hwnd, memory, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool());
+                ReleaseDC(Some(hwnd), hdc);
+                let pixels = pixels?;
                 // Only the client area, which the input coordinates use.
                 let mut client = RECT::default();
                 GetClientRect(hwnd, &mut client).ok()?;
@@ -252,6 +278,31 @@ mod imp {
                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
                 }
                 (target.0.max(0) as u32, target.1.max(0) as u32)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows::Win32::Foundation::COLORREF;
+        use windows::Win32::Graphics::Gdi::{CreateSolidBrush, FillRect, GetDC};
+
+        #[test]
+        fn a_bitmap_is_read_after_it_leaves_the_dc_it_was_drawn_in() {
+            unsafe {
+                let screen = GetDC(None);
+                assert!(!screen.is_invalid(), "the screen's DC");
+                let brush = CreateSolidBrush(COLORREF(0x001E_140A)); // red 10, green 20, blue 30
+                let area = RECT { left: 0, top: 0, right: 3, bottom: 2 };
+                let pixels = draw_and_read(screen, 3, 2, |memory| FillRect(memory, &area, brush) != 0);
+                let failed = draw_and_read(screen, 3, 2, |_| false);
+                let _ = DeleteObject(brush.into());
+                ReleaseDC(None, screen);
+                let pixels = pixels.expect("drawn and read");
+                assert_eq!(pixels.len(), 3 * 2 * 4);
+                assert!(pixels.chunks_exact(4).all(|pixel| pixel[..3] == [30, 20, 10]), "{pixels:?}");
+                assert_eq!(failed, None, "nothing is read when drawing fails");
             }
         }
     }

@@ -295,12 +295,12 @@ impl Core {
             let _ = config.set("OVERLAY_VR_LAUNCHER_SETTINGS", moved);
         }
         let services = core.services();
-        let surface = services.vr_panel_surface.clone();
+        let surface = services.vr.panel_surface.clone();
         let supported = surface.as_ref().is_some_and(|s| s.available());
         let weak: Weak<Core> = Arc::downgrade(core);
         let log = Arc::clone(core.log());
         let engine = Overlay::new(Options {
-            vr: Arc::clone(&services.vr),
+            vr: Arc::clone(&services.vr.runtime),
             surface,
             settings: settings_of(config),
             launcher_defaults: WindowSettings::from_json(&default_launcher()),
@@ -310,9 +310,9 @@ impl Core {
                 }
             }),
             log: Arc::new(move |text| log.step(text, None)),
-            steamvr_poll: services.steamvr_poll,
+            steamvr_poll: services.vr.steamvr_poll,
         });
-        let fonts = (services.overlay_fonts)(config.environment());
+        let fonts = (services.vr.fonts)(config.environment());
         let subtitles = Subtitles::new(fonts, Arc::new(astarot_vr_overlay::subtitle::local_time));
         // A saved family that is gone draws with the automatic fonts; the setting stays.
         subtitles.renderer.set_font_family(Some(&config.get_str("OVERLAY_FONT_FAMILY")));

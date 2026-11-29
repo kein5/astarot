@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, PARAMETER_MUTE_SELF, decode_packet};
 use astarot_audio_routing::manager::Topology;
 use astarot_core::config::Platform;
-use astarot_core::controller::{RealtimeLimits, Services};
+use astarot_core::controller::RealtimeLimits;
 use astarot_translation::fake::FakeProviders;
 use astarot_transcription::capture::Source;
 
@@ -90,15 +90,14 @@ fn start_with(platform: Platform, saved: Value, realtime_limits: RealtimeLimits)
         }
     }
     let (osc, opened) = common::fake_osc::factory(false);
-    let services = Services {
-        osc,
-        audio: audio.platform(),
-        transcription_capture: capture.factory(),
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        translation_endpoints: astarot_translation::providers::Endpoints::all_at(&providers.url()),
-        realtime_limits,
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = osc;
+        s.audio = audio.platform();
+        s.transcription.capture = capture.factory();
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        s.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
+        s.transcription.realtime_limits = realtime_limits;
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform, ..Setup::default() });
     ui.ready();
     let mut engines = ui.ok("/get/data/selected_translation_engines", None);
