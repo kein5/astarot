@@ -1,6 +1,6 @@
 ---
 name: release
-description: Steps for releasing an ASTAROT version. Covers the beta change freeze, the release/X.Y.Z branch, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from "Prepare verified ASTAROT release draft", checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, merging main back into develop and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill). ASTAROTの版を出す手順。ベータ期間の変更凍結、release/X.Y.Zブランチ、版上げとCHANGELOG、リリースノート（docs/release-notes）、候補のビルド、「Prepare verified ASTAROT release draft」での下書き、公開前のtag_name・実機・テレメトリの確認、公開、公開後のlatest・Workerのlatest.json・資産の件数の確認、対応環境の表と検証の記録の更新、mainをdevelopへ戻す統合、問題が見つかったときの配信停止を扱う。リリース、版上げ、ベータ、正式版、ホットフィックスの版、下書き、公開、リリースノート、配信停止を頼まれたときに使う。通常のPRはpull-requestスキル。
+description: Steps for releasing an ASTAROT version. Covers the beta change freeze, the release/X.Y.Z branch, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from prepare-release.yml, checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, merging main back into develop and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill). ASTAROTの版を出す手順。ベータ期間の変更凍結、release/X.Y.Zブランチ、版上げとCHANGELOG、リリースノート（docs/release-notes）、候補のビルド、prepare-release.ymlでの下書き、公開前のtag_name・実機・テレメトリの確認、公開、公開後のlatest・Workerのlatest.json・資産の件数の確認、対応環境の表と検証の記録の更新、mainをdevelopへ戻す統合、問題が見つかったときの配信停止を扱う。リリース、版上げ、ベータ、正式版、ホットフィックスの版、下書き、公開、リリースノート、配信停止を頼まれたときに使う。通常のPRはpull-requestスキル。
 ---
 
 # Releasing a version
@@ -56,7 +56,7 @@ From the time the first beta of a version (`X.Y.Z-beta.1`) is published as a pre
 
 ## 2. Building the candidates
 
-For a stable release, merging the pull request into main starts "Start ASTAROT release draft" (`release-draft-auto.yml`). It builds the Linux and Windows candidates from the merge commit and goes straight on to the draft in 3. Its progress appears in that job's Summary.
+For a stable release, merging the pull request into main starts "Release: automatic draft" (`release-draft-auto.yml`). It builds the Linux and Windows candidates from the merge commit and goes straight on to the draft in 3. Its progress appears in that job's Summary.
 
 ```sh
 gh run list --workflow release-draft-auto.yml --limit 3
@@ -69,7 +69,7 @@ gh run watch <run-id>
 
 ## 3. The draft
 
-"Prepare verified ASTAROT release draft" (`prepare-release.yml`) makes the draft. The automatic flow in 2 calls it, so you do not usually run it by hand. The workflow checks the candidates' origin, commit, version, SHA-256 and build provenance, adds the updater signatures and `latest.json`, and then makes the draft for `v<version>`. A stable release is made with `--latest`, and a beta with `--prerelease --latest=false`.
+"Release: verified draft" (`prepare-release.yml`) makes the draft. The automatic flow in 2 calls it, so you do not usually run it by hand. The workflow checks the candidates' origin, commit, version, SHA-256 and build provenance, adds the updater signatures and `latest.json`, and then makes the draft for `v<version>`. A stable release is made with `--latest`, and a beta with `--prerelease --latest=false`.
 
 When you run it by hand, pass the run IDs of the candidates built from the same commit on the same branch.
 
@@ -125,7 +125,7 @@ For a beta, do not change the tables. When you check a beta on a real PC, add it
 
 ## 8. Merge main back into develop
 
-When a stable release is published, "Open ASTAROT back-merge pull request" (`release-back-merge.yml`) opens a pull request from `chore/merge-main-back-X.Y.Z` into develop. Its title is `chore(release): merge main (X.Y.Z) back into develop`. It does not open one for a beta.
+When a stable release is published, "Release: back-merge pull request" (`release-back-merge.yml`) opens a pull request from `chore/merge-main-back-X.Y.Z` into develop. Its title is `chore(release): merge main (X.Y.Z) back into develop`. It does not open one for a beta.
 
 1. This pull request is opened with the Actions token, so its checks do not start automatically. Close the pull request once and reopen it (`gh pr close <number> && gh pr reopen <number>`).
 2. If it conflicts, resolve the conflict on that branch. If you had already moved develop's version on to the next `-beta.N`, keep develop's side for the version lines.
@@ -204,7 +204,7 @@ git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/d
 
 ## 2. 候補のビルド
 
-正式版ではmainへのPRをマージすると「Start ASTAROT release draft」（`release-draft-auto.yml`）が動きます。マージのコミットでLinuxとWindowsの候補を作り、そのまま3の下書きまで進めます。経過はそのジョブのSummaryに出ます。
+正式版ではmainへのPRをマージすると「Release: automatic draft」（`release-draft-auto.yml`）が動きます。マージのコミットでLinuxとWindowsの候補を作り、そのまま3の下書きまで進めます。経過はそのジョブのSummaryに出ます。
 
 ```sh
 gh run list --workflow release-draft-auto.yml --limit 3
@@ -217,7 +217,7 @@ gh run watch <run-id>
 
 ## 3. 下書き
 
-「Prepare verified ASTAROT release draft」（`prepare-release.yml`）が下書きを作ります。2の自動の流れが呼ぶので、ふつうは手で動かしません。このワークフローは候補の出どころ、コミット、版、SHA-256、ビルドの来歴を確かめ、updaterの署名と`latest.json`を付けてから、`v<版>`の下書きを作ります。正式版は`--latest`、ベータは`--prerelease --latest=false`で作ります。
+「Release: verified draft」（`prepare-release.yml`）が下書きを作ります。2の自動の流れが呼ぶので、ふつうは手で動かしません。このワークフローは候補の出どころ、コミット、版、SHA-256、ビルドの来歴を確かめ、updaterの署名と`latest.json`を付けてから、`v<版>`の下書きを作ります。正式版は`--latest`、ベータは`--prerelease --latest=false`で作ります。
 
 手で動かすときは、同じブランチの同じコミットで作った候補のrun IDを渡します。
 
@@ -273,7 +273,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 ## 8. mainをdevelopへ戻す
 
-正式版を公開すると、「Open ASTAROT back-merge pull request」（`release-back-merge.yml`）が`chore/merge-main-back-X.Y.Z`からdevelopへのPRを開きます。題は`chore(release): merge main (X.Y.Z) back into develop`です。ベータでは開きません。
+正式版を公開すると、「Release: back-merge pull request」（`release-back-merge.yml`）が`chore/merge-main-back-X.Y.Z`からdevelopへのPRを開きます。題は`chore(release): merge main (X.Y.Z) back into develop`です。ベータでは開きません。
 
 1. このPRはActionsのトークンで開くので、チェックが自動では動きません。PRを一度閉じて開き直します（`gh pr close <番号> && gh pr reopen <番号>`）。
 2. 衝突したら、そのブランチの上で解きます。developの版を先に次の`-beta.N`へ進めていたときは、版の行はdevelopの側を残します。

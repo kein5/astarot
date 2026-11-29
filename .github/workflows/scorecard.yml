@@ -9,7 +9,7 @@
 # ubuntu-24.04), and only checkout, scorecard-action, upload-artifact and upload-sarif in the job,
 # so no run steps. It also takes results for the default branch only, which is develop here.
 # tests/voice/test_security_regressions.py pins these.
-name: Scorecard supply-chain security
+name: "Publish: OpenSSF Scorecard"
 on:
   # For the Branch-Protection check: runs again when a branch protection rule changes.
   branch_protection_rule:

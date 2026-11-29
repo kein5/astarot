@@ -1,6 +1,6 @@
 # The full candidate build runs on pull requests into main. This catches a change to
 # what the Windows package ships in _internal earlier, when the change is still small.
-name: Windows package resources
+name: "CI: Windows package resources"
 
 on:
   workflow_dispatch:
