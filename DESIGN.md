@@ -240,6 +240,9 @@ Every setting saves by itself; there is no save button and no "saved" notice (#1
 - Fields saved together save as one group when focus leaves the group and every field in it is accepted, or on Enter. These are the TLS certificate and key, an address and its key, and the voice, route, server and caption forms. A choice, a switch or a list edit in a group saves at once, and a slider when it is let go.
 - A value a field refuses is never sent. What is wrong and what kind of value would do is said in words under the field, which is marked invalid. A refusal by the core is said there too, not as a notice.
 - A field stays usable while a save waits, so focus stays where it was; an edit made meanwhile is saved once that save ends.
+- A save that gets no answer within 5 seconds is said under the field as one that could not be saved. The field can then be edited and saved again. If the answer still comes before the next edit, it says how the save went (#1332).
+- An edit after a refused save is an edit again: the refusal is no longer said under the field (#1332).
+- When the engine stops, a form keeps showing what it held, but nothing in it counts as edited or is saved. Its unsaved edits are dropped, and the form is made again from the values the engine sends next (#1332).
 - Leaving a page with a refused or unsaved value drops it, and nothing asks first.
 
 Opening a page never saves anything, and saving one field never switches what a feature does: a choice like "use RVC for direct voice" is its own button next to the note that asks for it (#436).
@@ -470,6 +473,9 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 - 一緒に保存する欄は、フォーカスが組の外に出て、組の全部の欄が受け付けられる値のとき、またはEnterで、1つの組として保存します。TLSの証明書と秘密鍵、アドレスとそのキー、声、経路、サーバー、字幕のフォームが当たります。組の中の選択、スイッチ、一覧の変更はすぐに保存し、スライダーは離したときに保存します。
 - 欄が断った値は送りません。何が違い、どんな値ならよいかを欄の下に言葉で出し、欄を正しくない印にします。中核に断られたときも、通知ではなくそこに出します。
 - 保存を待つ間も欄は使えるので、フォーカスはその場に残ります。その間の変更は、待っている保存が終わってから保存します。
+- 5秒たっても答えが来ない保存は、保存できなかったものとして欄の下に出します。そのあとは欄を直して、また保存できます。次に直すより前に答えが来たら、その保存の結果を出します（#1332）。
+- 断られたあとに直したら、それは新しい変更です。断られたことは欄の下から消します（#1332）。
+- エンジンが止まっても、フォームは持っていた値を表示したままにします。ただし、その中の値は変更として扱わず、保存もしません。保存していない変更は捨て、フォームはエンジンが次に送る値から作り直します（#1332）。
 - 断られた値や保存していない値のままページを離れると、その値は捨て、先に何も聞きません。
 
 ページを開いただけで何かが保存されることはなく、1つの入力欄を保存しただけで機能の動きが切り替わることもありません。「直接音声でRVCを使う」のような選択は、それを求める注記の横の専用のボタンにします（#436）。

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { findIn, hooks, kitStandIns, loadModule, nodesIn } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import { createInitializationValidators } from "../common/initializationFields.ts";
@@ -64,15 +64,24 @@ async function mountDestinationRows(options: {
     pathLogs?: { path: string; error_code: string | null };
     setPathLogs?: (value: unknown) => Promise<unknown>;
     pickResult?: PickFolderResult;
+    // The folder picker as the test drives it, and the setting's state ("pending" while it is saved).
+    pick?: () => Promise<PickFolderResult>;
+    logsState?: string;
 } = {}) {
     const sent: unknown[] = [];
     const opened: string[] = [];
     const fieldHookCalls: unknown[] = [];
-    let currentLogs = { state: "ok", data: options.pathLogs ?? { path: "/state/logs", error_code: null } };
+    let currentLogs = { state: options.logsState ?? "ok", data: options.pathLogs ?? { path: "/state/logs", error_code: null } };
     const currentConfig = { state: "ok", data: options.pathConfig ?? "/state/config.json" };
     const setPathLogs = async (value: unknown) => {
         sent.push(value);
-        if (options.setPathLogs) return options.setPathLogs(value);
+        if (options.setPathLogs) {
+            // A taken save's answer is what the setting holds now, as the receive route makes it.
+            const answer = await options.setPathLogs(value);
+            const taken = typeof answer === "object" && answer !== null && Reflect.get(answer, "status") === 200 ? Reflect.get(answer, "result") : null;
+            if (taken && typeof taken === "object") currentLogs = { state: "ok", data: { path: String(Reflect.get(taken, "path")), error_code: null } };
+            return answer;
+        }
         if (value === null) {
             currentLogs = { state: "ok", data: { path: "/state/logs", error_code: null } };
             return { status: 200, result: currentLogs.data };
@@ -109,7 +118,7 @@ async function mountDestinationRows(options: {
             "../../../../../../logics/configs/logDestination": {
                 logDirectoryErrorKey,
                 validateLogDirectoryInput,
-                pickLogDirectory: async () => options.pickResult ?? { ok: true, path: null },
+                pickLogDirectory: async () => options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null },
             },
             "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({}) },
             "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
@@ -262,4 +271,125 @@ test("the folder picker starts at the current folder, reads a chosen folder, and
     }
     answer = () => { throw new Error("no dialog"); };
     assert.deepEqual(await pickLogDirectory(null, "Pick"), { ok: false, error_code: "folder_picker_unavailable" });
+});
+
+// #1332: the row's save is the forms' save machine. One save at a time, a save not answered in
+// time is said and leaves the row free, and the answer to a save put back changes nothing.
+test("LogDestinationContainer says a save not answered in time and is free to save again", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const answers: ((value: unknown) => void)[] = [];
+    const env = await mountDestinationRows({ setPathLogs: () => new Promise(resolve => answers.push(resolve)) });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    input().props.onChange({ target: { value: "/slow/dir" } });
+    const first = input().props.onEnterPressed();
+    assert.equal(input().props.readOnly, true, "the row waits for its save");
+    // A second Enter while it waits sends nothing more.
+    await input().props.onEnterPressed();
+    assert.deepEqual(env.sent, ["/slow/dir"]);
+    vi.advanceTimersByTime(5000);
+    const failed = env.renderLog();
+    assert.equal(findIn(failed, node => node.props?.role === "alert").props.children, "config_page.auto_save.save_failed");
+    assert.equal(input().props.readOnly, false);
+    // Put back: the late answer changes nothing, and the row saves again.
+    input().props.onKeyDown({ key: "Escape" });
+    answers[0]({ status: 400, result: { path: "/state/logs", error_code: "log_directory_missing" } }); await first;
+    assert.equal(nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").length, 0);
+    assert.equal(input().props.ui_variable, "/state/logs", "the put-back field keeps the saved folder");
+    input().props.onChange({ target: { value: "/fast/dir" } });
+    const second = input().props.onEnterPressed();
+    answers[1]({ status: 200, result: { path: "/fast/dir", error_code: null } }); await second;
+    assert.deepEqual(env.sent, ["/slow/dir", "/fast/dir"]);
+    assert.equal(nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").length, 0);
+});
+
+test("LogDestinationContainer waits while the setting or the picker is busy, and says every way a save can end", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const answers: ((value: unknown) => void)[] = [];
+    const picks: ((value: PickFolderResult) => void)[] = [];
+    let failing = false;
+    const env = await mountDestinationRows({
+        pathLogs: { path: "/state/logs", error_code: "log_directory_missing" },
+        setPathLogs: () => failing ? Promise.reject(new Error("closed")) : new Promise(resolve => answers.push(resolve)),
+        pick: () => new Promise(resolve => picks.push(resolve)),
+    });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    const button = (key: string) => {
+        const found = nodesIn(env.renderLog()).find(node => node.type === kitStandIns.Button && node.props.children === `config_page.others.auto_export_message_logs.${key}`);
+        assert.ok(found);
+        return found;
+    };
+    // The saved folder's own problem is said while the field is not edited.
+    assert.deepEqual(alerts(), ["config_page.others.auto_export_message_logs.errors.log_directory_missing"]);
+    input().props.onChange({ target: { value: "/typed/" } });
+    assert.deepEqual(alerts(), [], "an edit is not the saved folder's problem");
+    // Two Enters of one drawing send one save.
+    const enter = input().props.onEnterPressed;
+    const first = enter(); void enter();
+    assert.deepEqual(env.sent, ["/typed/"]);
+    // Taken: the field shows what the setting holds now.
+    answers[0]({ status: 200, result: { path: "/typed", error_code: null } }); await first;
+    assert.equal(input().props.ui_variable, "/typed");
+    // Refused without a code: said as a folder that cannot be used, and the path stays to be fixed.
+    input().props.onChange({ target: { value: "/refused" } });
+    const refused = input().props.onEnterPressed();
+    answers[1]({ status: 400, result: {} }); await refused;
+    assert.deepEqual([alerts(), input().props.ui_variable], [["config_page.others.auto_export_message_logs.errors.log_directory_invalid"], "/refused"]);
+    // Typed back to the saved folder: an edit no longer says the refusal, and there is nothing to save.
+    input().props.onChange({ target: { value: "/typed" } });
+    assert.deepEqual(alerts(), []);
+    await input().props.onEnterPressed();
+    assert.deepEqual([env.sent.length, alerts()], [2, []]);
+    // Not answered in time, then answered after all: the late answer says it was saved.
+    input().props.onChange({ target: { value: "/late" } });
+    const late = input().props.onEnterPressed();
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual(alerts(), ["config_page.auto_save.save_failed"]);
+    answers[2]({ status: 200, result: { path: "/late", error_code: null } }); await late;
+    assert.deepEqual([alerts(), input().props.ui_variable], [[], "/late"]);
+    // A save that could not be sent is said as every field says it.
+    failing = true;
+    input().props.onChange({ target: { value: "/unsent" } });
+    await input().props.onEnterPressed();
+    assert.deepEqual(alerts(), ["config_page.auto_save.save_failed"]);
+    failing = false;
+    // The picker: busy while it is open, nothing sent when it is cancelled, and its failure cleared by
+    // the next save.
+    input().props.onKeyDown({ key: "Escape" });
+    const choosing = button("choose_folder").props.onClick();
+    assert.equal(input().props.readOnly, true, "busy while the picker is open");
+    picks[0]({ ok: true, path: null }); await choosing;
+    assert.deepEqual([input().props.readOnly, env.sent.length], [false, 4]);
+    const failed = button("choose_folder").props.onClick();
+    picks[1]({ ok: false, error_code: "folder_picker_unavailable" }); await failed;
+    assert.equal(alerts().length, 1);
+    const reset = button("reset_folder").props.onClick();
+    assert.deepEqual([alerts(), env.sent.at(-1)], [[], null], "the reset's save clears what the picker said");
+    answers[3]({ status: 400, result: { error_code: "log_directory_missing" } }); await reset;
+    assert.equal(input().props.ui_variable, "/late");
+    // A refused reset leaves a path being typed as it was.
+    input().props.onChange({ target: { value: "/being/typed" } });
+    const again = button("reset_folder").props.onClick();
+    answers[4]({ status: 400, result: { error_code: "log_directory_missing" } }); await again;
+    assert.equal(input().props.ui_variable, "/being/typed");
+    input().props.onKeyDown({ key: "Escape" });
+    // A picked folder that is refused stays in the field to be fixed.
+    const picked = button("choose_folder").props.onClick();
+    picks[2]({ ok: true, path: "/picked" });
+    for (let i = 0; i < 10 && answers.length < 6; i++) await Promise.resolve();
+    answers[5]({ status: 400, result: { error_code: "log_directory_missing" } }); await picked;
+    assert.equal(input().props.ui_variable, "/picked");
+});
+
+test("LogDestinationContainer takes no edit while the setting itself is being saved", async () => {
+    const env = await mountDestinationRows({ pathLogs: { path: "/state/logs", error_code: null }, logsState: "pending" });
+    const input = findIn(env.renderLog(), node => node.type === "entry-input");
+    assert.equal(input.props.readOnly, true);
+    await input.props.onEnterPressed();
+    const reset = nodesIn(env.renderLog()).find(node => node.type === kitStandIns.Button && node.props.children === "config_page.others.auto_export_message_logs.reset_folder");
+    assert.ok(reset);
+    await reset.props.onClick();
+    assert.deepEqual(env.sent, [], "neither Enter nor the reset sends while the setting is being saved");
 });

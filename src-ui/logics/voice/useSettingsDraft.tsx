@@ -4,10 +4,12 @@ import type { TargetHolder } from "../common/targetHolder.ts";
 import { AWAIT_ANSWER } from "@useStdoutToPython";
 import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { rebaseDraft } from "./draftRebase";
+import { useSaveMachine } from "../configs/useSaveMachine.ts";
+import type { SaveFailure, SavePhase } from "../configs/saveMachine.ts";
 
 // A form's save: "saved" and "unsaved" by the draft, "saving" while a write runs and
-// "save_failed" when it was refused or not confirmed.
-export type SaveState = "saved" | "unsaved" | "saving" | "save_failed";
+// "save_failed" when it was refused or not confirmed (saveMachine.ts, the same for every form).
+export type SaveState = SavePhase;
 
 // The draft: null until the saved value first arrives (undefined while the saved value is undefined).
 export type DraftState<T> = T | null | undefined;
@@ -55,6 +57,9 @@ export interface SettingsDraft<T> {
     discard: () => void;
     submit: (send: DraftWrite<T>) => Promise<void>;
     saveState: SaveState;
+    // Why the last save did not go through, for the form to say under its fields
+    // (saveMachine.saveFailureText); null once it is edited, put back or saved.
+    failure: SaveFailure | null;
     // The form saves by itself (#1111, decided 3). `commit` saves the draft if it is changed and accepted, or
     // once the save that waits ends. `change` edits the draft and saves it at once (a choice, a
     // switch, a word added to a list). `group` is the element around the group's fields: `leave`
@@ -90,29 +95,6 @@ function answeredValue(result: unknown, savedFromResponse?: (result: unknown) =>
 export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     { write, canSave = true, savedFromResponse, patch = false }: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const [draft, setDraft] = useState<DraftState<T>>(null);
-    const [saving, setSaving] = useState(false);
-    const submitted = useRef<{ draft: DraftState<T> } | null>(null);
-    const [awaitingResponse, setAwaitingResponse] = useState(false);
-    const savedKey = JSON.stringify(saved);
-    const previousSavedKey = useRef(savedKey);
-    const dirty = draft !== null && (JSON.stringify(draft) !== savedKey || awaitingResponse);
-    const current = useRef({ draft, dirty });
-    current.current = { draft, dirty };
-    useEffect(() => {
-        if (saved == null) return;
-        if (current.current.draft === null) setDraft(saved);
-        else {
-            const previous: unknown = JSON.parse(previousSavedKey.current);
-            const rebased = rebaseDraft(previous, current.current.draft, saved);
-            // Even a newer edit back to the old saved value must survive the
-            // atom update that arrives just before this write's response.
-            setDraft(submitted.current ? rebaseDraft(submitted.current.draft, current.current.draft, rebased) : rebased);
-        }
-        previousSavedKey.current = savedKey;
-    }, [savedKey, saved]);
-    // Only this form's own write decides its save state. `error` is shared with other requests
-    // (mute, status polls) on the same page, so it never ends saving or marks a failure (#458).
-    const [failed, setFailed] = useState(false);
     // #1111, decided 3. `committing`: a save started and not ended, even before a render shows
     // `saving`, so a second blur from an element around the first (or the same leave twice) waits
     // for it instead of sending again. `again`: an edit asked to be saved meanwhile, saved once the
@@ -124,69 +106,92 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
         committing.current = false;
         if (again.current) { again.current = false; setChangeCount(count => count + 1); }
     };
+    // Only this form's own write decides its save state (saveMachine.ts). `error` is shared with
+    // other requests (mute, status polls) on the same page, so it never ends saving or marks a
+    // failure (#458). A save not answered in time says so in the page's error.
+    const { machine, tracker } = useSaveMachine<DraftState<T>>((_next, event) => {
+        if (event.type !== "timedOut") return;
+        updateError("save_unconfirmed");
+        settled();
+    });
+    const saving = machine.request !== null;
+    // A save not confirmed yet: it waits, its answer did not come in time, or it was refused. The
+    // form keeps what it holds as changed, even if a refresh has the same value.
+    const awaitingResponse = saving || machine.late !== null || machine.failure?.reason === "refused";
+    const savedKey = JSON.stringify(saved);
+    const previousSavedKey = useRef(savedKey);
+    // Without a saved value nothing is edited: its draft goes (below) and nothing it held is saved.
+    const dirty = saved != null && draft !== null && (JSON.stringify(draft) !== savedKey || awaitingResponse);
+    const current = useRef({ draft, dirty });
+    current.current = { draft, dirty };
+    // The saved value went away under the draft (the core stopped, or its settings are read again).
+    // The page stays drawn with the draft (#1334), but nothing in it counts as edited or is saved
+    // (dirty above), and the form is made again from the next saved value (#1332).
     useEffect(() => {
-        if (!saving) return;
-        const timer = setTimeout(() => { setSaving(false); setFailed(true); updateError("save_unconfirmed"); settled(); }, 5000);
-        return () => clearTimeout(timer);
-    }, [saving, updateError]);
-    const discard = () => { setDraft(saved); setSaving(false); setFailed(false); setAwaitingResponse(false); submitted.current = null; updateError(null);
-        committing.current = false; again.current = false; };
-    useEffect(() => () => { submitted.current = null; }, []);
+        const previousKey = previousSavedKey.current;
+        previousSavedKey.current = savedKey;
+        if (saved == null) {
+            tracker.reset();
+            committing.current = false;
+            again.current = false;
+            return;
+        }
+        // The first saved value, or one after it went away: the draft is made from it.
+        if (current.current.draft === null || previousKey === undefined || previousKey === "null") { setDraft(saved); return; }
+        const previous: unknown = JSON.parse(previousKey);
+        const rebased = rebaseDraft(previous, current.current.draft, saved);
+        // Even a newer edit back to the old saved value must survive the
+        // atom update that arrives just before this write's response.
+        const sent = tracker.get().request ?? tracker.get().late;
+        setDraft(sent ? rebaseDraft(sent.value, current.current.draft, rebased) : rebased);
+    }, [savedKey, saved, tracker]);
+    const discard = () => { setDraft(saved); tracker.reset(); updateError(null); committing.current = false; again.current = false; };
     // The save may or may not have been made: the write failed on its way, or the answer was not
     // of the saved shape. The form keeps the draft and says so.
-    const unconfirmed = () => {
-        setSaving(false);
-        setFailed(true);
-        submitted.current = null;
-        setAwaitingResponse(false);
+    const unconfirmed = (id: number) => {
+        tracker.unsent(id);
         updateError("save_unconfirmed");
         settled();
     };
     const submit = async (send: DraftWrite<T>): Promise<void> => {
-        if (saving) return;
+        if (tracker.get().request) return;
         updateError(null);
-        const request = { draft };
-        submitted.current = request;
-        setAwaitingResponse(true);
-        setFailed(false);
-        setSaving(true);
+        const sent = draft;
+        const id = tracker.sent(sent);
+        // Whether this save's answer is still taken: an older save's, or one put back, is not.
+        const answering = () => tracker.get().request?.id === id || tracker.get().late?.id === id;
         try {
             const changed = (): Readonly<Record<string, unknown>> => {
-                if (draft === null || draft === undefined) throw new TypeError("There is no draft to save.");
-                const fields: [string, unknown][] = Object.entries(draft);
+                if (sent === null || sent === undefined) throw new TypeError("There is no draft to save.");
+                const fields: [string, unknown][] = Object.entries(sent);
                 return Object.fromEntries(fields.filter(([key, value]) =>
                     JSON.stringify(value) !== JSON.stringify(isRecord(saved) ? saved[key] : undefined)));
             };
-            const value: DraftWriteValue<T> = patch ? changed() : draft;
+            const value: DraftWriteValue<T> = patch ? changed() : sent;
             // The draft reads the answer: the write waits for it.
             const response = await send(value, AWAIT_ANSWER);
-            if (submitted.current !== request) return;
-            const reply = typeof response === "object" && response !== null ? response : null;
+            if (!answering()) return;
+            const reply = typeof response === "object" ? response : null;
             if (reply?.status === 200) {
                 const canonical = answeredValue(reply.result, savedFromResponse);
                 // An answer that is not of the saved shape: what was saved is not known.
                 if (canonical === undefined && savedFromResponse) {
-                    unconfirmed();
+                    unconfirmed(id);
                     return;
                 }
-                setDraft(value => rebaseDraft(request.draft, value, canonical));
+                setDraft(value => rebaseDraft(sent, value, canonical));
                 previousSavedKey.current = JSON.stringify(canonical);
-                setSaving(false);
-                setFailed(false);
-                submitted.current = null;
-                setAwaitingResponse(false);
+                tracker.answered(id, true);
                 updateError(null);
                 settled();
             } else if (response === false || reply?.status) {
-                setSaving(false);
-                setFailed(true);
-                submitted.current = null;
-                settled();
                 // Keep failed writes dirty even if a refresh has the same value.
+                tracker.answered(id, false, reply?.result);
+                settled();
             }
         } catch {
-            if (submitted.current !== request) return;
-            unconfirmed();
+            if (!answering()) return;
+            unconfirmed(id);
         }
     };
     // #1111, decided 3: the group saves when focus leaves it, a choice at once, and an edit made
@@ -199,7 +204,9 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
         committing.current = true;
         void submit(send);
     };
-    const change = (update: SetStateAction<DraftState<T>>) => { setDraft(update); setChangeCount(count => count + 1); };
+    // An edit of the form: after a failed save, the form is edited again, not failed (saveMachine.ts).
+    const edit = (update: SetStateAction<DraftState<T>>) => { setDraft(update); tracker.edited(); };
+    const change = (update: SetStateAction<DraftState<T>>) => { edit(update); setChangeCount(count => count + 1); };
     // The render after a change has the changed draft, which this render's commit reads.
     const latestCommit = useRef(commit);
     latestCommit.current = commit;
@@ -236,11 +243,12 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
         onPointerUp: event => { if (slides(event.target)) saveSoon(); },
         onKeyUp: event => { if (slides(event.target)) saveSoon(); },
     };
-    const saveState: SaveState = failed || (!saving && awaitingResponse) ? "save_failed" : saving ? "saving" : dirty ? "unsaved" : "saved";
+    const saveState: SaveState = machine.failure ? "save_failed" : saving ? "saving" : dirty ? "unsaved" : "saved";
     return {
         // The saved value until the draft is made from it, a render later: a form does not flash
         // its loading state when the value is already known (#912).
-        draft: draft === null && saved != null ? saved : draft,
-        setDraft, dirty, saving, discard, submit, saveState, commit, change, group, leaves, leave, escape: escapeKey, groupProps,
+        draft: draft ?? saved ?? null,
+        setDraft: edit, dirty, saving, discard, submit, saveState, failure: machine.failure, commit, change, group, leaves, leave,
+        escape: escapeKey, groupProps,
     };
 }
