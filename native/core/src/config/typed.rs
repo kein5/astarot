@@ -533,9 +533,15 @@ groups! {
 
     /// The Talk AI conversation.
     Saved TalkAiConfig, fn talk_ai {
-        /// `openai` or `vllm_omni`.
+        /// `openai`, `vllm_omni` or `gemini` (#1504).
         provider: String = TALK_AI_PROVIDER,
         local_url: String = TALK_AI_LOCAL_URL,
+        /// Gemini Live's model; empty until the user gives one.
+        gemini_model: String = TALK_AI_GEMINI_MODEL,
+        /// The answer's voice by the service's name for it; empty for the service's own.
+        voice: String = TALK_AI_VOICE,
+        /// Short instructions for the AI; empty for none.
+        instructions: String = TALK_AI_INSTRUCTIONS,
         screen_interval_ms: i64 = TALK_AI_SCREEN_INTERVAL_MS,
         screen_long_edge: i64 = TALK_AI_SCREEN_LONG_EDGE,
         /// `auto`, `low` or `high`.

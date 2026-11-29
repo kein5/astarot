@@ -13,7 +13,7 @@ import type { TalkProvider } from "./talk_ai/talkAi.ts";
 // again. Before, the routes called each hook's backendStopped and reset by name.
 
 const provider: TalkProvider = { id: "local", name: "Local", vision: false, cloud: false, destination: "http://127.0.0.1:1234",
-    recommended_model: null, minimum_gpu_memory_gib: null, recommended_gpu_memory_gib: null };
+    recommended_model: null, minimum_gpu_memory_gib: null, recommended_gpu_memory_gib: null, model: null, direct_client: false };
 
 test("a stopped core ends what each domain had under way, and a started one starts each afresh", async () => {
     const s = await loadBridgeRoutes();

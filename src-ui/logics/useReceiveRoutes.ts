@@ -168,11 +168,12 @@ const TRANSCRIPTION_TOGGLES = ["/set/enable/transcription_send", "/set/disable/t
 // Talk AI's own requests: a refusal of one is said on its page (useTalkAiSession.fail). Its
 // settings are not among them: a refused setting is said under its field or as a notice.
 const TALK_AI_REQUESTS = ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_key", "/set/data/talk_ai_auth_key",
+    "/get/data/talk_ai_gemini_auth_key", "/set/data/talk_ai_gemini_auth_key",
     "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status", "/set/enable/talk_ai", "/set/disable/talk_ai",
     "/set/enable/talk_ai_audio", "/set/enable/talk_ai_screen", "/set/disable/talk_ai_screen",
     "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn"];
 // The settings whose change moves the local entry's address or ends a conversation.
-const TALK_AI_DESTINATIONS = ["/set/data/talk_ai_provider", "/set/data/talk_ai_local_url"];
+const TALK_AI_DESTINATIONS = ["/set/data/talk_ai_provider", "/set/data/talk_ai_local_url", "/set/data/talk_ai_gemini_model"];
 const TRANSLATION_CATALOG_CHANGES = ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry",
     "/run/use_translation_catalog_entry"];
 // Using a speech recognition API the user added points the custom Whisper server at it (#414).
@@ -384,6 +385,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         }
         // The address of the local entry is in the catalog; a new one is read with it.
         if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog");
+        // Another partner starts with its own voice: the core cleared the voice (#1504).
+        if (status === 200 && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");
         // The microphone is Talk AI's while it talks (#969, decision 9): turning recognition on
         // then is refused, and the switch goes back. Say why where the user pressed it.
         if (status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {

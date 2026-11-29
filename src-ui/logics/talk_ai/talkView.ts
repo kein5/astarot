@@ -11,13 +11,19 @@ export const AUDIO = "/set/enable/talk_ai_audio";
 export const SCREEN = "/set/enable/talk_ai_screen";
 export const SCREEN_STOP = "/set/disable/talk_ai_screen";
 export const KEY = "/set/data/talk_ai_auth_key";
+// Gemini Live's key, kept apart from OpenAI's (#1504).
+export const GEMINI_KEY = "/set/data/talk_ai_gemini_auth_key";
 export const STATUS = "/get/data/talk_ai_status";
 
 export type TalkRequest = "start" | "stop" | "audio" | "screen" | "key";
+// The services whose key the page sets.
+export type KeySlot = "openai" | "gemini";
 
 export interface TalkView {
     catalog: TalkProvider[] | null;
     key: TalkKey | null;
+    // Gemini Live's key (#1504): only whether it is kept, as for OpenAI's.
+    geminiKey: TalkKey | null;
     sources: ScreenSource[];
     status: TalkStatus;
     // The last refusal or failure, with the request it answered (an endpoint), for the page.
@@ -37,7 +43,7 @@ export interface TalkView {
 }
 
 export const INITIAL_VIEW: TalkView = Object.freeze({
-    catalog: null, key: null, sources: [], status: IDLE_STATUS, error: null, pending: null, partner: null,
+    catalog: null, key: null, geminiKey: null, sources: [], status: IDLE_STATUS, error: null, pending: null, partner: null,
     audio: null, screen: null, output: "headphones", source: "window",
 });
 

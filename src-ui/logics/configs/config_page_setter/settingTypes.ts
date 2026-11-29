@@ -309,6 +309,10 @@ export interface SettingValues {
     TalkAiScreenIntervalMs: number;
     TalkAiScreenLongEdge: number;
     TalkAiScreenDetail: string;
+    // #1504: Gemini Live's model, the answer's voice and short instructions.
+    TalkAiGeminiModel: string;
+    TalkAiVoice: string;
+    TalkAiInstructions: string;
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;

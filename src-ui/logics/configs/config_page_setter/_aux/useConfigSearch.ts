@@ -109,7 +109,9 @@ const TALK_AI_PARTS: readonly { id: string; label: string; desc: string; texts: 
     { id: "talk_ai_providers", label: "talk_ai.providers.title", desc: "talk_ai.providers.intro",
         texts: ["talk_ai.providers.title", "talk_ai.key.label", "talk_ai.local_url.label", "talk_ai.providers.group.api", "talk_ai.providers.group.local"],
         // The services' own names, which are not translated.
-        names: ["OpenAI Realtime", "vLLM-Omni"] },
+        names: ["OpenAI Realtime", "vLLM-Omni", "Gemini Live"] },
+    { id: "talk_ai_behavior", label: "talk_ai.behavior.title", desc: "talk_ai.behavior.desc",
+        texts: ["talk_ai.behavior.title", "talk_ai.voice.label", "talk_ai.instructions.label"] },
 ];
 
 // 親項目（前提条件）の依存関係。{ 項目: { parent_id, required_label } }。

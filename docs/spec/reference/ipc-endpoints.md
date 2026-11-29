@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（528件: 削除 13、取得 234、実行 53、有効化 48、無効化 50、設定 130）
+## 要求（536件: 削除 13、取得 238、実行 53、有効化 48、無効化 50、設定 134）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -363,6 +363,14 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_provider` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
 | `/set/data/talk_ai_provider` | 設定 | 可 | useTalkAi.setSuccessTalkAiProvider |  |
+| `/get/data/talk_ai_gemini_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
+| `/get/data/talk_ai_voice` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiVoice |  |
+| `/get/data/talk_ai_instructions` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiInstructions | ログで伏せる |
+| `/set/data/talk_ai_gemini_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiGeminiModel |  |
+| `/set/data/talk_ai_voice` | 設定 | 可 | useTalkAi.setSuccessTalkAiVoice |  |
+| `/set/data/talk_ai_instructions` | 設定 | 可 | useTalkAi.setSuccessTalkAiInstructions | ログで伏せる |
+| `/get/data/talk_ai_gemini_auth_key` | 取得 | 可 | useTalkAiSession.updateGeminiKey | ログで伏せる |
+| `/set/data/talk_ai_gemini_auth_key` | 設定 | 可 | useTalkAiSession.answerGeminiKey | ログで伏せる |
 | `/set/data/talk_ai_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiLocalUrl |  |
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |

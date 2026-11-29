@@ -181,6 +181,8 @@ pub struct TalkAiPorts {
     pub screen: talk_ai::ScreenFactory,
     /// OpenAI Realtime endpoint. Tests replace it with a loopback service.
     pub cloud_url: &'static str,
+    /// Gemini Live's endpoint (#1504). Tests replace it with a loopback service.
+    pub gemini_url: &'static str,
 }
 
 /// The captures of speech recognition for the settings' environment.
@@ -246,7 +248,7 @@ impl Default for Services {
                 steamvr_install: steamvr::this_install(),
             },
             ocr: OcrPorts { platform: ocr::real_platform(), delivery: Arc::new(ocr::pipeline_delivery) },
-            talk_ai: TalkAiPorts { screen: Arc::new(talk_ai::open_native_screen), cloud_url: talk_ai::OPENAI_URL },
+            talk_ai: TalkAiPorts { screen: Arc::new(talk_ai::open_native_screen), cloud_url: talk_ai::OPENAI_URL, gemini_url: astarot_talk_ai::gemini::URL },
             voice: Arc::new(voice::NativeVoice),
             software_updates: Arc::new(updates::Disabled),
             secret_store: Arc::new(crate::config::secrets::default_store),

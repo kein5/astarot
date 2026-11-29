@@ -2,8 +2,8 @@ import { sendCommand } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { audioRequest, isActive, readCatalog, readKey, readSources, screenRequest, sessionRequest, startRequest, IDLE_STATUS } from "./talkAi.ts";
 import type { AnswerOutput, AudioChoice, ScreenSource, TalkProvider } from "./talkAi.ts";
-import { AUDIO, INITIAL_VIEW, KEY, SCREEN, SCREEN_STOP, START, STATUS, STOP, answered, refused, withStatus } from "./talkView.ts";
-import type { TalkView } from "./talkView.ts";
+import { AUDIO, GEMINI_KEY, INITIAL_VIEW, KEY, SCREEN, SCREEN_STOP, START, STATUS, STOP, answered, refused, withStatus } from "./talkView.ts";
+import type { KeySlot, TalkView } from "./talkView.ts";
 import { talkAiActions } from "./talkAiActions.ts";
 
 export type { TalkView } from "./talkView.ts";
@@ -21,6 +21,8 @@ const send = async (endpoint: string, data?: unknown) => {
 const updateCatalog = (value: unknown) => set(view => ({ ...view, catalog: readCatalog(value) }));
 const updateKey = (value: unknown) => set(view => ({ ...view, key: readKey(value) ?? view.key }));
 const answerKey = (value: unknown) => set(view => ({ ...view, pending: null, error: null, key: readKey(value) ?? view.key }));
+const updateGeminiKey = (value: unknown) => set(view => ({ ...view, geminiKey: readKey(value) ?? view.geminiKey }));
+const answerGeminiKey = (value: unknown) => set(view => ({ ...view, pending: null, error: null, geminiKey: readKey(value) ?? view.geminiKey }));
 const updateSources = (value: unknown) => set(view => ({ ...view, sources: readSources(value) }));
 const updateStatus = (value: unknown) => set(view => withStatus(view, value));
 const answer = (value: unknown) => set(view => answered(view, value));
@@ -83,11 +85,11 @@ const control = (endpoint: string) => {
 const interrupt = () => control("/set/data/talk_ai_interrupt");
 const endTurn = () => control("/set/data/talk_ai_end_turn");
 
-// A key to keep, or null to forget the kept one.
-const setKey = (key: string | null) => {
+// A key to keep, or null to forget the kept one: OpenAI's, or Gemini Live's (#1504).
+const setKey = (key: string | null, slot: KeySlot = "openai") => {
     if (current().pending) return Promise.resolve(false);
     set(view => ({ ...view, pending: "key", error: null }));
-    return send(KEY, key);
+    return send(slot === "gemini" ? GEMINI_KEY : KEY, key);
 };
 
 const setOutput = (output: AnswerOutput) => set(view => ({ ...view, output }));
@@ -105,6 +107,8 @@ talkAiSession.receive({
     "/get/data/talk_ai_catalog": updateCatalog,
     "/get/data/talk_ai_auth_key": updateKey,
     "/set/data/talk_ai_auth_key": answerKey,
+    "/get/data/talk_ai_gemini_auth_key": updateGeminiKey,
+    "/set/data/talk_ai_gemini_auth_key": answerGeminiKey,
     "/get/data/talk_ai_screen_sources": updateSources,
     "/get/data/talk_ai_status": updateStatus,
     "/run/talk_ai_status": updateStatus,

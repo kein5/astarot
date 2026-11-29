@@ -1642,6 +1642,33 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_screen_detail",
     },
+    {
+        // Gemini Live's model, by Google's name for it (#1504); empty until the user names one.
+        Category: "TalkAi",
+        Base_Name: "TalkAiGeminiModel",
+        default_value: "",
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_gemini_model",
+    },
+    {
+        // The answer's voice by the service's name for it; empty for the service's own (#1504).
+        Category: "TalkAi",
+        Base_Name: "TalkAiVoice",
+        default_value: "",
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_voice",
+    },
+    {
+        // Short instructions for the AI; empty for none (#1504).
+        Category: "TalkAi",
+        Base_Name: "TalkAiInstructions",
+        default_value: "",
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_instructions",
+    },
 
     // The saved phrases (#445, logics/savedPhrases/savedPhrases.ts): eight slots, each sent from its
     // hotkey or the tray companion's control panel. A set names the slots it changes.

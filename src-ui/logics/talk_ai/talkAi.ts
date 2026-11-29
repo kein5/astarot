@@ -94,6 +94,12 @@ export interface TalkProvider {
     recommended_model: string | null;
     minimum_gpu_memory_gib: number | null;
     recommended_gpu_memory_gib: number | null;
+    // The model the user named for a service that needs one (Gemini Live, #1504); null when the
+    // service needs none, "" while none is named.
+    model: string | null;
+    // Google means the service for a server's connections; the app connects from the user's PC with
+    // the user's key (ADR-018, 4). The card and the consent say so.
+    direct_client: boolean;
 }
 
 const count = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
@@ -109,6 +115,8 @@ export const readCatalog = (value: unknown): TalkProvider[] => Array.isArray(val
             recommended_model: text(item.recommended_model),
             minimum_gpu_memory_gib: count(item.minimum_gpu_memory_gib),
             recommended_gpu_memory_gib: count(item.recommended_gpu_memory_gib),
+            model: typeof item.model === "string" ? item.model : null,
+            direct_client: item.direct_client === true,
         }];
     })
     : [];

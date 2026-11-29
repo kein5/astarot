@@ -151,7 +151,8 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if current.screen.is_some() {
         return Reply::conflict("talk_screen_already_running");
     }
-    if data["consent"]["screen"] != true || data["destination"] != core.services().talk_ai.cloud_url {
+    // The consent names the address the conversation went to (OpenAI Realtime or Gemini Live, #1504).
+    if data["consent"]["screen"] != true || data["destination"] != current.destination.as_str() {
         return invalid("talk_consent_required");
     }
     if data["indicator_visible"] != true {
