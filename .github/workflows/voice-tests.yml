@@ -44,20 +44,13 @@ jobs:
       # and --no-build takes wheels only, so no package runs a build script. Every uv run below
       # passes the same three options, so it uses this environment and never adds to it.
       - run: uv sync --locked --no-build --only-group voice-test
+      # tools/ci/apt_install.sh tries again before it fails: the runner's package mirror sometimes
+      # cannot be resolved for a while.
       - if: runner.os == 'Linux'
-        # The runner's package mirror sometimes cannot be resolved for a while. Try again before failing the job.
-        run: |
-          for attempt in 1 2 3 4; do
-            sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y pkg-config gcc g++ meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev libclang-dev && break
-            if [ "$attempt" = 4 ]; then exit 1; fi
-            sleep $((attempt * 20))
-          done
+        run: bash tools/ci/apt_install.sh pkg-config gcc g++ meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev libclang-dev
       - name: Prepare tested PipeWire API in an isolated prefix
         if: runner.os == 'Linux'
-        run: |
-          bash tools/ci/setup_pipewire.sh "$RUNNER_TEMP/vrct-pipewire"
-          cat "$RUNNER_TEMP/vrct-pipewire/environment" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/vrct-pipewire/prefix/bin" >> "$GITHUB_PATH"
+        run: bash tools/ci/use_private_pipewire.sh
       - if: runner.os == 'Linux'
         run: uv run --locked --no-build --only-group voice-test python tools/build_voice_gate.py
       # On a PipeWire and WirePlumber of their own: the real astarot-voice-gate refuses what it was
@@ -176,12 +169,7 @@ jobs:
       # move of the 0.5.x folders looks for a running app by its single-instance name (ADR-014).
       - if: runner.os == 'Linux'
         run: |
-          # The runner's package mirror sometimes cannot be resolved for a while. Try again before failing the job.
-          for attempt in 1 2 3 4; do
-            sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gnome-keyring dbus && break
-            if [ "$attempt" = 4 ]; then exit 1; fi
-            sleep $((attempt * 20))
-          done
+          bash tools/ci/apt_install.sh --no-install-recommends gnome-keyring dbus
           dbus-run-session -- bash tools/ci/with_unlocked_keyring.sh bash -c 'cargo test --locked --manifest-path native/core/Cargo.toml --lib secret_service -- --ignored && cargo test --locked --manifest-path native/core/Cargo.toml --test secret_store -- --ignored && cargo test --locked --manifest-path native/core/Cargo.toml --test storage_linux -- --ignored'
       - if: runner.os == 'Windows'
         run: |
@@ -252,16 +240,8 @@ jobs:
           version: 2026.11.8
           install_args: python rust cargo:cargo-llvm-cov
       - run: rustup component add llvm-tools
-      - run: |
-          for attempt in 1 2 3 4; do
-            sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y pkg-config gcc g++ meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev libclang-dev && break
-            if [ "$attempt" = 4 ]; then exit 1; fi
-            sleep $((attempt * 20))
-          done
-      - run: |
-          bash tools/ci/setup_pipewire.sh "$RUNNER_TEMP/vrct-pipewire"
-          cat "$RUNNER_TEMP/vrct-pipewire/environment" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/vrct-pipewire/prefix/bin" >> "$GITHUB_PATH"
+      - run: bash tools/ci/apt_install.sh pkg-config gcc g++ meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev libclang-dev
+      - run: bash tools/ci/use_private_pipewire.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Measure each crate's coverage
         run: python tools/rust_coverage.py --summary "$GITHUB_STEP_SUMMARY" --json build/badges/rust-coverage-raw.json
