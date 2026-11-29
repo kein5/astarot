@@ -1,6 +1,7 @@
 import { isEdge, type Edge } from "./hexagram.ts";
 import type { ThemeSetting } from "../theme/themes.ts";
 import { isSavedPhraseId, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
+import { FEATURE_SWITCHES, featureLabelKey, type CompanionFeatureId, type FeatureSwitchId } from "../catalog/index.ts";
 
 // The tray companion (Issue #355), with its hexagram's setting TRAY_COMPANION_HEXAGRAM. The main window
 // reports only the six switches and the words the tray menu needs (companionReport, `Report` in
@@ -26,11 +27,17 @@ export type MenuLabels = {
 };
 
 // The six main switches, in the order the handle's hexagram shows them clockwise from the top.
-export const FEATURES = ["mic", "translation", "tts", "rvc", "listening", "ocr"] as const;
+export const FEATURES = ["mic", "translation", "tts", "rvc", "listening", "ocr"] as const satisfies readonly CompanionFeatureId[];
 export type Feature = (typeof FEATURES)[number];
-// The same switches in the order the main screen lists them (MainFunctionSwitch's switch_items):
+// The main switch a feature of the companion's is.
+const switchOf = (feature: Feature): FeatureSwitchId => {
+    const found = FEATURE_SWITCHES.find(item => item.companion === feature);
+    if (!found) throw new TypeError(`${feature} is not a main switch`);
+    return found.id;
+};
+// The same switches in the order the main screen lists them (the catalog, logics/catalog/features.ts):
 // the control panel shows them so, under the main screen's names (#1235).
-export const MAIN_SCREEN_ORDER: readonly Feature[] = ["translation", "mic", "listening", "ocr", "tts", "rvc"];
+export const MAIN_SCREEN_ORDER: readonly Feature[] = FEATURE_SWITCHES.map(feature => feature.companion);
 
 // Talk AI's open conversation (#1501): what the control panel, the tray menu and the sending pill
 // show while one is open. Fixed flags and the service's name only, never what was said or heard
@@ -92,13 +99,13 @@ export const WHEEL_HINT_SEEN = "wheel_hint_seen";
 // A saved phrase's slot (#445): the main window sends its phrase as typed text.
 export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | TurnAction | typeof WHEEL_HINT_SEEN | SavedPhraseId | TalkAiAction;
 export const actionFor = (feature: Feature): ToggleAction => `toggle_${feature}`;
-// Each feature's main switch (switch_id in MainFunctionSwitch and logics/main/switchBlocks.ts).
-export const SWITCH_IDS: Record<Feature, string> = {
-    mic: "transcription_send", translation: "translation", listening: "transcription_receive",
-    ocr: "ocr", tts: "tts", rvc: "rvc",
-};
+// Each feature's main switch (the catalog's switch_id).
+export const SWITCH_IDS: Readonly<Record<Feature, FeatureSwitchId>> = Object.freeze({
+    mic: switchOf("mic"), translation: switchOf("translation"), listening: switchOf("listening"),
+    ocr: switchOf("ocr"), tts: switchOf("tts"), rvc: switchOf("rvc"),
+});
 // A switch's name, as the main screen's switch shows it (main_page.<switch_id>).
-export const switchLabelKey = (feature: Feature) => `main_page.${SWITCH_IDS[feature]}`;
+export const switchLabelKey = (feature: Feature) => featureLabelKey(SWITCH_IDS[feature]);
 export const edgeAction = (edge: Edge): EdgeAction => `edge_${edge}`;
 
 // What the panel shows as the state of the app as a whole: starting, some of the six switches on

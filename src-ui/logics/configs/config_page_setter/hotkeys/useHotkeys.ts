@@ -17,6 +17,7 @@ import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../..
 import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
 import { registerReceivers } from "../../../state/domainReceivers.ts";
+import { featureHotkeyLabel, featureOfHotkey } from "../../../catalog/index.ts";
 
 // The keys the core keeps (/get/data/hotkeys) and the ones it saved (/set/data/hotkeys), registered
 // for the hotkeys (domainReceivers.ts, #1326).
@@ -542,31 +543,21 @@ const parseHotkey = (hotkeyString: string[]) => {
 
 // アクション名（多言語対応）を取得する関数
 const getHotkeyActionLabel = (actionKey: string, t: TFunction) => {
+    // A main switch's key, named like its switch (the catalog, logics/catalog/features.ts).
+    const feature = featureOfHotkey(actionKey);
+    if (feature?.hotkey) {
+        const label = featureHotkeyLabel(feature.hotkey, feature.id);
+        return t(label.key, { [label.name]: t(label.nameKey) });
+    }
     switch (actionKey) {
         case "open_quick_chat":
             return t("quick_chat.label");
         case "toggle_vrct_visibility":
             return t("config_page.hotkeys.toggle_vrct_visibility.label");
-        case "toggle_translation":
-            return t("config_page.hotkeys.toggle_translation.label", {
-                translation: t("main_page.translation"),
-            });
-        case "toggle_transcription_send":
-            return t("config_page.hotkeys.toggle_transcription_send.label", {
-                transcription_send: t("main_page.transcription_send"),
-            });
-        case "toggle_transcription_receive":
-            return t("config_page.hotkeys.toggle_transcription_receive.label", {
-                transcription_receive: t("main_page.transcription_receive"),
-            });
         case "stop_voice":
             return t("config_page.hotkeys.stop_voice.label");
         case "toggle_voice_mute":
             return t("config_page.hotkeys.toggle_voice_mute.label");
-        case "toggle_tts":
-            return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.tts") });
-        case "toggle_rvc":
-            return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.rvc") });
         case "talk_ai_stop":
         case "talk_ai_interrupt":
         case "talk_ai_end_turn":

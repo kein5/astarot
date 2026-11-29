@@ -31,6 +31,7 @@ import { isUsersWeight, weightLabel } from "../../logics/translation/translation
 import { isNonCommercialWeight } from "../../logics/configs/ctranslate2License";
 import * as styles from "./VrSettingsWindow.css.ts";
 import { splitFeatureLabel } from "../../logics/common/featureLabel.ts";
+import type { SettingsPageId } from "../../logics/catalog/index.ts";
 
 type Translate = ReturnType<typeof useI18n>["t"];
 type Translation = ReturnType<typeof useTranslation>;
@@ -48,7 +49,8 @@ interface PickerState {
 
 // 左のカテゴリはデスクトップの設定画面と同じ順序・名前・アイコン。VRでは文字入力が要る項目
 // (APIキー、URL、単語フィルターなど) と、モデルのダウンロードは載せない
-const CATEGORIES: readonly { id: string; Icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
+// The ids are the settings pages of the catalog (logics/catalog/settingsPages.ts).
+const CATEGORIES: readonly { id: SettingsPageId; Icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
     { id: "device", Icon: MicSvg },
     { id: "appearance", Icon: AppearanceSvg },
     { id: "translation", Icon: TranslationSvg },

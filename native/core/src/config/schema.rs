@@ -618,7 +618,8 @@ fn experimental_features() -> Check {
 
 /// The usage presets the user can pick at the top of the settings menu (#554). Each shows the
 /// features one way of using the app needs, in the settings menu and among the main switches;
-/// "all" shows every feature. The UI keeps what each one shows (`src-ui/logics/configs/usagePresets.ts`).
+/// "all" shows every feature. The UI keeps what each one shows (`src-ui/logics/configs/usagePresets.ts`),
+/// from the switches and pages its catalog declares (`src-ui/logics/catalog/`).
 pub const USAGE_PRESET_IDS: &[&str] = &["basic", "nonverbal", "multilingual", "voice_changer", "all"];
 
 /// Several specific presets can be picked; the menu and the switches show what any of them shows.
