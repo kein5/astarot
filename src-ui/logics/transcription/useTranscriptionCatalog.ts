@@ -54,7 +54,12 @@ transcriptionCatalog.receive({
     "/run/remove_transcription_catalog_entry": acknowledge,
     "/run/use_transcription_catalog_entry": acknowledge,
 });
-transcriptionCatalog.lifecycle({ backendReady: ready });
+// The core stopped: a change that waited for its answer will get none. The buttons work again, and
+// the page says why (#1326).
+const backendStopped = () => {
+    if (transcriptionCatalog.get("pending")) fail("backend_unavailable");
+};
+transcriptionCatalog.lifecycle({ backendStopped, backendReady: ready });
 
 export const useTranscriptionCatalog = () => ({
     catalog: transcriptionCatalog.useValue("catalog"), error: transcriptionCatalog.useValue("error"),
