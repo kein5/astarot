@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-11-29T03:26:52Z",
-  "commit": "f1874bac6dc4f0776ac3166405555fc691ba58af",
-  "workflow_run_id": 46205165935,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46205165935",
+  "updated_at": "2026-11-29T04:11:43Z",
+  "commit": "21e9903ce0505c6917b15187efe1218e72e8b66d",
+  "workflow_run_id": 46208723200,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46208723200",
   "ui": {
     "lines": {
-      "covered": 15411,
-      "total": 16883,
-      "pct": 91.28
+      "covered": 15459,
+      "total": 16931,
+      "pct": 91.3
     },
     "unit": {
       "passed": true,
-      "files": 152,
-      "tests": 1496,
+      "files": 154,
+      "tests": 1524,
       "failed": 0
     },
     "integration": {
       "passed": true,
       "files": 185,
-      "tests": 1466,
+      "tests": 1469,
       "failed": 0
     },
     "other": {
@@ -29,27 +29,27 @@
     }
   },
   "rust_coverage": {
-    "covered": 35115,
-    "count": 46159,
-    "pct": 76.07,
-    "measured_crates": 16
+    "covered": 52811,
+    "count": 65730,
+    "pct": 80.35,
+    "measured_crates": 17
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "commit-conventions": "success",
-      "core-integration (ubuntu-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "rust-coverage": "success",
-      "headless (ubuntu-latest)": "success",
-      "integration (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
       "headless (windows-latest)": "success",
+      "commit-conventions": "success",
+      "headless (ubuntu-latest)": "success",
+      "rust-coverage": "success",
+      "crates (windows-latest)": "success",
+      "crates (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "integration (ubuntu-latest)": "success",
       "integration (windows-latest)": "success"
     },
-    "src_tauri_passed": null,
+    "src_tauri_passed": true,
     "reasons": []
   }
 }
