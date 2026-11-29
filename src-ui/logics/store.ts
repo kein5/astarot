@@ -62,23 +62,16 @@ export type AtomStatus = "ok" | "pending" | "error";
 export interface AtomState<T> {
     state: AtomStatus;
     data: T;
-    // Keeps the state as it is through updates. Read by updateAtom; nothing sets it now.
-    lock_state?: boolean;
 }
 
 // The new value, or a function of the atom's current state that gives it.
 export type AtomUpdater<T> = (current: AtomState<T>) => T;
 export type AtomPayload<T> = T | AtomUpdater<T>;
 
-interface UpdateOptionsBase {
-    remain_state?: boolean;
+// set_state: the state the update leaves, "ok" when not given.
+export interface UpdateOptions {
+    set_state?: AtomStatus;
 }
-
-// lock_state sets the state given in set_state, even over an atom whose state is locked.
-export type UpdateOptions = UpdateOptionsBase & (
-    | { lock_state?: false; set_state?: AtomStatus }
-    | { lock_state: true; set_state: AtomStatus }
-);
 
 export interface AtomOptions {
     // The atom starts "ok" instead of "pending".
@@ -169,20 +162,9 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         };
 
         const updateAtom = (payload: AtomPayload<T>, options: UpdateOptions = {}): void => {
-            const { remain_state = false, set_state, lock_state } = options;
+            const new_state: AtomStatus = options.set_state ?? "ok";
 
             setAtom((currentValue) => {
-                let new_state: AtomStatus;
-                if (lock_state) {
-                    new_state = set_state;
-                } else {
-                    if (currentValue.lock_state) {
-                        new_state = currentValue.state;
-                    } else {
-                        new_state = set_state ?? (remain_state ? currentValue.state : "ok");
-                    }
-                }
-
                 const updated_data = isUpdater(payload)
                     ? payload(currentValue)
                     : payload;
