@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
 import { store, useStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { AWAIT_ANSWER, useStdoutToPython } from "@useStdoutToPython";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
 import { register, unregister, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -399,7 +399,7 @@ export const useHotkeys = () => {
             pendingHotkeys();
             closeNotification();
             edit.sent = true;
-            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey });
+            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, undefined, undefined, AWAIT_ANSWER);
             return response !== false && (response === true || !response?.status || response.status === 200);
         } finally {
             if (pendingEdits.get(targetActionKey) === edit) pendingEdits.delete(targetActionKey);

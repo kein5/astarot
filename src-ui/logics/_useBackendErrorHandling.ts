@@ -46,8 +46,8 @@ export interface BackendErrorReport {
     data: unknown;
     endpoint: string;
     result: unknown;
-    // A field waits for this answer and says the refusal itself (fieldErrors.ts); the receiving
-    // side has already ended that wait.
+    // The request's caller says the refusal itself, or nothing (errorPolicy "inline" or "silent",
+    // #1328): no notice is shown for it as well.
     saidInline?: boolean;
 }
 

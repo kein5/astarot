@@ -6,14 +6,13 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 // What a slot gives the field's save logic (useSaveButtonLogic), as the page hands it over.
 interface SaveOptions {
     variable: unknown;
-    setFunction: (value: unknown) => Promise<unknown>;
-    endpoint: string;
+    setFunction: (value: unknown, write: unknown) => Promise<unknown>;
     validate: (value: string) => string | null;
 }
 
 // #445: the saved phrases' page, with its slots' fields saving through the core's set of one slot.
 async function setup(inSettingsWindow = false) {
-    const runtime = hooks(), calls: unknown[] = [], sets: unknown[] = [], saves: SaveOptions[] = [];
+    const runtime = hooks(), calls: unknown[] = [], sets: unknown[] = [], writes: unknown[] = [], saves: SaveOptions[] = [];
     // The field's own save, as the save logic reports it.
     const state = { saveState: "saved" };
     const phrases = { saved_phrase_1: { text: "こんにちは" }, saved_phrase_2: { text: "" } };
@@ -23,7 +22,7 @@ async function setup(inSettingsWindow = false) {
         "@logics_configs": {
             useHotkeys: () => ({ currentHotkeys: { data: { saved_phrase_1: ["Ctrl", "1"] }, state: "ok" }, setHotkeys: async () => true }),
             useSavedPhrases: () => ({ currentSavedPhrases: { data: phrases, state: "ok" },
-                setSavedPhrases: async (value: unknown) => { sets.push(value); return answer; } }),
+                setSavedPhrases: async (value: unknown, write?: unknown) => { sets.push(value); writes.push(write); return answer; } }),
             useSaveButtonLogic: (options: SaveOptions) => {
                 saves.push(options);
                 return { variable: options.variable, onChangeFunction() {}, saveFunction() {}, leaveFunction() {}, revert() {}, error: null, saveState: state.saveState };
@@ -41,7 +40,7 @@ async function setup(inSettingsWindow = false) {
     const page = runtime.render(SavedPhrases);
     const slots = nodesIn(page).filter(node => componentName(node) === "SavedPhraseSlot");
     const slot = (index: number) => runtime.render(componentOf(slots[index]), slots[index].props);
-    return { runtime, page, slots, slot, calls, sets, saves, state, answer: (next: unknown) => { answer = next; } };
+    return { runtime, page, slots, slot, calls, sets, writes, saves, state, answer: (next: unknown) => { answer = next; } };
 }
 
 test("the page says once what a phrase does, that the hotkeys wait, and has the eight slots in order", async () => {
@@ -69,18 +68,20 @@ test("a slot saves only its own phrase and keeps its own words from the core's a
     s.slot(1);
     const options = s.saves.at(-1);
     assert.ok(options);
-    assert.equal(options.endpoint, "/set/data/saved_phrases");
     assert.equal(options.variable, "");
-    assert.deepEqual(await options.setFunction("saved"), { status: 200, result: "saved" });
+    // The write the field gives goes on with the set, so the field alone says a refusal (#1328).
+    const write = { errorPolicy: "inline" };
+    assert.deepEqual(await options.setFunction("saved", write), { status: 200, result: "saved" });
     assert.deepEqual(s.sets, [{ saved_phrase_2: { text: "saved" } }]);
+    assert.equal(s.writes[0], write);
     // A value that is not text is saved as an empty slot.
-    await options.setFunction(null);
+    await options.setFunction(null, write);
     assert.deepEqual(s.sets.at(-1), { saved_phrase_2: { text: "" } });
     s.sets.length = 1;
     // A refusal goes back to the field as it came, so the field says why under it.
     const refused = { status: 400, result: { error_code: "VALIDATION_CONFIG_VALUE_INVALID" } };
     s.answer(refused);
-    assert.equal(await options.setFunction("x"), refused);
+    assert.equal(await options.setFunction("x", write), refused);
     s.runtime.unmount();
 });
 

@@ -57,7 +57,7 @@ export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], 
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
     // Saves by itself (#1111, decided 3): a choice at once, a path when focus leaves the form or on Enter.
     const form = useSettingsDraft(settings, error, updateError, {
-        write: value => send("/set/data/speech_server_settings", value) });
+        write: (value, write) => send("/set/data/speech_server_settings", value, write) });
     const { draft, setDraft, saving, dirty } = form;
     const pendingKey = JSON.stringify(pending);
     // TTS engines on one page share one GPU/memory reading and headroom choice.

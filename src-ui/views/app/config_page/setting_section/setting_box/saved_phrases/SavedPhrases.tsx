@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useI18n } from "@useI18n";
+import type { WriteOptions } from "@useStdoutToPython";
 import { useHotkeys, useSavedPhrases, useSaveButtonLogic } from "@logics_configs";
 import * as styles from "./SavedPhrases.css.ts";
 import { SectionLabelComponent } from "../_components";
@@ -49,16 +50,17 @@ const SavedPhraseSlot = ({ id }: { id: SavedPhraseId }) => {
     const { currentSavedPhrases, setSavedPhrases } = useSavedPhrases();
     const { currentHotkeys, setHotkeys } = useHotkeys();
     const number = savedPhraseNumber(id);
-    // The core answers a set with every slot; this field holds its own. Each slot saves on its own,
-    // so the field waits only for its own save, not for the others'.
+    // The core answers a set with every slot; this field holds its own. The write the field gives
+    // goes on with the set, so the field alone says a refusal (#1328).
+    const saveOwn = async (value: unknown, write: WriteOptions) => {
+        const response = await setSavedPhrases(savedPhraseRequest(id, typeof value === "string" ? value : ""), write);
+        return typeof response === "object" && response !== null && response.status === 200
+            ? { ...response, result: savedPhraseText(response.result, id) } : response;
+    };
+    // Each slot saves on its own, so the field waits only for its own save, not for the others'.
     const { variable, onChangeFunction, saveFunction, leaveFunction, revert, error, saveState } = useSaveButtonLogic({
         variable: savedPhraseText(currentSavedPhrases.data, id),
-        setFunction: async value => {
-            const response = await setSavedPhrases(savedPhraseRequest(id, typeof value === "string" ? value : ""));
-            return typeof response === "object" && response !== null && response.status === 200
-                ? { ...response, result: savedPhraseText(response.result, id) } : response;
-        },
-        endpoint: "/set/data/saved_phrases",
+        setFunction: (value: unknown, write: WriteOptions) => saveOwn(value, write),
         validate: value => {
             const problem = savedPhraseProblem(value);
             return problem ? t(`config_page.saved_phrases.errors.${problem}`, { max: SAVED_PHRASE_MAX_CHARS }) : null;

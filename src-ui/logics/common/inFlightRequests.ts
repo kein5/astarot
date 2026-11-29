@@ -33,6 +33,12 @@ export type IpcReply =
 
 export type IpcFailure = Exclude<IpcReply, { ok: true } | { reason: "refused" }>["reason"];
 
+// Who says a refusal of the request (#1328). notify: the receive routes show its notice, as for
+// any refusal. inline: the caller says it itself, under its field, so the notice is not shown as
+// well; everything else the routes do with the refusal (putting back the kept value) still runs.
+// silent: the notice is not shown, and the caller says nothing either.
+export type ErrorPolicy = "notify" | "inline" | "silent";
+
 export interface InFlightRequest {
     requestId: string;
     reply: Promise<IpcReply>;
@@ -42,9 +48,10 @@ export interface InFlightRequest {
 }
 
 export interface InFlightRequests {
-    begin(requestId: string, endpoint: string, timeoutMs?: number): InFlightRequest;
-    // True when the line answered a waiting request, which it then settles.
-    receive(line: ReplyLine): boolean;
+    begin(requestId: string, endpoint: string, timeoutMs?: number, errorPolicy?: ErrorPolicy): InFlightRequest;
+    // The error policy of the waiting request the line answered, which it then settles; null when
+    // it answered none.
+    receive(line: ReplyLine): ErrorPolicy | null;
     // The session stopped: every waiting request ends as "stopped".
     stop(): void;
     waiting(): number;
@@ -64,8 +71,8 @@ const browserTimers: Timers = {
 const answers = (status: number) => status === 200 || (status >= 400 && status < 600);
 
 export function createInFlightRequests(timers: Timers = browserTimers): InFlightRequests {
-    const requests = new Map<string, { endpoint: string; settle: (reply: IpcReply) => void }>();
-    const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS): InFlightRequest => {
+    const requests = new Map<string, { endpoint: string; errorPolicy: ErrorPolicy; settle: (reply: IpcReply) => void }>();
+    const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS, errorPolicy: ErrorPolicy = "notify"): InFlightRequest => {
         let resolve: (reply: IpcReply) => void = () => {};
         const reply = new Promise<IpcReply>(done => { resolve = done; });
         // A request ends once: the promise keeps its first answer, and a request begun again under
@@ -76,19 +83,19 @@ export function createInFlightRequests(timers: Timers = browserTimers): InFlight
             resolve(answer);
         };
         const timer = timers.setTimeout(() => { settle({ ok: false, reason: "unconfirmed" }); }, timeoutMs);
-        requests.set(requestId, { endpoint, settle });
+        requests.set(requestId, { endpoint, errorPolicy, settle });
         return { requestId, reply, end: reason => { settle({ ok: false, reason }); } };
     };
     const receive = ({ endpoint, status, result, request_id }: ReplyLine) => {
-        if (typeof request_id !== "string" || !answers(status)) return false;
+        if (typeof request_id !== "string" || !answers(status)) return null;
         const request = requests.get(request_id);
         // The core repeats the endpoint with the request_id; a line that names another endpoint
         // answers something else.
-        if (!request || request.endpoint !== endpoint) return false;
+        if (!request || request.endpoint !== endpoint) return null;
         request.settle(status === 200
             ? { ok: true, endpoint, status: 200, result }
             : { ok: false, reason: "refused", endpoint, status, result });
-        return true;
+        return request.errorPolicy;
     };
     // Each request forgets itself as it ends.
     const stop = () => {

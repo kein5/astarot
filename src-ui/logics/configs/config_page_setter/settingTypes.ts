@@ -5,7 +5,7 @@
 // entries as text.
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import type { CTranslate2WeightStatus, ui_configs } from "@ui_configs";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import type { DeviceOption } from "@utils";
 import type vr_layout from "../../../views/vr/vr_layout.json";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
@@ -349,7 +349,7 @@ type PayloadOf<E extends Entry> = E extends { response_transform: infer R extend
 
 type Send = () => Promise<StdoutResult>;
 // The value the setting's request carries, passed through to the backend as it is.
-type SendValue = (value?: unknown) => Promise<StdoutResult>;
+type SendValue = (value?: unknown, write?: WriteOptions) => Promise<StdoutResult>;
 type Receive<P> = (payload: P) => void;
 
 type Getters = "get_list" | "get_only" | "get_set" | "get_set_delete" | "toggle_enable_disable";

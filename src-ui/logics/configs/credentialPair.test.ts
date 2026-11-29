@@ -9,7 +9,6 @@ import { endpointDescription, endpointNotices } from "../common/endpointPrivacy.
 import type { WaitingWrite } from "../test/writeAnswers.ts";
 import type { SettingsDraft } from "../voice/useSettingsDraft.tsx";
 import type { CredentialSettings } from "../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx";
-import * as fieldErrors from "./fieldErrors.ts";
 
 // The fields of the pair that differ from the saved pair.
 const changedKeys = (saved: unknown, draft: unknown): string[] => {
@@ -74,8 +73,7 @@ async function setup(context: TestContext, base: string, provider: string, secti
         form = { value, saved: args[0], canSave: args[3]?.canSave };
         return value;
     } };
-    const component = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
-        "../../../../../../../logics/voice/useSettingsDraft": drafts,
+    const component = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx", import.meta.url), runtime, { "../../../../../../../logics/voice/useSettingsDraft": drafts,
         "../../../../../../../logics/common/endpointPrivacy": { endpointDescription, endpointNotices },
         "../../_templates/Templates": { EntryWithSaveButtonContainer: "url", AuthKeyContainer: "key" },
         "../hint/Hint": { useHintDescriptions: () => hints },

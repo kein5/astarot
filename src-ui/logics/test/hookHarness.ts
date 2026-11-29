@@ -9,6 +9,8 @@ import { atom, createStore } from "jotai/vanilla";
 import * as settingsWindowModule from "../common/settingsWindow.ts";
 import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
+import * as errorTextModule from "../errors/errorText.ts";
+import * as inlineSaveModule from "../errors/inlineSave.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
@@ -305,6 +307,10 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
+    // The words for error codes and the saves that say their own refusal (#1328): pure, so every
+    // module a test loads uses the real ones.
+    if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
+    if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
@@ -351,7 +357,7 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
     const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) }, [HOT_DEPENDENCY]: undefined, ...imports };
+        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }), AWAIT_ANSWER: {} }, [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
