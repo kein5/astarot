@@ -1,8 +1,9 @@
 //! HTTP/1.1 on a stream: a request written exactly as given, and the response's head and body.
 //!
 //! A response's body is framed by `Content-Length`, chunked transfer coding or the connection's
-//! end, as `http.client` frames it: interim (1xx) responses are skipped, and a `Content-Length`
-//! that is not a number leaves the body to the connection's end.
+//! end (RFC 9112, section 6.3). Interim (1xx) responses are skipped. A `Content-Length` that is
+//! not a number, a chunk size that is not one and a chunk whose data does not end with CRLF are
+//! `InvalidData`: the framing cannot be trusted, so the answer is not.
 
 use std::io::{self, Read, Write};
 
@@ -87,14 +88,14 @@ pub fn read_response<S: Read>(mut stream: S, method: &str) -> io::Result<Respons
         let find = |name: &str| headers.iter().rev().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone());
         let framing = if method == "HEAD" || status == 204 || status == 304 {
             Framing::Length(0)
-        } else if find("transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked")) {
+        } else if find("transfer-encoding").is_some_and(|v| v.split(',').any(|coding| coding.trim().eq_ignore_ascii_case("chunked"))) {
             Framing::Chunked(ChunkState::Size)
-        } else if let Some(length) = find("content-length").and_then(|v| v.trim().parse::<u64>().ok()) {
-            Framing::Length(length)
+        } else if let Some(length) = find("content-length") {
+            Framing::Length(length.trim().parse::<u64>().map_err(|_| invalid("content length"))?)
         } else {
             Framing::UntilClose
         };
-        return Ok(Response { status, headers, body: Body { stream, buffer, framing } });
+        return Ok(Response { status, headers, body: Body { stream, buffer, framing, ended_early: false } });
     }
 }
 
@@ -118,12 +119,13 @@ enum ChunkState {
 
 /// A response body. Each `read` returns what one read of the stream gives (Python's `read1`),
 /// so a slow trickle never holds a whole buffer's worth back. A body of a known length that the
-/// stream ends early just ends: the caller compares the length. A chunked body that ends early
-/// or has a broken chunk line is an error (`UnexpectedEof`, `InvalidData`).
+/// stream ends early just ends, and [`ended_early`](Body::ended_early) then says so. A chunked
+/// body that ends early or has a broken chunk line is an error (`UnexpectedEof`, `InvalidData`).
 pub struct Body<S = Stream> {
     stream: S,
     buffer: Vec<u8>,
     framing: Framing,
+    ended_early: bool,
 }
 
 impl<S: Read> Body<S> {
@@ -175,6 +177,20 @@ impl<S: Read> Body<S> {
     pub fn stream_mut(&mut self) -> &mut S {
         &mut self.stream
     }
+
+    /// The bytes `Content-Length` still announces (Python's `response.length`); `None` for a
+    /// body framed otherwise.
+    pub fn length_remaining(&self) -> Option<u64> {
+        match self.framing {
+            Framing::Length(left) => Some(left),
+            _ => None,
+        }
+    }
+
+    /// Whether the stream ended before the bytes `Content-Length` announced.
+    pub fn ended_early(&self) -> bool {
+        self.ended_early
+    }
 }
 
 impl<S: Read> Read for Body<S> {
@@ -187,7 +203,8 @@ impl<S: Read> Read for Body<S> {
             Framing::Length(left) => {
                 let want = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
                 let n = self.raw_read(&mut buf[..want])?;
-                // A connection that ends early ends the body; the caller compares the length.
+                // A connection that ends early ends the body; `ended_early` says so.
+                self.ended_early |= n == 0;
                 self.framing = Framing::Length(if n == 0 { 0 } else { left - n as u64 });
                 Ok(n)
             }
@@ -218,7 +235,9 @@ impl<S: Read> Read for Body<S> {
                     Ok(n)
                 }
                 ChunkState::DataEnd => {
-                    self.read_line()?;
+                    if !self.read_line()?.is_empty() {
+                        return Err(invalid("chunk end"));
+                    }
                     self.framing = Framing::Chunked(ChunkState::Size);
                     self.read(buf)
                 }
@@ -246,8 +265,7 @@ mod tests {
         assert_eq!(body(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcdef").unwrap(), b"abc");
         assert_eq!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3;x=y\r\nabc\r\n2\r\nde\r\n0\r\nT: v\r\n\r\n").unwrap(), b"abcde");
         assert_eq!(body(b"HTTP/1.0 200 OK\r\n\r\nxyz").unwrap(), b"xyz");
-        // http.client: a length that is not a number leaves the body to the end.
-        assert_eq!(body(b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\nxyz").unwrap(), b"xyz");
+        assert_eq!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n1\r\na\r\n0\r\n\r\n").unwrap(), b"a");
         assert_eq!(body(b"HTTP/1.1 204 No Content\r\n\r\nxyz").unwrap(), b"");
         assert_eq!(response(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", "HEAD").unwrap().body.read_up_to(10).unwrap(), b"");
     }
@@ -268,8 +286,17 @@ mod tests {
         assert_eq!(kind(b"SPEECH 200 OK\r\n\r\n"), Some(io::ErrorKind::InvalidData));
         assert_eq!(kind(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nab"), Some(io::ErrorKind::InvalidData));
         assert_eq!(kind(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nab"), Some(io::ErrorKind::UnexpectedEof));
-        // A known length that ends early just ends; the caller compares the length.
-        assert_eq!(body(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc").unwrap(), b"abc");
+        // RFC 9112: a length that is not a number, and chunk data that does not end with CRLF.
+        assert_eq!(kind(b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\nxyz"), Some(io::ErrorKind::InvalidData));
+        assert_eq!(kind(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXY\r\n"), Some(io::ErrorKind::InvalidData));
+        // A known length that ends early just ends, and says so.
+        let mut short = response(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc", "GET").unwrap();
+        assert_eq!((short.body.length_remaining(), short.body.ended_early()), (Some(9), false));
+        assert_eq!(short.body.read_up_to(20).unwrap(), b"abc");
+        assert_eq!((short.body.length_remaining(), short.body.ended_early()), (Some(0), true));
+        let mut whole = response(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", "GET").unwrap();
+        assert_eq!(whole.body.read_up_to(20).unwrap(), b"abc");
+        assert!(!whole.body.ended_early());
         let mut long = b"HTTP/1.1 200 OK\r\n".to_vec();
         long.extend(std::iter::repeat_n(b'x', MAX_HEAD + 9000));
         let long: &'static [u8] = long.leak();
