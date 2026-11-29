@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "label": "ui line coverage",
+  "label": "typescript coverage",
   "message": "91.9%",
   "color": "brightgreen"
 }
