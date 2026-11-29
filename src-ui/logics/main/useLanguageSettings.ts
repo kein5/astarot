@@ -1,9 +1,8 @@
-import { useStore_LanguageMutation, useStore_SelectedPresetTabNumber, useStore_SelectedYourLanguages, useStore_SelectedTargetLanguages, useStore_TranslationEngines, useStore_SelectedTranslationEngines, useStore_SelectableLanguageList } from "@store";
+import { windowContext, useStore_LanguageMutation, useStore_SelectedPresetTabNumber, useStore_SelectedYourLanguages, useStore_SelectedTargetLanguages, useStore_TranslationEngines, useStore_SelectedTranslationEngines, useStore_SelectableLanguageList } from "@store";
 import type { SelectableLanguage } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
 import { canChangeLanguageSettings, createLanguageRequestId } from "./languageMutations";
 import type { LanguageSnapshot } from "./languageMutations";
-import { store } from "@store";
 import { translator_status } from "@ui_configs";
 import type { LanguageSelection, LanguageSelections } from "../common/initializationFields.ts";
 
@@ -60,7 +59,7 @@ export const useLanguageSettings = () => {
             tab: currentSelectedPresetTabNumber.data, your: currentSelectedYourLanguages.data,
             target: currentSelectedTargetLanguages.data, selectedEngines: currentSelectedTranslationEngines.data,
         };
-        const request = { requestId, source: store.is_vr_panel ? "vr" : "pc", expectedSnapshot };
+        const request = { requestId, source: windowContext.is_vr_panel ? "vr" : "pc", expectedSnapshot };
         // The main transport owns pending and completion. A /run notification
         // alone does not finish the operation.
         asyncStdoutToPython(endpoint, value, request).catch(console.error);

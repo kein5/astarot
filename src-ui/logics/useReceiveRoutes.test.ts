@@ -208,7 +208,7 @@ for (const endpoint of ["/run/update_software", "/run/update_cuda_software"]) {
     for (const status of [400, 404, 409, 423, 500]) test(`${endpoint} ${status} clears expected exit and a later crash is reported`, async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const s = await loadBridgeRoutes(), events: Record<string, (value: unknown) => void> = {}, crashes: unknown[] = [];
-        const owner = createSidecarSessionOwner({ store: s.stores.store,
+        const owner = createSidecarSessionOwner({ store: s.stores.sessionRegistry,
             // Test data: a command with only what the owner uses here.
             createCommand: () => unchecked({ on: (name: string, fn: (value: unknown) => void) => { events[name] = fn; },
                 stdout: { on: (_: string, fn: (value: unknown) => void) => { events.stdout = fn; } }, stderr: { on: () => {} }, spawn: async () => ({}) }),
@@ -217,9 +217,9 @@ for (const endpoint of ["/run/update_software", "/run/update_cuda_software"]) {
         // Test data: handlers with only what this run calls.
         const detach = owner.attach(() => unchecked({ setStartupState: () => {}, beginStartup: () => {}, started: () => {},
             receiveRoutes: s.receiveRoutes, backendStopped: s.backendStopped, unexpectedExit: (event: unknown) => crashes.push(event) }));
-        await s.stores.store.backend_session?.completion;
+        await s.stores.sessionRegistry.backend_session?.completion;
         events.stdout(JSON.stringify({ endpoint: "/run/initialization_complete", status: 200, result: {} }));
-        const session = s.stores.store.backend_session;
+        const session = s.stores.sessionRegistry.backend_session;
         expectBackendExit(session, endpoint);
         s.runtime.store.set(s.stores.Atom_IsSoftwareUpdating, { state: "ok", data: true });
         s.receiveRoutes({ endpoint, status, result: { error_code: "UPDATE_SOFTWARE_DOWNLOAD" } });

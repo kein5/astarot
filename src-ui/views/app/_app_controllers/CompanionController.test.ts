@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, windowState } from "../../../logics/test/hookHarness.ts";
 import { flush } from "../../../logics/test/bridgeHarness.ts";
 import * as status from "../../../logics/companion/status.ts";
 import * as voice from "../../../logics/voice/voiceActions.ts";
@@ -59,7 +59,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "@tauri-apps/api/core": { invoke },
         "@tauri-apps/api/event": { listen },
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
-        "@store": { store, useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: state.blocks } }),
+        "@store": { ...windowState(store), useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: state.blocks } }),
             useStore_NotificationStatus: () => ({ currentNotificationStatus: { data: state.notice } }) },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: state.ready } }),
             useWindow: () => ({ asyncQuitApp: () => { state.quits++; } }),

@@ -5,8 +5,7 @@ import {
     useSetAtom
 } from "jotai";
 import type { Atom, PrimitiveAtom } from "jotai";
-import type { ReactNode, RefObject } from "react";
-import type { Window as AppWindow } from "@tauri-apps/api/window";
+import type { ReactNode } from "react";
 
 
 import {
@@ -18,7 +17,6 @@ import { pendingRequestRecovery, restorePendingValue, restoreDownloadPending, st
 import { updateMeterValue } from "./common/meterValue.ts";
 import { initialLanguages } from "./common/initializationFields.ts";
 import type { PendingControlSpec, PendingDownloadItem, PendingDownloadRequest, PendingRestore } from "./common/pendingRequestRecovery.ts";
-import type { SidecarSessionOwner, SidecarSessionStore } from "./common/sidecarSession.ts";
 import type { BackendStartupState, StartupFailure } from "./common/startupPhase.ts";
 import type { SharedWindowState } from "./configs/ocrSharedWindow.ts";
 import type { GpuMemory } from "./flow/gpuMemory.ts";
@@ -29,32 +27,15 @@ import type { VrVoiceControls } from "./voice/voiceActions.ts";
 import type { MessageLogRow } from "./transcription/realtimeCaptionState.ts";
 import type { SpeakerNames } from "./common/speakerNames.ts";
 
-// What the windows share outside the atoms: the backend's session, elements and callbacks.
-export interface UiStore extends SidecarSessionStore {
-    backend_session_owner: SidecarSessionOwner | null;
-    setting_box_scroll_container: RefObject<HTMLElement | null> | null;
-    scroll_log_to_bottom: (() => void) | null;
-    text_area_ref: RefObject<HTMLTextAreaElement | null> | null;
-    last_executed_time_startTyping: number;
-    // The count of expired speech the backend last reported (useReceiveRoutes).
-    expired_speech: number | null;
-    // Set by each window's entry point (views/app/index.tsx, views/vr/index.tsx).
-    appWindow?: AppWindow;
-    is_vr_panel?: boolean;
-    // Set by CompanionController: closing the main window puts it away in the tray.
-    companion_hide?: () => Promise<void>;
-}
-
-export const store: UiStore = {
-    backend_subprocess: null,
-    backend_session: null,
-    backend_session_owner: null,
-    setting_box_scroll_container: null,
-    scroll_log_to_bottom: null,
-    text_area_ref: null,
-    last_executed_time_startTyping: 0,
-    expired_speech: null,
-};
+// What the windows share outside the atoms (#1331): the core's run as this window knows it, which
+// window this is, and the elements one part of a window lends another. Each is its own module in
+// state/; they are given here too, where every window's modules and their tests already reach.
+export { sessionRegistry } from "./state/sessionRegistry.ts";
+export type { SessionRegistry } from "./state/sessionRegistry.ts";
+export { windowContext } from "./state/windowContext.ts";
+export type { WindowContext } from "./state/windowContext.ts";
+export { uiRefs } from "./state/uiRefs.ts";
+export type { UiRefs } from "./state/uiRefs.ts";
 
 // The state of an atom's value: "pending" while a request it waits for is unanswered.
 export type AtomStatus = "ok" | "pending" | "error";

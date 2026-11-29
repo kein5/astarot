@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, eventTarget, stubGlobals, unchecked, setRef } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, eventTarget, stubGlobals, unchecked, setRef, windowState } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import { nextLogView, rowsBetween } from "../../../../../../logics/common/messageLogView.ts";
 import { speakerContinuations } from "../../../../../../logics/common/speakerNames.ts";
@@ -35,7 +35,7 @@ async function setup(context: TestContext, savedView: SavedViewRef | undefined, 
     const Virtualizer = () => null;
     const { LogBox } = await loadModule<typeof import("./LogBox.tsx")>(new URL("./LogBox.tsx", import.meta.url), runtime, {
         jotai: { useAtomValue: () => { subscriptions++; return { data: rows }; } },
-        virtua: { Virtualizer }, "@store": { store, Atom_MessageLogs: {} },
+        virtua: { Virtualizer }, "@store": { ...windowState(store), Atom_MessageLogs: {} },
         "./message_container/MessageContainer": {}, "./EmptyState": { EmptyState: () => null },
         "@logics_common": { useMessageActions: () => null, nextLogView, rowsBetween, speakerContinuations,
             useSpeakerNaming: () => ({ speakerNames: {}, nameSpeakers() {} }) },

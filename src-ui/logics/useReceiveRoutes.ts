@@ -1,4 +1,4 @@
-import { store } from "@store";
+import { sessionRegistry } from "@store";
 import { useEffect } from "react";
 import { useI18n } from "@useI18n";
 import * as realtime from "./transcription/useRealtimeASR";
@@ -117,6 +117,9 @@ interface RoutedSetting {
     ui_template_id: string;
     add_endpoint_run_array?: readonly string[];
 }
+
+// The count of skipped speech the core last reported (/get/data/voice_status), for this window.
+const expiredSpeech: { count: number | null } = { count: null };
 
 const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "load_failed"];
 
@@ -408,7 +411,7 @@ export const useReceiveRoutes = () => {
     useEffect(() => {
         if (!voiceConnected) return;
         const poll = () => {
-            if (store.backend_stopped) return;
+            if (sessionRegistry.backend_stopped) return;
             sendVoice("/get/data/voice_status");
             sendVoice("/get/data/voice_route");
             sendVoice("/get/data/direct_voice_state");
@@ -422,19 +425,19 @@ export const useReceiveRoutes = () => {
         || voiceStatus.tts_server_starting === true;
     useEffect(() => {
         if (!speechActive) return;
-        const timer = setInterval(() => !store.backend_stopped && sendSpeech("/get/data/speech_server_state"), 500);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendSpeech("/get/data/speech_server_state"), 500);
         return () => clearInterval(timer);
     }, [speechActive, sendSpeech]);
     const { state: downloadState, hardware: modelHardware, pending: downloadPending, send: sendDownload, updateError: updateDownloadError, expireUnconfirmed: expireDownloadRequests, reset: resetDownloads, backendStopped: stopDownloadPending } = downloads.useModelDownloads();
     useEffect(() => {
         if (modelHardware.phase !== 'probing') return;
-        const timer = setInterval(() => !store.backend_stopped && sendDownload('/get/data/model_download_hardware'), 500);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendDownload('/get/data/model_download_hardware'), 500);
         return () => clearInterval(timer);
     }, [modelHardware.phase, sendDownload]);
     const downloadActive = !!downloadPending || Object.values(downloadState.jobs).some(job => ["queued", "downloading", "verifying", "cancelling"].some(phase => phase === job.phase));
     useEffect(() => {
         if (!downloadActive) return;
-        const timer = setInterval(() => !store.backend_stopped && sendDownload("/get/data/model_download_state"), 750);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendDownload("/get/data/model_download_state"), 750);
         return () => clearInterval(timer);
     }, [downloadActive, sendDownload]);
     useEffect(() => {
@@ -448,7 +451,7 @@ export const useReceiveRoutes = () => {
     const runtimeActive = runtimePending || Object.values(runtimeState.jobs).some(job => vcRuntimes.activeSetupPhases.some(phase => phase === job.phase));
     useEffect(() => {
         if (!runtimeActive) return;
-        const timer = setInterval(() => !store.backend_stopped && sendRuntime("/get/data/vc_runtime_state"), 750);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendRuntime("/get/data/vc_runtime_state"), 750);
         return () => clearInterval(timer);
     }, [runtimeActive, sendRuntime]);
     const { state: realtimeState, send: sendRealtime, updateError: updateRealtimeError, reset: resetRealtime, backendStopped: stopRealtimePending } = realtime.useRealtimeASR();
@@ -459,7 +462,7 @@ export const useReceiveRoutes = () => {
     const auditionPlaying = audition.phase === "playing";
     useEffect(() => {
         if (!auditionPlaying) return;
-        const timer = setInterval(() => !store.backend_stopped && pollAudition(), 300);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && pollAudition(), 300);
         return () => clearInterval(timer);
     }, [auditionPlaying, pollAudition]);
     const { check: gpuCheckState, poll: pollGpuCheck, fail: failGpuCheck, reset: resetGpuCheck, backendStopped: stopGpuCheck } = gpuCheck.useGpuCheck();
@@ -467,7 +470,7 @@ export const useReceiveRoutes = () => {
     const gpuCheckRunning = gpuCheckState.phase !== "idle";
     useEffect(() => {
         if (!gpuCheckRunning) return;
-        const timer = setInterval(() => !store.backend_stopped && pollGpuCheck(), 1000);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && pollGpuCheck(), 1000);
         return () => clearInterval(timer);
     }, [gpuCheckRunning, pollGpuCheck]);
     const { reset: resetFirstRunSetup } = firstRunSetup.useFirstRunSetup();
@@ -478,7 +481,7 @@ export const useReceiveRoutes = () => {
     const realtimeActive = Object.values(realtimeState).some(value => value.requested || value.state === "stopping");
     useEffect(() => {
         if (!realtimeActive) return;
-        const timer = setInterval(() => !store.backend_stopped && sendRealtime("/get/data/realtime_asr_state"), 500);
+        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendRealtime("/get/data/realtime_asr_state"), 500);
         return () => clearInterval(timer);
     }, [realtimeActive, sendRealtime]);
     const { updateIsBackendReady } = common.useIsBackendReady();
@@ -529,9 +532,9 @@ export const useReceiveRoutes = () => {
     // the backend's count rises. The first reading and a restarted backend do not.
     const noticeExpiredSpeech = (expired: unknown) => {
         if (typeof expired !== "number" || !Number.isSafeInteger(expired)) return;
-        if (store.expired_speech !== null && expired > store.expired_speech)
+        if (expiredSpeech.count !== null && expired > expiredSpeech.count)
             showNotification_Warning(t("voice_ui.speech_expired"), { category_id: "speech_expired" });
-        store.expired_speech = expired;
+        expiredSpeech.count = expired;
     };
 
     // Both the main window and the settings window read every line (#1236): each shows the
@@ -552,7 +555,7 @@ export const useReceiveRoutes = () => {
         if (endpoint === SETTINGS_SNAPSHOT && !settingsWindow) return;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
-            rejectExpectedExit(store.backend_session, endpoint);
+            rejectExpectedExit(sessionRegistry.backend_session, endpoint);
             if (isBackendUpdate(endpoint)) updateIsSoftwareUpdating(false);
         }
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
@@ -682,7 +685,7 @@ export const useReceiveRoutes = () => {
             // page that shows the error above: say it where the user is. After the engine
             // stops, its own notice already says so.
             if (endpoint === "/run/stop_voice") stopVoiceFailed();
-            if (STOP_ACTIONS.includes(endpoint) && !(code === "backend_unavailable" && !store.backend_subprocess)) {
+            if (STOP_ACTIONS.includes(endpoint) && !(code === "backend_unavailable" && !sessionRegistry.backend_subprocess)) {
                 const page = t(endpoint === "/run/stop_voice" ? "main_page.tts" : "voice_ui.mute_row");
                 showNotification_Error(voiceErrorText(code, page, t, key => i18n.exists(key)), { category_id: `voice_action:${endpoint}` });
             }
