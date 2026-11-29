@@ -135,3 +135,32 @@ test("a wait for a domain busy when the polls start runs from then on", context 
     assert.deepEqual(asked, ["expire"]);
     stop();
 });
+
+// The voice status: asked at once when the voice settings come, then every second.
+test("a poll asked at once asks when its domain becomes busy, then every so often, and not while the core is stopped", context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const store = {}, asked: string[] = [];
+    let busy = false, changed = () => {}, stopped = false;
+    registerDomainPoll(store, "voice.0", { every: 1000, now: true, busy: () => busy, ask: () => asked.push("status"),
+        subscribe: listener => { changed = listener; return () => { changed = () => {}; }; } });
+    const stop = startDomainPolls(store, () => stopped);
+    assert.deepEqual(asked, []);
+    busy = true;
+    changed();
+    assert.deepEqual(asked, ["status"]);
+    // Still busy: not asked again at once.
+    changed();
+    vi.advanceTimersByTime(999);
+    assert.deepEqual(asked, ["status"]);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(asked, ["status", "status"]);
+    busy = false;
+    changed();
+    stopped = true;
+    busy = true;
+    changed();
+    vi.advanceTimersByTime(3000);
+    assert.deepEqual(asked, ["status", "status"]);
+    stop();
+});

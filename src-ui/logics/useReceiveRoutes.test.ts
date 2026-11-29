@@ -49,7 +49,8 @@ test("saved speech settings ask for the TTS generation the save started, and a r
     s.receiveRoutes({ endpoint: "/set/data/voice_settings", status: 400, result: { error_code: "VOICE_SETTINGS_INVALID" } });
     assert.deepEqual(s.reads, []);
     s.receiveRoutes({ endpoint: "/set/data/voice_settings", status: 200, result: { mode: "original" } });
-    assert.deepEqual(s.reads, ["/get/data/voice_status"]);
+    // The save's own question, then the voice's poll, which asks at once now that the settings came.
+    assert.deepEqual(s.reads, ["/get/data/voice_status", "/get/data/voice_status", "/get/data/voice_route", "/get/data/direct_voice_state"]);
 });
 
 test("failed required initialization maps and scalars retain renderable defaults and warn", async () => {

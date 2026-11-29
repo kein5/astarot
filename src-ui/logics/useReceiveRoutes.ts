@@ -2,7 +2,7 @@ import { sessionRegistry } from "@store";
 import { useEffect } from "react";
 import { getDefaultStore } from "jotai";
 import { useI18n } from "@useI18n";
-import * as realtime from "./transcription/useRealtimeASR";
+import { send as sendRealtime, updateError as updateRealtimeError } from "./transcription/useRealtimeASR";
 // The domains that register their own receivers, what they do when the core stops or starts and
 // what they poll (state/createDomainStore.ts, #1326). Imported here so that they are registered in
 // every window that receives the core's lines; the routes call only these functions of theirs.
@@ -18,8 +18,8 @@ import { startDomainPolls } from "./state/domainPolls.ts";
 import * as common from "@logics_common";
 import * as main from "@logics_main";
 import * as configs from "@logics_configs";
-import * as voice from "./voice/useVoice";
-import * as speech from "./voice/useSpeechServers";
+import { send as sendVoice, updateDirectError, updateError as updateVoiceError, updateTtsError } from "./voice/useVoice";
+import { send as sendSpeech, updateError as updateSpeechError } from "./voice/useSpeechServers";
 import { updateError as updateDownloadError } from "./voice/useModelDownloads";
 import { fail as failTranslationCatalog, send as sendTranslationCatalog } from "./translation/useTranslationCatalog";
 import { fail as failTranscriptionCatalog } from "./transcription/useTranscriptionCatalog";
@@ -133,44 +133,12 @@ const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "lo
 export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/set/data/openai_compatible_auth_key_and_url", ns: configs, hook_name: "useTranslation", method_name: "setSuccessOpenAICompatibleAuthKey", url_method_name: "updateOpenAICompatibleURL" },
     { endpoint: "/set/data/custom_whisper_auth_key_and_url", ns: configs, hook_name: "useTranscription", method_name: "setSuccessCustomWhisperAuthKey", url_method_name: "updateCustomWhisperURL" },
-    { endpoint: "/get/data/speech_server_settings", ns: speech, hook_name: "useSpeechServers", method_name: "updateSettings" },
-    { endpoint: "/set/data/speech_server_settings", ns: speech, hook_name: "useSpeechServers", method_name: "updateSettings" },
-    { endpoint: "/get/data/speech_server_devices", ns: speech, hook_name: "useSpeechServers", method_name: "updateDevices" },
-    { endpoint: "/get/data/speech_server_state", ns: speech, hook_name: "useSpeechServers", method_name: "updateState" },
-    { endpoint: "/run/start_speech_server", ns: speech, hook_name: "useSpeechServers", method_name: "updateState" },
-    { endpoint: "/run/stop_speech_server", ns: speech, hook_name: "useSpeechServers", method_name: "updateState" },
-    { endpoint: "/get/data/realtime_asr_settings", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateSettings" },
-    { endpoint: "/set/data/realtime_asr_settings", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateSettings" },
-    { endpoint: "/get/data/realtime_asr_endpoints", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateEndpoints" },
-    { endpoint: "/get/data/realtime_asr_models", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateModels" },
-    { endpoint: "/get/data/builtin_vocabulary", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateBuiltinVocabulary" },
-    { endpoint: "/get/data/realtime_asr_state", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateState" },
-    { endpoint: "/run/start_realtime_asr", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateState" },
-    { endpoint: "/run/stop_realtime_asr", ns: realtime, hook_name: "useRealtimeASR", method_name: "updateState" },
     { endpoint: "/run/realtime_caption", ns: common, hook_name: "useMessage", method_name: "updateRealtimeCaption" },
     // Names for the voices speaker diarization tells apart (#447).
     { endpoint: "/set/data/speaker_names", ns: common, hook_name: "useSpeakerNames", method_name: "updateNames" },
     { endpoint: "/get/data/io_flow", ns: flow, hook_name: "useIoFlow", method_name: "updateIoFlow" },
     { endpoint: "/run/io_trace", ns: flow, hook_name: "useIoFlow", method_name: "addIoTrace" },
     { endpoint: "/get/data/gpu_memory", ns: gpuMemory, hook_name: "useGpuMemory", method_name: "updateGpuMemory" },
-    { endpoint: "/get/data/tts_model_options", ns: voice, hook_name: "useVoice", method_name: "updateModelOptions" },
-    { endpoint: "/get/data/tts_engine_voices", ns: voice, hook_name: "useVoice", method_name: "updateEngineVoices" },
-    { endpoint: "/get/data/voice_settings", ns: voice, hook_name: "useVoice", method_name: "updateSettings" },
-    { endpoint: "/set/data/voice_settings", ns: voice, hook_name: "useVoice", method_name: "updateSettings" },
-    { endpoint: "/get/data/voice_status", ns: voice, hook_name: "useVoice", method_name: "updateStatus" },
-    { endpoint: "/get/data/voice_output_devices", ns: voice, hook_name: "useVoice", method_name: "updateDevices" },
-    { endpoint: "/run/enable_tts", ns: voice, hook_name: "useVoice", method_name: "updateStatus" },
-    { endpoint: "/run/disable_tts", ns: voice, hook_name: "useVoice", method_name: "updateStatus" },
-    { endpoint: "/run/stop_voice", ns: voice, hook_name: "useVoice", method_name: "updateStatus" },
-    { endpoint: "/get/data/voice_route", ns: voice, hook_name: "useVoice", method_name: "updateRoute" },
-    { endpoint: "/run/mute_voice", ns: voice, hook_name: "useVoice", method_name: "updateRoute" },
-    { endpoint: "/run/resume_voice", ns: voice, hook_name: "useVoice", method_name: "updateRoute" },
-    { endpoint: "/set/disable/managed_route_rename_notice", ns: voice, hook_name: "useVoice", method_name: "updateRoute" },
-    { endpoint: "/get/data/direct_voice_sources", ns: voice, hook_name: "useVoice", method_name: "updateDirectSources" },
-    { endpoint: "/set/data/direct_voice_settings", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
-    { endpoint: "/get/data/direct_voice_state", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
-    { endpoint: "/run/start_direct_voice", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
-    { endpoint: "/run/stop_direct_voice", ns: voice, hook_name: "useVoice", method_name: "updateDirectState" },
     // Talk AI (#388): stopping the answer and ending the user's turn answer true; the status says the
     // rest. Its other answers go to its domain (useTalkAiSession.ts).
     { endpoint: "/set/data/talk_ai_interrupt", ns: null, hook_name: null, method_name: null },
@@ -357,41 +325,10 @@ export const useReceiveRoutes = () => {
     const { showNotification_Error, showNotification_Warning, showNotification_Success, dismissNotification } = common.useNotificationStatus();
     const { t, i18n } = useI18n();
     const { errorHandling_Backend } = _useBackendErrorHandling();
-    const { settings: voiceSettings, status: voiceStatus, send: sendVoice, reset: resetVoice, backendStopped: stopVoicePending, updateTtsError, updateError: updateVoiceError, updateDirectError } = voice.useVoice();
-    const voiceConnected = voiceSettings !== null;
-    useEffect(() => {
-        if (!voiceConnected) return;
-        const poll = () => {
-            if (sessionRegistry.backend_stopped) return;
-            sendVoice("/get/data/voice_status");
-            sendVoice("/get/data/voice_route");
-            sendVoice("/get/data/direct_voice_state");
-        };
-        poll();
-        const timer = setInterval(poll, 1000);
-        return () => clearInterval(timer);
-    }, [voiceConnected, sendVoice]);
-    const { state: speechState, pending: speechPending, send: sendSpeech, updateError: updateSpeechError, reset: resetSpeech, backendStopped: stopSpeechPending } = speech.useSpeechServers();
-    const speechActive = Object.values(speechState).some(row => ["preparing", "ready", "stopping"].includes(row.state)) || Object.keys(speechPending).length > 0
-        || voiceStatus.tts_server_starting === true;
-    useEffect(() => {
-        if (!speechActive) return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendSpeech("/get/data/speech_server_state"), 500);
-        return () => clearInterval(timer);
-    }, [speechActive, sendSpeech]);
-    const { state: realtimeState, send: sendRealtime, updateError: updateRealtimeError, reset: resetRealtime, backendStopped: stopRealtimePending } = realtime.useRealtimeASR();
-    // The polls the domains keep while they are busy (a download under way, an audition that plays,
-    // a GPU check that runs), for as long as the routes are drawn in this window.
+    // The polls the domains keep while they are busy (the voice once its settings came, a speech
+    // server that runs, a download under way, a caption session), for as long as the routes are
+    // drawn in this window.
     useEffect(() => startDomainPolls(getDefaultStore(), () => sessionRegistry.backend_stopped === true), []);
-    // Polled while a source is asked to run, and while one is stopping (#1302): the core reports a
-    // stopping session as no longer asked to run, and does not send its end. A settings change
-    // that stops the captions (another server, another model) left "Stopping captions" for good.
-    const realtimeActive = Object.values(realtimeState).some(value => value.requested || value.state === "stopping");
-    useEffect(() => {
-        if (!realtimeActive) return;
-        const timer = setInterval(() => !sessionRegistry.backend_stopped && sendRealtime("/get/data/realtime_asr_state"), 500);
-        return () => clearInterval(timer);
-    }, [realtimeActive, sendRealtime]);
     const { updateIsBackendReady } = common.useIsBackendReady();
     const { updateIsSoftwareUpdating } = common.useIsSoftwareUpdating();
     const { asyncStdoutToPython } = useStdoutToPython();
@@ -602,19 +539,8 @@ export const useReceiveRoutes = () => {
         }
 
         if (endpoint === "/run/initialization_complete" || (endpoint === SETTINGS_SNAPSHOT && status === 200)) {
-            // The domains first, as the downloads and the catalogs were: their reads go out first.
+            // Every domain goes back to how it was before any answer, and asks for what it shows.
             readyDomains(getDefaultStore());
-            resetVoice();
-            sendVoice("/get/data/voice_settings");
-            sendVoice("/get/data/direct_voice_sources");
-            resetSpeech();
-            sendSpeech("/get/data/speech_server_settings");
-            sendSpeech("/get/data/speech_server_state");
-            resetRealtime();
-            sendRealtime("/get/data/realtime_asr_settings");
-            sendRealtime("/get/data/realtime_asr_state");
-            sendRealtime("/get/data/realtime_asr_models");
-            for (const source of ["mic", "speaker"]) sendRealtime("/get/data/realtime_asr_endpoints", { source });
             const failedFields = applyInitializationFields(result, routes, INIT_FIELD_VALIDATORS, handleInvalidEndpoint);
             updateIsBackendReady(true);
             resetLanguageMutations();
@@ -733,9 +659,6 @@ export const useReceiveRoutes = () => {
         pendingRequestRecovery.stop();
         failSentMessageLog();
         resetLanguageMutations();
-        stopVoicePending();
-        stopSpeechPending();
-        stopRealtimePending();
         stopDomains(getDefaultStore());
     };
     return { receiveRoutes, backendStopped };
