@@ -177,7 +177,7 @@ fn the_certificate_pair_is_saved_only_when_it_loads() {
     let cert = dir.path().join("server.pem");
     let key = dir.path().join("server-key.pem");
     std::fs::write(&cert, made.cert.pem()).unwrap();
-    std::fs::write(&key, made.key_pair.serialize_pem()).unwrap();
+    std::fs::write(&key, made.signing_key.serialize_pem()).unwrap();
     let broken = dir.path().join("broken.pem");
     std::fs::write(&broken, "not a certificate").unwrap();
     let (cert, key, broken) = (cert.to_string_lossy().into_owned(), key.to_string_lossy().into_owned(), broken.to_string_lossy().into_owned());
