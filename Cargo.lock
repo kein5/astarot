@@ -348,6 +348,7 @@ name = "astarot-transcription"
 version = "0.0.0"
 dependencies = [
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-translation",
  "serde_json",
  "tungstenite",

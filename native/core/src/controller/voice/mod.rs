@@ -322,7 +322,7 @@ impl Voice {
                 core.step(&format!("[voice] monitor output unavailable {code}"));
             }
         }));
-        options.on_failure = Some(Arc::new(|code: &str| crate::errors::report_failure("tts", code)));
+        options.on_failure = Some(Arc::new(|code: &str| crate::errors::report_failure(crate::errors::Area::Tts, code)));
         options.converted_router = Some(Arc::new(ConvertedSpeechRouter::new(Arc::new(Speaker(direct.clone())))));
         let started = weak.clone();
         options.on_first_audio = Some(Arc::new(move |event, timestamp, converted, asked| {

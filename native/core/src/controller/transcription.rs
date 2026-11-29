@@ -313,21 +313,19 @@ impl Core {
     /// `AudioPipelineFailure.to_notification`, with `cause` when the engine said why it failed
     /// (`TRANSCRIPTION_API_*`). `error_code` stays what Python sent.
     fn failure_payload(source: Source, failure: Failure) -> Value {
-        // A code of the recorder that is not in the table is described as GENERAL_UNKNOWN, as before.
-        let code = UiErrorCode::from_wire(failure.code).unwrap_or(UiErrorCode::GeneralUnknown);
-        let message = ErrorReply::new(code, Value::Null).body()["message"].clone();
+        let message = ErrorReply::new(failure.code, Value::Null).body()["message"].clone();
         let mut payload = json!({
             "text": "",
             "language": null,
             "recognition_error": true,
-            "error_code": failure.code,
+            "error_code": failure.code.as_str(),
             "stage": failure.stage,
             "source": source.as_str(),
             "message": message,
             "recoverable": false,
         });
         if let Some(cause) = failure.cause {
-            payload["cause"] = json!(cause);
+            payload["cause"] = json!(cause.as_str());
         }
         payload
     }

@@ -108,13 +108,12 @@ impl ErrorReply {
 
 /// The code a voice feature reports a failure by (`REPORTED_FAILURES`): its own code when it is
 /// one of the area's ([`UiErrorCode::area`]), else the area's code for other failures
-/// ([`Area::other`]). `None` for an area that does not report, and for speech's other failures.
-pub fn reported_failure(area: &str, code: &str) -> Option<UiErrorCode> {
-    let area = Area::from_name(area)?;
+/// ([`Area::other`]). `None` for speech's other failures, which are not reported.
+pub fn reported_failure(area: Area, code: &str) -> Option<UiErrorCode> {
     UiErrorCode::from_wire(code).filter(|known| known.area() == Some(area)).or(area.other())
 }
 
-pub fn report_failure(area: &str, code: &str) {
+pub fn report_failure(area: Area, code: &str) {
     if let Some(reported) = reported_failure(area, code) {
         report(reported);
     }
