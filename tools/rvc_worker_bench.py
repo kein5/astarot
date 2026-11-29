@@ -114,8 +114,8 @@ def worker_command(worker: Path, runtime: Path, model: Path, device: str, block_
 
 
 def start(command: list[str]) -> subprocess.Popen:
-    """Without a console window and, on Windows, without power throttling (child.rs does the same):
-    started suspended, the hint set, then resumed."""
+    """Without a console window and, on Windows, without power throttling, as the app's owned
+    children (native/ops/src/process.rs): started suspended, the hint set, then resumed."""
     if os.name != "nt":
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     import ctypes

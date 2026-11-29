@@ -115,11 +115,13 @@ export type RegisterPendingControl = {
     (registration: { stop: () => unknown }): void;
 };
 
-// A backend reply as the recovery reads it (docs/spec/ipc-protocol.md).
+// A backend reply as the recovery reads it (docs/spec/ipc-protocol.md). request_id is the one the
+// request carried, which the core repeats (#1327).
 export interface BackendResponse {
     endpoint: string;
     status: number;
     result?: unknown;
+    request_id?: unknown;
 }
 
 // Sends a request to the backend; false (or a rejection) when it could not be sent.

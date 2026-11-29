@@ -3,11 +3,15 @@
 //! A request is one line of JSON: `{"endpoint": "/set/data/osc_port", "data": "<base64>"}`, where
 //! `data` is the value as `JSON.stringify` wrote it, in Base64. An answer or a notification is one
 //! line too: `{"status": 200, "endpoint": "/set/data/osc_port", "result": 9001}`. The format is the
-//! one the Python sidecar spoke over stdin and stdout; the UI keeps using it unchanged.
+//! one the Python sidecar spoke over stdin and stdout; the UI keeps using it. A request may also
+//! carry `origin` and `request_id`, which its answer line repeats (`ReplyTo`).
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Map, Value, json};
+
+/// The longest `request_id` a request may carry. A longer one is not repeated in the answer.
+pub const REQUEST_ID_MAX_LEN: usize = 128;
 
 /// One request read from the UI.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,8 +20,20 @@ pub struct Request {
     pub endpoint: Option<String>,
     /// The decoded value, or `Value::Null` when the request carried none.
     pub data: Value,
-    /// `Some("vr_panel")` when the main window relays a request of the VR panel.
+    /// What the answer repeats of the request.
+    pub reply_to: ReplyTo,
+}
+
+/// What a request said about itself that its answer line repeats, so that the window that asked,
+/// and the request in it, can tell this answer from the others.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReplyTo {
+    /// `Some("vr_panel")` when the main window relays a request of the VR panel, `Some("settings")`
+    /// for the settings window's (#1236).
     pub origin: Option<Value>,
+    /// The UI's name for this one request, repeated unchanged (#1327): a string of at most
+    /// `REQUEST_ID_MAX_LEN` bytes. Anything else is left out of the answer.
+    pub request_id: Option<String>,
 }
 
 /// What one line from the UI held.
@@ -53,7 +69,12 @@ pub fn parse_line(line: &str) -> Incoming {
         Some(encoded) => decode_data(encoded),
     };
     let origin = object.get("origin").filter(|origin| !origin.is_null()).cloned();
-    Incoming::Request(Request { endpoint, data, origin })
+    let request_id = object
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= REQUEST_ID_MAX_LEN)
+        .map(str::to_string);
+    Incoming::Request(Request { endpoint, data, reply_to: ReplyTo { origin, request_id } })
 }
 
 /// `encodeBase64`: Base64, then UTF-8, then JSON. Anything that fails gives an empty object.
@@ -90,13 +111,19 @@ pub fn response_line(status: u16, endpoint: Option<&str>, result: &Value) -> Str
     json!({ "status": status, "endpoint": endpoint, "result": result }).to_string()
 }
 
-/// The answer to a request that named its origin (the settings window, the VR panel): the line
-/// carries it back (#1236).
-pub fn response_line_for(status: u16, endpoint: Option<&str>, result: &Value, origin: Option<&Value>) -> String {
-    match origin {
-        Some(origin) => json!({ "status": status, "endpoint": endpoint, "result": result, "origin": origin }).to_string(),
-        None => response_line(status, endpoint, result),
+/// The answer to a request: the line repeats the request's origin (the settings window, the VR
+/// panel, #1236) and its `request_id` (#1327), when it had them.
+pub fn response_line_for(status: u16, endpoint: Option<&str>, result: &Value, to: &ReplyTo) -> String {
+    let mut line = json!({ "status": status, "endpoint": endpoint, "result": result });
+    if let Value::Object(object) = &mut line {
+        if let Some(origin) = &to.origin {
+            object.insert("origin".into(), origin.clone());
+        }
+        if let Some(request_id) = &to.request_id {
+            object.insert("request_id".into(), Value::String(request_id.clone()));
+        }
     }
+    line.to_string()
 }
 
 /// Python's truth value of a JSON value.

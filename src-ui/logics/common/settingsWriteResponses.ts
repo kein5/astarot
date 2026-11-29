@@ -1,10 +1,8 @@
-import { pendingRequestRecovery } from "./pendingRequestRecovery.ts";
-import type { BackendResponse } from "./pendingRequestRecovery.ts";
-
-// The settings writes that answer with their own response, which the write waits for. A field
-// that saves by itself names one of these as its endpoint (useSaveButtonLogic): the type refuses
-// any other, since a write left out of here is never matched with its answer and its field says
-// the save failed five seconds later (#1323).
+// The settings writes whose callers read the answer, which the legacy adapter (useStdoutToPython.ts)
+// waits for with requestCommand (ipcClient.ts). A field that saves by itself names one of these as
+// its endpoint (useSaveButtonLogic): the type refuses any other, since the adapter sends a write
+// left out of here without waiting, and its field would say the save failed five seconds later
+// (#1323). The list goes when those callers use requestCommand themselves (#1327).
 const SET_NAMES = [
     "voice_settings", "direct_voice_settings", "speech_server_settings", "realtime_asr_settings", "hotkeys",
     "openai_compatible_auth_key_and_url", "custom_whisper_auth_key_and_url",
@@ -33,64 +31,9 @@ const TEXT_NAMES = [
 export type AwaitedSettingsWrite = `/set/data/${(typeof SET_NAMES)[number]}` | (typeof RUN_ENDPOINTS)[number]
     | `/${"set" | "delete"}/data/${(typeof TEXT_NAMES)[number]}`;
 
-const endpoints = new Set<string>([...SET_NAMES.map(name => `/set/data/${name}`), ...RUN_ENDPOINTS]);
-const textEndpoints = new Set<string>(TEXT_NAMES.flatMap(name => [`/set/data/${name}`, `/delete/data/${name}`]));
+const awaited = new Set<string>([
+    ...SET_NAMES.map(name => `/set/data/${name}`), ...RUN_ENDPOINTS,
+    ...TEXT_NAMES.flatMap(name => [`/set/data/${name}`, `/delete/data/${name}`]),
+]);
 
-// One setting write waiting for its reply. response settles with the reply, or false
-// when the write failed or the session stopped.
-export interface SettingsWriteRequest {
-    endpoint: string;
-    response: Promise<BackendResponse | false>;
-    resolve: (response: BackendResponse | false) => void;
-    // The write may have reached the backend, so its reply may still come.
-    uncertain?: boolean;
-}
-
-export interface SettingsWriteResponses {
-    begin(endpoint: string): SettingsWriteRequest | false | null;
-    fail(request: SettingsWriteRequest | false | null | undefined, attempted: boolean): void;
-    receive(response: BackendResponse): void;
-    stop(): void;
-}
-
-// These setters reply in FIFO order. Keep timed-out owners until their reply:
-// a GET or a later write must never confirm an earlier, uncertain save.
-export function createSettingsWriteResponses(): SettingsWriteResponses {
-    const queues = new Map<string, SettingsWriteRequest[]>();
-    const begin = (endpoint: string) => {
-        if (!endpoints.has(endpoint) && !textEndpoints.has(endpoint)) return null;
-        const queue = queues.get(endpoint) ?? [];
-        // Delivery is unknown after a transport failure. A new response could
-        // belong to either write, so wait for that reply or a session restart.
-        if (queue.some(request => request.uncertain)) return false;
-        // response and resolve are set on the next line; the Promise executor runs at once.
-        const request = { endpoint } as SettingsWriteRequest;
-        request.response = new Promise(resolve => { request.resolve = resolve; });
-        queue.push(request);
-        queues.set(endpoint, queue);
-        return request;
-    };
-    const fail = (request: SettingsWriteRequest | false | null | undefined, attempted: boolean) => {
-        if (!request) return;
-        request.resolve(false);
-        request.uncertain = attempted;
-        if (!attempted) {
-            const queue = queues.get(request.endpoint);
-            const index = queue?.indexOf(request) ?? -1;
-            if (queue && index >= 0) queue.splice(index, 1);
-        }
-    };
-    const receive = (response: BackendResponse) => {
-        const queue = queues.get(response.endpoint);
-        queue?.shift()?.resolve(response);
-        if (!queue?.length) queues.delete(response.endpoint);
-    };
-    const stop = () => {
-        for (const queue of queues.values()) for (const request of queue) request.resolve(false);
-        queues.clear();
-    };
-    return { begin, fail, receive, stop };
-}
-
-export const settingsWriteResponses = createSettingsWriteResponses();
-pendingRequestRecovery.register({ stop: settingsWriteResponses.stop });
+export const isAwaitedSettingsWrite = (endpoint: string): endpoint is AwaitedSettingsWrite => awaited.has(endpoint);

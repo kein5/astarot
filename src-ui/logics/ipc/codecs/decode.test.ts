@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { anything, boolean, codec, listOf, mapOf, nullable, number, object, optional, string } from "./decode.ts";
+
+test("a value of the shape comes back as it is", () => {
+    const value = { name: "a", count: 2, on: false, items: ["x"], extra: { kept: true } };
+    const decoded = codec(object({ name: string, count: number, on: boolean, items: listOf(string) })).decode(value);
+    assert.deepEqual(decoded, { ok: true, value });
+    assert.equal(decoded.ok && decoded.value, value, "the same object, not a copy");
+});
+
+test("a value of another shape says where, and never what the value was", () => {
+    const check = codec(object({ profiles: object({ asr: object({ model: string }) }), keys: listOf(string) }));
+    assert.deepEqual(check.decode({ profiles: { asr: { model: 7 } }, keys: [] }), { ok: false, error: "answer.profiles.asr.model is not a string" });
+    assert.deepEqual(check.decode({ profiles: { asr: { model: "m" } }, keys: ["a", "secret-key-1234"] }), { ok: true,
+        value: { profiles: { asr: { model: "m" } }, keys: ["a", "secret-key-1234"] } });
+    const refused = check.decode({ profiles: { asr: { model: "m" } }, keys: ["a", { secret: "secret-key-1234" }] });
+    assert.deepEqual(refused, { ok: false, error: "answer.keys[1] is not a string" });
+    assert.doesNotMatch(JSON.stringify(refused), /secret-key/);
+});
+
+test("each check holds its own kind of value", () => {
+    const fails = (check: Parameters<typeof codec>[0], value: unknown) => !codec(check).decode(value).ok;
+    assert.equal(fails(string, 1), true);
+    assert.equal(fails(boolean, "true"), true);
+    assert.equal(fails(number, Number.NaN), true);
+    assert.equal(fails(number, Number.POSITIVE_INFINITY), true);
+    assert.equal(fails(number, "1"), true);
+    assert.equal(fails(listOf(number), { 0: 1 }), true);
+    assert.equal(fails(object({}), []), true);
+    assert.equal(fails(object({}), null), true);
+    assert.equal(fails(mapOf(string), { a: "x", b: 1 }), true);
+    assert.equal(fails(mapOf(string), ["x"]), true);
+    assert.equal(fails(nullable(string), null), false);
+    assert.equal(fails(nullable(string), undefined), true);
+    assert.equal(fails(optional(string), undefined), false);
+    assert.equal(fails(optional(string), null), true);
+    assert.equal(fails(anything, undefined), false);
+    assert.equal(fails(object({ a: optional(number) }), {}), false);
+});
+
+test("each check says what the value should have been", () => {
+    const error = (check: Parameters<typeof codec>[0], value: unknown) => { const decoded = codec(check).decode(value); return decoded.ok ? null : decoded.error; };
+    assert.deepEqual([error(string, 1), error(boolean, 1), error(number, "1"), error(listOf(string), {}), error(object({}), []), error(mapOf(string), [])], [
+        "answer is not a string", "answer is not true or false", "answer is not a number", "answer is not a list",
+        "answer is not an object", "answer is not an object"]);
+    assert.equal(error(mapOf(number), { a: 1, b: "2" }), "answer.b is not a number");
+});

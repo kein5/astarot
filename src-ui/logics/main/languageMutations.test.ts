@@ -45,6 +45,7 @@ async function setup() {
         "@store": Object.fromEntries(atomNames.map(name => [`Atom_${name}`, name])),
         i18next: { t: (key: string) => key },
         "./languageMutationCoordinator": coordinator,
+        "../common/inFlightRequests.ts": { REQUEST_REPLY_WAIT_MS: 30000 },
     });
     const request = (id = "first", source = "vr") => ({ requestId: id, source,
         endpoint: "/set/data/selected_target_languages", expectedSnapshot: adapter.getLanguageSnapshot() });
@@ -80,6 +81,20 @@ test("failure publishes resync ownership before its result and retains it until 
         }
         assert.deepEqual(values.SelectedTargetLanguages.data,{partial:"backend value"});
         assert.equal(values.LanguageMutation.data.lastVrResult?.kind,"failure");
+    } finally {adapter.resetLanguageMutations();}
+});
+
+// #1327: a refusal of another window's write to the same setting names that write's request_id,
+// so it neither reads the languages again nor ends this write.
+test("a refusal that names another write's request_id leaves this write in flight", async () => {
+    const {adapter,request,calls,send} = await setup();
+    try {
+        const write = request();adapter.beginLanguageMutation(write);
+        adapter.receiveLanguageMutation({endpoint:write.endpoint,status:500,request_id:"another-write"},send);
+        assert.deepEqual(calls,[]);
+        assert.equal(adapter.canChangeLanguageSettings(),false);
+        adapter.receiveLanguageMutation({endpoint:write.endpoint,status:500,request_id:write.requestId},send);
+        assert.equal(calls.length,5);
     } finally {adapter.resetLanguageMutations();}
 });
 

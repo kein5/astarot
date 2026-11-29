@@ -2,18 +2,18 @@
 
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::Child;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use astarot_ops::process::OwnedChild;
 use serde_json::Value;
 
 use crate::builds::{choose, Builds};
 use crate::bundle::{pinned, Build, Pins};
-use crate::child;
 use crate::devices::{command, device_rows, Environment};
 use crate::http::{request, Body, Cancel};
 use crate::settings::{Profile, StartOptions};
@@ -157,7 +157,7 @@ struct Shared {
     build: Option<Build>,
     started: bool,
     thread: Option<(ThreadId, JoinHandle<()>)>,
-    child: Option<Arc<Mutex<Child>>>,
+    child: Option<Arc<OwnedChild>>,
     pid: Option<u32>,
     standby: Option<Arc<LowLatencyStandby>>,
     warm_token: Option<Arc<Cancel>>,
@@ -450,7 +450,7 @@ impl Inner {
         }
         let mut shared = self.shared.lock().unwrap();
         shared.warm_token = None;
-        let alive = shared.child.as_ref().is_some_and(|child| matches!(child.lock().unwrap().try_wait(), Ok(None)));
+        let alive = shared.child.as_ref().is_some_and(|child| child.running());
         if !self.stopping() && alive {
             shared.health.state = State::Ready;
             shared.health.base_url = Some(format!("http://127.0.0.1:{port}"));
@@ -496,18 +496,15 @@ impl Inner {
         }
         let options = self.shared.lock().unwrap().options.clone();
         let mut launch = command(&binary, &self.launch.environment);
-        launch.args(self.arguments(&options));
-        let mut owned = child::spawn(launch).map_err(|_| codes::LAUNCH_FAILED)?;
-        let stderr = owned.child.stderr.take();
-        let child = Arc::new(Mutex::new(owned.child));
+        launch.args(self.arguments(&options)).stdout(Stdio::null()).stderr(Stdio::piped());
+        // Owned by this thread, which watches it until it ends (`run` ends it).
+        let child = Arc::new(OwnedChild::spawn(launch).map_err(|_| codes::LAUNCH_FAILED)?);
+        let stderr = child.take_stderr();
         {
             let mut shared = self.shared.lock().unwrap();
-            shared.pid = Some(child.lock().unwrap().id());
+            shared.pid = Some(child.id());
             shared.child = Some(child.clone());
         }
-        // The job (Windows) lives as long as this function's caller keeps the child.
-        #[cfg(windows)]
-        let _job = owned.job;
 
         // The pipe is read on its own thread: a read of it cannot be bounded in time.
         let (sender, receiver) = sync_channel::<Vec<u8>>(64);
@@ -529,7 +526,7 @@ impl Inner {
         let mut pending: Vec<u8> = Vec::new();
         let mut open = true;
         while !self.stopping() {
-            let status = child.lock().unwrap().try_wait().map_err(|_| codes::LAUNCH_FAILED)?;
+            let status = child.try_wait().map_err(|_| codes::LAUNCH_FAILED)?;
             let exited = status.is_some();
             let is_ready = self.shared.lock().unwrap().health.state == State::Ready;
             if !exited && !is_ready && Instant::now() >= deadline {
@@ -627,7 +624,7 @@ impl Inner {
         }
         let mut cleanup_ok = standby.is_none_or(|standby| standby.close(Duration::from_secs(1)));
         if let Some(child) = child {
-            cleanup_ok &= child::end(&mut child.lock().unwrap());
+            cleanup_ok &= child.end(Duration::from_secs(1));
         }
         drop(lines);
         {

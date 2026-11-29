@@ -1,0 +1,65 @@
+// The checks the core's answers go through at the UI's boundary (#1334): small hand-written
+// decoders (decided as ★7 (a)) whose shapes the contract test holds against the core's own answers
+// (core_payloads.json, written by native/core/tests/ui_payloads.rs).
+//
+// A check says where a value does not have its shape and what it should have been, or null when
+// it fits. It never says the value: an answer can hold a key or a path.
+
+export type Check = (value: unknown, at: string) => string | null;
+
+export type Decoded<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export interface Codec<T> {
+    // The value as T once it has the shape; the place it does not, otherwise.
+    decode(value: unknown): Decoded<T>;
+}
+
+type Fields = { readonly [key: string]: unknown };
+
+export const isRecord = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
+
+// The one place a checked value becomes its type: the check has just held it to that shape.
+export const codec = <T>(check: Check): Codec<T> => ({
+    decode: value => {
+        const error = check(value, "answer");
+        return error === null ? { ok: true, value: value as T } : { ok: false, error };
+    },
+});
+
+export const anything: Check = () => null;
+export const string: Check = (value, at) => typeof value === "string" ? null : `${at} is not a string`;
+export const boolean: Check = (value, at) => typeof value === "boolean" ? null : `${at} is not true or false`;
+// Number.isFinite takes only a number: a string of digits is not one.
+export const number: Check = (value, at) => Number.isFinite(value) ? null : `${at} is not a number`;
+
+export const nullable = (check: Check): Check => (value, at) => value === null ? null : check(value, at);
+export const optional = (check: Check): Check => (value, at) => value === undefined ? null : check(value, at);
+
+export const listOf = (check: Check): Check => (value, at) => {
+    if (!Array.isArray(value)) return `${at} is not a list`;
+    for (const [index, item] of value.entries()) {
+        const error = check(item, `${at}[${index}]`);
+        if (error !== null) return error;
+    }
+    return null;
+};
+
+// An object with at least these fields; others pass, as an older or newer core may send more.
+export const object = (fields: Readonly<Record<string, Check>>): Check => (value, at) => {
+    if (!isRecord(value)) return `${at} is not an object`;
+    for (const [key, check] of Object.entries(fields)) {
+        const error = check(value[key], `${at}.${key}`);
+        if (error !== null) return error;
+    }
+    return null;
+};
+
+// An object whose every field has one shape.
+export const mapOf = (check: Check): Check => (value, at) => {
+    if (!isRecord(value)) return `${at} is not an object`;
+    for (const [key, item] of Object.entries(value)) {
+        const error = check(item, `${at}.${key}`);
+        if (error !== null) return error;
+    }
+    return null;
+};
