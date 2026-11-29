@@ -310,6 +310,7 @@ dependencies = [
 name = "astarot-rvc-runtime"
 version = "0.1.0"
 dependencies = [
+ "astarot-error-codes",
  "astarot-onnx-runtime",
  "hound",
  "libloading 0.9.1",
