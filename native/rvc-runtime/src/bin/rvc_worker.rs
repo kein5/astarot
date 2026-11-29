@@ -1346,6 +1346,18 @@ mod tests {
     }
 
     #[test]
+    fn libraries_that_do_not_load_are_told_apart() {
+        let dir = std::env::temp_dir().join(format!("astarot-rvc-worker-libraries-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // No CUDA libraries in the folder: CUDA cannot be used.
+        assert!(!load_gpu_libraries(&dir));
+        // A DirectML.dll that is not a library: the DirectML build cannot be loaded.
+        std::fs::write(dir.join(DIRECTML_LIBRARY), b"not a library").unwrap();
+        assert!(!preload_directml(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_cpu_that_cannot_convert_a_block_in_its_time_does_not_start() {
         // 0.5 s blocks on the CPU.
         assert!(cpu_keeps_up(Duration::from_millis(320), CPU_LAYOUT));
@@ -1479,6 +1491,38 @@ mod tests {
         assert_eq!(chosen(15), 40, "the desktop");
         // Between the steps, and a GPU that keeps up with none.
         assert_eq!((chosen(72), chosen(86), chosen(115), chosen(143), chosen(500)), (120, 160, 200, 200, 200));
+    }
+
+    #[test]
+    fn a_changed_onnx_runtime_library_is_timed_again() {
+        let dir = std::env::temp_dir().join(format!("astarot-block-cache-library-{}", std::process::id()));
+        let (lib, directml) = (dir.join("lib"), dir.join("directml"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&directml).unwrap();
+        let model = dir.join("voice.pth");
+        std::fs::write(&model, b"model").unwrap();
+        std::fs::write(ort_library(&lib), b"cuda build").unwrap();
+        std::fs::write(ort_library(&directml), b"directml build").unwrap();
+        let values: HashMap<String, String> = [
+            ("runtime", dir.to_str().unwrap()),
+            ("directml", directml.to_str().unwrap()),
+            ("model", model.to_str().unwrap()),
+            ("session", "0123456789abcdef0123456789abcdef"),
+            ("block-ms", "auto"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let arguments = parse(values).unwrap();
+        let key = |device: Device| BlockCache::key("GPU", &arguments, device).unwrap();
+        let (cuda, dml) = (key(Device::Cuda), key(Device::DirectMl));
+        // CUDA converts with the runtime's library, DirectML with its own folder's.
+        std::fs::write(ort_library(&lib), b"another cuda build").unwrap();
+        assert_ne!(key(Device::Cuda), cuda, "CUDA's library changed");
+        assert_eq!(key(Device::DirectMl), dml, "DirectML's did not");
+        std::fs::write(ort_library(&directml), b"another directml build").unwrap();
+        assert_ne!(key(Device::DirectMl), dml);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
