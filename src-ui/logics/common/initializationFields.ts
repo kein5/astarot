@@ -1,3 +1,5 @@
+import { ANSWER_CODECS } from "../ipc/codecs/index.ts";
+
 // How a setting of SETTINGS_ARRAY (ui_config_setter.ts) talks to the backend.
 export type SettingLogicsTemplateId =
     "get_only" | "get_list" | "get_set" | "get_set_delete" | "toggle_enable_disable" | "weight_download_status";
@@ -93,11 +95,14 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         // Effective conversation log folder and optional fallback error code (#1096, #1118).
         path_logs: value => record(value) && string(value.path) && (value.error_code === null || string(value.error_code)),
     };
-    for (const name of ["voice_settings", "voice_status", "voice_route", "voice_output_devices", "tts_model_options",
-        "direct_voice_state", "direct_voice_sources", "speech_server_settings", "speech_server_state",
-        "realtime_asr_settings", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
-        "model_download_catalog", "model_download_state", "model_download_hardware", "user_models"]) specific[name] = record;
+    for (const name of ["voice_status", "voice_route", "voice_output_devices", "tts_model_options",
+        "direct_voice_sources", "speech_server_state", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
+        "model_download_state", "model_download_hardware", "user_models"]) specific[name] = record;
     for (const [name, validate] of Object.entries(specific)) validators[`/get/data/${name}`] = validate;
+    // The answers the UI checks wherever they come (logics/ipc/codecs, #1334), in the same shape here.
+    for (const [endpoint, codec] of Object.entries(ANSWER_CODECS)) {
+        if (endpoint.startsWith("/get/data/")) validators[endpoint] = value => codec.decode(value).ok;
+    }
     return validators;
 };
 
