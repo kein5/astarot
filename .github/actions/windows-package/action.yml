@@ -64,13 +64,21 @@ runs:
         "UV_PYTHON_PREFERENCE=only-system" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "UV_PYTHON_DOWNLOADS=never" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+    # No package's install script runs; package.json has none of its own.
     - name: Install dependencies
       shell: pwsh
-      run: npm ci
+      run: npm ci --ignore-scripts
 
+    # tqdm for utils/zip.py, as uv.lock pins it (pyproject.toml's windows-package group): wheels
+    # only, each checked against its hash.
     - name: Install packaging helper
       shell: pwsh
-      run: uv pip install --system tqdm
+      run: |
+        $requirements = Join-Path $env:RUNNER_TEMP windows-package-requirements.txt
+        uv export --frozen --no-header --no-annotate --format requirements-txt --no-emit-project --only-group windows-package --output-file $requirements
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        uv pip install --system --require-hashes --no-build -r $requirements
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Build and package ${{ inputs.package }}
       shell: pwsh
