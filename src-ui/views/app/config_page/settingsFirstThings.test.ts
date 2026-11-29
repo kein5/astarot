@@ -5,11 +5,10 @@ import { hooks, loadModule, find, nodesIn, componentName, draw, drawWith, kitSta
 import { readLocale, localeAt, textAt } from "../../../logics/test/locales.ts";
 import type { HookRuntime, TreeNode } from "../../../logics/test/hookHarness.ts";
 import * as featureLabel from "../../../logics/common/featureLabel.ts";
-import * as searchTargets from "../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
-import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 import * as settingsMenu from "../../../logics/configs/settingsMenu.ts";
 import * as usagePresets from "../../../logics/configs/usagePresets.ts";
 import * as experimentalFeatures from "../../../logics/configs/experimentalFeatures.ts";
+import { DECLARED_SETTINGS } from "../../../logics/catalog/index.ts";
 
 // The nodes of a tree the predicate picks, in the order find visits them.
 const all = (tree: unknown, predicate: (node: TreeNode) => unknown) => nodesIn(tree).filter(predicate);
@@ -75,16 +74,13 @@ test("chat reading has a page of its own, and search lists it there", async () =
     assert.ok(off);
     assert.equal(drawWith(runtime, off), null);
 
-    const search = await loadModule<typeof import("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts")>(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), runtime, {
-        "@store": {}, "@logics_configs": {}, "@ui_configs": {}, "@root/locales/config.ts": {},
-        "../../../transcription/useRealtimeASR": {}, "../../../common/languageNames.ts": {}, 
-        "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
-    });
-    assert.deepEqual(search.settingTabs("ocr", "source_language"), ["ocr"]);
-    assert.deepEqual(search.settingTabs("others", "send_message_to_vrc"), ["vrchat"]);
+    // The settings search lists each where its page draws it (logics/catalog/settings.ts).
+    const pagesOf = (label: string) => DECLARED_SETTINGS.filter(setting => setting.label === label).map(setting => setting.page);
+    assert.deepEqual(pagesOf("config_page.ocr.source_language.label"), ["ocr"]);
+    assert.deepEqual(pagesOf("config_page.others.send_message_to_vrc.label"), ["vrchat"]);
     // The Device page leads to it on the VRChat page (#554, IA-03).
-    assert.deepEqual(search.settingTabs("others", "vrc_mic_mute_sync"), ["vrchat"]);
-    assert.deepEqual(search.settingTabs("translation", "deepl_auth_key"), ["translation"]);
+    assert.deepEqual(pagesOf("config_page.others.vrc_mic_mute_sync.label"), ["vrchat"]);
+    assert.deepEqual(pagesOf("config_page.translation.deepl_auth_key.label"), ["translation"]);
 });
 
 test("the side menu groups its pages in the order a conversation uses them, each page with an icon and a name in both languages", async () => {

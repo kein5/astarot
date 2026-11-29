@@ -5,7 +5,7 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as logFontSize from "../../../../../../logics/main/logFontSize.ts";
 import { ui_configs } from "../../../../../../logics/ui_configs.ts";
-import { settingTarget } from "../../../../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
+import { settingIdOf } from "../../../../../../logics/test/declaredSettings.ts";
 
 // The appearance settings page (Appearance.tsx) drawn with the real list of UI languages and their
 // names. The appearance settings hook is a stand-in that holds the values the test gives and records
@@ -77,7 +77,7 @@ test("the UI language is chosen from the languages the app has, labelled in Engl
     const english = await appearancePage({ currentUiLanguage: ok("en") });
     let radio = english.row("UiLanguageContainer").props;
     assert.deepEqual([radio.setting_id, radio.name, radio.label, radio.desc, radio.keep_desc], ["ui_language", "ui_language", "config_page.appearance.ui_language.label", false, true]);
-    assert.equal(radio.setting_id, settingTarget("appearance", "ui_language"));
+    assert.equal(radio.setting_id, settingIdOf("appearance", "ui_language"));
     assert.deepEqual(radio.options, languageNames.createLanguageNames("en").uiOptions(ui_configs.selectable_ui_languages));
     assert.ok(radio.options.length > 1);
     assert.equal(radio.checked_variable, english.values.currentUiLanguage);
@@ -104,7 +104,7 @@ test("the sizes of the window and of the message log go from 40 to 200 percent i
         ["textbox_ui_size", "config_page.appearance.textbox_ui_size.label", "value %", "ok", 90, 40, 200, 10, labels, undefined]);
     log.setterFunction(130);
     assert.deepEqual(p.calls, [["setUiScaling", 120], ["asyncUpdateBreakPoint"], ["setMessageLogUiScaling", 130]]);
-    for (const [row, key] of [[size, "ui_size"], [log, "textbox_ui_size"]] as const) assert.equal(row.setting_id, settingTarget("appearance", key));
+    for (const [row, key] of [[size, "ui_size"], [log, "textbox_ui_size"]] as const) assert.equal(row.setting_id, settingIdOf("appearance", key));
 });
 
 test("the window's transparency goes from 40 to 100 percent, with marks every ten", async () => {
@@ -129,7 +129,7 @@ test("the send button is hidden, shown, or shown with Enter not sending, and the
     assert.deepEqual(resend.variable, { state: "state-currentShowResendButton", data: "currentShowResendButton value" });
     resend.toggleFunction();
     assert.deepEqual(p.calls, [["setSendMessageButtonType", "show"], ["toggleShowResendButton"]]);
-    for (const row of [radio, resend]) assert.equal(row.setting_id, settingTarget("appearance", row.setting_id));
+    for (const row of [radio, resend]) assert.equal(row.setting_id, settingIdOf("appearance", row.setting_id));
 });
 
 test("the font is chosen from the system's fonts, and a saved font missing from this system is listed with a note", async () => {
@@ -141,7 +141,7 @@ test("the font is chosen from the system's fonts, and a saved font missing from 
     const row = await list("Meiryo");
     assert.deepEqual([row.setting_id, row.dropdown_id, row.label, row.selected_id, row.state, row.list], ["font_family", "font_family", "config_page.appearance.font_family.label",
         "Meiryo", "ok", fonts]);
-    assert.equal(row.setting_id, settingTarget("appearance", "font_family"));
+    assert.equal(row.setting_id, settingIdOf("appearance", "font_family"));
     assert.deepEqual(Object.entries((await list("Noto Sans")).list), [["Noto Sans", `config_page.appearance.font_family.not_installed {"name":"Noto Sans"}`], ...Object.entries(fonts)],
         "first, with a note");
     assert.deepEqual((await list("Noto Sans", {})).list, {}, "before the system's fonts arrive, nothing is said missing");
