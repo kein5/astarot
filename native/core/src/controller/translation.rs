@@ -13,9 +13,10 @@
 //! to `Provider::check` and the others, which reach the provider's type with one `match` (as
 //! [`translation_translator.py`] chose the client). Google Cloud Translation and Papago (NAVER Cloud Platform) are core additions
 //! (#277); the Ollama URL is a core addition (`OLLAMA_URL`). The local translation is a
-//! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: ONNX Runtime
-//! (`native/translate-onnx`) when the core is built with the `onnx-translation` feature, else
-//! nothing (see "判断が要ること" 1 and 2 in `docs/voice-stack/core-integration.md`).
+//! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: the registered runtimes
+//! ([`super::translation_registry`]), ONNX Runtime (`native/translate-onnx`) when the core is built
+//! with the `onnx-translation` feature, else nothing (see "判断が要ること" 1 and 2 in
+//! `docs/voice-stack/core-integration.md`), and llama.cpp's server for the translation LLMs.
 //!
 //! Keys, URLs with their queries and the user's text never reach the log.
 //!
@@ -135,6 +136,12 @@ pub trait LocalTranslation: Send + Sync {
 /// No local translation in this build: nothing loads.
 pub struct NoLocalTranslation;
 
+impl super::translation_registry::LocalTranslationBackend for NoLocalTranslation {
+    fn runs(&self, _weight: &str) -> bool {
+        false
+    }
+}
+
 impl LocalTranslation for NoLocalTranslation {
     fn load(&self, _setup: &LocalSetup) -> Result<(), LocalError> {
         Err(LocalError::Missing)
@@ -152,30 +159,17 @@ impl LocalTranslation for NoLocalTranslation {
 /// Makes the local translation for a run (`TranslationPorts::local`).
 pub type LocalTranslationSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn LocalTranslation> + Send + Sync>;
 
-/// The default: ONNX Runtime with the `onnx-translation` feature, else none; in front of it,
-/// llama.cpp's server for the translation LLMs the user added (ADR-015).
+/// The default: every registered runtime ([`super::translation_registry::runtimes`]), ONNX
+/// Runtime with the `onnx-translation` feature, else none, for the built-in models, and llama.cpp's
+/// server for the translation LLMs the user added (ADR-015).
 pub fn default_local_translation(env: &crate::config::Environment) -> Arc<dyn LocalTranslation> {
-    #[cfg(feature = "onnx-translation")]
-    let inner: Arc<dyn LocalTranslation> = Arc::new(super::translation_onnx::OnnxTranslation::new(env));
-    #[cfg(not(feature = "onnx-translation"))]
-    let inner: Arc<dyn LocalTranslation> = Arc::new(NoLocalTranslation);
-    Arc::new(super::translation_llama::Routed::new(env, inner))
+    Arc::new(super::translation_registry::LocalTranslationRegistry::for_run(env))
 }
 
 /// Whether a weight's local model is on this PC (`TranslationPorts::weight_available`):
 /// for a translation LLM, also whether llama.cpp's server is set up.
 pub fn default_weight_available(env: &crate::config::Environment, weight: &str) -> bool {
-    if super::translation_llama::weight_available(env, weight) {
-        return true;
-    }
-    #[cfg(feature = "onnx-translation")]
-    {
-        super::translation_onnx::weight_available(env, weight)
-    }
-    #[cfg(not(feature = "onnx-translation"))]
-    {
-        false
-    }
+    super::translation_registry::weight_available(env, weight)
 }
 
 /// Where earlier versions found the user's own translation models, under the data folder
@@ -200,12 +194,7 @@ pub fn retired_folder_used(data_dir: &std::path::Path) -> bool {
 /// The weights the settings may name (`SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST`): the built-in
 /// ones, then the engine entries the user added (`user:<id>`: ONNX folders and translation LLMs).
 pub fn weight_ids(env: &crate::config::Environment) -> Vec<String> {
-    #[cfg(feature = "onnx-translation")]
-    let mut ids = super::translation_onnx::weight_ids(env);
-    #[cfg(not(feature = "onnx-translation"))]
-    let mut ids: Vec<String> = crate::languages::TRANSLATION_WEIGHTS.iter().map(|w| w.to_string()).collect();
-    ids.extend(super::translation_llama::weight_ids(env));
-    ids
+    super::translation_registry::weight_ids(env)
 }
 
 /// The translation compute devices for [`crate::config::Environment::compute_devices`]: the
@@ -245,12 +234,7 @@ pub fn with_gpu_builds(devices: Vec<Value>, state_dir: &std::path::Path) -> Vec<
 /// The engine entries of the translation catalog that were refused (by id, never their name or
 /// folder), with the fixed reason, for the log.
 pub fn refused_models(env: &crate::config::Environment) -> Vec<(String, &'static str)> {
-    #[cfg(feature = "onnx-translation")]
-    let mut refused = super::translation_onnx::registered(env).1;
-    #[cfg(not(feature = "onnx-translation"))]
-    let mut refused = Vec::new();
-    refused.extend(super::translation_llama::registered(env).1);
-    refused
+    super::translation_registry::refused(env)
 }
 
 // ------------------------------------------------------------------------- the providers
@@ -1015,9 +999,9 @@ impl Core {
         self.translation.local.load(&self.local_setup())
     }
 
-    /// Stops the local model at the end of the run (#1341): the llama.cpp server of a translation
-    /// LLM ([`super::translation_llama::Routed`]), which otherwise runs until the last `Arc<Core>`
-    /// is dropped, and the ONNX model. A translation that runs keeps the model until it ends (one
+    /// Stops the local model at the end of the run (#1341), on every registered runtime: the
+    /// llama.cpp server of a translation LLM ([`super::translation_llama::LlamaTranslation`]),
+    /// which otherwise runs until the last `Arc<Core>` is dropped, and the ONNX model. A translation that runs keeps the model until it ends (one
     /// request may take two minutes), so the end of the run waits [`LOCAL_STOP_WAIT`] at most and
     /// the stop finishes on its own thread after that.
     pub(crate) fn close_local_translation(&self) {
