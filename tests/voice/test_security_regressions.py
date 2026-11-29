@@ -24,6 +24,9 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert set(document["jobs"]) == {"draft"}
         draft = document["jobs"]["draft"]
         assert draft["permissions"] == {"contents": "write", "actions": "read", "attestations": "read"}
+        # Its secrets are the release environment's, which only main and develop may use (decision
+        # 12 of #1541).
+        assert draft["environment"] == "release"
         assert "github.repository == 'kein5/astarot'" in draft["if"]
         assert "github.ref == 'refs/heads/develop'" in draft["if"]
         commands = "\n".join(step.get("run", "") for step in draft["steps"])
