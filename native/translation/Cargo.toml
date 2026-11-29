@@ -21,7 +21,7 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 # by its commit. The 0.6 line reads the SudachiDict releases SudachiPy 0.6 read (dictionary format
 # V0); 0.7 reads only V1.
 sudachi = { git = "https://github.com/WorksApplications/sudachi.rs", rev = "90fd6068c80c2fc3b63e0dbab0e341475bad4d8f", version = "=0.6.11", optional = true }
-memmap2 = { version = "=0.9.11", optional = true }
+memmap2 = { version = "=0.9.12", optional = true }
 
 [features]
 # A stand-in for every provider on a loopback port, for the tests of this crate and the core.
