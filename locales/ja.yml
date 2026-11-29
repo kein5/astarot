@@ -3234,6 +3234,8 @@ companion:
     "off": "オフ"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.
     unavailable: "未準備"
+    # A hexagram label of such a switch (#1500): pressing it brings ASTAROT forward, which says why.
+    unavailable_press: "未準備・押すとASTAROTが開きます"
     # A hexagram label pressed, until the main window answers (#536).
     switching: "切り替え中…"
     # A hexagram label whose request could not be sent to the main window (#536).

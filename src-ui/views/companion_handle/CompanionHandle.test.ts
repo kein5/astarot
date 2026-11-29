@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, unchecked, findIn } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, findIn, setRef } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import * as hexagram from "../../logics/companion/hexagram.ts";
+import * as motion from "../kit/motion.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge, HandleLayout } from "../../logics/companion/bridge.ts";
 
@@ -21,7 +22,7 @@ const notYet = async (): Promise<void> => { throw new TypeError("the handle has 
 // How the test answers the hexagram's reads, when it holds them back itself.
 type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout> };
 
-async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120 }, current = ready, refuse = false, reads = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads } = {}) {
+async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }, current = ready, refuse = false, reads = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads } = {}) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_000_000 });
     const runtime = hooks(), calls: string[][] = [];
     const callbacks: { changed: () => unknown; layout: () => unknown } = { changed: notYet, layout: notYet };
@@ -39,6 +40,7 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
             if (refuse) throw new Error("the main window is gone");
         },
         togglePanel: async () => { calls.push(["panel"]); },
+        retracted: async () => { calls.push(["retracted"]); },
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => {}; },
         onLayout: async (callback: () => void) => { callbacks.layout = callback; return () => {}; },
     });
@@ -47,6 +49,7 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
         "../../logics/companion/bridge.ts": { companionBridge: bridge },
         "../../logics/companion/status.ts": status,
         "../../logics/companion/hexagram.ts": hexagram,
+        "../kit/motion.ts": motion,
     });
     const render = () => runtime.render(CompanionHandle, { bridge });
     render(); await flush(); render();
@@ -70,9 +73,9 @@ const FEATURE_LABELS = ["main_page.transcription_send", "main_page.translation",
     "main_page.rvc", "main_page.transcription_receive", "main_page.ocr"];
 
 test("hidden at its edge it draws nothing; out, it draws the hexagram with the switches that are on filled", async context => {
-    const s = await setup(context, { layout: { out: false, edge: "right", x: 0, y: 0 } });
+    const s = await setup(context, { layout: { out: false, edge: "right", x: 0, y: 0, width: 0, height: 0, leaving: false } });
     assert.equal(s.render(), null);
-    s.state.layout = { out: true, edge: "right", x: 330, y: 120 };
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false };
     await s.callbacks.layout();
     await s.settle();
     const tree = s.tree();
@@ -251,10 +254,10 @@ test("the first time it comes out it says that the wheel turns it, once", async 
     await s.settle();
     assert.equal(hint(s), null, "for a moment");
     // Going in and out again in the same run does not say it again, though the state still says untold.
-    s.state.layout = { out: false, edge: "right", x: 0, y: 0 };
+    s.state.layout = { out: false, edge: "right", x: 0, y: 0, width: 0, height: 0, leaving: false };
     await s.callbacks.layout();
     await s.settle();
-    s.state.layout = { out: true, edge: "right", x: 330, y: 120 };
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false };
     await s.callbacks.layout();
     await s.settle();
     assert.equal(hint(s), null);
@@ -311,7 +314,7 @@ test("of reads that cross, the newest stays: an older answer that comes last tur
     const statuses: Held<unknown>[] = [], places: Held<HandleLayout>[] = [];
     let holding = false;
     const hold = <T>(queue: Held<T>[]) => { const answer = deferred<T>(); queue.push(answer); return answer.promise; };
-    const place: HandleLayout = { out: true, edge: "right", x: 330, y: 120 };
+    const place: HandleLayout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false };
     const s = await setup(context, { reads: {
         status: () => holding ? hold(statuses) : Promise.resolve(structuredClone(ready)),
         layout: () => holding ? hold(places) : Promise.resolve(place),
@@ -331,7 +334,7 @@ test("of reads that cross, the newest stays: an older answer that comes last tur
     const hidden = s.callbacks.layout(), out = s.callbacks.layout();
     places[1].resolve(place);
     await out;
-    places[0].resolve({ out: false, edge: "right", x: 0, y: 0 });
+    places[0].resolve({ out: false, edge: "right", x: 0, y: 0, width: 0, height: 0, leaving: false });
     await hidden;
     await s.settle();
     assert.ok(s.render(), "the hexagram stays out");
@@ -380,6 +383,8 @@ test("a label whose switch does not answer stops saying it is switching; one who
     assert.equal(refused.said(), "companion.off");
 });
 
+// #562; #1500: the label says that a press brings ASTAROT forward with the reason, so the main window
+// coming up is expected.
 test("a switch whose main switch is greyed out is drawn so and says it needs setup; a press still asks, to hear why (#562)", async context => {
     const s = await setup(context, { current: { ...ready, listening: { on: false, pending: false, blocked: true } } });
     assert.equal(s.point("main_page.transcription_receive").props["data-blocked"], true);
@@ -388,12 +393,12 @@ test("a switch whose main switch is greyed out is drawn so and says it needs set
     const dock = s.dock();
     assert.ok(dock);
     assert.deepEqual([dock.props["aria-disabled"], dock.props.disabled], [true, false]);
-    assert.equal(findIn(dock, node => node.props?.className === "dockState").props.children, "companion.unavailable");
+    assert.equal(findIn(dock, node => node.props?.className === "dockState").props.children, "companion.unavailable_press");
     dock.props.onClick();
     await flush();
     assert.deepEqual(s.calls, [["request", "toggle_listening"]], "the main window says why");
     await s.settle();
-    assert.equal(s.said(), "companion.unavailable", "it does not wait for a switch that cannot turn");
+    assert.equal(s.said(), "companion.unavailable_press", "it does not wait for a switch that cannot turn");
 });
 
 test("a click on the hexagon in the middle opens the control panel, and going back in clears the docked label", async context => {
@@ -405,11 +410,11 @@ test("a click on the hexagon in the middle opens the control panel, and going ba
     assert.deepEqual(s.calls, [["panel"]]);
     await s.rest(s.point("main_page.ocr"));
     assert.notEqual(s.dock(), null);
-    s.state.layout = { out: false, edge: "right", x: 0, y: 0 };
+    s.state.layout = { out: false, edge: "right", x: 0, y: 0, width: 0, height: 0, leaving: false };
     await s.callbacks.layout();
     await s.settle();
     assert.equal(s.render(), null);
-    s.state.layout = { out: true, edge: "bottom", x: 290, y: 190 };
+    s.state.layout = { out: true, edge: "bottom", x: 290, y: 290, width: 580, height: 290, leaving: false };
     await s.callbacks.layout();
     await s.settle();
     assert.equal(s.dock(), null);
@@ -457,4 +462,101 @@ test("resting on the hexagon in the middle docks out the common settings towards
     await s.rest(s.point("main_page.ocr"));
     assert.equal(s.menu(), null);
     assert.notEqual(s.dock(), null);
+});
+
+// #1500: it slides back behind its edge before its window hides, as it came out.
+test("leaving, it slides back and then tells the app that its window may hide; coming back stops that", async context => {
+    const s = await setup(context);
+    await s.rest(s.point("main_page.ocr"));
+    assert.notEqual(s.dock(), null);
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: true };
+    await s.callbacks.layout();
+    await s.settle();
+    assert.equal(s.tree().props["data-leaving"], true, "drawn sliding back");
+    assert.equal(s.dock(), null, "a docked label goes at once");
+    assert.deepEqual(s.calls, []);
+    // Back on the window before it has gone: it stays.
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false };
+    await s.callbacks.layout();
+    await s.settle();
+    vi.advanceTimersByTime(500);
+    assert.deepEqual(s.calls, [], "coming back is not going in");
+    assert.equal(s.tree().props["data-leaving"], false);
+    // Away again: once it has slid back, the app is told.
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: true };
+    await s.callbacks.layout();
+    await s.settle();
+    vi.advanceTimersByTime(motion.MOTION_FAST * 1000 - 1);
+    assert.deepEqual(s.calls, []);
+    vi.advanceTimersByTime(1);
+    await flush();
+    assert.deepEqual(s.calls, [["retracted"]]);
+});
+
+test("with reduced motion it does not slide back: it tells the app at once", async context => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }));
+    context.onTestFinished(() => { vi.unstubAllGlobals(); });
+    const s = await setup(context, { layout: { out: true, edge: "top", x: 290, y: 0, width: 580, height: 290, leaving: true } });
+    await s.settle();
+    assert.deepEqual(s.calls, [["retracted"]]);
+});
+
+test("it slides back in the kit's fast motion, and not at all with reduced motion", () => {
+    const css = readFileSync(new URL("./CompanionHandle.css.ts", import.meta.url), "utf8");
+    const rules = css.split("export const retract = style(")[1].split("\n});")[0];
+    const curve = `cubic-bezier(${motion.EASE.join(", ")})`.replace(/0\./g, ".");
+    assert.ok(rules.includes(`transform ${String(motion.MOTION_FAST).replace(/^0/, "")}s ${curve}`), rules);
+    assert.match(rules, /\.\.\.quick/);
+});
+
+// #1500: on the way from the middle to the open common settings, the triangle that faces the screen
+// does not take the dock after the usual rest; a triangle the pointer turns to aside still does.
+test("with the common settings open, a pause on the way to them does not take the dock", async context => {
+    const s = await setup(context, { layout: { out: true, edge: "top", x: 290, y: 0, width: 580, height: 290, leaving: false } });
+    const core = s.core();
+    core.props.onPointerEnter({ clientX: 290, clientY: 20 });
+    core.props.onPointerMove({ clientX: 290, clientY: 25 });
+    vi.advanceTimersByTime(200);
+    await s.settle();
+    const card = s.menu();
+    assert.ok(card);
+    setRef(card, { getBoundingClientRect: () => ({ left: 180, top: 81, right: 400, bottom: 277 }) });
+    // At the top edge, unturned, the voice changer faces the screen; the speech is beside it.
+    s.point("main_page.rvc").props.onPointerEnter({ clientX: 290, clientY: 40 });
+    // Longer than the usual rest (AIM_MS, 180 ms).
+    vi.advanceTimersByTime(300);
+    await s.settle();
+    assert.equal(s.dock(), null, "the usual rest is a pause on the way");
+    assert.ok(s.menu());
+    vi.advanceTimersByTime(400);
+    await s.settle();
+    assert.notEqual(s.dock(), null, "a long rest is a choice");
+    // Turned aside, the usual rest docks it.
+    const aside = await setup(context, { layout: { out: true, edge: "top", x: 290, y: 0, width: 580, height: 290, leaving: false } });
+    aside.core().props.onPointerEnter({ clientX: 290, clientY: 25 });
+    vi.advanceTimersByTime(200);
+    await aside.settle();
+    const asideCard = aside.menu();
+    assert.ok(asideCard);
+    setRef(asideCard, { getBoundingClientRect: () => ({ left: 180, top: 81, right: 400, bottom: 277 }) });
+    aside.point("main_page.tts").props.onPointerEnter({ clientX: 325, clientY: 30 });
+    vi.advanceTimersByTime(200);
+    await aside.settle();
+    assert.notEqual(aside.dock(), null);
+});
+
+// #1500: a label gets the room the window has; where one line does not fit, it wraps.
+test("a docked label is given the room it has inside the window", async context => {
+    const s = await setup(context, { layout: { out: true, edge: "top", x: 290, y: 0, width: 580, height: 290, leaving: false } });
+    await s.rest(s.point("main_page.tts"));
+    const dock = s.dock();
+    assert.ok(dock);
+    assert.equal(dock.props["data-side"], "right", "beside the point facing the screen it grows sideways");
+    const left = Number.parseFloat(dock.props.style.left), maxWidth = Number.parseFloat(dock.props.style.maxWidth);
+    assert.ok(Math.abs(left + maxWidth - (580 - hexagram.WINDOW_PAD)) < 0.01, `${left} + ${maxWidth}`);
+    await s.rest(s.core());
+    const card = s.menu();
+    assert.ok(card);
+    assert.equal(card.props.style.maxWidth, "240px");
+    assert.ok(Number.parseFloat(card.props.style.maxHeight) <= 290 - Number.parseFloat(card.props.style.top) - hexagram.WINDOW_PAD + 0.01);
 });

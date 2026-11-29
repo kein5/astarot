@@ -1,18 +1,28 @@
 //! Where the tray companion's hexagram is, changed in one place and numbered (#1352).
 //!
-//! The hexagram goes through four states: off (no window), starting (its window is being made),
-//! in (hidden at its edge) and out (half over the edge, its window shown). Every change takes the
-//! next generation. A window call is asked for at the generation of the change that needs it and
+//! The hexagram goes through five states: off (no window), starting (its window is being made),
+//! in (hidden at its edge), out (half over the edge, its window shown) and leaving (sliding back
+//! behind its edge, its window still shown, #1500). Every change takes the next generation. A window call is asked for at the generation of the change that needs it and
 //! is carried out on the main thread only while that generation is still the latest: a show asked
 //! for before the hexagram went in again, or before it was turned off, does nothing. Before
 //! #1352, on Linux, the show of a hexagram coming out went to the main thread in two hops and
 //! could come after the hide of it going in, which left the hexagram on the screen.
 //!
 //! [`Watch`] decides from the pointer when the hexagram comes out and when it goes in; it holds
-//! only the times the pointer has stayed near the edge or away from the hexagram.
+//! only the times the pointer has stayed near the edge or away from the hexagram, and when the
+//! hexagram began to leave.
+//!
+//! Leaving (#1500): the pointer away from the hexagram for a moment no longer hides its window at
+//! once. The hexagram's page slides it back behind the edge as it came out, then says it has gone
+//! ([`Machine::gone_in`]); the window hides then, or after [`LEAVE_WITHIN`] if the page says
+//! nothing. The pointer coming back onto the window while it leaves brings it out again.
 
 use super::{depth, held_near, inside, near_edge, Edge, Out, Rect, HIDE_AFTER, STAY_MARGIN, STAY_STILL};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long a hexagram that leaves keeps its window before it hides without its page: the page's
+/// slide is 140 ms (MOTION_FAST in src-ui/views/kit/motion.ts).
+pub(super) const LEAVE_WITHIN: Duration = Duration::from_millis(200);
 
 /// A change of the hexagram, by its number.
 pub(super) type Generation = u64;
@@ -29,6 +39,8 @@ pub(super) enum Hexagram {
     In,
     /// On, half over its edge.
     Out(Out),
+    /// On, sliding back behind its edge: its window still shows until the page has drawn it gone.
+    Leaving(Out),
 }
 
 #[derive(Debug, Default)]
@@ -42,14 +54,15 @@ impl Machine {
         self.hexagram
     }
 
-    /// On: its window is made, and it is in or out.
+    /// On: its window is made, and it is in, out or leaving.
     pub(super) fn is_on(&self) -> bool {
-        matches!(self.hexagram, Hexagram::In | Hexagram::Out(_))
+        matches!(self.hexagram, Hexagram::In | Hexagram::Out(_) | Hexagram::Leaving(_))
     }
 
+    /// Where it is on the screen while its window shows: out, or leaving.
     pub(super) fn out(&self) -> Option<Out> {
         match self.hexagram {
-            Hexagram::Out(out) => Some(out),
+            Hexagram::Out(out) | Hexagram::Leaving(out) => Some(out),
             _ => None,
         }
     }
@@ -90,9 +103,32 @@ impl Machine {
         (self.hexagram == Hexagram::In).then(|| self.change(Hexagram::Out(out)))
     }
 
-    /// It goes in: its window is hidden, at the generation answered. Only from out.
+    /// It goes in at once: its window is hidden, at the generation answered. From out or leaving.
     pub(super) fn go_in(&mut self) -> Option<Generation> {
-        matches!(self.hexagram, Hexagram::Out(_)).then(|| self.change(Hexagram::In))
+        matches!(self.hexagram, Hexagram::Out(_) | Hexagram::Leaving(_)).then(|| self.change(Hexagram::In))
+    }
+
+    /// It begins to leave: its page slides it back behind the edge, at the generation answered.
+    /// Only from out.
+    pub(super) fn leave(&mut self) -> Option<Generation> {
+        match self.hexagram {
+            Hexagram::Out(out) => Some(self.change(Hexagram::Leaving(out))),
+            _ => None,
+        }
+    }
+
+    /// The pointer came back while it left: it is out again where it was. Only from leaving.
+    pub(super) fn come_back(&mut self) -> Option<Generation> {
+        match self.hexagram {
+            Hexagram::Leaving(out) => Some(self.change(Hexagram::Out(out))),
+            _ => None,
+        }
+    }
+
+    /// Its page has drawn it gone, or it has taken too long: its window hides, at the generation
+    /// answered. Only while it is leaving.
+    pub(super) fn gone_in(&mut self) -> Option<Generation> {
+        matches!(self.hexagram, Hexagram::Leaving(_)).then(|| self.change(Hexagram::In))
     }
 }
 
@@ -101,25 +137,33 @@ impl Machine {
 pub(super) enum Move {
     Stay,
     ComeOut,
+    /// Away for a moment: it slides back behind the edge.
+    Leave,
+    /// Back on its window while it left: it is out again.
+    ComeBack,
+    /// It hides at once: its edge or its monitor changed, or its page took too long to slide it back.
     GoIn,
 }
 
 /// The pointer's watch: how long it has stayed near the hidden hexagram's edge, or away from the
-/// hexagram that is out.
+/// hexagram that is out, and since when the hexagram has been leaving.
 #[derive(Debug, Default)]
 pub(super) struct Watch {
     near_since: Option<(Instant, f64)>,
     away_since: Option<Instant>,
+    leaving_since: Option<Instant>,
 }
 
 impl Watch {
     /// What the pointer at `cursor` asks, now, of the hexagram at `hexagram`, which hides at `edge`
     /// of the work area `work` at `scale`. Near the edge for a moment it comes out; away from it
-    /// for a moment it goes in, and it goes in at once when its edge or its monitor changed.
+    /// for a moment it leaves, and back on its window while it leaves it comes back. It goes in at
+    /// once when its edge or its monitor changed, or when it has left for [`LEAVE_WITHIN`].
     pub(super) fn decide(&mut self, hexagram: Hexagram, edge: Edge, work: Rect, scale: f64, cursor: (f64, f64), now: Instant) -> Move {
         match hexagram {
             Hexagram::In => {
                 self.away_since = None;
+                self.leaving_since = None;
                 let near = near_edge(edge, work, scale, cursor).then(|| depth(edge, work, cursor));
                 if held_near(near, &mut self.near_since, now, STAY_STILL * scale) {
                     self.near_since = None;
@@ -130,6 +174,7 @@ impl Watch {
             }
             Hexagram::Out(out) => {
                 self.near_since = None;
+                self.leaving_since = None;
                 if out.edge != edge || out.work != work {
                     self.away_since = None;
                     return Move::GoIn;
@@ -141,13 +186,33 @@ impl Watch {
                 match self.away_since {
                     Some(since) if now.duration_since(since) >= HIDE_AFTER => {
                         self.away_since = None;
-                        Move::GoIn
+                        self.leaving_since = Some(now);
+                        Move::Leave
                     }
                     Some(_) => Move::Stay,
                     None => {
                         self.away_since = Some(now);
                         Move::Stay
                     }
+                }
+            }
+            Hexagram::Leaving(out) => {
+                self.near_since = None;
+                self.away_since = None;
+                if out.edge != edge || out.work != work {
+                    self.leaving_since = None;
+                    return Move::GoIn;
+                }
+                if inside(out.rect, cursor, STAY_MARGIN * scale) {
+                    self.leaving_since = None;
+                    return Move::ComeBack;
+                }
+                let since = *self.leaving_since.get_or_insert(now);
+                if now.duration_since(since) >= LEAVE_WITHIN {
+                    self.leaving_since = None;
+                    Move::GoIn
+                } else {
+                    Move::Stay
                 }
             }
             Hexagram::Off | Hexagram::Starting => {
@@ -160,14 +225,13 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{out_rect, COME_OUT_AFTER, WATCH_EVERY};
+    use super::super::{COME_OUT_AFTER, WATCH_EVERY};
     use super::*;
 
     const WORK: Rect = (0, 0, 1920, 1032);
 
     fn out_at(edge: Edge, work: Rect) -> Out {
-        let ((x, y, width, height), (cx, cy)) = out_rect(edge, work, 1.0);
-        Out { edge, work, rect: (x, y, width, height), centre: (x + cx, y + cy), local: (f64::from(cx), f64::from(cy)) }
+        super::super::out_at(edge, work, 1.0)
     }
 
     #[test]
@@ -244,7 +308,7 @@ mod tests {
         assert_eq!(watch.decide(out, Edge::Right, WORK, 1.0, (1800.0, 516.0), then), Move::Stay);
         assert_eq!(watch.decide(out, Edge::Right, WORK, 1.0, (900.0, 516.0), then), Move::Stay);
         assert_eq!(watch.decide(out, Edge::Right, WORK, 1.0, (900.0, 516.0), then + HIDE_AFTER / 2), Move::Stay);
-        assert_eq!(watch.decide(out, Edge::Right, WORK, 1.0, (900.0, 516.0), then + HIDE_AFTER), Move::GoIn);
+        assert_eq!(watch.decide(out, Edge::Right, WORK, 1.0, (900.0, 516.0), then + HIDE_AFTER), Move::Leave);
         // Back on its window before the moment is over: the wait starts again.
         let mut watch = Watch::default();
         assert_eq!(watch.decide(out, Edge::Right, WORK, 1.0, (900.0, 516.0), then), Move::Stay);
@@ -259,6 +323,63 @@ mod tests {
         let out = Hexagram::Out(out_at(Edge::Right, WORK));
         assert_eq!(watch.decide(out, Edge::Left, WORK, 1.0, (1800.0, 516.0), now), Move::GoIn);
         assert_eq!(watch.decide(out, Edge::Right, (1920, 0, 1280, 760), 1.0, (1800.0, 516.0), now), Move::GoIn);
+    }
+
+    // #1500: it slides back behind its edge before its window hides, as it came out.
+    #[test]
+    fn away_for_a_moment_it_leaves_and_its_window_hides_once_its_page_has_drawn_it_gone() {
+        let mut machine = Machine::default();
+        let start = machine.begin_start().unwrap();
+        machine.started(start, true);
+        let out = out_at(Edge::Right, WORK);
+        machine.come_out(out).unwrap();
+        let leaving = machine.leave().unwrap();
+        assert_eq!(machine.hexagram(), Hexagram::Leaving(out));
+        assert!(machine.is_on(), "its commands still work while it leaves");
+        assert_eq!(machine.out(), Some(out), "the panel still opens beside it");
+        assert_eq!(machine.leave(), None, "leaving already");
+        assert_eq!(machine.come_out(out), None, "not from leaving: it comes back");
+        let hidden = machine.gone_in().unwrap();
+        assert!(!machine.is_current(leaving));
+        assert!(machine.is_current(hidden));
+        assert_eq!(machine.hexagram(), Hexagram::In);
+        // Gone in already: a late word of its page changes nothing.
+        assert_eq!(machine.gone_in(), None);
+    }
+
+    #[test]
+    fn the_pointer_back_on_its_window_while_it_leaves_brings_it_out_again() {
+        let mut machine = Machine::default();
+        let start = machine.begin_start().unwrap();
+        machine.started(start, true);
+        let out = out_at(Edge::Top, WORK);
+        machine.come_out(out).unwrap();
+        machine.leave().unwrap();
+        machine.come_back().unwrap();
+        assert_eq!(machine.hexagram(), Hexagram::Out(out));
+        assert_eq!(machine.come_back(), None, "out already");
+        assert_eq!(machine.gone_in(), None, "its page's late word does not hide it once it is out again");
+        // Put away at once (its page opened the main window): from leaving too.
+        machine.leave().unwrap();
+        machine.go_in().unwrap();
+        assert_eq!(machine.hexagram(), Hexagram::In);
+    }
+
+    #[test]
+    fn a_hexagram_that_leaves_comes_back_under_the_pointer_and_hides_on_its_own_after_a_while() {
+        let mut watch = Watch::default();
+        let now = Instant::now();
+        let leaving = Hexagram::Leaving(out_at(Edge::Right, WORK));
+        assert_eq!(watch.decide(leaving, Edge::Right, WORK, 1.0, (900.0, 516.0), now), Move::Stay);
+        assert_eq!(watch.decide(leaving, Edge::Right, WORK, 1.0, (900.0, 516.0), now + LEAVE_WITHIN / 2), Move::Stay);
+        assert_eq!(watch.decide(leaving, Edge::Right, WORK, 1.0, (900.0, 516.0), now + LEAVE_WITHIN), Move::GoIn);
+        // Back on its window before it has gone: it comes back.
+        let mut watch = Watch::default();
+        assert_eq!(watch.decide(leaving, Edge::Right, WORK, 1.0, (900.0, 516.0), now), Move::Stay);
+        assert_eq!(watch.decide(leaving, Edge::Right, WORK, 1.0, (1800.0, 516.0), now + LEAVE_WITHIN / 2), Move::ComeBack);
+        // Its edge changed while it left: it hides at once.
+        let mut watch = Watch::default();
+        assert_eq!(watch.decide(leaving, Edge::Left, WORK, 1.0, (1800.0, 516.0), now), Move::GoIn);
     }
 
     #[test]

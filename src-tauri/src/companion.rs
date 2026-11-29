@@ -54,9 +54,13 @@ const PHRASE_ROW: f64 = 40.0;
 /// (views/companion_handle: OPEN_RADIUS × 1.22).
 const STAR_PLATE: f64 = 71.0;
 /// The window while the hexagram is out, in logical px: beside a left or right edge, and along
-/// a top or bottom edge. Half the hexagram shows; the rest is room for a docked label.
+/// a top or bottom edge. Half the hexagram shows; the rest is room for a docked label. Along a top
+/// or bottom edge the common settings open 81 px from the centre; their card measured 207 px high
+/// in English and 186 px in Japanese in Chromium (on Linux, with the Noto fonts), and was cut off
+/// at 250 and, in English, at 290. At 320 it fits with room to spare for a larger font, and scrolls
+/// should a font need more still (#1500; tests/integration/hexagramLayout.spec.ts).
 const OUT_BESIDE: (f64, f64) = (360.0, 240.0);
-const OUT_ALONG: (f64, f64) = (580.0, 250.0);
+const OUT_ALONG: (f64, f64) = (580.0, 320.0);
 /// How near the edge the pointer must come to bring the hexagram out, how far beyond its
 /// window it may stray, and for how long, before it hides again (logical px).
 const HOT_DEPTH: f64 = 14.0;
@@ -288,6 +292,8 @@ struct Out {
     rect: Rect,
     centre: (i32, i32),
     local: (f64, f64),
+    /// The window's size in CSS px: the page keeps the labels inside it (#1500).
+    size: (f64, f64),
 }
 
 #[derive(Default)]
@@ -545,10 +551,7 @@ fn edge_centre(edge: Edge, work: Rect) -> (i32, i32) {
 /// The window while the hexagram is out, and the hexagram's centre inside it (physical px). The
 /// centre is on the edge, so half the hexagram shows; the window lies on the screen's side.
 fn out_rect(edge: Edge, work: Rect, scale: f64) -> (Rect, (i32, i32)) {
-    let (logical_width, logical_height) = match edge {
-        Edge::Right | Edge::Left => OUT_BESIDE,
-        Edge::Top | Edge::Bottom => OUT_ALONG,
-    };
+    let (logical_width, logical_height) = out_size(edge);
     let (width, height) = ((logical_width * scale).round() as u32, (logical_height * scale).round() as u32);
     let (cx, cy) = edge_centre(edge, work);
     let clamp = |value: i32, start: i32, length: u32, side: u32| value.clamp(start, (start + length as i32 - side as i32).max(start));
@@ -559,6 +562,28 @@ fn out_rect(edge: Edge, work: Rect, scale: f64) -> (Rect, (i32, i32)) {
         Edge::Bottom => (clamp(cx - width as i32 / 2, work.0, work.2, width), cy - height as i32),
     };
     ((x, y, width, height), (cx - x, cy - y))
+}
+
+/// The window's size while the hexagram is out at `edge`, in logical px.
+fn out_size(edge: Edge) -> (f64, f64) {
+    match edge {
+        Edge::Right | Edge::Left => OUT_BESIDE,
+        Edge::Top | Edge::Bottom => OUT_ALONG,
+    }
+}
+
+/// The hexagram out at `edge` of the work area `work` at `scale`: its window, its centre on the
+/// screen and inside the window, and the window's size in CSS px.
+fn out_at(edge: Edge, work: Rect, scale: f64) -> Out {
+    let ((x, y, width, height), (cx, cy)) = out_rect(edge, work, scale);
+    Out {
+        edge,
+        work,
+        rect: (x, y, width, height),
+        centre: (x + cx, y + cy),
+        local: (f64::from(cx) / scale, f64::from(cy) / scale),
+        size: out_size(edge),
+    }
 }
 
 /// The pointer is near enough to the hidden hexagram to bring it out: within a strip along
@@ -729,6 +754,14 @@ fn hide_in(app: &AppHandle, generation: Generation) {
     }
 }
 
+/// Tells the hexagram's page that where it is changed (it began to leave, or came back), for the
+/// change at `generation`: its window stays as it is, and the page reads its layout again.
+fn tell_handle(app: &AppHandle, generation: Generation) {
+    if is_current(app, generation) {
+        let _ = app.emit_to(HANDLE, "companion-handle-changed", ());
+    }
+}
+
 /// Whether a window call asked for at `generation` is for the latest change.
 fn is_current(app: &AppHandle, generation: Generation) -> bool {
     app.state::<Companion>().lock().is_ok_and(|state| state.hexagram.is_current(generation))
@@ -877,15 +910,23 @@ fn look(app: &AppHandle, watch: &mut Watch, round: u32) {
         (state.hexagram.hexagram(), pick(&state.displays, &monitor).map(|display| (display.work, display.scale)))
     }) else { return };
     let Some((work, scale)) = place else { return };
-    match watch.decide(hexagram, edge, work, scale, (cursor.x, cursor.y), Instant::now()) {
+    let decided = watch.decide(hexagram, edge, work, scale, (cursor.x, cursor.y), Instant::now());
+    match decided {
         Move::Stay => {}
         Move::ComeOut => {
-            let ((x, y, width, height), (cx, cy)) = out_rect(edge, work, scale);
-            let out = Out { edge, work, rect: (x, y, width, height), centre: (x + cx, y + cy),
-                local: (f64::from(cx) / scale, f64::from(cy) / scale) };
+            let out = out_at(edge, work, scale);
             let generation = app.state::<Companion>().lock().ok().and_then(|mut state| state.hexagram.come_out(out));
             if let Some(generation) = generation {
                 show_out(app, generation, out);
+            }
+        }
+        // It slides back behind its edge, or out again, on its page; its window stays shown (#1500).
+        Move::Leave | Move::ComeBack => {
+            let generation = app.state::<Companion>().lock().ok().and_then(|mut state| {
+                if matches!(decided, Move::Leave) { state.hexagram.leave() } else { state.hexagram.come_back() }
+            });
+            if let Some(generation) = generation {
+                tell_handle(app, generation);
             }
         }
         Move::GoIn => {
@@ -1423,14 +1464,18 @@ pub fn companion_monitors(window: WebviewWindow) -> Result<Vec<MonitorInfo>, Str
     Ok(monitor_infos(&read_displays(window.app_handle())?))
 }
 
-/// What the hexagram page draws: whether it is out, at which edge, and where its centre is
-/// inside the window (CSS px).
+/// What the hexagram page draws: whether it is out, at which edge, where its centre is inside the
+/// window and the window's size (CSS px), and whether it is leaving, sliding back behind its edge
+/// (#1500).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HandleLayout {
     out: bool,
     edge: &'static str,
     x: f64,
     y: f64,
+    width: f64,
+    height: f64,
+    leaving: bool,
 }
 
 #[tauri::command]
@@ -1443,10 +1488,26 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<Companion>) -
         Edge::Top => "top",
         Edge::Bottom => "bottom",
     };
+    let shown = |out: Out, leaving: bool| HandleLayout {
+        out: true, edge: name(out.edge), x: out.local.0, y: out.local.1, width: out.size.0, height: out.size.1, leaving,
+    };
     Ok(match hexagram {
-        Hexagram::Out(out) => HandleLayout { out: true, edge: name(out.edge), x: out.local.0, y: out.local.1 },
-        _ => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0 },
+        Hexagram::Out(out) => shown(out, false),
+        Hexagram::Leaving(out) => shown(out, true),
+        _ => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false },
     })
+}
+
+/// The hexagram's page has slid it back behind its edge (#1500): its window hides now. Said late,
+/// after it came out again or hid on its own, it changes nothing.
+#[tauri::command]
+pub fn companion_handle_retracted(window: WebviewWindow, state: State<Companion>) -> Result<(), String> {
+    sender(&window, &[HANDLE])?;
+    let generation = state.lock()?.hexagram.gone_in();
+    if let Some(generation) = generation {
+        hide_in(window.app_handle(), generation);
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -1596,7 +1657,11 @@ mod tests {
         }
         // Beside a side edge the window is the narrow one; along a top or bottom edge, the wide one.
         assert_eq!(out_rect(Edge::Right, WORK, 1.0).0, (1920 - 360, 516 - 120, 360, 240));
-        assert_eq!(out_rect(Edge::Bottom, WORK, 1.0).0, (960 - 290, 1032 - 250, 580, 250));
+        // Along a top or bottom edge it is tall enough for the common settings' card (#1500).
+        assert_eq!(out_rect(Edge::Bottom, WORK, 1.0).0, (960 - 290, 1032 - 320, 580, 320));
+        // The page is told the window's size in CSS px, to keep the labels inside it.
+        assert_eq!(out_at(Edge::Top, WORK, 1.25).size, OUT_ALONG);
+        assert_eq!(out_at(Edge::Left, WORK, 1.5).size, OUT_BESIDE);
     }
 
     #[test]
