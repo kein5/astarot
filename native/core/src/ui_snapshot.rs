@@ -453,6 +453,8 @@ mod tests {
     #[test]
     fn a_label_is_one_line_cut_with_an_ellipsis() {
         assert_eq!(saved_phrase_label(" a \n b ", 80), "a b");
+        // Any white space, the ideographic space among it, as the UI's label took it (#445).
+        assert_eq!(saved_phrase_label("  こんにちは \u{3000} はじめまして ", 80), "こんにちは はじめまして");
         assert_eq!(saved_phrase_label("abcdef", 4), "abc…");
         assert_eq!(saved_phrase_label("ab cdef", 4), "ab…");
         assert_eq!(saved_phrase_label("あいう", 3), "あいう");

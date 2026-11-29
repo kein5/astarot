@@ -3,13 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
 import { windowContext, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
 import { useIsBackendReady, useNotificationStatus, useWindow } from "@logics_common";
-import { useAppearance, useExperimentalFeature, useSavedPhrases, useTrayCompanion } from "@logics_configs";
+import { useTrayCompanion } from "@logics_configs";
 import { useMainFunction } from "@logics_main";
 import { useBackendStartup } from "../../../logics/common/useBackendStartup";
 import { useTranscriptionConsent } from "../../../logics/transcription/useTranscriptionConsent";
 import { useTranslationSetup } from "../../../logics/translation/useTranslationSetup";
 import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
-import { companionStatus, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
+import { companionReport, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
@@ -30,16 +30,10 @@ const showMain = () => invoke("companion_show_main").catch(error => console.erro
 // setting as the core holds it: the shell turns it on and off (src-tauri/src/companion.rs, #1352).
 export const CompanionController = () => {
     const { t, i18n } = useI18n();
-    // The hexagram's edge, monitor and hint, which the tray, the panel and the hexagram save here.
-    const { currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
-        setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useTrayCompanion();
-    const { currentTheme } = useAppearance();
-    const savedTheme = JSON.stringify(currentTheme?.data ?? null);
-    // The saved phrases the panel offers (#445), while their experimental feature is on: their words
-    // change only in the settings.
-    const { currentSavedPhrases } = useSavedPhrases();
-    const phrasesOn = useExperimentalFeature("saved_phrases");
-    const savedPhrases = JSON.stringify(phrasesOn ? currentSavedPhrases?.data ?? null : null);
+    // The hexagram's edge, monitor and hint, which the tray, the panel and the hexagram save here. The
+    // panel and the hexagram read them, the theme, the UI language and the saved phrases from the
+    // core (src-tauri/src/ui_state.rs, #1352); this window reports only the switches and the words.
+    const { setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown } = useTrayCompanion();
     const { currentIsBackendReady } = useIsBackendReady();
     const main = useMainFunction();
     const { asyncQuitApp } = useWindow();
@@ -146,14 +140,11 @@ export const CompanionController = () => {
     const { currentTranscriptionSendStatus: mic, currentTranslationStatus: translation,
         currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;
     useEffect(() => {
-        invoke("companion_publish", { status: companionStatus({
-            ready: currentIsBackendReady.data, mic, translation, listening, ocr, tts: voiceStates.tts, rvc: voiceStates.rvc,
-            // The settings came with the backend's start, so until it is ready the hint is not known.
-            blocked, edge: edge?.data, monitor: monitor?.data, hinted: currentIsBackendReady.data === true ? hinted?.data : undefined,
-            theme: JSON.parse(savedTheme), phrases: JSON.parse(savedPhrases), language: i18n.language, t,
+        invoke("companion_publish", { report: companionReport({
+            mic, translation, listening, ocr, tts: voiceStates.tts, rvc: voiceStates.rvc, blocked, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
-    }, [currentIsBackendReady.data, mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, voiceStates, blockedKey, edge?.data, monitor?.data, hinted?.data, savedTheme, savedPhrases, i18n.language, t]);
+    }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
+        ocr?.data, ocr?.state, voiceStates, blockedKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

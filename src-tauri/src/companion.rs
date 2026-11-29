@@ -75,7 +75,6 @@ const PANEL_GAP: f64 = 10.0;/// A click on the tray icon first takes the focus f
 const REOPEN_GUARD: Duration = Duration::from_millis(400);
 const MAX_ACTIONS: usize = 8;
 const MAX_LABEL: usize = 80;
-const MAX_MONITOR_NAME: usize = 256;
 /// How often the list of monitors is read again, in rounds of the pointer watch (two seconds).
 const DISPLAYS_EVERY: u32 = 25;
 const LANGUAGES: [&str; 5] = ["en", "ja", "ko", "zh-Hans", "zh-Hant"];
@@ -157,83 +156,67 @@ fn default_missing_label() -> String {
 
 /// A saved phrase the panel offers (#445): its slot and its words on one line, as the user wrote
 /// them in the settings.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhraseButton {
     id: String,
     label: String,
 }
 
-/// What the panel and the hexagram read ([`status_now`]): the main window's report of the switches
-/// and the menu's words, with the core's settings and readiness. No captions.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+/// What the main window reports (#1352): the six main switches as its main page shows them, and
+/// the words of the menu in the UI language. Only it works them out; everything else the panel,
+/// the hexagram and the tray show is the core's ([`status_of`]).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Report {
+    mic: Switch,
+    translation: Switch,
+    listening: Switch,
+    ocr: Switch,
+    tts: Switch,
+    rvc: Switch,
+    menu: MenuLabels,
+}
+
+/// What the panel and the hexagram read ([`status_now`]): the main window's [`Report`], with the
+/// core's settings and readiness. No captions.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Status {
     /// The backend is running and the switches can be used.
     ready: bool,
     mic: Switch,
     translation: Switch,
     /// The other four main switches, which the handle's hexagram also shows.
-    #[serde(default)]
     listening: Switch,
-    #[serde(default)]
     ocr: Switch,
-    #[serde(default)]
     tts: Switch,
-    #[serde(default)]
     rvc: Switch,
     language: String,
     menu: MenuLabels,
     /// The screen edge the hexagram hides at (TRAY_COMPANION_EDGE).
-    #[serde(default = "default_edge")]
     edge: String,
     /// The monitor it shows on, by the system's name for it; empty for the primary monitor
     /// (TRAY_COMPANION_MONITOR).
-    #[serde(default)]
     monitor: String,
-    /// Whether the hexagram has told that the wheel turns it (TRAY_COMPANION_WHEEL_HINT_SHOWN);
-    /// none until the main window has the setting (#536).
-    #[serde(default)]
+    /// Whether the hexagram has told that the wheel turns it (TRAY_COMPANION_WHEEL_HINT_SHOWN, #536).
     hinted: Option<bool>,
     /// The app's theme (#965, #1105), for the control panel; none means the default theme.
-    #[serde(default)]
     theme: Option<crate::quick_chat::ThemeSetting>,
-    /// The saved phrases with words in them, in their order (#445). A main window of an earlier
-    /// build sends none.
-    #[serde(default)]
+    /// The saved phrases with words in them, in their order (#445).
     phrases: Vec<PhraseButton>,
 }
 
-fn default_edge() -> String {
-    "right".into()
-}
-
-impl Default for Status {
+impl Default for MenuLabels {
     fn default() -> Self {
         Self {
-            ready: false,
-            mic: Switch::default(),
-            translation: Switch::default(),
-            listening: Switch::default(),
-            ocr: Switch::default(),
-            tts: Switch::default(),
-            rvc: Switch::default(),
-            language: "en".into(),
-            edge: default_edge(),
-            monitor: String::new(),
-            hinted: None,
-            theme: None,
-            phrases: Vec::new(),
-            menu: MenuLabels {
-                start: "Start recognition".into(),
-                stop: "Stop recognition".into(),
-                panel: "Open control panel".into(),
-                main: "Open ASTAROT".into(),
-                settings: default_settings_label(),
-                quit: "Quit".into(),
-                monitor: default_monitor_label(),
-                primary: default_primary_label(),
-                display: default_display_label(),
-                missing: default_missing_label(),
-            },
+            start: "Start recognition".into(),
+            stop: "Stop recognition".into(),
+            panel: "Open control panel".into(),
+            main: "Open ASTAROT".into(),
+            settings: default_settings_label(),
+            quit: "Quit".into(),
+            monitor: default_monitor_label(),
+            primary: default_primary_label(),
+            display: default_display_label(),
+            missing: default_missing_label(),
         }
     }
 }
@@ -246,31 +229,11 @@ fn valid_label(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= MAX_LABEL && !value.chars().any(char::is_control)
 }
 
-/// At most one button per slot, each a slot of [`PHRASES`] with a label.
-fn valid_phrases(phrases: &[PhraseButton]) -> bool {
-    let mut seen = std::collections::HashSet::new();
-    phrases.len() <= PHRASES.len()
-        && phrases.iter().all(|phrase| PHRASES.contains(&phrase.id.as_str()) && seen.insert(phrase.id.as_str()) && valid_label(&phrase.label))
-}
-
-fn validate(status: &Status) -> Result<(), String> {
-    let menu = &status.menu;
-    if !LANGUAGES.contains(&status.language.as_str())
-        || Edge::parse(&status.edge).is_none()
-        || status.monitor.chars().count() > MAX_MONITOR_NAME
-        || status.monitor.chars().any(char::is_control)
-        || !status
-            .theme
-            .as_ref()
-            .is_none_or(crate::quick_chat::ThemeSetting::is_valid)
-        || !valid_phrases(&status.phrases)
-        || ![&menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display, &menu.missing]
-            .iter()
-            .all(|label| valid_label(label))
-    {
-        return Err("companion_invalid".into());
-    }
-    Ok(())
+/// A report whose menu has a word that is empty, too long or more than one line is refused.
+fn validate(report: &Report) -> Result<(), String> {
+    let menu = &report.menu;
+    let labels = [&menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display, &menu.missing];
+    if labels.iter().all(|label| valid_label(label)) { Ok(()) } else { Err("companion_invalid".into()) }
 }
 
 /// The companion's one state: what the main window reported, what waits for it, the panel, the
@@ -278,7 +241,8 @@ fn validate(status: &Status) -> Result<(), String> {
 /// window call that waits for the main thread.
 #[derive(Default)]
 struct Inner {
-    status: Status,
+    /// What the main window reported last.
+    report: Report,
     actions: VecDeque<String>,
     panel_hidden_at: Option<Instant>,
     tray: Option<tray::Items>,
@@ -321,22 +285,30 @@ impl Companion {
     }
 }
 
-/// What the panel, the hexagram and the tray show now: `reported`, the main window's switches and
+/// What the panel, the hexagram and the tray show now: `report`, the main window's switches and
 /// words, with the settings and the readiness of the core's snapshot (`ui_state`, #1352).
-fn status_of(reported: &Status, slices: &astarot_core::ui_snapshot::Slices) -> Status {
-    let mut status = reported.clone();
+fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Status {
     let language = slices.appearance.language.as_str();
-    status.ready = slices.status.ready;
-    status.language = if LANGUAGES.contains(&language) { language.into() } else { "en".into() };
-    status.theme = slices.appearance.theme.clone();
-    status.edge = slices.companion.edge.clone();
-    status.monitor = slices.companion.monitor.clone();
-    status.hinted = Some(slices.companion.wheel_hint_shown);
-    status.phrases = slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect();
-    status
+    let Report { mic, translation, listening, ocr, tts, rvc, menu } = report.clone();
+    Status {
+        ready: slices.status.ready,
+        mic,
+        translation,
+        listening,
+        ocr,
+        tts,
+        rvc,
+        language: if LANGUAGES.contains(&language) { language.into() } else { "en".into() },
+        menu,
+        edge: slices.companion.edge.clone(),
+        monitor: slices.companion.monitor.clone(),
+        hinted: Some(slices.companion.wheel_hint_shown),
+        theme: slices.appearance.theme.clone(),
+        phrases: slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect(),
+    }
 }
 
-fn status_now<R: Runtime, M: Manager<R>>(manager: &M, reported: &Status) -> Status {
+fn status_now<R: Runtime, M: Manager<R>>(manager: &M, reported: &Report) -> Status {
     crate::ui_state::with_slices(manager, |slices| status_of(reported, slices))
 }
 
@@ -353,7 +325,7 @@ fn place_now<R: Runtime, M: Manager<R>>(manager: &M) -> (Edge, String) {
 pub(crate) fn snapshot_changed(app: &AppHandle) {
     want(app, crate::ui_state::with_slices(app, |slices| slices.companion.hexagram));
     let reported = match app.state::<Companion>().lock() {
-        Ok(state) => state.status.clone(),
+        Ok(state) => state.report.clone(),
         Err(_) => return,
     };
     tray::refresh(app, &status_now(app, &reported));
@@ -1029,8 +1001,7 @@ mod tray {
 
     pub fn install(app: &AppHandle) -> tauri::Result<Items> {
         // The main window sends the words in the UI language once it has the settings.
-        let labels = app.state::<Companion>().lock().map(|inner| inner.status.menu.clone())
-            .unwrap_or_else(|_| Status::default().menu);
+        let labels = app.state::<Companion>().lock().map(|inner| inner.report.menu.clone()).unwrap_or_default();
         // Until the backend is ready there is nothing to start.
         let toggle = MenuItem::with_id(app, "toggle", &labels.start, false, None::<&str>)?;
         // The panel opens in every run; the monitor item is the hexagram's, usable while it is on.
@@ -1130,7 +1101,7 @@ mod tray {
                 // The names behind the items made below: a click reads them by the item's index.
                 items.names = names;
                 let monitors = items.monitors.clone();
-                (monitors, inner.status.menu.clone(), inner.displays.clone())
+                (monitors, inner.report.menu.clone(), inner.displays.clone())
             };
             let using = pick(&displays, &wanted).map(|display| display.name.clone());
             if let Ok(old) = monitors.items() {
@@ -1206,17 +1177,15 @@ mod tray {
     }
 }
 
-/// The main window reports the switches and the words of the panel and the tray. The tray icon and
-/// the panel are there whether or not the hexagram is on, so this is taken either way. The
-/// settings and the readiness it reports too are read from the core's snapshot instead
-/// ([`status_now`]).
+/// The main window reports the switches and the words of the panel and the tray ([`Report`]). The
+/// tray icon and the panel are there whether or not the hexagram is on, so this is taken either way.
 #[tauri::command]
-pub fn companion_publish(window: WebviewWindow, state: State<Companion>, status: Status) -> Result<(), String> {
+pub fn companion_publish(window: WebviewWindow, state: State<Companion>, report: Report) -> Result<(), String> {
     from_main(window.label())?;
-    validate(&status)?;
-    state.lock()?.status = status.clone();
+    validate(&report)?;
+    state.lock()?.report = report.clone();
     let app = window.app_handle();
-    tray::refresh(app, &status_now(app, &status));
+    tray::refresh(app, &status_now(app, &report));
     // The panel or the handle may not exist yet: they read the state when they open.
     let _ = app.emit_to(PANEL, "companion-changed", ());
     let _ = app.emit_to(HANDLE, "companion-changed", ());
@@ -1338,7 +1307,7 @@ mod linux_tray {
 #[tauri::command]
 pub fn companion_status(window: WebviewWindow, state: State<Companion>) -> Result<Status, String> {
     sender(&window, &[PANEL, HANDLE])?;
-    let reported = state.lock()?.status.clone();
+    let reported = state.lock()?.report.clone();
     Ok(status_now(window.app_handle(), &reported))
 }
 
@@ -1465,10 +1434,9 @@ mod tests {
             "THEME": {"preset": "midnight", "custom": {"base": "#14203a", "accent": "#6ea8fe"}},
             "SAVED_PHRASES": {"saved_phrase_2": {"text": "またね"}}, "EXPERIMENTAL_FEATURES": {"saved_phrases": true}}"##);
         let mut slices = saved.ui_slices().clone();
-        // The main window's report, made before it had the settings.
-        let mut reported = Status::default();
+        // The main window's report: the switches and the menu's words.
+        let mut reported = Report::default();
         reported.mic.on = true;
-        reported.ready = true;
         reported.menu.quit = "終了".into();
         let status = status_of(&reported, &slices);
         assert!(status.mic.on, "the switches are the main window's");
@@ -1478,7 +1446,7 @@ mod tests {
         assert_eq!(status.hinted, Some(true));
         assert_eq!(status.theme.map(|theme| theme.preset), Some("midnight".into()));
         assert_eq!(status.phrases, vec![PhraseButton { id: "saved_phrase_2".into(), label: "またね".into() }]);
-        assert!(validate(&status_of(&reported, &slices)).is_ok());
+        assert!(validate(&reported).is_ok());
         slices.status.ready = true;
         slices.appearance.language = "fr".into();
         let status = status_of(&reported, &slices);
@@ -1534,20 +1502,20 @@ mod tests {
     }
 
     #[test]
-    fn a_status_with_odd_words_is_refused() {
-        assert!(validate(&Status::default()).is_ok());
-        let cases: Vec<Box<dyn Fn(&mut Status)>> = vec![
-            Box::new(|s| s.language = "fr".into()),
-            Box::new(|s| s.menu.start = " ".into()),
-            Box::new(|s| s.menu.quit = "a\nb".into()),
-            Box::new(|s| s.menu.panel = "あ".repeat(MAX_LABEL + 1)),
+    fn a_report_with_odd_words_is_refused() {
+        assert!(validate(&Report::default()).is_ok());
+        let cases: Vec<Box<dyn Fn(&mut Report)>> = vec![
+            Box::new(|r| r.menu.start = " ".into()),
+            Box::new(|r| r.menu.quit = "a\nb".into()),
+            Box::new(|r| r.menu.panel = "あ".repeat(MAX_LABEL + 1)),
+            Box::new(|r| r.menu.missing = String::new()),
         ];
         for change in cases {
-            let mut status = Status::default();
-            change(&mut status);
-            assert_eq!(validate(&status), Err("companion_invalid".into()));
+            let mut report = Report::default();
+            change(&mut report);
+            assert_eq!(validate(&report), Err("companion_invalid".into()));
         }
-        let mut long = Status::default();
+        let mut long = Report::default();
         long.menu.main = "あ".repeat(MAX_LABEL);
         assert!(validate(&long).is_ok());
     }
@@ -1627,48 +1595,19 @@ mod tests {
     }
 
     #[test]
-    fn a_status_names_one_of_the_four_edges() {
-        for edge in ["right", "left", "top", "bottom"] {
-            let mut status = Status::default();
-            status.edge = edge.into();
-            assert!(validate(&status).is_ok(), "{edge}");
-        }
-        let mut status = Status::default();
-        status.edge = "middle".into();
-        assert_eq!(validate(&status), Err("companion_invalid".into()));
-        // A main window that reports no edge yet means the default, the right one.
-        let value = serde_json::to_value(Status::default()).unwrap();
-        let mut older = value.as_object().unwrap().clone();
-        older.remove("edge");
-        let read: Status = serde_json::from_value(serde_json::Value::Object(older)).unwrap();
-        assert_eq!(read.edge, "right");
-    }
-
-    #[test]
-    fn a_greyed_out_switch_reaches_the_panel_and_an_older_report_means_none() {
-        // The panel and the hexagram read the status back through companion_status.
-        let mut status = Status::default();
-        status.ocr.blocked = true;
-        let value = serde_json::to_value(&status).unwrap();
-        assert_eq!(value["ocr"]["blocked"], true);
-        assert_eq!(serde_json::from_value::<Status>(value.clone()).unwrap(), status);
-        // A switch reported before the field existed.
-        let mut older = value;
-        older["ocr"].as_object_mut().unwrap().remove("blocked");
-        assert!(!serde_json::from_value::<Status>(older).unwrap().ocr.blocked);
-    }
-
-    #[test]
-    fn the_wheel_hint_reaches_the_hexagram_and_an_older_report_leaves_it_unknown() {
-        // #536: the hexagram tells of the wheel only when the main window says it has not yet.
-        let mut status = Status::default();
-        status.hinted = Some(false);
-        let value = serde_json::to_value(&status).unwrap();
-        assert_eq!(value["hinted"], false);
-        assert_eq!(serde_json::from_value::<Status>(value.clone()).unwrap(), status);
-        let mut older = value.as_object().unwrap().clone();
-        older.remove("hinted");
-        assert_eq!(serde_json::from_value::<Status>(serde_json::Value::Object(older)).unwrap().hinted, None);
+    fn a_greyed_out_switch_reaches_the_panel_and_one_not_said_is_not() {
+        // The panel and the hexagram read the switches back through companion_status.
+        let mut report = Report::default();
+        report.ocr.blocked = true;
+        let read: Report = serde_json::from_value(serde_json::json!({
+            "mic": { "on": false }, "translation": { "on": true, "pending": true },
+            "listening": { "on": false }, "ocr": { "on": false, "blocked": true }, "tts": { "on": false }, "rvc": { "on": false },
+            "menu": serde_json::to_value(&report.menu).unwrap(),
+        })).unwrap();
+        assert!(read.ocr.blocked);
+        assert!(!read.mic.blocked && read.translation.pending, "a field not said is false");
+        let status = status_of(&read, &astarot_core::ui_snapshot::Slices::default());
+        assert_eq!(serde_json::to_value(&status).unwrap()["ocr"]["blocked"], true);
         assert!(ACTIONS.contains(&"wheel_hint_seen"));
     }
 
@@ -1690,76 +1629,11 @@ mod tests {
     }
 
     #[test]
-    fn a_status_offers_each_saved_phrase_once_with_words_on_one_line() {
-        // #445: the panel's buttons send the slot's phrase; the label is what the button shows.
-        let phrase = |id: &str, label: &str| PhraseButton { id: id.into(), label: label.into() };
-        let mut status = Status::default();
-        status.phrases = vec![phrase("saved_phrase_1", "こんにちは"), phrase("saved_phrase_8", &"あ".repeat(MAX_LABEL))];
-        assert!(validate(&status).is_ok());
-        for phrases in [
-            vec![phrase("saved_phrase_9", "x")],
-            vec![phrase("toggle_mic", "x")],
-            vec![phrase("saved_phrase_1", "x"), phrase("saved_phrase_1", "y")],
-            vec![phrase("saved_phrase_2", " ")],
-            vec![phrase("saved_phrase_2", "a\nb")],
-            vec![phrase("saved_phrase_2", &"あ".repeat(MAX_LABEL + 1))],
-        ] {
-            status.phrases = phrases;
-            assert_eq!(validate(&status), Err("companion_invalid".into()), "{:?}", status.phrases);
-        }
-        // A main window of an earlier build reports none.
-        let mut older = serde_json::to_value(Status::default()).unwrap().as_object().unwrap().clone();
-        older.remove("phrases");
-        assert!(serde_json::from_value::<Status>(serde_json::Value::Object(older)).unwrap().phrases.is_empty());
+    fn each_saved_phrase_makes_the_panel_taller_and_is_not_a_switch() {
+        // #445: the panel's buttons send the slot's phrase; the core gives the buttons (ui_state).
         assert!(PHRASES.iter().all(|id| !ACTIONS.contains(id)));
         // Each phrase makes the panel taller; without one it keeps the switches' height.
         assert_eq!(panel_height(0), PANEL_SIZE.1);
         assert_eq!(panel_height(2), PANEL_SIZE.1 + PHRASES_HEADING + 2.0 * PHRASE_ROW);
-    }
-
-    #[test]
-    fn a_status_names_a_monitor_without_control_characters() {
-        let mut status = Status::default();
-        status.monitor = "\\\\.\\DISPLAY2".into();
-        assert!(validate(&status).is_ok());
-        status.monitor = "a\nb".into();
-        assert_eq!(validate(&status), Err("companion_invalid".into()));
-        status.monitor = "x".repeat(MAX_MONITOR_NAME + 1);
-        assert_eq!(validate(&status), Err("companion_invalid".into()));
-    }
-
-    #[test]
-    fn the_selected_theme_reaches_the_panel_and_invalid_values_are_rejected() {
-        let mut status = Status::default();
-        status.theme = Some(crate::quick_chat::ThemeSetting {
-            preset: "custom".into(),
-            custom: crate::quick_chat::ThemeColors {
-                base: "#10272b".into(),
-                accent: "#3fc8c2".into(),
-            },
-        });
-        assert!(validate(&status).is_ok());
-        let value = serde_json::to_value(&status).unwrap();
-        assert_eq!(serde_json::from_value::<Status>(value.clone()).unwrap(), status);
-        // An older report without a theme field means the default theme.
-        let mut older = value.as_object().unwrap().clone();
-        older.remove("theme");
-        assert_eq!(serde_json::from_value::<Status>(serde_json::Value::Object(older)).unwrap().theme, None);
-        status.theme = Some(crate::quick_chat::ThemeSetting {
-            preset: "bad preset".into(),
-            custom: crate::quick_chat::ThemeColors {
-                base: "#10272b".into(),
-                accent: "#3fc8c2".into(),
-            },
-        });
-        assert_eq!(validate(&status), Err("companion_invalid".into()));
-        status.theme = Some(crate::quick_chat::ThemeSetting {
-            preset: "custom".into(),
-            custom: crate::quick_chat::ThemeColors {
-                base: "#123".into(),
-                accent: "#3fc8c2".into(),
-            },
-        });
-        assert_eq!(validate(&status), Err("companion_invalid".into()));
     }
 }
