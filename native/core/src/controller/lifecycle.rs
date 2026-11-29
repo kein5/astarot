@@ -48,7 +48,7 @@ impl Core {
         self.notify("initialization_progress", json!(1));
 
         let weight = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
-        let available = (self.services().translation_weight_available)(&weight)
+        let available = (self.services().translation.weight_available)(&weight)
             || super::translation::default_weight_available(config.environment(), &weight);
         self.set_translation_available(available);
         let uses_local = config.get("SELECTED_TRANSLATION_ENGINES")[config.get_str("SELECTED_TAB_NO")] == "CTranslate2";
@@ -93,7 +93,7 @@ impl Core {
             let present = if *candidate == weight {
                 available
             } else {
-                (self.services().translation_weight_available)(candidate)
+                (self.services().translation.weight_available)(candidate)
                     || super::translation::default_weight_available(config.environment(), candidate)
             };
             weights.insert(candidate.clone(), json!(present));
@@ -231,7 +231,7 @@ impl Core {
 
     /// Work after the endpoints opened.
     pub fn after_init(self: &std::sync::Arc<Self>) {
-        if self.services().retire_legacy_translation_weights {
+        if self.services().translation.retire_legacy_weights {
             self.retire_legacy_translation_weights();
         }
         self.start_speech_servers_at_launch();

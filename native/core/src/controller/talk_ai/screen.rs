@@ -150,7 +150,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if current.screen.is_some() {
         return Reply::conflict("talk_screen_already_running");
     }
-    if data["consent"]["screen"] != true || data["destination"] != core.services().talk_cloud_url {
+    if data["consent"]["screen"] != true || data["destination"] != core.services().talk_ai.cloud_url {
         return invalid("talk_consent_required");
     }
     if data["indicator_visible"] != true {
@@ -171,7 +171,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     drop(current);
     let weak_talk = Arc::downgrade(talk);
     let worker_state = Arc::clone(state);
-    let factory = Arc::clone(&core.services().talk_screen);
+    let factory = Arc::clone(&core.services().talk_ai.screen);
     let settings = Settings::load(core);
     let worker = std::thread::Builder::new()
         .name("talk-ai-screen".into())
