@@ -103,3 +103,29 @@ fn the_specification_s_codes_come_first_in_its_order() {
     assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the others");
     assert_eq!(UiErrorCode::ALL[0].as_str(), "OVERLAY_RUNTIME_FAILED");
 }
+
+#[test]
+fn the_categories_and_severities_have_the_names_of_the_specification() {
+    use astarot_error_codes::{Category, Severity};
+    let categories = [
+        (Category::Auth, "auth"),
+        (Category::Connection, "connection"),
+        (Category::Device, "device"),
+        (Category::General, "general"),
+        (Category::Model, "model"),
+        (Category::ObsBrowserSource, "obs_browser_source"),
+        (Category::Ocr, "ocr"),
+        (Category::Transcription, "transcription"),
+        (Category::Translation, "translation"),
+        (Category::Validation, "validation"),
+        (Category::Vrc, "vrc"),
+        (Category::Websocket, "websocket"),
+        (Category::Weight, "weight"),
+    ];
+    for (category, name) in categories {
+        assert_eq!(category.as_str(), name);
+    }
+    for (severity, name) in [(Severity::Warning, "warning"), (Severity::Error, "error"), (Severity::Critical, "critical")] {
+        assert_eq!(severity.as_str(), name);
+    }
+}

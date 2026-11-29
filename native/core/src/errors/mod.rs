@@ -128,3 +128,56 @@ pub fn refusal_status(code: &str) -> u16 {
         .and_then(|known| known.metadata().status_class.http_status())
         .unwrap_or(400)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_codes_of_the_full_body_are_those_of_the_table_in_its_order() {
+        let listed: Vec<UiErrorCode> = codes().collect();
+        assert_eq!(listed.len(), 115, "the codes of docs/spec/reference/error-codes.md");
+        assert_eq!(listed[0], UiErrorCode::OverlayRuntimeFailed);
+        assert!(listed.iter().all(|code| code.body().is_some()));
+        assert!(listed.windows(2).all(|pair| (pair[0] as usize) < (pair[1] as usize)), "in the table's order");
+    }
+
+    #[test]
+    fn a_reply_has_its_code_s_body_and_only_a_failure_is_a_usage_event() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = Arc::clone(&seen);
+        // Its own hook, taken away again: the other tests of this binary may report too.
+        let id = register_report_hook(Arc::new(move |code| sink.lock().unwrap().push(code.to_string())));
+        let expected = ErrorReply::new(UiErrorCode::VadUnavailable, json!(false)).details(json!({ "reason": "x" })).message("custom").into_body();
+        let failed = ErrorReply::new(UiErrorCode::AuthDeeplFailed, Value::Null).into_body();
+        report_failure(Area::Tts, "output_failed");
+        report_failure(Area::Tts, "free text");
+        unregister_report_hook(id);
+        assert_eq!(
+            expected,
+            json!({ "error_code": "VAD_UNAVAILABLE", "message": "custom", "data": false, "details": { "reason": "x" }, "category": "transcription", "severity": "warning" })
+        );
+        let body = UiErrorCode::AuthDeeplFailed.body().unwrap();
+        assert_eq!(failed["message"], body.default_message);
+        assert_eq!((failed["category"].as_str(), failed["severity"].as_str()), (Some(body.category.as_str()), Some(body.severity.as_str())));
+        let seen = seen.lock().unwrap();
+        assert!(seen.contains(&"AUTH_DEEPL_FAILED".to_string()) && seen.contains(&"output_failed".to_string()), "{seen:?}");
+        assert!(!seen.iter().any(|code| code == "VAD_UNAVAILABLE" || code == "free text"), "{seen:?}");
+    }
+
+    #[test]
+    fn a_failure_is_reported_by_its_own_code_only_in_its_own_area() {
+        assert_eq!(reported_failure(Area::Realtime, "realtime_asr_timeout"), Some(UiErrorCode::RealtimeAsrTimeout));
+        assert_eq!(reported_failure(Area::Realtime, "speech_server_exited"), Some(UiErrorCode::RealtimeFailedOther));
+        assert_eq!(reported_failure(Area::Tts, "speech_server_exited"), None);
+    }
+
+    #[test]
+    fn a_refusal_of_the_table_is_answered_with_409_and_any_other_code_with_400() {
+        assert_eq!(refusal_status("download_busy"), 409);
+        assert_eq!(refusal_status("translation_catalog_in_use"), 409);
+        for code in ["download_request_invalid", "TRANSLATION_MODEL_MISSING", "speech_server_exited", ""] {
+            assert_eq!(refusal_status(code), 400, "{code}");
+        }
+    }
+}
