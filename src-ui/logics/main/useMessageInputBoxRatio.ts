@@ -1,7 +1,20 @@
+import { getDefaultStore } from "jotai";
 import { windowContext } from "@store";
-import { useStore_MessageInputBoxRatio } from "@store";
+import { updateStore_MessageInputBoxRatio, useStore_MessageInputBoxRatio } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
 import { clampMinMax } from "@utils";
+import { registerReceivers } from "../state/domainReceivers.ts";
+
+// The composer's share of the main window, as the core keeps it, registered for the ratio
+// (domainReceivers.ts, #1326).
+const ratio = {
+    updateMessageInputBoxRatio: (value: number) => { updateStore_MessageInputBoxRatio(value); },
+};
+registerReceivers(getDefaultStore(), "messageInputBoxRatio", {
+    "/get/data/message_box_ratio": ratio.updateMessageInputBoxRatio,
+    "/set/data/message_box_ratio": ratio.updateMessageInputBoxRatio,
+});
+
 export const useMessageInputBoxRatio = () => {
     const appWindow = windowContext.appWindow;
 

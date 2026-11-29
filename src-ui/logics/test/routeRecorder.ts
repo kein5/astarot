@@ -111,6 +111,10 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./common/useMessage", "../common/useMessage.ts", { "@store": {}, i18next: {}, "../transcription/useRealtimeASR": {},
         "../transcription/realtimeCaptionState": {}, "./messageLogLimit": {} }],
     ["./common/useVolume", "../common/useVolume.ts", { "@store": {} }],
+    ["./main/useMainFunction", "../main/useMainFunction.ts", { "@store": {} }],
+    ["./main/useIsMainPageCompactMode", "../main/useIsMainPageCompactMode.ts", { "@store": {} }],
+    ["./main/useMessageInputBoxRatio", "../main/useMessageInputBoxRatio.ts", { "@store": {}, "@utils": {} }],
+    ["./main/useLanguageSettings", "../main/useLanguageSettings.ts", { "@store": {}, "./languageMutations": {}, "@ui_configs": {} }],
 ];
 // A recorder under the name of the function it stands in for, so the route table names it so too.
 const named = <F extends (...args: never[]) => unknown>(name: string, fn: F): F => Object.defineProperty(fn, "name", { value: name });

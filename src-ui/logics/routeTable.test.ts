@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { test, vi } from "vitest";
-import { loadBridgeRoutes, loadBridgeSettings, loadBridgeStore, settingAtom } from "./test/bridgeHarness.ts";
+import { flush, loadBridgeRoutes, loadBridgeSettings, loadBridgeStore, settingAtom } from "./test/bridgeHarness.ts";
 import { settingRoutes } from "./configs/config_page_setter/settingAnswers.ts";
 import { unchecked } from "./test/hookHarness.ts";
 import type { Atom } from "jotai/vanilla";
@@ -231,6 +231,56 @@ test("a filtered word is a system row of the log, and a stopped core leaves the 
     assert.deepEqual(rows.slice(1).map(row => [row.category, row.status, row.messages.original?.message]), [["system", "system", "A word was filtered."]]);
     s.backendStopped();
     assert.deepEqual(s.runtime.store.get(s.stores.Atom_MessageLogs).data[0], received);
+});
+
+test("the main page's answers become its state", async () => {
+    const s = await loadBridgeRoutes();
+    const languages = { 1: { 1: { language: "Japanese", country: "Japan", enable: true } } };
+    const cases: [string, unknown, Atom<{ data: unknown }>, unknown][] = [
+        ["/set/enable/translation", true, s.stores.Atom_TranslationStatus, true],
+        ["/set/disable/translation", false, s.stores.Atom_TranslationStatus, false],
+        ["/set/enable/transcription_send", true, s.stores.Atom_TranscriptionSendStatus, true],
+        ["/set/enable/transcription_receive", true, s.stores.Atom_TranscriptionReceiveStatus, true],
+        ["/set/enable/ocr_capture", true, s.stores.Atom_OcrCaptureStatus, true],
+        ["/set/enable/foreground", true, s.stores.Atom_ForegroundStatus, true],
+        ["/set/disable/main_window_sidebar_compact_mode", false, s.stores.Atom_IsMainPageCompactMode, false],
+        ["/get/data/main_window_sidebar_compact_mode", true, s.stores.Atom_IsMainPageCompactMode, true],
+        ["/set/data/message_box_ratio", 25, s.stores.Atom_MessageInputBoxRatio, 25],
+        ["/set/data/selected_tab_no", "2", s.stores.Atom_SelectedPresetTabNumber, "2"],
+        ["/run/selected_your_languages", languages, s.stores.Atom_SelectedYourLanguages, languages],
+        ["/run/selected_translation_engines", { 1: "DeepL", 2: "", 3: "" }, s.stores.Atom_SelectedTranslationEngines, { 1: "DeepL", 2: "", 3: "" }],
+        ["/run/selectable_language_list", [{ language: "Japanese", country: "Japan" }], s.stores.Atom_SelectableLanguageList,
+            [{ language: "Japanese", country: "Japan" }]],
+    ];
+    for (const [endpoint, result, target, expected] of cases) {
+        s.receiveRoutes({ endpoint, status: 200, result });
+        assert.deepEqual(s.runtime.store.get(target), { state: "ok", data: expected }, endpoint);
+    }
+    // A swap answers both sides at once.
+    const swapped = { your: { 1: { 1: { language: "English", country: "US", enable: true } } }, target: languages };
+    s.receiveRoutes({ endpoint: "/run/swap_your_language_and_target_language", status: 200, result: swapped });
+    assert.deepEqual([s.runtime.store.get(s.stores.Atom_SelectedYourLanguages).data, s.runtime.store.get(s.stores.Atom_SelectedTargetLanguages).data],
+        [swapped.your, swapped.target]);
+});
+
+test("the saved choice to keep the window on top puts it back on top, and a failure leaves it off", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await loadBridgeRoutes();
+    const asked: boolean[] = [];
+    let fails = false;
+    s.stores.windowContext.appWindow = unchecked({ setAlwaysOnTop: async (on: boolean) => { asked.push(on); if (fails) throw new Error("refused"); } });
+    const foreground = () => s.runtime.store.get(s.stores.Atom_ForegroundStatus);
+    s.receiveRoutes({ endpoint: "/get/data/foreground", status: 200, result: true });
+    await flush();
+    assert.deepEqual([asked, foreground()], [[true], { state: "ok", data: true }]);
+    fails = true;
+    s.receiveRoutes({ endpoint: "/get/data/foreground", status: 200, result: true });
+    await flush();
+    assert.deepEqual([asked, foreground()], [[true, true], { state: "ok", data: false }]);
+    // Not saved on: the window is left as it is.
+    s.receiveRoutes({ endpoint: "/get/data/foreground", status: 200, result: false });
+    await flush();
+    assert.deepEqual([asked, foreground()], [[true, true], { state: "ok", data: false }]);
 });
 
 test("a lost network and a folder the core opened are said as notices", async () => {

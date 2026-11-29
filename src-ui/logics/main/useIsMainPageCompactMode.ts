@@ -1,7 +1,9 @@
 import { useEffect } from "react";
+import { getDefaultStore } from "jotai";
 import { createDomainStore } from "../state/createDomainStore.ts";
-import { useStore_IsMainPageCompactMode, useStore_IsBreakPoint, useStore_IsOpenedTranslatorSelector } from "@store";
+import { updateStore_IsMainPageCompactMode, useStore_IsMainPageCompactMode, useStore_IsBreakPoint, useStore_IsOpenedTranslatorSelector } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
+import { registerReceivers } from "../state/domainReceivers.ts";
 
 const rail = createDomainStore("mainPageRail", {
     // Shared by the rail and its toggle; never persisted to the backend.
@@ -9,6 +11,17 @@ const rail = createDomainStore("mainPageRail", {
     // The full rail shown for the translator list in a wide window whose icon rail is the saved
     // choice (#562): while the list is open, and never saved, so the choice stays as the user left it.
     expandedForList: false,
+});
+
+// Whether the saved rail is the icon rail, as the core keeps it, registered for the rail's choice
+// (domainReceivers.ts, #1326).
+const compactMode = {
+    updateIsMainPageCompactMode: (compact: boolean) => { updateStore_IsMainPageCompactMode(compact); },
+};
+registerReceivers(getDefaultStore(), "isMainPageCompactMode", {
+    "/get/data/main_window_sidebar_compact_mode": compactMode.updateIsMainPageCompactMode,
+    "/set/enable/main_window_sidebar_compact_mode": compactMode.updateIsMainPageCompactMode,
+    "/set/disable/main_window_sidebar_compact_mode": compactMode.updateIsMainPageCompactMode,
 });
 
 export const useIsMainPageCompactMode = () => {

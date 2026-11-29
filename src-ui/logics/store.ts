@@ -316,29 +316,29 @@ export const { atomInstance: Atom_IsOllamaConnected, useHook: useStore_IsOllamaC
 
 // Main Page
 // Common
-export const { atomInstance: Atom_IsMainPageCompactMode, useHook: useStore_IsMainPageCompactMode } = createAtomWithHook(false, "IsMainPageCompactMode");
+export const { atomInstance: Atom_IsMainPageCompactMode, useHook: useStore_IsMainPageCompactMode, update: updateStore_IsMainPageCompactMode } = createAtomWithHook(false, "IsMainPageCompactMode");
 
 // Sidebar Section
-export const { atomInstance: Atom_TranslationStatus, useHook: useStore_TranslationStatus } = createAtomWithHook(false, "TranslationStatus", {is_state_ok: true});
-export const { atomInstance: Atom_TranscriptionSendStatus, useHook: useStore_TranscriptionSendStatus } = createAtomWithHook(false, "TranscriptionSendStatus", {is_state_ok: true});
-export const { atomInstance: Atom_TranscriptionReceiveStatus, useHook: useStore_TranscriptionReceiveStatus } = createAtomWithHook(false, "TranscriptionReceiveStatus", {is_state_ok: true});
-export const { atomInstance: Atom_OcrCaptureStatus, useHook: useStore_OcrCaptureStatus } = createAtomWithHook(false, "OcrCaptureStatus", {is_state_ok: true});
-export const { atomInstance: Atom_ForegroundStatus, useHook: useStore_ForegroundStatus } = createAtomWithHook(false, "ForegroundStatus", {is_state_ok: true});
+export const { atomInstance: Atom_TranslationStatus, useHook: useStore_TranslationStatus, update: updateStore_TranslationStatus } = createAtomWithHook(false, "TranslationStatus", {is_state_ok: true});
+export const { atomInstance: Atom_TranscriptionSendStatus, useHook: useStore_TranscriptionSendStatus, update: updateStore_TranscriptionSendStatus } = createAtomWithHook(false, "TranscriptionSendStatus", {is_state_ok: true});
+export const { atomInstance: Atom_TranscriptionReceiveStatus, useHook: useStore_TranscriptionReceiveStatus, update: updateStore_TranscriptionReceiveStatus } = createAtomWithHook(false, "TranscriptionReceiveStatus", {is_state_ok: true});
+export const { atomInstance: Atom_OcrCaptureStatus, useHook: useStore_OcrCaptureStatus, update: updateStore_OcrCaptureStatus } = createAtomWithHook(false, "OcrCaptureStatus", {is_state_ok: true});
+export const { atomInstance: Atom_ForegroundStatus, useHook: useStore_ForegroundStatus, update: updateStore_ForegroundStatus } = createAtomWithHook(false, "ForegroundStatus", {is_state_ok: true});
 // Linux (Wayland): the window the user shares with chat reading. See logics/configs/ocrSharedWindow.ts.
 export const { atomInstance: Atom_OcrSharedWindow, useHook: useStore_OcrSharedWindow } = createAtomWithHook(
     initial<SharedWindowState>({ supported: null, active: false, busy: false, error: null, restoring: false }), "OcrSharedWindow", {is_state_ok: true});
 
-export const { atomInstance: Atom_SelectedPresetTabNumber, useHook: useStore_SelectedPresetTabNumber } = createAtomWithHook("1", "SelectedPresetTabNumber");
+export const { atomInstance: Atom_SelectedPresetTabNumber, useHook: useStore_SelectedPresetTabNumber, update: updateStore_SelectedPresetTabNumber } = createAtomWithHook("1", "SelectedPresetTabNumber");
 // The language write in flight and the VR panel's last result (main/languageMutations.ts).
 export const { atomInstance: Atom_LanguageMutation, useHook: useStore_LanguageMutation } = createAtomWithHook(
     initial<LanguageMutationState & { isResyncing: boolean }>({ inFlight: null, lastVrResult: null, isResyncing: false }), "LanguageMutation", { is_state_ok: true }
 );
-export const { atomInstance: Atom_SelectedYourLanguages, useHook: useStore_SelectedYourLanguages } = createAtomWithHook(initialLanguages(), "SelectedYourLanguages");
-export const { atomInstance: Atom_SelectedTargetLanguages, useHook: useStore_SelectedTargetLanguages } = createAtomWithHook(initialLanguages(true), "SelectedTargetLanguages");
+export const { atomInstance: Atom_SelectedYourLanguages, useHook: useStore_SelectedYourLanguages, update: updateStore_SelectedYourLanguages } = createAtomWithHook(initialLanguages(), "SelectedYourLanguages");
+export const { atomInstance: Atom_SelectedTargetLanguages, useHook: useStore_SelectedTargetLanguages, update: updateStore_SelectedTargetLanguages } = createAtomWithHook(initialLanguages(true), "SelectedTargetLanguages");
 
-export const { atomInstance: Atom_TranslationEngines, useHook: useStore_TranslationEngines } = createAtomWithHook(translator_status, "TranslationEngines");
+export const { atomInstance: Atom_TranslationEngines, useHook: useStore_TranslationEngines, update: updateStore_TranslationEngines } = createAtomWithHook(translator_status, "TranslationEngines");
 // The translator chosen for each preset tab ("1" to "3").
-export const { atomInstance: Atom_SelectedTranslationEngines, useHook: useStore_SelectedTranslationEngines } = createAtomWithHook(initial<Record<string, string>>({1:"", 2:"", 3:""}), "SelectedTranslationEngines");
+export const { atomInstance: Atom_SelectedTranslationEngines, useHook: useStore_SelectedTranslationEngines, update: updateStore_SelectedTranslationEngines } = createAtomWithHook(initial<Record<string, string>>({1:"", 2:"", 3:""}), "SelectedTranslationEngines");
 export const { atomInstance: Atom_IsOpenedTranslatorSelector, useHook: useStore_IsOpenedTranslatorSelector } = createAtomWithHook(false, "IsOpenedTranslatorSelector");
 
 // Language Selector
@@ -346,7 +346,7 @@ export const { atomInstance: Atom_IsOpenedLanguageSelector, useHook: useStore_Is
     { your_language: false, target_language: false, target_key: "1" },
     "IsOpenedLanguageSelector"
 );
-export const { atomInstance: Atom_SelectableLanguageList, useHook: useStore_SelectableLanguageList } = createAtomWithHook(initial<SelectableLanguage[]>([]), "SelectableLanguageList");
+export const { atomInstance: Atom_SelectableLanguageList, useHook: useStore_SelectableLanguageList, update: updateStore_SelectableLanguageList } = createAtomWithHook(initial<SelectableLanguage[]>([]), "SelectableLanguageList");
 
 // Message Container
 export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs, update: updateStore_MessageLogs } = createAtomWithHook(initial<MessageLogRow[]>([]), "MessageLogs");
@@ -355,7 +355,7 @@ export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames, 
 // export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(generateTestConversationData(20), "MessageLogs"); // For testing
 // The core's default (MESSAGE_BOX_RATIO, docs/spec/reference/config-keys.md), so a new settings folder draws the
 // composer at the height the core then confirms: nothing moves at start (#912).
-export const { atomInstance: Atom_MessageInputBoxRatio, useHook: useStore_MessageInputBoxRatio } = createAtomWithHook(10, "MessageInputBoxRatio");
+export const { atomInstance: Atom_MessageInputBoxRatio, useHook: useStore_MessageInputBoxRatio, update: updateStore_MessageInputBoxRatio } = createAtomWithHook(10, "MessageInputBoxRatio");
 export const { atomInstance: Atom_MessageInputValue, useHook: useStore_MessageInputValue } = createAtomWithHook("", "MessageInputValue");
 
 

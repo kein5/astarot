@@ -248,9 +248,12 @@ export const loadBridgeRoutes = async (
         ["./common/useMessage", { i18next: translator, "../transcription/useRealtimeASR": realtime,
             "../transcription/realtimeCaptionState": realtimeCaptionStateModule, "./messageLogLimit": messageLogLimit }],
         ["./common/useVolume", {}],
+        ["./main/useMainFunction", {}], ["./main/useIsMainPageCompactMode", {}], ["./main/useMessageInputBoxRatio", { "@utils": utils }],
     ] as const) {
         answering[module] = await loadModule(new URL(`.${module}.ts`, import.meta.url), localRuntime, { "@store": stores, ...dependencies });
     }
+    // The language settings, loaded above for the error handling, take their answers too.
+    answering["./main/useLanguageSettings"] = languages;
     // The hotkeys, which take the answers of their keys (#1326).
     const hotkeys = await loadModule<typeof import("../configs/config_page_setter/hotkeys/useHotkeys.ts")>(
         new URL("../configs/config_page_setter/hotkeys/useHotkeys.ts", import.meta.url), localRuntime, {
