@@ -19,6 +19,7 @@ pub mod bundle;
 pub mod check;
 pub mod devices;
 pub mod http;
+pub mod profiles;
 pub mod server;
 pub mod servers;
 pub mod settings;
@@ -27,6 +28,7 @@ pub mod warmup;
 
 pub use server::{Health, Hooks, SpeechServer, State};
 pub use servers::SpeechServers;
+pub use profiles::{Capability, SpeechProfileSpec, WarmUp, PROFILES};
 pub use settings::{Profile, StartOptions};
 
 /// A fixed error code. The app maps it to a message; it never carries detail.
