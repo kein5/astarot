@@ -227,7 +227,7 @@ fn other_files_are_not_frames() {
 fn an_unknown_pixel_layout_is_an_error_not_a_wrong_picture() {
     let path = frame_file("layout9");
     write(&path, &picture(6, 5, 0), 9, 0, 2, INSTANCE);
-    assert_eq!(shared(&path).capture().unwrap_err().kind, "SharedWindowError");
+    assert_eq!(shared(&path).capture().unwrap_err().cause().reason(), "pixel_layout_unsupported");
     assert_eq!(frame_from_pixels(2, 2, 8, 9, &[0; 16]), None);
     assert_eq!(frame_from_pixels(2, 2, 8, BGRX, &[0; 15]), None);
 }
@@ -431,7 +431,7 @@ fn when_the_shared_window_goes_and_nothing_replaces_it_that_is_a_failure() {
             assert_eq!(capture.shared_window(), Some(SharedState::Ended));
             assert!(capture.failure_active());
         }
-        assert!(rig.logs.errors.lock().unwrap()[0].contains("SharedWindowEnded"));
+        assert!(rig.logs.errors.lock().unwrap()[0].contains("shared_window_ended"));
     }
 }
 
@@ -470,7 +470,7 @@ fn an_unreadable_frame_is_reported_like_other_capture_errors() {
     write(&rig.path, &picture(6, 5, 0), 9, 0, 2, INSTANCE);
     let mut capture = rig.capture();
     assert_eq!(capture.get(), None);
-    assert!(rig.logs.errors.lock().unwrap()[0].contains("SharedWindowError"));
+    assert!(rig.logs.errors.lock().unwrap()[0].contains("ocr.capture.portal: pixel_layout_unsupported"));
 }
 
 #[test]
@@ -557,7 +557,7 @@ fn only_a_truly_uniform_vr_frame_is_dropped() {
 #[test]
 fn backend_failures_are_suppressed_and_only_a_frame_means_recovery() {
     let rig = Rig::new("failures");
-    rig.window.lock().unwrap().failure = Some(Failure::new("RuntimeError", "window lookup failed"));
+    rig.window.lock().unwrap().failure = Some(Failure::new("RuntimeError", "window_lookup_failed"));
     let mut capture = OcrCapture::new(rig.platform(false), rig.logs.clone(), rig.clock.clone());
     for _ in 0..81 {
         rig.clock.advance(0.75);
@@ -565,7 +565,7 @@ fn backend_failures_are_suppressed_and_only_a_frame_means_recovery() {
     }
     assert_eq!(rig.logs.errors(), 1);
     assert_eq!(rig.logs.count("suppressed"), 1);
-    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad frame"));
+    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad_frame"));
     capture.get();
     assert_eq!(rig.logs.errors(), 2);
     {
@@ -579,7 +579,7 @@ fn backend_failures_are_suppressed_and_only_a_frame_means_recovery() {
     assert!(capture.get().is_some());
     capture.get();
     assert_eq!(rig.logs.count("recovered"), 1);
-    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad frame"));
+    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad_frame"));
     capture.get();
     capture.close();
     rig.clock.advance(5.0);

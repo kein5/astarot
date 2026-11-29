@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::error::{Error, Kind, Result};
+use crate::code::Code;
 use crate::graph::GateState;
 use crate::mute_state::MuteStore;
 use crate::sync::{lock, monotonic, monotonic_ns, Event, Worker};
@@ -200,7 +201,7 @@ impl VoiceRoute {
 
     fn request_locked(&self, state: &mut State, muted: bool) -> Result<()> {
         if state.closed {
-            return Err(Error::runtime("voice_route_closed"));
+            return Err(Error::new(Code::VoiceRouteClosed));
         }
         state.desired = muted;
         state.revision += 1;
@@ -210,7 +211,7 @@ impl VoiceRoute {
         self.shared.set_muted(true);
         if state.worker.is_none() {
             let shared = self.shared.clone();
-            state.worker = Some(Worker::spawn("astarot-voice-gate", move || work(&shared)).map_err(|_| Error::runtime("voice_route_unavailable"))?);
+            state.worker = Some(Worker::spawn("astarot-voice-gate", move || work(&shared)).map_err(|_| Error::new(Code::VoiceRouteUnavailable))?);
         }
         self.shared.wake.set();
         Ok(())
@@ -224,7 +225,7 @@ impl VoiceRoute {
     pub fn resume(&self) -> Result<()> {
         let mut state = lock(&self.shared.state);
         if !state.ready || state.pending {
-            return Err(Error::runtime("voice_route_not_ready"));
+            return Err(Error::new(Code::VoiceRouteNotReady));
         }
         self.request_locked(&mut state, false)
     }
@@ -234,7 +235,7 @@ impl VoiceRoute {
     pub fn configure(&self, managed: bool, timeout: Duration, suppress_direct: bool) -> Result<()> {
         let mut state = lock(&self.shared.state);
         if state.closed {
-            return Err(Error::runtime("voice_route_closed"));
+            return Err(Error::new(Code::VoiceRouteClosed));
         }
         if state.managed == managed {
             if managed && state.suppress_direct != suppress_direct {
@@ -266,7 +267,7 @@ impl VoiceRoute {
             state = self.shared.changed.wait_timeout(state, Duration::from_secs_f64(remaining)).unwrap_or_else(|e| e.into_inner()).0;
         }
         if state.pending || state.error.is_some() || state.observed != Some(true) {
-            return Err(Error::runtime("managed_mute_unconfirmed"));
+            return Err(Error::new(Code::ManagedMuteUnconfirmed));
         }
         state.managed = false;
         state.identity = None;
@@ -397,7 +398,7 @@ fn attempt(shared: &Arc<Shared>, managed: bool, pending: bool, direct_identity: 
         }
         local.direct_observed = Some(direct.muted);
         if direct.muted != suppress_direct {
-            return Err(Error::runtime("direct_gate_change_unconfirmed"));
+            return Err(Error::new(Code::DirectGateChangeUnconfirmed));
         }
         if source.muted != local.desired {
             if local.desired {
@@ -410,7 +411,7 @@ fn attempt(shared: &Arc<Shared>, managed: bool, pending: bool, direct_identity: 
         }
         observed = source.muted;
         if observed != local.desired {
-            return Err(Error::runtime("gate_change_unconfirmed"));
+            return Err(Error::new(Code::GateChangeUnconfirmed));
         }
     } else {
         observed = local.desired;
@@ -425,7 +426,7 @@ fn attempt(shared: &Arc<Shared>, managed: bool, pending: bool, direct_identity: 
         state.pending
     };
     if persist {
-        shared.store.write(local.desired).map_err(|_| Error::value("mute_state_unavailable"))?;
+        shared.store.write(local.desired).map_err(|_| Error::new(Code::MuteStateUnavailable))?;
     }
     let mut state = lock(&shared.state);
     if local.revision != state.revision {
@@ -465,10 +466,10 @@ fn recover(shared: &Arc<Shared>, managed: bool, local: &Local, error: &Error) ->
     state.direct_observed = local.direct_observed;
     state.ready = false;
     state.pending = true;
-    if error.is("managed_endpoint_missing_or_invalid") {
+    if error.is(Code::ManagedEndpointMissingOrInvalid) {
         state.prepare_needed = true;
     }
-    state.error = Some(if error.kind == Kind::Runtime { error.code.clone() } else { "mute_state_unavailable".to_owned() });
+    state.error = Some(if error.kind() == Kind::Control { error.code().to_owned() } else { "mute_state_unavailable".to_owned() });
     shared.changed.notify_all();
     // A stopped worker is not confirmed silence: pending and the error stay.
     if state.closed {

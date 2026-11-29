@@ -138,6 +138,10 @@ impl Reporter for LogReporter {
     fn log(&self, message: &str) {
         self.0.step(message, None);
     }
+    /// Why a failure was shown by another code goes to `error.log` (#1350).
+    fn diagnostic(&self, code: &str, cause: &crate::errors::DiagnosticCause) {
+        self.0.diagnostic(code, cause);
+    }
 }
 
 type MutedProbe = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -161,6 +165,9 @@ impl AudioDevices {
         // `VoiceRoute` read the saved intent; an unreadable file counts as muted.
         let store = MuteState::new(config.path().with_file_name("voice_mute_state.json"));
         let muted: MutedProbe = Arc::new(move || store.read().unwrap_or(true));
+        // The routes and the voice changer that have no reporter of their own tell the
+        // process-wide one why a failure was shown by another code; it writes to this log.
+        astarot_audio_routing::report::set_reporter(Arc::new(LogReporter(Arc::clone(&log))));
         Arc::new(Self {
             config,
             output,
@@ -697,7 +704,7 @@ impl AudioDevices {
                 "playback": pair.playback,
                 "recording": pair.recording,
             })),
-            Err(error) => Reply::conflict(&error.code),
+            Err(error) => Reply::conflict(error.code()),
         }
     }
 }

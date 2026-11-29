@@ -13,6 +13,7 @@
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
+use astarot_error_codes::UiErrorCode;
 use crate::Transcript;
 use crate::capture::{Capture, CapturePlatform, Source, Target};
 use crate::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
@@ -55,17 +56,17 @@ pub struct Settings {
 /// A failure of the pipeline, by its error code and stage (`AudioPipelineFailure`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
-    pub code: &'static str,
+    pub code: UiErrorCode,
     pub stage: &'static str,
     /// Why the engine failed, for an `ASR_ERROR` from an engine's answer (`TRANSCRIPTION_API_*`:
     /// a refused key, a rate limit, a timeout, a server error). The code stays `ASR_ERROR`.
-    pub cause: Option<&'static str>,
+    pub cause: Option<UiErrorCode>,
 }
 
 impl Failure {
-    pub const OPEN: Failure = Failure { code: "AUDIO_OPEN_ERROR", stage: "recording", cause: None };
-    pub const READ: Failure = Failure { code: "AUDIO_READ_ERROR", stage: "recording", cause: None };
-    pub const ASR: Failure = Failure { code: "ASR_ERROR", stage: "asr", cause: None };
+    pub const OPEN: Failure = Failure { code: UiErrorCode::AudioOpenError, stage: "recording", cause: None };
+    pub const READ: Failure = Failure { code: UiErrorCode::AudioReadError, stage: "recording", cause: None };
+    pub const ASR: Failure = Failure { code: UiErrorCode::AsrError, stage: "asr", cause: None };
 
     /// The engine failed for every candidate, for this reason.
     pub fn asr(error: ApiError) -> Failure {

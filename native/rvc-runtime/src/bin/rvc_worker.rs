@@ -209,11 +209,33 @@ impl Failure {
 }
 
 /// A protocol or conversion error after start: the worker stops, the owner reports it.
-#[derive(Debug)]
-struct Stop(&'static str);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    ConversionInvalid,
+    OutputClosed,
+    Eof,
+    PacketInvalid,
+    InputInvalid,
+    /// The PC cannot convert in time; the one stop the worker tells the owner about.
+    Overrun,
+    Stalled,
+    PassthroughForbidden,
+}
 
-/// The PC cannot convert in time; the one stop the worker tells the owner about.
-const OVERRUN: &str = "vc_capture_overrun";
+impl Stop {
+    fn code(self) -> &'static str {
+        match self {
+            Stop::ConversionInvalid => "vc_conversion_invalid",
+            Stop::OutputClosed => "vc_worker_output_closed",
+            Stop::Eof => "vc_worker_eof",
+            Stop::PacketInvalid => "vc_packet_invalid",
+            Stop::InputInvalid => "vc_input_invalid",
+            Stop::Overrun => "vc_capture_overrun",
+            Stop::Stalled => "vc_worker_stalled",
+            Stop::PassthroughForbidden => "vc_passthrough_forbidden",
+        }
+    }
+}
 
 /// A packet's header and audio.
 type Packet = (Map<String, Value>, Vec<u8>);
@@ -374,7 +396,7 @@ fn directml_on_integrated_gpu() -> bool {
     match backend::directml_adapters() {
         Ok(adapters) => auto_skips_directml(backend::preferred_adapter(&adapters)),
         Err(error) => {
-            eprintln!("astarot-rvc-worker: the GPUs could not be listed: {error}");
+            eprintln!("astarot-rvc-worker: the GPUs could not be listed: {}", error.cause());
             false
         }
     }
@@ -402,7 +424,7 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
         (folder, device) = (lib.clone(), Device::Cpu);
     }
     backend::load_runtime(&ort_library(&folder)).map_err(|error| {
-        eprintln!("astarot-rvc-worker: ONNX Runtime could not be loaded: {error}");
+        eprintln!("astarot-rvc-worker: ONNX Runtime could not be loaded: {}", error.cause());
         Failure::RuntimeIncomplete
     })?;
     if conversion && choice == Choice::Auto && device == Device::DirectMl && directml_on_integrated_gpu() {
@@ -413,7 +435,7 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
         // Whether the GPU works at all, before any model: GPU errors from a real model's
         // session cannot be told apart from problems with the model.
         if let Err(error) = backend::check_device(device) {
-            eprintln!("astarot-rvc-worker: GPU ({device:?}): {error}");
+            eprintln!("astarot-rvc-worker: GPU ({device:?}): {}", error.cause());
             match (choice, &error) {
                 (Choice::Auto, Error::DeviceUnavailable(_)) => device = Device::Cpu,
                 _ => return Err(classify(&error, device, Failure::RuntimeIncomplete)),
@@ -422,7 +444,7 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
     }
     if device == Device::Cpu {
         backend::check_device(Device::Cpu).map_err(|error| {
-            eprintln!("astarot-rvc-worker: CPU: {error}");
+            eprintln!("astarot-rvc-worker: CPU: {}", error.cause());
             Failure::RuntimeIncomplete
         })?;
     }
@@ -431,11 +453,12 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
 
 /// What a loading error says about what the user can do.
 fn classify(error: &Error, device: Device, otherwise: Failure) -> Failure {
+    // Every kind of error is named, so that a new one has to say what it means for the user.
     match error {
         Error::DeviceUnavailable(_) if device == Device::DirectMl => Failure::DirectMlUnavailable,
         Error::DeviceUnavailable(_) => Failure::GpuUnavailable,
         Error::Io(_) => Failure::ModelMissing,
-        _ => otherwise,
+        Error::Format { .. } | Error::Unsupported { .. } | Error::Invalid(_) | Error::Backend(_) => otherwise,
     }
 }
 
@@ -489,7 +512,8 @@ fn load(arguments: &Arguments) -> Result<(Stream, Profile), Failure> {
     // block times with a third less CPU and 8 threads instead of 77 (README, "Application
     // worker").
     backend::set_intra_threads(arguments.threads.or(Some(if device.is_gpu() { GPU_INTRA_THREADS } else { cpu_intra_threads() })));
-    let log = |what: &str, error: &Error| eprintln!("astarot-rvc-worker: {what}: {error}");
+    // The cause, not the error's text: a library's message may hold a path (#1350).
+    let log = |what: &str, error: &Error| eprintln!("astarot-rvc-worker: {what}: {}", error.cause());
     let model = VoiceModel::load(&arguments.model).map_err(|error| {
         log("voice model", &error);
         match error {
@@ -602,7 +626,7 @@ fn load(arguments: &Arguments) -> Result<(Stream, Profile), Failure> {
 fn finish(mut stream: Stream, profile: Profile) -> Result<(Stream, Profile), Failure> {
     if profile.device == Device::Cpu {
         let fastest = cpu_block_time(&mut stream).map_err(|error| {
-            eprintln!("astarot-rvc-worker: conversion: {error}");
+            eprintln!("astarot-rvc-worker: conversion: {}", error.cause());
             Failure::CheckpointIncomplete
         })?;
         if !cpu_keeps_up(fastest, profile.layout) {
@@ -801,7 +825,7 @@ impl Live {
         let low = self.input.process(samples);
         let output = convert_block(&mut self.stream, &mut self.output, &low)?;
         if output.len() != self.frames {
-            return Err(Stop("vc_conversion_invalid"));
+            return Err(Stop::ConversionInvalid);
         }
         Ok(output)
     }
@@ -810,12 +834,12 @@ impl Live {
 /// One stream block of 16 kHz input to 48 kHz output.
 fn convert_block(stream: &mut Stream, output: &mut StreamResampler, low: &[f32]) -> Result<Vec<f32>, Stop> {
     let converted = stream.process(low).map_err(|error| {
-        eprintln!("astarot-rvc-worker: conversion failed: {error}");
-        Stop("vc_conversion_invalid")
+        eprintln!("astarot-rvc-worker: conversion failed: {}", error.cause());
+        Stop::ConversionInvalid
     })?;
     let converted = output.process(&converted);
     if converted.iter().any(|sample| !sample.is_finite()) {
-        return Err(Stop("vc_conversion_invalid"));
+        return Err(Stop::ConversionInvalid);
     }
     Ok(converted)
 }
@@ -934,7 +958,7 @@ fn encode(header: &Map<String, Value>, pcm: &[u8]) -> Vec<u8> {
 }
 
 fn write_packet(output: &mut impl Write, header: &Map<String, Value>, pcm: &[u8]) -> Result<(), Stop> {
-    output.write_all(&encode(header, pcm)).and_then(|_| output.flush()).map_err(|_| Stop("vc_worker_output_closed"))
+    output.write_all(&encode(header, pcm)).and_then(|_| output.flush()).map_err(|_| Stop::OutputClosed)
 }
 
 fn object(pairs: &[(&str, Value)]) -> Map<String, Value> {
@@ -947,21 +971,21 @@ fn read_packet(input: &mut impl Read) -> Result<Option<Packet>, Stop> {
     match input.read_exact(&mut prefix) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(_) => return Err(Stop("vc_worker_eof")),
+        Err(_) => return Err(Stop::Eof),
     }
     let length = u32::from_le_bytes(prefix[4..].try_into().unwrap()) as usize;
     if &prefix[..4] != b"VVC1" || !(1..=MAX_HEADER).contains(&length) {
-        return Err(Stop("vc_packet_invalid"));
+        return Err(Stop::PacketInvalid);
     }
     let mut text = vec![0u8; length];
-    input.read_exact(&mut text).map_err(|_| Stop("vc_worker_eof"))?;
-    let header: Map<String, Value> = serde_json::from_slice(&text).map_err(|_| Stop("vc_packet_invalid"))?;
-    let size = header.get("pcm_bytes").and_then(Value::as_u64).ok_or(Stop("vc_packet_invalid"))? as usize;
+    input.read_exact(&mut text).map_err(|_| Stop::Eof)?;
+    let header: Map<String, Value> = serde_json::from_slice(&text).map_err(|_| Stop::PacketInvalid)?;
+    let size = header.get("pcm_bytes").and_then(Value::as_u64).ok_or(Stop::PacketInvalid)? as usize;
     if size > MAX_PCM_BYTES || !size.is_multiple_of(2) {
-        return Err(Stop("vc_packet_invalid"));
+        return Err(Stop::PacketInvalid);
     }
     let mut pcm = vec![0u8; size];
-    input.read_exact(&mut pcm).map_err(|_| Stop("vc_worker_eof"))?;
+    input.read_exact(&mut pcm).map_err(|_| Stop::Eof)?;
     Ok(Some((header, pcm)))
 }
 
@@ -986,7 +1010,7 @@ fn require_input(header: &Map<String, Value>, pcm: &[u8], session: &str, sequenc
     if valid {
         Ok(())
     } else {
-        Err(Stop("vc_input_invalid"))
+        Err(Stop::InputInvalid)
     }
 }
 
@@ -1031,21 +1055,21 @@ impl Answers {
         match self {
             Answers::Direct(live) => live.convert(samples),
             Answers::Background { input, to_thread, from_thread, playout, late } => {
-                to_thread.send(input.process(samples)).map_err(|_| Stop("vc_conversion_invalid"))?;
+                to_thread.send(input.process(samples)).map_err(|_| Stop::ConversionInvalid)?;
                 loop {
                     let on_time = match from_thread.try_recv() {
                         Ok(Converted::Block(number, audio)) => playout.add(number, audio),
                         Ok(Converted::Dropped) => false,
                         Ok(Converted::Failed(stop)) => return Err(stop),
                         Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => return Err(Stop("vc_conversion_invalid")),
+                        Err(mpsc::TryRecvError::Disconnected) => return Err(Stop::ConversionInvalid),
                     };
                     late.push_back(!on_time);
                     if late.len() > CPU_LATE_WINDOW {
                         late.pop_front();
                     }
                     if late.iter().filter(|&&late| late).count() * 2 > CPU_LATE_WINDOW {
-                        return Err(Stop(OVERRUN));
+                        return Err(Stop::Overrun);
                     }
                 }
                 Ok(playout.next())
@@ -1090,14 +1114,14 @@ fn serve(live: Live, profile: Profile, session: &str) -> Result<(), Stop> {
             Ok(Ok(Some(packet))) => packet,
             Ok(Ok(None)) => return Ok(()),
             Ok(Err(stop)) => return Err(stop),
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop("vc_worker_stalled")),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Stop("vc_worker_eof")),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop::Stalled),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Stop::Eof),
         };
         require_input(&header, &pcm, session, sequence, profile.packets)?;
         let converted = to_pcm(&answers.convert(&to_samples(&pcm))?);
         // The owner refuses an output identical to a non-silent input; say so first.
         if converted == pcm && pcm.iter().any(|&byte| byte != 0) {
-            return Err(Stop("vc_passthrough_forbidden"));
+            return Err(Stop::PassthroughForbidden);
         }
         // Exact silence is the CPU's lead or a block that came too late; converted audio is
         // never exactly zero.
@@ -1173,9 +1197,10 @@ fn main() -> ExitCode {
     };
     match serve(Live::new(stream, profile.packets), profile, &arguments.session) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Stop(code)) => {
+        Err(stop) => {
+            let code = stop.code();
             eprintln!("astarot-rvc-worker: stopped: {code}");
-            if code == OVERRUN {
+            if stop == Stop::Overrun {
                 // Instead of the next answer: the owner stops with this code.
                 let failed = object(&[("type", "failed".into()), ("protocol", 1.into()), ("session", arguments.session.as_str().into()), ("code", code.into())]);
                 let _ = write_packet(&mut std::io::stdout().lock(), &failed, &[]);

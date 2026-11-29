@@ -190,6 +190,7 @@ name = "astarot-audio-routing"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-error-codes",
  "astarot-ops",
  "libc",
  "pipewire",
@@ -270,6 +271,7 @@ name = "astarot-ocr-runtime"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-error-codes",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
  "caseless",
@@ -320,6 +322,7 @@ dependencies = [
 name = "astarot-rvc-runtime"
 version = "0.1.0"
 dependencies = [
+ "astarot-error-codes",
  "astarot-onnx-runtime",
  "hound",
  "libloading 0.9.1",
@@ -357,6 +360,7 @@ name = "astarot-transcription"
 version = "0.0.0"
 dependencies = [
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-net-transport",
  "astarot-translation",
  "serde_json",

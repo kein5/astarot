@@ -158,7 +158,7 @@ impl SharedWindowCapture {
                 continue; // replaced while it was read
             }
             let Some(frame) = frame_from_pixels(width, height, stride, layout, &data) else {
-                return Err(Failure::new("SharedWindowError", "Unsupported pixel layout in the shared window's frame"));
+                return Err(Failure::new("ocr.capture.portal", "pixel_layout_unsupported"));
             };
             self.cache = Some((instance, sequence, frame.clone()));
             return Ok(Some(frame));

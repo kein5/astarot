@@ -37,11 +37,10 @@ pub const UNUSABLE: &str = "transcription_catalog_unusable";
 pub const CONNECT_FAILED: &str = "transcription_catalog_connect_failed";
 /// The entry's model is not in the endpoint's list; another model was chosen.
 pub const MODEL_NOT_LISTED: &str = "transcription_catalog_model_not_listed";
-/// The codes answered with 409: the request may pass once the state changes.
-const CONFLICTS: [&str; 4] = [UNUSABLE, KEY_UNREADABLE, codes::EXISTS, codes::UNREADABLE];
-
+/// 409 for a state that may pass (`UNUSABLE`, `KEY_UNREADABLE`, `codes::EXISTS` and
+/// `codes::UNREADABLE`, in the table of [`crate::errors::refusal_status`]), 400 otherwise.
 fn failure(code: &str) -> Reply {
-    Reply::status(if CONFLICTS.contains(&code) { 409 } else { 400 }, json!({ "error_code": code }))
+    Reply::status(crate::errors::refusal_status(code), json!({ "error_code": code }))
 }
 
 fn code_of(error: Error) -> &'static str {

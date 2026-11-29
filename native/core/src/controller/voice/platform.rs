@@ -64,16 +64,16 @@ pub struct NoGate;
 
 impl Gate for NoGate {
     fn inspect_pair(&self) -> Result<GatePair> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
     fn set_muted(&self, _: bool, _: (u64, u64)) -> Result<astarot_audio_routing::graph::GateState> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
     fn set_direct_muted(&self, _: bool, _: (u64, u64)) -> Result<astarot_audio_routing::graph::GateState> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
     fn resume(&self, _: (u64, u64), _: (u64, u64), _: bool) -> Result<GatePair> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
 }
 
@@ -86,12 +86,12 @@ impl VoicePlatform for NativeVoice {
         }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         {
-            let graph = astarot_audio_routing::pipewire::read_graph_data(true, None).map_err(|_| Error::runtime("source_bridge_graph_unavailable"))?;
+            let graph = astarot_audio_routing::pipewire::read_graph_data(true, None).map_err(|_| Error::new(astarot_audio_routing::Code::SourceBridgeGraphUnavailable))?;
             Ok(astarot_audio_routing::graph::sources(&graph))
         }
         #[cfg(not(any(windows, all(target_os = "linux", feature = "pipewire"))))]
         {
-            Err(Error::runtime("source_bridge_graph_unavailable"))
+            Err(Error::new(astarot_audio_routing::Code::SourceBridgeGraphUnavailable))
         }
     }
 
@@ -203,7 +203,7 @@ struct SourceBridgeBackend(astarot_audio_routing::pipewire::bridge::SourceBridge
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 impl DirectBackend for SourceBridgeBackend {
     fn start(&self, source: astarot_audio_routing::graph::Endpoint) -> std::result::Result<(), String> {
-        self.0.start(Some(source), None).map_err(|e| e.code)
+        self.0.start(Some(source), None).map_err(|e| e.code().to_owned())
     }
     fn stop(&self) {
         self.0.stop()

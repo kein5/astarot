@@ -72,7 +72,7 @@ impl DirectBackend for VcProcess {
 
 impl DirectBackend for WindowsBridge {
     fn start(&self, source: Endpoint) -> Result<(), String> {
-        WindowsBridge::start(self, source).map_err(|e| e.code)
+        WindowsBridge::start(self, source).map_err(|e| e.code().to_owned())
     }
     fn stop(&self) {
         WindowsBridge::stop(self)

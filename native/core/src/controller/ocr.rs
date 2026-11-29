@@ -199,25 +199,11 @@ impl OcrLog for CoreLog {
     }
 }
 
-/// The code of a start chat reading refused (`ErrorCode.OCR_DISABLED_*`). Every reason has its
-/// own, so a reason added to the pipeline does not build until it has one.
-fn start_code(error: StartError) -> UiErrorCode {
-    match error {
-        StartError::EngineUnavailable => UiErrorCode::OcrDisabledEngineUnavailable,
-        StartError::ModelLoadFailed => UiErrorCode::OcrDisabledModelLoadFailed,
-        StartError::UnsupportedLanguage => UiErrorCode::OcrDisabledUnsupportedLanguage,
-        StartError::ModelMissing => UiErrorCode::OcrDisabledModelMissing,
-        StartError::WindowNotFound => UiErrorCode::OcrDisabledWindowNotFound,
-        StartError::CaptureUnavailable => UiErrorCode::OcrDisabledCaptureUnavailable,
-        StartError::Unknown => UiErrorCode::OcrDisabledUnknown,
-    }
-}
-
 fn runtime_value(status: &RuntimeStatus) -> Map<String, Value> {
     let mut map = Map::new();
     map.insert("state".into(), json!(status.state));
     map.insert("stage".into(), json!(status.stage));
-    map.insert("error_code".into(), json!(status.error_code));
+    map.insert("error_code".into(), json!(status.error_code.map(UiErrorCode::as_str)));
     map.insert("detector".into(), json!(status.detector));
     map
 }
@@ -304,19 +290,19 @@ impl Core {
         }
         if let Some(pipeline) = running.pipeline.as_mut().filter(|p| p.is_alive()) {
             // False while the previous stop still waits for its worker.
-            return pipeline.start().map_err(start_code);
+            return pipeline.start().map_err(StartError::code);
         }
         let config = self.config();
         let language = config.get_str("OCR_SOURCE_LANGUAGE");
         let log = self.ocr_log();
         if !astarot_ocr_runtime::languages::is_supported(&language) {
             self.step("OCR: the source language is not selected or not supported, refusing to start");
-            return Err(start_code(StartError::UnsupportedLanguage));
+            return Err(StartError::UnsupportedLanguage.code());
         }
         let platform = Arc::clone(&self.services().ocr.platform);
         if !platform.engine_available() {
             self.step("OCR pipeline: engine unavailable, refusing to start");
-            return Err(start_code(StartError::EngineUnavailable));
+            return Err(StartError::EngineUnavailable.code());
         }
         let detector = self.ocr_detector();
         let detector_key = detector.as_ref().map(|d| d.settings());
@@ -359,7 +345,7 @@ impl Core {
             Err(reason) => {
                 running.pipeline = None;
                 *ocr.handle.lock().unwrap() = None;
-                Err(start_code(reason))
+                Err(reason.code())
             }
         }
     }
@@ -420,10 +406,10 @@ impl Core {
             return Ok(false);
         }
         if astarot_ocr_runtime::languages::resolve_model_spec(language).is_none() {
-            return Err(start_code(StartError::UnsupportedLanguage));
+            return Err(StartError::UnsupportedLanguage.code());
         }
         if let Some(pipeline) = running.pipeline.as_mut().filter(|p| p.is_alive()) {
-            pipeline.apply_config(Settings::default(), Some(language.to_string())).map_err(start_code)?;
+            pipeline.apply_config(Settings::default(), Some(language.to_string())).map_err(StartError::code)?;
             if self.ocr.shutting_down() {
                 return Ok(false);
             }

@@ -67,6 +67,20 @@ pub enum LocalError {
     Failed,
 }
 
+/// Why a provider call failed, for the diagnostic log (#1350): the provider's own fixed code for
+/// it, and the HTTP status it answered with. Never what it answered.
+pub(crate) fn provider_cause(error: providers::Error) -> DiagnosticCause {
+    let cause = |reason| DiagnosticCause::new("translation.provider", reason);
+    match error {
+        providers::Error::Http(http) => cause(http.code()),
+        providers::Error::Status(status) => cause("status").with(crate::errors::Detail::HttpStatus(status)),
+        providers::Error::Answer => cause("unexpected_answer"),
+        providers::Error::NoModels => cause("no_models"),
+        providers::Error::UnknownModel => cause("unknown_model"),
+        providers::Error::UnsupportedPair => cause("unsupported_pair"),
+    }
+}
+
 impl LocalError {
     /// Why a load or a translation failed, for the diagnostic log: the variant's name, never the
     /// description an out-of-memory failure holds.
@@ -733,8 +747,9 @@ impl Core {
         let base = fixed_url(&self.translation.endpoints, spec.provider, &key);
         let connected = match self.connect(spec.provider, &base, Some(&key), previous.as_str()) {
             Ok(connected) => connected,
-            Err(_) => {
+            Err(failure) => {
                 self.step("Translation provider: the key was not accepted");
+                self.log().diagnostic(spec.failed, &provider_cause(failure));
                 return error(spec.failed, current());
             }
         };
@@ -845,8 +860,9 @@ impl Core {
         let connected = match &key {
             Some(key) => match self.connect(Provider::OpenAiCompatible, &url, Some(key), previous.2.as_str()) {
                 Ok(connected) => Some(connected),
-                Err(_) => {
+                Err(failure) => {
                     self.step("OpenAI-compatible endpoint: the key was not accepted");
+                    self.log().diagnostic(UiErrorCode::AuthOpenaiCompatibleFailed, &provider_cause(failure));
                     return failed();
                 }
             },
@@ -1637,6 +1653,33 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_provider_s_failure_is_logged_by_its_fixed_code_and_status_only() {
+        use astarot_translation::http::HttpError;
+        let causes: Vec<String> = [
+            providers::Error::Http(HttpError::Timeout),
+            providers::Error::Status(401),
+            providers::Error::Answer,
+            providers::Error::NoModels,
+            providers::Error::UnknownModel,
+            providers::Error::UnsupportedPair,
+        ]
+        .into_iter()
+        .map(|error| provider_cause(error).to_string())
+        .collect();
+        assert_eq!(
+            causes,
+            [
+                "translation.provider: timeout",
+                "translation.provider: status (http 401)",
+                "translation.provider: unexpected_answer",
+                "translation.provider: no_models",
+                "translation.provider: unknown_model",
+                "translation.provider: unsupported_pair",
+            ]
+        );
+    }
     use crate::languages::{translation, DEFAULT_TRANSLATION_WEIGHT, TRANSLATION_WEIGHTS};
 
     fn said(source: &str, text: &str, voices: Option<(&str, &[&str])>) -> Said {

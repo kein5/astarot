@@ -78,8 +78,8 @@ pub fn window_rank(title: &str, names: &[String], needle: &str) -> Option<u8> {
     names.iter().any(|name| *name == bare || *name == with_exe).then_some(2)
 }
 
-fn capture_error(message: &str) -> Failure {
-    Failure::new("X11CaptureError", message)
+fn capture_error(reason: &'static str) -> Failure {
+    Failure::new("ocr.capture.x11", reason)
 }
 
 /// Captures an X11/XWayland window; the facade handles failure diagnostics.
@@ -200,7 +200,7 @@ impl X11WindowCapture {
             Ok(windows) => windows,
             Err(_) => {
                 self.connection = None;
-                return Err(capture_error("X11 window lookup failed"));
+                return Err(capture_error("window_lookup_failed"));
             }
         };
         for window in candidates {
@@ -227,7 +227,7 @@ impl X11WindowCapture {
             }
         }
         if errors && ranked.is_empty() {
-            return Err(capture_error("X11 window lookup failed"));
+            return Err(capture_error("window_lookup_failed"));
         }
         Ok(ranked.into_iter().min().map(|(_, window)| window))
     }
@@ -235,14 +235,14 @@ impl X11WindowCapture {
     fn grab(&mut self, window: Window) -> Result<Option<BgrImage>, Failure> {
         let (conn, _) = self.connection.as_ref().expect("opened");
         let Some((width, height)) = Self::viewable(conn, window) else { return Ok(None) };
-        let cookie = conn.get_image(ImageFormat::Z_PIXMAP, window, 0, 0, width, height, !0).map_err(|_| capture_error("XGetImage failed"))?;
+        let cookie = conn.get_image(ImageFormat::Z_PIXMAP, window, 0, 0, width, height, !0).map_err(|_| capture_error("get_image_failed"))?;
         let reply = match cookie.reply() {
             Ok(reply) => reply,
             // Unmapped or resized mid-read (BadMatch): look the window up again.
-            Err(x11rb::errors::ReplyError::X11Error(_)) => return Err(capture_error("X11 frame capture failed")),
+            Err(x11rb::errors::ReplyError::X11Error(_)) => return Err(capture_error("frame_capture_failed")),
             Err(_) => {
                 self.connection = None;
-                return Err(capture_error("X11 frame capture failed"));
+                return Err(capture_error("frame_capture_failed"));
             }
         };
         decode_frame(conn, width, height, reply).map(Some)
@@ -254,7 +254,7 @@ fn decode_frame(conn: &RustConnection, width: u16, height: u16, reply: x11rb::pr
     let format = setup.pixmap_formats.iter().find(|f| f.depth == reply.depth);
     let visual = setup.roots.iter().flat_map(|s| s.allowed_depths.iter()).flat_map(|d| d.visuals.iter()).find(|v| v.visual_id == reply.visual);
     let (Some(format), Some(visual)) = (format, visual) else {
-        return Err(capture_error("Unsupported or invalid X11 pixel format"));
+        return Err(capture_error("pixel_format_unsupported"));
     };
     let bits = format.bits_per_pixel as usize;
     let pad = format.scanline_pad as usize;
@@ -263,7 +263,7 @@ fn decode_frame(conn: &RustConnection, width: u16, height: u16, reply: x11rb::pr
     let frame = frame_from_ximage(width as usize, height as usize, bytes_per_line, format.bits_per_pixel, visual.red_mask, visual.blue_mask, lsb_first, &reply.data);
     match frame {
         Some(frame) if visual.green_mask == 0xFF00 => Ok(frame),
-        _ => Err(capture_error("Unsupported or invalid X11 pixel format")),
+        _ => Err(capture_error("pixel_format_unsupported")),
     }
 }
 
@@ -317,7 +317,7 @@ impl WindowCapture for X11WindowCapture {
 
     fn capture(&mut self) -> Result<Option<BgrImage>, Failure> {
         if !self.open() {
-            return Err(capture_error("X11 display unavailable"));
+            return Err(capture_error("display_unavailable"));
         }
         let window = match self.window {
             Some(window) => window,

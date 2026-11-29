@@ -447,7 +447,7 @@ impl Session {
             && !self.inner.stop.load(Ordering::SeqCst)
         {
             self.fail(failure.code());
-            crate::report_failure("realtime", failure.code());
+            crate::report_failure(astarot_error_codes::Area::Realtime, failure.code());
         }
         self.inner.stop.store(true, Ordering::SeqCst);
         self.inner.updates.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -636,7 +636,7 @@ impl Session {
         let on_error = Box::new(move |_code: &str| {
             if !failing.stopped() {
                 failing.fail("realtime_capture_failed");
-                crate::report_failure("realtime", "realtime_capture_failed");
+                crate::report_failure(astarot_error_codes::Area::Realtime, "realtime_capture_failed");
             }
         });
         self.status().opening = Some(Instant::now());

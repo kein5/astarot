@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use astarot_error_codes::DiagnosticCause;
 use crate::error::{Error, Result};
+use crate::code::Code;
 
 /// Where the mute intent is stored, and how it is read and written.
 pub trait MuteStore: Send + Sync {
@@ -35,8 +37,9 @@ impl MuteState {
     }
 }
 
-fn unavailable(_: std::io::Error) -> Error {
-    Error::value("mute_state_unavailable")
+/// The file could not be read or written: its OS error stays as the cause, its path does not.
+fn unavailable(error: std::io::Error) -> Error {
+    Error::caused(Code::MuteStateUnavailable, DiagnosticCause::io("audio_routing.mute_state", "file_failed", &error))
 }
 
 fn temporary_name() -> String {
@@ -55,7 +58,7 @@ impl MuteStore for MuteState {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(unavailable(error)),
         };
-        let invalid = || Error::value("invalid_mute_state");
+        let invalid = || Error::new(Code::InvalidMuteState);
         let value: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
         // Python compares `version != 1`, which also accepts 1.0 and true.
         let version_ok = match value.get("version") {
@@ -150,7 +153,7 @@ mod tests {
         let state = MuteState::new(&path);
         for text in [r#"{"version": 2, "muted": true}"#, r#"{"version": 1, "muted": 1}"#, "[]", "nonsense"] {
             fs::write(&path, text).unwrap();
-            assert_eq!(state.read().unwrap_err(), Error::value("invalid_mute_state"), "{text}");
+            assert_eq!(state.read().unwrap_err(), Error::new(Code::InvalidMuteState), "{text}");
         }
         fs::write(&path, r#"{"version": 1.0, "muted": false}"#).unwrap();
         assert!(!state.read().unwrap());

@@ -54,9 +54,9 @@ impl Default for PipeWireVcDevices {
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 impl ManagedVcDevices for PipeWireVcDevices {
     fn bind(&self, source: &Endpoint, wait: bool) -> Result<Endpoint> {
-        let data = crate::pipewire::read_graph_data(wait, None).map_err(|_| crate::Error::runtime("source_bridge_graph_unavailable"))?;
+        let data = crate::pipewire::read_graph_data(wait, None).map_err(|_| crate::Error::new(crate::Code::SourceBridgeGraphUnavailable))?;
         if crate::graph::select_source(&data, &source.name)? != *source {
-            return Err(crate::Error::runtime("vc_source_changed"));
+            return Err(crate::Error::new(crate::Code::VcSourceChanged));
         }
         crate::graph::vc_sink(&data)
     }
