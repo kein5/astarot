@@ -276,6 +276,7 @@ fn settings_of_an_older_version_are_migrated_and_the_user_is_told() {
     assert_eq!(snapshot["/get/data/ui_language"], "en");
     assert_eq!(snapshot["/get/data/hotkeys"]["toggle_translation"], json!(["Ctrl", "T"]));
     assert_eq!(snapshot["/get/data/hotkeys"]["toggle_tts"], Value::Null, "new actions are added unset");
+    assert_eq!(snapshot["/get/data/hotkeys"]["saved_phrase_8"], Value::Null, "a saved phrase's key is added unset (#445)");
 
     let url = ui.wait_endpoint(0, "/set/data/lmstudio_url");
     assert_eq!((url["status"].clone(), error_code(&url)), (json!(400), "CONNECTION_LMSTUDIO_URL_INVALID"));
