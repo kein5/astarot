@@ -11,20 +11,17 @@ name = "astarot_translation"
 # The versions the crates share come from the workspace (the root Cargo.toml). The others are
 # pinned to versions Cargo.lock already holds, so this crate adds no second copy of any of them.
 [dependencies]
+# The connections of the providers and the proxy they may go through (#1343).
+astarot-net-transport = { path = "../net-transport" }
+# The fake server's request parsing (src/fake.rs).
 httparse = { workspace = true }
-rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
-webpki-roots = { workspace = true }
 # The morphological analyzer of the readings (feature `sudachi`; decision 3 in
 # docs/voice-stack/core-integration.md). sudachi.rs is not on crates.io; the tag v0.6.11 is pinned
 # by its commit. The 0.6 line reads the SudachiDict releases SudachiPy 0.6 read (dictionary format
 # V0); 0.7 reads only V1.
 sudachi = { git = "https://github.com/WorksApplications/sudachi.rs", rev = "90fd6068c80c2fc3b63e0dbab0e341475bad4d8f", version = "=0.6.11", optional = true }
 memmap2 = { version = "=0.9.11", optional = true }
-
-[target.'cfg(windows)'.dependencies]
-# The proxy of the user's Internet Settings (proxy.rs), as Python's urllib read it.
-windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
 
 [features]
 # A stand-in for every provider on a loopback port, for the tests of this crate and the core.

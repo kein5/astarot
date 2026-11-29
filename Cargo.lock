@@ -331,14 +331,12 @@ dependencies = [
 name = "astarot-translation"
 version = "0.0.0"
 dependencies = [
+ "astarot-net-transport",
  "astarot-translation",
  "httparse",
  "memmap2",
- "rustls",
  "serde_json",
  "sudachi",
- "webpki-roots",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

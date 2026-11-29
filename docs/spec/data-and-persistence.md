@@ -526,7 +526,7 @@ Failures and exceptions are recorded at once, as before. Slow processing also ke
 | `DISPLAY` | OCR capture on X11 |
 | `ASTAROT_VR_PANEL_DIR` | A location for this process only, decided by Tauri at startup (`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`, Linux). The backend reads the pixels of the VR screen (`frame`) and of a shared window (`screen-frame`) here. Not something users set |
 | `APPIMAGE` and `WEBKIT_DISABLE_DMABUF_RENDERER=1` | Make the main window opaque in the AppImage on NVIDIA systems |
-| `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (lower-case names first) | The HTTP proxy that traffic to the cloud speech recognition engines and the online translation providers goes through, and the destinations that bypass it. When none of the `*_proxy` variables is set, the Windows Internet settings are read. Local and LAN destinations (including LM Studio, Ollama and OpenAI-compatible servers on the LAN) do not go through the proxy (`native/translation/src/proxy.rs`) |
+| `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (lower-case names first) | The HTTP proxy that traffic to the cloud speech recognition engines and the online translation providers goes through, and the destinations that bypass it. When none of the `*_proxy` variables is set, the Windows Internet settings are read. Local and LAN destinations (including LM Studio, Ollama and OpenAI-compatible servers on the LAN) do not go through the proxy (`native/net-transport/src/proxy.rs`) |
 
 The app does not read offline variables such as `HF_HUB_OFFLINE`. `tools/dev.py` sets them for the child processes it starts in development.
 
@@ -1097,7 +1097,7 @@ ASR/翻訳5,000ms、従来のtotal 10,000ms。
 | `DISPLAY` | X11でのOCRのキャプチャ |
 | `ASTAROT_VR_PANEL_DIR` | Tauriが起動時に決める、このプロセス専用の場所（`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`、Linux）。バックエンドはここでVR画面の画素（`frame`）と、共有されたウィンドウの画素（`screen-frame`）を読む。利用者が設定するものではない |
 | `APPIMAGE`と`WEBKIT_DISABLE_DMABUF_RENDERER=1` | NVIDIA環境のAppImageでメインウィンドウを不透明にする |
-| `HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（小文字の名前が先） | 音声認識のクラウドのエンジンと、オンラインの翻訳のプロバイダへの通信が通るHTTPのプロキシと、通さない宛先。`*_proxy`がどれもないときは、Windowsのインターネットの設定を読む。ローカルとLANの宛先（LM Studio、Ollama、LANのOpenAI互換のサーバーを含む）は通さない（`native/translation/src/proxy.rs`） |
+| `HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（小文字の名前が先） | 音声認識のクラウドのエンジンと、オンラインの翻訳のプロバイダへの通信が通るHTTPのプロキシと、通さない宛先。`*_proxy`がどれもないときは、Windowsのインターネットの設定を読む。ローカルとLANの宛先（LM Studio、Ollama、LANのOpenAI互換のサーバーを含む）は通さない（`native/net-transport/src/proxy.rs`） |
 
 `HF_HUB_OFFLINE`などのオフライン用の変数は、アプリは読まない。`tools/dev.py`が開発用の子プロセスに設定する。
 
