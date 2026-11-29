@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（524件: 削除 13、取得 232、実行 53、有効化 48、無効化 50、設定 128）
+## 要求（528件: 削除 13、取得 234、実行 53、有効化 48、無効化 50、設定 130）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -140,6 +140,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/tray_companion_monitor` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
 | `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
 | `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
+| `/get/data/tray_companion_position` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionPosition |  |
+| `/set/data/tray_companion_position` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionPosition |  |
+| `/get/data/tray_companion_rotation` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionRotation |  |
+| `/set/data/tray_companion_rotation` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionRotation |  |
 | `/get/data/mic_avg_logprob` | 取得 | 可 | useTranscription.updateFromBackendMicAvgLogprob |  |
 | `/set/data/mic_avg_logprob` | 設定 | 可 | useTranscription.setSuccessMicAvgLogprob |  |
 | `/get/data/mic_no_speech_prob` | 取得 | 可 | useTranscription.updateFromBackendMicNoSpeechProb |  |
