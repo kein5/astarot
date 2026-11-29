@@ -35,6 +35,7 @@
 //!
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
+pub mod bootstrap;
 pub mod schema;
 pub mod secrets;
 

@@ -15,17 +15,16 @@
 //! sets nothing over the stylesheet, so a window on it starts as it always did.
 
 use crate::quick_chat::ThemeSetting;
+use astarot_core::config::bootstrap::BootstrapConfig;
 use tauri::{Manager, Runtime};
 
 /// The global the page reads. The same name is in `startupTheme.ts`; a test checks both.
 pub const GLOBAL: &str = "__ASTAROT_STARTUP_THEME__";
 
 /// The theme saved in the text of `config.json`, or None: none saved, a file that is not JSON,
-/// or a value that is not a theme.
+/// or a value that is not a theme ([`BootstrapConfig::theme`]).
 fn saved(config: &str) -> Option<ThemeSetting> {
-    let value: serde_json::Value = serde_json::from_str(config).ok()?;
-    let theme: ThemeSetting = serde_json::from_value(value.get("THEME")?.clone()).ok()?;
-    theme.is_valid().then_some(theme)
+    BootstrapConfig::parse(config).theme().cloned()
 }
 
 /// The script that gives a page the theme: null for none, which the page reads as the default.
@@ -40,8 +39,7 @@ fn script_for(theme: Option<&ThemeSetting>) -> String {
 pub(crate) fn script<R: Runtime, M: Manager<R>>(manager: &M) -> String {
     let theme = crate::companion::published_theme(manager).or_else(|| {
         let executable = std::env::current_exe().ok()?;
-        let config = std::fs::read_to_string(crate::backend_host::state_dir(&executable).join("config.json")).ok()?;
-        saved(&config)
+        BootstrapConfig::load(&crate::backend_host::state_dir(&executable)).theme().cloned()
     });
     script_for(theme.as_ref())
 }

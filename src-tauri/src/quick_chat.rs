@@ -14,34 +14,9 @@ pub struct Reply {
     id: String,
     accepted: bool,
 }
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct ThemeColors {
-    pub base: String,
-    pub accent: String,
-}
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct ThemeSetting {
-    pub preset: String,
-    pub custom: ThemeColors,
-}
-fn is_hex_color(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 7
-        && bytes[0] == b'#'
-        && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
-}
-impl ThemeSetting {
-    pub fn is_valid(&self) -> bool {
-        !self.preset.is_empty()
-            && self.preset.len() <= 64
-            && self
-                .preset
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-            && is_hex_color(&self.custom.base)
-            && is_hex_color(&self.custom.accent)
-    }
-}
+/// The app's theme as the main window reports it, checked by the same rule as the saved one the
+/// windows start with (`startup_theme`).
+pub use astarot_core::config::bootstrap::{Theme as ThemeSetting, ThemeColors};
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Context {
     ready: bool,

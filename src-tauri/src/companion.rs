@@ -84,7 +84,7 @@ const PHRASES: [&str; 8] = [
 
 /// The id in the experimental features list (src-ui/logics/configs/experimentalFeatures.ts,
 /// native/core/src/config/schema.rs).
-pub const FEATURE_ID: &str = "tray_companion";
+pub const FEATURE_ID: &str = astarot_core::config::bootstrap::TRAY_COMPANION_FEATURE;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 /// What the main window last asked for. Turning the feature on takes a moment (two windows are
@@ -98,19 +98,12 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
-/// Whether the saved settings have the feature on. Anything unreadable counts as off, so a
-/// broken or missing file starts the app as usual.
-fn saved_on(config: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(config)
-        .ok()
-        .and_then(|value| value.get("EXPERIMENTAL_FEATURES")?.get(FEATURE_ID)?.as_bool())
-        == Some(true)
-}
-
-/// At launch: the feature was on when the app last saved its settings in `state_dir`. The
-/// feature itself is on only once `install` has made its windows, so a failed start leaves it off.
+/// At launch: the feature was on when the app last saved its settings in `state_dir`. Anything
+/// unreadable counts as off, so a broken or missing file starts the app as usual
+/// ([`BootstrapConfig::tray_companion`]). The feature itself is on only once `install` has made
+/// its windows, so a failed start leaves it off.
 pub fn starts_in_tray(state_dir: &Path) -> bool {
-    let on = std::fs::read_to_string(state_dir.join("config.json")).is_ok_and(|text| saved_on(&text));
+    let on = astarot_core::config::bootstrap::BootstrapConfig::load(state_dir).tray_companion();
     WANTED.store(on, Ordering::SeqCst);
     on
 }
@@ -1398,22 +1391,6 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<CompanionStat
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_saved_true_starts_in_the_tray() {
-        assert!(saved_on(r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": true}}"#));
-        for text in [
-            r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": false}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {"tray_companion": "true"}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {"other": true}}"#,
-            r#"{"EXPERIMENTAL_FEATURES": {}}"#,
-            r#"{}"#,
-            "not json",
-            "",
-        ] {
-            assert!(!saved_on(text), "{text}");
-        }
-    }
 
     #[test]
     fn a_missing_settings_file_starts_as_usual_and_off_refuses_every_window() {
