@@ -6,7 +6,7 @@ import { isSettingsWindow, layoutSettled, noticesHere, placeOf } from "./setting
 import { isNarrowWidth } from "./breakPoint.ts";
 import { noticesQuiet, withNotices } from "./noticeScope.ts";
 import { createAttachedBackendCommand } from "./backendCommand.ts";
-import { componentName, componentOf, find, findIn, hooks, loadModule, unchecked } from "../test/hookHarness.ts";
+import { componentName, componentOf, find, findIn, hooks, loadModule, unchecked, windowState } from "../test/hookHarness.ts";
 import { flush } from "../test/bridgeHarness.ts";
 import { loadRecordedRoutes } from "../test/routeRecorder.ts";
 
@@ -364,7 +364,7 @@ test("when the run ends the settings window keeps its page, out of reach, and sa
         new URL("../../views/settings_window/SettingsWindowApp.tsx", import.meta.url), app, {
             "@tauri-apps/api/core": { invoke: async () => null, Channel: class {} },
             "@tauri-apps/api/event": { listen: async () => () => {} },
-            "@store": { store: {}, useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
+            "@store": { ...windowState({}), useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
                 useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: () => {} }) },
             "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },
             "@useStdoutToPython": { useStdoutToPython: () => ({}) },
@@ -434,7 +434,7 @@ test("the settings window joins the run, goes where it is asked once ready, and 
                 listeners.set(name, callback);
                 return () => ended.push(name);
             } },
-            "@store": { store, useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
+            "@store": { ...windowState(store), useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
                 useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (page: unknown) => calls.push(["page", page]) }) },
             "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },
             "@useStdoutToPython": { useStdoutToPython: () => ({}) },

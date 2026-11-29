@@ -657,14 +657,21 @@ test("a model download request unanswered for ten seconds is given up", async ()
 });
 
 test("only the voice status's own answer moves the count of skipped speech, and only to a whole number", async () => {
+    // A count the routes kept would make the next reading warn: none of these is kept.
+    for (const [endpoint, status, expired] of [["/get/data/voice_route", 200, 5], ["/get/data/voice_status", 500, 9],
+        ["/get/data/voice_status", 200, "3"], ["/get/data/voice_status", 200, 2.5]] satisfies [string, number, unknown][]) {
+        const r = await loadRecordedRoutes();
+        r.receive(endpoint, status, { expired });
+        r.receive("/get/data/voice_status", 200, { expired: 10 });
+        assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Warning"), [], `${endpoint} ${status} ${expired}`);
+    }
+    // The voice status's own whole number is kept: the next rise warns.
     const r = await loadRecordedRoutes();
     r.receive("/get/data/voice_status", 200, { expired: 2 });
-    r.receive("/get/data/voice_route", 200, { expired: 5 });
-    r.receive("/get/data/voice_status", 500, { expired: 9 });
-    r.receive("/get/data/voice_status", 200, { expired: "3" });
-    r.receive("/get/data/voice_status", 200, { expired: 2.5 });
-    assert.equal(r.store.expired_speech, 2);
+    r.receive("/get/data/voice_status", 200, { expired: 2 });
     assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Warning"), []);
+    r.receive("/get/data/voice_status", 200, { expired: 3 });
+    assert.equal(r.argsOf("useNotificationStatus.showNotification_Warning").length, 1);
 });
 
 test("a refused shutdown or update no longer expects the backend to end, and a failed update is not updating", async () => {

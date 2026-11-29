@@ -306,11 +306,20 @@ const settingsOpeners = (async () => ({
 // (domainLifecycle.ts) are the real module's, kept per store, so the modules a test loads on one
 // store share them, as the app's modules do.
 type Built = Awaited<ReturnType<typeof buildModule>>;
-let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built }> | null = null;
+// What a window shares outside the atoms (state/sessionRegistry.ts, windowContext.ts, uiRefs.ts) is
+// built again for each module that imports it, as store.ts does: each test's store module has its own.
+const WINDOW_STATE = ["sessionRegistry", "windowContext", "uiRefs"] as const;
+let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built;
+    windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
 const windowHooks = () => windowHooksBuilt ??= (async () => ({
     useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
     useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
     createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
+    windowState: {
+        sessionRegistry: await buildModule(new URL("../state/sessionRegistry.ts", import.meta.url)),
+        windowContext: await buildModule(new URL("../state/windowContext.ts", import.meta.url)),
+        uiRefs: await buildModule(new URL("../state/uiRefs.ts", import.meta.url)),
+    },
 }))();
 // A test that gave no Tauri events: a listener to an event by its name cannot be set up, and says so
 // as one that Tauri refused does.
@@ -334,6 +343,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // store, so every module a test loads uses the real ones.
     if (named(name, "polledState")) return polledStateModule;
     if (named(name, "domainLifecycle")) return domainLifecycleModule;
+    const state = WINDOW_STATE.find(module => named(name, module));
+    if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
     if (named(name, "createDomainStore")) {
         return run(hooksOfWindows.createDomainStore, dependency => {
             if (dependency === "jotai") return dependencies.jotai;
@@ -375,6 +386,11 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     };
     return run(named(name, "useOpenSettings") ? openers.useOpenSettings : openers.showSetting, require);
 };
+
+// What a window shares outside the atoms, as a test's @store stand-in gives it: store.ts gives the
+// core's run (sessionRegistry), the window (windowContext) and the elements it lends (uiRefs). Their
+// fields do not overlap, so a test that sets a few of them gives one object for all three.
+export const windowState = <T extends object>(fields: T) => ({ sessionRegistry: fields, windowContext: fields, uiRefs: fields });
 
 export async function loadModule<M = Record<string, unknown>>(url: URL, runtime: HookRuntime, imports: Record<string, unknown> = {}): Promise<M> {
     // Vite builds the source into a function of require and exports (harnessModules.ts).

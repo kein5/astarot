@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useI18n } from "@useI18n";
 import { useNotificationStatus } from "@logics_common";
-import { store } from "@store";
+import { sessionRegistry } from "@store";
 import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
 import { errorKeys, isActive } from "../../../logics/talk_ai/talkAi.ts";
 
@@ -19,7 +19,7 @@ export const TalkAiController = () => {
     const open = isActive(view.status) || view.pending === "start" || view.pending === "audio" || view.pending === "screen";
     useEffect(() => {
         if (!open) return;
-        const timer = setInterval(() => { if (!store.backend_stopped) void poll(); }, TALK_AI_POLL_MS);
+        const timer = setInterval(() => { if (!sessionRegistry.backend_stopped) void poll(); }, TALK_AI_POLL_MS);
         return () => clearInterval(timer);
     }, [open, poll]);
 

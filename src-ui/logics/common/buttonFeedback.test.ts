@@ -15,7 +15,7 @@ import { speakerContinuations } from "./speakerNames.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
 import * as settingsWindowModule from "./settingsWindow.ts";
 import * as breakPointModule from "./breakPoint.ts";
-import { find, findIn, held, isInitializer, isUpdater, kitStandIns, loaded, refOf, typeScriptAware, unchecked } from "../test/hookHarness.ts";
+import { find, findIn, held, isInitializer, isUpdater, kitStandIns, loaded, refOf, typeScriptAware, unchecked, windowState } from "../test/hookHarness.ts";
 import type { Slot, TreeNode } from "../test/hookHarness.ts";
 
 type Deps = readonly unknown[] | undefined;
@@ -120,7 +120,7 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     const runtime = hooks(), requests: [string, unknown][] = [];
     let open = true, memory: unknown;
     const state: Record<string, { data: boolean; state: string }> = {};
-    const stores: Record<string, unknown> = { store: { backend_subprocess: {} } };
+    const stores: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
     for (const name of ["TranslationStatus", "TranscriptionSendStatus", "TranscriptionReceiveStatus", "OcrCaptureStatus", "ForegroundStatus"]) {
         state[name] = { data: true, state: "ok" };
         stores[`useStore_${name}`] = () => ({
@@ -248,7 +248,7 @@ test("an action settling after its settings page closes does not schedule succes
 test("main switches block pending repeats but TTS/RVC cancellation remains available", async () => {
     const runtime = hooks();
     const { SwitchContainer } = await load<typeof import("../../views/app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx")>("app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx", runtime, {
-        "@store": { store: {} },
+        "@store": { ...windowState({}) },
         "@logics_common": {},
         "../../../../../logics/common/useNotificationStatus": {},
         "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: {} }) },
@@ -334,7 +334,7 @@ test("LogBox subscribes only to its log and resend setting; unchanged row props 
         "virtua": { Virtualizer },
         "./message_container/MessageContainer": { MessageContainer: React.memo(icon) }, "./EmptyState": { EmptyState: () => null },
         "jotai": { useAtomValue: (atom: string) => { assert.equal(atom, "logs"); subscriptions.push(atom); return { data: logs }; } },
-        "@store": { store: {}, Atom_MessageLogs: "logs" },
+        "@store": { ...windowState({}), Atom_MessageLogs: "logs" },
         "@logics_common": { useMessageActions: () => actions, nextLogView, rowsBetween, speakerContinuations,
             useSpeakerNaming: () => naming },
         "@logics_configs": { useSettingValue: (name: string) => { subscriptions.push(name); return { data: true }; } },
@@ -381,7 +381,7 @@ test("composer reads history only on explicit recall and sees the latest retaine
     const actions = { sendMessage: (text: string) => sent.push(text),
         startTyping: () => typing.push("start"), stopTyping: () => typing.push("stop") };
     const { MessageInputBox } = await load<typeof import("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx")>("app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx", runtime, {
-        "@store": { store: {}, Atom_MessageLogs: "logs", useStore_MessageInputValue: () => ({
+        "@store": { ...windowState({}), Atom_MessageLogs: "logs", useStore_MessageInputValue: () => ({
             currentMessageInputValue: { data: input }, updateMessageInputValue: (text: string) => { input = text; edited.push(text); },
         }) },
         "jotai": { useStore: () => ({ get: (atom: string) => { assert.equal(atom, "logs"); reads++; return { data: logs }; } }) },
@@ -445,7 +445,7 @@ test("the window geometry controller keeps its listeners and only sends layout c
     const { WindowGeometryController } = await load<typeof import("./useWindow.ts")>("../logics/common/useWindow.ts", runtime, {
         "@tauri-apps/api/window": {},
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
-        "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
+        "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },
         ...await windowHooks(runtime),
     });
@@ -480,7 +480,7 @@ test("while the engine starts, resizing updates the layout but does not save the
     const { WindowGeometryController } = await load<typeof import("./useWindow.ts")>("../logics/common/useWindow.ts", runtime, {
         "@tauri-apps/api/window": {},
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) }) },
-        "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
+        "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
         ...await windowHooks(runtime),
     });
@@ -555,7 +555,7 @@ test("memoized log rows expose pending status and keep edit/resend explicit", as
     const runtime = hooks(), sent: string[] = [], edited: string[] = [];
     const menu = () => null;
     const { MessageContainer } = await load<typeof import("../../views/app/main_page/main_section/message_container/log_box/message_container/MessageContainer.tsx")>("app/main_page/main_section/message_container/log_box/message_container/MessageContainer.tsx", runtime, {
-        "@store": { store: {} },
+        "@store": { ...windowState({}) },
         "./message_sub_menu_container/MessageSubMenuContainer": { MessageSubMenuContainer: menu },
         "./SpeakerNames": { speakersText: () => "", SpeakerNamesEditor: () => null },
         // A row must not subscribe to the global log/input or settings hooks.

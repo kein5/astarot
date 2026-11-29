@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
-import { store, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
+import { windowContext, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
 import { useIsBackendReady, useNotificationStatus, useWindow } from "@logics_common";
 import { useAppearance, useExperimentalFeature, useExperimentalFeatures, useSavedPhrases } from "@logics_configs";
 import { useMainFunction } from "@logics_main";
@@ -116,13 +116,13 @@ export const CompanionController = () => {
     // Closing the main window puts it away in the tray, in every run; the tray menu's Quit ends the
     // app. Without a tray icon nothing could bring the window back, so it quits as before.
     useEffect(() => {
-        store.companion_hide = async () => {
+        windowContext.companion_hide = async () => {
             try {
                 if (await invoke<boolean>("companion_hide_main") === true) return;
             } catch (error) { console.error("Main window could not be hidden", error); }
             latest.current.asyncQuitApp();
         };
-        return () => { delete store.companion_hide; };
+        return () => { delete windowContext.companion_hide; };
     }, []);
 
     useEffect(() => {
