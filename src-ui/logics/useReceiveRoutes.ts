@@ -24,10 +24,10 @@ import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
 import { useStdoutToPython } from "@useStdoutToPython";
 import { pendingRequestRecovery, featureResyncReads } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
+import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
-import { settingsWriteResponses } from "./common/settingsWriteResponses.ts";
-import { takeInlineRefusal } from "./configs/fieldErrors.ts";
+import { receiveReply } from "./common/ipcClient.ts";
 import { voiceErrorText } from "./voice/voiceErrorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
@@ -231,7 +231,7 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     { endpoint: "/run/audio_device_switched", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/config_file_unreadable", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
     { endpoint: "/run/config_save_failed", ns: null, hook_name: null, method_name: null }, // Shown by receiveRoutes itself.
-    // The reply goes to the button that asked (settingsWriteResponses), which says what came of it.
+    // The reply goes to the button that asked (requestCommand, ipcClient.ts), which says what came of it.
     { endpoint: "/run/export_vocabulary", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/secret_store_failed", ns: null, hook_name: null, method_name: null }, // A 400: shown by the error handling.
     // Fire-and-forget actions from the VR settings (sample text, sent repeatedly while
@@ -544,6 +544,11 @@ export const useReceiveRoutes = () => {
     const receiveLine = (message: unknown) => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
+        // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
+        // request first; the routes below still handle the line as any other. A refusal (400) of a
+        // request whose caller says it under its field, or says nothing, raises no notice as well (#1328).
+        const errorPolicy = receiveReply(parsed_data);
+        const saidInline = errorPolicy === "inline" || errorPolicy === "silent";
         if (endpoint === SETTINGS_SNAPSHOT && !settingsWindow) return;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
@@ -552,11 +557,6 @@ export const useReceiveRoutes = () => {
         }
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
         pendingRequestRecovery.receive(parsed_data, asyncStdoutToPython);
-        settingsWriteResponses.receive(parsed_data);
-        // A field that says the refusal of its own save waits for this answer (fieldErrors.ts). Any
-        // answer that is not a success ends that wait here, whatever its status, so it never
-        // outlives the save and keeps a later notice back (#1324); the field ends it on a success.
-        const saidInline = status !== 200 && takeInlineRefusal(endpoint);
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
             failSentMessageLog(fieldOf(result, "data") ?? result);
         }
@@ -771,7 +771,14 @@ export const useReceiveRoutes = () => {
         switch (status) {
             case 200:
                 if (endpoint in routes) {
-                    routes[endpoint](result);
+                    // An answer the UI checks (logics/ipc/codecs) is applied only in its shape:
+                    // one of another shape leaves what the UI had, and says only where it differs.
+                    const answer = decodeAnswer(endpoint, result);
+                    if (!answer.ok) {
+                        console.error("An answer of another shape was not applied", endpoint, answer.error);
+                        break;
+                    }
+                    routes[endpoint](answer.value);
                     // The top bar's stop (#937): its answer, the voice status above, also says the
                     // core has stopped, which the button shows.
                     if (endpoint === "/run/stop_voice") stopVoiceAnswered();

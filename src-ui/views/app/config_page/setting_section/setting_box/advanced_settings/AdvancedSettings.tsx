@@ -17,12 +17,14 @@ import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMen
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
 import { logDirectoryErrorKey, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
-import { awaitInlineAnswer, refusalKeys } from "../../../../../../logics/configs/fieldErrors.ts";
+import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
+import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
-import type { StdoutResult } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 
 import { useCopyToClipboard, useOpenFolder, useNotificationStatus } from "@logics_common";
@@ -61,7 +63,6 @@ const fieldText = (value: unknown): string | null | undefined => value === null 
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 // The backend's answer to a request, when it answered with one (not a bare true or false).
-const TLS_ENDPOINT = "/set/data/websocket_tls";
 const answerOf = (response: StdoutResult | undefined) => typeof response === "object" && response !== null ? response : null;
 // The error code in a refused answer's result, if it names one.
 const errorCodeOf = (result: unknown): string | undefined =>
@@ -153,7 +154,6 @@ export const OscIpAddressContainer = () => {
         variable: currentOscIpAddress.data,
         state: currentOscIpAddress.state,
         setFunction: setOscIpAddress,
-        endpoint: "/set/data/osc_ip_address",
         validate: value => { const key = oscAddressProblem(value); return key ? t(key) : null; },
     });
 
@@ -179,8 +179,7 @@ export const OscPortContainer = () => {
     const { variable, onChangeFunction: rawOnChange, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
         variable: currentOscPort.data,
         state: currentOscPort.state,
-        setFunction: (value: unknown) => setOscPort(parsePortInput(value)),
-        endpoint: "/set/data/osc_port",
+        setFunction: (value: unknown, write: WriteOptions) => setOscPort(parsePortInput(value), write),
         validate: value => { const key = wholeNumberProblem(1, 65535, "backend_errors.VALIDATION_OSC_PORT_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -245,7 +244,7 @@ export const LogDestinationContainer = () => {
     const label = t("config_page.others.auto_export_message_logs.destination_label");
 
     const submitPath = async (nextPath: string) => {
-        const response = await setPathLogs(nextPath);
+        const response = await setPathLogs(nextPath, AWAIT_ANSWER);
         const reply = answerOf(response);
         if (reply?.status === 200) {
             setEdited(null);
@@ -295,7 +294,7 @@ export const LogDestinationContainer = () => {
 
     const resetFolder = async () => {
         if (busy) return;
-        const response = await setPathLogs(null);
+        const response = await setPathLogs(null, AWAIT_ANSWER);
         const reply = answerOf(response);
         if (reply?.status === 200) {
             setEdited(null);
@@ -494,7 +493,6 @@ const WebsocketHostContainer = () => {
         variable: currentWebsocketHost.data,
         state: currentWebsocketHost.state,
         setFunction: setWebsocketHost,
-        endpoint: "/set/data/websocket_host",
         validate: value => { const key = websocketHostProblem(value); return key ? t(key) : null; },
     });
 
@@ -527,15 +525,13 @@ const WebsocketTlsContainer = () => {
     }), [currentWebsocketTls.data]);
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
     const write = async (value: DraftWriteValue<TlsPaths>) => {
-        // The refusal of this save is said under the pair, not as a notice too (fieldErrors.ts).
-        const settle = awaitInlineAnswer(TLS_ENDPOINT);
-        const response = await setWebsocketTls(value);
+        // The refusal of this save is said under the pair, not as a notice too (#1328).
+        const response = await setWebsocketTls(value, INLINE);
         const answer = answerOf(response);
-        if (!(answer?.status && answer.status !== 200)) settle();
         if (answer?.status !== 200) {
             const code = errorCodeOf(answer?.result);
             updateError(code || "save_unconfirmed");
-            setProblem(code ? t(refusalKeys(code)) : t("config_page.auto_save.save_failed"));
+            setProblem(resolveErrorText(t, code, "setting"));
         }
         return response;
     };
@@ -594,8 +590,7 @@ const WebsocketPortContainer = () => {
     const { variable, onChangeFunction: rawOnChange, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
         variable: currentWebsocketPort.data,
         state: currentWebsocketPort.state,
-        setFunction: (value: unknown) => setWebsocketPort(parsePortInput(value)),
-        endpoint: "/set/data/websocket_port",
+        setFunction: (value: unknown, write: WriteOptions) => setWebsocketPort(parsePortInput(value), write),
         validate: value => { const key = wholeNumberProblem(1, 65535, "backend_errors.WEBSOCKET_PORT_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -659,7 +654,7 @@ const WebsocketTokenContainer = () => {
     const cancel = () => { close(); setOpen(false); };
     const regenerate = async () => {
         close(); setOpen(false);
-        const response = await asyncStdoutToPython("/run/regenerate_websocket_auth_token");
+        const response = await asyncStdoutToPython("/run/regenerate_websocket_auth_token", undefined, undefined, undefined, AWAIT_ANSWER);
         if (answerOf(response)?.status === 200) showNotification_Success(key("done"), { category_id: "websocket_token_regenerated" });
     };
     return <>
@@ -759,8 +754,7 @@ const ObsBrowserSourcePortContainer = () => {
     const { variable, onChangeFunction: rawOnChange, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
         variable: currentObsBrowserSourcePort.data,
         state: currentObsBrowserSourcePort.state,
-        setFunction: (value: unknown) => setObsBrowserSourcePort(parsePortInput(value)),
-        endpoint: "/set/data/obs_browser_source_port",
+        setFunction: (value: unknown, write: WriteOptions) => setObsBrowserSourcePort(parsePortInput(value), write),
         validate: value => { const key = wholeNumberProblem(1, 65535, "backend_errors.OBS_BROWSER_SOURCE_PORT_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -793,7 +787,6 @@ const ObsBrowserSourceMaxMessagesContainer = () => {
         variable: currentObsBrowserSourceMaxMessages.data,
         state: currentObsBrowserSourceMaxMessages.state,
         setFunction: setObsBrowserSourceMaxMessages,
-        endpoint: "/set/data/obs_browser_source_max_messages",
         validate: value => { const key = wholeNumberProblem(1, 50, "backend_errors.OBS_BROWSER_SOURCE_MAX_MESSAGES_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -827,7 +820,6 @@ const ObsBrowserSourceDisplayDurationContainer = () => {
         variable: currentObsBrowserSourceDisplayDuration.data,
         state: currentObsBrowserSourceDisplayDuration.state,
         setFunction: setObsBrowserSourceDisplayDuration,
-        endpoint: "/set/data/obs_browser_source_display_duration",
         validate: value => { const key = wholeNumberProblem(1, 120, "backend_errors.OBS_BROWSER_SOURCE_DISPLAY_DURATION_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -861,7 +853,6 @@ const ObsBrowserSourceFadeoutDurationContainer = () => {
         variable: currentObsBrowserSourceFadeoutDuration.data,
         state: currentObsBrowserSourceFadeoutDuration.state,
         setFunction: setObsBrowserSourceFadeoutDuration,
-        endpoint: "/set/data/obs_browser_source_fadeout_duration",
         validate: value => { const key = wholeNumberProblem(0, 120, "backend_errors.OBS_BROWSER_SOURCE_FADEOUT_DURATION_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -895,7 +886,6 @@ const ObsBrowserSourceFontSizeContainer = () => {
         variable: currentObsBrowserSourceFontSize.data,
         state: currentObsBrowserSourceFontSize.state,
         setFunction: setObsBrowserSourceFontSize,
-        endpoint: "/set/data/obs_browser_source_font_size",
         validate: value => { const key = wholeNumberProblem(10, 200, "backend_errors.OBS_BROWSER_SOURCE_FONT_SIZE_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -929,7 +919,6 @@ const ObsBrowserSourceFontColorContainer = () => {
         variable: currentObsBrowserSourceFontColor.data,
         state: currentObsBrowserSourceFontColor.state,
         setFunction: setObsBrowserSourceFontColor,
-        endpoint: "/set/data/obs_browser_source_font_color",
         validate: value => { const key = hexColorProblem("backend_errors.OBS_BROWSER_SOURCE_FONT_COLOR_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -955,7 +944,6 @@ const ObsBrowserSourceFontOutlineThicknessContainer = () => {
         variable: currentObsBrowserSourceFontOutlineThickness.data,
         state: currentObsBrowserSourceFontOutlineThickness.state,
         setFunction: setObsBrowserSourceFontOutlineThickness,
-        endpoint: "/set/data/obs_browser_source_font_outline_thickness",
         validate: value => { const key = wholeNumberProblem(0, 20, "backend_errors.OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -989,7 +977,6 @@ const ObsBrowserSourceFontOutlineColorContainer = () => {
         variable: currentObsBrowserSourceFontOutlineColor.data,
         state: currentObsBrowserSourceFontOutlineColor.state,
         setFunction: setObsBrowserSourceFontOutlineColor,
-        endpoint: "/set/data/obs_browser_source_font_outline_color",
         validate: value => { const key = hexColorProblem("backend_errors.OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID")(value); return key ? t(key) : null; },
     });
 

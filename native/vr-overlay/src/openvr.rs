@@ -7,10 +7,10 @@
 //! function's name, and the tests check every one against pyopenvr's tables
 //! ([`astarot_openvr_client::fn_table!`]).
 //!
-//! Where the library is looked for (the first that loads): `ASTAROT_OPENVR_API` (or
-//! `VRCT_OPENVR_API`), the folders the host gives, next to the executable, the Python bundle's
-//! copy (`_internal/openvr`), then the system's library path. Shipping it with the app is an
-//! open decision (`docs/voice-stack/core-integration.md`).
+//! The library is looked for where `astarot-openvr-client` looks for it for the whole process
+//! ([`astarot_openvr_client::candidates`]): `ASTAROT_OPENVR_API` (or `VRCT_OPENVR_API`), the
+//! file beside the executable, the one the app ships (`_internal/openvr`, which the core
+//! registers at start), then the system's library path.
 
 use crate::math::{Mat34, Mat4, Vec3};
 use crate::runtime::{
@@ -18,11 +18,16 @@ use crate::runtime::{
     TextureSlot, Vr, VrError,
 };
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::path::{Path, PathBuf};
-use astarot_openvr_client::FnTable;
+use std::path::Path;
+use astarot_openvr_client::{FnTable, StringBuffer};
 
 /// `k_unMaxApplicationKeyLength`.
 const MAX_APPLICATION_KEY: usize = 128;
+/// The largest buffer an application's string property gets, however much SteamVR asks for.
+const MAX_PROPERTY_SIZE: usize = 65536;
+/// The buffer for a device's render model name (`k_unMaxPropertyStringSize` is 32 KiB; the names
+/// are short).
+const RENDER_MODEL_NAME_SIZE: usize = 256;
 /// `VRApplicationProperty_Name_String`.
 const PROPERTY_NAME: i32 = 0;
 /// `VRApplicationProperty_BinaryPath_String`.
@@ -174,37 +179,14 @@ fn matrix(pose: &Mat34) -> Matrix34 {
 
 /// The real SteamVR.
 ///
-/// The connection is the process's one ([`astarot_openvr_client`]): the OCR capture holds it too,
-/// and closing the overlay's session leaves the OCR's connected.
-pub struct OpenVr {
-    folders: Vec<PathBuf>,
-}
+/// The connection and the client library are the process's one ([`astarot_openvr_client`]): the
+/// OCR capture holds them too, and closing the overlay's session leaves the OCR's connected.
+#[derive(Debug, Default)]
+pub struct OpenVr;
 
 impl OpenVr {
-    /// `folders` are searched for the library before the defaults.
-    pub fn new(folders: Vec<PathBuf>) -> Self {
-        Self { folders }
-    }
-
-    fn candidates(&self) -> Vec<PathBuf> {
-        let (name, bundled) = if cfg!(windows) {
-            ("openvr_api.dll", "libopenvr_api_64.dll")
-        } else {
-            ("libopenvr_api.so", "libopenvr_api_64.so")
-        };
-        let mut out = Vec::new();
-        if let Some(path) = astarot_app_identity::env::OPENVR_API.value_os() {
-            out.push(PathBuf::from(path));
-        }
-        for folder in &self.folders {
-            out.push(folder.join(name));
-        }
-        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-            out.push(dir.join(name));
-            out.push(dir.join("_internal").join("openvr").join(bundled));
-        }
-        out.push(PathBuf::from(name));
-        out
+    pub fn new() -> Self {
+        Self
     }
 }
 
@@ -214,7 +196,7 @@ impl Vr for OpenVr {
     }
 
     fn connect(&self) -> Result<Box<dyn Session>, VrError> {
-        let lease = astarot_openvr_client::acquire(&self.candidates()).map_err(|error| VrError(error.to_string()))?;
+        let lease = astarot_openvr_client::acquire().map_err(|error| VrError(error.to_string()))?;
         let table = |wanted: &FnTable| -> Result<*const *const c_void, VrError> {
             let name = format!("FnTable:{}", wanted.interface);
             lease.interface(&name).map_err(|error| VrError(format!("interface {name} error {error}")))
@@ -451,14 +433,7 @@ impl Session for OpenVrSession {
         if process_id == 0 {
             return Ok(None);
         }
-        let mut key = [0 as c_char; MAX_APPLICATION_KEY];
-        let error = call!(self.applications, applications::KEY_BY_PROCESS_ID, fn(u32, *mut c_char, u32) -> i32,
-            process_id, key.as_mut_ptr(), MAX_APPLICATION_KEY as u32);
-        if error != 0 {
-            // A scene process SteamVR has no manifest for.
-            return Ok(None);
-        }
-        let key = unsafe { CStr::from_ptr(key.as_ptr()) }.to_owned();
+        let Some(key) = application_key(self.applications, process_id)? else { return Ok(None) };
         let name = property_string(self.applications, &key, PROPERTY_NAME)
             .map_err(|error| VrError(format!("getApplicationPropertyString: VRApplicationError {error}")))?;
         Ok(Some(SceneApp { key: key.to_string_lossy().into_owned(), name, process_id }))
@@ -487,18 +462,12 @@ impl Session for OpenVrSession {
 
     fn tip_offset(&mut self, device: Device) -> Option<Mat4> {
         let render_models = self.render_models?;
-        let mut name = [0u8; 256];
-        let mut error = 0i32;
-        let length = call!(self.system, system::STRING_PROPERTY, fn(u32, i32, *mut u8, u32, *mut i32) -> u32,
-            device, PROP_RENDER_MODEL_NAME, name.as_mut_ptr(), name.len() as u32, &mut error);
-        if error != 0 || length <= 1 || length as usize > name.len() {
-            return None;
-        }
+        let name = render_model_name(self.system, device)?;
         let state = self.controller_bytes(device)?;
         let tip = CString::new("tip").expect("no NUL");
         let mode = [0u8; 4]; // RenderModel_ControllerMode_State_t { bScrollWheelVisible: false }
         let mut component = ComponentState::default();
-        let found = call!(render_models, render_models::COMPONENT_STATE, fn(*const u8, *const c_char, *const u64, *const u8, *mut ComponentState) -> bool,
+        let found = call!(render_models, render_models::COMPONENT_STATE, fn(*const c_char, *const c_char, *const u64, *const u8, *mut ComponentState) -> bool,
             name.as_ptr(), tip.as_ptr(), state.as_ptr(), mode.as_ptr(), &mut component);
         let _ = component.tracking_to_render_model;
         let _ = component.properties;
@@ -548,6 +517,33 @@ impl Session for OpenVrSession {
     }
 }
 
+/// The application key of the process `process_id` (`GetApplicationKeyByProcessId`); `None` for a
+/// process SteamVR has no manifest for, an error for a key that does not end within its
+/// `k_unMaxApplicationKeyLength` bytes.
+fn application_key(applications: *const *const c_void, process_id: u32) -> Result<Option<CString>, VrError> {
+    let mut key = StringBuffer::new(MAX_APPLICATION_KEY);
+    let error = call!(applications, applications::KEY_BY_PROCESS_ID, fn(u32, *mut c_char, u32) -> i32,
+        process_id, key.as_mut_ptr(), key.size());
+    if error != 0 {
+        return Ok(None);
+    }
+    let key = key.c_str().ok_or_else(|| VrError("getApplicationKeyByProcessId: the key does not end within its buffer".into()))?;
+    Ok(Some(key.to_owned()))
+}
+
+/// A device's render model name (`GetStringTrackedDeviceProperty`), to hand back to the runtime:
+/// `None` when it refuses, gives an empty name, or gives one that does not end within the buffer.
+fn render_model_name(system: *const *const c_void, device: Device) -> Option<CString> {
+    let mut name = StringBuffer::new(RENDER_MODEL_NAME_SIZE);
+    let mut error = 0i32;
+    let length = call!(system, system::STRING_PROPERTY, fn(u32, i32, *mut c_char, u32, *mut i32) -> u32,
+        device, PROP_RENDER_MODEL_NAME, name.as_mut_ptr(), name.size(), &mut error);
+    if error != 0 || length <= 1 || length > name.size() {
+        return None;
+    }
+    name.c_str().map(CStr::to_owned)
+}
+
 /// A path as OpenVR takes it: UTF-8, without NUL.
 fn c_path(path: &Path) -> Result<CString, ApplicationError> {
     let text = path.to_str().ok_or(ApplicationError::INVALID_PARAMETER)?;
@@ -559,22 +555,23 @@ fn application_result(error: i32) -> Result<(), ApplicationError> {
 }
 
 /// A string property of the application `key` (`GetApplicationPropertyString`), with a buffer
-/// as large as SteamVR asks for; the `EVRApplicationError` when it refuses.
+/// as large as SteamVR asks for (up to [`MAX_PROPERTY_SIZE`]); the `EVRApplicationError` when it
+/// refuses. A value that does not end within the buffer is cut at its end.
 fn property_string(applications: *const *const c_void, key: &CStr, property: i32) -> Result<String, i32> {
-    let mut value = vec![0 as c_char; 256];
+    let mut value = StringBuffer::new(256);
     loop {
         let mut error = 0i32;
         let needed = call!(applications, applications::PROPERTY_STRING,
             fn(*const c_char, i32, *mut c_char, u32, *mut i32) -> u32,
-            key.as_ptr(), property, value.as_mut_ptr(), value.len() as u32, &mut error);
-        if (needed as usize) > value.len() && value.len() < 65536 {
-            value = vec![0 as c_char; needed as usize];
+            key.as_ptr(), property, value.as_mut_ptr(), value.size(), &mut error);
+        if needed > value.size() && (value.size() as usize) < MAX_PROPERTY_SIZE {
+            value.resize((needed as usize).min(MAX_PROPERTY_SIZE));
             continue;
         }
         if error != 0 {
             return Err(error);
         }
-        return Ok(unsafe { CStr::from_ptr(value.as_ptr()) }.to_string_lossy().into_owned());
+        return Ok(value.text());
     }
 }
 
@@ -669,6 +666,117 @@ mod tests {
             .as_array()
             .unwrap_or_else(|| panic!("no {interface} in the reference: add it to native/openvr-client/reference/dump_reference.py"));
         names.iter().map(|name| name.as_str().unwrap().to_owned()).collect()
+    }
+
+    /// A function table with only `function` at `index`, as the runtime's tables are called.
+    fn table_with(index: usize, function: *const c_void) -> Vec<*const c_void> {
+        let mut table = vec![std::ptr::null(); index + 1];
+        table[index] = function;
+        table
+    }
+
+    /// `getApplicationPropertyString` that asks for 300 bytes, then fills all of them with no NUL.
+    unsafe extern "system" fn property_not_ended(_: *const c_char, _: i32, value: *mut c_char, size: u32, error: *mut i32) -> u32 {
+        unsafe {
+            *error = 0;
+            if size >= 300 {
+                std::ptr::write_bytes(value.cast::<u8>(), b'a', size as usize);
+            }
+        }
+        300
+    }
+
+    /// One that asks for more than any buffer and fills what it is given.
+    unsafe extern "system" fn property_too_long(_: *const c_char, _: i32, value: *mut c_char, size: u32, error: *mut i32) -> u32 {
+        unsafe {
+            *error = 0;
+            std::ptr::write_bytes(value.cast::<u8>(), b'b', size as usize);
+        }
+        u32::MAX
+    }
+
+    /// One that refuses (`VRApplicationError_PropertyNotSet`).
+    unsafe extern "system" fn property_not_set(_: *const c_char, _: i32, _: *mut c_char, _: u32, error: *mut i32) -> u32 {
+        unsafe { *error = PROPERTY_NOT_SET };
+        0
+    }
+
+    #[test]
+    fn a_property_is_read_only_within_the_buffer_the_runtime_was_given() {
+        let key = c"steam.app.438100";
+        let read = |function: *const c_void| property_string(table_with(applications::PROPERTY_STRING, function).as_ptr(), key, PROPERTY_NAME);
+        assert_eq!(read(property_not_ended as *const c_void), Ok("a".repeat(300)), "grown once, cut at its end");
+        assert_eq!(read(property_too_long as *const c_void).map(|value| value.len()), Ok(MAX_PROPERTY_SIZE), "never larger than the cap");
+        assert_eq!(read(property_not_set as *const c_void), Err(PROPERTY_NOT_SET));
+    }
+
+    /// Writes `text` at the start of `value` when it fits in `size`, as the runtime would.
+    unsafe fn write(text: &[u8], value: *mut c_char, size: u32) {
+        if text.len() <= size as usize {
+            unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), value.cast::<u8>(), text.len()) };
+        }
+    }
+
+    /// `getApplicationKeyByProcessId`: process 1 has a key, 2 has none, 3 fills the whole buffer.
+    unsafe extern "system" fn key_of(process_id: u32, value: *mut c_char, size: u32) -> i32 {
+        match process_id {
+            1 => unsafe { write(b"steam.app.438100\0", value, size) },
+            2 => return 1, // a refusal: SteamVR knows no manifest for it
+            _ => unsafe { std::ptr::write_bytes(value.cast::<u8>(), b'k', size as usize) },
+        }
+        0
+    }
+
+    #[test]
+    fn a_scene_key_is_read_only_when_it_ends_within_its_buffer() {
+        let table = table_with(applications::KEY_BY_PROCESS_ID, key_of as *const c_void);
+        assert_eq!(application_key(table.as_ptr(), 1).unwrap(), Some(c"steam.app.438100".to_owned()));
+        assert_eq!(application_key(table.as_ptr(), 2).unwrap(), None, "a process without a manifest");
+        assert!(application_key(table.as_ptr(), 3).is_err(), "no NUL within the 128 bytes");
+    }
+
+    /// `getStringTrackedDeviceProperty` for the render model name, by device: 1 a name, 2 a
+    /// refusal, 3 an empty name, 4 a length past the buffer, 5 a full buffer with no NUL, 6 a name
+    /// that fills the buffer up to its NUL.
+    unsafe extern "system" fn model_name_of(device: u32, _: i32, value: *mut c_char, size: u32, error: *mut i32) -> u32 {
+        unsafe { *error = 0 };
+        match device {
+            6 => {
+                unsafe {
+                    std::ptr::write_bytes(value.cast::<u8>(), b'm', size as usize - 1);
+                    *value.add(size as usize - 1) = 0;
+                }
+                size
+            }
+            1 => {
+                unsafe { write(b"oculus_quest2_controller_left\0", value, size) };
+                30
+            }
+            2 => {
+                unsafe { *error = 1 };
+                0
+            }
+            3 => {
+                unsafe { write(b"\0", value, size) };
+                1
+            }
+            4 => size + 1,
+            _ => {
+                unsafe { std::ptr::write_bytes(value.cast::<u8>(), b'm', size as usize) };
+                size
+            }
+        }
+    }
+
+    #[test]
+    fn a_render_model_name_is_handed_back_only_when_it_ends_within_its_buffer() {
+        let table = table_with(system::STRING_PROPERTY, model_name_of as *const c_void);
+        assert_eq!(render_model_name(table.as_ptr(), 1), Some(c"oculus_quest2_controller_left".to_owned()));
+        let full = render_model_name(table.as_ptr(), 6).expect("a name as long as the buffer holds");
+        assert_eq!(full.as_bytes().len(), RENDER_MODEL_NAME_SIZE - 1);
+        for device in [2, 3, 4, 5] {
+            assert_eq!(render_model_name(table.as_ptr(), device), None, "device {device}");
+        }
     }
 
     #[test]

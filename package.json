@@ -35,7 +35,7 @@
     "test:mutation": "mutator"
   },
   "dependencies": {
-    "@babel/standalone": "8.1.1",
+    "@babel/standalone": "8.1.2",
     "@radix-ui/react-visually-hidden": "1.2.13",
     "@tauri-apps/api": "2.12.4",
     "@tauri-apps/plugin-global-shortcut": "2.4.1",
@@ -58,10 +58,10 @@
     "virtua": "0.54.2"
   },
   "devDependencies": {
-    "@babel/parser": "8.1.0",
-    "@babel/types": "8.1.0",
+    "@babel/parser": "8.1.2",
+    "@babel/types": "8.1.2",
     "@mizchi/mutator": "0.2.0",
-    "@playwright/test": "1.65.0",
+    "@playwright/test": "1.65.1",
     "@rollup/plugin-yaml": "5.0.1",
     "@storybook/react-vite": "10.6.7",
     "@tauri-apps/cli": "2.12.4",

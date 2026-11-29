@@ -4,8 +4,7 @@ import { loadBridgeSettings, loadBridgeStore } from "./bridgeHarness.ts";
 import { createPendingRequestRecovery, featureResyncReads } from "../common/pendingRequestRecovery.ts";
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
-import { createSettingsWriteResponses } from "../common/settingsWriteResponses.ts";
-import * as fieldErrors from "../configs/fieldErrors.ts";
+import { createInFlightRequests } from "../common/inFlightRequests.ts";
 import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
 
@@ -98,7 +97,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         backend_subprocess: null, backend_session: null, expired_speech: null,
     };
     const settings = options.settings ? (await loadBridgeSettings(await loadBridgeStore())).SETTINGS_ARRAY : [];
-    const recovery = createPendingRequestRecovery(), writes = createSettingsWriteResponses();
+    const recovery = createPendingRequestRecovery(), requests = createInFlightRequests();
     const exists = options.exists ?? (() => false);
     const module = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@store": { store },
@@ -119,8 +118,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./common/pendingRequestRecovery.ts": { pendingRequestRecovery: recovery, featureResyncReads },
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/settingsWriteResponses.ts": { settingsWriteResponses: writes },
-        "./configs/fieldErrors.ts": fieldErrors,
+        "./common/ipcClient.ts": { receiveReply: requests.receive },
         "./voice/voiceErrorText.ts": voiceErrorTextModule,
         "./main/languageMutations": {
             receiveLanguageMutation: record("languageMutations.receiveLanguageMutation"),
@@ -135,7 +133,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     const argsOf = (name: string) => calls.filter(call => call.name === name).map(call => call.args);
     // The names called, in order.
     const names = () => calls.map(call => call.name);
-    return { calls, argsOf, names, values, store, recovery, writes, runtime, render, routeTable: module.ROUTE_META_LIST,
+    return { calls, argsOf, names, values, store, recovery, requests, runtime, render, routeTable: module.ROUTE_META_LIST,
         staticRouteTable: module.STATIC_ROUTE_META_LIST,
         receiveRoutes: (message: unknown) => routes.receiveRoutes(message),
         backendStopped: () => routes.backendStopped(),

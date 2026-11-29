@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { useI18n } from "@useI18n";
+import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
@@ -307,7 +308,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const linkLabel = (model: SelectedModel, url: string, i: number) => i === 0 ? t("model_downloads.model_card")
         : url.startsWith("https://huggingface.co/") ? url.split("/").pop() : `${model.license} (${i})`;
     const request = (endpoint: string, entry: ModelCatalogRow, job: ModelDownloadJob) => send(endpoint, { id: entry.id, job_id: job.job_id });
-    const failure = (code: string) => t(`model_downloads.errors.${code}`, { defaultValue: t("model_downloads.errors.download_failed") });
+    const failure = (code: string) => resolveErrorText(t, code, "model_download");
     const matching = catalog?.models.filter(entry => targets.includes(entry.target) && (!only || only.includes(entry.id))) ?? [];
     const advice = Object.fromEntries(targets.map(target => [target, target === "translation" ? NO_ADVICE
         : modelAdvice(matching.filter(entry => entry.target === target), hardware, { now: Date.now(), deviceMode, reserveBytes: reserveBytes(reserve) })]));
@@ -707,7 +708,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 }}>{t("model_downloads.start")}</Button>
             </DialogFooter>
         </Dialog>}
-        {error && <p role="alert">{t([`user_models.errors.${error}`, `model_downloads.errors.${error}`, "model_downloads.errors.download_failed"])}</p>}
+        {error && <p role="alert">{resolveErrorText(t, error, "user_model")}</p>}
         {!catalog && <button type="button" onClick={() => send("/get/data/model_download_catalog")}>{t("voice.retry")}</button>}
     </section>;
 };

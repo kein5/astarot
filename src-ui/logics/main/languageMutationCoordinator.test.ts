@@ -20,6 +20,21 @@ test("push notifications and GETs cannot complete a language save", () => {
     assert.equal(coordinator.getState().lastVrResult?.kind, "success");
 });
 
+// #1327: the core repeats the write's requestId as request_id, so the answer to another write to
+// the same endpoint (the settings window's) does not end this one. A line without one is matched
+// by its endpoint, as before.
+test("only the answer that names the write's requestId completes it", () => {
+    const coordinator = setup();
+    const write = request("vr-1");
+    assert.equal(coordinator.begin(write, snapshot), true);
+    assert.equal(coordinator.complete({ endpoint: write.endpoint, status: 200, request_id: "settings-window" }), null);
+    assert.equal(coordinator.getState().inFlight?.requestId, "vr-1");
+    assert.equal(coordinator.complete({ endpoint: write.endpoint, status: 400, request_id: "vr-1" })?.requestId, "vr-1");
+    assert.equal(coordinator.getState().lastVrResult?.kind, "failure");
+    assert.equal(coordinator.begin(request("vr-2"), snapshot), true);
+    assert.equal(coordinator.complete({ endpoint: write.endpoint, status: 200 })?.requestId, "vr-2");
+});
+
 test("PC and VR writes are admitted one at a time; rejection retains the owner", () => {
     const coordinator = setup();
     assert.equal(coordinator.begin(request("pc-1", "pc"), snapshot), true);

@@ -31,6 +31,8 @@ import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition"
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
 import type { DirectVoiceSettings as SavedDirectVoice } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption, Switch, TextField } from "astarot-segal";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
+import { directVoiceState } from "../../../../../../logics/ipc/codecs/index.ts";
 
 // The direct voice form: the mode, Seed-VC's and RVC's paths and RVC's numbers.
 interface DirectVoiceDraft extends DirectVoiceSelection {
@@ -48,20 +50,9 @@ interface DirectVoiceDraft extends DirectVoiceSelection {
     rvc_highpass: boolean;
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
-// The saved settings the backend answers a write with ({settings}). Like the atoms' values they are
-// declared, not checked. An answer that is not an object stops with a TypeError, as reading its
-// settings did before.
-const answeredSettings = (value: unknown): Partial<DirectVoiceDraft> | undefined => {
-    if (!isRecord(value)) throw new TypeError("The answer to the direct voice settings is not an object.");
-    return isRecord(value.settings) ? value.settings : undefined;
-};
-// The saved form. A draft exists only once it has arrived; without it the page stops with a
-// TypeError, as reading its paths did before.
-const savedForm = (saved: DirectVoiceDraft | null): DirectVoiceDraft => {
-    if (!saved) throw new TypeError("The direct voice settings are not loaded.");
-    return saved;
-};
+// The saved form. While none is loaded (the core stopped after the draft was made), the draft
+// stands in for it: nothing reads as edited, and the page stays (#1334).
+const savedForm = (saved: DirectVoiceDraft | null, draft: DirectVoiceDraft): DirectVoiceDraft => saved ?? draft;
 
 // RVC is the only conversion engine: Seed-VC ended with the Python backend (#391).
 const defaults = { mode: "passthrough", runtime: "", reference: "", engine: "rvc",
@@ -108,16 +99,23 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
     // it; a save of the edits keeps the mode as saved (#436).
     const needsSelection = (draft: DirectVoiceDraft) => directSelectionPending(draft, directState.settings, variant);
     const form = useSettingsDraft(saved, directError, updateDirectError, {
-        savedFromResponse: value => ({ ...defaults, ...answeredSettings(value) }),
+        // The core answers a write with its direct voice state, checked in the shape the UI reads
+        // (logics/ipc/codecs, #1334); one without settings has the form's defaults. An answer of
+        // another shape leaves the save unconfirmed.
+        savedFromResponse: value => {
+            const answer = directVoiceState.decode(value);
+            return answer.ok ? directSavedDraft(defaults, answer.value.settings, variant) ?? defaults : undefined;
+        },
         // Saves by itself (#1111, decided 3): a choice at once, numbers and paths when focus leaves
         // their group or on Enter, a dropped file or a runtime put to use at once.
-        write: value => send("/set/data/direct_voice_settings", value), canSave: draft => !busy && validNumbers(draft) });
+        write: (value, write) => send("/set/data/direct_voice_settings", value, write), canSave: draft => !busy && validNumbers(draft) });
     const { draft, setDraft, saving, dirty } = form;
     const [selecting, setSelecting] = useState(false);
     const selectRvc = async () => {
         if (selecting || !directState.settings) return;
         setSelecting(true);
-        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings)); }
+        // Waits for the answer: the button stays busy until the core has taken the selection.
+        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings), AWAIT_ANSWER); }
         finally { setSelecting(false); }
     };
     const reasonId = useId();
@@ -220,7 +218,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                 card's audition records the user's voice from the input chosen on the page and converts it
                 with the pitch and index rate on the form, saved or not (#415). */}
             {rvc && <ModelDownloads targets={["rvc"]} blocked={busy || saving ? "busy" :
-                draft.rvc_model !== savedForm(saved).rvc_model || draft.rvc_index !== savedForm(saved).rvc_index ? "edited" : false}
+                draft.rvc_model !== savedForm(saved, draft).rvc_model || draft.rvc_index !== savedForm(saved, draft).rvc_index ? "edited" : false}
                 expected={{ rvc: { model: directState.settings?.rvc_model || "", index: directState.settings?.rvc_index || "" } }}
                 audition={{ values: rvcAuditionValues(draft.rvc_pitch, draft.rvc_index_rate), input: source?.id ?? null }} />}
             {/* DirectML (Windows) needs its own runtime, shared with the translation; the worker finds it at Start.

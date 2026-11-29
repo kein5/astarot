@@ -35,12 +35,10 @@ const serverTone = (owner: SpeechServerRow | undefined, pending: unknown) => pen
 // A server that runs, or is on its way to or from running, keeps the settings it started with.
 const RUNNING: readonly string[] = ["preparing", "ready", "stopping"];
 
-// The saved settings the form was drafted from. A draft exists only once they have arrived;
-// without them the page stops with a TypeError, as reading their fields did before.
-const savedSettings = (settings: SpeechServerSettings | null): SpeechServerSettings => {
-    if (!settings) throw new TypeError("The speech server settings are not loaded.");
-    return settings;
-};
+// The saved settings the form was drafted from, which the core's answers bring in their shape
+// (logics/ipc/codecs). While none are loaded (the core stopped after the draft was made), the
+// draft stands in for them: nothing reads as edited, and the page stays (#1334).
+const savedSettings = (settings: SpeechServerSettings | null, draft: SpeechServerSettings): SpeechServerSettings => settings ?? draft;
 
 export interface SpeechServersProps {
     profiles?: readonly SpeechProfile[];
@@ -59,7 +57,7 @@ export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], 
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
     // Saves by itself (#1111, decided 3): a choice at once, a path when focus leaves the form or on Enter.
     const form = useSettingsDraft(settings, error, updateError, {
-        write: value => send("/set/data/speech_server_settings", value) });
+        write: (value, write) => send("/set/data/speech_server_settings", value, write) });
     const { draft, setDraft, saving, dirty } = form;
     const pendingKey = JSON.stringify(pending);
     // TTS engines on one page share one GPU/memory reading and headroom choice.
@@ -122,7 +120,7 @@ export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], 
         {tts && <HardwareReadout reserve={reserve} setReserve={setReserve} />}
         {draft && <form {...form.groupProps} aria-busy={saving} onSubmit={event => { event.preventDefault(); form.commit(); }}>
             {profiles.map(name => {
-                const row = draft.profiles[name], owner = state[name], saved = savedSettings(settings).profiles;
+                const row = draft.profiles[name], owner = state[name], saved = savedSettings(settings, draft).profiles;
                 const servers = shown(name), recognizes = name === "asr";
                 // A server that runs or prepares keeps its settings; Listening's own runs the asr row's
                 // too. A save that waits does not turn the fields off, so focus stays where it was; a

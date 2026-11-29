@@ -2,7 +2,7 @@ import { atom, useAtom, useStore } from "jotai";
 import type { PrimitiveAtom } from "jotai";
 import { useCallback } from "react";
 import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import { pendingAfterVoiceFailure, stoppedVoiceStatus, stoppedDirectState } from "./pendingVoiceRequest.ts";
 import type { PendingVoiceRequest } from "./pendingVoiceRequest.ts";
 import { newerRoute, newerDirectState } from "./routeState";
@@ -287,7 +287,8 @@ export const useVoice = () => {
     }, [atoms]);
     const { asyncStdoutToPython } = useStdoutToPython();
     // data: what the page sends; a settings form sends its draft as it is.
-    const send = useCallback(async (endpoint: string, data?: VoiceRequestData | null): Promise<StdoutResult> => {
+    // `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327).
+    const send = useCallback(async (endpoint: string, data?: VoiceRequestData | null, write?: WriteOptions): Promise<StdoutResult> => {
         if (endpoint === "/get/data/tts_model_options") {
             const request_id = `ui-${Date.now()}-${++optionsSequence}`;
             data = { ...data, request_id };
@@ -330,7 +331,7 @@ export const useVoice = () => {
             };
             setTimeout(confirm, 5000);
         } else if (endpoint.startsWith("/set/") || endpoint === "/run/mute_voice" || endpoint === "/run/resume_voice") report(null);
-        const ok = await asyncStdoutToPython(endpoint, data);
+        const ok = await (write ? asyncStdoutToPython(endpoint, data, undefined, undefined, write) : asyncStdoutToPython(endpoint, data));
         if (ok === false) {
             // A delayed transport failure must not clear a newer command's owner.
             if (pendingTarget && atoms.get(pendingTarget) === pendingRequest) atoms.set(pendingTarget, null);

@@ -116,16 +116,15 @@ impl World {
         let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
         let probes = Arc::clone(&self.probes);
         let busy = Arc::clone(&self.busy);
-        Services {
-            model_downloads: Arc::new(move |root: &Path| Downloads::with(root, entries(), Arc::clone(&transport), options.clone())),
-            speech_binary: Arc::new(move |_| {
+        common::Setup::default().services.with(|s| {
+            s.ops.model_downloads = Arc::new(move |root: &Path| Downloads::with(root, entries(), Arc::clone(&transport), options.clone()));
+            s.ops.speech_binary = Arc::new(move |_| {
                 probes.fetch_add(1, Ordering::SeqCst);
                 Err("no speech.cpp in the tests".into())
-            }),
-            model_target_idle: Arc::new(move |target| !busy.lock().unwrap().iter().any(|t| t == target)),
-            telemetry_forced_off: Arc::new(|| true),
-            ..common::Setup::default().services
-        }
+            });
+            s.ops.model_target_idle = Arc::new(move |target| !busy.lock().unwrap().iter().any(|t| t == target));
+            s.ops.telemetry_forced_off = Arc::new(|| true);
+        })
     }
 
     fn start(&self) -> Ui {

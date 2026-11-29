@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, draw, stubGlobals, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 
 // The word filter's registered words and the sent message format's other examples fold as the
 // rest of the settings do, with the app's one fold (#820): a bar for the list of words, the
@@ -18,7 +17,7 @@ async function wordFilter(context: Parameters<typeof stubGlobals>[0], words: str
     const store = { opened, updates: [] as boolean[] };
     let draft: string[] | null = null;
     const state = { currentMicWordFilterList: { data: words }, setMicWordFilterList() {} };
-    const { WordFilter } = await loadModule<typeof import("./word_filter/WordFilter.tsx")>(new URL("./word_filter/WordFilter.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    const { WordFilter } = await loadModule<typeof import("./word_filter/WordFilter.tsx")>(new URL("./word_filter/WordFilter.tsx", import.meta.url), runtime, { "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_configs": { useTranscription: () => state },
         "@store": { useStore_IsOpenedMicWordFilterList: () => ({ currentIsOpenedMicWordFilterList: { data: store.opened },
@@ -85,7 +84,7 @@ const defaults = { message: { prefix: "", suffix: "" }, separator: "\n", transla
 async function messageFormat(format_id: "send" | "received", shown: "Simplified" | "All", data = defaults) {
     const runtime = hooks();
     const views = { data: { send: shown, received: "Simplified" } }, updates: unknown[] = [], drafts: (typeof defaults)[] = [];
-    const { MessageFormat } = await loadModule<typeof import("./message_format/MessageFormat.tsx")>(new URL("./message_format/MessageFormat.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    const { MessageFormat } = await loadModule<typeof import("./message_format/MessageFormat.tsx")>(new URL("./message_format/MessageFormat.tsx", import.meta.url), runtime, { "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "react-i18next": { useTranslation: () => ({ t }) },
         "@store": { useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: false } }),
             useStore_MessageFormat_ExampleViewFilter: () => ({ currentMessageFormat_ExampleViewFilter: views,

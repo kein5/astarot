@@ -26,7 +26,7 @@ download-binaries = ["ort/download-binaries", "ort/tls-native", "ort/copy-dylibs
 load-dynamic = ["astarot-onnx-runtime/load-dynamic"]
 
 [dependencies]
-# The names the app goes by outside its code (ADR-014): the OpenVR library variable, the screen frame.
+# The names the app goes by outside its code (ADR-014): the screen frame.
 astarot-app-identity = { path = "../app-identity" }
 ort = { workspace = true, features = ["std", "api-17"] }
 # The process's one ONNX Runtime library and environment, shared with local translation.
@@ -41,17 +41,17 @@ sha2 = { workspace = true }
 caseless = "=0.2.2"
 thiserror = { workspace = true }
 # python-bidi 0.6.11 (what RapidOCR reorders Arabic with) wraps this exact version.
-unicode-bidi = "=0.3.15"
+unicode-bidi = "=0.3.18"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { workspace = true, features = ["randr"] }
-# The version `ort` loads ONNX Runtime with (#1353).
+# EGL for the headset view's OpenGL context; the version `ort` loads ONNX Runtime with (#1353).
 libloading = { workspace = true }
+# The process's one OpenVR connection and library, shared with the VR overlay.
 astarot-openvr-client = { path = "../openvr-client" }
 
 [target.'cfg(windows)'.dependencies]
-libloading = { workspace = true }
-# The process's one OpenVR connection, shared with the VR overlay.
+# The process's one OpenVR connection and library, shared with the VR overlay.
 astarot-openvr-client = { path = "../openvr-client" }
 windows = { workspace = true, features = [
     "Win32_Foundation",

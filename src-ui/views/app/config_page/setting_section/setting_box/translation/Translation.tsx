@@ -339,7 +339,6 @@ const LLMTranslationTemperature_Box = () => {
         variable: currentLLMTranslationTemperature.data,
         state: currentLLMTranslationTemperature.state,
         setFunction: setLLMTranslationTemperature,
-        endpoint: "/set/data/llm_translation_temperature",
         validate: value => { const key = temperatureProblem(value.trim()); return key ? t(key) : null; },
     });
     return (
@@ -369,7 +368,6 @@ const LLMTranslationInstructions_Box = () => {
         variable: currentLLMTranslationInstructions.data,
         state: currentLLMTranslationInstructions.state,
         setFunction: setLLMTranslationInstructions,
-        endpoint: "/set/data/llm_translation_instructions",
         validate: value => { const key = instructionsProblem(value); return key ? t(key, { count: [...value].length }) : null; },
     });
     return (
@@ -619,7 +617,6 @@ const DeepLAuthKey_Box = () => {
         state: currentDeepLAuthKey.state,
         setFunction: setDeepLAuthKey,
         deleteFunction: deleteDeepLAuthKey,
-        endpoint: "/set/data/deepl_auth_key",
     });
 
     return (
@@ -653,7 +650,6 @@ const GoogleCloudAuthKey_Box = () => {
         state: currentGoogleCloudAuthKey.state,
         setFunction: setGoogleCloudAuthKey,
         deleteFunction: deleteGoogleCloudAuthKey,
-        endpoint: "/set/data/google_cloud_auth_key",
     });
 
     return (
@@ -683,7 +679,6 @@ const PapagoClientID_Box = () => {
         variable: currentPapagoClientID.data,
         state: currentPapagoClientID.state,
         setFunction: setPapagoClientID,
-        endpoint: "/set/data/papago_client_id",
         validate: value => { const key = papagoClientIdProblem(value); return key ? t(key) : null; },
         // Not a key the core can delete, but a credential all the same (#1111, decided 2).
         credential: true,
@@ -713,7 +708,6 @@ const PapagoAuthKey_Box = () => {
         state: currentPapagoAuthKey.state,
         setFunction: setPapagoAuthKey,
         deleteFunction: deletePapagoAuthKey,
-        endpoint: "/set/data/papago_auth_key",
     });
 
     return (
@@ -740,7 +734,6 @@ const PlamoAuthKey_Box = () => {
         state: currentPlamoAuthKey.state,
         setFunction: setPlamoAuthKey,
         deleteFunction: deletePlamoAuthKey,
-        endpoint: "/set/data/plamo_auth_key",
     });
 
     return (
@@ -805,7 +798,6 @@ const GeminiAuthKey_Box = () => {
         state: currentGeminiAuthKey.state,
         setFunction: setGeminiAuthKey,
         deleteFunction: deleteGeminiAuthKey,
-        endpoint: "/set/data/gemini_auth_key",
     });
 
     return (
@@ -869,7 +861,6 @@ const OpenAIAuthKey_Box = () => {
         state: currentOpenAIAuthKey.state,
         setFunction: setOpenAIAuthKey,
         deleteFunction: deleteOpenAIAuthKey,
-        endpoint: "/set/data/openai_auth_key",
     });
 
     return (
@@ -933,7 +924,6 @@ const GroqAuthKey_Box = () => {
         state: currentGroqAuthKey.state,
         setFunction: setGroqAuthKey,
         deleteFunction: deleteGroqAuthKey,
-        endpoint: "/set/data/groq_auth_key",
     });
 
     return (
@@ -997,7 +987,6 @@ const OpenRouterAuthKey_Box = () => {
         state: currentOpenRouterAuthKey.state,
         setFunction: setOpenRouterAuthKey,
         deleteFunction: deleteOpenRouterAuthKey,
-        endpoint: "/set/data/openrouter_auth_key",
     });
 
     return (
@@ -1077,7 +1066,6 @@ const LMStudioURL_Box = () => {
         variable: currentLMStudioURL.data,
         state: currentLMStudioURL.state,
         setFunction: setLMStudioURL,
-        endpoint: "/set/data/lmstudio_url",
         validate: value => { const key = serverUrlProblem("config_page.translation.lmstudio_url.errors.invalid")(value); return key ? t(key) : null; },
     });
     // The URL as the entry shows it: an empty field for none.
@@ -1162,7 +1150,6 @@ const OllamaURL_Box = () => {
         variable: currentOllamaURL.data,
         state: currentOllamaURL.state,
         setFunction: setOllamaURL,
-        endpoint: "/set/data/ollama_url",
         validate: value => { const key = serverUrlProblem("config_page.translation.ollama_url.errors.invalid")(value); return key ? t(key) : null; },
     });
     // The URL as the entry shows it: an empty field for none.

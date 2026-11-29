@@ -1,11 +1,11 @@
 //! Which device a server is told to use, from what the bundled speech.cpp lists.
 
 use std::ffi::OsString;
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use astarot_ops::process::{run, Keep};
 use serde_json::Value;
 
 use crate::settings::is_named_gpu;
@@ -130,53 +130,21 @@ pub(crate) fn command(binary: &Path, environment: &Environment) -> Command {
             astarot_app_identity::appimage::restore_host_environment(&mut command);
         }
     }
+    // Every child is started as an `astarot_ops::process::OwnedChild`, which on Windows also
+    // gives it no console window.
     command.env("NO_COLOR", "1").stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
     command
 }
 
 /// The output of `speech devices [--json]`, both streams, or None on any failure.
 fn run_devices(binary: &Path, environment: &Environment, json: bool) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut command = command(binary, environment);
-    command.arg("devices").stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.arg("devices");
     if json {
         command.arg("--json");
     }
-    let mut child = command.spawn().ok()?;
-    let readers: Vec<_> = [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .map(|stream| {
-        std::thread::spawn(move || {
-            let mut data = Vec::new();
-            if let Some(stream) = stream {
-                let _ = stream.take(1024 * 1024).read_to_end(&mut data);
-            }
-            data
-        })
-    })
-    .collect();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let mut output = readers.into_iter().map(|reader| reader.join().unwrap_or_default());
-    let (stdout, stderr) = (output.next()?, output.next()?);
-    status.filter(|status| status.success()).map(|_| (stdout, stderr))
+    let output = run(command, Keep::First(1024 * 1024), Keep::First(1024 * 1024), Duration::from_secs(15)).ok()?;
+    output.status.success().then_some((output.stdout.bytes, output.stderr.bytes))
 }
 
 /// The GPUs a server can be told to use, by the names the bundled speech.cpp prints.

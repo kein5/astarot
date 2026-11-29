@@ -4,12 +4,11 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, stubGlobals, eventTarget, find, fieldOf } from "../test/hookHarness.ts";
 import { flush, loadBridgeRoutes } from "../test/bridgeHarness.ts";
 import { rebaseDraft } from "../voice/draftRebase.ts";
-import { createSettingsWriteResponses } from "../common/settingsWriteResponses.ts";
+import { createWriteAnswers } from "../test/writeAnswers.ts";
 import { endpointDescription, endpointNotices } from "../common/endpointPrivacy.ts";
-import type { SettingsWriteRequest } from "../common/settingsWriteResponses.ts";
+import type { WaitingWrite } from "../test/writeAnswers.ts";
 import type { SettingsDraft } from "../voice/useSettingsDraft.tsx";
 import type { CredentialSettings } from "../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx";
-import * as fieldErrors from "./fieldErrors.ts";
 
 // The fields of the pair that differ from the saved pair.
 const changedKeys = (saved: unknown, draft: unknown): string[] => {
@@ -22,7 +21,7 @@ const changedKeys = (saved: unknown, draft: unknown): string[] => {
 interface SentWrite {
     endpoint: string;
     data: unknown;
-    request: SettingsWriteRequest | false | null;
+    request: WaitingWrite;
 }
 // What a pair write sends; the tests read it after checking it.
 interface SentPair {
@@ -44,7 +43,7 @@ const providers = [["OpenAICompatible", "openai_compatible", "translation"], ["C
 // keepUrlDescription: whether that page keeps the URL's words on screen all the same.
 async function setup(context: TestContext, base: string, provider: string, section: string, hints = false, keepUrlDescription = false) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const runtime = hooks(), requests: SentWrite[] = [], owners = createSettingsWriteResponses();
+    const runtime = hooks(), requests: SentWrite[] = [], owners = createWriteAnswers();
     // Flush state updates as React would; a render that keeps rebasing a fresh
     // saved object must fail here instead of hiding an effect/render loop.
     const useState = runtime.api.useState;
@@ -74,17 +73,14 @@ async function setup(context: TestContext, base: string, provider: string, secti
         form = { value, saved: args[0], canSave: args[3]?.canSave };
         return value;
     } };
-    const component = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
-        "../../../../../../../logics/voice/useSettingsDraft": drafts,
+    const component = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx", import.meta.url), runtime, { "../../../../../../../logics/voice/useSettingsDraft": drafts,
         "../../../../../../../logics/common/endpointPrivacy": { endpointDescription, endpointNotices },
         "../../_templates/Templates": { EntryWithSaveButtonContainer: "url", AuthKeyContainer: "key" },
         "../hint/Hint": { useHintDescriptions: () => hints },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => {
             const request = owners.begin(endpoint);
             requests.push({ endpoint, data, request });
-            // As request.response read it: nothing for false, a TypeError for null.
-            if (request === null) throw new TypeError("No owner for the write");
-            return request === false ? undefined : request.response;
+            return request.response;
         } }) },
     });
     const render = () => {
@@ -278,7 +274,7 @@ for (const [base, provider, section] of providers) {
         s.edit("url", "https://provider-b.example/v1"); s.edit("key", "FAKE-KEY-B");
         s.leave();
         const request = s.requests[0];
-        if (failure === "transport") s.owners.fail(request.request, true);
+        if (failure === "transport") request.request.end("unconfirmed");
         else s.owners.receive({ endpoint: request.endpoint, status: 400, result: { error_code: "auth_failed", data: "FAKE-KEY-A" } });
         await flush(); s.render();
         assert.equal(s.field("url").variable, "https://provider-b.example/v1");

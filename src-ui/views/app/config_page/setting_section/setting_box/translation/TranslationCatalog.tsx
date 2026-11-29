@@ -17,6 +17,7 @@ import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PathField } from "../_components/path_field/PathField";
+import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { ApiForm as ApiFields, ApiItem, EngineForm as EngineFields, EngineItem, TranslationCatalog }
     from "../../../../../../logics/translation/translationCatalog";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent,
@@ -62,8 +63,8 @@ export const TranslationCatalogGroup = ({ group, chooseWeight, reviewWeight }: {
     );
 };
 
-// i18next takes the first key it has: a code without its own text gets the general one.
-const errorText = (t: TFunction, code: string) => t([`translation_catalog.errors.${code}`, "translation_catalog.errors.other"], { code });
+// A code without its own text gets the general one (errors/errorText.ts).
+const errorText = (t: TFunction, code: string) => resolveErrorText(t, code, "translation_catalog");
 
 const CatalogGroup = ({ group, catalog, layout, chooseWeight, reviewWeight }: { group: CatalogGroupId; catalog: TranslationCatalog; layout: CatalogLayout } & WeightActions) => {
     const { t } = useI18n();

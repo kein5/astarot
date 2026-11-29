@@ -14,7 +14,7 @@ serde_json = { workspace = true }
 socket2 = { version = "=0.6.5", features = ["all"] }
 subtle = "=2.6.1"
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
-tokio-rustls = { version = "=0.26.4", default-features = false, features = ["ring", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 
