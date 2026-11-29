@@ -1,8 +1,7 @@
 // The types of the settings made from SETTINGS_ARRAY (ui_config_setter.ts): each setting's value,
 // how its entry is written, and the fields its category hook (useTranslation, useOcr, ...) returns.
 //
-// They live apart from SETTINGS_ARRAY because tests and tools/spec_catalog.py read that file's
-// entries as text.
+// They live apart from SETTINGS_ARRAY because tests read that file's entries as text.
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import type { CTranslate2WeightStatus, ui_configs } from "@ui_configs";
 import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
