@@ -533,7 +533,7 @@ test("font selection reaches the existing appearance setter and closes the setti
         "../../logics/common/languageNames.ts": languageNames,
         "../../logics/common/featureLabel.ts": featureLabel,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "en" } }) },
-        "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: true } }) },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: true } }), useSettingsOpen: () => ({ settingsOpen: true }) },
         "@logics_configs": { useAppearance: () => ({ currentUiLanguage: { data: "en" },
             currentSelectedFontFamily: { state: "ok", data: "font-700" }, setSelectedFontFamily: (value: string) => picked.push(value) }), useOthers: () => ({}) },
         "@store": { useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: false } }),
