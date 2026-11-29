@@ -31,6 +31,8 @@ struct Chunk {
 pub(super) struct Audio {
     stopped: AtomicBool,
     sending: AtomicBool,
+    /// The answer is played into the virtual microphone, where others hear it.
+    shares_output: bool,
     overrun: AtomicBool,
     playback: Mutex<Playback>,
     output: mpsc::SyncSender<Chunk>,
@@ -39,6 +41,11 @@ pub(super) struct Audio {
 impl Audio {
     pub(super) fn sending(&self) -> bool {
         self.sending.load(Ordering::Acquire) && !self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Whether the answer goes into the virtual microphone, while the audio runs.
+    pub(super) fn shares_output(&self) -> bool {
+        self.shares_output && !self.stopped.load(Ordering::Acquire)
     }
 
     pub(super) fn stop(&self) {
@@ -142,6 +149,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let audio = Arc::new(Audio {
         stopped: AtomicBool::new(false),
         sending: AtomicBool::new(false),
+        shares_output: matches!(destination, Destination::Virtual(_)),
         overrun: AtomicBool::new(false),
         playback: Mutex::default(),
         output,
