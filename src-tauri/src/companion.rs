@@ -9,11 +9,15 @@
 //! Only the hexagram, a handle hidden at a screen edge that brings the main switches out, has a
 //! switch: the setting `TRAY_COMPANION_HEXAGRAM`, off by default, on the settings' appearance
 //! page. Off, no hexagram window is made, the pointer is not watched, and the hexagram's commands
-//! refuse; the panel still opens from the tray icon. The main window turns the hexagram on and off
-//! through `companion_set` as the setting changes; at launch, before the backend has answered, the
-//! saved setting is read from config.json so that the hexagram is there from the start. (All of
-//! this was the experimental feature `tray_companion`, #361, before it graduated by the decision
-//! of 2026-11-29.)
+//! refuse; the panel still opens from the tray icon. The hexagram follows the setting as the core
+//! holds it (`ui_state`, #1352): at launch, before the core runs, as config.json saved it, so that
+//! the hexagram is there from the start. (All of this was the experimental feature
+//! `tray_companion`, #361, before it graduated by the decision of 2026-11-29.)
+//!
+//! Where the hexagram is (off, starting, in or out) changes in one place, the companion's
+//! [`machine`], each change numbered; a window call is carried out only for the latest change. One
+//! thread turns the hexagram on and off as the setting asks and watches the pointer while it is on
+//! (#1352).
 //!
 //! What the panel, the hexagram and the tray show comes from two places (#1352): the settings
 //! (the UI language and theme, the hexagram's edge and monitor, whether it has told of the wheel,
@@ -26,8 +30,8 @@
 //! same way. Nothing here carries recognized or typed text.
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, State, WebviewUrl,
@@ -90,31 +94,19 @@ const PHRASES: [&str; 8] = [
     "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8",
 ];
 
-/// The hexagram's setting in config.json (native/core/src/config/schema.rs).
-#[cfg(test)]
-const SETTING: &str = astarot_core::config::bootstrap::HEXAGRAM_SETTING;
+mod machine;
+use machine::{Generation, Hexagram, Machine, Move, Watch};
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
-/// What the main window last asked for. Turning the hexagram on takes a moment (its window is
-/// made); a request to turn it off in that moment is kept here and carried out once it is on.
-static WANTED: AtomicBool = AtomicBool::new(false);
-/// Held while `companion_set` turns the hexagram on or off.
-static SWITCHING: Mutex<()> = Mutex::new(());
+/// How long a hexagram turned off may take to lose its window before it is turned on again: the
+/// new window takes the same label.
+const GONE_WITHIN: Duration = Duration::from_secs(2);
 
-/// The hexagram is on in this run. The tray icon and the panel do not depend on it.
-pub fn enabled() -> bool {
-    ENABLED.load(Ordering::SeqCst)
+/// The hexagram is on: its window is made, and it is in or out. The tray icon and the panel do
+/// not depend on it.
+pub(crate) fn hexagram_on<R: Runtime, M: Manager<R>>(manager: &M) -> bool {
+    manager.try_state::<Companion>().is_some_and(|companion| companion.lock().is_ok_and(|state| state.hexagram.is_on()))
 }
 
-/// At launch: the hexagram was on when the app last saved its settings. Anything unreadable
-/// counts as off, and a file saved while the tray companion was experimental goes by that
-/// feature's value ([`BootstrapConfig::hexagram`](astarot_core::config::bootstrap::BootstrapConfig::hexagram)).
-/// It is on only once `install` has made its window, so a failed start leaves it off.
-pub fn hexagram_saved_on(saved: &astarot_core::config::bootstrap::BootstrapConfig) -> bool {
-    let on = saved.hexagram();
-    WANTED.store(on, Ordering::SeqCst);
-    on
-}
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Switch {
     on: bool,
@@ -281,18 +273,21 @@ fn validate(status: &Status) -> Result<(), String> {
     Ok(())
 }
 
+/// The companion's one state: what the main window reported, what waits for it, the panel, the
+/// tray and where the hexagram is. Changed only under its lock, which is never held across a
+/// window call that waits for the main thread.
 #[derive(Default)]
 struct Inner {
     status: Status,
     actions: VecDeque<String>,
     panel_hidden_at: Option<Instant>,
     tray: Option<tray::Items>,
-    /// The hexagram is out: the window's rectangle and the hexagram's centre on the screen,
-    /// in physical px, and the centre inside the window in CSS px.
-    out: Option<Out>,
+    hexagram: Machine,
     /// The monitors connected now, in the order they are numbered (left to right, then top to
     /// bottom), as the watch last read them.
     displays: Vec<Display>,
+    /// The hexagram's thread, which takes what the setting asks ([`want`]).
+    wants: Option<mpsc::Sender<bool>>,
 }
 
 /// A connected monitor: the system's name for it, its work area and size (physical px).
@@ -305,6 +300,8 @@ struct Display {
     primary: bool,
 }
 
+/// The hexagram is out: the window's rectangle and the hexagram's centre on the screen, in
+/// physical px, and the centre inside the window in CSS px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Out {
     edge: Edge,
@@ -316,9 +313,9 @@ struct Out {
 }
 
 #[derive(Default)]
-pub struct CompanionState(Mutex<Inner>);
+pub struct Companion(Mutex<Inner>);
 
-impl CompanionState {
+impl Companion {
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
         self.0.lock().map_err(|_| "companion_unavailable".to_string())
     }
@@ -351,10 +348,12 @@ fn place_now<R: Runtime, M: Manager<R>>(manager: &M) -> (Edge, String) {
     })
 }
 
-/// The core's settings or readiness changed what the panel, the hexagram and the tray show.
+/// The core's settings or readiness changed what the panel, the hexagram and the tray show, or
+/// whether the hexagram is on.
 pub(crate) fn snapshot_changed(app: &AppHandle) {
-    let reported = match app.state::<CompanionState>().lock() {
-        Ok(inner) => inner.status.clone(),
+    want(app, crate::ui_state::with_slices(app, |slices| slices.companion.hexagram));
+    let reported = match app.state::<Companion>().lock() {
+        Ok(state) => state.status.clone(),
         Err(_) => return,
     };
     tray::refresh(app, &status_now(app, &reported));
@@ -367,20 +366,25 @@ fn from_main(label: &str) -> Result<(), String> {
     if label == "main" { Ok(()) } else { Err("companion_forbidden".into()) }
 }
 
-fn sender(label: &str, expected: &[&str]) -> Result<(), String> {
+/// Whether a command may come from `label`, one of `expected`. The panel is there in every run;
+/// the hexagram only while it is `on`.
+fn sender_is(label: &str, expected: &[&str], on: bool) -> Result<(), String> {
     if !expected.contains(&label) {
         return Err("companion_forbidden".into());
     }
-    // The panel is there in every run; the hexagram only while its switch is on.
-    if label == HANDLE && !enabled() {
+    if label == HANDLE && !on {
         return Err("companion_off".into());
     }
     Ok(())
 }
 
+fn sender(window: &WebviewWindow, expected: &[&str]) -> Result<(), String> {
+    sender_is(window.label(), expected, hexagram_on(window))
+}
+
 /// Queues an action for the main window and tells it to take it.
 fn request<R: Runtime>(app: &AppHandle<R>, action: &str) -> Result<(), String> {
-    let state = app.state::<CompanionState>();
+    let state = app.state::<Companion>();
     let mut inner = state.lock()?;
     // `monitor:<name>`: a monitor connected now, or empty for the primary one.
     let monitor_ok = action
@@ -476,7 +480,7 @@ fn toggle_panel_by<R: Runtime>(
     point: (f64, f64),
     position: impl FnOnce((u32, u32), Rect, f64) -> (i32, i32),
 ) -> Result<(), String> {
-    let state = app.state::<CompanionState>();
+    let state = app.state::<Companion>();
     let existing = app.get_webview_window(PANEL);
     if let Some(panel) = existing.as_ref().filter(|panel| panel.is_visible().unwrap_or(false)) {
         state.lock()?.panel_hidden_at = Some(Instant::now());
@@ -692,17 +696,18 @@ fn pick<'a>(displays: &'a [Display], wanted: &str) -> Option<&'a Display> {
         .or_else(|| displays.iter().find(|display| display.primary))
         .or_else(|| displays.first())
 }
-/// Brings the hexagram out at `edge`: half of it shows over the edge of the screen. The window
-/// work is handed to the main thread without waiting for it: a window call made from the
-/// watching thread that waits for the main thread could hang there (hiding did).
-fn come_out(app: &AppHandle, edge: Edge, work: Rect, scale: f64) -> Result<(), String> {
-    let ((x, y, width, height), (cx, cy)) = out_rect(edge, work, scale);
-    let out = Out { edge, work, rect: (x, y, width, height), centre: (x + cx, y + cy),
-        local: (f64::from(cx) / scale, f64::from(cy) / scale) };
-    app.state::<CompanionState>().lock()?.out = Some(out);
+/// Brings the hexagram out as `out`, for the change at `generation`: half of it shows over the
+/// edge of the screen. Carried out on the main thread, and only while that change is the latest,
+/// so it never comes after the hide of a later change. Not waited for: a window call made from
+/// the hexagram's thread that waits for the main thread could hang there (hiding did).
+fn show_out(app: &AppHandle, generation: Generation, out: Out) {
     let target = app.clone();
-    app.run_on_main_thread(move || {
+    let asked = app.run_on_main_thread(move || {
+        if !is_current(&target, generation) {
+            return;
+        }
         let Some(handle) = target.get_webview_window(HANDLE) else { return };
+        let (x, y, width, height) = out.rect;
         // Move, size, then move again: a move to a monitor with another scale rescales the window.
         let at = PhysicalPosition::new(x, y);
         let _ = handle.set_position(at);
@@ -710,30 +715,46 @@ fn come_out(app: &AppHandle, edge: Edge, work: Rect, scale: f64) -> Result<(), S
         let _ = handle.set_position(at);
         let _ = handle.set_always_on_top(true);
         let _ = handle.emit("companion-handle-changed", ());
-        #[cfg(target_os = "linux")]
-        tauri::async_runtime::spawn(async move {
-            if crate::caption_overlay::prepare(&handle).await.is_ok() {
-                let _ = crate::caption_overlay::show_without_focus(&handle).await;
-            }
-        });
-        #[cfg(not(target_os = "linux"))]
-        let _ = crate::caption_overlay::show_without_focus(&handle);
-    })
-    .map_err(|error| error.to_string())
+        if let Err(error) = crate::caption_overlay::show_now_without_focus(&handle) {
+            crate::startup_log(&format!("Tray companion hexagram could not show: {error}"));
+        }
+    });
+    if let Err(error) = asked {
+        crate::startup_log(&format!("Tray companion hexagram could not show: {error}"));
+    }
 }
 
-/// Hides the hexagram at its edge again.
-fn go_in(app: &AppHandle) -> Result<(), String> {
-    app.state::<CompanionState>().lock()?.out = None;
+/// Hides the hexagram at its edge again, for the change at `generation`, on the main thread.
+fn hide_in(app: &AppHandle, generation: Generation) {
     let target = app.clone();
-    app.run_on_main_thread(move || {
+    let asked = app.run_on_main_thread(move || {
+        if !is_current(&target, generation) {
+            return;
+        }
         if let Some(handle) = target.get_webview_window(HANDLE) {
             hide_window(&handle);
             let _ = handle.emit("companion-handle-changed", ());
         }
-    })
-    .map_err(|error| error.to_string())
+    });
+    if let Err(error) = asked {
+        crate::startup_log(&format!("Tray companion hexagram could not hide: {error}"));
+    }
 }
+
+/// Whether a window call asked for at `generation` is for the latest change.
+fn is_current(app: &AppHandle, generation: Generation) -> bool {
+    app.state::<Companion>().lock().is_ok_and(|state| state.hexagram.is_current(generation))
+}
+
+/// Puts the hexagram that is out back in, at once: its page opens the main window or the settings.
+fn go_in_now(app: &AppHandle) -> Result<(), String> {
+    let generation = app.state::<Companion>().lock()?.hexagram.go_in();
+    if let Some(generation) = generation {
+        hide_in(app, generation);
+    }
+    Ok(())
+}
+
 /// Hides the hexagram's window the way it was shown (caption_overlay::show_without_focus, past
 /// Tauri): Tauri's own hide skips a window it does not know is shown.
 #[cfg(windows)]
@@ -762,77 +783,129 @@ fn hide_window(handle: &WebviewWindow) {
     let _ = handle.hide();
 }
 
-static WATCHING: AtomicBool = AtomicBool::new(false);
-
-/// While the hexagram is on, looks at the pointer a dozen times a second: near the hexagram's
-/// edge it brings the hexagram out; away from it for a moment, it hides it again. Hidden, the
-/// hexagram has no window on the screen, so it takes no click from the game.
-fn watch(app: AppHandle) {
-    if WATCHING.swap(true, Ordering::SeqCst) {
+/// At launch: starts the hexagram's thread, and turns the hexagram on when `on` (the saved
+/// setting). Doing it twice changes nothing.
+pub(crate) fn start(app: &AppHandle, on: bool) {
+    let (sender, wants) = mpsc::channel();
+    {
+        let companion = app.state::<Companion>();
+        let Ok(mut state) = companion.lock() else { return };
+        if state.wants.is_some() {
+            return;
+        }
+        state.wants = Some(sender);
+    }
+    let target = app.clone();
+    let spawned = std::thread::Builder::new().name("astarot-hexagram".into()).spawn(move || run(&target, &wants));
+    if let Err(error) = spawned {
+        crate::startup_log(&format!("Tray companion hexagram could not start: {error}"));
         return;
     }
-    std::thread::spawn(move || {
-        let mut away_since: Option<Instant> = None;
-        let mut near_since: Option<(Instant, f64)> = None;
-        let mut round: u32 = 0;
-        while enabled() {
-            std::thread::sleep(WATCH_EVERY);
-            // The monitors are read again every two seconds; a change rebuilds the tray's list.
-            if let Some(displays) = round.is_multiple_of(DISPLAYS_EVERY).then(|| read_displays(&app).ok()).flatten() {
-                let changed = app.state::<CompanionState>().lock().is_ok_and(|mut inner| {
-                    let changed = inner.displays != displays;
-                    inner.displays = displays;
-                    changed
-                });
-                if changed {
-                    tray::refresh_monitors(&app);
+    want(app, on);
+}
+
+/// The setting asks for the hexagram on or off. The hexagram's thread does it; when several come
+/// before it takes them, the latest decides.
+fn want(app: &AppHandle, on: bool) {
+    let sender = app.state::<Companion>().lock().ok().and_then(|state| state.wants.clone());
+    if let Some(sender) = sender {
+        let _ = sender.send(on);
+    }
+}
+
+/// The hexagram's thread: turns it on and off as `wants` asks, one change at a time, and while it
+/// is on looks at the pointer a dozen times a second: near the hexagram's edge it brings the
+/// hexagram out; away from it for a moment, it hides it again. Hidden, the hexagram has no window
+/// on the screen, so it takes no click from the game.
+fn run(app: &AppHandle, wants: &mpsc::Receiver<bool>) {
+    let mut watch = Watch::default();
+    let mut round: u32 = 0;
+    loop {
+        let next = if hexagram_on(app) { wants.recv_timeout(WATCH_EVERY) } else { wants.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        match next {
+            Ok(mut on) => {
+                while let Ok(later) = wants.try_recv() {
+                    on = later;
                 }
+                switch(app, on);
+                watch = Watch::default();
+                round = 0;
             }
-            round = round.wrapping_add(1);
-            let Ok(cursor) = app.cursor_position() else { continue };
-            let (edge, monitor) = place_now(&app);
-            let Ok(inner) = app.state::<CompanionState>().lock().map(|inner| {
-                (edge, inner.out, pick(&inner.displays, &monitor).map(|display| (display.work, display.scale)))
-            }) else { continue };
-            let (edge, out, Some((work, scale))) = inner else { continue };
-            let cursor = (cursor.x, cursor.y);
-            let near = near_edge(edge, work, scale, cursor).then(|| depth(edge, work, cursor));
-            let result = match out {
-                None if held_near(near, &mut near_since, Instant::now(), STAY_STILL * scale) => {
-                    away_since = None;
-                    near_since = None;
-                    come_out(&app, edge, work, scale)
-                }
-                None => Ok(()),
-                // The edge or the monitor was changed while it was out (or the monitor went away):
-                // put it back, to come out at the new place.
-                Some(out) if out.edge != edge || out.work != work => go_in(&app),
-                Some(out) if inside(out.rect, cursor, STAY_MARGIN * scale) => {
-                    away_since = None;
-                    Ok(())
-                }
-                Some(_) => match away_since {
-                    Some(since) if since.elapsed() >= HIDE_AFTER => {
-                        away_since = None;
-                        go_in(&app)
-                    }
-                    Some(_) => Ok(()),
-                    None => {
-                        away_since = Some(Instant::now());
-                        Ok(())
-                    }
-                },
-            };
-            if let Err(error) = result {
+            Err(RecvTimeoutError::Timeout) => {
+                look(app, &mut watch, round);
+                round = round.wrapping_add(1);
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// Turns the hexagram on (its window, made hidden so that it shows at once when it comes out) or
+/// off (its window goes; the tray icon and the panel stay, with the tray's monitor item greyed
+/// out). The panel is made at start-up, apart from it.
+fn switch(app: &AppHandle, on: bool) {
+    let companion = app.state::<Companion>();
+    if on {
+        let Some(generation) = companion.lock().ok().and_then(|mut state| state.hexagram.begin_start()) else { return };
+        // Without a tray (a desktop with no tray support) the hexagram still works.
+        if let Err(error) = install_tray(app) {
+            crate::startup_log(&format!("Tray icon could not be made: {error}"));
+        }
+        let made = make_handle(app);
+        let now_on = companion.lock().is_ok_and(|mut state| state.hexagram.started(generation, made.is_ok()));
+        if let Err(error) = made {
+            crate::startup_log(&format!("Tray companion could not start: {error}"));
+        }
+        if !now_on {
+            // A start that failed half way leaves no window behind: the hexagram stays off, and
+            // turning it off later finds nothing to undo (#563).
+            destroy_handle(app);
+        }
+    } else {
+        if companion.lock().ok().and_then(|mut state| state.hexagram.stop()).is_none() {
+            return;
+        }
+        destroy_handle(app);
+    }
+    tray::refresh_feature(app);
+}
+
+/// One look at the pointer while the hexagram is on. The monitors are read again every two
+/// seconds; a change rebuilds the tray's list.
+fn look(app: &AppHandle, watch: &mut Watch, round: u32) {
+    if let Some(displays) = round.is_multiple_of(DISPLAYS_EVERY).then(|| read_displays(app).ok()).flatten() {
+        let changed = app.state::<Companion>().lock().is_ok_and(|mut state| {
+            let changed = state.displays != displays;
+            state.displays = displays;
+            changed
+        });
+        if changed {
+            tray::refresh_monitors(app);
+        }
+    }
+    let Ok(cursor) = app.cursor_position() else { return };
+    let (edge, monitor) = place_now(app);
+    let Ok((hexagram, place)) = app.state::<Companion>().lock().map(|state| {
+        (state.hexagram.hexagram(), pick(&state.displays, &monitor).map(|display| (display.work, display.scale)))
+    }) else { return };
+    let Some((work, scale)) = place else { return };
+    match watch.decide(hexagram, edge, work, scale, (cursor.x, cursor.y), Instant::now()) {
+        Move::Stay => {}
+        Move::ComeOut => {
+            let ((x, y, width, height), (cx, cy)) = out_rect(edge, work, scale);
+            let out = Out { edge, work, rect: (x, y, width, height), centre: (x + cx, y + cy),
+                local: (f64::from(cx) / scale, f64::from(cy) / scale) };
+            let generation = app.state::<Companion>().lock().ok().and_then(|mut state| state.hexagram.come_out(out));
+            if let Some(generation) = generation {
+                show_out(app, generation, out);
+            }
+        }
+        Move::GoIn => {
+            if let Err(error) = go_in_now(app) {
                 crate::startup_log(&format!("Tray companion hexagram failed: {error}"));
             }
-        }        let _ = go_in(&app);
-        WATCHING.store(false, Ordering::SeqCst);
-        // Turned off and on again before this loop saw it: keep watching.
-        if enabled() {
-            watch(app);
         }
-    });
+    }
 }
 
 /// The panel closes like a popover: when it loses the focus, or is asked to close.
@@ -843,7 +916,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     match event {
         WindowEvent::Focused(false) => {
             if window.is_visible().unwrap_or(false) {
-                if let Ok(mut inner) = window.state::<CompanionState>().lock() {
+                if let Ok(mut inner) = window.state::<Companion>().lock() {
                     inner.panel_hidden_at = Some(Instant::now());
                 }
                 let _ = window.hide();
@@ -861,7 +934,7 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
 /// settings and the control panel, starts and stops recognition and quits, and while the hexagram
 /// is on it also chooses the hexagram's monitor. Doing it twice changes nothing.
 pub(crate) fn install_tray(app: &AppHandle) -> Result<(), String> {
-    let state = app.state::<CompanionState>();
+    let state = app.state::<Companion>();
     if state.lock()?.tray.is_none() {
         // On Linux the tray loads libappindicator at run time and panics when it is missing
         // (Issue #420): without it the app starts with no tray icon instead.
@@ -876,28 +949,6 @@ pub(crate) fn install_tray(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Turns the hexagram on: its window, made hidden so that it shows at once when it comes out, and
-/// the pointer watch. Doing it twice changes nothing. The panel is made at start-up, apart from it.
-pub(crate) fn install(app: &AppHandle) -> Result<(), String> {
-    // Without a tray (a desktop with no tray support) the hexagram still works.
-    if let Err(error) = install_tray(app) {
-        crate::startup_log(&format!("Tray icon could not be made: {error}"));
-    }
-    if let Err(error) = make_handle(app) {
-        // A start that failed half way leaves no window behind: the hexagram stays off, and
-        // turning it off later would find nothing to undo (#563).
-        if !enabled() {
-            destroy_handle(app);
-        }
-        return Err(error);
-    }
-    // Only now: a failed start leaves the feature off for every command.
-    ENABLED.store(true, Ordering::SeqCst);
-    tray::refresh_feature(app);
-    watch(app.clone());
-    Ok(())
-}
-
 fn make_handle(app: &AppHandle) -> Result<(), String> {
     // The hexagram's window is made hidden; it shows only while the hexagram is out.
     if app.get_webview_window(HANDLE).is_none() {
@@ -906,9 +957,14 @@ fn make_handle(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The hexagram's window goes. Waits until it has gone, up to [`GONE_WITHIN`]: turned on again at
+/// once, the new window takes its label (#563).
 fn destroy_handle(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(HANDLE) {
-        let _ = window.destroy();
+    let Some(window) = app.get_webview_window(HANDLE) else { return };
+    let _ = window.destroy();
+    let until = Instant::now() + GONE_WITHIN;
+    while app.get_webview_window(HANDLE).is_some() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -918,7 +974,7 @@ fn destroy_handle(app: &AppHandle) {
 /// not shown (Issue #422); asking the session bus takes up to two seconds, so the start-up does
 /// not wait for the answer, and the main window shows once it says no tray host is there.
 pub(crate) fn may_start_hidden(app: &AppHandle) -> bool {
-    let has_tray = app.state::<CompanionState>().lock().is_ok_and(|inner| inner.tray.is_some());
+    let has_tray = app.state::<Companion>().lock().is_ok_and(|inner| inner.tray.is_some());
     #[cfg(target_os = "linux")]
     if has_tray {
         let app = app.clone();
@@ -943,17 +999,8 @@ pub(crate) fn may_start_hidden(app: &AppHandle) -> bool {
     has_tray
 }
 
-/// Turns the hexagram off: its window goes and the pointer is no longer watched. The tray icon and
-/// the panel stay, with the tray's monitor item greyed out; the main window stays where it is.
-pub(crate) fn uninstall(app: &AppHandle) -> Result<(), String> {
-    ENABLED.store(false, Ordering::SeqCst);
-    app.state::<CompanionState>().lock()?.out = None;
-    destroy_handle(app);
-    tray::refresh_feature(app);
-    Ok(())
-}
 mod tray {
-    use super::{enabled, open_settings, pick, place_now, request, show_main, toggle_panel, Anchor, CompanionState, Status};
+    use super::{hexagram_on, open_settings, pick, place_now, request, show_main, toggle_panel, Anchor, Companion, Status};
     use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -982,7 +1029,7 @@ mod tray {
 
     pub fn install(app: &AppHandle) -> tauri::Result<Items> {
         // The main window sends the words in the UI language once it has the settings.
-        let labels = app.state::<CompanionState>().lock().map(|inner| inner.status.menu.clone())
+        let labels = app.state::<Companion>().lock().map(|inner| inner.status.menu.clone())
             .unwrap_or_else(|_| Status::default().menu);
         // Until the backend is ready there is nothing to start.
         let toggle = MenuItem::with_id(app, "toggle", &labels.start, false, None::<&str>)?;
@@ -992,7 +1039,7 @@ mod tray {
         // The settings open in a window of their own, beside the main window (#1236).
         let settings = MenuItem::with_id(app, "settings", &labels.settings, true, None::<&str>)?;
         let quit = MenuItem::with_id(app, "quit", &labels.quit, true, None::<&str>)?;
-        let monitors = Submenu::with_id(app, "monitors", &labels.monitor, enabled())?;
+        let monitors = Submenu::with_id(app, "monitors", &labels.monitor, hexagram_on(app))?;
         let menu = Menu::with_items(
             app,
             &[&main, &settings, &toggle, &PredefinedMenuItem::separator(app)?, &panel, &monitors,
@@ -1011,7 +1058,7 @@ mod tray {
                 "main" => log(show_main(app), "main window"),
                 "settings" => open_settings(app),
                 "quit" => quit_app(app),
-                id if enabled() => choose_monitor(app, id),
+                id if hexagram_on(app) => choose_monitor(app, id),
                 _ => {}
             })
             .on_tray_icon_event(|tray, event| {
@@ -1042,7 +1089,7 @@ mod tray {
             Some(String::new())
         } else {
             id.strip_prefix("monitor-").and_then(|index| index.parse::<usize>().ok()).and_then(|index| {
-                let state = app.state::<CompanionState>();
+                let state = app.state::<Companion>();
                 let inner = state.lock().ok()?;
                 inner.tray.as_ref()?.names.get(index).cloned()
             })
@@ -1067,7 +1114,7 @@ mod tray {
 
     /// The tray's items, copied out of the state. The lock is let go before this returns.
     fn items(app: &AppHandle) -> Option<Items> {
-        app.state::<CompanionState>().lock().ok()?.tray.clone()
+        app.state::<Companion>().lock().ok()?.tray.clone()
     }
 
     /// Rebuilds the monitor submenu: the primary monitor, each connected one, and the chosen one
@@ -1076,7 +1123,7 @@ mod tray {
         on_main(app, |app| {
             let (_, wanted) = place_now(app);
             let (monitors, labels, displays) = {
-                let state = app.state::<CompanionState>();
+                let state = app.state::<Companion>();
                 let Ok(mut inner) = state.lock() else { return };
                 let names = inner.displays.iter().map(|display| display.name.clone()).collect();
                 let Some(items) = inner.tray.as_mut() else { return };
@@ -1154,46 +1201,17 @@ mod tray {
         on_main(app, |app| {
             let Some(items) = items(app) else { return };
             // Read when it runs: a change queued from another thread shows the latest state.
-            let _ = items.monitors.set_enabled(enabled());
+            let _ = items.monitors.set_enabled(hexagram_on(app));
         });
     }
 }
 
-/// The main window turns the hexagram on or off as its setting changes. Async: making a window
-/// from a synchronous command can hang on Windows.
-#[tauri::command]
-pub async fn companion_set(window: WebviewWindow, enabled: bool) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("companion_forbidden".into());
-    }
-    let app = window.app_handle().clone();
-    WANTED.store(enabled, Ordering::SeqCst);
-    // One change at a time: on, off and on again in quick succession ran two installs at once,
-    // and the second failed on the window labels the first had just taken (#563).
-    let _one_at_a_time = SWITCHING.lock().unwrap_or_else(PoisonError::into_inner);
-    // A later request came while this one waited: that one decides.
-    if WANTED.load(Ordering::SeqCst) != enabled {
-        return Ok(());
-    }
-    if enabled {
-        install(&app).inspect_err(|error| crate::startup_log(&format!("Tray companion could not start: {error}")))?;
-        // Turned off while it was being made: the off request found nothing to undo yet.
-        if !WANTED.load(Ordering::SeqCst) && self::enabled() {
-            return uninstall(&app);
-        }
-        Ok(())
-    } else if self::enabled() {
-        uninstall(&app)
-    } else {
-        Ok(())
-    }
-}
 /// The main window reports the switches and the words of the panel and the tray. The tray icon and
 /// the panel are there whether or not the hexagram is on, so this is taken either way. The
 /// settings and the readiness it reports too are read from the core's snapshot instead
 /// ([`status_now`]).
 #[tauri::command]
-pub fn companion_publish(window: WebviewWindow, state: State<CompanionState>, status: Status) -> Result<(), String> {
+pub fn companion_publish(window: WebviewWindow, state: State<Companion>, status: Status) -> Result<(), String> {
     from_main(window.label())?;
     validate(&status)?;
     state.lock()?.status = status.clone();
@@ -1208,7 +1226,7 @@ pub fn companion_publish(window: WebviewWindow, state: State<CompanionState>, st
 /// The main window takes what the panel, the hexagram or the tray asked for (the tray and the panel
 /// ask whether or not the hexagram is on).
 #[tauri::command]
-pub fn companion_take(window: WebviewWindow, state: State<CompanionState>) -> Result<Vec<String>, String> {
+pub fn companion_take(window: WebviewWindow, state: State<Companion>) -> Result<Vec<String>, String> {
     from_main(window.label())?;
     Ok(state.lock()?.actions.drain(..).collect())
 }
@@ -1228,7 +1246,7 @@ pub fn companion_show_main(window: WebviewWindow) -> Result<(), String> {
 /// host is asked at each close. The main window has no hide permission of its own.
 /// Async: on Linux it waits for the session bus.
 #[tauri::command]
-pub async fn companion_hide_main(window: WebviewWindow, state: State<'_, CompanionState>) -> Result<bool, String> {
+pub async fn companion_hide_main(window: WebviewWindow, state: State<'_, Companion>) -> Result<bool, String> {
     from_main(window.label())?;
     if !tray_shown(&state).await? {
         crate::startup_log("Tray icon is not shown on this desktop: closing quits");
@@ -1241,13 +1259,13 @@ pub async fn companion_hide_main(window: WebviewWindow, state: State<'_, Compani
 /// Whether closing the main window now would put it away in the tray (true) or quit (false),
 /// asked the way [`companion_hide_main`] asks: the close button's name says which.
 #[tauri::command]
-pub async fn companion_close_hides(window: WebviewWindow, state: State<'_, CompanionState>) -> Result<bool, String> {
+pub async fn companion_close_hides(window: WebviewWindow, state: State<'_, Companion>) -> Result<bool, String> {
     from_main(window.label())?;
     tray_shown(&state).await
 }
 
 /// Whether the tray icon was made and, on Linux, a tray host shows it.
-async fn tray_shown(state: &State<'_, CompanionState>) -> Result<bool, String> {
+async fn tray_shown(state: &State<'_, Companion>) -> Result<bool, String> {
     // A statement of its own: the lock must not be held across the wait below.
     let has_tray = state.lock()?.tray.is_some();
     #[cfg(target_os = "linux")]
@@ -1318,8 +1336,8 @@ mod linux_tray {
     }
 }
 #[tauri::command]
-pub fn companion_status(window: WebviewWindow, state: State<CompanionState>) -> Result<Status, String> {
-    sender(window.label(), &[PANEL, HANDLE])?;
+pub fn companion_status(window: WebviewWindow, state: State<Companion>) -> Result<Status, String> {
+    sender(&window, &[PANEL, HANDLE])?;
     let reported = state.lock()?.status.clone();
     Ok(status_now(window.app_handle(), &reported))
 }
@@ -1327,10 +1345,10 @@ pub fn companion_status(window: WebviewWindow, state: State<CompanionState>) -> 
 /// The panel or the handle asks for a switch to change, or for the main window.
 #[tauri::command]
 pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), String> {
-    sender(window.label(), &[PANEL, HANDLE])?;
+    sender(&window, &[PANEL, HANDLE])?;
     if action == "open_main" || action == "open_settings" {
         if window.label() == HANDLE {
-            go_in(window.app_handle())?;
+            go_in_now(window.app_handle())?;
         } else {
             let _ = window.hide();
         }
@@ -1345,16 +1363,16 @@ pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), St
 
 #[tauri::command]
 pub fn companion_panel_hide(window: WebviewWindow) -> Result<(), String> {
-    sender(window.label(), &[PANEL])?;
+    sender(&window, &[PANEL])?;
     window.hide().map_err(|error| error.to_string())
 }
 
 /// The hexagram's middle opens the panel beside it, on the screen's side.
 #[tauri::command]
 pub async fn companion_panel_toggle(window: WebviewWindow) -> Result<(), String> {
-    sender(window.label(), &[HANDLE])?;
+    sender(&window, &[HANDLE])?;
     let app = window.app_handle();
-    let out = app.state::<CompanionState>().lock()?.out.ok_or("companion_no_handle")?;
+    let out = app.state::<Companion>().lock()?.hexagram.out().ok_or("companion_no_handle")?;
     let point = (f64::from(out.centre.0), f64::from(out.centre.1));
     toggle_panel_by(app, point, move |size, work, scale| {
         panel_beside(out.edge, out.centre, (STAR_PLATE + PANEL_GAP) * scale, size, work)
@@ -1408,18 +1426,18 @@ pub struct HandleLayout {
 }
 
 #[tauri::command]
-pub fn companion_handle_layout(window: WebviewWindow, state: State<CompanionState>) -> Result<HandleLayout, String> {
-    sender(window.label(), &[HANDLE])?;
-    let inner = state.lock()?;
+pub fn companion_handle_layout(window: WebviewWindow, state: State<Companion>) -> Result<HandleLayout, String> {
+    sender(&window, &[HANDLE])?;
+    let hexagram = state.lock()?.hexagram.hexagram();
     let name = |edge: Edge| match edge {
         Edge::Right => "right",
         Edge::Left => "left",
         Edge::Top => "top",
         Edge::Bottom => "bottom",
     };
-    Ok(match inner.out {
-        Some(out) => HandleLayout { out: true, edge: name(out.edge), x: out.local.0, y: out.local.1 },
-        None => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0 },
+    Ok(match hexagram {
+        Hexagram::Out(out) => HandleLayout { out: true, edge: name(out.edge), x: out.local.0, y: out.local.1 },
+        _ => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0 },
     })
 }
 #[cfg(test)]
@@ -1430,23 +1448,14 @@ mod tests {
     /// own window is refused (2026-11-29 decision on #1453).
     #[test]
     fn with_the_hexagram_off_the_panel_still_works_and_only_the_hexagram_is_refused() {
-        assert!(!hexagram_saved_on(&astarot_core::config::bootstrap::BootstrapConfig::default()));
-        assert!(!enabled());
-        assert_eq!(sender(PANEL, &[PANEL, HANDLE]), Ok(()));
-        assert_eq!(sender(PANEL, &[PANEL]), Ok(()));
-        assert_eq!(sender(HANDLE, &[PANEL, HANDLE]), Err("companion_off".into()));
-        assert_eq!(sender(HANDLE, &[HANDLE]), Err("companion_off".into()));
-        assert_eq!(sender("quick_chat", &["main"]), Err("companion_forbidden".into()));
-        assert_eq!(sender(HANDLE, &[PANEL]), Err("companion_forbidden".into()));
-        assert_eq!(sender("main", &[PANEL, HANDLE]), Err("companion_forbidden".into()));
-    }
-
-    #[test]
-    fn a_saved_on_setting_asks_for_the_hexagram_but_it_waits_for_its_window() {
-        let saved = astarot_core::config::bootstrap::BootstrapConfig::parse(&format!(r#"{{"{SETTING}": true}}"#));
-        assert!(hexagram_saved_on(&saved));
-        // A failed install must leave it off: only install turns it on.
-        assert!(!enabled());
+        assert_eq!(sender_is(PANEL, &[PANEL, HANDLE], false), Ok(()));
+        assert_eq!(sender_is(PANEL, &[PANEL], false), Ok(()));
+        assert_eq!(sender_is(HANDLE, &[PANEL, HANDLE], false), Err("companion_off".into()));
+        assert_eq!(sender_is(HANDLE, &[HANDLE], false), Err("companion_off".into()));
+        assert_eq!(sender_is(HANDLE, &[HANDLE], true), Ok(()));
+        assert_eq!(sender_is("quick_chat", &["main"], true), Err("companion_forbidden".into()));
+        assert_eq!(sender_is(HANDLE, &[PANEL], true), Err("companion_forbidden".into()));
+        assert_eq!(sender_is("main", &[PANEL, HANDLE], true), Err("companion_forbidden".into()));
     }
 
     #[test]

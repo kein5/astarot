@@ -177,7 +177,7 @@ pub fn run() {
     // The app lives in the tray (#355): the main window starts hidden, in every run, and still runs
     // the backend and the caption overlay. Hidden, it must not hold the focus either. Whether the
     // hexagram is on is read from the saved settings before the backend answers.
-    let hexagram = companion::hexagram_saved_on(&saved);
+    let hexagram = saved.hexagram();
     let mut context = context;
     if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
         main.visible = false;
@@ -230,10 +230,9 @@ pub fn run() {
             if let Err(error) = companion::prepare_panel(app.handle()) {
                 startup_log(&format!("Tray companion panel could not be made: {error}"));
             }
-            // The hexagram, when its switch was on.
-            if hexagram && let Err(error) = companion::install(app.handle()) {
-                startup_log(&format!("Tray companion hexagram could not start: {error}"));
-            }
+            // The hexagram's thread, and the hexagram when its switch was on. From now on it follows
+            // the setting as the core holds it (ui_state).
+            companion::start(app.handle(), hexagram);
             if companion::may_start_hidden(app.handle()) {
                 startup_log("Tray companion: the main window stays hidden in the tray");
                 return Ok(());
@@ -286,7 +285,7 @@ pub fn run() {
         .manage(vr_panel_state::VrPanelState::default())
         .manage(backend_host::BackendHost::default())
         .manage(ui_state::UiState::from_saved(&saved))
-        .manage(companion::CompanionState::default())
+        .manage(companion::Companion::default())
         .manage(settings_window::SettingsWindowState::default())
         .invoke_handler(tauri::generate_handler![get_font_list, set_vr_panel_window, main_window_restore,
             path_picker::pick_folder,
@@ -307,7 +306,7 @@ pub fn run() {
             vr_panel_state::vr_panel_state_subscribe, vr_panel_state::vr_panel_state_push,
             vr_panel_state::vr_panel_send,
             app_update::app_update_info, app_update::app_update_check, app_update::app_update_install,
-            companion::companion_set, companion::companion_publish, companion::companion_take,
+            companion::companion_publish, companion::companion_take,
             companion::companion_show_main, companion::companion_hide_main, companion::companion_close_hides, companion::companion_status, companion::companion_request,
             companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout, companion::companion_monitors])
         .build(context);

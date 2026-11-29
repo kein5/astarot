@@ -621,34 +621,57 @@ where
 /// first open in CI). Realizing does not map it, so override-redirect still applies.
 #[cfg(target_os = "linux")]
 pub(crate) async fn prepare(overlay: &WebviewWindow) -> Result<(), String> {
+    on_gtk(overlay, prepare_window).await
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_window(window: &gtk::ApplicationWindow) -> Result<(), String> {
     use gtk::prelude::*;
 
+    window.realize();
+    let native = window.window().ok_or("caption_overlay_unavailable")?;
+    if !native.is_visible() {
+        // X11 takes this attribute only while the window is unmapped.
+        native.set_override_redirect(true);
+    }
+    window.set_accept_focus(false);
+    window.set_focus_on_map(false);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
     on_gtk(overlay, |window| {
-        window.realize();
-        let native = window.window().ok_or("caption_overlay_unavailable")?;
-        if !native.is_visible() {
-            // X11 takes this attribute only while the window is unmapped.
-            native.set_override_redirect(true);
-        }
-        window.set_accept_focus(false);
-        window.set_focus_on_map(false);
+        show_window(window);
         Ok(())
     })
     .await
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
+fn show_window(window: &gtk::ApplicationWindow) {
     use gtk::prelude::*;
 
-    on_gtk(overlay, |window| {
-        window.show_all();
-        if let Some(native) = window.window() {
-            native.raise();
-        }
-        Ok(())
-    })
-    .await
+    window.show_all();
+    if let Some(native) = window.window() {
+        native.raise();
+    }
+}
+
+/// [`prepare`] and [`show_without_focus`] at once, on the main thread, where it is called: for a
+/// window whose show must not come after a hide asked for in between (the tray companion's
+/// hexagram, #1352). Elsewhere [`show_without_focus`] is already one call.
+#[cfg(target_os = "linux")]
+pub(crate) fn show_now_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
+    let window = overlay.gtk_window().map_err(|error| error.to_string())?;
+    prepare_window(&window)?;
+    show_window(&window);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn show_now_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
+    show_without_focus(overlay)
 }
 
 /// Keeps the unmanaged window on top. Under a plain X11 window manager a game raised
