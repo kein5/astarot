@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# Each pull request has one group, so a new push to it cancels the run of the commit before it. A
+# manual run has a group of its own and runs to the end.
+concurrency:
+  group: installer-update-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   windows-update:
     runs-on: windows-latest
