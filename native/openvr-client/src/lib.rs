@@ -22,7 +22,7 @@
 //! the name of its function ([`fn_table!`]), and their tests check every one against pyopenvr's
 //! tables ([`REFERENCE_FN_TABLES`]).
 
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -126,6 +126,52 @@ macro_rules! fn_table {
         $vis const $table: $crate::FnTable = $crate::FnTable { interface: $interface, functions: &[$(($index, $function)),+] };
         $($(#[$attr])* $vis const $name: usize = $index;)+
     };
+}
+
+/// A buffer the runtime writes a C string into: an application key, a property, a device's
+/// render model name.
+///
+/// The functions are told the buffer's size, and nothing promises that what comes back ends
+/// within it. Reading it with `CStr::from_ptr` would then run past the buffer, so the text is read
+/// only up to the first NUL or the end, whichever comes first (#1354).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StringBuffer {
+    bytes: Vec<u8>,
+}
+
+impl StringBuffer {
+    /// A buffer of `size` bytes (at least one), all NUL.
+    pub fn new(size: usize) -> Self {
+        StringBuffer { bytes: vec![0; size.max(1)] }
+    }
+
+    /// Where the runtime writes; [`StringBuffer::size`] bytes.
+    pub fn as_mut_ptr(&mut self) -> *mut c_char {
+        self.bytes.as_mut_ptr().cast()
+    }
+
+    /// The size to tell the runtime (`unBufferSize`).
+    pub fn size(&self) -> u32 {
+        u32::try_from(self.bytes.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Makes the buffer `size` bytes, all NUL, for a call again after the runtime said it needs
+    /// that many.
+    pub fn resize(&mut self, size: usize) {
+        self.bytes = vec![0; size.max(1)];
+    }
+
+    /// The string, when the runtime ended it within the buffer; to hand back to the runtime.
+    pub fn c_str(&self) -> Option<&CStr> {
+        CStr::from_bytes_until_nul(&self.bytes).ok()
+    }
+
+    /// The text up to the first NUL, or the whole buffer when there is none; invalid UTF-8 is
+    /// replaced.
+    pub fn text(&self) -> String {
+        let end = self.bytes.iter().position(|&byte| byte == 0).unwrap_or(self.bytes.len());
+        String::from_utf8_lossy(&self.bytes[..end]).into_owned()
+    }
 }
 
 /// The three entry points the connection needs; the real one is the client library.
@@ -517,6 +563,44 @@ mod tests {
         for interface in ["IVRSystem_023", "IVROverlay_028", "IVRApplications_007", "IVRRenderModels_006", "IVRCompositor_029"] {
             assert!(REFERENCE_FN_TABLES.contains(&format!("\"{interface}\": [")), "{interface}");
         }
+    }
+
+    /// What the runtime would write: `written` at the start of a buffer of `size` bytes.
+    fn written(size: usize, written: &[u8]) -> StringBuffer {
+        let mut buffer = StringBuffer::new(size);
+        assert_eq!(buffer.size() as usize, size.max(1));
+        assert!(written.len() <= size, "the runtime writes within the size it is told");
+        unsafe { std::ptr::copy_nonoverlapping(written.as_ptr(), buffer.as_mut_ptr().cast::<u8>(), written.len()) };
+        buffer
+    }
+
+    #[test]
+    fn a_string_ended_within_the_buffer_is_read_up_to_its_end() {
+        let buffer = written(16, b"steam.app.438100");
+        assert_eq!(buffer.c_str(), None, "16 bytes hold the text but not its NUL");
+        let buffer = written(32, b"steam.app.438100\0rest");
+        assert_eq!(buffer.c_str().map(CStr::to_bytes), Some(&b"steam.app.438100"[..]));
+        assert_eq!(buffer.text(), "steam.app.438100");
+        assert_eq!(StringBuffer::new(8).text(), "");
+    }
+
+    #[test]
+    fn a_string_not_ended_within_the_buffer_is_never_read_past_it() {
+        let buffer = written(8, b"overflow");
+        assert_eq!(buffer.c_str(), None, "nothing to hand back to the runtime");
+        assert_eq!(buffer.text(), "overflow");
+        // Bytes that are not UTF-8 do not stop the read either.
+        assert_eq!(written(3, &[b'a', 0xff, b'b']).text(), "a\u{fffd}b");
+    }
+
+    #[test]
+    fn a_buffer_is_never_empty_and_can_grow() {
+        let mut buffer = StringBuffer::new(0);
+        assert_eq!(buffer.size(), 1);
+        assert_eq!(buffer.c_str().map(CStr::to_bytes), Some(&b""[..]));
+        buffer.resize(300);
+        assert_eq!(buffer.size(), 300);
+        assert_eq!(buffer.text(), "");
     }
 
     #[test]
