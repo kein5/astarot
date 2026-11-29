@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { applyInitializationFields, createInitializationValidators, initialLanguages } from "./initializationFields.ts";
+import { coreAnswerOf } from "../test/coreAnswers.ts";
 
 const PLACEMENT = "/get/data/overlay_desktop_placement";
 const validators = createInitializationValidators([
@@ -93,11 +94,18 @@ test("the start-up values that no setting describes have their own checks", () =
     assert.deepEqual([check("virtual_mic_notice", true), check("virtual_mic_notice", 1)], [true, false]);
     assert.deepEqual([check("version", "1.0"), check("version", 1)], [true, false]);
     assert.deepEqual([check("message_box_ratio", 0.5), check("message_box_ratio", Number.NaN)], [true, false]);
-    for (const name of ["voice_settings", "voice_status", "voice_route", "voice_output_devices", "tts_model_options",
-        "direct_voice_state", "direct_voice_sources", "speech_server_settings", "speech_server_state",
-        "realtime_asr_settings", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
-        "model_download_catalog", "model_download_state", "model_download_hardware", "user_models"]) {
+    for (const name of ["voice_status", "voice_route", "voice_output_devices", "tts_model_options",
+        "direct_voice_sources", "speech_server_state", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
+        "model_download_state", "model_download_hardware", "user_models"]) {
         assert.deepEqual([check(name, {}), check(name, [])], [true, false], name);
+    }
+    // The answers the UI checks wherever they come (logics/ipc/codecs, #1334): the core's own passes,
+    // a list does not, and neither does an object without the fields the pages read.
+    for (const name of ["voice_settings", "direct_voice_state", "speech_server_settings", "realtime_asr_settings", "model_download_catalog"]) {
+        assert.deepEqual([check(name, coreAnswerOf(`/get/data/${name}`)), check(name, [])], [true, false], name);
+    }
+    for (const name of ["speech_server_settings", "realtime_asr_settings", "model_download_catalog"]) {
+        assert.equal(check(name, {}), false, name);
     }
 });
 
