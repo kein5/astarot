@@ -15,12 +15,17 @@
 //! this was the experimental feature `tray_companion`, #361, before it graduated by the decision
 //! of 2026-11-29.)
 //!
+//! What the panel, the hexagram and the tray show comes from two places (#1352): the settings
+//! (the UI language and theme, the hexagram's edge and monitor, whether it has told of the wheel,
+//! the saved phrases) and whether the core is ready are the core's, read where every window reads
+//! them (`ui_state`); the switches and the words of the menu are the main window's, which works
+//! them out and reports them (`companion_publish`).
+//!
 //! As with the quick chat window, events carry no data: the panel reads the state back
 //! through a command that checks its label, and the main window takes the queued actions the
 //! same way. Nothing here carries recognized or typed text.
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -101,12 +106,12 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
-/// At launch: the hexagram was on when the app last saved its settings in `state_dir`. Anything
-/// unreadable counts as off, and a file saved while the tray companion was experimental goes by
-/// that feature's value ([`BootstrapConfig::hexagram`](astarot_core::config::bootstrap::BootstrapConfig::hexagram)).
+/// At launch: the hexagram was on when the app last saved its settings. Anything unreadable
+/// counts as off, and a file saved while the tray companion was experimental goes by that
+/// feature's value ([`BootstrapConfig::hexagram`](astarot_core::config::bootstrap::BootstrapConfig::hexagram)).
 /// It is on only once `install` has made its window, so a failed start leaves it off.
-pub fn hexagram_saved_on(state_dir: &Path) -> bool {
-    let on = astarot_core::config::bootstrap::BootstrapConfig::load(state_dir).hexagram();
+pub fn hexagram_saved_on(saved: &astarot_core::config::bootstrap::BootstrapConfig) -> bool {
+    let on = saved.hexagram();
     WANTED.store(on, Ordering::SeqCst);
     on
 }
@@ -166,8 +171,8 @@ pub struct PhraseButton {
     label: String,
 }
 
-/// What the main window reports. Only switches, words of the UI and the saved phrases' buttons:
-/// no captions.
+/// What the panel and the hexagram read ([`status_now`]): the main window's report of the switches
+/// and the menu's words, with the core's settings and readiness. No captions.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Status {
     /// The backend is running and the switches can be used.
@@ -285,8 +290,6 @@ struct Inner {
     /// The hexagram is out: the window's rectangle and the hexagram's centre on the screen,
     /// in physical px, and the centre inside the window in CSS px.
     out: Option<Out>,
-    /// Where the hexagram hides, as the main window last reported it.
-    edge: Edge,
     /// The monitors connected now, in the order they are numbered (left to right, then top to
     /// bottom), as the watch last read them.
     displays: Vec<Display>,
@@ -321,12 +324,42 @@ impl CompanionState {
     }
 }
 
-/// The theme the main window reported last, for a window made now (#1259, `startup_theme`): None
-/// before its first report, or for one that is not a theme.
-pub(crate) fn published_theme<R: tauri::Runtime, M: Manager<R>>(manager: &M) -> Option<crate::quick_chat::ThemeSetting> {
-    let state = manager.try_state::<CompanionState>()?;
-    let inner = state.lock().ok()?;
-    inner.status.theme.clone().filter(crate::quick_chat::ThemeSetting::is_valid)
+/// What the panel, the hexagram and the tray show now: `reported`, the main window's switches and
+/// words, with the settings and the readiness of the core's snapshot (`ui_state`, #1352).
+fn status_of(reported: &Status, slices: &astarot_core::ui_snapshot::Slices) -> Status {
+    let mut status = reported.clone();
+    let language = slices.appearance.language.as_str();
+    status.ready = slices.status.ready;
+    status.language = if LANGUAGES.contains(&language) { language.into() } else { "en".into() };
+    status.theme = slices.appearance.theme.clone();
+    status.edge = slices.companion.edge.clone();
+    status.monitor = slices.companion.monitor.clone();
+    status.hinted = Some(slices.companion.wheel_hint_shown);
+    status.phrases = slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect();
+    status
+}
+
+fn status_now<R: Runtime, M: Manager<R>>(manager: &M, reported: &Status) -> Status {
+    crate::ui_state::with_slices(manager, |slices| status_of(reported, slices))
+}
+
+/// The edge the hexagram hides at and the monitor it shows on (by its name; empty for the
+/// primary one), as the settings hold them.
+fn place_now<R: Runtime, M: Manager<R>>(manager: &M) -> (Edge, String) {
+    crate::ui_state::with_slices(manager, |slices| {
+        (Edge::parse(&slices.companion.edge).unwrap_or_default(), slices.companion.monitor.clone())
+    })
+}
+
+/// The core's settings or readiness changed what the panel, the hexagram and the tray show.
+pub(crate) fn snapshot_changed(app: &AppHandle) {
+    let reported = match app.state::<CompanionState>().lock() {
+        Ok(inner) => inner.status.clone(),
+        Err(_) => return,
+    };
+    tray::refresh(app, &status_now(app, &reported));
+    let _ = app.emit_to(PANEL, "companion-changed", ());
+    let _ = app.emit_to(HANDLE, "companion-changed", ());
 }
 
 /// The main window, for the commands of the tray icon, which is there in every run.
@@ -464,7 +497,7 @@ fn toggle_panel_by<R: Runtime>(
         .ok_or("companion_no_monitor")?;
     let scale = monitor.scale_factor();
     let work = monitor.work_area();
-    let phrases = state.lock()?.status.phrases.len();
+    let phrases = crate::ui_state::with_slices(app, |slices| slices.companion.saved_phrases.len());
     let height = (panel_height(phrases) * scale).round().min(f64::from(work.size.height));
     let size = ((PANEL_SIZE.0 * scale).round() as u32, height as u32);
     let (x, y) = position(size, (work.position.x, work.position.y, work.size.width, work.size.height), scale);
@@ -757,8 +790,9 @@ fn watch(app: AppHandle) {
             }
             round = round.wrapping_add(1);
             let Ok(cursor) = app.cursor_position() else { continue };
+            let (edge, monitor) = place_now(&app);
             let Ok(inner) = app.state::<CompanionState>().lock().map(|inner| {
-                (inner.edge, inner.out, pick(&inner.displays, &inner.status.monitor).map(|display| (display.work, display.scale)))
+                (edge, inner.out, pick(&inner.displays, &monitor).map(|display| (display.work, display.scale)))
             }) else { continue };
             let (edge, out, Some((work, scale))) = inner else { continue };
             let cursor = (cursor.x, cursor.y);
@@ -919,7 +953,7 @@ pub(crate) fn uninstall(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 mod tray {
-    use super::{enabled, open_settings, pick, request, show_main, toggle_panel, Anchor, CompanionState, Status};
+    use super::{enabled, open_settings, pick, place_now, request, show_main, toggle_panel, Anchor, CompanionState, Status};
     use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -947,7 +981,7 @@ mod tray {
     }
 
     pub fn install(app: &AppHandle) -> tauri::Result<Items> {
-        // The main window sends the words in the UI language once the backend is ready.
+        // The main window sends the words in the UI language once it has the settings.
         let labels = app.state::<CompanionState>().lock().map(|inner| inner.status.menu.clone())
             .unwrap_or_else(|_| Status::default().menu);
         // Until the backend is ready there is nothing to start.
@@ -1040,7 +1074,8 @@ mod tray {
     /// while it is not connected. The one the hexagram uses is checked.
     pub fn refresh_monitors(app: &AppHandle) {
         on_main(app, |app| {
-            let (monitors, wanted, labels, displays) = {
+            let (_, wanted) = place_now(app);
+            let (monitors, labels, displays) = {
                 let state = app.state::<CompanionState>();
                 let Ok(mut inner) = state.lock() else { return };
                 let names = inner.displays.iter().map(|display| display.name.clone()).collect();
@@ -1048,7 +1083,7 @@ mod tray {
                 // The names behind the items made below: a click reads them by the item's index.
                 items.names = names;
                 let monitors = items.monitors.clone();
-                (monitors, inner.status.monitor.clone(), inner.status.menu.clone(), inner.displays.clone())
+                (monitors, inner.status.menu.clone(), inner.displays.clone())
             };
             let using = pick(&displays, &wanted).map(|display| display.name.clone());
             if let Ok(old) = monitors.items() {
@@ -1154,18 +1189,16 @@ pub async fn companion_set(window: WebviewWindow, enabled: bool) -> Result<(), S
     }
 }
 /// The main window reports the switches and the words of the panel and the tray. The tray icon and
-/// the panel are there whether or not the hexagram is on, so this is taken either way.
+/// the panel are there whether or not the hexagram is on, so this is taken either way. The
+/// settings and the readiness it reports too are read from the core's snapshot instead
+/// ([`status_now`]).
 #[tauri::command]
 pub fn companion_publish(window: WebviewWindow, state: State<CompanionState>, status: Status) -> Result<(), String> {
     from_main(window.label())?;
     validate(&status)?;
-    {
-        let mut inner = state.lock()?;
-        inner.edge = Edge::parse(&status.edge).unwrap_or_default();
-        inner.status = status.clone();
-    }
+    state.lock()?.status = status.clone();
     let app = window.app_handle();
-    tray::refresh(app, &status);
+    tray::refresh(app, &status_now(app, &status));
     // The panel or the handle may not exist yet: they read the state when they open.
     let _ = app.emit_to(PANEL, "companion-changed", ());
     let _ = app.emit_to(HANDLE, "companion-changed", ());
@@ -1287,7 +1320,8 @@ mod linux_tray {
 #[tauri::command]
 pub fn companion_status(window: WebviewWindow, state: State<CompanionState>) -> Result<Status, String> {
     sender(window.label(), &[PANEL, HANDLE])?;
-    Ok(state.lock()?.status.clone())
+    let reported = state.lock()?.status.clone();
+    Ok(status_now(window.app_handle(), &reported))
 }
 
 /// The panel or the handle asks for a switch to change, or for the main window.
@@ -1385,7 +1419,7 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<CompanionStat
     };
     Ok(match inner.out {
         Some(out) => HandleLayout { out: true, edge: name(out.edge), x: out.local.0, y: out.local.1 },
-        None => HandleLayout { out: false, edge: name(inner.edge), x: 0.0, y: 0.0 },
+        None => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0 },
     })
 }
 #[cfg(test)]
@@ -1396,8 +1430,7 @@ mod tests {
     /// own window is refused (2026-11-29 decision on #1453).
     #[test]
     fn with_the_hexagram_off_the_panel_still_works_and_only_the_hexagram_is_refused() {
-        let folder = std::env::temp_dir().join("vrct-vox-companion-test-missing");
-        assert!(!hexagram_saved_on(&folder));
+        assert!(!hexagram_saved_on(&astarot_core::config::bootstrap::BootstrapConfig::default()));
         assert!(!enabled());
         assert_eq!(sender(PANEL, &[PANEL, HANDLE]), Ok(()));
         assert_eq!(sender(PANEL, &[PANEL]), Ok(()));
@@ -1410,13 +1443,38 @@ mod tests {
 
     #[test]
     fn a_saved_on_setting_asks_for_the_hexagram_but_it_waits_for_its_window() {
-        let folder = std::env::temp_dir().join("vrct-vox-companion-test-saved-on");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("config.json"), format!(r#"{{"{SETTING}": true}}"#)).unwrap();
-        assert!(hexagram_saved_on(&folder));
+        let saved = astarot_core::config::bootstrap::BootstrapConfig::parse(&format!(r#"{{"{SETTING}": true}}"#));
+        assert!(hexagram_saved_on(&saved));
         // A failed install must leave it off: only install turns it on.
         assert!(!enabled());
-        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_panel_reads_the_settings_from_the_core_and_the_switches_from_the_main_window() {
+        let saved = astarot_core::config::bootstrap::BootstrapConfig::parse(r##"{"UI_LANGUAGE": "ja", "TRAY_COMPANION_EDGE": "top",
+            "TRAY_COMPANION_MONITOR": "DISPLAY2", "TRAY_COMPANION_WHEEL_HINT_SHOWN": true,
+            "THEME": {"preset": "midnight", "custom": {"base": "#14203a", "accent": "#6ea8fe"}},
+            "SAVED_PHRASES": {"saved_phrase_2": {"text": "またね"}}, "EXPERIMENTAL_FEATURES": {"saved_phrases": true}}"##);
+        let mut slices = saved.ui_slices().clone();
+        // The main window's report, made before it had the settings.
+        let mut reported = Status::default();
+        reported.mic.on = true;
+        reported.ready = true;
+        reported.menu.quit = "終了".into();
+        let status = status_of(&reported, &slices);
+        assert!(status.mic.on, "the switches are the main window's");
+        assert_eq!(status.menu.quit, "終了", "and so are the menu's words");
+        assert!(!status.ready, "the core is not ready yet");
+        assert_eq!((status.language.as_str(), status.edge.as_str(), status.monitor.as_str()), ("ja", "top", "DISPLAY2"));
+        assert_eq!(status.hinted, Some(true));
+        assert_eq!(status.theme.map(|theme| theme.preset), Some("midnight".into()));
+        assert_eq!(status.phrases, vec![PhraseButton { id: "saved_phrase_2".into(), label: "またね".into() }]);
+        assert!(validate(&status_of(&reported, &slices)).is_ok());
+        slices.status.ready = true;
+        slices.appearance.language = "fr".into();
+        let status = status_of(&reported, &slices);
+        assert!(status.ready);
+        assert_eq!(status.language, "en", "a language the panel has no words in");
     }
 
     #[test]

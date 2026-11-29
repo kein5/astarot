@@ -13,6 +13,7 @@ use crate::controller::{self, Core, Services};
 use crate::dispatch::{self, Dispatcher, Output};
 use crate::log::Log;
 use crate::protocol::ReplyTo;
+use crate::ui_snapshot::{Feed, Observer, UiSnapshot};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::panic::AssertUnwindSafe;
@@ -54,6 +55,11 @@ pub struct Options {
     /// after a failed one, whose record would otherwise be lost.
     pub continue_logs: bool,
     pub services: Services,
+    /// Who hears each change the windows can see, numbered (`ui_snapshot`, #1352): the shell.
+    pub ui_observer: Option<Observer>,
+    /// The generation before this run's first change. The shell gives the last one it heard, so
+    /// the generations grow across runs.
+    pub first_generation: u64,
 }
 
 impl Options {
@@ -67,6 +73,8 @@ impl Options {
             logs: true,
             continue_logs: false,
             services: Services::default(),
+            ui_observer: None,
+            first_generation: 0,
         }
     }
 }
@@ -74,6 +82,8 @@ impl Options {
 struct LineOutput {
     sink: Sink,
     log: Arc<Log>,
+    /// Numbers each line and tells the shell of it (#1352).
+    feed: Arc<Feed>,
 }
 
 impl Output for LineOutput {
@@ -83,7 +93,8 @@ impl Output for LineOutput {
 
     fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, to: &ReplyTo) {
         self.log.response(status, endpoint, result);
-        (self.sink.line)(crate::protocol::response_line_for(status, endpoint, result, to));
+        let line = crate::protocol::response_line_for(status, endpoint, result, to);
+        self.feed.send(line, status, endpoint, to.origin.as_ref(), &*self.sink.line);
     }
 
     fn received(&self, endpoint: &str, data: &Value) {
@@ -101,6 +112,7 @@ struct Inner {
     core: Arc<Core>,
     dispatcher: Arc<Dispatcher>,
     sink: Sink,
+    feed: Arc<Feed>,
     grace: Duration,
     ending: AtomicBool,
     exit_code: Mutex<Option<i32>>,
@@ -129,7 +141,8 @@ impl Backend {
         log.step(&crate::shipped_libraries::use_libraries(&options.env.app_dir, &options.env.state_dir), None);
         let store = (options.services.secret_store)(&options.env);
         let config = Config::open_with(options.env.clone(), store);
-        let output = Arc::new(LineOutput { sink: sink.clone(), log: Arc::clone(&log) });
+        let feed = Arc::new(Feed::new(Arc::clone(&config), options.ui_observer, options.first_generation));
+        let output = Arc::new(LineOutput { sink: sink.clone(), log: Arc::clone(&log), feed: Arc::clone(&feed) });
         let core = Core::new(config, Arc::clone(&log), output.clone(), options.services);
         let routes = controller::routes(&core);
         let stamp_core = Arc::clone(&core);
@@ -140,6 +153,7 @@ impl Backend {
             core: Arc::clone(&core),
             dispatcher: Arc::clone(&dispatcher),
             sink,
+            feed,
             grace: options.grace,
             ending: AtomicBool::new(false),
             exit_code: Mutex::new(None),
@@ -189,6 +203,8 @@ impl Backend {
             self.inner.started_changed.notify_all();
         }
         self.inner.dispatcher.open();
+        // The windows hear that the core is ready, after the start-up's own line.
+        self.inner.feed.set_ready(true);
         if std::panic::catch_unwind(AssertUnwindSafe(|| core.after_init())).is_err() {
             core.log().error("The work after the start-up stopped on an internal error");
         }
@@ -219,6 +235,17 @@ impl Backend {
 
     pub fn dispatcher(&self) -> &Arc<Dispatcher> {
         &self.inner.dispatcher
+    }
+
+    /// The core's state as the windows show it, now (`ui_snapshot`, #1352). With `settings`, and
+    /// once the core is ready, it holds every `/get/data/` read the start-up sends, read now: what
+    /// the settings window shows when it opens. The reads are made after the generation is read, so
+    /// a change after it may already show in them; a window takes the changes after the generation
+    /// all the same, and they say no less than the reads.
+    pub fn ui_snapshot(&self, settings: bool) -> UiSnapshot {
+        let (generation, slices) = self.inner.feed.current();
+        let settings = (settings && slices.status.ready).then(|| self.inner.core.snapshot_of(self.inner.dispatcher.routes()));
+        UiSnapshot { generation, slices, settings }
     }
 
     /// One line from the UI.
@@ -304,6 +331,8 @@ impl Backend {
         if closed.is_err() {
             self.inner.core.log().error("The run could not be closed cleanly");
         }
+        // Before the end: a window that hears the end knows the core is no longer ready.
+        self.inner.feed.set_ready(false);
         (self.inner.sink.exit)(code);
         self.inner.exited.notify_all();
     }

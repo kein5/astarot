@@ -1,0 +1,168 @@
+//! The windows' view of the core's state, kept by the shell (#1352).
+//!
+//! What the tray, the control panel, the hexagram, Quick Chat and each window's first paint show
+//! of the settings, and whether the core is ready, comes from one place: the typed slices of the
+//! core's snapshot (`astarot_core::ui_snapshot`). At launch, before any window is made, they are
+//! read from the saved settings ([`BootstrapConfig`]). Once a run of the core starts, each change it
+//! sends replaces them, in the order of its generations; a run that has been replaced says nothing
+//! more. When a run ends they stay as they were, not ready, until the next run sends its own.
+//!
+//! Each change that alters a slice tells the windows that show it: Quick Chat hears
+//! `quick-chat-context-changed`, the control panel and the hexagram `companion-changed`, and the
+//! tray's menu is redrawn. The pages then read what they need through their own commands, which
+//! check the window's label; the events carry nothing.
+
+use astarot_core::config::bootstrap::BootstrapConfig;
+use astarot_core::ui_snapshot::{Changed, Observer, Slices, UiChange};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tauri::{AppHandle, Manager, Runtime};
+
+pub struct UiState {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    /// The generation of the last change taken; 0 until a run has sent one.
+    generation: u64,
+    slices: Slices,
+    /// The session of the run whose changes are taken.
+    run: Option<String>,
+}
+
+impl UiState {
+    /// At launch: the slices the saved settings hold.
+    pub fn from_saved(saved: &BootstrapConfig) -> Self {
+        Self { inner: Mutex::new(Inner { generation: 0, slices: saved.ui_slices().clone(), run: None }) }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The slices now.
+    pub fn slices(&self) -> Slices {
+        self.lock().slices.clone()
+    }
+
+    /// A run of `session` starts: from now on its changes are taken, and those of any run before
+    /// it are not. Answers the generation it starts after, the last one heard, so the generations
+    /// keep growing.
+    pub fn begin_run(&self, session: &str) -> u64 {
+        let mut inner = self.lock();
+        inner.run = Some(session.to_string());
+        inner.generation
+    }
+
+    /// Keeps `change` when it is of the run being taken and newer than the last one kept. Answers
+    /// what it changed of the slices kept, with what the core says it changed; `None` when it is
+    /// not taken.
+    fn take(&self, session: &str, change: &UiChange) -> Option<Changed> {
+        let mut inner = self.lock();
+        if inner.run.as_deref() != Some(session) || change.generation <= inner.generation {
+            return None;
+        }
+        let changed = change.changed | change.slices.changed_from(&inner.slices);
+        inner.generation = change.generation;
+        inner.slices = change.slices.clone();
+        Some(changed)
+    }
+}
+
+/// The slices now, for a window made or a command answered now. Without the state (a test that
+/// makes no app), what the saved settings hold.
+pub(crate) fn slices<R: Runtime, M: Manager<R>>(manager: &M) -> Slices {
+    match manager.try_state::<UiState>() {
+        Some(state) => state.slices(),
+        None => {
+            let Ok(executable) = std::env::current_exe() else { return Slices::default() };
+            BootstrapConfig::load(&crate::backend_host::state_dir(&executable)).ui_slices().clone()
+        }
+    }
+}
+
+/// Reads the slices now without copying them; [`slices`] otherwise.
+pub(crate) fn with_slices<R: Runtime, M: Manager<R>, T>(manager: &M, read: impl FnOnce(&Slices) -> T) -> T {
+    match manager.try_state::<UiState>() {
+        Some(state) => read(&state.lock().slices),
+        None => read(&slices(manager)),
+    }
+}
+
+/// What the run of `session` tells of its changes. Called by the core one change at a time, in
+/// order; it keeps the change and tells the windows, and reads nothing back from the core.
+pub(crate) fn observer(app: AppHandle, session: String) -> Observer {
+    Arc::new(move |change: &UiChange| {
+        let Some(changed) = app.state::<UiState>().take(&session, change) else { return };
+        tell_windows(&app, changed);
+    })
+}
+
+/// Tells the windows that show a slice that changed.
+fn tell_windows(app: &AppHandle, changed: Changed) {
+    if changed.touches(Changed::STATUS | Changed::APPEARANCE | Changed::QUICK_CHAT) {
+        crate::quick_chat::context_changed(app);
+    }
+    if changed.touches(Changed::STATUS | Changed::APPEARANCE | Changed::COMPANION) {
+        crate::companion::snapshot_changed(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_core::ui_snapshot::UiLine;
+
+    fn change(generation: u64, slices: &Slices) -> UiChange {
+        UiChange {
+            generation,
+            changed: Changed::SETTINGS,
+            slices: slices.clone(),
+            line: Some(UiLine { text: "{}".into(), status: 200, endpoint: Some("/get/data/ui_language".into()), origin: None }),
+        }
+    }
+
+    #[test]
+    fn the_saved_settings_hold_until_a_run_sends_its_own() {
+        let saved = BootstrapConfig::parse(r#"{"UI_LANGUAGE": "ja", "TRAY_COMPANION_EDGE": "left"}"#);
+        let state = UiState::from_saved(&saved);
+        assert_eq!(state.slices().appearance.language, "ja");
+        assert_eq!(state.slices().companion.edge, "left");
+        // No run yet: nothing is taken.
+        let mut live = state.slices();
+        live.appearance.language = "en".into();
+        assert_eq!(state.take("a", &change(1, &live)), None);
+        assert_eq!(state.begin_run("a"), 0);
+        // The run's first change differs from the saved file: what differs is named.
+        let changed = state.take("a", &change(1, &live)).expect("taken");
+        assert!(changed.contains(Changed::APPEARANCE | Changed::SETTINGS));
+        assert!(!changed.touches(Changed::COMPANION));
+        assert_eq!(state.slices().appearance.language, "en");
+    }
+
+    #[test]
+    fn an_older_change_or_one_of_a_run_replaced_is_not_taken() {
+        let state = UiState::from_saved(&BootstrapConfig::default());
+        state.begin_run("a");
+        let mut slices = state.slices();
+        slices.status.ready = true;
+        assert!(state.take("a", &change(5, &slices)).is_some());
+        // Not newer than the last.
+        slices.appearance.language = "ja".into();
+        assert_eq!(state.take("a", &change(5, &slices)), None);
+        assert_eq!(state.take("a", &change(4, &slices)), None);
+        // The next run starts after the last generation; the run it replaced is not heard again,
+        // whatever its generations.
+        assert_eq!(state.begin_run("b"), 5);
+        assert_eq!(state.take("a", &change(9, &slices)), None);
+        assert!(state.take("b", &change(6, &slices)).is_some());
+        assert_eq!(state.slices().appearance.language, "ja");
+    }
+
+    #[test]
+    fn the_panel_shows_the_saved_phrase_labels_the_ui_would() {
+        // The core cuts a phrase's label at the length the UI's own label uses.
+        let page = include_str!("../../src-ui/logics/savedPhrases/savedPhrases.ts");
+        let max = astarot_core::ui_snapshot::SAVED_PHRASE_LABEL_MAX_CHARS;
+        assert!(page.contains(&format!("SAVED_PHRASE_LABEL_MAX_CHARS = {max};")), "savedPhrases.ts cuts at {max}");
+    }
+}

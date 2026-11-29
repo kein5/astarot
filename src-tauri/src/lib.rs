@@ -14,6 +14,7 @@ mod settings_window;
 mod quick_chat;
 mod single_instance;
 mod startup_theme;
+mod ui_state;
 mod vr_panel_state;
 mod webview_environment;
 mod window_placement;
@@ -168,11 +169,15 @@ pub fn run() {
         }
         context
     };
+    // What the windows show of the settings, read once from the saved file before any window is
+    // made; once the core runs, from the core (ui_state, #1352).
+    let saved = std::env::current_exe()
+        .map(|executable| astarot_core::config::bootstrap::BootstrapConfig::load(&backend_host::state_dir(&executable)))
+        .unwrap_or_default();
     // The app lives in the tray (#355): the main window starts hidden, in every run, and still runs
     // the backend and the caption overlay. Hidden, it must not hold the focus either. Whether the
     // hexagram is on is read from the saved settings before the backend answers.
-    let hexagram = std::env::current_exe()
-        .is_ok_and(|executable| companion::hexagram_saved_on(&backend_host::state_dir(&executable)));
+    let hexagram = companion::hexagram_saved_on(&saved);
     let mut context = context;
     if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
         main.visible = false;
@@ -211,9 +216,7 @@ pub fn run() {
             let main_window = webview_environment::main_window(app, &main_config)?;
             // Made hidden (tauri.conf.json): it goes to its saved place before it is first shown,
             // so it does not show centred and then jump there once the engine is ready.
-            if let Ok(executable) = std::env::current_exe() {
-                window_placement::apply(&main_window, &backend_host::state_dir(&executable));
-            }
+            window_placement::apply(&main_window);
             // The tray icon's Title (the name tray settings list it by) is the application name,
             // which GLib takes from the program's file name when none is set: "AppRun.wrapped"
             // in the AppImage. The program name itself stays, as the desktop entry matches it.
@@ -282,6 +285,7 @@ pub fn run() {
         .manage(portal_screencast::Screencast::default())
         .manage(vr_panel_state::VrPanelState::default())
         .manage(backend_host::BackendHost::default())
+        .manage(ui_state::UiState::from_saved(&saved))
         .manage(companion::CompanionState::default())
         .manage(settings_window::SettingsWindowState::default())
         .invoke_handler(tauri::generate_handler![get_font_list, set_vr_panel_window, main_window_restore,
@@ -292,7 +296,7 @@ pub fn run() {
             settings_window::settings_window_open, settings_window::settings_window_take_navigation,
             settings_window::settings_window_is_open, settings_window::settings_window_close,
             settings_window::settings_window_hand_over,
-            quick_chat::quick_chat_context, quick_chat::quick_chat_configure, quick_chat::quick_chat_submit,
+            quick_chat::quick_chat_context, quick_chat::quick_chat_submit,
             quick_chat::quick_chat_take, quick_chat::quick_chat_finish, quick_chat::quick_chat_hide,
             quick_chat::quick_chat_show, quick_chat::quick_chat_shortcut_platform,
             caption_overlay::caption_overlay_supported, caption_overlay::caption_overlay_set,
