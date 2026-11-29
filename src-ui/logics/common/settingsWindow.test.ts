@@ -436,6 +436,8 @@ test("when the run ends the settings window keeps its page, out of reach, and sa
             "../../logics/common/showSetting.ts": { showSetting: () => {} },
             "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({ asyncFetchFonts: async () => {} }) },
             "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
+            "../app/_app_controllers/TalkAiController": { TalkAiViewController: "talk-ai-view" },
+            "../app/others/talk_ai_indicator/TalkAiIndicator": { TalkAiIndicator: "talk-ai-band" },
             "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
             "../app/others": { WindowTitleBar: "title-bar" },
             "../app/window_shell/WindowShell": { WindowShell: "shell" },
@@ -455,9 +457,13 @@ test("when the run ends the settings window keeps its page, out of reach, and sa
     // Before the first snapshot: only the title bar.
     let drawn = draw();
     assert.deepEqual([drawn.page, drawn.readout, drawn.saved], [null, null, false]);
+    assert.equal(find(app.render(Contents), node => node.type === "talk-ai-band"), null);
     state.ready = true;
     drawn = draw();
     assert.ok(drawn.page);
+    // Talk AI's band comes right under the title bar, as over the main window (#1498).
+    const order = (app.render(Contents).props.children as unknown[]).flat().filter(Boolean).map(node => (node as { type: unknown }).type);
+    assert.deepEqual(order.slice(1, 3), ["title-bar", "talk-ai-band"]);
     assert.deepEqual([drawn.inert, drawn.readout, drawn.saved], [false, null, true]);
     // The run ends.
     state.ready = false;
@@ -505,6 +511,8 @@ test("the settings window opens its view, goes where it is asked once ready, and
             "../../logics/common/showSetting.ts": { showSetting: (target: unknown) => calls.push(["show", target]) },
             "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({ asyncFetchFonts: async () => {} }) },
             "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
+            "../app/_app_controllers/TalkAiController": { TalkAiViewController: "talk-ai-view" },
+            "../app/others/talk_ai_indicator/TalkAiIndicator": { TalkAiIndicator: "talk-ai-band" },
             "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
             "../app/others": { WindowTitleBar: "title-bar" },
             "../app/window_shell/WindowShell": { WindowShell: "shell" },

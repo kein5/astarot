@@ -15,17 +15,24 @@
 export type TalkPhase = "idle" | "connecting" | "ready" | "failed";
 
 // /get/data/talk_ai_status, the answers of the start and stop requests, and /run/talk_ai_status.
+// Whom the conversation is with (provider_id, provider_name) and whether the answer goes into the
+// virtual microphone (share_output) come from the core too, so every window draws the same band
+// whichever window started the conversation (#1498).
 export interface TalkStatus {
     session_id: number | null;
+    provider_id: string | null;
+    provider_name: string | null;
     phase: TalkPhase;
     error: string | null;
     sending_audio: boolean;
     sending_screen: boolean;
     screen_source: string | null;
+    share_output: boolean;
 }
 
 export const IDLE_STATUS: TalkStatus = Object.freeze({
-    session_id: null, phase: "idle", error: null, sending_audio: false, sending_screen: false, screen_source: null,
+    session_id: null, provider_id: null, provider_name: null, phase: "idle", error: null, sending_audio: false, sending_screen: false,
+    screen_source: null, share_output: false,
 });
 
 const PHASES: readonly TalkPhase[] = ["idle", "connecting", "ready", "failed"];
@@ -40,11 +47,14 @@ export const readStatus = (value: unknown): TalkStatus => {
     const id = value.session_id;
     return {
         session_id: typeof id === "number" && Number.isSafeInteger(id) ? id : null,
+        provider_id: text(value.provider_id),
+        provider_name: text(value.provider_name),
         phase,
         error: text(value.error),
         sending_audio: value.sending_audio === true,
         sending_screen: value.sending_screen === true,
         screen_source: text(value.screen_source),
+        share_output: value.share_output === true,
     };
 };
 
