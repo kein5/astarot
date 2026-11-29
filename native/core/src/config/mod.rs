@@ -15,12 +15,18 @@ pub mod bootstrap;
 mod persistence;
 pub mod schema;
 pub mod secrets;
+mod typed;
 
 pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, RETIRED_KEYS, SaveFailed, SaveRecovered, SecretFailed, SecretStored,
     to_python_json, version_newer,
 };
 pub(crate) use persistence::{random_suffix, remove_leftover_temporaries, write_config};
+pub use typed::{
+    AdapterConfig, AppConfig, AppearanceConfig, AudioConfig, ExperimentalConfig, FixedValues, GROUPS, HotkeyConfig, Kind, LiveSwitches,
+    MessageConfig, OcrConfig, OfferedChoices, OverlayConfig, Setting, SettingValue, SpeechServerConfig, TalkAiConfig, TranscriptionConfig,
+    TranslationConfig, VoiceConfig, keys,
+};
 /// For the key store's own file (`secrets`).
 use persistence::{local_stamp, lock};
 

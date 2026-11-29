@@ -1,0 +1,705 @@
+//! The settings as typed values: what the rest of the core reads and writes, instead of a key's
+//! name and a JSON value.
+//!
+//! Every key of [`schema`](super::schema) has one typed handle in [`keys`], a [`Setting`] that
+//! carries the key's name and the Rust type of its value. [`Config::read`] gives the value as that
+//! type and [`Config::write`] sets it through the key's own check, as [`Config::set`] does. The
+//! keys are grouped by what they belong to, and each group reads at once as a struct
+//! ([`Config::audio`], [`Config::translation`] and so on), from one look at the values.
+//!
+//! The groups keep three kinds of value apart ([`Kind`]):
+//!
+//! - [`Kind::Saved`]: the user's settings, written to `config.json` (`persistence.rs`).
+//! - [`Kind::Live`]: the state of this run that the core keeps beside them but never saves: the
+//!   main switches ([`LiveSwitches`]) and what the engines and services offer now
+//!   ([`OfferedChoices`]).
+//! - [`Kind::Fixed`]: what the core fills in for the run (its version, its folders, the lists the
+//!   choices are checked against). A request never sets them ([`FixedValues`]).
+//!
+//! A test checks that every key is in exactly one group, of the kind its schema entry says, and
+//! that every default is of the type its handle names. A value in memory has passed its key's
+//! check (or was stored by the core itself), so it is of that type; [`SettingValue::from_stored`]
+//! still gives a value for anything else, the one the untyped readers gave ([`Config::get_bool`]:
+//! `false`, [`Config::get_str`]: `""`).
+
+use super::{Config, Invalid};
+use serde_json::{Map, Value, json};
+use std::marker::PhantomData;
+
+/// The value one setting holds, as its check leaves it in memory.
+pub trait SettingValue: Sized {
+    /// The value in memory as this type. A value of another type (none passes a check) gives the
+    /// type's empty value.
+    fn from_stored(value: &Value) -> Self;
+    /// The value as it is stored and checked.
+    fn to_stored(&self) -> Value;
+    /// Whether `value` is of this type, as a default and every checked value is.
+    fn holds(value: &Value) -> bool;
+}
+
+impl SettingValue for bool {
+    fn from_stored(value: &Value) -> Self {
+        value.as_bool().unwrap_or(false)
+    }
+    fn to_stored(&self) -> Value {
+        Value::Bool(*self)
+    }
+    fn holds(value: &Value) -> bool {
+        value.is_boolean()
+    }
+}
+
+impl SettingValue for i64 {
+    fn from_stored(value: &Value) -> Self {
+        value.as_i64().unwrap_or(0)
+    }
+    fn to_stored(&self) -> Value {
+        json!(self)
+    }
+    fn holds(value: &Value) -> bool {
+        value.is_i64() || value.is_u64()
+    }
+}
+
+/// A number the check takes whole or not. Written as a float; a check that keeps the number as it
+/// was given is written through [`Config::write_json`].
+impl SettingValue for f64 {
+    fn from_stored(value: &Value) -> Self {
+        value.as_f64().unwrap_or(0.0)
+    }
+    fn to_stored(&self) -> Value {
+        json!(self)
+    }
+    fn holds(value: &Value) -> bool {
+        value.is_number()
+    }
+}
+
+impl SettingValue for String {
+    fn from_stored(value: &Value) -> Self {
+        value.as_str().unwrap_or_default().to_string()
+    }
+    fn to_stored(&self) -> Value {
+        Value::String(self.clone())
+    }
+    fn holds(value: &Value) -> bool {
+        value.is_string()
+    }
+}
+
+/// A name that may be unset (`null`): a model or an engine not chosen yet.
+impl SettingValue for Option<String> {
+    fn from_stored(value: &Value) -> Self {
+        value.as_str().map(str::to_owned)
+    }
+    fn to_stored(&self) -> Value {
+        self.as_ref().map_or(Value::Null, |text| Value::String(text.clone()))
+    }
+    fn holds(value: &Value) -> bool {
+        value.is_null() || value.is_string()
+    }
+}
+
+/// A list of names.
+impl SettingValue for Vec<String> {
+    fn from_stored(value: &Value) -> Self {
+        value.as_array().map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+    }
+    fn to_stored(&self) -> Value {
+        json!(self)
+    }
+    fn holds(value: &Value) -> bool {
+        value.as_array().is_some_and(|items| items.iter().all(Value::is_string))
+    }
+}
+
+/// A list whose items are objects, or whatever an engine or a service listed.
+impl SettingValue for Vec<Value> {
+    fn from_stored(value: &Value) -> Self {
+        value.as_array().cloned().unwrap_or_default()
+    }
+    fn to_stored(&self) -> Value {
+        Value::Array(self.clone())
+    }
+    fn holds(value: &Value) -> bool {
+        value.is_array()
+    }
+}
+
+/// An object its check gives the shape of: the check is the one place that knows its fields.
+impl SettingValue for Value {
+    fn from_stored(value: &Value) -> Self {
+        value.clone()
+    }
+    fn to_stored(&self) -> Value {
+        self.clone()
+    }
+    fn holds(_: &Value) -> bool {
+        true
+    }
+}
+
+/// One key of the settings and the type of its value.
+pub struct Setting<T> {
+    name: &'static str,
+    value: PhantomData<fn() -> T>,
+}
+
+impl<T> Setting<T> {
+    const fn new(name: &'static str) -> Self {
+        Self { name, value: PhantomData }
+    }
+
+    /// The key's name, as `config.json` and the schema name it.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+}
+
+impl<T> Clone for Setting<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Setting<T> {}
+
+impl<T> std::fmt::Debug for Setting<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+impl<T> PartialEq for Setting<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+/// What a group of keys holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The user's settings: checked when set, and saved.
+    Saved,
+    /// The state of this run: checked when set, never saved.
+    Live,
+    /// Filled in by the core for the run; a request never sets it.
+    Fixed,
+}
+
+fn stored<T: SettingValue>(values: &Map<String, Value>, setting: Setting<T>) -> T {
+    T::from_stored(values.get(setting.name).unwrap_or(&Value::Null))
+}
+
+impl Config {
+    /// The value of `setting` now.
+    pub fn read<T: SettingValue>(&self, setting: Setting<T>) -> T {
+        stored(&self.state.lock().unwrap().values, setting)
+    }
+
+    /// The value of `setting` as it is stored: the JSON an answer to the UI carries.
+    pub fn read_json<T>(&self, setting: Setting<T>) -> Value {
+        self.get(setting.name)
+    }
+
+    /// Sets `setting` through its check and schedules the save ([`Config::set`]). Returns the
+    /// value as stored.
+    pub fn write<T: SettingValue>(&self, setting: Setting<T>, value: T) -> Result<T, Invalid> {
+        self.set(setting.name, value.to_stored()).map(|stored| T::from_stored(&stored))
+    }
+
+    /// Sets `setting` to a value as the UI sent it, through the key's check: the check decides what
+    /// it keeps of it (a number stays whole or not, as it came). Returns the value as stored.
+    pub fn write_json<T>(&self, setting: Setting<T>, value: Value) -> Result<Value, Invalid> {
+        self.set(setting.name, value)
+    }
+
+    /// Stores a value the core worked out itself, without the check ([`Config::put`]).
+    pub fn store_computed<T: SettingValue>(&self, setting: Setting<T>, value: T) {
+        self.put(setting.name, value.to_stored());
+    }
+}
+
+/// Declares the groups: each group's struct and its reader on [`Config`], and every key's handle
+/// in [`keys`].
+macro_rules! groups {
+    ($(
+        $(#[$doc:meta])*
+        $kind:ident $name:ident, fn $reader:ident {
+            $( $(#[$field_doc:meta])* $field:ident: $ty:ty = $key:ident, )+
+        }
+    )+) => {
+        /// Every key of the settings, with the type of its value.
+        pub mod keys {
+            use super::Setting;
+            use serde_json::Value;
+            $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
+        }
+
+        $(
+            $(#[$doc])*
+            #[derive(Clone, Debug, PartialEq)]
+            pub struct $name {
+                $( $(#[$field_doc])* pub $field: $ty, )+
+            }
+
+            impl $name {
+                /// What these keys hold.
+                pub const KIND: Kind = Kind::$kind;
+                /// The keys, in the order of the fields.
+                pub const KEYS: &'static [&'static str] = &[$(stringify!($key)),+];
+
+                fn from_values(values: &Map<String, Value>) -> Self {
+                    Self { $( $field: stored(values, keys::$key), )+ }
+                }
+            }
+
+            impl Config {
+                $(#[$doc])*
+                pub fn $reader(&self) -> $name {
+                    $name::from_values(&self.state.lock().unwrap().values)
+                }
+            }
+        )+
+
+        /// Every group's keys and kind.
+        pub const GROUPS: &[(&str, Kind, &[&str])] = &[$((stringify!($name), Kind::$kind, $name::KEYS)),+];
+
+        /// Whether each key's default is of its handle's type, by key.
+        #[cfg(test)]
+        fn default_types(defaults: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+            vec![$( $( (stringify!($key), defaults.get(stringify!($key)).is_some_and(<$ty as SettingValue>::holds)), )+ )+]
+        }
+    };
+}
+
+groups! {
+    /// How the windows look and where they are.
+    Saved AppearanceConfig, fn appearance {
+        /// The main window stays above the others.
+        foreground: bool = ENABLE_FOREGROUND,
+        sidebar_compact_mode: bool = MAIN_WINDOW_SIDEBAR_COMPACT_MODE,
+        /// In percent.
+        transparency: i64 = TRANSPARENCY,
+        /// In percent.
+        ui_scaling: i64 = UI_SCALING,
+        /// In percent.
+        textbox_ui_scaling: i64 = TEXTBOX_UI_SCALING,
+        message_box_ratio: f64 = MESSAGE_BOX_RATIO,
+        /// One of `SEND_MESSAGE_BUTTON_TYPE_LIST`.
+        send_message_button_type: String = SEND_MESSAGE_BUTTON_TYPE,
+        show_resend_button: bool = SHOW_RESEND_BUTTON,
+        font_family: String = FONT_FAMILY,
+        /// One of `SELECTABLE_UI_LANGUAGE_LIST`.
+        ui_language: String = UI_LANGUAGE,
+        /// `x_pos`, `y_pos`, `width` and `height`.
+        main_window_geometry: Value = MAIN_WINDOW_GEOMETRY,
+        /// `x_pos`, `y_pos`, `width` and `height` (#1236).
+        settings_window_geometry: Value = SETTINGS_WINDOW_GEOMETRY,
+        /// What the settings menu and the main switches show (#554).
+        usage_presets: Vec<String> = USAGE_PRESETS,
+        /// `grid` or `list`.
+        catalog_layout: String = CATALOG_LAYOUT,
+        /// `preset` and the `custom` colors (#965).
+        theme: Value = THEME,
+        /// The screen edge the tray companion's hexagram hides at.
+        tray_companion_edge: String = TRAY_COMPANION_EDGE,
+        /// The monitor it shows on; empty for the primary one.
+        tray_companion_monitor: String = TRAY_COMPANION_MONITOR,
+        tray_companion_wheel_hint_shown: bool = TRAY_COMPANION_WHEEL_HINT_SHOWN,
+    }
+
+    /// The hotkeys, and the saved phrases they send.
+    Saved HotkeyConfig, fn hotkeys {
+        /// Each action's key combination, or `null`.
+        hotkeys: Value = HOTKEYS,
+        /// `{slot: {"text": phrase}}` for the eight slots (#445).
+        saved_phrases: Value = SAVED_PHRASES,
+    }
+
+    /// The experimental features the user turned on.
+    Saved ExperimentalConfig, fn experimental {
+        /// `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`.
+        features: Value = EXPERIMENTAL_FEATURES,
+    }
+
+    /// The microphone and the speaker: which devices, and how loud speech must be.
+    Saved AudioConfig, fn audio {
+        mic_threshold: i64 = MIC_THRESHOLD,
+        mic_automatic_threshold: bool = MIC_AUTOMATIC_THRESHOLD,
+        speaker_threshold: i64 = SPEAKER_THRESHOLD,
+        speaker_automatic_threshold: bool = SPEAKER_AUTOMATIC_THRESHOLD,
+        auto_mic_select: bool = AUTO_MIC_SELECT,
+        auto_speaker_select: bool = AUTO_SPEAKER_SELECT,
+        mic_host: String = SELECTED_MIC_HOST,
+        mic_device: String = SELECTED_MIC_DEVICE,
+        mic_device_id: String = SELECTED_MIC_DEVICE_ID,
+        speaker_device: String = SELECTED_SPEAKER_DEVICE,
+        speaker_device_id: String = SELECTED_SPEAKER_DEVICE_ID,
+    }
+
+    /// Speech recognition of the microphone and the speaker.
+    Saved TranscriptionConfig, fn transcription {
+        /// In seconds.
+        mic_record_timeout: i64 = MIC_RECORD_TIMEOUT,
+        /// In seconds.
+        mic_phrase_timeout: i64 = MIC_PHRASE_TIMEOUT,
+        mic_max_phrases: i64 = MIC_MAX_PHRASES,
+        mic_avg_logprob: f64 = MIC_AVG_LOGPROB,
+        mic_no_speech_prob: f64 = MIC_NO_SPEECH_PROB,
+        /// In seconds.
+        speaker_record_timeout: i64 = SPEAKER_RECORD_TIMEOUT,
+        /// In seconds.
+        speaker_phrase_timeout: i64 = SPEAKER_PHRASE_TIMEOUT,
+        speaker_max_phrases: i64 = SPEAKER_MAX_PHRASES,
+        speaker_avg_logprob: f64 = SPEAKER_AVG_LOGPROB,
+        speaker_no_speech_prob: f64 = SPEAKER_NO_SPEECH_PROB,
+        mic_enable_vad: bool = MIC_ENABLE_VAD,
+        speaker_enable_vad: bool = SPEAKER_ENABLE_VAD,
+        /// Words a recognized microphone line must not contain.
+        mic_word_filter: Vec<String> = MIC_WORD_FILTER,
+        /// One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen.
+        engine: Option<String> = SELECTED_TRANSCRIPTION_ENGINE,
+        /// The recognition services' keys, by service.
+        auth_keys: Value = TRANSCRIPTION_AUTH_KEYS,
+        custom_url: String = TRANSCRIPTION_CUSTOM_URL,
+        groq_whisper_model: Option<String> = SELECTED_GROQ_WHISPER_MODEL,
+        openai_whisper_model: Option<String> = SELECTED_OPENAI_WHISPER_MODEL,
+        custom_whisper_model: Option<String> = SELECTED_CUSTOM_WHISPER_MODEL,
+        deepgram_model: Option<String> = SELECTED_DEEPGRAM_MODEL,
+        /// Realtime recognition: the server, the models and the timing.
+        realtime: Value = REALTIME_ASR_SETTINGS,
+        /// Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`).
+        local_asr_migration: i64 = LOCAL_ASR_MIGRATION,
+    }
+
+    /// Translation: the languages of each tab, the engines and their keys and models.
+    Saved TranslationConfig, fn translation {
+        /// One of `SELECTABLE_TAB_NO_LIST`.
+        tab: String = SELECTED_TAB_NO,
+        /// The engine of each tab.
+        engines: Value = SELECTED_TRANSLATION_ENGINES,
+        /// The user's languages of each tab.
+        your_languages: Value = SELECTED_YOUR_LANGUAGES,
+        /// The target languages of each tab.
+        target_languages: Value = SELECTED_TARGET_LANGUAGES,
+        /// The translation services' keys, by service.
+        auth_keys: Value = AUTH_KEYS,
+        lmstudio_url: String = LMSTUDIO_URL,
+        ollama_url: String = OLLAMA_URL,
+        papago_client_id: String = PAPAGO_CLIENT_ID,
+        openai_compatible_url: String = OPENAI_COMPATIBLE_URL,
+        /// One of `SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST`.
+        weight_type: String = CTRANSLATE2_WEIGHT_TYPE,
+        license_notice_shown: bool = CTRANSLATE2_LICENSE_NOTICE_SHOWN,
+        plamo_model: Option<String> = SELECTED_PLAMO_MODEL,
+        gemini_model: Option<String> = SELECTED_GEMINI_MODEL,
+        openai_model: Option<String> = SELECTED_OPENAI_MODEL,
+        groq_model: Option<String> = SELECTED_GROQ_MODEL,
+        openrouter_model: Option<String> = SELECTED_OPENROUTER_MODEL,
+        lmstudio_model: Option<String> = SELECTED_LMSTUDIO_MODEL,
+        openai_compatible_model: Option<String> = SELECTED_OPENAI_COMPATIBLE_MODEL,
+        ollama_model: Option<String> = SELECTED_OLLAMA_MODEL,
+        /// A decimal from 0 to 2 as text, or empty for the provider's own (#392).
+        llm_temperature: String = LLM_TRANSLATION_TEMPERATURE,
+        /// Added to the system prompt; empty adds none (#392).
+        llm_instructions: String = LLM_TRANSLATION_INSTRUCTIONS,
+        compute_type: String = SELECTED_TRANSLATION_COMPUTE_TYPE,
+        /// One of `SELECTABLE_COMPUTE_DEVICE_LIST`.
+        compute_device: Value = SELECTED_TRANSLATION_COMPUTE_DEVICE,
+    }
+
+    /// What is done with a message: its form, where it goes and the log of them.
+    Saved MessageConfig, fn messages {
+        convert_to_romaji: bool = CONVERT_MESSAGE_TO_ROMAJI,
+        convert_to_hiragana: bool = CONVERT_MESSAGE_TO_HIRAGANA,
+        send_format: Value = SEND_MESSAGE_FORMAT_PARTS,
+        received_format: Value = RECEIVED_MESSAGE_FORMAT_PARTS,
+        auto_clear_message_box: bool = AUTO_CLEAR_MESSAGE_BOX,
+        send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
+        send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
+        send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
+        /// The conversation log.
+        logger: bool = LOGGER_FEATURE,
+        /// Where the conversation log goes; none for the default folder.
+        log_directory: Option<String> = CONVERSATION_LOG_DIRECTORY,
+        clipboard: bool = ENABLE_CLIPBOARD,
+    }
+
+    /// Chat reading (OCR).
+    Saved OcrConfig, fn ocr {
+        /// One of `SELECTABLE_OCR_SOURCE_LANGUAGE_LIST`.
+        source_language: String = OCR_SOURCE_LANGUAGE,
+        window_title: String = OCR_WINDOW_TITLE,
+        poll_interval_ms: i64 = OCR_POLL_INTERVAL_MS,
+        min_confidence: f64 = OCR_MIN_CONFIDENCE,
+        bubble_min_text_length: i64 = OCR_BUBBLE_MIN_TEXT_LENGTH,
+        /// `x`, `y`, `width` and `height` as parts of the window.
+        capture_region: Value = OCR_CAPTURE_REGION,
+        /// The same in the headset's view.
+        vr_capture_region: Value = OCR_VR_CAPTURE_REGION,
+        chatbox_filter: bool = OCR_CHATBOX_FILTER,
+        use_chatbox_detector: bool = OCR_USE_CHATBOX_DETECTOR,
+        /// The screen cast portal's token for the window chosen last (Linux).
+        portal_restore_token: String = OCR_PORTAL_RESTORE_TOKEN,
+    }
+
+    /// The captions and panels on the desktop and in VR.
+    Saved OverlayConfig, fn overlay {
+        small_log: bool = OVERLAY_SMALL_LOG,
+        small_log_settings: Value = OVERLAY_SMALL_LOG_SETTINGS,
+        large_log: bool = OVERLAY_LARGE_LOG,
+        large_log_settings: Value = OVERLAY_LARGE_LOG_SETTINGS,
+        desktop: bool = OVERLAY_DESKTOP,
+        desktop_settings: Value = OVERLAY_DESKTOP_SETTINGS,
+        desktop_placement: Value = OVERLAY_DESKTOP_PLACEMENT,
+        io_flow: Value = IO_FLOW_OVERLAY_SETTINGS,
+        vr_panel: bool = OVERLAY_VR_PANEL,
+        vr_panel_settings: Value = OVERLAY_VR_PANEL_SETTINGS,
+        vr_panel_locked: bool = OVERLAY_VR_PANEL_LOCKED,
+        vr_panel_font_size: i64 = OVERLAY_VR_PANEL_FONT_SIZE,
+        vr_launcher_settings: Value = OVERLAY_VR_LAUNCHER_SETTINGS,
+        vr_launcher_auto_hide: bool = OVERLAY_VR_LAUNCHER_AUTO_HIDE,
+        vr_tooltip: bool = OVERLAY_VR_TOOLTIP,
+        /// The subtitles' font family; empty for automatic.
+        font_family: String = OVERLAY_FONT_FAMILY,
+        show_only_translated: bool = OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES,
+    }
+
+    /// Speech, the direct voice and the voice conversion.
+    Saved VoiceConfig, fn voice {
+        /// Text to speech: the engines, the voices and the servers.
+        speech: Value = VOICE_SETTINGS,
+        /// The direct voice and its RVC model.
+        direct: Value = DIRECT_VOICE_SETTINGS,
+        /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
+        /// choice (#531).
+        rvc_block_ms: i64 = RVC_BLOCK_MS,
+    }
+
+    /// The bundled speech.cpp servers.
+    Saved SpeechServerConfig, fn speech_servers {
+        /// Each role's profile: its models and options.
+        settings: Value = SPEECH_SERVER_SETTINGS,
+        /// The launch starts them before any switch (#1154).
+        start_at_launch: bool = START_SPEECH_SERVERS_AT_LAUNCH,
+    }
+
+    /// What the app sends to and hears from other programs: OSC, the WebSocket server and the OBS
+    /// browser source.
+    Saved AdapterConfig, fn adapters {
+        osc_ip_address: String = OSC_IP_ADDRESS,
+        osc_port: i64 = OSC_PORT,
+        /// OSCQuery: VRChat's parameters, the mDNS advertisement and the discovery (#559).
+        osc_query: bool = OSC_QUERY,
+        vrc_mic_mute_sync: bool = VRC_MIC_MUTE_SYNC,
+        notification_vrc_sfx: bool = NOTIFICATION_VRC_SFX,
+        websocket_server: bool = WEBSOCKET_SERVER,
+        websocket_speaker_names: bool = WEBSOCKET_SPEAKER_NAMES,
+        websocket_host: String = WEBSOCKET_HOST,
+        websocket_port: i64 = WEBSOCKET_PORT,
+        websocket_auth_token: String = WEBSOCKET_AUTH_TOKEN,
+        websocket_tls_cert_file: String = WEBSOCKET_TLS_CERT_FILE,
+        websocket_tls_key_file: String = WEBSOCKET_TLS_KEY_FILE,
+        obs_browser_source: bool = OBS_BROWSER_SOURCE,
+        obs_port: i64 = OBS_BROWSER_SOURCE_PORT,
+        obs_max_messages: i64 = OBS_BROWSER_SOURCE_MAX_MESSAGES,
+        obs_display_duration: i64 = OBS_BROWSER_SOURCE_DISPLAY_DURATION,
+        obs_fadeout_duration: i64 = OBS_BROWSER_SOURCE_FADEOUT_DURATION,
+        obs_font_size: i64 = OBS_BROWSER_SOURCE_FONT_SIZE,
+        obs_font_color: String = OBS_BROWSER_SOURCE_FONT_COLOR,
+        obs_font_outline_thickness: i64 = OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS,
+        obs_font_outline_color: String = OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR,
+    }
+
+    /// The Talk AI conversation.
+    Saved TalkAiConfig, fn talk_ai {
+        /// `openai` or `vllm_omni`.
+        provider: String = TALK_AI_PROVIDER,
+        local_url: String = TALK_AI_LOCAL_URL,
+        screen_interval_ms: i64 = TALK_AI_SCREEN_INTERVAL_MS,
+        screen_long_edge: i64 = TALK_AI_SCREEN_LONG_EDGE,
+        /// `auto`, `low` or `high`.
+        screen_detail: String = TALK_AI_SCREEN_DETAIL,
+    }
+
+    /// The app itself: updates, usage events, model downloads and the notices still to show.
+    Saved AppConfig, fn app {
+        check_software_updates: bool = CHECK_SOFTWARE_UPDATES,
+        /// One of `SELECTABLE_RELEASE_CHANNEL_LIST`.
+        release_channel: String = SELECTED_RELEASE_CHANNEL,
+        /// The user chose the channel; until then it follows the running version (#466).
+        release_channel_chosen: bool = RELEASE_CHANNEL_CHOSEN,
+        telemetry: bool = ENABLE_TELEMETRY,
+        /// The version of the usage notice the user answered.
+        telemetry_notice: i64 = TELEMETRY_NOTICE,
+        auto_download_models: bool = AUTO_DOWNLOAD_MODELS,
+        /// The consents to the downloads of the models of earlier versions, by model.
+        legacy_model_download_consents: Value = LEGACY_MODEL_DOWNLOAD_CONSENTS,
+        virtual_mic_notice_pending: bool = VIRTUAL_MIC_NOTICE_PENDING,
+        /// The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8).
+        managed_route_rename_notice_pending: bool = MANAGED_ROUTE_RENAME_NOTICE_PENDING,
+        first_run_setup_pending: bool = FIRST_RUN_SETUP_PENDING,
+    }
+
+    /// The main switches of this run: they start off at every launch.
+    Live LiveSwitches, fn switches {
+        translation: bool = ENABLE_TRANSLATION,
+        transcription_send: bool = ENABLE_TRANSCRIPTION_SEND,
+        transcription_receive: bool = ENABLE_TRANSCRIPTION_RECEIVE,
+        ocr_capture: bool = ENABLE_OCR_CAPTURE,
+        check_energy_send: bool = ENABLE_CHECK_ENERGY_SEND,
+        check_energy_receive: bool = ENABLE_CHECK_ENERGY_RECEIVE,
+    }
+
+    /// What the engines and services offer in this run: the models they list, and which engines
+    /// are usable.
+    Live OfferedChoices, fn offered {
+        /// Which built-in weights are downloaded.
+        weight_types: Value = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT,
+        translation_engines: Value = SELECTABLE_TRANSLATION_ENGINE_STATUS,
+        transcription_engines: Value = SELECTABLE_TRANSCRIPTION_ENGINE_STATUS,
+        plamo_models: Vec<Value> = SELECTABLE_PLAMO_MODEL_LIST,
+        gemini_models: Vec<Value> = SELECTABLE_GEMINI_MODEL_LIST,
+        openai_models: Vec<Value> = SELECTABLE_OPENAI_MODEL_LIST,
+        groq_models: Vec<Value> = SELECTABLE_GROQ_MODEL_LIST,
+        openrouter_models: Vec<Value> = SELECTABLE_OPENROUTER_MODEL_LIST,
+        lmstudio_models: Vec<Value> = SELECTABLE_LMSTUDIO_MODEL_LIST,
+        openai_compatible_models: Vec<Value> = SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST,
+        ollama_models: Vec<Value> = SELECTABLE_OLLAMA_MODEL_LIST,
+        groq_whisper_models: Vec<Value> = SELECTABLE_GROQ_WHISPER_MODEL_LIST,
+        openai_whisper_models: Vec<Value> = SELECTABLE_OPENAI_WHISPER_MODEL_LIST,
+        custom_whisper_models: Vec<Value> = SELECTABLE_CUSTOM_WHISPER_MODEL_LIST,
+        deepgram_models: Vec<Value> = SELECTABLE_DEEPGRAM_MODEL_LIST,
+        /// The languages of each Deepgram model.
+        deepgram_model_languages: Value = DEEPGRAM_MODEL_LANGUAGES,
+    }
+
+    /// What the core fills in for the run.
+    Fixed FixedValues, fn fixed {
+        version: String = VERSION,
+        path_local: String = PATH_LOCAL,
+        path_data: String = PATH_DATA,
+        path_config: String = PATH_CONFIG,
+        path_logs: String = PATH_LOGS,
+        github_url: String = GITHUB_URL,
+        github_releases_list_url: String = GITHUB_RELEASES_LIST_URL,
+        min_supported_version: String = MIN_SUPPORTED_VERSION,
+        release_channels: Vec<String> = SELECTABLE_RELEASE_CHANNEL_LIST,
+        max_mic_threshold: i64 = MAX_MIC_THRESHOLD,
+        max_speaker_threshold: i64 = MAX_SPEAKER_THRESHOLD,
+        /// In seconds.
+        watchdog_timeout: i64 = WATCHDOG_TIMEOUT,
+        /// In seconds.
+        watchdog_interval: i64 = WATCHDOG_INTERVAL,
+        tabs: Vec<String> = SELECTABLE_TAB_NO_LIST,
+        target_language_slots: Vec<String> = SELECTED_TAB_TARGET_LANGUAGES_NO_LIST,
+        weight_types: Vec<String> = SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST,
+        translation_engines: Vec<String> = SELECTABLE_TRANSLATION_ENGINE_LIST,
+        transcription_engines: Vec<String> = SELECTABLE_TRANSCRIPTION_ENGINE_LIST,
+        ui_languages: Vec<String> = SELECTABLE_UI_LANGUAGE_LIST,
+        ocr_source_languages: Vec<String> = SELECTABLE_OCR_SOURCE_LANGUAGE_LIST,
+        /// `cuda` or `cpu`.
+        compute_mode: String = COMPUTE_MODE,
+        compute_devices: Vec<Value> = SELECTABLE_COMPUTE_DEVICE_LIST,
+        send_message_button_types: Vec<String> = SEND_MESSAGE_BUTTON_TYPE_LIST,
+        tray_companion_edges: Vec<String> = TRAY_COMPANION_EDGE_LIST,
+    }
+}
+
+impl ExperimentalConfig {
+    /// Whether the user turned the feature `id` on.
+    pub fn is_on(&self, id: &str) -> bool {
+        self.features.get(id).and_then(Value::as_bool) == Some(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Environment, Platform, schema};
+    use std::collections::BTreeMap;
+
+    fn environment() -> Environment {
+        Environment {
+            version: "0.0.0".into(),
+            state_dir: std::env::temp_dir(),
+            app_dir: std::env::temp_dir(),
+            data_dir: std::env::temp_dir(),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("token".into()),
+        }
+    }
+
+    #[test]
+    fn every_key_is_in_one_group_of_the_kind_its_schema_entry_says() {
+        let mut grouped: BTreeMap<&str, (&str, Kind)> = BTreeMap::new();
+        for (group, kind, keys) in GROUPS {
+            for key in *keys {
+                assert!(grouped.insert(key, (group, *kind)).is_none(), "{key} is in two groups");
+            }
+        }
+        let schema = schema::keys();
+        for key in &schema {
+            let Some((group, kind)) = grouped.remove(key.name) else { panic!("{} is in no group", key.name) };
+            let expected = if key.readonly {
+                Kind::Fixed
+            } else if key.serialize {
+                Kind::Saved
+            } else {
+                Kind::Live
+            };
+            assert_eq!(kind, expected, "{} is in {group}", key.name);
+        }
+        assert!(grouped.is_empty(), "not in the schema: {:?}", grouped.keys().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn every_default_is_of_its_handles_type() {
+        let defaults = schema::defaults(&environment());
+        let wrong: Vec<&str> = default_types(&defaults).into_iter().filter(|(_, ok)| !ok).map(|(key, _)| key).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_handle_reads_and_writes_through_the_keys_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        env.app_dir = dir.path().to_path_buf();
+        env.data_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        assert_eq!(config.read(keys::OCR_POLL_INTERVAL_MS), 750);
+        assert_eq!(config.write(keys::OCR_POLL_INTERVAL_MS, 500), Ok(500));
+        assert_eq!(config.get("OCR_POLL_INTERVAL_MS"), json!(500));
+        // The check refuses, and the value stays.
+        assert!(config.write(keys::OCR_POLL_INTERVAL_MS, 50).is_err());
+        assert_eq!(config.read(keys::OCR_POLL_INTERVAL_MS), 500);
+        assert_eq!(config.read(keys::SELECTED_TRANSCRIPTION_ENGINE), None);
+        assert_eq!(config.read(keys::UI_LANGUAGE), "en");
+        // A number as the UI sent it stays whole.
+        assert_eq!(config.write_json(keys::MESSAGE_BOX_RATIO, json!(12)), Ok(json!(12)));
+        assert_eq!(config.read(keys::MESSAGE_BOX_RATIO), 12.0);
+        assert_eq!(config.read_json(keys::MESSAGE_BOX_RATIO), json!(12));
+        // A group reads every key at once.
+        let ocr = config.ocr();
+        assert_eq!((ocr.poll_interval_ms, ocr.window_title.as_str(), ocr.chatbox_filter), (500, "VRChat", true));
+        assert!(!config.switches().translation);
+        assert!(!config.experimental().is_on("talk_ai"));
+        assert_eq!(config.fixed().version, "0.0.0");
+        config.close();
+    }
+
+    #[test]
+    fn a_value_of_another_type_reads_as_the_untyped_readers_gave_it() {
+        assert!(!bool::from_stored(&json!("true")));
+        assert_eq!(String::from_stored(&json!(1)), "");
+        assert_eq!(i64::from_stored(&Value::Null), 0);
+        assert_eq!(Option::<String>::from_stored(&json!(false)), None);
+        assert_eq!(Vec::<String>::from_stored(&json!(["a", 1, "b"])), ["a", "b"]);
+        assert!(Vec::<Value>::from_stored(&json!({})).is_empty());
+    }
+
+}
