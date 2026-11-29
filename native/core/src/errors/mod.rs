@@ -119,3 +119,48 @@ pub fn report_failure(area: &str, code: &str) {
         report(reported);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_codes_of_the_full_body_are_those_of_the_table_in_its_order() {
+        let listed: Vec<UiErrorCode> = codes().collect();
+        assert_eq!(listed.len(), 115, "the codes of docs/spec/reference/error-codes.md");
+        assert_eq!(listed[0], UiErrorCode::OverlayRuntimeFailed);
+        assert!(listed.iter().all(|code| code.body().is_some()));
+        assert!(listed.windows(2).all(|pair| (pair[0] as usize) < (pair[1] as usize)), "in the table's order");
+    }
+
+    #[test]
+    fn a_reply_has_its_code_s_body_and_only_a_failure_is_a_usage_event() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = Arc::clone(&seen);
+        // Its own hook, taken away again: the other tests of this binary may report too.
+        let id = register_report_hook(Arc::new(move |code| sink.lock().unwrap().push(code.to_string())));
+        let expected = ErrorReply::new(UiErrorCode::VadUnavailable, json!(false)).details(json!({ "reason": "x" })).message("custom").into_body();
+        let failed = ErrorReply::new(UiErrorCode::AuthDeeplFailed, Value::Null).into_body();
+        report_failure("tts", "output_failed");
+        report_failure("tts", "free text");
+        unregister_report_hook(id);
+        assert_eq!(
+            expected,
+            json!({ "error_code": "VAD_UNAVAILABLE", "message": "custom", "data": false, "details": { "reason": "x" }, "category": "transcription", "severity": "warning" })
+        );
+        let body = UiErrorCode::AuthDeeplFailed.body().unwrap();
+        assert_eq!(failed["message"], body.default_message);
+        assert_eq!((failed["category"].as_str(), failed["severity"].as_str()), (Some(body.category.as_str()), Some(body.severity.as_str())));
+        let seen = seen.lock().unwrap();
+        assert!(seen.contains(&"AUTH_DEEPL_FAILED".to_string()) && seen.contains(&"output_failed".to_string()), "{seen:?}");
+        assert!(!seen.iter().any(|code| code == "VAD_UNAVAILABLE" || code == "free text"), "{seen:?}");
+    }
+
+    #[test]
+    fn a_failure_is_reported_by_its_own_code_only_in_its_own_area() {
+        assert_eq!(reported_failure("realtime", "realtime_asr_timeout"), Some(UiErrorCode::RealtimeAsrTimeout));
+        assert_eq!(reported_failure("realtime", "speech_server_exited"), Some(UiErrorCode::RealtimeFailedOther));
+        assert_eq!(reported_failure("tts", "speech_server_exited"), None);
+        assert_eq!(reported_failure("another_area", "speech_server_exited"), None);
+    }
+}
