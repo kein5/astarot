@@ -856,7 +856,7 @@ impl Config {
         self.migrate_realtime_server(&saved);
         // The update channel the user chose stays (#466); until a choice it follows the running
         // version, as it always did: a beta build is on the beta channel.
-        if !self.get_bool("RELEASE_CHANNEL_CHOSEN") {
+        if !self.read(super::keys::RELEASE_CHANNEL_CHOSEN) {
             let channel = if ["-beta", "-rc"].iter().any(|m| self.env.version.contains(m)) { "beta" } else { "stable" };
             self.put_loading("SELECTED_RELEASE_CHANNEL", json!(channel));
         }

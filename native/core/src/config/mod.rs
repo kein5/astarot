@@ -194,14 +194,6 @@ impl Config {
         self.state.lock().unwrap().values.get(name).cloned().unwrap_or(Value::Null)
     }
 
-    pub fn get_str(&self, name: &str) -> String {
-        self.get(name).as_str().unwrap_or_default().to_string()
-    }
-
-    pub fn get_bool(&self, name: &str) -> bool {
-        self.get(name).as_bool().unwrap_or(false)
-    }
-
     /// Every value, for a snapshot.
     pub fn values(&self) -> Map<String, Value> {
         self.state.lock().unwrap().values.clone()

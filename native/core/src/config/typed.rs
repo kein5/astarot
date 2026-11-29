@@ -19,8 +19,8 @@
 //! A test checks that every key is in exactly one group, of the kind its schema entry says, and
 //! that every default is of the type its handle names. A value in memory has passed its key's
 //! check (or was stored by the core itself), so it is of that type; [`SettingValue::from_stored`]
-//! still gives a value for anything else, the one the untyped readers gave ([`Config::get_bool`]:
-//! `false`, [`Config::get_str`]: `""`).
+//! still gives a value for anything else, the one the untyped readers gave (`false` for a switch,
+//! `""` for a name).
 
 use super::{Config, Invalid};
 use serde_json::{Map, Value, json};
