@@ -29,6 +29,9 @@ import "./common/useVrPanelPointer";
 import "./common/useSpeakerNames";
 import "./flow/useIoFlow";
 import "./flow/useGpuMemory";
+// The log's messages and notices, and the meters.
+import { failSentMessageLog } from "./common/useMessage";
+import "./common/useVolume";
 import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
@@ -91,13 +94,6 @@ type Callable = (...args: unknown[]) => unknown;
 // always did.
 const isCallable = (value: unknown): value is Callable => typeof value === "function";
 
-// A function the routes cannot do without: a missing one stops the route with a TypeError, as
-// calling it did.
-const callable = (value: unknown, name: string): Callable => {
-    if (isCallable(value)) return value;
-    throw new TypeError(`${name} is not a function`);
-};
-
 // A reply or a notice from the backend (docs/spec/ipc-protocol.md). A log (status 348) names no
 // endpoint and is read with the endpoint "", as before. A message without a numeric status, or
 // with an endpoint that is not a string, stops here with a TypeError; the session logs it.
@@ -133,7 +129,6 @@ const expiredSpeech: { count: number | null } = { count: null };
 const CONFIG_SAVE_FAILURES = ["disk_full", "permission_denied", "read_only", "load_failed"];
 
 export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
-    { endpoint: "/run/realtime_caption", ns: common, hook_name: "useMessage", method_name: "updateRealtimeCaption" },
     // Talk AI (#388): stopping the answer and ending the user's turn answer true; the status says the
     // rest. Its other answers go to its domain (useTalkAiSession.ts).
     { endpoint: "/set/data/talk_ai_interrupt", ns: null, hook_name: null, method_name: null },
@@ -174,30 +169,9 @@ export const STATIC_ROUTE_META_LIST: readonly RouteMeta[] = [
     // The settings window's snapshot, read like the start-up's (receiveLine).
     { endpoint: "/run/settings_snapshot", ns: null, hook_name: null, method_name: null },
 
-    // Message (By typing)
-    { endpoint: "/run/send_message_box", ns: common, hook_name: "useMessage", method_name: "updateSentMessageLogById" },
+    // Typing in the message box: the answers need no handling.
     { endpoint: "/run/typing_message_box", ns: null, hook_name: null, method_name: null },
     { endpoint: "/run/stop_typing_message_box", ns: null, hook_name: null, method_name: null },
-    // Message Transcription
-    { endpoint: "/run/transcription_send_mic_message", ns: common, hook_name: "useMessage", method_name: "addSentMessageLog" },
-    { endpoint: "/run/transcription_receive_speaker_message", ns: common, hook_name: "useMessage", method_name: "addReceivedMessageLog" },
-    { endpoint: "/run/transcription_ocr_message", ns: common, hook_name: "useMessage", method_name: "addReceivedMessageLog" },
-
-    // System Messages
-    { endpoint: "/run/word_filter", ns: common, hook_name: "useMessage", method_name: "addSystemMessageLog_FromBackend" },
-    { endpoint: "/run/transcription_recognition_error", ns: common, hook_name: "useMessage", method_name: "addSystemMessageLog_FromBackend" },
-
-
-    // Volume
-    { endpoint: "/run/check_mic_volume", ns: common, hook_name: "useVolume", method_name: "updateVolumeVariable_Mic" },
-    { endpoint: "/run/check_speaker_volume", ns: common, hook_name: "useVolume", method_name: "updateVolumeVariable_Speaker" },
-    { endpoint: "/set/enable/check_mic_threshold", ns: common, hook_name: "useVolume", method_name: "updateMicThresholdCheckStatus" },
-    { endpoint: "/set/disable/check_mic_threshold", ns: common, hook_name: "useVolume", method_name: "updateMicThresholdCheckStatus" },
-    { endpoint: "/set/enable/check_speaker_threshold", ns: common, hook_name: "useVolume", method_name: "updateSpeakerThresholdCheckStatus" },
-    { endpoint: "/set/disable/check_speaker_threshold", ns: common, hook_name: "useVolume", method_name: "updateSpeakerThresholdCheckStatus" },
-
-
-
 
     // Main Page
     // Page Controls
@@ -326,9 +300,6 @@ export const useReceiveRoutes = () => {
         ...[...allReceivers(getDefaultStore())].map(([endpoint, receiver]): [string, (value: unknown) => void] =>
             [endpoint, value => receiver.receive(value, endpoint)]),
     ]);
-    // The sent message rows (useMessage), which a failed send or a stopped backend settles.
-    const failSentMessageLog = (payload?: unknown) =>
-        callable(fieldOf(hook_results.useMessage, "failSentMessageLog"), "useMessage.failSentMessageLog")(payload);
 
 
     // Speech that waited too long is skipped without any other sign, so warn when

@@ -117,7 +117,7 @@ test("a sent message that is answered, or refused for another reason, keeps its 
     r.receive("/run/send_message_box", 200, { id: "row-1" });
     r.receive("/run/send_message_box", 409, { error_code: "busy", data: { id: "row-1" } });
     assert.deepEqual(r.argsOf("useMessage.failSentMessageLog"), []);
-    assert.deepEqual(r.argsOf("useMessage.updateSentMessageLogById"), [[{ id: "row-1" }]]);
+    assert.deepEqual(r.argsOf("useMessage.updateSentMessageLogById"), [[{ id: "row-1" }, "/run/send_message_box"]]);
 });
 
 // A request that fails without a code is reported with a code the UI makes; the page shows it from
@@ -523,7 +523,7 @@ test("a stopped backend settles every request still waiting", async () => {
     r.recovery.register({ endpoints: ["/set/data/voice_settings"], restore: () => { restored++; return true; } });
     r.backendStopped();
     assert.equal(restored, 1);
-    assert.deepEqual(r.calls, [call("useMessage.failSentMessageLog", undefined), call("languageMutations.resetLanguageMutations"),
+    assert.deepEqual(r.calls, [call("useMessage.failSentMessageLog"), call("languageMutations.resetLanguageMutations"),
         call("useModelDownloads.backendStopped"), call("useTranslationCatalog.backendStopped"), call("useTranscriptionCatalog.backendStopped"),
         call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
         call("useVoiceAudition.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
@@ -743,8 +743,3 @@ test("a device switch or a device fallback that failed goes to the error handlin
         ["/run/audio_device_switched", "/run/translation_compute_device_fallback"]);
 });
 
-test("a route whose hook lacks the function it names stops with a TypeError that names it", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const noLog = await loadRecordedRoutes({ hooks: async () => ({ useMessage: () => ({}) }) });
-    assert.throws(() => noLog.backendStopped(), { name: "TypeError", message: "useMessage.failSentMessageLog is not a function" });
-});

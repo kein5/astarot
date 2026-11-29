@@ -31,6 +31,7 @@ import * as endpointPrivacy from "../common/endpointPrivacy.ts";
 import * as speakerNames from "../common/speakerNames.ts";
 import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
+import * as messageLogLimit from "../common/messageLogLimit.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -232,7 +233,8 @@ export const loadBridgeRoutes = async (
         warning: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "warning", key, options }),
         success: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "success", key, options }),
     } };
-    const translator = { t: (key: string) => i18n ? i18n.t(key) : key };
+    const translator = { t: (key: string, options?: Record<string, unknown>) => i18n ? i18n.t(key, options) : key,
+        exists: (key: string) => i18n ? i18n.exists(key) : false };
     const answering: Record<string, unknown> = {};
     for (const [module, dependencies] of [
         ["./common/useInitProgress", {}], ["./common/useIsVrctAvailable", {}], ["./common/useComputeMode", {}],
@@ -243,6 +245,9 @@ export const loadBridgeRoutes = async (
         ["./common/useLLMConnection", {}], ["./common/useVrPanelPointer", { "@tauri-apps/api/event": { emit: noop } }],
         ["./common/useSpeakerNames", { "./speakerNames.ts": speakerNames }],
         ["./flow/useIoFlow", { "./ioFlow.ts": ioFlow }], ["./flow/useGpuMemory", { "./gpuMemory.ts": gpuMemory }],
+        ["./common/useMessage", { i18next: translator, "../transcription/useRealtimeASR": realtime,
+            "../transcription/realtimeCaptionState": realtimeCaptionStateModule, "./messageLogLimit": messageLogLimit }],
+        ["./common/useVolume", {}],
     ] as const) {
         answering[module] = await loadModule(new URL(`.${module}.ts`, import.meta.url), localRuntime, { "@store": stores, ...dependencies });
     }
@@ -282,7 +287,7 @@ export const loadBridgeRoutes = async (
     })];
     return { ...subject, notices, reads, requests, routeTable, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
         voice: () => localRuntime.render(voice.useVoice), speechServers: () => localRuntime.render(speech.useSpeechServers),
-        realtimeASR: () => localRuntime.render(realtime.useRealtimeASR),
+        realtimeASR: () => localRuntime.render(realtime.useRealtimeASR), realtimeStateAtom: realtime.realtimeStateAtom,
         modelDownloads: () => localRuntime.render(downloads.useModelDownloads),
         translationCatalog: () => localRuntime.render(translationCatalog.useTranslationCatalog),
         transcriptionCatalog: () => localRuntime.render(transcriptionCatalog.useTranscriptionCatalog),

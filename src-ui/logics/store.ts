@@ -349,7 +349,7 @@ export const { atomInstance: Atom_IsOpenedLanguageSelector, useHook: useStore_Is
 export const { atomInstance: Atom_SelectableLanguageList, useHook: useStore_SelectableLanguageList } = createAtomWithHook(initial<SelectableLanguage[]>([]), "SelectableLanguageList");
 
 // Message Container
-export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(initial<MessageLogRow[]>([]), "MessageLogs");
+export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs, update: updateStore_MessageLogs } = createAtomWithHook(initial<MessageLogRow[]>([]), "MessageLogs");
 // The names the user gave the voices of the latest realtime sessions (#447); not saved.
 export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames, update: updateStore_SpeakerNames } = createAtomWithHook(initial<SpeakerNames>({}), "SpeakerNames", { is_state_ok: true });
 // export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(generateTestConversationData(20), "MessageLogs"); // For testing
@@ -369,15 +369,15 @@ export const { atomInstance: Atom_SettingBoxScrollPosition, useHook: useStore_Se
 
 // Device
 // The meters: the backend's level, or "0" when a check stops (useVolume).
-export const { atomInstance: Atom_MicVolume, useHook: useStore_MicVolume } = createAtomWithHook(initial<number | string>(0), "MicVolume");
-export const { atomInstance: Atom_SpeakerVolume, useHook: useStore_SpeakerVolume } = createAtomWithHook(initial<number | string>(0), "SpeakerVolume");
+export const { atomInstance: Atom_MicVolume, useHook: useStore_MicVolume, update: updateStore_MicVolume } = createAtomWithHook(initial<number | string>(0), "MicVolume");
+export const { atomInstance: Atom_SpeakerVolume, useHook: useStore_SpeakerVolume, update: updateStore_SpeakerVolume } = createAtomWithHook(initial<number | string>(0), "SpeakerVolume");
 
-export const { atomInstance: Atom_MicThresholdCheckStatus, useHook: useStore_MicThresholdCheckStatus } = createAtomWithHook(false, "MicThresholdCheckStatus", {is_state_ok: true});
+export const { atomInstance: Atom_MicThresholdCheckStatus, useHook: useStore_MicThresholdCheckStatus, update: updateStore_MicThresholdCheckStatus } = createAtomWithHook(false, "MicThresholdCheckStatus", {is_state_ok: true});
 // VR UI のログウィンドウが視線から外れているか (ランチャーのボタンを「呼び戻す」にする)
 export const { atomInstance: Atom_VrPanelLogOutOfView, useHook: useStore_VrPanelLogOutOfView, update: updateStore_VrPanelLogOutOfView } = createAtomWithHook(false, "VrPanelLogOutOfView", {is_state_ok: true});
 // VR UI のランチャーの起動演出 ("idle" 通常 / "pending" 最初に出すのを待つ / "playing" 演出中)。atom なので VR ウィンドウへも同期される
 export const { atomInstance: Atom_VrPanelLauncherIntro, useHook: useStore_VrPanelLauncherIntro, update: updateStore_VrPanelLauncherIntro } = createAtomWithHook(initial<"idle" | "pending" | "playing">("idle"), "VrPanelLauncherIntro", {is_state_ok: true});
-export const { atomInstance: Atom_SpeakerThresholdCheckStatus, useHook: useStore_SpeakerThresholdCheckStatus } = createAtomWithHook(false, "SpeakerThresholdCheckStatus", {is_state_ok: true});
+export const { atomInstance: Atom_SpeakerThresholdCheckStatus, useHook: useStore_SpeakerThresholdCheckStatus, update: updateStore_SpeakerThresholdCheckStatus } = createAtomWithHook(false, "SpeakerThresholdCheckStatus", {is_state_ok: true});
 
 // The fonts the system has, each under its own name (arrayToObject).
 export const { atomInstance: Atom_SelectableFontFamilyList, useHook: useStore_SelectableFontFamilyList } = createAtomWithHook(initial<Record<string, string>>({}), "SelectableFontFamilyList");

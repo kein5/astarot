@@ -3,11 +3,9 @@ import { isDeepStrictEqual } from "node:util";
 import { test, vi } from "vitest";
 import { loadBridgeRoutes, loadBridgeSettings, loadBridgeStore, settingAtom } from "./test/bridgeHarness.ts";
 import { settingRoutes } from "./configs/config_page_setter/settingAnswers.ts";
-import { loadModule } from "./test/hookHarness.ts";
-import * as realtimeCaptions from "./transcription/realtimeCaptionState.ts";
-import { keepRecentLogs } from "./common/messageLogLimit.ts";
-import { atom } from "jotai/vanilla";
+import { unchecked } from "./test/hookHarness.ts";
 import type { Atom } from "jotai/vanilla";
+import type { MessageLogRow } from "./transcription/realtimeCaptionState.ts";
 import { NONE, RECEIVE_ONLY, notices, receivers, requests, uiOnly } from "./test/ipcReference.ts";
 import { loadRecordedRoutes } from "./test/routeRecorder.ts";
 import { coreAnswerOf } from "./test/coreAnswers.ts";
@@ -208,6 +206,33 @@ test("the names the core accepted for a session's voices become the session's na
     assert.deepEqual(s.runtime.store.get(s.stores.Atom_SpeakerNames), { state: "ok", data: { session: { A: "Alice" } } });
 });
 
+test("the meters' levels and checks become their state, and a stopped check empties its meter", async () => {
+    const s = await loadBridgeRoutes();
+    const mic = () => s.runtime.store.get(s.stores.Atom_MicVolume).data, speaker = () => s.runtime.store.get(s.stores.Atom_SpeakerVolume).data;
+    s.receiveRoutes({ endpoint: "/run/check_mic_volume", status: 200, result: 30 });
+    s.receiveRoutes({ endpoint: "/run/check_speaker_volume", status: 200, result: 40 });
+    // A check that started leaves its meter as it is.
+    s.receiveRoutes({ endpoint: "/set/enable/check_mic_threshold", status: 200, result: true });
+    s.receiveRoutes({ endpoint: "/set/enable/check_speaker_threshold", status: 200, result: true });
+    assert.deepEqual([s.runtime.store.get(s.stores.Atom_MicThresholdCheckStatus).data, s.runtime.store.get(s.stores.Atom_SpeakerThresholdCheckStatus).data,
+        mic(), speaker()], [true, true, 30, 40]);
+    s.receiveRoutes({ endpoint: "/set/disable/check_mic_threshold", status: 200, result: false });
+    assert.deepEqual([s.runtime.store.get(s.stores.Atom_MicThresholdCheckStatus).data, mic(), speaker()], [false, "0", 40]);
+    s.receiveRoutes({ endpoint: "/set/disable/check_speaker_threshold", status: 200, result: false });
+    assert.deepEqual([s.runtime.store.get(s.stores.Atom_SpeakerThresholdCheckStatus).data, speaker()], [false, "0"]);
+});
+
+test("a filtered word is a system row of the log, and a stopped core leaves the rows that wait for nothing", async () => {
+    const s = await loadBridgeRoutes();
+    const received = { id: "heard", category: "received", status: "pending", created_at: "10:00", messages: { original: { message: "hi", transliteration: [] }, translations: [] } };
+    s.runtime.store.set(s.stores.Atom_MessageLogs, { state: "ok", data: unchecked<MessageLogRow[]>([received]) });
+    s.receiveRoutes({ endpoint: "/run/word_filter", status: 200, result: { message: "A word was filtered." } });
+    const rows = s.runtime.store.get(s.stores.Atom_MessageLogs).data;
+    assert.deepEqual(rows.slice(1).map(row => [row.category, row.status, row.messages.original?.message]), [["system", "system", "A word was filtered."]]);
+    s.backendStopped();
+    assert.deepEqual(s.runtime.store.get(s.stores.Atom_MessageLogs).data[0], received);
+});
+
 test("a lost network and a folder the core opened are said as notices", async () => {
     const s = await loadBridgeRoutes();
     s.receiveRoutes({ endpoint: "/run/connected_network", status: 200, result: false });
@@ -227,18 +252,11 @@ test("a trace of the flow panel reaches the panel's traces", async () => {
 });
 
 test("a realtime caption reaches the message log", async () => {
-    let rows = () => [] as unknown[];
-    const r = await loadRecordedRoutes({ hooks: async runtime => {
-        const { stores } = await loadBridgeStore(runtime);
-        const { useMessage } = await loadModule<typeof import("./common/useMessage.ts")>(new URL("./common/useMessage.ts", import.meta.url), runtime, {
-            "@store": stores,
-            "../transcription/useRealtimeASR": { realtimeStateAtom: atom({ mic: { generation: 4, requested: true, state: "ready", namespace: "session" } }),
-                realtimeRetiredAtom: atom<string[]>([]) },
-            "../transcription/realtimeCaptionState": realtimeCaptions, "./messageLogLimit": { keepRecentLogs },
-        });
-        rows = () => runtime.store.get(stores.Atom_MessageLogs).data;
-        return { useMessage };
-    } });
-    r.receive("/run/realtime_caption", 200, { source: "mic", namespace: "session", generation: 4, item_id: "one", revision: 1, state: "partial", text: "hello" });
-    assert.equal(rows().length, 1);
+    const s = await loadBridgeRoutes();
+    // The caption's session is the one the microphone's recognition runs (useRealtimeASR's state).
+    const state = s.runtime.store.get(s.realtimeStateAtom);
+    s.runtime.store.set(s.realtimeStateAtom, { ...state, mic: { ...state.mic, generation: 4, requested: true, state: "ready", namespace: "session" } });
+    s.receiveRoutes({ endpoint: "/run/realtime_caption", status: 200,
+        result: { source: "mic", namespace: "session", generation: 4, item_id: "one", revision: 1, state: "partial", text: "hello" } });
+    assert.equal(s.runtime.store.get(s.stores.Atom_MessageLogs).data.length, 1);
 });
