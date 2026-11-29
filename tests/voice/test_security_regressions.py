@@ -285,3 +285,24 @@ def test_caches_are_saved_on_develop_only_and_not_restored_by_a_candidate_build(
                 if release:
                     assert settings.get("cache") == PULL_REQUESTS_ONLY, source
     assert caches
+
+
+def test_python_packages_come_from_uv_lock_with_their_hashes_and_as_wheels():
+    # Every Python package a workflow or composite action installs comes from uv.lock, checked
+    # against its hash and without building a source distribution (decision 10 of #1541): a
+    # build would run the package's own scripts.
+    paths = [*sorted((ROOT / ".github/workflows").glob("*.yml")), *sorted((ROOT / ".github/actions").glob("*/action.yml"))]
+    installs = 0
+    for path in paths:
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = document["runs"]["steps"] if "runs" in document else [
+            step for job in document["jobs"].values() for step in job.get("steps", [])]
+        for step in steps:
+            for line in step.get("run", "").splitlines():
+                if re.search(r"\bpip install\b", line):
+                    installs += 1
+                    assert line.strip().startswith("uv pip install "), (path.name, line)
+                    assert "--require-hashes" in line and "--no-build" in line and " -r " in line, (path.name, line)
+                elif re.search(r"\b(uv sync|uv run)\b", line):
+                    assert "--locked" in line and "--no-build" in line, (path.name, line)
+    assert installs
