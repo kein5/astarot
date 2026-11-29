@@ -288,6 +288,7 @@ name = "astarot-speech-server"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "libc",
  "serde_json",
  "sha2",
