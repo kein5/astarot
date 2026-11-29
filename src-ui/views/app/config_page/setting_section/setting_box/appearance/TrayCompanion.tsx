@@ -22,17 +22,16 @@ type SettingsProps = {
     monitor: { current: Current; set: (monitor: string) => unknown; list: () => Promise<MonitorInfo[]> };
 };
 
-// The hexagram overlay (TRAY_COMPANION, Issue #355, src-tauri/src/companion.rs): the app lives in
-// the system tray, with a hexagram hidden at a screen edge and a small control panel. Off by
-// default, as it was while it was an experimental feature: the app starts in the tray only once
-// the user has turned it on here.
+// The tray companion (Issue #355, src-tauri/src/companion.rs). The app lives in the system tray in
+// every run, with its control panel, and the section's heading says so; only the hexagram hidden
+// at a screen edge has a switch (TRAY_COMPANION_HEXAGRAM), off by default.
 export const TrayCompanion = () => {
-    const { currentTrayCompanion, toggleTrayCompanion, currentTrayCompanionEdge, setTrayCompanionEdge,
+    const { currentTrayCompanionHexagram, toggleTrayCompanionHexagram, currentTrayCompanionEdge, setTrayCompanionEdge,
         currentTrayCompanionMonitor, setTrayCompanionMonitor } = useTrayCompanion();
     return (
         <TrayCompanionSettings
-            current={currentTrayCompanion}
-            toggle={toggleTrayCompanion}
+            current={currentTrayCompanionHexagram}
+            toggle={toggleTrayCompanionHexagram}
             edge={{ current: currentTrayCompanionEdge, set: setTrayCompanionEdge }}
             monitor={{ current: currentTrayCompanionMonitor, set: setTrayCompanionMonitor,
                 list: () => invoke<MonitorInfo[]>("companion_monitors") }}
@@ -40,18 +39,20 @@ export const TrayCompanion = () => {
     );
 };
 
-// Its switch, and while it is on, where the hexagram hides and on which monitor. The switch changes
-// how the app starts, which is read before it is turned on: that sentence stays on screen (#614),
-// and how the hexagram is used is the hint.
+// The section, with the tray described in its heading's hint; the hexagram's switch, and while it is
+// on, where the hexagram hides and on which monitor. The switch shows the desktop captions too, which
+// is read before it is turned on: that sentence stays on screen (#614), and how the hexagram is used
+// is the hint.
 export const TrayCompanionSettings = ({ current, toggle, edge, monitor }: SettingsProps) => {
     const { t } = useI18n();
-    const key = "config_page.appearance.tray_companion";
+    const key = "config_page.appearance.tray_companion_hexagram";
     const on = current.data === true;
     return (
         <div>
-            <SectionLabelComponent label={t("config_page.appearance.section_label_tray_companion")} />
+            <SectionLabelComponent label={t("config_page.appearance.tray_section_label")}
+                desc={t("config_page.appearance.tray_section_desc")} />
             <SwitchContainer
-                setting_id="tray_companion"
+                setting_id="tray_companion_hexagram"
                 label={t(`${key}.label`)}
                 lead={t(`${key}.lead`)}
                 desc={t(`${key}.desc`)}

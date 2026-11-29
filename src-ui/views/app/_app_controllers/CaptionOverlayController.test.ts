@@ -85,9 +85,9 @@ async function setup(context: TestContext, { supported = true, fail = () => null
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@logics_configs": {
-            // The tray companion is its own setting, TRAY_COMPANION (#355).
+            // The tray companion's hexagram is its own setting, TRAY_COMPANION_HEXAGRAM (#355).
             useAppearance: () => ({ currentSelectedFontFamily: { data: "Yu Gothic UI" } }),
-            useTrayCompanion: () => ({ currentTrayCompanion: { data: state.companion === true } }),
+            useTrayCompanion: () => ({ currentTrayCompanionHexagram: { data: state.companion === true } }),
             useVr: () => ({
                 currentIsEnabledOverlayDesktop: { data: state.enabled },
                 currentOverlayDesktopSettings: { data: state.settings },

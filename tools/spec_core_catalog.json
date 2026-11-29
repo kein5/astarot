@@ -567,17 +567,17 @@
       "immediate": false
     },
     {
-      "endpoint": "/get/data/tray_companion",
+      "endpoint": "/get/data/tray_companion_hexagram",
       "wait_for_init": false,
       "immediate": false
     },
     {
-      "endpoint": "/set/enable/tray_companion",
+      "endpoint": "/set/enable/tray_companion_hexagram",
       "wait_for_init": false,
       "immediate": false
     },
     {
-      "endpoint": "/set/disable/tray_companion",
+      "endpoint": "/set/disable/tray_companion_hexagram",
       "wait_for_init": false,
       "immediate": false
     },
@@ -4322,7 +4322,7 @@
       }
     },
     {
-      "key": "TRAY_COMPANION",
+      "key": "TRAY_COMPANION_HEXAGRAM",
       "kind": "immediate",
       "default": false
     },

@@ -121,7 +121,7 @@ test("Talk AI is listed and stays off until the user turns it on; the hexagram o
     const tree = s.runtime.render(s.module.ExperimentalFeatures, {});
     const list = inside(draw(tree));
     const switches = children(list).filter(item => item.type === "switch");
-    // The hexagram overlay (#355) is the appearance page's setting TRAY_COMPANION now.
+    // The tray companion (#355) is always on now; its hexagram is the appearance page's setting TRAY_COMPANION_HEXAGRAM.
     assert.deepEqual(switches.map(item => item.props.setting_id), ["experimental_features.talk_ai"]);
     assert.equal(switches[0].props.label, "config_page.experimental_features.items.talk_ai.label");
     assert.deepEqual(switches.map(item => item.props.variable.data), [false]);

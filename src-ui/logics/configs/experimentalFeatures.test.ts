@@ -14,7 +14,8 @@ test("a feature is on only where the backend's object says true for it", () => {
         assert.equal(enabled(values, "talk_ai"), false, String(typeof values === "function" ? "a function" : JSON.stringify(values)));
     }
     assert.equal(enabled({ unknown: true }, "unknown"), false, "a feature that is not listed is never on");
-    // The hexagram overlay graduated (#355): it is the setting TRAY_COMPANION, not a feature here.
+    // The tray companion graduated (#355): it is always on, and its hexagram is the setting
+    // TRAY_COMPANION_HEXAGRAM, not a feature here.
     assert.equal(enabled({ tray_companion: true }, "tray_companion"), false);
 });
 

@@ -163,8 +163,8 @@ test("the settings search finds the experimental features, the VR panel among th
         [["experimental_features", "experimental_features.vr_panel.reset_launcher", "experimental_features.vr_panel"]]);
     // The hexagram overlay graduated to the design page (#355); its edge and monitor show while it is on.
     const hexagram = search("六芒星");
-    assert.ok(hexagram.some(([tab, id]) => tab === "appearance" && id === "tray_companion"), JSON.stringify(hexagram));
-    assert.ok(hexagram.some(([tab, id, parent]) => tab === "appearance" && id === "tray_companion_edge" && parent === "tray_companion"), JSON.stringify(hexagram));
+    assert.ok(hexagram.some(([tab, id]) => tab === "appearance" && id === "tray_companion_hexagram"), JSON.stringify(hexagram));
+    assert.ok(hexagram.some(([tab, id, parent]) => tab === "appearance" && id === "tray_companion_edge" && parent === "tray_companion_hexagram"), JSON.stringify(hexagram));
     assert.equal(hexagram.some(([tab]) => tab === "experimental_features"), false, JSON.stringify(hexagram));
     // The page's notice and the buttons that open another page are not results; a button's
     // words lead to the row it sits on when they are in that row's group.

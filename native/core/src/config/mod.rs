@@ -1167,15 +1167,17 @@ impl Config {
         }
     }
 
-    /// The hexagram overlay graduated from the experimental features (#355): a file saved before
-    /// keeps it as `EXPERIMENTAL_FEATURES.tray_companion`, which the features' check now drops. Someone
-    /// who had it on keeps it on. A file that already has `TRAY_COMPANION` keeps what it says.
+    /// The tray companion graduated from the experimental features (#355): it lives in the tray in
+    /// every run, and only its hexagram has a switch. A file saved before keeps the feature as
+    /// `EXPERIMENTAL_FEATURES.tray_companion`, which the features' check now drops: the hexagram
+    /// takes its value. On stays on; off or absent stays off. A file that already has
+    /// `TRAY_COMPANION_HEXAGRAM` keeps what it says.
     fn migrate_tray_companion(&self, saved: &Map<String, Value>) {
-        if saved.contains_key("TRAY_COMPANION") {
+        if saved.contains_key("TRAY_COMPANION_HEXAGRAM") {
             return;
         }
         if saved.get("EXPERIMENTAL_FEATURES").and_then(|features| features.get("tray_companion")).and_then(Value::as_bool) == Some(true) {
-            self.set_loading("TRAY_COMPANION", json!(true));
+            self.set_loading("TRAY_COMPANION_HEXAGRAM", json!(true));
         }
     }
 

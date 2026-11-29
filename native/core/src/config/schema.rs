@@ -489,9 +489,10 @@ fn hotkeys() -> Check {
 }
 
 /// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
-/// (`src-ui/logics/configs/experimentalFeatures.ts`). A feature that graduates leaves both lists
-/// and gets a key of its own, which [`super::Config`] fills from a saved value here: the hexagram
-/// overlay (`tray_companion`) is `TRAY_COMPANION`.
+/// (`src-ui/logics/configs/experimentalFeatures.ts`). A feature that graduates leaves both lists,
+/// and a switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value
+/// here: the tray companion (`tray_companion`) lives in the tray in every run, and its hexagram is
+/// `TRAY_COMPANION_HEXAGRAM`.
 pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["talk_ai"];
 
 fn experimental_features_default() -> Value {
@@ -672,11 +673,13 @@ pub fn keys() -> Vec<Key> {
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The hexagram overlay (tray companion, #355; src-tauri/src/companion.rs): the app lives in
-        // the tray, and the next launch starts there. Off by default. Saved at once, since the app
-        // reads it from config.json at launch before the core answers. It was the experimental
-        // feature `tray_companion`; a saved one is carried over (`Config::migrate_tray_companion`).
-        immediate("TRAY_COMPANION", b()),
+        // The tray companion's hexagram (#355; src-tauri/src/companion.rs): a handle hidden at a
+        // screen edge that brings the main switches out. The tray icon and the control panel are
+        // there in every run; only the hexagram has a switch. Off by default. Saved at once, since
+        // the app reads it from config.json at launch before the core answers. It was the
+        // experimental feature `tray_companion`; a saved one is carried over
+        // (`Config::migrate_tray_companion`).
+        immediate("TRAY_COMPANION_HEXAGRAM", b()),
         // The screen edge the tray companion's hexagram hides at.
         key("TRAY_COMPANION_EDGE", one_of("TRAY_COMPANION_EDGE_LIST")),
         // The monitor it shows on, by the system's name for it; empty for the primary monitor.
@@ -959,7 +962,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("CATALOG_LAYOUT", json!("grid")),
         // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
         ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
-        ("TRAY_COMPANION", json!(false)),
+        ("TRAY_COMPANION_HEXAGRAM", json!(false)),
         ("TRAY_COMPANION_EDGE", json!("right")),
         ("TRAY_COMPANION_MONITOR", json!("")),
         ("TRAY_COMPANION_WHEEL_HINT_SHOWN", json!(false)),

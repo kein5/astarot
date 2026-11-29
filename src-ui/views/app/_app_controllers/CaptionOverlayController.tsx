@@ -39,9 +39,10 @@ export const CaptionOverlayController = () => {
         setOverlayDesktopPlacement } = useVr();
     const { currentMessageLogs } = useStore_MessageLogs();
     const { currentSpeakerNames } = useStore_SpeakerNames();
-    // The tray companion (TRAY_COMPANION) has no window of its own to show captions in.
-    const { currentTrayCompanion } = useTrayCompanion();
-    const trayCompanion = currentTrayCompanion.data === true;
+    // While the tray companion's hexagram is on (TRAY_COMPANION_HEXAGRAM), the app is used from the
+    // hexagram and the captions, so they show (#355).
+    const { currentTrayCompanionHexagram } = useTrayCompanion();
+    const trayCompanion = currentTrayCompanionHexagram.data === true;
     const { currentSelectedFontFamily } = useAppearance();
     const { currentIsBackendReady } = useIsBackendReady();
     const { currentIoFlow, currentIoTraces } = useIoFlow();

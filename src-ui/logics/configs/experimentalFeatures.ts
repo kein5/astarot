@@ -17,8 +17,8 @@ export type ExperimentalFeature = { readonly id: string };
 export type ExperimentalFeatureValues = Readonly<Record<string, boolean>>;
 
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.freeze([
-    // The hexagram overlay (tray_companion, #355) graduated: it is the setting TRAY_COMPANION, on
-    // the appearance page.
+    // The tray companion (tray_companion, #355) graduated: the tray is always on, and the hexagram
+    // is the setting TRAY_COMPANION_HEXAGRAM on the appearance page.
     // Talk AI (#388, ADR-018): a spoken conversation with an external service that can be shown
     // the screen. On, settings gain its page (settingsMenu.ts, FEATURE_TABS); nothing is sent until
     // the user starts a conversation there and consents to it.

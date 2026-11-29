@@ -317,7 +317,7 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), json!({ "talk_ai": true }));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "talk_ai": true }));
-    assert_eq!(ui.saved()["TRAY_COMPANION"], false, "the old id turns nothing on");
+    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], false, "the old id turns nothing on");
     ui.stop();
 }
 
@@ -425,43 +425,46 @@ fn the_theme_starts_as_dark_plum_and_keeps_the_preset_and_the_own_colours_chosen
 }
 
 #[test]
-fn the_tray_companion_is_a_switch_of_its_own_and_starts_off() {
+fn the_tray_companions_hexagram_is_a_switch_of_its_own_and_starts_off() {
     let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion"], json!(false));
-    assert_eq!(ui.ok("/set/enable/tray_companion", None), json!(true));
-    assert_eq!(ui.ok("/get/data/tray_companion", None), json!(true));
+    assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(false));
+    assert_eq!(ui.ok("/set/enable/tray_companion_hexagram", None), json!(true));
+    assert_eq!(ui.ok("/get/data/tray_companion_hexagram", None), json!(true));
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION"], json!(true));
+    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
     assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "talk_ai": false }));
     ui.stop();
 }
 
-/// #355: the hexagram overlay graduated from the experimental features. Whoever had it on there
-/// keeps it on, and the file names it by its own key from then on; the other features stay.
+/// #355: the tray companion graduated from the experimental features, and only its hexagram kept a
+/// switch (2026-11-29 decision on #1453). Whoever had the feature on keeps the hexagram, and the
+/// file names it by its own key from then on; the other features stay.
 #[test]
-fn a_tray_companion_turned_on_while_it_was_experimental_stays_on() {
+fn a_tray_companion_turned_on_while_it_was_experimental_keeps_its_hexagram() {
     let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/tray_companion"], json!(true));
+    assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(true));
     assert_eq!(snapshot["/get/data/experimental_features"], json!({ "talk_ai": true }));
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["TRAY_COMPANION"], json!(true));
+    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
     assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "talk_ai": true }));
     ui.stop();
 
-    // Off there, or a file that names the setting itself: nothing is carried over.
+    // Off there, absent, or a file that names the setting itself: nothing is carried over.
     for saved in [
         json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": false } }),
+        json!({ "EXPERIMENTAL_FEATURES": { "talk_ai": true } }),
+        json!({ "UI_LANGUAGE": "ja" }),
         json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": "true" } }),
-        json!({ "TRAY_COMPANION": false, "EXPERIMENTAL_FEATURES": { "tray_companion": true } }),
+        json!({ "TRAY_COMPANION_HEXAGRAM": false, "EXPERIMENTAL_FEATURES": { "tray_companion": true } }),
     ] {
         let ui = Ui::with(Setup { saved: Some(saved.clone()), ..Setup::default() });
-        assert_eq!(ui.ready()["/get/data/tray_companion"], json!(false), "{saved}");
+        assert_eq!(ui.ready()["/get/data/tray_companion_hexagram"], json!(false), "{saved}");
         ui.stop();
     }
-    let ui = Ui::with(Setup { saved: Some(json!({ "TRAY_COMPANION": true, "EXPERIMENTAL_FEATURES": { "tray_companion": false } })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/tray_companion"], json!(true));
+    let ui = Ui::with(Setup { saved: Some(json!({ "TRAY_COMPANION_HEXAGRAM": true, "EXPERIMENTAL_FEATURES": { "tray_companion": false } })), ..Setup::default() });
+    assert_eq!(ui.ready()["/get/data/tray_companion_hexagram"], json!(true));
     ui.stop();
 }
 

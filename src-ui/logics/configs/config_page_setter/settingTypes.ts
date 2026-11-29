@@ -133,8 +133,8 @@ export interface SettingValues {
     SelectedFontFamily: string;
     Transparency: number;
 
-    // TrayCompanion: the hexagram overlay (#355), its switch, edge and monitor, and its wheel hint.
-    TrayCompanion: boolean;
+    // TrayCompanion (#355): the hexagram's switch, its edge and monitor, and its wheel hint.
+    TrayCompanionHexagram: boolean;
     TrayCompanionEdge: string;
     TrayCompanionMonitor: string;
     TrayCompanionWheelHintShown: boolean;
