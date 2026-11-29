@@ -156,7 +156,7 @@ Keep immutable releases turned on. A release published while the setting is off 
 
 So "Prepare verified ASTAROT release draft" checks the setting before anything else, and makes no draft while it is off (`python -m tools.prepare_release immutable-releases`, decided on 2026-11-25 in #1156). Reading the setting needs admin read access to the repository, which a workflow's `GITHUB_TOKEN` cannot be given. The check therefore reads it with its own token, the repository secret `IMMUTABLE_RELEASES_READ_TOKEN`, and only that step gets the secret (`tests/voice/test_security_regressions.py` checks this).
 
-- The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it.
+- The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it. It is the secret `IMMUTABLE_RELEASES_READ_TOKEN` of the environment `release`, which only `main` and `develop` may use.
 - When the token is missing or has expired, or the setting is off, the step stops with a message that names the secret, and no draft is made. The API answers 404 both when the setting is off and when the token cannot read it, so check both.
 - Make a new token before the old one expires and replace the secret's value. The maintainer makes the token; it is never made in a session.
 
@@ -164,7 +164,7 @@ So "Prepare verified ASTAROT release draft" checks the setting before anything e
 
 For in-app updates (#330, [App updates](../spec/external-interfaces.md#アプリの更新)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe` and AppImage verified above (not to the copies under the old names). This signature is separate from code signing and is verified with the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, key ID `1178836E5C9F510B`).
 
-- The private key is the repository secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file), and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
+- The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `main` and `develop` may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
 - The signature is made with `tauri signer sign --app-version <version>`, which puts the version in the signature. The app does not install an update whose signed version differs from the version in `latest.json` (`requireSignedVersion`).
 - `tools/updater_manifest.py` checks each signature's key ID and version, verifies the Ed25519 signature with `cryptography`, and then adds `latest.json` to the draft. The `.sig` files go into `latest.json`, so they are not left in the draft. If `TAURI_SIGNING_PRIVATE_KEY` is not set, or does not match the app's public key, no draft is made.
 - The stable channel reads `latest.json` from the "latest" release. The beta channel reads `beta/latest.json` on the `updater-channels` branch, through the Worker's `/beta/latest.json`. Neither is read until the draft is published.
@@ -575,7 +575,7 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 そのため「Prepare verified ASTAROT release draft」は、最初にこの設定を確かめ、無効なら下書きを作りません（`python -m tools.prepare_release immutable-releases`。2026-11-25に#1156で決定）。設定を読むにはリポジトリのadminの読み取りの権限が要り、ワークフローの`GITHUB_TOKEN`にはその権限を付けられません。そこでこの確認は専用のtokenで読みます。tokenはリポジトリのSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に置き、この手順だけに渡します（`tests/voice/test_security_regressions.py`が確かめます）。
 
-- tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。
+- tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。`main`と`develop`だけが使えるenvironment`release`のSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に入れます。
 - tokenがないとき、期限が切れたとき、設定が無効なときは、Secretsの名前を挙げて止まり、下書きを作りません。APIは、設定が無効なときもtokenが設定を読めないときも404を返すので、両方を確かめます。
 - 期限が切れる前に新しいtokenを作り、Secretsの値を差し替えます。tokenは保守担当者が作り、セッションでは作りません。
 
@@ -583,7 +583,7 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 アプリ内の更新（#330、[アプリの更新](../spec/external-interfaces.md#アプリの更新)）のために、下書きを作るジョブは、上で検証した`ASTAROT_setup.exe`とAppImageに、Tauriのupdaterの署名を付けます（旧名の写しには付けません）。この署名はコードサイニングとは別のもので、アプリに組み込んだ公開鍵（`src-tauri/tauri.conf.json`の`plugins.updater.pubkey`、鍵ID `1178836E5C9F510B`）で検証します。
 
-- 秘密鍵はリポジトリのSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
+- 秘密鍵は、`main`と`develop`だけが使えるenvironment`release`のSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは同じ場所の`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
 - 署名は`tauri signer sign --app-version <version>`で作り、署名に版を含めます。アプリは署名の版と`latest.json`の版が一致しないものを入れません（`requireSignedVersion`）。
 - `tools/updater_manifest.py`が、各署名の鍵IDと版を確かめ、`cryptography`でEd25519の署名を検証してから、`latest.json`を下書きに加えます。`.sig`ファイルは`latest.json`に入るので、下書きには残しません。`TAURI_SIGNING_PRIVATE_KEY`が設定されていないとき、またはアプリの公開鍵と合わないときは、下書きを作りません。
 - 安定版のチャンネルは「latest」のリリースの`latest.json`を読みます。ベータ版のチャンネルは、Workerの`/beta/latest.json`から、ブランチ`updater-channels`の`beta/latest.json`を読みます。どちらも、下書きを公開するまでは読まれません。
