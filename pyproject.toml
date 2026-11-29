@@ -31,7 +31,7 @@ voice-test = [
     # Verifies updater signatures in the release-draft tests (tools/updater_manifest.py).
     "cryptography==50.0.2",
     # The Quick Chat native GUI test reads what the app sends over OSC (tests/platform/test_native_quick_chat.py).
-    "python-osc==1.10.2",
+    "python-osc==1.10.3",
     # pyopenvr: the Rust crates' copy of its function tables is checked against it
     # (tests/voice/test_openvr_fn_tables.py), and the packages bundle the OpenVR client library
     # from this wheel (tools/runtime_libraries.py; its hash is held to uv.lock's).
@@ -41,7 +41,7 @@ voice-test = [
 voice-ui-test = [
     {include-group = "voice-test"},
     "playwright==1.65.2",
-    "python-osc==1.10.2",
+    "python-osc==1.10.3",
 ]
 
 [tool.uv]
