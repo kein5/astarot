@@ -13,6 +13,9 @@
 //!   every 0.1 s, still at the head of its line, and after 300 tries (about 30 s) answered 423.
 //! - The stop requests of the voice features skip the queue, and `/run/feed_watchdog` has its own
 //!   thread, so that busy workers delay neither.
+//! - A handler holds its request's lock key while it runs and never waits for another request, so
+//!   the keys do not nest. The core's own locks come after the key, in the order of
+//!   `controller/lock_order.rs` (#1344).
 //!
 //! [`src-python/mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 

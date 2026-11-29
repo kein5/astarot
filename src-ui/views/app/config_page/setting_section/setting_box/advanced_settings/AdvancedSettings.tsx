@@ -23,6 +23,7 @@ import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProble
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
+import { AWAIT_ANSWER } from "@useStdoutToPython";
 import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 
@@ -243,7 +244,7 @@ export const LogDestinationContainer = () => {
     const label = t("config_page.others.auto_export_message_logs.destination_label");
 
     const submitPath = async (nextPath: string) => {
-        const response = await setPathLogs(nextPath);
+        const response = await setPathLogs(nextPath, AWAIT_ANSWER);
         const reply = answerOf(response);
         if (reply?.status === 200) {
             setEdited(null);
@@ -293,7 +294,7 @@ export const LogDestinationContainer = () => {
 
     const resetFolder = async () => {
         if (busy) return;
-        const response = await setPathLogs(null);
+        const response = await setPathLogs(null, AWAIT_ANSWER);
         const reply = answerOf(response);
         if (reply?.status === 200) {
             setEdited(null);
@@ -653,7 +654,7 @@ const WebsocketTokenContainer = () => {
     const cancel = () => { close(); setOpen(false); };
     const regenerate = async () => {
         close(); setOpen(false);
-        const response = await asyncStdoutToPython("/run/regenerate_websocket_auth_token");
+        const response = await asyncStdoutToPython("/run/regenerate_websocket_auth_token", undefined, undefined, undefined, AWAIT_ANSWER);
         if (answerOf(response)?.status === 200) showNotification_Success(key("done"), { category_id: "websocket_token_regenerated" });
     };
     return <>

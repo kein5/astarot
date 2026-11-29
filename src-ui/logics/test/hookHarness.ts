@@ -353,7 +353,7 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
     const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) }, [HOT_DEPENDENCY]: undefined, ...imports };
+        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }), AWAIT_ANSWER: {} }, [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
