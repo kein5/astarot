@@ -120,7 +120,7 @@ test("production realtime and message hooks preserve logs on polls and handle ca
         useStore_MessageInputValue: () => ({ currentMessageInputValue: { data: "" }, updateMessageInputValue() {} }),
     };
     const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
-        "@store": storeImports, "./realtimeCaptionState": captions,
+        "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendOrRequest: async () => true },
     });
     const { useMessage } = await loadModule<typeof import("../common/useMessage.ts")>(new URL("../common/useMessage.ts", import.meta.url), runtime, {
         "@store": storeImports, "../transcription/useRealtimeASR": realtime,

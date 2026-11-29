@@ -5,6 +5,7 @@ import { IDLE_AUDITION } from "./voice/voiceAudition.ts";
 import { IDLE_GPU_CHECK } from "./support/gpuCheck.ts";
 import { INITIAL_VIEW } from "./talk_ai/talkView.ts";
 import { IDLE_STATUS } from "./talk_ai/talkAi.ts";
+import { requests } from "./test/ipcReference.ts";
 import type { TalkProvider } from "./talk_ai/talkAi.ts";
 
 // The domains that say themselves what they do when the core stops and when it has started
@@ -102,6 +103,11 @@ test("a stopped core fails the downloads and setups under way, and a started one
     s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200, result: {} });
     assert.deepEqual(s.reads.slice(0, 5), ["/get/data/model_download_catalog", "/get/data/model_download_state", "/get/data/user_models",
         "/get/data/translation_catalog", "/get/data/transcription_catalog"]);
+    // Then the voice's, the speech servers' and realtime recognition's, as before; each a request the core answers.
+    assert.deepEqual(s.reads.slice(5, 14), ["/get/data/voice_settings", "/get/data/direct_voice_sources",
+        "/get/data/speech_server_settings", "/get/data/speech_server_state", "/get/data/realtime_asr_settings", "/get/data/realtime_asr_state",
+        "/get/data/realtime_asr_models", "/get/data/realtime_asr_endpoints", "/get/data/realtime_asr_endpoints"]);
+    assert.deepEqual(s.reads.filter(read => !requests.has(read)), []);
     assert.deepEqual([s.modelDownloads().pending, s.modelDownloads().error, s.modelDownloads().hardware.phase], [null, null, "unknown"]);
     assert.deepEqual(s.modelDownloads().state, { observation_id: "0", jobs: {} });
     assert.deepEqual([s.vcRuntimes().pending, s.vcRuntimes().error, s.vcRuntimes().state.jobs], [false, null, {}]);
@@ -111,4 +117,37 @@ test("a stopped core fails the downloads and setups under way, and a started one
     s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
         result: { observation_id: "1", jobs: { model: { job_id: "next", phase: "queued" } } } });
     assert.deepEqual([s.modelDownloads().state.observation_id, s.modelDownloads().state.jobs.model?.job_id], ["1", "next"]);
+});
+
+// The voice, the speech servers and realtime recognition (#1326).
+test("a stopped core ends the voice's, the servers' and the captions' work, and a started one keeps only the voice's devices", async () => {
+    const s = await loadBridgeRoutes();
+    s.receiveRoutes({ endpoint: "/get/data/voice_output_devices", status: 200, result: { devices: [{ id: "out", label: "Speakers" }], error: null } });
+    s.receiveRoutes({ endpoint: "/get/data/voice_status", status: 200, result: { observation_id: "7", tts_generation: 2, tts_enabled: false } });
+    await s.voice().send("/run/enable_tts");
+    s.receiveRoutes({ endpoint: "/get/data/speech_server_state", status: 200,
+        result: { asr: { generation: 3, state: "ready" }, japanese: { generation: 1, state: "preparing" } } });
+    s.receiveRoutes({ endpoint: "/get/data/realtime_asr_state", status: 200,
+        result: { mic: { generation: 1, requested: true, state: "ready", namespace: "session" } } });
+    assert.ok(s.voice().ttsPending);
+    assert.equal(s.speechServers().state.asr?.state, "ready");
+    assert.equal(s.realtimeASR().state.mic?.state, "ready");
+
+    s.backendStopped();
+    assert.deepEqual([s.voice().ttsPending, s.voice().ttsError, s.voice().error, s.voice().directError],
+        [null, "backend_unavailable", "backend_unavailable", "backend_unavailable"]);
+    assert.deepEqual([s.speechServers().state.asr?.state, s.speechServers().state.asr?.error_code, s.speechServers().state.japanese?.state],
+        ["failed", "backend_unavailable", "failed"]);
+    assert.deepEqual([s.realtimeASR().state.mic?.state, s.realtimeASR().state.mic?.requested, s.realtimeASR().error],
+        ["failed", false, "backend_unavailable"]);
+
+    s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200, result: {} });
+    assert.deepEqual([s.voice().settings, s.voice().status, s.voice().error, s.voice().ttsError], [null, {}, null, null]);
+    // The output devices stay: they were read once and are not asked for again at the start.
+    assert.deepEqual(s.voice().devices.devices, [{ id: "out", label: "Speakers" }]);
+    assert.deepEqual([s.speechServers().state, s.speechServers().error], [{}, null]);
+    assert.deepEqual([s.realtimeASR().state, s.realtimeASR().error], [{}, null]);
+    // A status the core sends after its start is taken, though its number is below the last run's.
+    s.receiveRoutes({ endpoint: "/get/data/voice_status", status: 200, result: { observation_id: "1", tts_generation: 0, tts_enabled: true } });
+    assert.equal(s.voice().status.tts_enabled, true);
 });

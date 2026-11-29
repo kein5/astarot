@@ -85,7 +85,8 @@ test("an answer of another shape is not handed to its receiver", async () => {
     assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/get/data/speech_server_settings",
         "answer.profiles.japanese.vad_model is not a string"]]);
     r.receive("/get/data/speech_server_settings", 200, coreAnswerOf("/get/data/speech_server_settings"));
-    assert.deepEqual(r.argsOf("useSpeechServers.updateSettings"), [[coreAnswerOf("/get/data/speech_server_settings")]]);
+    // A domain's receiver is told the endpoint it answers (state/domainReceivers.ts).
+    assert.deepEqual(r.argsOf("useSpeechServers.updateSettings"), [[coreAnswerOf("/get/data/speech_server_settings"), "/get/data/speech_server_settings"]]);
 });
 
 test("a route that only takes its answer hands the result to no hook and logs nothing", async () => {

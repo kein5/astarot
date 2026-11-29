@@ -8,14 +8,15 @@ import { hooks, loadModule, nodesIn, kitStandIns } from "../../../../../../logic
 // managed route again under it, so VRChat has to be pointed at the new microphone once. The
 // route controls say so until the notice is closed, and every sentence names the new microphone.
 const source = readFileSync(new URL("./VoiceRouteSettings.tsx", import.meta.url), "utf8");
-const routes = readFileSync(new URL("../../../../../../logics/useReceiveRoutes.ts", import.meta.url), "utf8");
+// The UI's routes and their receivers (logics/ipc/route_manifest.json, #1326).
+const routes: unknown = JSON.parse(readFileSync(new URL("../../../../../../logics/ipc/route_manifest.json", import.meta.url), "utf8")).routes;
 
 test("the route controls show the new name of the microphone until the notice is closed", () => {
     assert.match(source, /const renamed = !!route\.managed && route\.notice === "managed_route_renamed";/);
     assert.match(source, /\{renamed && <div role="status">\s*<p>\{t\("voice_ui\.managed_route_renamed"\)\}<\/p>/);
     assert.match(source, /onClick=\{\(\) => send\("\/set\/disable\/managed_route_rename_notice"\)\}>\{t\("common\.close_button_label"\)\}/);
     // The core answers with the route, which no longer has the notice.
-    assert.match(routes, /\{ endpoint: "\/set\/disable\/managed_route_rename_notice", ns: voice, hook_name: "useVoice", method_name: "updateRoute" \}/);
+    assert.equal(routes && typeof routes === "object" ? Reflect.get(routes, "/set/disable/managed_route_rename_notice") : undefined, "useVoice.updateRoute");
 });
 
 test("the strings name the new microphone, and the old one only where it is gone, in both languages", () => {

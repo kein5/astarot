@@ -382,7 +382,10 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         useIsBackendReady: b.stores.useStore_IsBackendReady,
         useIsSoftwareUpdating: b.stores.useStore_IsSoftwareUpdating,
         useIsOpenedConfigPage: b.stores.useStore_IsOpenedConfigPage };
-    const controller = await loadModule<typeof import("../../views/app/_app_controllers/StartPythonController.tsx")>(new URL("../../views/app/_app_controllers/StartPythonController.tsx", import.meta.url), b.runtime, {
+    // The controller draws on its own hook slots, on the routes' store: the routes keep theirs.
+    const own = hooks();
+    own.store = b.runtime.store;
+    const controller = await loadModule<typeof import("../../views/app/_app_controllers/StartPythonController.tsx")>(new URL("../../views/app/_app_controllers/StartPythonController.tsx", import.meta.url), own, {
         "@tauri-apps/api/core": { invoke: async () => [] },
         "@store": b.stores, "@utils": utils, "@logics_common": common,
         "@useReceiveRoutes": { useReceiveRoutes: () => b },
@@ -390,7 +393,7 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         "../../../logics/common/backendCommand.ts": { createCoreBackendCommand: () => s.createCommand() },
         "../../../logics/common/startupPhase.ts": startupPhase,
     });
-    b.runtime.render(controller.StartPythonController);
+    own.render(controller.StartPythonController);
     await flush();
     const attempt = s.attempts[0];
     attempt.spawn.resolve(attempt.child);
@@ -461,5 +464,5 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     assert.equal(!!find(tree, node => node.type === StartupFailedDialog), !initialized);
     assert.equal(find(tree, node => node.type === StartupAnnouncer), null);
     assert.equal(s.attempts.length, 1);
-    hotRuntime.unmount(); quickRuntime.unmount(); b.runtime.unmount();
+    hotRuntime.unmount(); quickRuntime.unmount(); own.unmount(); b.runtime.unmount();
 });
