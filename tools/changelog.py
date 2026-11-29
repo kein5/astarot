@@ -14,6 +14,11 @@ readers. A section is written once: running it again gives the same file, and a 
 would come out differently is not replaced unless --force is given. The rules are in
 CONTRIBUTING.md, "Changelog and releases".
 
+Each entry starts with its area in bold: the commit's scope, or for a commit without one the label
+that tools/changelog_areas.toml gives it from its summary and its files. The label only names the
+area; the type, the scope and the footers alone decide the heading. `write` and `print` list the
+entries labelled that way on stderr, for the writer to check first.
+
 scaffold-notes starts the hand-written notes of a stable release in the format of
 docs/release-notes/README.md. It reads the same commits as `print` and lists, under the internal
 changes, the pull requests that merged them, so that the writer can lift the user-facing ones.
@@ -25,18 +30,22 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
+import functools
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_URL = "https://github.com/kein5/astarot"
 TEMPLATE = Path(__file__).resolve().with_name("changelog_commits.tera")
+AREAS_FILE = Path(__file__).resolve().with_name("changelog_areas.toml")
 TEMPLATE_CHECKLIST = ROOT / "docs" / "release-draft-template.md"
 
 USER, INTERNAL = "user", "internal"
@@ -106,6 +115,7 @@ class Commit:
     summary: str
     breaking: bool
     footers: tuple = ()
+    files: tuple = ()  # the paths the commit changed, from git
 
     def footer(self, token):
         return next((content.strip() for name, content in self.footers if name.lower() == token), None)
@@ -164,7 +174,102 @@ def internal_heading(commit):
     return INTERNAL_BY_TYPE[commit.type]
 
 
-def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, included=()):
+def path_matches(pattern, path):
+    """A folder ("docs/") holds every path under it; any other pattern is matched against the whole
+    path, where "*" also crosses "/"."""
+    return path.startswith(pattern) if pattern.endswith("/") else fnmatch.fnmatchcase(path, pattern)
+
+
+@dataclass(frozen=True)
+class Areas:
+    """The labels of the entries whose commit has no scope (tools/changelog_areas.toml)."""
+    kinds: tuple  # (compiled pattern, label, commit types or None)
+    paths: dict  # path or folder -> label
+    groups: tuple  # (label, patterns)
+    defaults: dict  # commit type -> label
+    fallback: str
+    documents: tuple
+    tests: tuple
+
+    def labels(self):
+        """Every label the file can give."""
+        return ({label for _, label, _ in self.kinds} | set(self.paths.values()) | {label for label, _ in self.groups}
+                | set(self.defaults.values()) | {self.fallback})
+
+    def file_label(self, path):
+        """The label of the longest entry that is the path itself or a folder above it."""
+        found = [entry for entry in self.paths if entry == path or (entry.endswith("/") and path.startswith(entry))]
+        return self.paths[max(found, key=len)] if found else self.fallback
+
+    def counted(self, commit):
+        """A docs commit's documents, a test commit's tests, and any other commit's remaining files;
+        all of them when none of that kind is left."""
+        def document(path):
+            return any(path_matches(pattern, path) for pattern in self.documents)
+
+        def test(path):
+            return any(path_matches(pattern, path) for pattern in self.tests)
+
+        if commit.type == "docs":
+            chosen = [path for path in commit.files if document(path)]
+        elif commit.type == "test":
+            chosen = [path for path in commit.files if test(path)]
+        else:
+            chosen = [path for path in commit.files if not document(path) and not test(path)]
+        return chosen or list(commit.files)
+
+    def label(self, commit):
+        """The commit's scope, or the label its summary and files give (see changelog_areas.toml)."""
+        return self.decide(commit)[0]
+
+    def decide(self, commit):
+        """(label, rule): the rule is "scope" for a commit with a scope, or the rule of
+        changelog_areas.toml that gave the label: "summary", "files", "group", "type", "most files"
+        or "fallback"."""
+        if commit.scope:
+            return commit.scope, "scope"
+        for pattern, label, types in self.kinds:
+            if (types is None or commit.type in types) and pattern.search(commit.summary):
+                return label, "summary"
+        files = self.counted(commit)
+        if not files:
+            return (self.defaults[commit.type], "type") if commit.type in self.defaults else (self.fallback, "fallback")
+        # Counter keeps the first label seen ahead of a later one with as many files.
+        top, count = Counter(self.file_label(path) for path in files).most_common(1)[0]
+        if count * 2 > len(files):
+            return top, "files"
+        for label, patterns in self.groups:
+            if sum(any(path_matches(pattern, path) for pattern in patterns) for path in files) * 2 > len(files):
+                return label, "group"
+        return (self.defaults[commit.type], "type") if commit.type in self.defaults else (top, "most files")
+
+
+@functools.lru_cache(maxsize=None)
+def load_areas(path=AREAS_FILE):
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        kinds = tuple((re.compile(kind["pattern"], re.I), kind["label"], frozenset(kind["types"]) if "types" in kind else None)
+                      for kind in data.get("kinds", []))
+        groups = tuple((group["label"], tuple(group["paths"])) for group in data.get("groups", []))
+        return Areas(kinds=kinds, paths=dict(data["paths"]), groups=groups, defaults=dict(data.get("defaults", {})),
+                     fallback=data["fallback"], documents=tuple(data["documents"]), tests=tuple(data["tests"]))
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, re.error) as error:
+        raise ChangelogError(f"{Path(path).name}: {error!r}") from None
+
+
+@dataclass(frozen=True)
+class RuledEntry:
+    """An entry whose commit has no scope, with the label changelog_areas.toml gave it."""
+    label: str
+    rule: str
+    summary: str
+    ids: tuple
+
+
+def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, included=(), areas=None, ruled=None):
+    """The section's text. When `ruled` is a list, each entry labelled by changelog_areas.toml is
+    added to it, in the order of the section."""
+    areas = areas or load_areas()
     lines = [f"## [{version}] - {date}", ""]
     if previous_tag:
         lines += [f"Changes since [{previous_tag}]({repo_url}/compare/{previous_tag}...v{version}).", ""]
@@ -190,7 +295,10 @@ def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, i
         for heading in present:
             lines += [f"#### {heading}", ""]
             for entry in entries[(group, heading)].values():
-                lines += entry_lines(entry["commit"], entry["ids"], repo_url)
+                label, rule = areas.decide(entry["commit"])
+                if ruled is not None and rule != "scope":
+                    ruled.append(RuledEntry(label, rule, entry_summary(entry["commit"]), tuple(entry["ids"])))
+                lines += entry_lines(entry["commit"], entry["ids"], repo_url, label=label)
             lines.append("")
     return "\n".join(lines)
 
@@ -199,10 +307,26 @@ def breaking_note(commit):
     return commit.footer("breaking change") or commit.footer("breaking-change") if commit.breaking else None
 
 
-def entry_lines(commit, ids, repo_url):
+def entry_summary(commit):
     summary = commit.summary.strip()
-    summary = summary[:1].upper() + summary[1:]
-    scope = f"**{commit.scope}:** " if commit.scope else ""
+    return summary[:1].upper() + summary[1:]
+
+
+def ruled_report(ruled):
+    """The stderr list of the entries whose label came from changelog_areas.toml, or "" for none."""
+    if not ruled:
+        return ""
+    count = f"{len(ruled)} entry has" if len(ruled) == 1 else f"{len(ruled)} entries have"
+    lines = [f"{count} no scope; {AREAS_FILE.name} gave the labels. Check them in the section:"]
+    lines += [f"  - {entry.label} ({entry.rule}): {entry.summary} ({', '.join(id_[:7] for id_ in entry.ids)})"
+              for entry in ruled]
+    return "\n".join(lines) + "\n"
+
+
+def entry_lines(commit, ids, repo_url, label=None):
+    summary = entry_summary(commit)
+    label = label or commit.scope
+    scope = f"**{label}:** " if label else ""
     links = ", ".join(f"[{sha[:7]}]({repo_url}/commit/{sha})" for sha in ids)
     lines = [f"- {scope}{summary} ({links})"]
     note = breaking_note(commit)
@@ -464,10 +588,25 @@ def read_commits(root, since):
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         raise ChangelogError(f"cog changelog failed:\n{result.stderr.strip()}")
-    return parse_commits(result.stdout.splitlines(), load_type_titles(Path(root) / "cog.toml"))
+    commits = parse_commits(result.stdout.splitlines(), load_type_titles(Path(root) / "cog.toml"))
+    files = commit_files(root, since)
+    return [replace(commit, files=files.get(commit.id, ())) for commit in commits]
 
 
-def build_section(root, version, text, date=None):
+def commit_files(root, since):
+    """The paths each commit of since..HEAD changed, by commit id. A move counts both paths, and the
+    paths are not quoted, so the result does not depend on the Git settings of the clone."""
+    log = git(root, "-c", "core.quotePath=false", "log", "--no-renames", "--name-only", "--format=%x1e%H", f"{since}..HEAD")
+    if log is None:
+        raise ChangelogError(f"git log {since}..HEAD failed")
+    files = {}
+    for record in filter(None, (part.strip("\n") for part in log.split("\x1e"))):
+        commit_id, *paths = record.split("\n")
+        files[commit_id.strip()] = tuple(path for path in paths if path)
+    return files
+
+
+def build_section(root, version, text, date=None, ruled=None):
     require_version(version)
     if git(root, "rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
         raise ChangelogError(f"the tag v{version} already exists; set the next version in package.json first")
@@ -475,7 +614,8 @@ def build_section(root, version, text, date=None):
     if not since:
         raise ChangelogError("no earlier release tag (v*) is reachable from HEAD")
     date = section_date(text, version) or date or datetime.date.today().isoformat()
-    return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version))
+    return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version),
+                          ruled=ruled)
 
 
 def merged_pull_requests(root, since):
@@ -595,19 +735,21 @@ def main(argv=None):
                 print(f"CHANGELOG.md has no section for {version} yet: the link at the end uses the date "
                       f"{args.date or 'of today'}; check it after `write`", file=sys.stderr)
         else:
-            section = build_section(root, version, text, args.date)
+            ruled = []
+            section = build_section(root, version, text, args.date, ruled=ruled)
             if args.command == "write" and is_pre_release(version):
                 raise ChangelogError(f"{version} is a pre-release; only stable releases are written to CHANGELOG.md "
                                      "(its release notes come from release-notes)")
             if args.command == "print":
                 sys.stdout.write(section)
-                return 0
-            updated = update_changelog(text, version, section, force=args.force)
-            if updated == text:
-                print(f"CHANGELOG.md already has this section for {version}; nothing changed")
             else:
-                path.write_text(updated, encoding="utf-8", newline="\n")
-                print(f"wrote the section for {version} to CHANGELOG.md")
+                updated = update_changelog(text, version, section, force=args.force)
+                if updated == text:
+                    print(f"CHANGELOG.md already has this section for {version}; nothing changed")
+                else:
+                    path.write_text(updated, encoding="utf-8", newline="\n")
+                    print(f"wrote the section for {version} to CHANGELOG.md")
+            sys.stderr.write(ruled_report(ruled))
     except ChangelogError as error:
         print(f"changelog: {error}", file=sys.stderr)
         return 1

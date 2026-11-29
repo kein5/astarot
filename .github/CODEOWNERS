@@ -34,6 +34,7 @@
 /CHANGELOG.md @kein5
 /tools/changelog.py @kein5
 /tools/changelog_commits.tera @kein5
+/tools/changelog_areas.toml @kein5
 /cog.toml @kein5
 /docs/release-notes/ @kein5
 /docs/release-draft-template.md @kein5
