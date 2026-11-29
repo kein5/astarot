@@ -12,7 +12,10 @@ import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge, HandleLayout } from "../../logics/companion/bridge.ts";
 
 const off = { on: false, pending: false };
-const ready = { ready: true, language: "ja", edge: "right", mic: { on: true, pending: false }, translation: off, tts: off,
+// Turned three points (TRAY_COMPANION_ROTATION, #1502): at the right edge the voice changer,
+// listening and chat reading show, and mic input, translation and text to speech are turned away,
+// as these tests were written before the first three faced the screen unturned.
+const ready = { ready: true, language: "ja", edge: "right", turns: 3, mic: { on: true, pending: false }, translation: off, tts: off,
     rvc: { on: false, pending: true }, listening: off, ocr: off,
     menu: { start: "s", stop: "s", panel: "p", main: "m", quit: "q" } };
 
@@ -418,8 +421,8 @@ test("a click on the hexagon in the middle opens the control panel, and going ba
     await s.callbacks.layout();
     await s.settle();
     assert.equal(s.dock(), null);
-    // At the bottom edge the mic's point faces up into the screen.
-    assert.ok(s.shown().includes("main_page.transcription_send"));
+    // At the bottom edge, turned three points, listening's point faces up into the screen.
+    assert.ok(s.shown().includes("main_page.transcription_receive"));
 });
 
 test("passing over a triangle on the way does not dock it; only resting there does", async context => {
@@ -521,8 +524,8 @@ test("with the common settings open, a pause on the way to them does not take th
     const card = s.menu();
     assert.ok(card);
     setRef(card, { getBoundingClientRect: () => ({ left: 180, top: 81, right: 400, bottom: 277 }) });
-    // At the top edge, unturned, the voice changer faces the screen; the speech is beside it.
-    s.point("main_page.rvc").props.onPointerEnter({ clientX: 290, clientY: 40 });
+    // At the top edge, turned three points, listening faces the screen; the voice changer is beside it.
+    s.point("main_page.transcription_receive").props.onPointerEnter({ clientX: 290, clientY: 40 });
     // Longer than the usual rest (AIM_MS, 180 ms).
     vi.advanceTimersByTime(300);
     await s.settle();
@@ -539,7 +542,7 @@ test("with the common settings open, a pause on the way to them does not take th
     const asideCard = aside.menu();
     assert.ok(asideCard);
     setRef(asideCard, { getBoundingClientRect: () => ({ left: 180, top: 81, right: 400, bottom: 277 }) });
-    aside.point("main_page.tts").props.onPointerEnter({ clientX: 325, clientY: 30 });
+    aside.point("main_page.rvc").props.onPointerEnter({ clientX: 325, clientY: 30 });
     vi.advanceTimersByTime(200);
     await aside.settle();
     assert.notEqual(aside.dock(), null);
@@ -548,7 +551,7 @@ test("with the common settings open, a pause on the way to them does not take th
 // #1500: a label gets the room the window has; where one line does not fit, it wraps.
 test("a docked label is given the room it has inside the window", async context => {
     const s = await setup(context, { layout: { out: true, edge: "top", x: 290, y: 0, width: 580, height: 290, leaving: false } });
-    await s.rest(s.point("main_page.tts"));
+    await s.rest(s.point("main_page.rvc"));
     const dock = s.dock();
     assert.ok(dock);
     assert.equal(dock.props["data-side"], "right", "beside the point facing the screen it grows sideways");
@@ -559,4 +562,63 @@ test("a docked label is given the room it has inside the window", async context 
     assert.ok(card);
     assert.equal(card.props.style.maxWidth, "240px");
     assert.ok(Number.parseFloat(card.props.style.maxHeight) <= 290 - Number.parseFloat(card.props.style.top) - hexagram.WINDOW_PAD + 0.01);
+});
+
+// #1502, decision 7: unturned, mic input, translation and text to speech face the screen; the
+// hexagram comes out turned as the settings keep it, and keeps a turn once the wheel has stopped.
+test("unturned, the first three switches show, and a turn is kept once the wheel stops", async context => {
+    const s = await setup(context, { current: { ...ready, turns: 0 } });
+    assert.deepEqual(s.shown(), ["main_page.transcription_send", "main_page.translation", "main_page.tts"]);
+    const kept = await setup(context, { current: { ...ready, turns: 2 } });
+    const star = () => findIn(kept.render(), node => node.type === "g" && node.props.className === "star");
+    const turned = () => Number(star().props.style.transform.match(/rotate\((-?[\d.]+)deg\)/)?.[1]);
+    assert.equal(turned(), hexagram.baseRotation("right") + 2 * hexagram.TURN);
+    // Three turns of the wheel in a row are kept once, where they stopped.
+    for (const delta of [100, 100, -100]) {
+        kept.tree().props.onWheel({ deltaY: delta });
+        vi.advanceTimersByTime(200);
+        await kept.settle();
+    }
+    assert.deepEqual(kept.calls, []);
+    vi.advanceTimersByTime(500);
+    await flush();
+    assert.deepEqual(kept.calls, [["request", "turn_3"]]);
+    assert.equal(turned(), hexagram.baseRotation("right") + 3 * hexagram.TURN);
+});
+
+// #1502, decisions 7 and 8: the two ends of the ring turn the hexagram a point towards the switches
+// turned away on their side, and carry a Lilac dot while one of them is on.
+test("an end of the ring turns the hexagram and shows when a switch turned away on its side is on", async context => {
+    // Unturned at the right edge, the voice changer is turned away just past the + end, listening
+    // opposite and chat reading past the - end; mic input (on) shows.
+    const s = await setup(context, { current: { ...ready, turns: 0, rvc: { on: true, pending: false }, listening: off, ocr: off } });
+    const end = (side: number) => findIn(s.render(), node => node.type === "g" && node.props["data-turn-end"] === side);
+    const button = (side: number) => findIn(end(side), node => node.type === "circle" && node.props.role === "button");
+    assert.equal(end(1).props["data-lit"], true, "the voice changer is on, past the + end");
+    assert.equal(end(-1).props["data-lit"], false);
+    assert.equal(button(1).props["aria-label"], "companion.turn_to_on");
+    assert.equal(button(-1).props["aria-label"], "companion.turn_to");
+    assert.equal(s.tree().props.children[0].props["aria-label"], "companion.hidden_on", "the hexagram's name says it too");
+    // Pressed, the + end brings the voice changer into view.
+    button(1).props.onClick();
+    await s.settle();
+    assert.ok(s.shown().includes("main_page.rvc"));
+    assert.equal(end(1).props["data-lit"], false, "nothing on is turned away any more");
+    vi.advanceTimersByTime(500);
+    await flush();
+    assert.deepEqual(s.calls, [["request", "turn_5"]]);
+});
+
+// #1502, decision 8: the middle carries a mark that brightens while the pointer is on it.
+test("the middle carries a quiet mark that brightens under the pointer", async context => {
+    const s = await setup(context);
+    const glyph = () => findIn(s.render(), node => node.type === "g" && node.props.className === "glyph");
+    assert.equal(glyph().props["aria-label"], undefined, "unnamed: the hexagon carries the name");
+    assert.equal(glyph().props["data-lit"], false);
+    s.core().props.onPointerEnter();
+    await s.settle();
+    assert.equal(glyph().props["data-lit"], true);
+    s.core().props.onPointerLeave();
+    await s.settle();
+    assert.equal(glyph().props["data-lit"], false);
 });

@@ -9,7 +9,7 @@
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（157件）
+## config.jsonに保存するキー（159件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -50,6 +50,8 @@
 | `TRAY_COMPANION_EDGE` | str（`TRAY_COMPANION_EDGE_LIST`のどれか） | `"right"` | 2秒後にまとめて |
 | `TRAY_COMPANION_MONITOR` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TRAY_COMPANION_WHEEL_HINT_SHOWN` | bool | `false` | 2秒後にまとめて |
+| `TRAY_COMPANION_POSITION` | str（`TRAY_COMPANION_POSITION_LIST`のどれか） | `"center"` | 2秒後にまとめて |
+| `TRAY_COMPANION_ROTATION` | int、独自の検証 | `0` | 2秒後にまとめて |
 | `SPEAKER_THRESHOLD` | int、独自の検証 | `300` | 2秒後にまとめて |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | bool | `false` | 2秒後にまとめて |
 | `SPEAKER_RECORD_TIMEOUT` | 検証 `asr_timeout` | `3` | 2秒後にまとめて |
@@ -172,7 +174,7 @@
 | `OCR_PORTAL_RESTORE_TOKEN` | str、独自の検証 | `""` | 即時 |
 
 
-## 保存しないキー（46件）
+## 保存しないキー（47件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -202,6 +204,7 @@
 | `SELECTABLE_COMPUTE_DEVICE_LIST` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | 読み取り専用 |
 | `SEND_MESSAGE_BUTTON_TYPE_LIST` |  | `["show", "hide", "show_and_disable_enter_key"]` | 読み取り専用 |
 | `TRAY_COMPANION_EDGE_LIST` |  | `["right", "left", "top", "bottom"]` | 読み取り専用 |
+| `TRAY_COMPANION_POSITION_LIST` |  | `["start", "center", "end"]` | 読み取り専用 |
 | `ENABLE_TRANSLATION` | bool | `false` | 保存しない |
 | `ENABLE_TRANSCRIPTION_SEND` | bool | `false` | 保存しない |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | bool | `false` | 保存しない |

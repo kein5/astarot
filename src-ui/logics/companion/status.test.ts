@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { actionFor, companionReport, edgeAction, FEATURES, NO_TALK_AI, panelState, runAction, SWITCH_IDS, TALK_AI_ACTIONS, WHEEL_HINT_SEEN } from "./status.ts";
+import { actionFor, companionReport, edgeAction, FEATURES, NO_TALK_AI, panelState, runAction, SWITCH_IDS, TALK_AI_ACTIONS, TURN_ACTIONS, turnAction, WHEEL_HINT_SEEN } from "./status.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
 const t = (key: string) => `t:${key}`;
@@ -90,6 +90,17 @@ test("the hexagram's wheel hint, once told, is kept", () => {
     assert.equal(runAction(WHEEL_HINT_SEEN, toggles), true);
     assert.equal(kept, 1);
     assert.equal(runAction(WHEEL_HINT_SEEN, { ...toggles, setHinted: undefined }), false);
+});
+
+// #1502: the hexagram asks the main window to keep how far it was turned, as 0 to 5 points.
+test("how far the hexagram was turned is kept as 0 to 5 points", () => {
+    const kept: number[] = [];
+    const toggles = { toggleTranscriptionSend: () => {}, toggleTranslation: () => {}, setTurns: (turns: number) => kept.push(turns) };
+    assert.deepEqual([-1, 0, 4, 6, 13].map(turnAction), ["turn_5", "turn_0", "turn_4", "turn_0", "turn_1"]);
+    for (const action of TURN_ACTIONS) assert.equal(runAction(action, toggles), true, action);
+    assert.deepEqual(kept, [0, 1, 2, 3, 4, 5]);
+    assert.equal(runAction("turn_6", toggles), false);
+    assert.equal(runAction("turn_1", { ...toggles, setTurns: undefined }), false);
 });
 
 test("a monitor chosen in the tray menu is saved by name, and an empty name means the primary one", () => {

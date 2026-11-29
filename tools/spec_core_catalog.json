@@ -622,6 +622,26 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tray_companion_position",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tray_companion_position",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tray_companion_rotation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tray_companion_rotation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/mic_avg_logprob",
       "wait_for_init": false,
       "immediate": false
@@ -4009,6 +4029,15 @@
       ]
     },
     {
+      "key": "TRAY_COMPANION_POSITION_LIST",
+      "kind": "readonly",
+      "default": [
+        "start",
+        "center",
+        "end"
+      ]
+    },
+    {
       "key": "ENABLE_TRANSLATION",
       "kind": "runtime",
       "default": false
@@ -4387,6 +4416,16 @@
       "key": "TRAY_COMPANION_WHEEL_HINT_SHOWN",
       "kind": "saved",
       "default": false
+    },
+    {
+      "key": "TRAY_COMPANION_POSITION",
+      "kind": "saved",
+      "default": "center"
+    },
+    {
+      "key": "TRAY_COMPANION_ROTATION",
+      "kind": "saved",
+      "default": 0
     },
     {
       "key": "SPEAKER_THRESHOLD",

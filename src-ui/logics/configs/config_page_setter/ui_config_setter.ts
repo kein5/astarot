@@ -323,6 +323,24 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "tray_companion_wheel_hint_shown",
     },
+    {
+        // Where along its edge the hexagram is: start, center or end (#1502).
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionPosition",
+        default_value: "center",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_position",
+    },
+    {
+        // How far the hexagram was turned, in points of 60° (0 to 5, #1502); the hexagram keeps it.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionRotation",
+        default_value: 0,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_rotation",
+    },
 
     // Translation
     // CTranslate2/Whisper weights

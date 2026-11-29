@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type PointerEvent, type SVGProps, type WheelEvent } from "react";
 import { useI18n } from "@useI18n";
 import { companionBridge, type CompanionBridge, type HandleLayout } from "../../logics/companion/bridge.ts";
-import { actionFor, edgeAction, FEATURES, switchLabelKey, WHEEL_HINT_SEEN, type CompanionStatus, type Feature } from "../../logics/companion/status.ts";
+import { actionFor, edgeAction, FEATURES, switchLabelKey, turnAction, WHEEL_HINT_SEEN, type CompanionStatus, type Feature } from "../../logics/companion/status.ts";
 import {
     angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, innerHexagon, insideConvex, inwardAngle, inwardSide,
-    isEdge, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, type Edge, type Placement, type Point,
+    isEdge, keptTurns, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, TURN_ENDS, turnOf,
+    type Edge, type Placement, type Point, type TurnEnd,
 } from "../../logics/companion/hexagram.ts";
 import { MOTION_FAST, prefersReducedMotion } from "../kit/motion.ts";
 import MicSvg from "@images/mic.svg?react";
@@ -35,6 +36,10 @@ import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 // A label never lies over the plate and stays inside the window, on any edge (#1500). When the
 // pointer leaves, the hexagram slides back behind its edge as it came out, and its window hides
 // once it has gone; the pointer coming back meanwhile brings it out again (#1500).
+// Unturned, mic input, translation and text to speech face the screen at every edge; the hexagram
+// keeps how far it was turned (TRAY_COMPANION_ROTATION). The two ends of the shown half of its
+// outer ring turn it a point when pressed, and carry a Lilac dot while a switch turned away on
+// their side is on. A mark in the middle says that pressing it opens the control panel (#1502).
 
 // The hexagram's size (CSS px); the window around it is the app's (OUT_BESIDE, OUT_ALONG).
 export const OPEN_RADIUS = 58;
@@ -58,6 +63,15 @@ const MENU_WIDTH = 240;
 // How long the hexagram takes to slide back behind its edge (the kit's fast motion), after which it
 // tells the app that its window may hide (#1500).
 export const RETRACT_MS = MOTION_FAST * 1000;
+// How long after the last turn the hexagram asks the main window to keep how far it is turned: a
+// spin of the wheel is kept once (#1502).
+export const KEEP_TURNS_MS = 500;
+// The two ends that turn the hexagram (#1502): on the outer ring, this far round from the
+// screen's direction, and this far from the centre; the dot beside one that is lit, further out.
+const END_ANGLE = 78;
+const END_RADIUS = OPEN_RADIUS * 1.1;
+const END_SIZE = 9;
+const PIP_RADIUS = END_RADIUS + 12;
 // How long a switch that turned on or off flashes in its triangle (#536).
 export const FLASH_MS = 800;
 // A pressed label says that it is switching until the main window answers, at most this long: a
@@ -90,6 +104,10 @@ export const ICON_SIZE = 13;
 // The dark rim around the plate (#1500), as far out as this many times the plate's radius.
 const HALO_ID = "companion-halo";
 const HALO_SCALE = 1.12;
+// The middle's mark (#1502): three short lines, this far into the screen from the centre.
+const GLYPH_DISTANCE = 14;
+const GLYPH_HALF = 5;
+const GLYPH_GAP = 3.5;
 
 // The same words as the main window's switches.
 
@@ -98,6 +116,10 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     const [status, setStatus] = useState<CompanionStatus | null>(null);
     const [layout, setLayout] = useState<HandleLayout | null>(null);
     const [turns, setTurns] = useState(0);
+    // The hexagram was turned here and its turns are still to be kept (#1502).
+    const turnedHere = useRef(false);
+    // The pointer is on the hexagon in the middle: its mark brightens.
+    const [onMiddle, setOnMiddle] = useState(false);
     const [docked, setDocked] = useState<Docked | null>(null);
     const [asking, setAsking] = useState<Mark | null>(null);
     const [failed, setFailed] = useState<Mark | null>(null);
@@ -105,6 +127,21 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     const [hint, setHint] = useState(false);
     const told = useRef(false);
     const lastStatus = useRef<CompanionStatus | null>(null);
+    // How far it was turned when it was last shown, as the settings keep it (#1502): it comes out as
+    // the user left it, and the star turns the short way to a value kept elsewhere.
+    const keptTurnsNow = typeof status?.turns === "number" ? keptTurns(status.turns) : null;
+    useEffect(() => {
+        if (keptTurnsNow === null || turnedHere.current) return;
+        setTurns(current => (keptTurns(current) === keptTurnsNow ? current : nearestTurns(current, keptTurnsNow)));
+    }, [keptTurnsNow]);
+    useEffect(() => {
+        if (!turnedHere.current) return undefined;
+        const timer = setTimeout(() => {
+            turnedHere.current = false;
+            bridge.request(turnAction(turns)).catch(error => console.warn("Companion turns could not be kept", error));
+        }, KEEP_TURNS_MS);
+        return () => clearTimeout(timer);
+    }, [turns, bridge]);
     const nextId = useRef(0);
     const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
     const later = (ms: number, then: () => void) => {
@@ -213,15 +250,29 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     const side = inwardSide(edge);
     const ready = status?.ready === true;
 
+    // Turns the hexagram `step` points: the wheel, or a press on an end of the ring (#1502).
+    const turnBy = (step: number) => {
+        turnedHere.current = true;
+        setTurns(value => value + step);
+        setDocked(null);
+        setHint(false);
+    };
     const turn = (event: WheelEvent) => {
         if (event.deltaY === 0) return;
         const now = Date.now();
         if (now - lastTurn.current < TURN_EVERY_MS) return;
         lastTurn.current = now;
-        setTurns(value => value + Math.sign(event.deltaY));
-        setDocked(null);
-        setHint(false);
+        turnBy(Math.sign(event.deltaY));
     };
+    // The switches turned away beyond the edge that are on: a dot on their side's end of the ring
+    // says so, and the hexagram's name with them (#1502, decision 7).
+    const placeOf = (feature: Feature) => placeFrom(FEATURES.indexOf(feature), rotation, edge);
+    const hiddenOn = FEATURES.filter(feature => !facesInward(angleOf(FEATURES.indexOf(feature), rotation), edge) && status?.[feature]?.on === true);
+    const lit = (end: TurnEnd) => hiddenOn.some(feature => placesBeyond(end).includes(placeOf(feature)));
+    const nextOn = (end: TurnEnd) => FEATURES.find(feature => placeOf(feature) === nextBeyond(end)) ?? FEATURES[0];
+    const groupLabel = hiddenOn.length > 0
+        ? t("companion.hidden_on", { names: hiddenOn.map(feature => t(switchLabelKey(feature))).join(t("companion.list_separator")) })
+        : "ASTAROT";
 
     const feature = docked && docked !== "common" ? docked : null;
     const dockAngle = feature ? angleOf(FEATURES.indexOf(feature), rotation) : inwardAngle(edge);
@@ -262,7 +313,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
 
     return (
         <div className={styles.root} data-edge={edge} data-leaving={leaving} onWheel={turn}>
-            <svg className={styles.canvas} role="group" aria-label="ASTAROT">
+            <svg className={styles.canvas} role="group" aria-label={groupLabel}>
                 <defs>
                     {/* A dark rim just outside the plate, fading out: the circle keeps its edge over a
                         bright game or a white window (#1500). A gradient, not a filter, so every
@@ -316,7 +367,8 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                                 })}
                                 <polygon className={styles.core} points={polygon(innerHexagon(OPEN_RADIUS))} role="button"
                                     aria-label={centreLabel} aria-haspopup="menu"
-                                    onPointerEnter={event => { onCore(event); aim("common"); }} onPointerMove={onCore} onPointerLeave={unaim}
+                                    onPointerEnter={event => { onCore(event); setOnMiddle(true); aim("common"); }} onPointerMove={onCore}
+                                    onPointerLeave={() => { setOnMiddle(false); unaim(); }}
                                     onClick={togglePanel}>
                                     <title>{centreLabel}</title>
                                 </polygon>
@@ -334,6 +386,37 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                                     );
                                 })}
                             </g>
+                            {/* The mark of the middle, upright and on the screen's half of the hexagon: pressing
+                                the middle opens the control panel (#1502, decision 8). The hexagon carries the
+                                name; the mark, unnamed, adds nothing to read and takes no pointer. */}
+                            <g className={styles.glyph} data-lit={onMiddle}
+                                transform={`translate(${dockAt(GLYPH_DISTANCE, inwardAngle(edge), side).at.x} ${dockAt(GLYPH_DISTANCE, inwardAngle(edge), side).at.y})`}>
+                                {[-GLYPH_GAP, 0, GLYPH_GAP].map(y => <line key={y} x1={-GLYPH_HALF} x2={GLYPH_HALF} y1={y} y2={y} />)}
+                            </g>
+                            {/* The two ends of the shown half of the outer ring: each turns the hexagram a point
+                                towards the switches turned away on its side, and carries a Lilac dot while one
+                                of them is on (#1502, decisions 7 and 8). */}
+                            {TURN_ENDS.map(end => {
+                                const angle = inwardAngle(edge) + END_ANGLE * end;
+                                const { at } = dockAt(END_RADIUS, angle, side);
+                                const { at: pip } = dockAt(PIP_RADIUS, angle, side);
+                                const next = nextOn(end);
+                                const name = t(switchLabelKey(next));
+                                // The chevron points along the ring, the way the switches move when pressed.
+                                const towards = angle - 90 * end;
+                                return (
+                                    <g key={end} data-turn-end={end} data-lit={lit(end)}>
+                                        <circle className={styles.turnEnd} cx={at.x} cy={at.y} r={END_SIZE} role="button"
+                                            aria-label={t(status?.[next]?.on ? "companion.turn_to_on" : "companion.turn_to", { name })}
+                                            onClick={() => turnBy(turnOf(end))}>
+                                            <title>{t(status?.[next]?.on ? "companion.turn_to_on" : "companion.turn_to", { name })}</title>
+                                        </circle>
+                                        <path className={styles.chevron} d="M -2 -3.5 L 2 0 L -2 3.5"
+                                            transform={`translate(${at.x} ${at.y}) rotate(${towards})`} />
+                                        {lit(end) && <circle className={styles.pip} cx={pip.x} cy={pip.y} r={3} />}
+                                    </g>
+                                );
+                            })}
                         </g>
                     </g>
                 </g>

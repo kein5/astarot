@@ -44,7 +44,7 @@ const answers: Record<string, unknown> = {
 // the switches and the menu's words.
 const settings = new Set([
     "companion_publish", "companion_close_hides", "companion_handle_layout", "companion_panel_hide",
-    "companion_panel_toggle", "companion_hide_main", "companion_show_main", "caption_overlay_set", "caption_overlay_update",
+    "companion_panel_toggle", "companion_hide_main", "companion_show_main", "companion_peek", "caption_overlay_set", "caption_overlay_update",
     "quick_chat_hide", "main_window_restore", "set_vr_panel_window", "vr_panel_state_push",
     "vr_panel_send", "screencast_stop",
 ]);
