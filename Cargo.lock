@@ -127,6 +127,7 @@ name = "astarot-adapters"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-net-transport",
  "futures-util",
  "if-addrs",
  "rcgen",
