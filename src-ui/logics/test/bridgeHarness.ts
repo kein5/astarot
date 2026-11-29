@@ -27,6 +27,7 @@ import * as pendingVoiceRequestModule from "../voice/pendingVoiceRequest.ts";
 import * as realtimeCaptionStateModule from "../transcription/realtimeCaptionState.ts";
 import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
 import { allReceivers, receiverName } from "../state/domainReceivers.ts";
+import type { RouteEntry } from "./routeRecorder.ts";
 import * as endpointPrivacy from "../common/endpointPrivacy.ts";
 import * as speakerNames from "../common/speakerNames.ts";
 import * as ioFlow from "../flow/ioFlow.ts";
@@ -265,7 +266,7 @@ export const loadBridgeRoutes = async (
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@useI18n": { useI18n },
         "./voice/voiceErrorText.ts": voiceErrorTextModule,
-        "@store": stores, "@logics_common": common, "@logics_main": main, "@logics_configs": configs,
+        "@store": stores, "@logics_common": common,
         "./transcription/useRealtimeASR": realtime, "./voice/useVirtualMic": virtualMic, "./voice/useVoice": voice,
         "./setup/useFirstRunSetup": firstRunSetup, "./voice/useVoiceAudition": voiceAudition, "./support/useGpuCheck": gpuCheck,
         "./voice/useStopVoice": stopVoice, "./talk_ai/useTalkAiSession": talkAi,
@@ -284,10 +285,11 @@ export const loadBridgeRoutes = async (
     });
     // The route table the routes run with: the table's own routes, and the receivers the settings and
     // the domains registered, named as the IPC reference names them.
-    const routeTable = [...routes.ROUTE_META_LIST, ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
-        const [hook_name, method_name] = receiverName(owner, handler).split(".");
-        return { endpoint, ns: null, hook_name, method_name };
-    })];
+    const routeTable: RouteEntry[] = [...routes.ANSWER_ONLY_ENDPOINTS.map(endpoint => ({ endpoint, hook_name: null, method_name: null })),
+        ...[...allReceivers(runtime.store)].map(([endpoint, { owner, handler }]) => {
+            const [hook_name, method_name] = receiverName(owner, handler).split(".");
+            return { endpoint, hook_name, method_name };
+        })];
     return { ...subject, notices, reads, requests, routeTable, virtualMic: () => localRuntime.render(virtualMic.useVirtualMic),
         voice: () => localRuntime.render(voice.useVoice), speechServers: () => localRuntime.render(speech.useSpeechServers),
         realtimeASR: () => localRuntime.render(realtime.useRealtimeASR), realtimeStateAtom: realtime.realtimeStateAtom,

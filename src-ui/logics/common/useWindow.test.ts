@@ -137,8 +137,10 @@ test("the window is placed before it shows, and the UI does not move it afterwar
     });
     // A function the hook no longer has: read by name.
     assert.equal(Reflect.get(useWindow(), "restoreWindowGeometry"), undefined);
+    // The routes only take the saved place's answer (useReceiveRoutes.ts).
     const routes = await read("../useReceiveRoutes.ts");
-    assert.match(routes, /endpoint: "\/get\/data\/main_window_geometry", ns: null, hook_name: null, method_name: null/);
+    const answerOnly = routes.split("export const ANSWER_ONLY_ENDPOINTS")[1].split("];")[0];
+    assert.match(answerOnly, /^\s*"\/get\/data\/main_window_geometry",$/m);
 });
 
 const loadClosing = async (runtime: HookRuntime, appWindow: object, sent: unknown[]) =>
