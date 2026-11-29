@@ -86,3 +86,36 @@ fn the_cause_shown_with_another_code_names_the_error_s_code_and_its_number_only(
     let reported = cause_of("audio_routing.source_bridge", &Error::reported_speech("C:\\Users\\Taro\\voice.wav"));
     assert_eq!(reported.to_string(), "audio_routing.source_bridge: reported_speech");
 }
+
+#[test]
+fn errors_of_different_codes_are_different_failures_and_read_as_their_codes() {
+    let error = Error::new(Code::SourceBridgeLaunchFailed);
+    assert!(!error.is(Code::SourceBridgeLaunchTimeout));
+    assert_ne!(error, Error::new(Code::SourceBridgeLaunchTimeout));
+    assert_ne!(Error::reported_speech("request_timeout"), Error::reported_speech("first_audio_timeout"));
+    assert_eq!(error.to_string(), "source_bridge_launch_failed");
+    assert_eq!(Error::reported_speech("request_timeout").to_string(), "request_timeout");
+}
+
+/// What a reporter is told, as its lines.
+#[derive(Default)]
+struct Lines(std::sync::Mutex<Vec<String>>);
+
+impl astarot_audio_routing::report::Reporter for Lines {
+    fn log(&self, message: &str) {
+        self.0.lock().unwrap().push(format!("log {message}"));
+    }
+    fn error(&self, code: &str) {
+        self.0.lock().unwrap().push(format!("error {code}"));
+    }
+}
+
+#[test]
+fn a_failure_shown_as_another_code_tells_the_process_wide_reporter_why() {
+    // The only test of this binary that uses the process-wide reporter.
+    let lines = std::sync::Arc::new(Lines::default());
+    astarot_audio_routing::report::set_reporter(lines.clone());
+    let error = Error::caused(Code::WasapiUnavailable, DiagnosticCause::new("audio_routing.wasapi", "com_call_failed").with(Detail::OsError(5)));
+    astarot_audio_routing::report::shown_as("voice_conversion.output", "vc_worker_failed", &error);
+    assert_eq!(*lines.0.lock().unwrap(), ["error vc_worker_failed: voice_conversion.output: wasapi_unavailable (os error 5)"]);
+}
