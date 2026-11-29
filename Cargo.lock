@@ -255,6 +255,10 @@ name = "astarot-error-codes"
 version = "0.0.0"
 
 [[package]]
+name = "astarot-model-catalog"
+version = "0.0.0"
+
+[[package]]
 name = "astarot-net-transport"
 version = "0.0.0"
 dependencies = [
@@ -272,6 +276,7 @@ version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-error-codes",
+ "astarot-model-catalog",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
  "caseless",
@@ -307,6 +312,7 @@ name = "astarot-ops"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-model-catalog",
  "astarot-net-transport",
  "jiff 1.0.0",
  "libc",

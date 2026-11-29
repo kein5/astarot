@@ -70,6 +70,7 @@
 
 # The models the app offers for download, with their licenses, and the script that publishes the
 # translation models.
+/native/model-catalog/ @kein5
 /native/ops/src/downloads/catalog.rs @kein5
 /native/ocr-runtime/src/models.rs @kein5
 /tools/translation_onnx/publish.py @kein5

@@ -238,7 +238,7 @@ The speech recognition page follows the same idea as the translation catalog and
 
 ## Pinned catalog
 
-The table below records the first catalog (version `2026-10-31.1`). The current catalog is in `native/ops/src/downloads/catalog.rs` (version in `CATALOG_VERSION`) and `native/ops/data/*.json`. In the first catalog, TTS offered 2 candidates for each slot, ASR had one candidate (Haas-ja) and RVC had one candidate (Saisho) (from 2026-11-16, ASR is as described in the section above).
+The table below records the first catalog (version `2026-10-31.1`). The current catalog is in `native/model-catalog` and `native/ops/data/*.json`, assembled by `native/ops/src/downloads/catalog.rs` (version in `CATALOG_VERSION`). In the first catalog, TTS offered 2 candidates for each slot, ASR had one candidate (Haas-ja) and RVC had one candidate (Saisho) (from 2026-11-16, ASR is as described in the section above).
 
 | ID | Repository and pinned revision | File / bytes | SHA256 |
 |---|---|---|---|
@@ -556,7 +556,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 
 ## 固定カタログ
 
-下の表は、最初のカタログ（版 `2026-10-31.1`）の記録である。今のカタログは`native/ops/src/downloads/catalog.rs`（版は`CATALOG_VERSION`）と`native/ops/data/*.json`にある。最初のカタログでは、TTSは各2候補から選択でき、ASRはHaas-jaの1候補、RVCはSaishoの1候補だった（ASRは2026-11-16から上の節のとおり）。
+下の表は、最初のカタログ（版 `2026-10-31.1`）の記録である。今のカタログは`native/model-catalog`と`native/ops/data/*.json`にあり、`native/ops/src/downloads/catalog.rs`（版は`CATALOG_VERSION`）がまとめる。最初のカタログでは、TTSは各2候補から選択でき、ASRはHaas-jaの1候補、RVCはSaishoの1候補だった（ASRは2026-11-16から上の節のとおり）。
 
 | ID | リポジトリと固定revision | ファイル / bytes | SHA256 |
 |---|---|---|---|
