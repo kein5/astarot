@@ -15,6 +15,8 @@ import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as polledStateModule from "../common/polledState.ts";
 import * as domainLifecycleModule from "../state/domainLifecycle.ts";
+import * as domainReceiversModule from "../state/domainReceivers.ts";
+import * as domainPollsModule from "../state/domainPolls.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -303,8 +305,8 @@ const settingsOpeners = (async () => ({
 // ends before building them would leave them loading after its environment is gone.
 // The domain store factory (#1331) is built the same way, on the test's jotai: its atoms are the
 // test's (runtime.targets) and its store is the test's store. The domains' lifecycles it records
-// (domainLifecycle.ts) are the real module's, kept per store, so the modules a test loads on one
-// store share them, as the app's modules do.
+// (domainLifecycle.ts), its receivers and its polls are the real modules', kept per store, so the
+// modules a test loads on one store share them, as the app's modules do.
 type Built = Awaited<ReturnType<typeof buildModule>>;
 // What a window shares outside the atoms (state/sessionRegistry.ts, windowContext.ts, uiRefs.ts) is
 // built again for each module that imports it, as store.ts does: each test's store module has its own.
@@ -343,6 +345,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // store, so every module a test loads uses the real ones.
     if (named(name, "polledState")) return polledStateModule;
     if (named(name, "domainLifecycle")) return domainLifecycleModule;
+    if (named(name, "domainReceivers")) return domainReceiversModule;
+    if (named(name, "domainPolls")) return domainPollsModule;
     const state = WINDOW_STATE.find(module => named(name, module));
     if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
     if (named(name, "createDomainStore")) {
@@ -350,6 +354,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
             if (dependency === "jotai") return dependencies.jotai;
             if (named(dependency, "polledState")) return polledStateModule;
             if (named(dependency, "domainLifecycle")) return domainLifecycleModule;
+            if (named(dependency, "domainReceivers")) return domainReceiversModule;
+            if (named(dependency, "domainPolls")) return domainPollsModule;
             throw new Error(`Unexpected dependency: ${dependency}`);
         });
     }

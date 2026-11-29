@@ -1,32 +1,35 @@
-import { atom, useAtom } from "jotai";
-import { useCallback } from "react";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../common/ipcClient.ts";
+import { createDomainStore } from "../state/createDomainStore.ts";
 
 // The first-run setup (#557).
-// notice: whether it may still open by itself at start-up (null: not known yet).
-// opened: it was opened by hand (from the first screen), whatever the notice says.
-// settled: for this run it has been put away, or it will not open by itself. The virtual
-// microphone guide, which may also open by itself, waits for this: one dialog at a time.
-const noticeAtom = atom<boolean | null>(null);
-const openedAtom = atom(false);
-const settledAtom = atom(false);
+export const firstRunSetup = createDomainStore<{ notice: boolean | null; opened: boolean; settled: boolean }>("firstRunSetup", {
+    // Whether it may still open by itself at start-up (null: not known yet).
+    notice: null,
+    // It was opened by hand (from the first screen), whatever the notice says.
+    opened: false,
+    // For this run it has been put away, or it will not open by itself. The virtual microphone
+    // guide, which may also open by itself, waits for this: one dialog at a time.
+    settled: false,
+});
 
-export const useFirstRunSetup = () => {
-    const [notice, setNotice] = useAtom(noticeAtom);
-    const [opened, setOpened] = useAtom(openedAtom);
-    const [settled, setSettled] = useAtom(settledAtom);
-    const { asyncStdoutToPython } = useStdoutToPython();
-
-    const updateNotice = useCallback((value: unknown) => setNotice(value === true), [setNotice]);
-    // Finished, or "do not show again": it does not open by itself any more.
-    const dismissNotice = useCallback(() => {
-        setNotice(false);
-        return asyncStdoutToPython("/set/disable/first_run_setup");
-    }, [setNotice, asyncStdoutToPython]);
-    const openSetup = useCallback(() => setOpened(true), [setOpened]);
-    const closeSetup = useCallback(() => { setOpened(false); setSettled(true); }, [setOpened, setSettled]);
-    const markSettled = useCallback(() => setSettled(true), [setSettled]);
-    const reset = useCallback(() => { setNotice(null); setOpened(false); setSettled(false); }, [setNotice, setOpened, setSettled]);
-
-    return { notice, opened, settled, updateNotice, dismissNotice, openSetup, closeSetup, markSettled, reset };
+const updateNotice = (value: unknown) => firstRunSetup.set("notice", value === true);
+// Finished, or "do not show again": it does not open by itself any more.
+const dismissNotice = () => {
+    firstRunSetup.set("notice", false);
+    return sendCommand("/set/disable/first_run_setup");
 };
+const openSetup = () => firstRunSetup.set("opened", true);
+const closeSetup = () => { firstRunSetup.set("opened", false); firstRunSetup.set("settled", true); };
+const markSettled = () => firstRunSetup.set("settled", true);
+const reset = () => firstRunSetup.reset();
+
+firstRunSetup.receive({
+    "/get/data/first_run_setup": updateNotice,
+    "/set/disable/first_run_setup": updateNotice,
+});
+firstRunSetup.lifecycle({ backendReady: reset });
+
+export const useFirstRunSetup = () => ({
+    notice: firstRunSetup.useValue("notice"), opened: firstRunSetup.useValue("opened"), settled: firstRunSetup.useValue("settled"),
+    updateNotice, dismissNotice, openSetup, closeSetup, markSettled, reset,
+});

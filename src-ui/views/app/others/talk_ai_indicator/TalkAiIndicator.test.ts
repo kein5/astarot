@@ -18,7 +18,7 @@ async function load(context: TestContext) {
     const send = async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; };
     const session = await loadModule<typeof import("../../../../logics/talk_ai/useTalkAiSession.ts")>(
         new URL("../../../../logics/talk_ai/useTalkAiSession.ts", import.meta.url), runtime, {
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+            "../common/ipcClient.ts": { sendCommand: send },
             "./talkAi.ts": talkAi, "./talkView.ts": talkView,
         });
     const module = await loadModule<typeof import("./TalkAiIndicator.tsx")>(new URL("./TalkAiIndicator.tsx", import.meta.url), runtime, {

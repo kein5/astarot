@@ -160,35 +160,36 @@ export const loadBridgeRoutes = async (
     const realtime = { useRealtimeASR: () => feature({ state: {} }) };
     const runtimes = { activeSetupPhases: [], useVcRuntimes: () => feature({ state: { jobs: {} }, pending: false }) };
     // The real hooks below get their own hook slots, on the same store, so a test can read them
-    // without disturbing the routes' render.
+    // without disturbing the routes' render. Their domains register their receivers, lifecycles and
+    // polls on that store (state/), where the routes find them.
     const localRuntime = hooks();
     localRuntime.store = runtime.store;
     const virtualMic = await loadModule<typeof import("../voice/useVirtualMic.ts")>(new URL("../voice/useVirtualMic.ts", import.meta.url), localRuntime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "../common/ipcClient.ts": { sendCommand: send },
         "./virtualMic.ts": virtualMicShapes,
     });
     const firstRunSetup = await loadModule<typeof import("../setup/useFirstRunSetup.ts")>(new URL("../setup/useFirstRunSetup.ts", import.meta.url), localRuntime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "../common/ipcClient.ts": { sendCommand: send },
     });
     // The voice audition (#415): the real hook, which sends what the cards press.
     const sent: [string, unknown][] = [];
     const voiceAudition = await loadModule<typeof import("../voice/useVoiceAudition.ts")>(new URL("../voice/useVoiceAudition.ts", import.meta.url), localRuntime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
         "./voiceAudition.ts": voiceAuditionShapes,
     });
     // The top bar's stop (#937): the real hook, which sends the press and takes its answer.
     const stopVoice = await loadModule<typeof import("../voice/useStopVoice.ts")>(new URL("../voice/useStopVoice.ts", import.meta.url), localRuntime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "../common/ipcClient.ts": { sendCommand: send },
         "./stopVoice.ts": stopVoiceShapes,
     });
     // The GPU check (#288): the real hook.
     const gpuCheck = await loadModule<typeof import("../support/useGpuCheck.ts")>(new URL("../support/useGpuCheck.ts", import.meta.url), localRuntime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "../common/ipcClient.ts": { sendCommand: send },
         "./gpuCheck.ts": gpuCheckShapes,
     });
     // Talk AI (#388): the real hook, which keeps the conversation the routes answer.
     const talkAi = await loadModule<typeof import("../talk_ai/useTalkAiSession.ts")>(new URL("../talk_ai/useTalkAiSession.ts", import.meta.url), localRuntime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "../common/ipcClient.ts": { sendCommand: send },
         "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
     });
     // The requests that wait for their answer, which the routes settle first (ipcClient.ts).

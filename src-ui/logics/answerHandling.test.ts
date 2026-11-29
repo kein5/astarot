@@ -540,10 +540,29 @@ test("a stopped backend settles every request still waiting", async () => {
         call("useTalkAiSession.backendStopped")]);
 });
 
+// A feature's state: its hook's values, or, for a domain that keeps its own polls (state/, #1326),
+// a change of the domain's state.
+type FeatureState = HookValues | ((r: RecordedRoutes) => void);
+const valuesOf = (state: FeatureState): HookValues => typeof state === "function" ? {} : state;
+const enter = (r: RecordedRoutes, state: FeatureState) => {
+    if (typeof state === "function") state(r);
+    else {
+        Object.assign(r.values, state);
+        r.render();
+    }
+};
+// A domain's store as the recorder loaded it (routeRecorder.ts).
+const domainStore = (r: RecordedRoutes, module: string, name: string) => {
+    const store: unknown = r.domains[module]?.[name];
+    const set: unknown = typeof store === "object" && store !== null ? Reflect.get(store, "set") : undefined;
+    assert.ok(typeof set === "function", `${module} ${name}`);
+    return { set: (field: string, value: unknown) => { Reflect.apply(set, store, [field, value]); } };
+};
+
 // The polls the routes keep while a feature is busy: what each asks for, how often, and the states
 // that count as busy. None asks while the backend is stopped, and each stops when its feature is
 // idle again or the routes are gone.
-const POLLS: { poll: string; call: Call; every: number; busy: HookValues[]; idle: HookValues[] }[] = [
+const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; idle: FeatureState[] }[] = [
     { poll: "the voice status", call: call("useVoice.send", "/get/data/voice_status"), every: 1000,
         busy: [{ useVoice: { settings: {}, status: {} } }], idle: [{ useVoice: { settings: null, status: {} } }] },
     { poll: "the speech servers", call: call("useSpeechServers.send", "/get/data/speech_server_state"), every: 500,
@@ -571,12 +590,12 @@ const POLLS: { poll: string; call: Call; every: number; busy: HookValues[]; idle
             { useVcRuntimes: { state: { jobs: {} }, pending: true } },
         ],
         idle: [{ useVcRuntimes: { state: { jobs: { a: { phase: "done" } } }, pending: false } }] },
-    { poll: "the playing audition", call: call("useVoiceAudition.poll"), every: 300,
-        busy: [{ useVoiceAudition: { audition: { phase: "playing" } } }],
-        idle: [{ useVoiceAudition: { audition: { phase: "ended" } } }] },
-    { poll: "the running GPU check", call: call("useGpuCheck.poll"), every: 1000,
-        busy: [{ useGpuCheck: { check: { phase: "running" } } }],
-        idle: [{ useGpuCheck: { check: { phase: "idle" } } }] },
+    { poll: "the playing audition", call: call("ipcClient.sendCommand", "/get/data/voice_audition_state"), every: 300,
+        busy: [r => domainStore(r, "./voice/useVoiceAudition", "voiceAudition").set("audition", { phase: "playing" })],
+        idle: [r => domainStore(r, "./voice/useVoiceAudition", "voiceAudition").set("audition", { phase: "ended" })] },
+    { poll: "the running GPU check", call: call("ipcClient.sendCommand", "/get/data/gpu_check_state"), every: 1000,
+        busy: [...["pending", "running"].map(phase => (r: RecordedRoutes) => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase }))],
+        idle: [r => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase: "idle" })] },
     { poll: "realtime recognition", call: call("useRealtimeASR.send", "/get/data/realtime_asr_state"), every: 500,
         // A stopping source is polled until it has stopped (#1302).
         busy: [{ useRealtimeASR: { state: { speaker: { requested: false }, mic: { requested: true } } } },
@@ -593,7 +612,8 @@ for (const { poll, call: asked, every, busy, idle } of POLLS) {
     test(`${poll} is asked every ${every} ms while busy, not while the backend is stopped, and not once the routes are gone`, async () => {
         for (const values of busy) {
             fakeTimers();
-            const r = await loadRecordedRoutes({ values });
+            const r = await loadRecordedRoutes({ values: valuesOf(values) });
+            if (typeof values === "function") values(r);
             // The voice status is asked at once as well.
             const first = count(r);
             vi.advanceTimersByTime(every - 1);
@@ -614,17 +634,18 @@ for (const { poll, call: asked, every, busy, idle } of POLLS) {
     test(`${poll} is not asked while idle, and stops when its feature is idle again`, async () => {
         for (const values of idle) {
             fakeTimers();
-            const r = await loadRecordedRoutes({ values });
+            const r = await loadRecordedRoutes({ values: valuesOf(values) });
+            if (typeof values === "function") values(r);
             vi.advanceTimersByTime(20000);
             assert.equal(count(r), 0, JSON.stringify(values));
             vi.useRealTimers();
         }
         fakeTimers();
-        const r = await loadRecordedRoutes({ values: busy[0] });
+        const r = await loadRecordedRoutes({ values: valuesOf(busy[0]) });
+        if (typeof busy[0] === "function") busy[0](r);
         vi.advanceTimersByTime(every);
         const asked = count(r);
-        Object.assign(r.values, idle[0]);
-        r.render();
+        enter(r, idle[0]);
         vi.advanceTimersByTime(every * 3);
         assert.equal(count(r), asked);
     });
