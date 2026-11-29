@@ -75,7 +75,7 @@ class TestBadgesTests(unittest.TestCase):
         badge, split = subject.parse_ui_metrics(cov, vitest)
         self.assertEqual(badge, {
             "schemaVersion": 1,
-            "label": "UI line coverage",
+            "label": "ui line coverage",
             "message": "83.2%",
             "color": "brightgreen",
         })
@@ -96,7 +96,7 @@ class TestBadgesTests(unittest.TestCase):
         badge, summary = subject.parse_rust_coverage(raw)
         self.assertEqual(badge, {
             "schemaVersion": 1,
-            "label": "Rust line coverage",
+            "label": "rust line coverage",
             "message": "79.9%",
             "color": "green",
         })
