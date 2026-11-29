@@ -26,14 +26,13 @@ const showMain = () => invoke("companion_show_main").catch(error => console.erro
 // menu and the panel, runs what the tray and the panel ask for (a switch, start or stop
 // recognition, quit), puts the main window away in the tray when it is closed, and brings it
 // forward when it needs the user (a dialog, the recognition consent, the translation model's
-// review). While the hexagram is on it also starts it and runs what it asks for.
+// review). While the hexagram is on it also runs what it asks for. The hexagram itself follows its
+// setting as the core holds it: the shell turns it on and off (src-tauri/src/companion.rs, #1352).
 export const CompanionController = () => {
     const { t, i18n } = useI18n();
-    // The hexagram's switch (TRAY_COMPANION_HEXAGRAM, src-tauri/src/companion.rs): on only once the
-    // backend has said so. The tray icon and the panel do not depend on it.
-    const { currentTrayCompanionHexagram, currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
+    // The hexagram's edge, monitor and hint, which the tray, the panel and the hexagram save here.
+    const { currentTrayCompanionEdge: edge, setTrayCompanionEdge, currentTrayCompanionMonitor: monitor,
         setTrayCompanionMonitor, currentTrayCompanionWheelHintShown: hinted, setTrayCompanionWheelHintShown } = useTrayCompanion();
-    const on = currentTrayCompanionHexagram.data === true;
     const { currentTheme } = useAppearance();
     const savedTheme = JSON.stringify(currentTheme?.data ?? null);
     // The saved phrases the panel offers (#445), while their experimental feature is on: their words
@@ -93,7 +92,6 @@ export const CompanionController = () => {
     const asked = useRef<{ at: number; feature: Feature; was: unknown } | null>(null);
     const latest = useRef({ main, asyncQuitApp, setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown, refuse, switchState });
     latest.current = { main, asyncQuitApp, setTrayCompanionEdge, setTrayCompanionMonitor, setTrayCompanionWheelHintShown, refuse, switchState };
-    const wasOn = useRef(false);
 
     // The engine's refusal (VRChat not running, a language the chat reading cannot read) is an
     // error notice in the main window, which may be away in the tray. It comes forward with it.
@@ -124,15 +122,6 @@ export const CompanionController = () => {
         return () => { delete windowContext.companion_hide; };
     }, []);
 
-    useEffect(() => {
-        if (on) {
-            wasOn.current = true;
-            invoke("companion_set", { enabled: true }).catch(error => console.error("Tray companion could not start", error));
-        } else if (wasOn.current) {
-            wasOn.current = false;
-            invoke("companion_set", { enabled: false }).catch(error => console.error("Tray companion could not stop", error));
-        }
-    }, [on]);
 
     // The tray and the panel ask in every run; the hexagram only while it is on. The actions are
     // run with the state when they have been taken, not when they were announced.

@@ -129,7 +129,7 @@ test("while the overlay feature is off it only serves the app's tray icon", asyn
     assert.deepEqual(s.toggles, ["mic"]);
     s.listener("companion-quit")();
     assert.equal(s.state.quits, 1);
-    // Nothing of the overlay is started.
+    // The main window does not switch the hexagram: the shell follows its setting (#1352).
     assert.deepEqual(s.of("companion_set"), []);
     assert.deepEqual(s.of("companion_show_main"), []);
 });
@@ -154,9 +154,10 @@ test("a dialog or a consent brings the main window forward from the tray, even w
     assert.equal(s.of("companion_show_main").length, 1);
 });
 
-test("turned on, it starts the overlay, reports the switches and runs what the tray and the panel ask", async context => {
+test("turned on, it reports the switches and runs what the tray and the panel ask", async context => {
     const s = await setup(context, { on: true });
-    assert.deepEqual(s.of("companion_set"), [{ enabled: true }]);
+    // The shell turns the hexagram on from its setting (#1352).
+    assert.deepEqual(s.of("companion_set"), []);
     await s.hide();
     assert.equal(s.of("companion_hide_main").length, 1);
     assert.equal(s.published().ready, false);
@@ -207,12 +208,12 @@ test("turned on, it starts the overlay, reports the switches and runs what the t
     assert.equal(s.state.quits, 1);
 });
 
-test("turned off again, it stops the overlay once; the window still goes to the tray when closed", async context => {
+test("turned off again, the window still goes to the tray when closed, and the shell turns the hexagram off", async context => {
     const s = await setup(context, { on: true });
     s.state.on = false;
     await s.render();
     await s.render();
-    assert.deepEqual(s.of("companion_set"), [{ enabled: true }, { enabled: false }]);
+    assert.deepEqual(s.of("companion_set"), []);
     assert.equal(typeof s.store.companion_hide, "function");
     // The tray icon stays, and still asks for its own actions.
     assert.ok(s.listeners.has("companion-requested") && s.listeners.has("companion-quit"));
