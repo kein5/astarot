@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { componentName, componentOf, find, findIn, hooks, kitStandIns, loadModule, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { componentName, componentOf, find, findIn, hooks, kitStandIns, nodesIn, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { loadCatalogPage } from "../../../../../../logics/test/catalogPages.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import * as modelHardwareAdvice from "../../../../../../logics/voice/modelHardwareAdvice.ts";
@@ -76,7 +77,7 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
     const runtime = { ...base, api: { ...base.api, useState: recordedState } };
     context.onTestFinished(() => runtime.unmount());
     const t = translator(options.missing);
-    const module = await loadModule<typeof import("./ModelDownloads.tsx")>(new URL("./ModelDownloads.tsx", import.meta.url), runtime, {
+    const imports: Record<string, unknown> = {
         "@useI18n": { useI18n: () => options.i18n === null ? { t } : { t, i18n: options.i18n ?? { language: "en" } } },
         // The uses chosen, which the models recommended follow (#1514).
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: options.presets ?? null } }) },
@@ -107,7 +108,9 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
         "./VoiceAudition": { AuditionButton: "audition-button", AuditionNote: "audition-note" },
         "./InputChoice": { InputChoice: "input-choice" },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
-    });
+    };
+    // With the cards and the review the catalogs share (catalogCard.tsx), on the same stand-ins.
+    const module = await loadCatalogPage<typeof import("./ModelDownloads.tsx")>(new URL("./ModelDownloads.tsx", import.meta.url), runtime, imports);
     type Props = Parameters<typeof module.ModelDownloads>[0];
     let props: Props = { targets: ["asr"] };
     // Draws the page with these props (kept for the next drawing), as React would after a change.
@@ -452,10 +455,12 @@ test("the facts list the languages, the size, the hardware, the memory a transla
     assert.deepEqual(facts(model("x", { profile: { ...profile, tier: null, memory_bytes: null, cpu: "absent", gpu: "absent" } })).map(row => row[0]),
         ["model_catalog.languages", "model_catalog.size", "model_catalog.terms"]);
     assert.equal(facts(model("x", { profile: { ...profile, tier: null, memory_bytes: Number.NaN, cpu: "fast", gpu: "absent" } }))[2][1], "model_catalog.cpu.fast");
-    // A file under 0.01 GiB in MiB. Without a profile, the speech engine's languages; without either, none.
+    // A small file in MiB. Without a profile, the speech engine's languages; without either, none.
     assert.deepEqual(facts(model("x", { total_bytes: 5 * 1048576, speech: { name: "x", label: "X", type: "f16", default: false, languages: ["ko"] } })),
         [["model_catalog.languages", "Korean"], ["model_catalog.size", "5.0 MiB"], ["model_catalog.terms", "Maker · MIT"]]);
-    assert.equal(facts(model("x", { total_bytes: 0.01 * GiB }))[0][1], "0.01 GiB");
+    // Under 0.05 GiB in MiB, as chat reading's models (catalogCard.tsx); from it, in GiB.
+    assert.equal(facts(model("x", { total_bytes: 0.01 * GiB }))[0][1], "10.2 MiB");
+    assert.equal(facts(model("x", { total_bytes: 0.05 * GiB }))[0][1], "0.05 GiB");
     assert.deepEqual(facts(model("x")).map(row => row[0]), ["model_catalog.size", "model_catalog.terms"]);
     // Thirteen languages: the first twelve and how many more.
     const codes = ["ja", "en", "ko", "fr", "de", "es", "it", "pt", "ru", "zh", "ar", "hi", "th"];
@@ -685,11 +690,13 @@ test("the review shows what the download is, where it goes and what it needs, an
     // do are in the breakdown, closed (#1266).
     const fold = findIn(header, node => node.type === "fold");
     assert.deepEqual([fold.props.summary, fold.props.size, fold.props.open], ["model_downloads.breakdown", "link", undefined]);
-    assert.deepEqual(texts(fold, "p"), [`model_downloads.provider {"provider":"Maker"}`, "model_downloads.source: org/repo",
-        "model_downloads.license_links:  model_downloads.model_card  LICENSE-MIT  CC-BY-NC-4.0 (2) ", "model_downloads.destination: models/asr", "model_downloads.no_start"]);
+    // Every place the files come from, the model's own by its repository; a license page by the
+    // license's name (catalogCard.tsx, as chat reading's review).
+    assert.deepEqual(texts(fold, "p"), [`model_downloads.provider {"provider":"Maker"}`, "model_downloads.source:  org/repo ",
+        "model_downloads.license_links:  model_downloads.model_card  LICENSE-MIT  CC-BY-NC-4.0 ", "model_downloads.destination: models/asr", "model_downloads.no_start"]);
     assert.deepEqual(lines.slice(3), texts(fold, "p"), "nothing else follows the breakdown");
     assert.deepEqual(texts(fold, "li"), [`model.gguf · model_downloads.exact_bytes {"bytes":"1,073,741,824"} (1.00 GiB)`,
-        `vocab.json · model_downloads.exact_bytes {"bytes":"2,048"} (0.00 GiB)`]);
+        `vocab.json · model_downloads.exact_bytes {"bytes":"2,048"} (2.0 KiB)`]);
     assert.deepEqual(ofType(dialog, "code").map(node => [textOf(node), node.props.style]), [["models/asr", { overflowWrap: "anywhere" }]]);
     // Each restriction is a note, and a box of its own that points to it.
     const notes = named(dialog, "RestrictionNote").map(node => node.props);
@@ -1188,8 +1195,9 @@ test("a ready download can be applied when the page sets no block, and a failed 
     assert.equal(texts(card, "p").some(line => line.startsWith("model_downloads.blocked")), false);
     p.downloads.state = { observation_id: "2", jobs: { m: { job_id: "j", phase: "failed", error_code: "disk_full" } } };
     card = cardNamed(p.draw(), "Model");
-    const box = findIn(card, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === "readout"));
-    assert.deepEqual([box.props.children].flat().filter(child => treeNode(child) !== null).map(child => treeNode(child)?.type), ["readout", "p"]);
+    // The download's parts are the catalogs' (catalogCard.tsx's jobProgress, a list among the box's children).
+    const box = findIn(card, node => node.type === "div" && [node.props.children].flat(2).some(child => treeNode(child)?.type === "readout"));
+    assert.deepEqual([box.props.children].flat(2).filter(child => treeNode(child) !== null).map(child => treeNode(child)?.type), ["readout", "p"]);
     assert.equal(texts(card, "p").includes("model_downloads.apply_hint"), false);
 });
 

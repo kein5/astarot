@@ -12,6 +12,7 @@ import { translatorName } from "./main/translatorLabel.ts";
 import { flush, loadBridgeRoutes, noticeText, settingAtom } from "./test/bridgeHarness.ts";
 import type { Notice } from "./test/bridgeHarness.ts";
 import { hooks, loadModule } from "./test/hookHarness.ts";
+import { recordedSwitches } from "./test/mainSwitches.ts";
 import { branchAt, localeAt, readLocale, textAt } from "./test/locales.ts";
 import type { AtomState, NotificationOptions } from "./store.ts";
 
@@ -318,8 +319,8 @@ const loadEnglishRoutes = async (resources: Resource = { en: { translation: read
         useVolume: recorder("updateMicThresholdCheckStatus", "updateSpeakerThresholdCheckStatus"),
         useLLMConnection: recorder("updateIsLMStudioConnected", "updateIsOllamaConnected"),
     }), i18n, {
-        main: { useMainFunction: recorder("updateTranslationStatus", "updateTranscriptionSendStatus", "updateTranscriptionReceiveStatus",
-            "updateOcrCaptureStatus", "setOcrCapture") },
+        // The main switches by the catalog's id (#1580), each press noted under its atom's name.
+        main: { useMainFunction: () => ({ switches: recordedSwitches((name, value) => calls.push([name, value])) }) },
         errors: { "./configs/cloudTranscription": cloudTranscription, "./ui_configs": uiConfigs },
     });
     // A 400 answer: the code, the core's English message (never shown where the UI has its own words)
@@ -615,24 +616,21 @@ test("a model whose language was reset names the model and the languages, and st
 
 test("a local translation model's license: the refused choice goes back, and the notices name the model", async () => {
     const { s, t, refuse, setting } = await loadEnglishRoutes();
+    // The weights have no download of their own to undo since #1052: their list stays as it was.
+    const weights = [{ id: "nllb_600M", is_downloaded: false }, { id: "m2m100_1_2B", is_downloaded: true }];
+    s.runtime.store.set(setting("CTranslate2WeightTypeStatus"), { state: "ok", data: weights });
     s.runtime.store.set(setting("SelectedCTranslate2WeightType"), { state: "pending", data: "nllb_600M" });
     refuse("/set/data/selected_ctranslate2_weight_type", "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED", { weight_type: "nllb_600M", selected: "m2m100_418M" });
     assert.deepEqual(s.runtime.store.get(setting("SelectedCTranslate2WeightType")), { state: "ok", data: "m2m100_418M" });
-    // A download refused for its license: only that model stops waiting.
-    const waiting = { is_pending: true, progress: 40 };
-    s.runtime.store.set(setting("CTranslate2WeightTypeStatus"), { state: "ok", data: [{ id: "nllb_600M", ...waiting }, { id: "m2m100_1_2B", ...waiting }] });
-    refuse("/run/download_ctranslate2_weight", "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED", { weight_type: "nllb_600M" });
-    assert.deepEqual(s.runtime.store.get(setting("CTranslate2WeightTypeStatus")).data,
-        [{ id: "nllb_600M", is_pending: false, progress: null }, { id: "m2m100_1_2B", ...waiting }]);
+    assert.deepEqual(s.runtime.store.get(setting("CTranslate2WeightTypeStatus")), { state: "ok", data: weights });
     refuse("/run/ctranslate2_license_notice", "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", { weight_type: "nllb_600M", license: "CC-BY-NC-4.0" });
     const name = translatorName("nllb_600M", null, t);
     assert.deepEqual(s.notices, [
         { type: "warning", key: t("common_error.ctranslate2_license_consent_required", { weight_type: name }), options: { category_id: "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" } },
-        { type: "warning", key: t("common_error.ctranslate2_license_consent_required", { weight_type: name }), options: { category_id: "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" } },
         { type: "warning", key: t("config_page.translation.ctranslate2_weight_type.non_commercial_notice", { weight_type: name, license: "CC-BY-NC-4.0" }),
             options: { category_id: "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", hide_duration: null } },
     ]);
-    assert.match(String(s.notices[2]?.key), /CC-BY-NC-4\.0/);
+    assert.match(String(s.notices[1]?.key), /CC-BY-NC-4\.0/);
 });
 
 for (const language of ["en", "ja"]) test(`${language}: a retired translation model names the old and the new model when the notice is drawn`, async () => {
@@ -690,7 +688,7 @@ const loadWindowErrors = async (view: boolean | undefined) => {
             showNotification_Error: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "error", key, options }),
             showNotification_Warning: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "warning", key, options }) }),
             useVolume: hook(), useLLMConnection: hook(), useIsSoftwareUpdating: hook() },
-        "@logics_main": { useMainFunction: hook({ updateOcrCaptureStatus: record("updateOcrCaptureStatus"), setOcrCapture: record("setOcrCapture") }) },
+        "@logics_main": { useMainFunction: hook({ switches: recordedSwitches((name, value) => record(name)(value)) }) },
         "@logics_configs": { useTranscription: hook(), useTranslation: hook(), useOthers: hook(), useOcr: hook(), useAdvancedSettings: hook(),
             useOcrSharedWindow: hook({ restore: async () => { calls.push(["restore", null]); return true; } }),
             ocrStartErrorKey: () => null, ocrShouldRestoreSharedWindow: (code: unknown) => code === "OCR_DISABLED_WINDOW_NOT_FOUND" },

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, kitStandIns } from "../test/hookHarness.ts";
+import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 import { localeAt, readLocale, textAt } from "../test/locales.ts";
 import * as languageNames from "../common/languageNames.ts";
@@ -61,7 +62,7 @@ async function dialog(context: TestContext, entry: object, state: object = { job
     const runtime = hooks(), sent: [string, unknown][] = [];
     const downloads = { catalog: { models: [entry], catalog_version: "reviewed-catalog", kinds: CORE_MODEL_KINDS }, state, hardware: {},
         ensureHardware: () => {}, send: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) };
-    const { ModelDownloads } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), runtime, {
+    const { ModelDownloads } = await loadCatalogPage<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": {},
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },

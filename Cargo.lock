@@ -155,6 +155,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
+ "toml 1.2.1+spec-1.1.0",
  "webkit2gtk",
  "webview2-com",
  "windows",
@@ -195,6 +196,7 @@ dependencies = [
  "libc",
  "pipewire",
  "serde_json",
+ "toml 1.2.1+spec-1.1.0",
  "windows",
  "windows-core",
 ]
@@ -234,6 +236,7 @@ dependencies = [
  "astarot-translation",
  "astarot-tts",
  "astarot-voice-conversion",
+ "astarot-voicevox",
  "astarot-vr-overlay",
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -358,6 +361,7 @@ dependencies = [
  "astarot-ops",
  "serde_json",
  "sha2 0.11.1",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
@@ -368,6 +372,7 @@ dependencies = [
  "base64 0.23.1",
  "proptest",
  "serde_json",
+ "toml 1.2.1+spec-1.1.0",
  "tungstenite",
 ]
 
@@ -428,6 +433,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-ops",
+ "astarot-voicevox",
  "crc32fast",
  "flate2",
  "libc",

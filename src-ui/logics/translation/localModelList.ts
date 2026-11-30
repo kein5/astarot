@@ -3,7 +3,7 @@
 // and the built-in models the download catalog offers. A built-in model the catalog does not
 // offer has nothing to do there, except the selected one: the line above the list names it,
 // so it stays, marked as one that cannot be downloaded yet.
-import { downloadProgress, translationDownloadable, type TranslationCatalog } from "../main/setupNeeds.ts";
+import { translationDownloadable, type TranslationCatalog } from "../main/setupNeeds.ts";
 import { isUsersWeight } from "./translationCatalog.ts";
 
 // A row of the weight list (CTranslate2WeightTypeStatus), as far as it is read here.
@@ -31,8 +31,7 @@ export function localModelList<T extends LocalWeight>(rows: readonly T[] | null 
     const all = rows ?? [];
     // null while the catalog is unknown: such a row is not listed yet, and not marked either.
     const offered = (row: T): boolean | null => usersModel(row) ? null : translationDownloadable(catalog, row.id);
-    const listed = all.filter(row => usersModel(row) || row.is_downloaded === true || row.id === selected
-        || offered(row) === true || downloadProgress(row) !== null);
+    const listed = all.filter(row => usersModel(row) || row.is_downloaded === true || row.id === selected || offered(row) === true);
     const marked = listed.map(row => offered(row) === false ? { ...row, download_unavailable: true as const } : row);
     const usable = all.some(row => row.id === selected && row.is_downloaded === true);
     const anyOffered = all.some(row => offered(row) === true);

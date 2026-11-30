@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, unchecked, kitStandIns } from "../test/hookHarness.ts";
+import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
 import { loadBridgeRoutes } from "../test/bridgeHarness.ts";
 import * as polledState from "../common/polledState.ts";
@@ -142,7 +143,7 @@ const loadHeading = (runtime: HookRuntime) => loadModule<typeof import("../../vi
 // (a key and its options), for a test that reads them.
 const counted = { "@useI18n": { useI18n: () => ({ i18n: { language: "en" },
     t: (key: string | string[], options?: object) => `${[key].flat()[0]}${options && !("defaultValue" in options) ? `:${JSON.stringify(options)}` : ""}` }) } };
-const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints = false, layout = "list", words: object = {}) => loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), ui, {
+const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints = false, layout = "list", words: object = {}) => loadCatalogPage<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), ui, {
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/plugin-opener": {},
     "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },

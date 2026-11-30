@@ -17,10 +17,10 @@ test("a feature is on only where it is listed and the backend's object says true
         assert.equal(enabled(values, "first_trial"), false, String(typeof values === "function" ? "a function" : JSON.stringify(values)));
     }
     assert.equal(enabled({ unknown: true }, "unknown"), false, "a feature that is not listed is never on");
-    // The real list: the saved phrases (#445) are on trial; the graduated features are not features
+    // The real list: the saved phrases (#445) and the proxy conversation (#1563) are on trial; the graduated features are not features
     // here any more. The tray companion (#355) is always on, with its hexagram as the setting
     // TRAY_COMPANION_HEXAGRAM; Talk AI (#388) has no switch.
-    assert.deepEqual(features.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }]);
+    assert.deepEqual(features.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }, { id: "talk_ai_proxy" }]);
     for (const id of ["tray_companion", "talk_ai"]) {
         assert.equal(features.isExperimentalFeatureEnabled({ [id]: true }, id), false, id);
         assert.equal(features.isExperimentalFeatureId(id), false, id);
@@ -53,4 +53,5 @@ test("the UI's experimental features are the core's", async () => {
     const core = [...listed[1].matchAll(/"(\w+)"/g)].map(match => match[1]);
     assert.deepEqual(features.EXPERIMENTAL_FEATURES.map(feature => feature.id), core);
     assert.ok(core.includes("saved_phrases"), "#445 is an experimental feature");
+    assert.ok(core.includes("talk_ai_proxy"), "#1563 is an experimental feature");
 });

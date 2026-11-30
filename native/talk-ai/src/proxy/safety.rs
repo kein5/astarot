@@ -95,7 +95,9 @@ pub fn has_contact(text: &str) -> bool {
     const DOMAINS: [&str; 12] = [".com", ".net", ".org", ".jp", ".io", ".gg", ".me", ".xyz", ".dev", ".app", ".ly", ".co"];
     let words = lower.split(|c: char| c.is_whitespace() || matches!(c, '、' | '。' | '「' | '」' | '(' | ')'));
     for word in words {
-        if word.contains('@') && word.split_once('@').is_some_and(|(name, host)| !name.is_empty() && host.contains('.')) {
+        // Any `@` with a name before it and a dotted host after it, not only the first: in
+        // `@name@host.social` the first `@` has no name, the second has.
+        if word.match_indices('@').any(|(at, _)| at > 0 && word[at..].contains('.')) {
             return true;
         }
         let word = word.trim_end_matches(['.', ',', '!', '?']);
@@ -136,13 +138,7 @@ pub fn check_reply(text: &str, blocked_words: &[String]) -> Result<String, Block
     if text.is_empty() {
         return Err(Blocked::Empty);
     }
-    if has_contact(text) {
-        return Err(Blocked::Contact);
-    }
-    let lower = text.to_lowercase();
-    if blocked_words.iter().map(|word| word.trim().to_lowercase()).any(|word| !word.is_empty() && lower.contains(&word)) {
-        return Err(Blocked::Word);
-    }
+    screen(text, blocked_words)?;
     let limit = if is_japanese(text) { MAX_CHARS_JAPANESE } else { MAX_CHARS_OTHER };
     let mut answer = String::new();
     for sentence in sentences(text).into_iter().take(MAX_SENTENCES) {
@@ -161,7 +157,23 @@ pub fn check_reply(text: &str, blocked_words: &[String]) -> Result<String, Block
     if answer.is_empty() {
         return Err(Blocked::TooLong);
     }
+    // What is spoken is checked too: joining the sentences can make a link or an address that the
+    // text as written did not have, by putting a space in (`a.co!b` becomes `a.co! b`) or, in
+    // Japanese, by taking one out (`? @.ー` becomes `?@.ー`).
+    screen(&answer, blocked_words)?;
     Ok(answer)
+}
+
+/// The checks on a text's content: no contact and none of the blocked words.
+fn screen(text: &str, blocked_words: &[String]) -> Result<(), Blocked> {
+    if has_contact(text) {
+        return Err(Blocked::Contact);
+    }
+    let lower = text.to_lowercase();
+    if blocked_words.iter().map(|word| word.trim().to_lowercase()).any(|word| !word.is_empty() && lower.contains(&word)) {
+        return Err(Blocked::Word);
+    }
+    Ok(())
 }
 
 /// The spoken notice put before the first answer of a conversation (★1 (a)): an AI answers for
@@ -233,12 +245,12 @@ mod tests {
 
     #[test]
     fn an_answer_is_cut_to_two_sentences_within_the_length() {
-        assert_eq!(check_reply("  Kei is away. Back soon. Want to leave a message? ", &[]).unwrap(), "Kei is away. Back soon.");
-        assert_eq!(check_reply("けいは席を外しています。すぐ戻ります！伝言しますか？", &[]).unwrap(), "けいは席を外しています。すぐ戻ります！");
+        assert_eq!(check_reply("  Mio is away. Back soon. Want to leave a message? ", &[]).unwrap(), "Mio is away. Back soon.");
+        assert_eq!(check_reply("みおは席を外しています。すぐ戻ります！伝言しますか？", &[]).unwrap(), "みおは席を外しています。すぐ戻ります！");
         assert_eq!(check_reply("No mark at the end", &[]).unwrap(), "No mark at the end");
         // A second sentence that would pass the limit is left out.
-        let long_second = format!("Kei is away. {}.", "a".repeat(MAX_CHARS_OTHER));
-        assert_eq!(check_reply(&long_second, &[]).unwrap(), "Kei is away.");
+        let long_second = format!("Mio is away. {}.", "a".repeat(MAX_CHARS_OTHER));
+        assert_eq!(check_reply(&long_second, &[]).unwrap(), "Mio is away.");
         // A first sentence past the limit is not spoken at all.
         assert_eq!(check_reply(&"あ".repeat(MAX_CHARS_JAPANESE + 1), &[]), Err(Blocked::TooLong));
         assert_eq!(check_reply(&"a".repeat(MAX_CHARS_OTHER), &[]).unwrap().len(), MAX_CHARS_OTHER);
@@ -253,7 +265,7 @@ mod tests {
             "See https://example.com",
             "go to www.example.org now",
             "join discord.gg/abc",
-            "mail kei@example.com",
+            "mail mio@example.com",
             "call 090-1234-5678",
             "call ０９０１２３４５６７８",
             "+81 90 1234 5678",
@@ -262,7 +274,7 @@ mod tests {
         ] {
             assert_eq!(check_reply(contact, &[]), Err(Blocked::Contact), "{contact}");
         }
-        for fine in ["Back at 9.", "I have 3 cats and 12 dogs.", "けいは10分くらいで戻ります。", "e.g. later", "Kei said hi."] {
+        for fine in ["Back at 9.", "I have 3 cats and 12 dogs.", "みおは10分くらいで戻ります。", "e.g. later", "Mio said hi."] {
             assert!(check_reply(fine, &[]).is_ok(), "{fine}");
         }
     }
@@ -276,8 +288,8 @@ mod tests {
 
     #[test]
     fn the_notice_and_the_deferral_follow_the_language() {
-        assert_eq!(notice(true, Some("けい")), "けいの代理のAIです。");
-        assert_eq!(notice(false, Some("Kei")), "This is Kei's AI stand-in.");
+        assert_eq!(notice(true, Some("みお")), "みおの代理のAIです。");
+        assert_eq!(notice(false, Some("Mio")), "This is Mio's AI stand-in.");
         assert_eq!(notice(false, Some("  ")), "This is an AI stand-in.");
         assert_eq!(notice(true, None), "代理のAIです。");
         assert!(is_japanese(deferral(true)) && !is_japanese(deferral(false)));
@@ -301,6 +313,27 @@ mod tests {
         assert!(budget.allows(600_001));
     }
 
+    /// Found by `what_passes_is_bounded` in the CI of #1613: `@?0@.` passed as written, because
+    /// only its first `@` (with no name before it) was looked at, and was spoken as `@? 0@.`,
+    /// where `0@.` is an address.
+    #[test]
+    fn an_address_after_another_at_sign_or_made_by_the_join_is_not_spoken() {
+        for contact in ["@?0@.", "@someone@mastodon.social", "write to @desk@example.social"] {
+            assert!(has_contact(contact), "{contact}");
+            assert_eq!(check_reply(contact, &[]), Err(Blocked::Contact), "{contact}");
+        }
+        // No contact as written, but one as spoken: the join puts a space in (the domain no
+        // longer runs on into a word) or, in Japanese, takes one out (`?` becomes the name).
+        for joined in ["a.co!b", "? @.ー", "a@? ー."] {
+            assert!(!has_contact(joined), "{joined}");
+            assert_eq!(check_reply(joined, &[]), Err(Blocked::Contact), "{joined}");
+        }
+        // An `@` with nothing dotted after it is still fine.
+        for fine in ["@everyone hi", "meet @ 9", "a@b"] {
+            assert!(!has_contact(fine), "{fine}");
+        }
+    }
+
     proptest! {
         /// Whatever the model writes, what may be spoken is short and has no contact.
         #[test]
@@ -310,6 +343,15 @@ mod tests {
                 prop_assert!(answer.chars().count() <= limit);
                 prop_assert!(!answer.trim().is_empty());
                 prop_assert!(!has_contact(&answer));
+            }
+        }
+
+        /// The same, from the characters links, addresses and numbers are made of, which the
+        /// general text above seldom puts together.
+        #[test]
+        fn what_passes_is_bounded_near_contacts(text in "[a-z0-9@.,!?:/()+# 。、ー-]{0,60}") {
+            if let Ok(answer) = check_reply(&text, &[]) {
+                prop_assert!(!has_contact(&answer), "{answer:?}");
             }
         }
 

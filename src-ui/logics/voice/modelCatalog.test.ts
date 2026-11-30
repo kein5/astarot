@@ -111,7 +111,7 @@ test("the kinds are the core's: its voices, the files of one's own models, and n
 
 test("every catalog group a settings page shows has its heading and help in en and ja", async () => {
     // SpeechServers (japanese, multilingual, asr, vad, diarization), DirectVoiceSettings (rvc),
-    // LegacyModelDownloadDialog (translation), and the speech engines group.
+    // TranslationModelReviewDialog (translation), and the speech engines group.
     const groups = ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", "translation", "engines"];
     for (const language of ["en", "ja"]) {
         const strings = readLocale(language);
