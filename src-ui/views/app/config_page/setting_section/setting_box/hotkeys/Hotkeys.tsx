@@ -12,6 +12,7 @@ import { HintDescriptions } from "../_components/hint/Hint";
 import { Button } from "../../../../../kit/index.ts";
 import { handOverQuickChat, isSettingsWindow, showingHotkeysPage } from "../../../../../../logics/common/settingsWindow.ts";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
+import { FEATURE_SWITCHES, featureHotkeyLabel } from "../../../../../../logics/catalog/index.ts";
 // The hotkeys a conversation cannot wait for, stop and mute, are in sight; the others are set
 // once, in 「詳細設定」, whose line says how many of them have a key (#554).
 // The platforms whose quick chat key gets a note under it: quick_chat_shortcut_platform answers
@@ -22,8 +23,9 @@ const isPlatformNote = (platform: string | null): platform is PlatformNote =>
 
 // Talk AI's (#1501): set once, as the toggles are; none starts a conversation.
 const TALK_AI_HOTKEYS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"];
-const ADVANCED_HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
-    "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc", ...TALK_AI_HOTKEYS];
+// The main switches' keys, in the main window's order, each named like its switch (the catalog, #1580).
+const SWITCH_HOTKEYS = FEATURE_SWITCHES.flatMap(feature => feature.hotkey ? [{ feature, hotkey: feature.hotkey }] : []);
+const ADVANCED_HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", ...SWITCH_HOTKEYS.map(({ hotkey }) => hotkey.id), ...TALK_AI_HOTKEYS];
 
 export const Hotkeys = () => {
     const { t } = useI18n();
@@ -149,31 +151,12 @@ const ToggleHotkeysContainer = () => {
                 state={currentHotkeys.state}
                 setHotkeys={setHotkeys}
             />
-            <HotkeysEntryContainer
-                label={t("config_page.hotkeys.toggle_translation.label", {translation: t("main_page.translation")})}
-                hotkey_id="toggle_translation"
-                value={currentHotkeys.data}
-                state={currentHotkeys.state}
-                setHotkeys={setHotkeys}
-            />
-            <HotkeysEntryContainer
-                label={t("config_page.hotkeys.toggle_transcription_send.label", {transcription_send: t("main_page.transcription_send")})}
-                hotkey_id="toggle_transcription_send"
-                value={currentHotkeys.data}
-                state={currentHotkeys.state}
-                setHotkeys={setHotkeys}
-            />
-            <HotkeysEntryContainer
-                label={t("config_page.hotkeys.toggle_transcription_receive.label", {transcription_receive: t("main_page.transcription_receive")})}
-                hotkey_id="toggle_transcription_receive"
-                value={currentHotkeys.data}
-                state={currentHotkeys.state}
-                setHotkeys={setHotkeys}
-            />
-            {/* The voice switches, named like the main page's. */}
-            {[["toggle_tts", "main_page.tts"], ["toggle_rvc", "main_page.rvc"]].map(([hotkey_id, name]) =>
-                <HotkeysEntryContainer key={hotkey_id} label={t("config_page.hotkeys.toggle_voice_switch.label", { name: t(name) })}
-                    hotkey_id={hotkey_id} value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />)}
+            {/* The main switches, each named like the main page's (the catalog's hotkeys). */}
+            {SWITCH_HOTKEYS.map(({ feature, hotkey }) => {
+                const label = featureHotkeyLabel(hotkey, feature.id);
+                return <HotkeysEntryContainer key={hotkey.id} label={t(label.key, { [label.name]: t(label.nameKey) })}
+                    hotkey_id={hotkey.id} value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />;
+            })}
         </div>
     );
 };

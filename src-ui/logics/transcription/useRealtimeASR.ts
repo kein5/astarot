@@ -1,5 +1,5 @@
 import { getDefaultStore } from "jotai";
-import { Atom_MessageLogs, Atom_TranscriptionReceiveStatus, Atom_TranscriptionSendStatus } from "@store";
+import { Atom_MessageLogs, Atom_SwitchStates } from "@store";
 import { sendOrRequest } from "../common/ipcClient.ts";
 import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
@@ -209,10 +209,10 @@ realtimeASR.lifecycle({ backendStopped, backendReady: ready });
 // that stops the captions (another server, another model) left "Stopping captions" for good.
 // Also while Mic input's or Listening's switch waits for its answer, which may wait for the bundled
 // server the switch starts: the source then says how far that start has come (#1393).
-const switches = [Atom_TranscriptionSendStatus, Atom_TranscriptionReceiveStatus];
-realtimeASR.poll({ every: 500, fields: ["state"], watch: switches, ask: () => send("/get/data/realtime_asr_state"),
+const CAPTION_SWITCHES = ["transcription_send", "transcription_receive"] as const;
+realtimeASR.poll({ every: 500, fields: ["state"], watch: [Atom_SwitchStates], ask: () => send("/get/data/realtime_asr_state"),
     busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping"))
-        || switches.some(target => getDefaultStore().get(target).state === "pending") });
+        || CAPTION_SWITCHES.some(id => getDefaultStore().get(Atom_SwitchStates)[id].state === "pending") });
 
 export const useRealtimeASR = () => ({
     settings: realtimeASR.useValue("settings"), state: realtimeASR.useValue("state"), endpoints: realtimeASR.useValue("endpoints"),

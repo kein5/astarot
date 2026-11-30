@@ -14,7 +14,8 @@ import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts"
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
 import { activeSwitchBlock } from "../../../../../logics/main/switchBlocks";
-import { featureSwitch } from "../../../../../logics/catalog/index.ts";
+import { FEATURE_SWITCHES, featureSwitch } from "../../../../../logics/catalog/index.ts";
+import type { FeatureSwitchId } from "../../../../../logics/catalog/index.ts";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady } from "@logics_common";
 import { useIsStartingUp } from "../../startupContext";
@@ -40,6 +41,15 @@ import { BlockedSwitchDialog } from "./BlockedSwitchDialog";
 import type { SwitchBlock } from "../../../../../logics/main/switchBlocks";
 
 type SvgComponent = ComponentType<SVGProps<SVGSVGElement>>;
+
+// The switches the voice controls turn (logics/voice/useVoiceControls.ts).
+type VoiceFeatureId = Extract<(typeof FEATURE_SWITCHES)[number], { readonly toggle: null }>["id"];
+// Each switch's icon (the catalog's switches, #1580): a switch added there does not compile until
+// it has one.
+const SWITCH_ICONS: Readonly<Record<FeatureSwitchId, SvgComponent>> = {
+    translation: TranslationSvg, transcription_send: MicSvg, transcription_receive: HeadphonesSvg, ocr: ChatTranscribeSvg,
+    tts: TtsSpeakerSvg, rvc: VoiceConversionSvg,
+};
 
 // A switch's state as the row draws it: on, and whether a change is on its way.
 export interface SwitchState {
@@ -67,12 +77,7 @@ export const MainFunctionSwitch = () => {
     // While starting, the switches have no state yet: placeholders, not "disconnected".
     const starting = useIsStartingUp();
 
-    const {
-        toggleTranslation, currentTranslationStatus,
-        toggleTranscriptionSend, currentTranscriptionSendStatus,
-        toggleTranscriptionReceive, currentTranscriptionReceiveStatus,
-        toggleOcrCapture, currentOcrCaptureStatus,
-    } = useMainFunction();
+    const { switches } = useMainFunction();
 
 
     // Text to speech and the voice changer: their state and presses are the logic's, the same for the
@@ -92,50 +97,30 @@ export const MainFunctionSwitch = () => {
     const ttsWait = useServerWaitPhase(ttsStage), micWait = useServerWaitPhase(micStage), speakerWait = useServerWaitPhase(speakerStage);
     const waitText = (stage: ServerStage | null, phase: ServerWaitPhase | null) => stage && phase ? serverWaitWords(stage, phase, t) : null;
     const { blocks, prepare } = useSwitchBlocks();
-    const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
-    const switch_items: SwitchItem[] = [
-        {
-            switch_id: "translation",
-            label: t("main_page.translation"),
-            SvgComponent: TranslationSvg,
-            currentState: currentTranslationStatus,
-            toggleFunction: toggleTranslation,
-        },
-        // Pressed while it waits for its server, a caption switch stops the start, as text to
-        // speech's does (useRealtimeASR.ts, cancelCaptionStart).
-        {
-            switch_id: "transcription_send",
-            label: t("main_page.transcription_send"),
-            SvgComponent: MicSvg,
-            currentState: currentTranscriptionSendStatus,
-            toggleFunction: micStage ? () => cancelStart("mic") : toggleTranscriptionSend,
-            cancellable: !!micStage,
-            statusText: waitText(micStage, micWait) ?? captionStatus("mic"),
-            statusWords: captionStatusWords,
-        },
-        {
-            switch_id: "transcription_receive",
-            label: t("main_page.transcription_receive"),
-            SvgComponent: HeadphonesSvg,
-            currentState: currentTranscriptionReceiveStatus,
-            toggleFunction: speakerStage ? () => cancelStart("speaker") : toggleTranscriptionReceive,
-            cancellable: !!speakerStage,
-            statusText: waitText(speakerStage, speakerWait) ?? captionStatus("speaker"),
-            statusWords: captionStatusWords,
-        },
-        {
-            switch_id: "ocr",
-            label: t("main_page.ocr"),
-            SvgComponent: ChatTranscribeSvg,
-            currentState: currentOcrCaptureStatus,
-            toggleFunction: toggleOcrCapture,
-        },
-        { switch_id: "tts", label: ttsName, SvgComponent: TtsSpeakerSvg, toggleFunction: voice.toggleTts, cancellable: true, disabled: !voice.tts.known,
-          statusText: waitText(ttsStage, ttsWait), statusWords: waitWords,
-          currentState: { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" } },
-        { switch_id: "rvc", label: rvcName, SvgComponent: VoiceConversionSvg, toggleFunction: voice.toggleRvc, cancellable: true, disabled: !voice.rvc.known,
-          currentState: { data: voice.rvc.on, state: voice.rvc.pending ? "pending" : "ok" } },
-    ];
+    // The voice switches are the voice controls', which a press may cancel. Text to speech says how
+    // far the start of its server has come (#1393).
+    const voiceRows: Readonly<Record<VoiceFeatureId, Pick<SwitchItem, "currentState" | "toggleFunction" | "cancellable" | "disabled" | "statusText" | "statusWords">>> = {
+        tts: { toggleFunction: voice.toggleTts, cancellable: true, disabled: !voice.tts.known,
+            statusText: waitText(ttsStage, ttsWait), statusWords: waitWords,
+            currentState: { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" } },
+        rvc: { toggleFunction: voice.toggleRvc, cancellable: true, disabled: !voice.rvc.known,
+            currentState: { data: voice.rvc.on, state: voice.rvc.pending ? "pending" : "ok" } },
+    };
+    // The caption switches say how their captions start, and how far the start of their server has
+    // come. Pressed while it waits for its server, a caption switch stops the start, as text to
+    // speech's does (useRealtimeASR.ts, cancelCaptionStart).
+    const captionRows: Partial<Record<FeatureSwitchId, Partial<Pick<SwitchItem, "statusText" | "statusWords" | "toggleFunction" | "cancellable">>>> = {
+        transcription_send: { statusText: waitText(micStage, micWait) ?? captionStatus("mic"), statusWords: captionStatusWords,
+            cancellable: !!micStage, ...(micStage ? { toggleFunction: () => cancelStart("mic") } : {}) },
+        transcription_receive: { statusText: waitText(speakerStage, speakerWait) ?? captionStatus("speaker"), statusWords: captionStatusWords,
+            cancellable: !!speakerStage, ...(speakerStage ? { toggleFunction: () => cancelStart("speaker") } : {}) },
+    };
+    // The rows in the catalog's order: a switch the core turns has its own state and press.
+    const switch_items: SwitchItem[] = FEATURE_SWITCHES.map(feature => ({
+        switch_id: feature.id, label: t(`main_page.${feature.id}`), SvgComponent: SWITCH_ICONS[feature.id],
+        ...(feature.toggle !== null ? { currentState: switches[feature.id].current, toggleFunction: switches[feature.id].toggle } : voiceRows[feature.id]),
+        ...captionRows[feature.id],
+    }));
     // The uses picked in settings choose the switches in sight (usagePresets.ts, #554). A switch
     // that is on, or on its way on or off, always stays: it can always be turned off. The others
     // are under 「ほかの機能」, which shows them all in their usual order; showing them is not

@@ -33,7 +33,8 @@ interface SwitchSetup {
 // A part of the page drawn as React would call it.
 type Part = (props?: unknown) => TreeNode;
 
-const MAIN_FUNCTIONS = ["Translation", "TranscriptionSend", "TranscriptionReceive", "OcrCapture"] as const;
+// The main switches the core turns (the catalog's toggle, #1580).
+const MAIN_FUNCTIONS = ["translation", "transcription_send", "transcription_receive", "ocr"] as const;
 
 const icon = () => null;
 const keydown = (control: TreeNode, key: string, repeat = false) => {
@@ -145,14 +146,14 @@ for (const key of ["Enter", " "]) test(`holding ${JSON.stringify(key)} cannot re
     const b = await loadBridgeStore();
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     const s = await loadSwitches(b);
-    for (const [name, endpoint] of [["Translation", "translation"], ["TranscriptionSend", "transcription_send"],
-        ["TranscriptionReceive", "transcription_receive"], ["OcrCapture", "ocr_capture"]] as const) {
-        const atom = b.stores[`Atom_${name}Status`];
+    for (const [id, endpoint] of [["translation", "translation"], ["transcription_send", "transcription_send"],
+        ["transcription_receive", "transcription_receive"], ["ocr", "ocr_capture"]] as const) {
+        const atom = b.stores.SWITCH_STATES[id].atomInstance;
         b.runtime.store.set(atom, { data: true, state: "ok" });
         const render = () => {
-            const main = s.useMainFunction();
-            return switchOf(b.runtime.render(s.SwitchContainer, switchProps({ SvgComponent: icon, currentState: main[`current${name}Status`],
-                toggleFunction: main[`toggle${name}`] })));
+            const main = s.useMainFunction().switches[id];
+            return switchOf(b.runtime.render(s.SwitchContainer, switchProps({ SvgComponent: icon, currentState: main.current,
+                toggleFunction: main.toggle })));
         };
         const before = s.requests.length, control = render();
         keydown(control, key);
@@ -222,17 +223,17 @@ test("disconnected main switches hide retained activity and reject clicks, keys 
     const voice = { status: { tts_enabled: true, tts_generation: 1 }, directOwner: "rvc",
         directState: { observation_id: "one", requested: true }, send: (endpoint: string) => sent.push(endpoint) };
     const s = await loadSwitches(b, voice);
-    for (const name of MAIN_FUNCTIONS)
-        b.runtime.store.set(b.stores[`Atom_${name}Status`], { data: true, state: "ok" });
+    for (const id of MAIN_FUNCTIONS)
+        b.runtime.store.set(b.stores.SWITCH_STATES[id].atomInstance, { data: true, state: "ok" });
     const live = b.runtime.render(s.MainFunctionSwitch);
     const main = s.useMainFunction();
     b.stores.sessionRegistry.backend_subprocess = null;
     b.stores.sessionRegistry.backend_stopped = true;
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: false, state: "ok" });
     for (const item of live.props.children) item.props.toggleFunction();
-    for (const name of MAIN_FUNCTIONS) {
-        main[`set${name}`](true);
-        assert.deepEqual(b.runtime.store.get(b.stores[`Atom_${name}Status`]), { data: true, state: "ok" });
+    for (const id of MAIN_FUNCTIONS) {
+        main.switches[id].set(true);
+        assert.deepEqual(b.runtime.store.get(b.stores.SWITCH_STATES[id].atomInstance), { data: true, state: "ok" });
     }
     const disconnected = b.runtime.render(s.MainFunctionSwitch);
     for (const item of disconnected.props.children) {
@@ -285,8 +286,8 @@ test("VR main-function actions still use the mirrored transport without owning a
     b.stores.windowContext.is_vr_panel = true;
     const s = await loadSwitches(b);
     const main = s.useMainFunction();
-    main.toggleTranscriptionSend();
-    main.setTranscriptionReceive(false);
+    main.switches.transcription_send.toggle();
+    main.switches.transcription_receive.set(false);
     assert.deepEqual(s.requests, ["/set/enable/transcription_send", "/set/disable/transcription_receive"]);
 });
 
@@ -482,8 +483,8 @@ test("#1393: a switch waiting for its server says how far the start has come, an
     const b = await loadBridgeStore(), sent: string[] = [];
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
-    b.runtime.store.set(b.stores.Atom_TranscriptionSendStatus, { data: false, state: "pending" });
-    b.runtime.store.set(b.stores.Atom_TranscriptionReceiveStatus, { data: false, state: "pending" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_send.atomInstance, { data: false, state: "pending" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_receive.atomInstance, { data: false, state: "pending" });
     realtimeState.mic = { generation: 1, state: "idle", server_stage: "launching" };
     realtimeState.speaker = { generation: 1, state: "idle", server_stage: null };
     const s = await loadSwitches(b, { status: { tts_generation: 1, tts_server_starting: true, tts_server_stage: "loading" },
@@ -616,7 +617,7 @@ test("a switch that is on stays usable when its setup goes missing, so it can be
     const b = await loadBridgeStore();
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
-    b.runtime.store.set(b.stores.Atom_OcrCaptureStatus, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.ocr.atomInstance, { data: true, state: "ok" });
     const s = await loadSwitches(b, { status: {}, directState: {} },
         { compact: false, blocks: { ocr: { reason: "ocr_models", action: "ocr" } } });
     const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
@@ -733,7 +734,7 @@ test("#554: the uses picked in settings choose the switches in sight; one that i
     assert.equal(more.props.count, 3);
     assert.equal(more.props.expanded, false);
     // Chat reading turned on elsewhere (a hotkey, the VR panel) is in sight, so it can be turned off.
-    b.runtime.store.set(b.stores.Atom_OcrCaptureStatus, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.ocr.atomInstance, { data: true, state: "ok" });
     rows = draw();
     assert.deepEqual(ids(rows), ["translation", "transcription_send", "transcription_receive", "ocr"]);
     const last = rows.at(-1);
@@ -797,7 +798,7 @@ test("#955: a switch the first-run setup leads to stands out and stays in sight 
     assert.deepEqual([rail.props["data-lead"], slotOf(rail, "visually_hidden").props["data-lead"]], [true, undefined]);
     setup.compact = false;
     // Turned on: it no longer stands out, and the lead is settled.
-    b.runtime.store.set(b.stores.Atom_TranslationStatus, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.translation.atomInstance, { data: true, state: "ok" });
     rows = draw();
     assert.equal(row(rows, "translation").props.lead, false);
     assert.deepEqual(setup.settled, ["translation"]);
@@ -818,7 +819,7 @@ test("D-19: each row is the label of the kit's switch, named as the row was; its
     const b = await loadBridgeStore(), sent: string[] = [];
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
-    b.runtime.store.set(b.stores.Atom_TranslationStatus, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.translation.atomInstance, { data: true, state: "ok" });
     const voice = { status: { tts_generation: 1, tts_server_starting: true }, ttsPending: { intent: true },
         directState: { observation_id: "one" }, send: (endpoint: string) => sent.push(endpoint) };
     for (const compact of [false, true]) {
@@ -864,7 +865,7 @@ test("D-19: each row is the label of the kit's switch, named as the row was; its
         const before = s.requests.length;
         translation.props.onClick();
         assert.deepEqual(s.requests.slice(before), ["/set/disable/translation"]);
-        b.runtime.store.set(b.stores.Atom_TranslationStatus, { data: true, state: "ok" });
+        b.runtime.store.set(b.stores.SWITCH_STATES.translation.atomInstance, { data: true, state: "ok" });
     }
 });
 

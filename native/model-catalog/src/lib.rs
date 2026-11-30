@@ -15,6 +15,7 @@
 //! of this crate check what only the table can get wrong.
 
 mod entries;
+pub mod voicevox;
 
 pub use entries::{AFTER_RECOGNIZERS, BEFORE_RECOGNIZERS};
 
@@ -26,6 +27,8 @@ pub const OCR_TARGET: &str = "ocr";
 /// The target of the local translation models. Their entries are the reviewed data of
 /// `native/ops/data/translation_models.json`, not of this table.
 pub const TRANSLATION_TARGET: &str = "translation";
+/// The target of the VOICEVOX voice models, which are listed apart in [`voicevox`].
+pub use voicevox::VOICEVOX_TARGET;
 
 /// One file of an entry, stored as `<root>/<id>/<revision>/<filename>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

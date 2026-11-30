@@ -91,11 +91,14 @@ const HOTKEYS_DEPENDENCIES = { "@store": {}, "@logics_common": {}, "@logics_main
     "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
     "../../useExperimentalFeature.ts": {} };
 
-// Mic input's and Listening's switches, which the realtime domain watches: it is asked while one
-// waits for its answer (#1393). A test sets them on the routes' store.
+// Mic input's and Listening's switches, which the realtime domain watches through the store's table
+// of the main switches (Atom_SwitchStates, #1580): it is asked while one waits for its answer
+// (#1393). A test sets them on the routes' store.
+const transcriptionSend = atom({ data: false, state: "ok" }), transcriptionReceive = atom({ data: false, state: "ok" });
 export const captionSwitchAtoms = {
-    Atom_TranscriptionSendStatus: atom({ data: false, state: "ok" }),
-    Atom_TranscriptionReceiveStatus: atom({ data: false, state: "ok" }),
+    transcription_send: transcriptionSend,
+    transcription_receive: transcriptionReceive,
+    Atom_SwitchStates: atom(get => ({ transcription_send: get(transcriptionSend), transcription_receive: get(transcriptionReceive) })),
 };
 const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useModelDownloads", "../voice/useModelDownloads.ts", {}],
@@ -114,7 +117,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useVoice", "../voice/useVoice.ts", { "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest }],
     // The speech servers read the voice status (the TTS switch starting a bundled server).
     ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],
-    ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": captionSwitchAtoms, "./realtimeCaptionState": realtimeCaptionState }],
+    ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": { Atom_SwitchStates: captionSwitchAtoms.Atom_SwitchStates }, "./realtimeCaptionState": realtimeCaptionState }],
     // The hotkeys register the answers of their keys (#1326); the rest of the module is not used here.
     ["./configs/config_page_setter/hotkeys/useHotkeys", "../configs/config_page_setter/hotkeys/useHotkeys.ts", HOTKEYS_DEPENDENCIES],
     // The parts of every window that take the core's answers on their own (#1326).

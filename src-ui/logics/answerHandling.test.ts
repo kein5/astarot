@@ -600,7 +600,7 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
         busy: [r => realtime(r).set("state", { speaker: { requested: false }, mic: { requested: true } }),
             r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } }),
             // A switch waits for its answer, which may wait for the server it starts (#1393).
-            ...[captionSwitchAtoms.Atom_TranscriptionSendStatus, captionSwitchAtoms.Atom_TranscriptionReceiveStatus].map(target =>
+            ...[captionSwitchAtoms.transcription_send, captionSwitchAtoms.transcription_receive].map(target =>
                 (r: RecordedRoutes) => r.runtime.store.set(target, { data: false, state: "pending" }))],
         idle: [r => realtime(r).set("state", { speaker: { requested: false } }),
             r => realtime(r).set("state", { speaker: { requested: false, state: "closed" }, mic: { requested: false, state: "failed" } })] },
