@@ -15,8 +15,7 @@ import type { CaptionMessage, MessageLogContent, MessageLogRow, RealtimeCaptionP
 import { keepRecentLogs } from "./messageLogLimit";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
-import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult } from "@useStdoutToPython";
+import { sendCommand } from "./ipcClient.ts";
 
 // A message of the backend for the log: the user's own (sent) or someone else's (received).
 // The texts are declared as the core sends them (docs/spec/data-and-persistence.md,
@@ -137,9 +136,9 @@ registerReceivers(getDefaultStore(), "message", {
 export const useMessage = () => {
     const { currentMessageLogs } = useStore_MessageLogs();
     const { currentMessageInputValue, updateMessageInputValue } = useStore_MessageInputValue();
-    const { asyncStdoutToPython } = useStdoutToPython();
 
-    const sendMessage = async (message: unknown, uuid: string = crypto.randomUUID()): Promise<StdoutResult> => {
+    // Whether the message was sent.
+    const sendMessage = async (message: unknown, uuid: string = crypto.randomUUID()): Promise<boolean> => {
         // Reset before validation/transport so empty and failed sends also stop typing.
         stopTyping();
         if (typeof message !== "string" || !message.trim()) return false;
@@ -159,7 +158,7 @@ export const useMessage = () => {
         });
         // Add before sending: even an immediate response must find its row.
         try {
-            const sent = await asyncStdoutToPython("/run/send_message_box", send_message_object);
+            const sent = await sendCommand("/run/send_message_box", send_message_object);
             if (sent === false) failSentMessageLog({ id: uuid });
             return sent;
         } catch {
@@ -172,14 +171,14 @@ export const useMessage = () => {
         const now = Date.now();
         if (now - uiRefs.last_executed_time_startTyping >= COOLDOWN) {
             uiRefs.last_executed_time_startTyping = now;
-            asyncStdoutToPython("/run/typing_message_box");
+            void sendCommand("/run/typing_message_box");
         }
     };
 
     const stopTyping = () => {
         // A best-effort indicator reset must not prevent sending or settling a row.
         try {
-            Promise.resolve(asyncStdoutToPython("/run/stop_typing_message_box")).catch(() => {});
+            Promise.resolve(sendCommand("/run/stop_typing_message_box")).catch(() => {});
         } catch { /* The transport can also fail before returning a promise. */ }
     };
 
