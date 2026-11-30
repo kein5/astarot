@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use astarot_core::protocol::encode_data;
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_core::vr_overlay::runtime::{ControllerState, GRIP_MASK, Session, TRIGGER_MASK, Vr, VrError};
-use astarot_core::vr_overlay::surface::{Frame, PanelSurface, PointerInput};
+use astarot_core::vr_overlay::surface::{Frame, PageCommand, PageHandoff, PanelSurface, PointerInput};
 
 /// The VR page: one dark picture of the default layout's size.
 struct FakePage;
@@ -48,11 +48,15 @@ impl Vr for NoLibrary {
 }
 
 fn with_vr(vr: Arc<dyn Vr>, page: bool, saved: Option<Value>) -> Ui {
+    with_surface(vr, page.then(|| Arc::new(FakePage) as Arc<dyn PanelSurface>), saved)
+}
+
+fn with_surface(vr: Arc<dyn Vr>, surface: Option<Arc<dyn PanelSurface>>, saved: Option<Value>) -> Ui {
     common::warm_system_fonts();
     let base = Setup::default();
     let services = base.services.with(|s| {
         s.vr.runtime = vr;
-        s.vr.panel_surface = page.then(|| Arc::new(FakePage) as Arc<dyn PanelSurface>);
+        s.vr.panel_surface = surface;
     });
     Ui::with(Setup { services, saved, ..Setup::default() })
 }
@@ -144,6 +148,8 @@ fn settings_reach_the_running_overlay() {
 
 #[test]
 fn the_vr_panel_is_refused_where_the_page_cannot_be_captured() {
+    // Only the app hands a page over (#1491): the core alone, as the browser bridge runs it, has none.
+    assert!(astarot_core::controller::Services::default().vr.panel_surface.is_none());
     let fake = FakeVr::running();
     let ui = with_vr(Arc::new(fake.clone()), false, Some(json!({ "OVERLAY_SMALL_LOG": true })));
     ui.ready();
@@ -218,6 +224,37 @@ fn the_vr_panel_shows_the_page_and_follows_its_requests() {
     assert_eq!(saved["OVERLAY_VR_PANEL"], false);
     assert_eq!(saved["OVERLAY_VR_PANEL_SETTINGS"]["tracker"], "Playspace");
     assert!(saved["OVERLAY_VR_PANEL_SETTINGS"]["z_pos"].as_f64().unwrap() > 0.0, "the recalled place is saved");
+    ui.stop();
+}
+
+/// #1491: the app gives the core its handoff when the core starts, and makes the VR page only once
+/// the VR panel turns on. The VR panel turns on before there is a page, shows the page once the
+/// app hands it over, and stops showing it when the app takes it back.
+#[test]
+fn the_vr_panel_turns_on_before_the_app_hands_its_page_over() {
+    let fake = FakeVr::running();
+    let handoff = Arc::new(PageHandoff::default());
+    let ui = with_surface(Arc::new(fake.clone()), Some(Arc::clone(&handoff) as Arc<dyn PanelSurface>), None);
+    ui.ready();
+    assert_eq!(ui.ok("/set/enable/overlay_vr_panel", None), true);
+    wait("connected", || fake.handle("ASTAROT3").is_some());
+    let launcher = fake.handle("ASTAROT3").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!fake.with(|s| s.visible.contains(&launcher)), "nothing to show before the page is made");
+
+    // The main window makes the page, and the app hands it over: a dark picture of each size asked.
+    let painter = Arc::downgrade(&handoff);
+    let page = handoff.attach(Arc::new(move |number, command| {
+        if let (PageCommand::Resize { width, height }, Some(handoff)) = (command, painter.upgrade()) {
+            handoff.publish(number, Frame { bgra: vec![40; (width * height * 4) as usize], width, height });
+        }
+    }));
+    wait("launcher shown", || fake.with(|s| s.visible.contains(&launcher)));
+    handoff.detach(page);
+    wait("the closed page's launcher goes", || !fake.with(|s| s.visible.contains(&launcher)));
+
+    assert_eq!(ui.ok("/set/disable/overlay_vr_panel", None), false);
+    ui.ok("/run/shutdown", None);
     ui.stop();
 }
 
