@@ -63,6 +63,7 @@ async function dialog(context: TestContext, entry: object, state: object = { job
     const { ModelDownloads } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": {},
+        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
         // What follows a download is the workflow's (downloadWorkflow.test.ts).
         "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },

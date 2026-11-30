@@ -43,6 +43,18 @@ const CAPTURE_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 const FIRST_AUDIO_TIMEOUT: Duration = Duration::from_secs(5);
 const STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// A block of audio quieter than this (the rms of its 20 ms) is sent as silence (#1508): about
+/// -56 dBFS, a sixth of the microphone threshold's default (300). The server's speech detection
+/// then never opens an utterance on a quiet room, and the model is never given one to write
+/// something for, such as its vocabulary hint. Speech is far louder, and the quiet within it
+/// stays quiet.
+const SILENCE_RMS: u32 = 50;
+
+/// `block` as it is sent: as it is, or as silence when it is quieter than [`SILENCE_RMS`].
+fn gated(block: &[i16]) -> std::borrow::Cow<'_, [i16]> {
+    if pcm::rms(block) < SILENCE_RMS { std::borrow::Cow::Owned(vec![0; block.len()]) } else { std::borrow::Cow::Borrowed(block) }
+}
+
 /// The code for a microphone that never started delivering (#1300): an open that did not finish in
 /// time (the capture's own code), or one that opened and delivered nothing. The screen tells it as
 /// no audio arriving, with Windows' microphone question as a possible cause. It is not a device
@@ -706,7 +718,7 @@ impl Session {
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
-                        let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(block)) });
+                        let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(&gated(block))) });
                         socket.send(Message::text(message.to_string())).map_err(|_| Failure::Realtime("send_failed"))?;
                     }
                 }
@@ -722,13 +734,21 @@ impl Session {
                 let updates = events.accept(&event).map_err(|_| Failure::Realtime("invalid_event"))?;
                 let mut first_result = false;
                 for mut update in updates {
+                    update.text = terms.corrected(&update.text);
+                    // The vocabulary hint read back is not what anyone said (#1508): a partial of
+                    // it is not shown, and a final of it ends empty, which the delivery discards.
+                    if speechcpp::echoes_vocabulary(&update.text, &self.inner.options.vocabulary) {
+                        if !update.is_final {
+                            continue;
+                        }
+                        update.text.clear();
+                    }
                     if update.is_final {
                         first_result |= !first_result_seen;
                         if let Some(diagnostics) = &self.inner.options.diagnostics {
                             final_waited(diagnostics, &update, pending_since.get(&update.item_id));
                         }
                     }
-                    update.text = terms.corrected(&update.text);
                     update.received = Some(Instant::now());
                     let mut mailbox = self.inner.updates.lock().unwrap_or_else(|e| e.into_inner());
                     if self.stopped() {
@@ -805,6 +825,19 @@ mod tests {
         for code in ["asr_capture_endpoint_missing", "asr_capture_failed", "anything"] {
             assert_eq!(open_failure(code), "realtime_capture_failed", "{code}");
         }
+    }
+
+    // #1508: a quiet room goes to the server as silence; speech, and any block as loud as the
+    // floor, goes as it was heard.
+    #[test]
+    fn audio_quieter_than_the_floor_is_sent_as_silence() {
+        let hum: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 49 } else { -49 }).collect();
+        assert_eq!(gated(&hum).as_ref(), vec![0i16; 480].as_slice());
+        let floor: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 50 } else { -50 }).collect();
+        assert_eq!(gated(&floor).as_ref(), floor.as_slice());
+        let speech: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 3000 } else { -3000 }).collect();
+        assert_eq!(gated(&speech).as_ref(), speech.as_slice());
+        assert!(gated(&[]).is_empty());
     }
 
     #[test]

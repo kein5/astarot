@@ -4,7 +4,11 @@
 
 A download UI was added inside "Models and servers" for TTS and ASR (the section for the bundled speech.cpp server) and on the RVC settings page. It shows the provider, model name, exact size, links to the terms of use, purpose, cautions and save location, and it requires consent through a checkbox and a start action. Local translation (ONNX Runtime) models in the catalog are downloaded through the same confirmation dialog.
 
-Consent is tied to the catalog version at the time the warning was opened. A download does not start with an updated version that has not been reviewed.
+Consent is tied to the catalog version at the time the warning was opened. A download does not start with an updated version that has not been reviewed. The core refuses the start request (`/run/start_model_download`) with 400 in the cases below, and writes no file and sends nothing over the network (`native/ops/src/downloads/manager.rs`).
+
+- If the request is not exactly `{id, consent, catalog_version}` (a field is missing, or another field is added), it is refused with `download_request_invalid`. `acknowledged` may be added (see "Confirming non-commercial licenses" below).
+- If `consent` is not the boolean `true` (for example `false` or the string `"true"`), it is refused with `consent_required`.
+- If `id` is not in the current catalog, or `catalog_version` is not the current catalog's version, it is refused with `catalog_changed`.
 
 "Apply model path" after a successful download is a separate action. It re-verifies the completed files and applies the path only when the currently saved path matches the value confirmed on screen and the target is stopped. Only the downloaded path is saved; other fields being edited in the form stay unsaved (a change of 2026-10-31; before that, the form had to be saved or discarded first). The path cannot be applied when the path being replaced has unsaved edits of its own, or while a save is in progress. It keeps device, low_latency, the RVC runtime, pitch/index_rate, RVC's device/threads/highpass and the input mode. It does not load the model, speak, or start a server or the microphone.
 
@@ -43,7 +47,7 @@ Pressing "Download" in the "Translation" settings shows the model name, the prov
 
 CTranslate2's tokenizer files are the pinned files in the same repository as the weights. The file list, which includes vocab and SentencePiece for M2M100 and tokenizer.json for NLLB, is checked by size and SHA-256. Nothing extra is downloaded from another repository, and every file is included in the total shown in the confirmation dialog. For example, M2M100 418M is 499,602,144 bytes including the tokenizer. A change of source is reflected in manifest_version, so CTranslate2 download consent recorded by an older version is asked for again at the next download. The license and the rule that nothing is downloaded without consent do not change.
 
-The confirmation dialog uses the catalog's `legacy_models` and keeps the `manifest_version` from when it was opened. If `{weight_type, consent: true, manifest_version}` in the start request does not match the current model and list, the request is refused with `WEIGHT_DOWNLOAD_CONSENT_REQUIRED`, and the user is asked to confirm again. The confirmation at NLLB selection alone does not permit a download.
+The confirmation dialog uses the catalog's `legacy_models` and keeps the `manifest_version` from when it was opened. If `{weight_type, consent: true, manifest_version}` in the start request does not match the current model and list, the request is refused, and the user is asked to confirm again. The confirmation at NLLB selection alone does not permit a download.
 
 Consent is saved at once to `LEGACY_MODEL_DOWNLOAD_CONSENTS` in `config.json`. Even with the download-at-startup switch on, the download is skipped unless consent is recorded for the same model, the same weight version, and the sizes, SHA-256, license and tokenizer version of all files; startup then continues and points the user to the settings page. Retries at startup follow the same condition. Old settings count as having no record, and confirmation is asked for before the next download. Existing files are not deleted, and a saved NLLB selection is not changed.
 
@@ -324,7 +328,11 @@ The overlay relay refuses all 7 new routes (catalog, state, start, cancel and ap
 
 TTS・ASRの「モデルとサーバー」（同梱speech.cppサーバーの欄）内とRVC設定画面に取得UIを追加。提供元、モデル名、正確な容量、利用条件へのリンク、用途・注意、保存先を表示し、チェックボックスへの同意と開始操作を必要とする。カタログにあるローカル翻訳（ONNX Runtime）のモデルも同じ確認画面で取得する。
 
-同意は警告を開いた時点のカタログ版に結び付ける。更新された未確認の版で開始しない。
+同意は警告を開いた時点のカタログ版に結び付ける。更新された未確認の版で開始しない。中核は、開始の要求（`/run/start_model_download`）を次の場合に400で断り、ファイルを書かず通信もしない（`native/ops/src/downloads/manager.rs`）。
+
+- 要求がちょうど`{id, consent, catalog_version}`でなければ（項目が欠けているか、ほかの項目がある）、`download_request_invalid`で断る。`acknowledged`は足してよい（下の「非商用のライセンスの確認」）。
+- `consent`が真偽値の`true`でなければ（`false`や文字列の`"true"`など）、`consent_required`で断る。
+- `id`がいまのカタログにないか、`catalog_version`がいまのカタログの版でなければ、`catalog_changed`で断る。
 
 取得成功後の「モデルパスを適用」は別操作。完了ファイルを再検証し、現在の保存パスが画面で確認した値と一致し、対象が停止中の場合だけ反映する。保存するのは取得したパスだけで、フォームで編集中のほかの項目は未保存のまま残る（2026-10-31の変更。以前は先に保存または破棄が必要だった）。置き換えるパス自体に未保存の編集がある場合と、保存処理中は適用できない。device、low_latency、RVC runtime、pitch/index_rate、RVCのdevice/threads/highpass、入力モードは維持する。モデルのロード、発声、サーバーやマイクの開始は行わない。
 
@@ -363,7 +371,7 @@ Gemmaの重みと、そこから作ったモデルはGemma Terms of Useに従う
 
 CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポジトリにある固定済みのファイルを使う。M2M100はvocabとSentencePiece、NLLBはtokenizer.jsonを含む一覧を容量・SHA-256で照合する。別リポジトリへの追加取得は行わず、確認画面の合計に全て含める。例えばM2M100 418Mはtokenizerも含め499,602,144バイトである。取得元の変更はmanifest_versionに反映されるので、旧版で記録したCTranslate2の取得同意は次の取得時に確認し直す。ライセンスと、同意がなければ取得しない条件は変わらない。
 
-確認画面はカタログの`legacy_models`を使い、開いたときの`manifest_version`を保持する。開始要求の`{weight_type, consent: true, manifest_version}`が現在のモデル・一覧と一致しない場合は`WEIGHT_DOWNLOAD_CONSENT_REQUIRED`で拒否し、再確認を促す。NLLBの選択時の確認だけでは取得を許可しない。
+確認画面はカタログの`legacy_models`を使い、開いたときの`manifest_version`を保持する。開始要求の`{weight_type, consent: true, manifest_version}`が現在のモデル・一覧と一致しない場合は拒否し、再確認を促す。NLLBの選択時の確認だけでは取得を許可しない。
 
 同意は`config.json`の`LEGACY_MODEL_DOWNLOAD_CONSENTS`へ即時保存する。起動時取得スイッチがオンでも、同じモデル・重みの版と全ファイルの容量・SHA-256・ライセンス・tokenizerの版への同意が記録されていなければ取得を見送り、設定画面への案内を出して起動を続ける。起動時の再試行も同じ条件である。旧設定は記録なしとして、次の取得前に確認する。既存ファイルは削除せず、保存済みのNLLB選択も変えない。
 
