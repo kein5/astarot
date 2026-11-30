@@ -147,6 +147,12 @@ export const useName = within({ fontSize: "1.4rem", fontWeight: 600, color: vars
 export const useLine = within({ gridColumn: "2", fontSize: "1.3rem", lineHeight: 1.5, color: vars.vox_description_text, overflowWrap: "anywhere" });
 // "Show everything" is quiet: a plain row under the cards.
 export const everything = within({ display: "inline-flex", alignItems: "center", gap: ".8rem", fontSize: "1.3rem", color: vars.vox_secondary_text, cursor: "pointer" });
-// The native radios and checkboxes, drawn by the system as in the forms (the reset takes their look off).
-export const nativeRadio = within({ appearance: "auto", WebkitAppearance: "radio", width: "1.6rem", height: "1.6rem", margin: 0, accentColor: vars.primary_300_color });
-export const nativeCheck = within({ appearance: "auto", WebkitAppearance: "checkbox", width: "1.6rem", height: "1.6rem", margin: ".2rem 0 0", accentColor: vars.primary_300_color });
+// The native radios and checkboxes, drawn by the system as in the forms (the reset takes their look
+// off). The forms' rule for every input (a field's height, padding, width and frame,
+// VoiceSettings.css.ts) is undone here: these are marks beside words, not fields.
+const nativeMark = {
+    width: "1.6rem", height: "1.6rem", minWidth: "1.6rem", minHeight: "1.6rem", padding: 0, flexShrink: 0,
+    border: 0, background: "none", accentColor: vars.primary_300_color,
+} as const;
+export const nativeRadio = within({ ...nativeMark, appearance: "auto", WebkitAppearance: "radio", margin: 0 });
+export const nativeCheck = within({ ...nativeMark, appearance: "auto", WebkitAppearance: "checkbox", margin: ".2rem 0 0" });
