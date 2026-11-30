@@ -9,6 +9,7 @@ import { ChatboxLengthWarning } from "./message_input_box/ChatboxLengthWarning";
 import { useMessageInputBoxRatio } from "@logics_main";
 import { MessageActionsProvider } from "@logics_common";
 import { inputBoxRatio } from "./inputBoxRatio.ts";
+import { VrchatLogLine } from "../../../others/vrchat_presence/VrchatLogLine";
 
 export const MessageContainer = memo(function MessageContainer() {
     const { currentMessageInputBoxRatio, asyncSetMessageInputBoxRatio } = useMessageInputBoxRatio();
@@ -69,6 +70,8 @@ export const MessageContainer = memo(function MessageContainer() {
     return (
         <MessageActionsProvider>
         <div className={styles.container} ref={container_ref}>
+            {/* While no VRChat with OSC on is found, the step that turns it on stays above the log (#1515). */}
+            <VrchatLogLine className={styles.vrchat_line} />
             <div
                 className={styles.log_box_resize_wrapper}
                 ref={log_box_ref}

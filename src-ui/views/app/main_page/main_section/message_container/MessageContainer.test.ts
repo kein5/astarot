@@ -18,10 +18,17 @@ test("the composer's first frame is drawn at the ratio already known", async () 
         "@logics_main": { useMessageInputBoxRatio: () => ({ currentMessageInputBoxRatio: { data: 35 }, asyncSetMessageInputBoxRatio: () => {} }) },
         "@logics_common": { MessageActionsProvider: "provider" },
         "./inputBoxRatio.ts": inputBoxRatio,
+        "../../../others/vrchat_presence/VrchatLogLine": { VrchatLogLine: "vrchat-line" },
     });
     const tree = runtime.render(MessageContainer.type, {});
     const composer = findIn(tree, node => node.props?.className === "message_box_resize_wrapper");
     assert.equal(composer.props.style.height, "35%");
+    // #1515: the step that turns OSC on in VRChat stands above the log, not in it, so it does not
+    // scroll away with the rows.
+    const column = findIn(tree, node => node.props?.className === "container");
+    const parts = [column.props.children].flat().filter(Boolean).map(node => typeof node.type === "string" ? node.type : node.props?.className);
+    assert.deepEqual(parts.slice(0, 2), ["vrchat-line", "div"]);
+    assert.equal(findIn(tree, node => node.type === "vrchat-line").props.className, "vrchat_line");
     runtime.unmount();
 });
 
@@ -46,6 +53,7 @@ async function column(context: TestContext) {
             asyncSetMessageInputBoxRatio: (value: number) => { saved.push(value); } }) },
         "@logics_common": { MessageActionsProvider: "provider" },
         "./inputBoxRatio.ts": inputBoxRatio,
+        "../../../others/vrchat_presence/VrchatLogLine": { VrchatLogLine: "vrchat-line" },
     });
     const byClass = (name: string) => (node: TreeNode) => node.props?.className === name;
     const render = () => runtime.render(MessageContainer.type, {}, tree => {
