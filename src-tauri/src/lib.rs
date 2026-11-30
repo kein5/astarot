@@ -314,6 +314,7 @@ pub fn run() {
             vr_panel_state::vr_panel_state_subscribe, vr_panel_state::vr_panel_state_push,
             vr_panel_state::vr_panel_send,
             app_update::app_update_info, app_update::app_update_check, app_update::app_update_install,
+            app_restart,
             companion::companion_publish, companion::companion_take,
             companion::companion_show_main, companion::companion_hide_main, companion::companion_close_hides, companion::companion_status, companion::companion_request,
             companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout,
@@ -344,6 +345,26 @@ pub fn run() {
     });
 }
 
+
+/// The windows that may start the app again: those that show the settings (#1533).
+fn restart_allowed(label: &str) -> bool {
+    label == "main" || label == settings_window::LABEL
+}
+
+/// Starts ASTAROT again, for a change that applies only from the next start (#1533): the
+/// settings' "Restart now". The run ends as a quit does: [`RunEvent::Exit`] stops the core, whose
+/// settings are written then if a save was still waiting (`Config::close`). Tauri releases the
+/// single-instance lock before the new process starts, so the new one is not taken for a second
+/// copy.
+#[tauri::command]
+fn app_restart(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !restart_allowed(window.label()) {
+        return Err("app_restart_forbidden".into());
+    }
+    startup_log("ASTAROT restarts: a setting applies from the next start");
+    window.app_handle().request_restart();
+    Ok(())
+}
 
 /// Brings the minimized main window back for the "minimize or restore" hotkey.
 ///
@@ -453,8 +474,17 @@ async fn get_font_list() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
+    use super::{restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
     use std::path::Path;
+
+    #[test]
+    fn only_the_windows_that_show_the_settings_restart_the_app() {
+        assert!(restart_allowed("main"));
+        assert!(restart_allowed(crate::settings_window::LABEL));
+        for label in ["vr_panel", "quick_chat", "caption_overlay", "companion_panel", ""] {
+            assert!(!restart_allowed(label), "{label}");
+        }
+    }
 
     #[test]
     fn every_window_starts_webview2_with_the_main_windows_arguments() {
