@@ -119,6 +119,7 @@ test("a control that says whether its words are in sight decides when the bubble
     const runtime = hooks();
     const { Tooltip } = await loadModule<typeof import("./Tooltip.tsx")>(new URL("./Tooltip.tsx", import.meta.url), runtime, {
         "react-dom": { createPortal: (node: unknown) => node }, "./tooltipPlacement.ts": placement,
+        "../../../logics/common/rootRem.ts": rootRem,
     });
     const draw = (own = props) => runtime.render(Tooltip, own, tree => setRef(tree, { firstElementChild: select }));
     const content = () => find(draw(), node => node.props?.["data-slot"] === "tooltip-content");
