@@ -10,12 +10,13 @@ use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
 use astarot_ops::process::OwnedChild;
+use astarot_server_runner::command;
+use astarot_server_runner::http::{request, Body, Cancel};
 use serde_json::Value;
 
 use crate::builds::{choose, Builds};
 use crate::bundle::{pinned, Build, Pins};
-use crate::devices::{command, device_rows, Environment};
-use crate::http::{request, Body, Cancel};
+use crate::devices::{device_rows, Environment};
 use crate::settings::{Profile, StartOptions};
 use crate::standby::{self, LowLatencyStandby};
 use crate::warmup::warm_up;
@@ -31,26 +32,8 @@ const LINE_LIMIT: usize = 65536;
 #[cfg(windows)]
 const DLL_NOT_FOUND: u32 = 0xC000_0135;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    Stopped,
-    Preparing,
-    Ready,
-    Stopping,
-    Failed,
-}
-
-impl State {
-    pub fn name(self) -> &'static str {
-        match self {
-            State::Stopped => "stopped",
-            State::Preparing => "preparing",
-            State::Ready => "ready",
-            State::Stopping => "stopping",
-            State::Failed => "failed",
-        }
-    }
-}
+/// The states of a server, the same for every server of the app (#1478).
+pub use astarot_server_runner::State;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
