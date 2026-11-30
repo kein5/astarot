@@ -3578,6 +3578,8 @@ talk_ai:
         talk_output_failed: "応答の声を流せませんでした。再生先の装置を確かめてください。"
         talk_microphone_in_use: "おしゃべりAIと話している間は、マイクの文字起こしを使えません。対話を終えてからオンにしてください。"
         talk_microphone_missing: "マイクが見つかりません。設定の「デバイス」でマイクを選んでください。"
+        # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
+        talk_microphone_feedback: "マイクが、応答の声を流す先の仮想マイクです。おしゃべりAIが自分の答えを聞いてしまうので、設定の「デバイス」で実際のマイクを選ぶか、「応答の声の出し先」を「自分のイヤホン」にしてください。"
         talk_microphone_failed: "マイクから声を取り込めませんでした。設定の「デバイス」でマイクを確かめてください。"
         talk_playback_overrun: "応答の声の再生が追いつかず、対話を止めました。"
         talk_audio_worker: "マイクの処理を始められませんでした。"
