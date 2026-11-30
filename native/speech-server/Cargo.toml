@@ -15,6 +15,11 @@ astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 
+[dev-dependencies]
+# The state machine's definition (tools/state_machines/bundled-server.toml), which
+# tests/state_machine.rs checks against the code.
+toml = { workspace = true }
+
 # A stand-in for the speech.cpp executable that the integration tests start. It is
 # never part of an application build: a dependent crate does not build this target.
 [[bin]]

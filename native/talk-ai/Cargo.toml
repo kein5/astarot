@@ -20,3 +20,6 @@ astarot-net-transport = { path = "../net-transport" }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
+# The state machine's definition (tools/state_machines/talk-ai-conversation.toml), which
+# tests/state_machine.rs checks against the code.
+toml = { workspace = true }

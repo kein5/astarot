@@ -31,13 +31,17 @@ const load = async (device: Record<string, unknown> = {}) => {
             toggleMicVadFilter: () => calls.push("mic vad"), toggleSpeakerVadFilter: () => calls.push("speaker vad"),
             toggleEnableAutomaticMicThreshold: () => calls.push("mic auto"), toggleEnableAutomaticSpeakerThreshold: () => calls.push("speaker auto"),
             ...device,
-        }) },
+        }), useTranscription: () => ({ currentSelectedTranscriptionEngine: { data: "SpeechCpp" } }) },
         "../_templates/Templates": { MultiDropdownMenuContainer },
         "../_components": { SectionLabelComponent: Nothing, LabelComponent: Nothing, DropdownMenu,
             ThresholdComponent: Nothing, RadioButton, SettingSwitch: Nothing },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
         "../_components/page_pointer/PagePointer": { PagePointer: Nothing },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
+        // What speech recognition listens to (#1510): not loaded, as the page shows before the settings come.
+        "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ settings: null, endpoints: {}, send: () => {} }) },
+        "../../../../../../logics/transcription/realtimeSourceInUse": { realtimeSourceInUse: () => null },
+        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
     });
     const page = runtime.render(module.Device).props.children;
     // The device rows first, then 「詳細設定」 with the sensitivity of each; each a container of the
