@@ -9,28 +9,26 @@ import { useDownloadWorkflow } from "../../../../../../logics/voice/downloadWork
 import { modelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import type { ModelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import { hardwareWarning, translationDeviceMode } from "../../../../../../logics/voice/modelHardwareWarning";
-import { RESTRICTIONS, canStart, restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
+import { restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
 import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, variantLabel } from "../../../../../../logics/voice/modelCatalog";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
-import { Hint, useHintDescriptions } from "../_components/hint/Hint";
+import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
-import { CatalogFacts, CatalogLayoutSwitch, CatalogList, CatalogSection, CatalogState, useCatalogLayout } from "./catalogLayout";
-import { Badge, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Progress, Select, SelectOption } from "../../../../../kit/index.ts";
+import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
+import { gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
+import { Badge, Select, SelectOption } from "../../../../../kit/index.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
-import { createLanguageNames } from "../../../../../../logics/common/languageNames";
 import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
 import { AuditionButton, AuditionNote } from "./VoiceAudition";
 import { InputChoice } from "./InputChoice";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
 import { USER_MODEL_FILES, userModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { CatalogFamily, DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
-import type { Translate } from "../../../../../../logics/voice/voiceErrorText.ts";
 import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
@@ -47,45 +45,18 @@ export type ExpectedPaths = Readonly<Partial<Record<string, { readonly model?: s
 // A file under review: its catalog row and the catalog version the user saw. Only a download is
 // reviewed: a model already on the PC is used from its card (#1263).
 type SelectedModel = ModelCatalogRow & { catalog_version: string };
-// The restrictions the dialog has words for, as names to compare with any kind.
-const RESTRICTION_KINDS: readonly string[] = RESTRICTIONS;
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
-// The characters of a VOICEVOX voice pack's row (`voices`, ADR-019): their names and terms pages.
-const voicesOf = (entry: { voices?: unknown }): { name: string; terms?: string }[] => (Array.isArray(entry.voices) ? entry.voices : [])
-    .filter((voice): voice is { name: string; terms?: unknown } => typeof voice === "object" && voice !== null && typeof voice.name === "string")
-    .map(voice => ({ name: voice.name, terms: typeof voice.terms === "string" ? voice.terms : undefined }));
 
 const activePhases = ["queued", "downloading", "verifying", "cancelling"];
 // The time of a reading in the display language, not the system's (\4:19:57 AM\ in a Japanese UI).
 export const measuredTime = (ms: number, language?: string) => new Date(ms).toLocaleTimeString(language);
-const bytes = (value: number, t: Translate) => `${t("model_downloads.exact_bytes", { bytes: Number(value).toLocaleString("en-US") })} (${(value / 1073741824).toFixed(2)} GiB)`;
-// The page lists sizes in GiB; the consent dialog keeps the exact byte counts.
-const gib = (value: number) => `${(value / 1073741824).toFixed(2)} GiB`;
-// A file's size in the facts: one under 0.01 GiB (a voice activity model) in MiB, not "0.00 GiB".
-const fileSize = (value: number) => value < 0.01 * 1073741824 ? `${(value / 1048576).toFixed(1)} MiB` : gib(value);
+// The page lists sizes in GiB, a small file in MiB, and the consent dialog keeps the exact byte
+// counts (catalogCard.tsx, which chat reading's models share).
 
 const reserveBytes = (reserve: string) => (reserve === 'vr' ? 2 : .5) * 1024 ** 3;
 // The local translation runs on its own device (translationDeviceMode), mostly the CPU: the
 // advice on free GPU memory for the speech models says nothing of it.
 const NO_ADVICE: ModelAdvice = { recommended: null, reason: "unknown", device: null, multiple: false };
-
-// Language codes as names in the UI language, joined the way that language lists things.
-// A long list shows its first few and how many more there are.
-const useLanguageList = () => {
-    const { t, i18n } = useI18n();
-    const language = i18n?.language || "en";
-    const names = createLanguageNames(language);
-    let list: Intl.ListFormat | null;
-    try { list = new Intl.ListFormat(language, { type: "conjunction" }); }
-    catch { list = null; }
-    return (codes: readonly string[], limit = Infinity) => {
-        // A code is its own fallback, so every label is a string.
-        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code) ?? code);
-        const more = codes.length - labels.length;
-        const text = list ? list.format(labels) : labels.join(", ");
-        return more > 0 ? t("model_catalog.languages_more", { languages: text, count: more }) : text;
-    };
-};
 
 // One GPU/memory reading for a page with several TTS engines: the headroom
 // choice, the refresh action and the measured device. Each engine's
@@ -130,50 +101,6 @@ export const HardwareReadout = ({ reserve, setReserve }: HardwareReadoutProps) =
     </div>;
 };
 
-// What a user compares before choosing (the catalog row's `profile`, docs/voice-stack/model-downloads.md):
-// languages, download size, hardware and whom it is suggested for. Rows outside speech.cpp
-// (RVC) have no profile and show their size and terms only.
-// guidance: the measured memory and where it was checked, as the hardware term's hint (#614): the
-// value says only how heavy the model is and how it runs (#1266, A-6).
-// part: the whole table, or a grid card's two parts of it: "key", the size and the hardware (and a
-// translation model's memory), on the card; "rest", the languages and the terms, in its fold.
-type FactsPart = "all" | "key" | "rest";
-const ModelFacts = ({ entry, guidance, part = "all", className }: { entry: ModelCatalogRow; guidance?: readonly string[]; part?: FactsPart; className?: string }) => {
-    const { t } = useI18n();
-    const languages = useLanguageList();
-    const profile = entry.profile;
-    const supported = profile?.languages ?? entry.speech?.languages ?? [];
-    const hardware = profile && [
-        profile.tier && t(`model_catalog.tier.${profile.tier}`),
-        t(`model_catalog.cpu.${profile.cpu}`, { defaultValue: "" }),
-        t(`model_catalog.gpu.${profile.gpu}`, { defaultValue: "" }),
-    ].filter(Boolean).join(" · ");
-    // A translation model says the memory it needs while translating (guidance.rs), or that it
-    // has not been measured: never a figure made up for it.
-    const referenceMemory = entry.guidance?.reference_memory_bytes;
-    const translationMemory = entry.target === "translation" && (isNumber(referenceMemory)
-        ? t("model_catalog.translation_memory", { memory: gib(referenceMemory) })
-        : t("model_catalog.translation_memory_unknown"));
-    const key = part !== "rest", rest = part !== "key";
-    return <dl className={className ? `${styles.facts} ${className}` : styles.facts}>
-        {rest && supported.length > 0 && <div><dt>{t("model_catalog.languages")}</dt><dd>{languages(supported, 12)}</dd></div>}
-        {key && <div><dt>{t("model_catalog.size")}</dt><dd>{fileSize(entry.total_bytes)}</dd></div>}
-        {key && hardware && <div><dt>{guidance?.length ? <span className={styles.hinted} data-hint-host><span>{t("model_catalog.hardware")}</span>
-            <Hint text={guidance.join("\n")} focusable /></span> : t("model_catalog.hardware")}</dt><dd>{hardware}</dd></div>}
-        {key && translationMemory && <div><dt>{t("model_catalog.memory_needed")}</dt><dd>{translationMemory}</dd></div>}
-        {rest && <div><dt>{t("model_catalog.terms")}</dt><dd>{entry.provider} · {entry.license}</dd></div>}
-    </dl>;
-};
-
-// A short word on the card's head for the state of the shown file; the readout below says more.
-// It ends the name's line, in the same place on every card.
-// A recognition model in use says by which inputs (#1308 ★1): Mic input, Listening, or both.
-const StatusBadge = ({ status, sources = [] }: { status: DownloadStatus; sources?: readonly CaptionSource[] }) => {
-    const { t } = useI18n();
-    const text = status === "in_use" && sources.length ? t(`model_catalog.status.in_use_${sources.length > 1 ? "both" : sources[0]}`) : t(`model_catalog.status.${status}`);
-    return <CatalogState state={status}>{text}</CatalogState>;
-};
-
 
 // A model that looks too heavy for the user's PC (modelHardwareWarning.ts): a mark on the card's
 // head, and a plain note that says why. Only guidance: nothing here stops the choice or download.
@@ -190,22 +117,6 @@ const WarningNote = ({ warning }: { warning: HardwareWarning }) => {
         <span>{t("model_catalog.hardware_warning.note", {
             reason: t(`model_catalog.hardware_warning.${key}`, { required: gib(warning.required ?? 0),
                 available: gib(warning.available ?? 0), reserve: gib(warning.reserve ?? 0) }) })}</span>
-    </p>;
-};
-
-// What a model's license restricts (modelRestrictions.ts), said before the consent: marked
-// like a warning, and naming the license. The checkbox under the consent acknowledges it.
-const RestrictionNote = ({ kind, license, id }: { kind: string; license: string; id: string }) => {
-    const { t } = useI18n();
-    const key = RESTRICTION_KINDS.includes(kind) ? kind : "other";
-    // The title on its own line, so the two sentences need no joining rule per language; the
-    // space between them is kept for the text a screen reader reads.
-    return <p id={id} className={styles.restriction}>
-        <span className={styles.warning_mark} aria-hidden="true" />
-        <span className={styles.restriction_text}>
-            <strong>{t(`model_downloads.restriction.${key}.title`)}</strong>{" "}
-            <span>{t(`model_downloads.restriction.${key}.note`, { license })}</span>
-        </span>
     </p>;
 };
 
@@ -318,17 +229,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         try { await openUrl(url); setLinkError(null); }
         catch { setLinkError(url); }
     };
-    // A file in the model's repository is named by its file name (GEMMA_TERMS_OF_USE.md,
-    // LICENSE-MIT…), so several terms of one model can be told apart.
-    // A VOICEVOX voice pack's other links are its characters' own terms, named by the characters.
-    const linkLabel = (model: SelectedModel, url: string, i: number) => {
-        if (i === 0) return t("model_downloads.model_card");
-        const names = voicesOf(model).filter(voice => voice.terms === url).map(voice => voice.name);
-        if (names.length) return t("model_catalog.voicevox_terms", { names: names.join(", ") });
-        return url.startsWith("https://huggingface.co/") ? url.split("/").pop() : `${model.license} (${i})`;
-    };
     const request = (endpoint: string, entry: ModelCatalogRow, job: ModelDownloadJob) => send(endpoint, { id: entry.id, job_id: job.job_id });
-    const failure = (code: string) => resolveErrorText(t, code, "model_download");
     const matching = catalog?.models.filter(entry => targets.includes(entry.target) && (!only || only.includes(entry.id))) ?? [];
     const advice = Object.fromEntries(targets.map(target => [target, target === "translation" ? NO_ADVICE
         : modelAdvice(matching.filter(entry => entry.target === target), hardware, { now: Date.now(), deviceMode, reserveBytes: reserveBytes(reserve) })]));
@@ -357,15 +258,12 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const warningOf = (entry: ModelCatalogRow) => entry.target !== "translation" ? hardwareWarning(entry, hardware, { deviceMode })
         : translationMode === null ? null : hardwareWarning(entry, hardware, { deviceMode: translationMode });
     const selectedWarning = selected && warningOf(selected);
-    const selectedRestrictions = restrictionsOf(selected);
     // The bundled speech recognition server needs a VAD model too (decided on 2026-11-27, #1266):
     // a recognition model taken here takes the VAD with it, as the first-run setup does, while no
     // VAD is set. A caller that goes on by itself (onStart, the recognition fix) prepares its own.
     const vadRow = targets.includes("vad") && !onStart ? catalog?.models.find(entry => entry.target === "vad") ?? null : null;
     const vadNeeded = !!vadRow && !String(expected?.vad?.model ?? "").trim() && status(vadRow) !== "in_use" && restrictionsOf(vadRow).length === 0;
     const companion = selected?.target === "asr" && vadNeeded ? vadRow : null;
-    // The consent and every restriction ticked: only then may the review start.
-    const agreed = !!selected && canStart(selected, consent, acknowledged);
     // The cards' layout: chosen on the heading's line, except for one model asked about (the
     // translation review), which stays a list.
     const chosenLayout = useCatalogLayout();
@@ -433,13 +331,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             if (!job) return null;
             const savedPaths = expected?.[entry.target];
             return <div key={entry.id} className={styles.download_entry}>
-                <EnvReadout tone={job.phase === "ready" ? "active" : job.phase === "failed" ? "failed" : "neutral"}
-                    progress={active && job.phase !== "cancelling" ? "working" : ["ready", "applied"].includes(job.phase) ? "done" : undefined}>
-                    <p>{!own && `${entry.name}: `}{t(`model_downloads.phase_${job.phase}`)}{active && ` · ${gib(job.received_bytes)} / ${gib(job.total_bytes)}`}</p>
-                </EnvReadout>
-                {/* The bar spans the card under its readout; the actions share one row below. */}
-                {active && <Progress aria-label={t("model_downloads.progress")} value={job.received_bytes} max={job.total_bytes} />}
-                {job.error_code && <p role="alert">{failure(job.error_code)}</p>}
+                {jobProgress(t, job, own ? undefined : entry.name)}
                 {job.phase === "ready" && <p>{t(!chosenElsewhere(entry.target) ? "model_downloads.apply_hint"
                     : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>}
                 {(active || job.phase === "ready") && <div className={styles.actions}>
@@ -557,45 +449,21 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 <p>{t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked")}</p>}
         </>;
         const auditionNote = <AuditionNote target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />;
-        // The card's parts in the order they are read (#614): what it is, its state and a warning,
-        // the file and its facts, then what runs and what can be done. In the grid a card keeps
-        // what it is, its size and hardware, and what can be done; the file's choice, the
-        // languages, the terms and the notes are in its fold.
-        return <Card as="li" key={family.key} data-model-download tabIndex={-1} role="group" aria-label={label}
-            active={shownStatus === "in_use"} data-status={shownStatus} className={pressable ? cardPress.pressable : undefined}>
-            <CardHeader>
-                {/* The name and the state on one line, so every card's state is at the same place;
-                    what speaks for or against the model under it. */}
-                <div className={styles.card_head}>
-                    <CardTitle>{label}</CardTitle>
-                    <StatusBadge status={shownStatus} sources={sourcesOf(current)} />
-                </div>
-                {(recommendation || suggested.length > 0 || fits || warning) && <div className={styles.card_badges}>
-                    {recommendation && <RecommendedBadge reason={recommendation.reason} />}
-                    {suggested.length > 0 && <Badge tone="accent">{recommended}</Badge>}
-                    {fits && <Badge tone="accent">{t("model_catalog.fits_memory")}</Badge>}
-                    {warning && <WarningBadge />}
-                </div>}
-                {current.profile?.summary && <CardDescription>{t(`model_downloads.summary.${current.profile.summary}`)}</CardDescription>}
-                {!grid && warning && <WarningNote warning={warning} />}
-            </CardHeader>
-            {grid && <ModelFacts entry={current} guidance={factsGuidance} part="key" className={styles.card_key} />}
-            {grid
-                ? <CatalogFacts layout="grid" summary={variantLabel(current) !== current.name
-                    ? t("model_catalog.layout.facts_of", { file: variantLabel(current) }) : undefined}>
-                    {warning && <WarningNote warning={warning} />}
-                    {file}<ModelFacts entry={current} part="rest" />{manualChoice}{useHint}
-                    {auditionNote}
-                    {guidanceFold}
-                </CatalogFacts>
-                : <CardContent>{file}<ModelFacts entry={current} guidance={factsGuidance} />{manualChoice}</CardContent>}
-            <CardFooter>
-                {run}
-                {!grid && useHint}
-                {!grid && auditionNote}
-                {!grid && guidanceFold}
-            </CardFooter>
-        </Card>;
+        // The card's parts in the order they are read (#614), laid out as chat reading's are
+        // (catalogCard.tsx): in the grid, the file's choice, the languages, the terms and the notes
+        // are in its fold. A model the app recommends (#1514) carries the mark first in its badges.
+        return modelCard({ id: family.key, name: label, entry: current, status: shownStatus, sources: sourcesOf(current), layout, pressable,
+            // The badges are the line's own items, the recommendation's first.
+            badges: (recommendation || suggested.length > 0 || fits || warning) && [
+                recommendation && <RecommendedBadge key="recommended" reason={recommendation.reason} />,
+                suggested.length > 0 && <Badge key="suggested" tone="accent">{recommended}</Badge>,
+                fits && <Badge key="fits" tone="accent">{t("model_catalog.fits_memory")}</Badge>,
+                warning && <WarningBadge key="warning" />,
+            ],
+            description: current.profile?.summary && t(`model_downloads.summary.${current.profile.summary}`),
+            warning: warning && <WarningNote warning={warning} />, guidance: factsGuidance,
+            factsSummary: variantLabel(current) !== current.name ? t("model_catalog.layout.facts_of", { file: variantLabel(current) }) : undefined,
+            before: file, after: manualChoice, run, notes: <>{useHint}{auditionNote}{guidanceFold}</> });
     };
 
     return <section ref={section} tabIndex={-1} className={styles.container} aria-label={t("model_downloads.title")}>
@@ -652,59 +520,26 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             <p>{t('model_downloads.memory_boundary')}</p>
         </Fold>}
         {engines && targets.includes("japanese") && <EngineCatalog layout={layout} />}
-        {/* Named by its title, without a description, as before the kit (D-23, D-43). */}
-        {selected && <Dialog ref={dialog} open={!!selected} onOpenChange={close} aria-describedby={undefined}>
-            <DialogHeader>
-                <DialogTitle>{t("model_downloads.warning_title")}</DialogTitle>
-                {/* One line per file: its name, license and size (decided on 2026-11-27, #1266). */}
-                {[selected, ...(companion ? [companion] : [])].map(model =>
-                    <p key={model.id}>{[model.name, model.license, fileSize(model.total_bytes)].filter(Boolean).join(" · ")}</p>)}
-                {companion && <p>{t("model_downloads.with_vad")}</p>}
-                {selectedRestrictions.map(kind => <RestrictionNote key={kind} kind={kind} license={selected.license} id={`${restrictionId}-${kind}`} />)}
-                {selectedWarning && <WarningNote warning={selectedWarning} />}
-                <p>{t(`model_downloads.notice_${selected.notice}`)}</p>
-                {selected.target === "rvc" && <p>{t("model_downloads.rvc_requirements")}</p>}
-                {selected.target === "vad" && <p>{t("model_downloads.vad_requirements")}</p>}
-                {selected.target === "diarization" && <p>{t("model_downloads.diarization_requirements")}</p>}
-                {/* Hugging Face, or GitHub's releases for a VOICEVOX voice pack (ADR-019). */}
-                <p>{t(selected.target === "voicevox" ? "model_downloads.connection_notice_voicevox" : "model_downloads.connection_notice")}</p>
-                {/* The rest is in the breakdown (#1266): who provides it, its pages, where it goes,
-                    each file's exact size, and what the download does not do. */}
-                <Fold size="link" summary={t("model_downloads.breakdown")}>
-                    {[selected, ...(companion ? [{ ...companion, catalog_version: selected.catalog_version }] : [])].map(model => <div key={model.id}>
-                        {companion && <p><strong>{model.name}</strong></p>}
-                        {model.provider && <p>{t("model_downloads.provider", { provider: model.provider })}</p>}
-                        <p>{t("model_downloads.source")}: <a href={model.source} onClick={event => openLink(event, model.source)} target="_blank" rel="noreferrer">{model.repo}</a></p>
-                        <p>{t("model_downloads.license_links")}: {model.licenses.map((url, i) => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer">{linkLabel(model, url, i)}</a> </span>)}</p>
-                        <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{model.destination}</code></p>
-                        <ul className={styles.dialog_files}>{model.artifacts.map(file => <li key={file.filename}>{file.filename} · {bytes(file.size, t)}</li>)}</ul>
-                    </div>)}
-                    <p>{t("model_downloads.no_start")}</p>
-                </Fold>
-                {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}
-            </DialogHeader>
-            <label className={styles.checkLabel}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />{t("model_downloads.consent")}</label>
-            {/* One more checkbox per restriction, each ticked on its own (#411). */}
-            {selectedRestrictions.filter(kind => RESTRICTION_KINDS.includes(kind)).map(kind => <label key={kind} className={styles.checkLabel}>
-                <input type="checkbox" checked={acknowledged.includes(kind)} aria-describedby={`${restrictionId}-${kind}`}
-                    onChange={event => acknowledge(kind, event.target.checked)} />
-                {t(`model_downloads.restriction.${kind}.acknowledge`, { license: selected.license })}</label>)}
-            <DialogFooter>
-                <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
-                <Button tone="primary" disabled={!agreed || busy} onClick={() => {
-                    if (!agreed || busy) return;
-                    const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
-                    send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
-                    if (askedReview.current) askedReview.current = "started";
-                    // Applied once ready, and the VAD follows with the same consent (#1266).
-                    const apply = appliesOnceReady(selected) ? savedPaths : undefined;
-                    if (apply || companion) follow({ id: selected.id, before, target: selected.target, ...(apply && { apply }),
-                        ...(companion && { companion: { id: companion.id, version: selected.catalog_version,
-                            onPc: status(companion) === "downloaded", ...(expected?.vad && { expected: expected.vad }) } }) });
-                    close();
-                }}>{t("model_downloads.start")}</Button>
-            </DialogFooter>
-        </Dialog>}
+        {/* The review, as chat reading's (catalogCard.tsx), with what this page's uses add: the VAD
+            that comes with a recognition model, a warning that the model may be too heavy, what the use
+            requires and what the download does not do. */}
+        {selected && modelReview({ t, dialog, onClose: close, selected, companion,
+            withFiles: companion && <p>{t("model_downloads.with_vad")}</p>,
+            warning: selectedWarning && <WarningNote warning={selectedWarning} />,
+            requirements: ["rvc", "vad", "diarization"].includes(selected.target) && <p>{t(`model_downloads.${selected.target}_requirements`)}</p>,
+            breakdownEnd: <p>{t("model_downloads.no_start")}</p>,
+            consent, setConsent, acknowledged, acknowledge, restrictionId, linkError, openLink, busy,
+            onStart: () => {
+                const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
+                send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
+                if (askedReview.current) askedReview.current = "started";
+                // Applied once ready, and the VAD follows with the same consent (#1266).
+                const apply = appliesOnceReady(selected) ? savedPaths : undefined;
+                if (apply || companion) follow({ id: selected.id, before, target: selected.target, ...(apply && { apply }),
+                    ...(companion && { companion: { id: companion.id, version: selected.catalog_version,
+                        onPc: status(companion) === "downloaded", ...(expected?.vad && { expected: expected.vad }) } }) });
+                close();
+            } })}
         {error && <p role="alert">{resolveErrorText(t, error, "user_model")}</p>}
         {!catalog && <button type="button" onClick={() => send("/get/data/model_download_catalog")}>{t("voice.retry")}</button>}
     </section>;
