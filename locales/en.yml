@@ -447,6 +447,8 @@ main_page:
         all: "All"
         sent: "Sent"
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
+        # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
+        sent_vrchat_not_found: "VRChat not found"
         sending: "Sending…"
         send_unconfirmed: "Send unconfirmed"
         not_sent: "Not sent"
