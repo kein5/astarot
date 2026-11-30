@@ -49,7 +49,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - The English version is authoritative, and the Japanese version is made from it. Where the two differ, the English prevails. The rule, what it covers, the order of the work and what is out of scope are in "English and Japanese" in [AGENTS.md](../../AGENTS.md#english-and-japanese).
 - The root `*.md`, the documents in `docs/` and the skills in `skills/` carry the English and Japanese versions in one file (decision of 2026-11-24, #1080 to #1084; the skills from #1367). Put the English version first, with one line that links to the Japanese version right under the title. After the divider (`---`), the Japanese version follows under `# <title>（日本語版）`. Give the two versions the same headings in the same order.
 - Make a change in the English version first, and bring the Japanese version in line in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
-- `python tools/bilingual_docs.py --check` (`tooling` in `check`) checks that both versions exist and that their headings match. It does not check that they mean the same, so read the two versions side by side before you open the pull request. Files outside this form (legal texts, generated lists, the README pair, the changelog, which is in English only, the release notes, which are in English only from 0.7.0, and others) are listed in the tool with their reasons.
+- `python tools/bilingual_docs.py --check` (`tooling` in `check`) checks that both versions exist and that their headings match. It does not check that they mean the same, so read the two versions side by side before you open the pull request. Files outside this form (legal texts, the README pair, the changelog, which is in English only, the release notes, which are in English only from 0.7.0, and others) are listed in the tool with their reasons.
 - The user guide keeps a page of the same name in each language's folder (`site/en/` and `site/ja/`). Do not add or remove a page on one side only.
 - When you edit an existing document, follow its style. The Japanese version of `docs/spec/` is written in the plain form (常体).
 - A heading that gives both languages puts English first ("Summary / 概要"; decision of 2026-11-23).
@@ -138,7 +138,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - 英語版を正本とし、日本語版は英語版から作ります。食い違うときは英語版が優先します。決まり、対象、作業の順、対象外は[AGENTS.md](../../AGENTS.md#英語と日本語)の「英語と日本語」にあります。
 - ルートの`*.md`、`docs/`の文書、`skills/`のスキルは、1つのファイルに英語版と日本語版を載せます（2026-11-24の決定、#1080〜#1084。スキルは#1367から）。英語版を先に置き、題のすぐ下に日本語版へのリンクを1行置きます。区切り（`---`）のあとに、`# <題>（日本語版）`で日本語版を続けます。2つの版には同じ見出しを同じ順に並べます。
 - 変更はまず英語版に入れ、日本語版を同じPRで英語版に合わせます。日本語版だけを変えるPRは、日本語を英語に合わせる翻訳の修正のときに限ります。
-- `python tools/bilingual_docs.py --check`（`check`の`tooling`）が、両方の版があることと見出しが一致することを確かめます。意味が同じかは確かめないので、PRを出す前に2つの版を読み比べます。この形の外にあるファイル（法的な文書、生成する一覧、READMEの対、英語だけで書く変更履歴、0.7.0から英語だけで書くリリースノートなど）は、理由と一緒に道具の中に挙げてあります。
+- `python tools/bilingual_docs.py --check`（`check`の`tooling`）が、両方の版があることと見出しが一致することを確かめます。意味が同じかは確かめないので、PRを出す前に2つの版を読み比べます。この形の外にあるファイル（法的な文書、READMEの対、英語だけで書く変更履歴、0.7.0から英語だけで書くリリースノートなど）は、理由と一緒に道具の中に挙げてあります。
 - マニュアルは言語ごとのフォルダー（`site/en/`と`site/ja/`）に同じ名前のページを置きます。片方のページだけを足したり消したりしません。
 - 既存の文書を直すときは、その文書の文体に合わせます。`docs/spec/`の日本語版は常体です。
 - 両方の言語を並べる見出しは英語を先に書きます（「Summary / 概要」。2026-11-23の決定）。
