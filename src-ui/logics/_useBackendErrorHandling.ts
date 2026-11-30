@@ -169,7 +169,6 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
         updateSelectedOllamaModel,
 
         updateSelectedCTranslate2WeightType,
-        updateCTranslate2WeightTypeStatus,
     } = useTranslation();
 
     const { updateEnableVrcMicMuteSync } = useOthers();
@@ -385,14 +384,10 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
             // ウェイトダウンロード関連エラー (WEIGHT_*)
             // ============================================================================
             case "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED":
-                // Normally unreachable: Config -> Translation asks before sending.
-                // Undo the optimistic UI state of whichever request was refused.
+                // Normally unreachable: Config -> Translation asks before sending. The selection
+                // the core refused goes back to the one it kept.
                 if (endpoint === "/set/data/selected_ctranslate2_weight_type") {
                     updateSelectedCTranslate2WeightType(keptValue(fieldOf(data, "selected")));
-                } else {
-                    updateCTranslate2WeightTypeStatus((old_status) => old_status.data.map((item) =>
-                        item.id === fieldOf(data, "weight_type") ? { ...item, is_pending: false, progress: null } : item
-                    ));
                 }
                 showNotification_Warning(t("common_error.ctranslate2_license_consent_required", { weight_type: translatorName(fieldOf(data, "weight_type"), null, t) }), { category_id: error_code });
                 return;

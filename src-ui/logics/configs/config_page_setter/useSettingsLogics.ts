@@ -63,7 +63,7 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
         const update = store[updateKey];
         const pending = store[pendingKey];
         const updateValue = isUpdate(update) ? update : null;
-        // The download functions below always change the list; the store hook always has update.
+        // A weight list's answers always change the list; the store hook always has update.
         const updateList = (next: (old_status: WeightList) => WeightTypeStatus[]) => {
             if (!updateValue) throw new TypeError(`[useSettingsLogics] ${updateKey} is not a function`);
             updateValue(next);
@@ -159,14 +159,6 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
                     void sendCommand(`/set/enable/${s.base_endpoint_name}`);
                 }
             };
-            continue;
-        }
-
-        if (s.logics_template_id === "weight_download_status") {
-            result[`download${base}`] = (weight_type: unknown) => {
-                void sendCommand(`/run/download_${s.base_endpoint_name}`, weight_type);
-            };
-
             continue;
         }
     }
