@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (537: get 239, set 134, delete 13, enable 48, disable 50, run 53)
+## Requests (539: get 240, set 135, delete 13, enable 48, disable 50, run 53)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -51,8 +51,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/selected_deepgram_model` | get | accepted | useTranscription.updateFromBackendSelectedDeepgramModel |  |
 | `/set/data/selected_deepgram_model` | set | accepted | useTranscription.setSuccessSelectedDeepgramModel |  |
 | `/get/data/selectable_release_channels` | get | accepted | (receive only) |  |
-| `/get/data/release_channel` | get | accepted | useExperimentalFeatures.updateFromBackendReleaseChannel |  |
-| `/set/data/release_channel` | set | accepted | useExperimentalFeatures.setSuccessReleaseChannel |  |
+| `/get/data/release_channel` | get | accepted | useOthers.updateFromBackendReleaseChannel |  |
+| `/set/data/release_channel` | set | accepted | useOthers.setSuccessReleaseChannel |  |
 | `/get/data/telemetry` | get | accepted | useOthers.updateFromBackendTelemetry |  |
 | `/get/data/auto_download_models` | get | accepted | useOthers.updateFromBackendAutoDownloadModels |  |
 | `/set/enable/auto_download_models` | enable | accepted | useOthers.setSuccessAutoDownloadModels |  |
@@ -125,6 +125,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/experimental_features` | set | accepted | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
 | `/get/data/usage_presets` | get | accepted | useUsagePresets.updateFromBackendUsagePresets |  |
 | `/set/data/usage_presets` | set | accepted | useUsagePresets.setSuccessUsagePresets |  |
+| `/get/data/usage_environment` | get | accepted | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
+| `/set/data/usage_environment` | set | accepted | useUsageEnvironment.setSuccessUsageEnvironment |  |
 | `/get/data/catalog_layout` | get | accepted | useAppearance.updateFromBackendCatalogLayout |  |
 | `/set/data/catalog_layout` | set | accepted | useAppearance.setSuccessCatalogLayout |  |
 | `/get/data/theme` | get | accepted | useAppearance.updateFromBackendTheme |  |
@@ -758,7 +760,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（537件: 取得 239、設定 134、削除 13、有効化 48、無効化 50、実行 53）
+## 要求（539件: 取得 240、設定 135、削除 13、有効化 48、無効化 50、実行 53）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -797,8 +799,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/selected_deepgram_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedDeepgramModel |  |
 | `/set/data/selected_deepgram_model` | 設定 | 可 | useTranscription.setSuccessSelectedDeepgramModel |  |
 | `/get/data/selectable_release_channels` | 取得 | 可 | （受け取るだけ） |  |
-| `/get/data/release_channel` | 取得 | 可 | useExperimentalFeatures.updateFromBackendReleaseChannel |  |
-| `/set/data/release_channel` | 設定 | 可 | useExperimentalFeatures.setSuccessReleaseChannel |  |
+| `/get/data/release_channel` | 取得 | 可 | useOthers.updateFromBackendReleaseChannel |  |
+| `/set/data/release_channel` | 設定 | 可 | useOthers.setSuccessReleaseChannel |  |
 | `/get/data/telemetry` | 取得 | 可 | useOthers.updateFromBackendTelemetry |  |
 | `/get/data/auto_download_models` | 取得 | 可 | useOthers.updateFromBackendAutoDownloadModels |  |
 | `/set/enable/auto_download_models` | 有効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
@@ -871,6 +873,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
 | `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |
 | `/set/data/usage_presets` | 設定 | 可 | useUsagePresets.setSuccessUsagePresets |  |
+| `/get/data/usage_environment` | 取得 | 可 | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
+| `/set/data/usage_environment` | 設定 | 可 | useUsageEnvironment.setSuccessUsageEnvironment |  |
 | `/get/data/catalog_layout` | 取得 | 可 | useAppearance.updateFromBackendCatalogLayout |  |
 | `/set/data/catalog_layout` | 設定 | 可 | useAppearance.setSuccessCatalogLayout |  |
 | `/get/data/theme` | 取得 | 可 | useAppearance.updateFromBackendTheme |  |

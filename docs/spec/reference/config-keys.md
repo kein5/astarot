@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (162)
+## Keys saved in config.json (163)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -48,7 +48,8 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_VOICE` | str, custom validation | `""` | batched after 2 seconds |
 | `TALK_AI_INSTRUCTIONS` | str, custom validation | `""` | batched after 2 seconds |
 | `TALK_AI_LOCAL_URL` | str, custom validation | `"ws://127.0.0.1:8000/v1/realtime"` | batched after 2 seconds |
-| `USAGE_PRESETS` | validated by `usage_presets` | `["basic"]` | immediately |
+| `USAGE_PRESETS` | validated by `usage_presets` | `["translation"]` | immediately |
+| `USAGE_ENVIRONMENT` | str, custom validation | `"both"` | immediately |
 | `CATALOG_LAYOUT` | str, custom validation | `"grid"` | batched after 2 seconds |
 | `THEME` | validated by `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | batched after 2 seconds |
 | `TRAY_COMPANION_HEXAGRAM` | bool | `false` | immediately |
@@ -243,7 +244,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（162件）
+## config.jsonに保存するキー（163件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -280,7 +281,8 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_VOICE` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_LOCAL_URL` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |
-| `USAGE_PRESETS` | 検証 `usage_presets` | `["basic"]` | 即時 |
+| `USAGE_PRESETS` | 検証 `usage_presets` | `["translation"]` | 即時 |
+| `USAGE_ENVIRONMENT` | str、独自の検証 | `"both"` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |
 | `THEME` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて |
 | `TRAY_COMPANION_HEXAGRAM` | bool | `false` | 即時 |
