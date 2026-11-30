@@ -11,6 +11,7 @@ use crate::cancel::CancelToken;
 use crate::clock::monotonic_ns;
 use crate::error::{SpeechError, TtsError};
 use crate::events::AudioFrame;
+use crate::code::Code;
 
 /// Streamed speech frames, as [`crate::PcmStream`] yields them.
 pub type Frames = Box<dyn Iterator<Item = Result<AudioFrame, SpeechError>> + Send>;
@@ -105,7 +106,7 @@ fn play_frames(
         token.check()?;
         let current = (frame.sample_rate(), frame.channels());
         if format.is_some_and(|format| format != current) {
-            return Err(SpeechError::new("format_changed").into());
+            return Err(SpeechError::new(Code::FormatChanged).into());
         }
         if sink.is_none() {
             *sink = Some(factory.open(device, current.0, current.1)?);

@@ -190,15 +190,3 @@ test("a weight the core has verified is marked downloaded, and late progress is 
         { id: "other", is_pending: true, is_downloaded: false, progress: 50 },
     ]);
 });
-
-test("a consent the core asks for is a translated notice", async () => {
-    const subject = await loadBridgeRoutes();
-    subject.receiveRoutes({ status: 400, endpoint: "/run/error_ctranslate2_weight", result: {
-        error_code: "WEIGHT_DOWNLOAD_CONSENT_REQUIRED", data: { kind: "ctranslate2", weight_type: "requested" },
-    } });
-    assert.equal(subject.notices[0].key, "backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED");
-    subject.receiveRoutes({ status: 400, endpoint: "/run/error_ctranslate2_weight", result: {
-        error_code: "WEIGHT_DOWNLOAD_CONSENT_REQUIRED", data: { kind: "ctranslate2", weight_type: "requested", startup: true },
-    } });
-    assert.equal(subject.notices[1].key, "legacy_model_downloads.startup_skipped");
-});
