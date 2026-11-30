@@ -616,11 +616,20 @@ fn experimental_features() -> Check {
     })
 }
 
-/// The usage presets the user can pick at the top of the settings menu (#554). Each shows the
-/// features one way of using the app needs, in the settings menu and among the main switches;
+/// The usage presets the user can pick at the top of the settings menu (#554): what the app is used
+/// for, the second of the two axes the presets have had since #1569 (the design
+/// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, decisions ★2 and ★3).
+/// Each shows the features one purpose needs, in the settings menu and among the main switches;
 /// "all" shows every feature. The UI keeps what each one shows (`src-ui/logics/configs/usagePresets.ts`),
-/// from the switches and pages its catalog declares (`src-ui/logics/catalog/`).
-pub const USAGE_PRESET_IDS: &[&str] = &["basic", "nonverbal", "multilingual", "voice_changer", "all"];
+/// from the switches and pages its catalog declares (`src-ui/logics/catalog/`). The ids of the
+/// first presets (`basic`, `multilingual`) are retired: a saved file that names them is mapped when
+/// it is loaded (`Config::migrate_usage_presets`).
+pub const USAGE_PRESET_IDS: &[&str] = &["translation", "nonverbal", "voice_changer", "accessibility", "all"];
+
+/// Where the app is used, the first axis of the usage presets (#1569): with a VR headset, on a
+/// monitor, or both. One of them, saved in `USAGE_ENVIRONMENT`. Like the presets, it only chooses
+/// what is shown.
+pub const USAGE_ENVIRONMENT_IDS: &[&str] = &["vr", "desktop", "both"];
 
 /// Several specific presets can be picked; the menu and the switches show what any of them shows.
 /// `"all"` and specific presets are mutually exclusive (#1107): a list that mixes them collapses
@@ -771,6 +780,9 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
         // What the settings menu and the main switches show (#554). It changes no feature.
         immediate("USAGE_PRESETS", usage_presets()),
+        // Where the app is used (#1569): what the settings show for VR and for the desktop. It
+        // changes no feature either.
+        immediate("USAGE_ENVIRONMENT", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|v| USAGE_ENVIRONMENT_IDS.contains(&v)))),
         // How the model catalogs lay out their cards: "grid" or "list" (the settings' catalogs). It
         // changes no model and no feature.
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
@@ -1067,8 +1079,10 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_GEMINI_MODEL", json!("")),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),
-        // A new install starts with the basic features; an update shows all (Config::migrate_usage_presets).
-        ("USAGE_PRESETS", json!(["basic"])),
+        // A new install starts with translation in both environments, as the first-run setup leaves
+        // it when it is skipped; an update keeps what it showed (Config::migrate_usage_presets).
+        ("USAGE_PRESETS", json!(["translation"])),
+        ("USAGE_ENVIRONMENT", json!("both")),
         ("CATALOG_LAYOUT", json!("grid")),
         // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
         ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
