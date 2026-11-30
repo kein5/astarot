@@ -2932,8 +2932,13 @@ telemetry_contents:
 transcription_consent:
     title: "音声認識エンジンを選ぶ"
     cloud_notice: "クラウドのエンジン（Groq、OpenAI、Deepgram、自分のWhisperサーバー）を使うときは、エンジンの設定を開いてAPIキーを登録し、そこで選んでください。音声はそのサービスに送られます。"
-    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。認識モデルとVADモデルがないときは、設定 → 音声認識（ASR） → モデルとサーバーで内容を確認して取得してください。"
+    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。"
+    # #1365: 同梱サーバーにモデルがないときのローカル。スイッチの断り（recognition_fix.models_body）と同じく
+    # 初期設定がモデルを用意し、そのあとローカルを選ぶ。
+    speechcpp_setup_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。それに使う音声認識のモデルがまだありません。初期設定で、取得するモデルとその大きさを確かめ、同意したときだけ取得します。そのあと、初期設定がローカル（speech.cpp）を選びます。"
     speechcpp: "ローカル（speech.cpp）で文字起こしを始める"
+    # 灰色のスイッチの直し方（main_page.feature_settings.recognition_models）と同じ言葉。
+    get_models: "おすすめの音声認識モデルを取得"
     cancel: "キャンセル"
     settings: "エンジンの設定を開く"
     selected: "選択中のエンジン：{{engine}}"
