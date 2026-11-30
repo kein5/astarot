@@ -581,14 +581,14 @@ fn hotkeys() -> Check {
 /// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
 /// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
 /// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
-/// `saved_phrases` is #445. A feature that graduates leaves both lists, and a switch it keeps gets a
+/// `saved_phrases` is #445, and `talk_ai_proxy` the talk AI's proxy conversation (#1563). A feature that graduates leaves both lists, and a switch it keeps gets a
 /// key of its own, which [`super::Config`] fills from a saved value here: the tray companion
 /// (`tray_companion`) lives in the tray in every run, and its hexagram is `TRAY_COMPANION_HEXAGRAM`.
 /// Talk AI (`talk_ai`, #388) kept no switch: its conversations ask for consent each time. A saved id
 /// that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases", "talk_ai_proxy"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -769,6 +769,18 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
         key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
+        // Proxy conversation (#1563, the experimental feature `talk_ai_proxy`): the user's call
+        // names, their note about their situation, the engine and its model, and the limits.
+        key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| crate::controller::talk_ai::valid_proxy_names(v))),
+        key("TALK_AI_PROXY_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_note))),
+        key("TALK_AI_PROXY_BACKEND", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "local")))),
+        key("TALK_AI_PROXY_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_model))),
+        key("TALK_AI_PROXY_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_local_url))),
+        key("TALK_AI_PROXY_OPTIONS", validated(|v, ctx| {
+            crate::controller::talk_ai::proxy_options(v, &ctx.get("TALK_AI_PROXY_OPTIONS"), ctx.loading)
+        })),
+        // The version of the first-run notice the user acknowledged; 0 for none yet.
+        key("TALK_AI_PROXY_NOTICE_ACK", int_in(0, 1_000)),
         // What the settings menu and the main switches show (#554). It changes no feature.
         immediate("USAGE_PRESETS", usage_presets()),
         // How the model catalogs lay out their cards: "grid" or "list" (the settings' catalogs). It
@@ -1067,6 +1079,14 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_GEMINI_MODEL", json!("")),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),
+        ("TALK_AI_PROXY_NAMES", json!([])),
+        ("TALK_AI_PROXY_INSTRUCTIONS", json!("")),
+        ("TALK_AI_PROXY_BACKEND", json!("openai")),
+        ("TALK_AI_PROXY_MODEL", json!("")),
+        // Ollama's OpenAI-compatible API on this PC; LM Studio listens on port 1234.
+        ("TALK_AI_PROXY_LOCAL_URL", json!("http://127.0.0.1:11434/v1")),
+        ("TALK_AI_PROXY_OPTIONS", crate::controller::talk_ai::proxy_options_default()),
+        ("TALK_AI_PROXY_NOTICE_ACK", json!(0)),
         // A new install starts with the basic features; an update shows all (Config::migrate_usage_presets).
         ("USAGE_PRESETS", json!(["basic"])),
         ("CATALOG_LAYOUT", json!("grid")),

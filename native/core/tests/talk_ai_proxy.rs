@@ -1,0 +1,329 @@
+//! Talk AI's proxy conversation (#980, #1563) through the connection the UI uses: its switch among
+//! the experimental features, the first-run notice and the consent of each start, its settings,
+//! and a session from what the listening recognition hears to the answer in the user's voice,
+//! with the user stepping in.
+//!
+//! The listening recognition is the speech.cpp stand-in (`common::fake_asr`) on fake devices
+//! (`common::fake_capture`); the engine is an OpenAI-compatible stand-in on a loopback port; the
+//! speech is `common::fake_tts` into `common::fake_voice`. No model, device or network beyond
+//! this PC.
+
+mod common;
+
+use common::fake_asr::FakeAsr;
+use common::fake_capture::{FakeCapture, speech};
+use common::fake_tts::FakeTts;
+use common::fake_voice::FakeVoice;
+use common::net::eventually;
+use common::{Setup, Ui, error_code};
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use astarot_core::config::Platform;
+use astarot_transcription::capture::Source;
+
+/// Speech into a virtual cable on Windows: the virtual microphone.
+const OUTPUT: &str = "Windows WASAPI: CABLE Input (VB-Audio Virtual Cable)";
+
+fn on() -> Value {
+    json!({ "saved_phrases": false, "talk_ai_proxy": true })
+}
+
+#[test]
+fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
+    let ui = Ui::with(Setup::default());
+    ui.ready();
+    // Off by default: nothing of it answers but its settings.
+    assert_eq!(error_code(&ui.request("/set/enable/talk_ai_proxy", Some(json!({})))), "talk_proxy_disabled");
+    assert_eq!(error_code(&ui.request("/get/data/talk_ai_proxy_readiness", None)), "talk_proxy_disabled");
+    assert_eq!(error_code(&ui.request("/get/data/talk_ai_proxy_transcript", None)), "talk_proxy_disabled");
+    let idle = ui.ok("/get/data/talk_ai_status", None);
+    assert_eq!((idle["mode"].clone(), idle["proxy_state"].clone(), idle["phase"].clone()), (Value::Null, Value::Null, json!("idle")));
+
+    ui.ok("/set/data/experimental_features", Some(on()));
+    let readiness = ui.ok("/get/data/talk_ai_proxy_readiness", None);
+    assert_eq!(readiness["backend"], "openai");
+    assert_eq!(readiness["destination"], "https://api.openai.com/v1");
+    assert_eq!(readiness["cloud"], true);
+    assert_eq!(readiness["notice_acknowledged"], false);
+    let missing: Vec<&str> = readiness["missing"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(
+        missing,
+        ["talk_proxy_names_required", "talk_proxy_model_required", "talk_key_required", "talk_proxy_speech_required", "talk_proxy_listening_required"]
+    );
+
+    // Consent to this destination and to the virtual microphone, and the sending band, every time.
+    let consent = json!({
+        "backend": "openai", "destination": "https://api.openai.com/v1",
+        "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true,
+    });
+    for (change, code) in [
+        (json!({ "destination": "https://other.invalid/v1" }), "talk_proxy_consent_required"),
+        (json!({ "backend": "local" }), "talk_proxy_consent_required"),
+        (json!({ "consent": { "proxy": false } }), "talk_proxy_consent_required"),
+        (json!({ "virtual_mic_ack": false }), "talk_proxy_consent_required"),
+        (json!({ "indicator_visible": false }), "talk_indicator_required"),
+    ] {
+        let mut asked = consent.clone();
+        for (field, value) in change.as_object().unwrap() {
+            asked[field] = value.clone();
+        }
+        assert_eq!(error_code(&ui.request("/set/enable/talk_ai_proxy", Some(asked))), code, "{change}");
+    }
+    // The first start needs the first-run notice acknowledged, then what is missing.
+    assert_eq!(error_code(&ui.request("/set/enable/talk_ai_proxy", Some(consent.clone()))), "talk_proxy_notice_required");
+    assert_eq!(error_code(&ui.request("/set/data/talk_ai_proxy_notice_ack", Some(json!(2)))), "talk_settings_invalid");
+    ui.ok("/set/data/talk_ai_proxy_notice_ack", Some(json!(1)));
+    assert_eq!(ui.ok("/get/data/talk_ai_proxy_readiness", None)["notice_acknowledged"], true);
+    assert_eq!(error_code(&ui.request("/set/enable/talk_ai_proxy", Some(consent))), "talk_proxy_names_required");
+
+    // The settings take what the proxy can use, and refuse the rest.
+    for (endpoint, value) in [
+        ("/set/data/talk_ai_proxy_names", json!(["a", "b", "c", "d", "e", "f"])),
+        ("/set/data/talk_ai_proxy_names", json!([""])),
+        ("/set/data/talk_ai_proxy_instructions", json!("x".repeat(1001))),
+        ("/set/data/talk_ai_proxy_backend", json!("gemini")),
+        ("/set/data/talk_ai_proxy_model", json!("has space")),
+        ("/set/data/talk_ai_proxy_local_url", json!("http://8.8.8.8/v1")),
+        ("/set/data/talk_ai_proxy_options", json!({ "per_minute": 0 })),
+        ("/set/data/talk_ai_proxy_options", json!({ "unknown": true })),
+    ] {
+        assert_eq!(error_code(&ui.request(endpoint, Some(value.clone()))), "talk_settings_invalid", "{endpoint} {value}");
+    }
+    ui.ok("/set/data/talk_ai_proxy_names", Some(json!(["けい", "Kei"])));
+    ui.ok("/set/data/talk_ai_proxy_instructions", Some(json!("十分ほど席を外しています。")));
+    let options = ui.ok("/set/data/talk_ai_proxy_options", Some(json!({ "auto_stop_minutes": 0 })));
+    assert_eq!((options["auto_stop_minutes"].clone(), options["resume_seconds"].clone()), (json!(0), json!(20)));
+    let missing = ui.ok("/get/data/talk_ai_proxy_readiness", None)["missing"].clone();
+    assert!(!missing.as_array().unwrap().contains(&json!("talk_proxy_names_required")));
+
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    assert_eq!(saved["TALK_AI_PROXY_NAMES"], json!(["けい", "Kei"]));
+    assert_eq!(saved["TALK_AI_PROXY_NOTICE_ACK"], 1);
+    // The names and the note never reach the log.
+    let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
+    assert!(!log.contains("けい") && !log.contains("席を外して"), "the proxy's settings reached the log");
+    ui.stop();
+}
+
+/// An OpenAI-compatible engine on a loopback port: every request it read, and the answer it
+/// gives to each.
+struct Engine {
+    base: String,
+    bodies: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Engine {
+    fn start(answer: &'static str) -> Engine {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&bodies);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut request = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let body = loop {
+                    let read = stream.read(&mut chunk).unwrap_or(0);
+                    request.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                        let length = head
+                            .lines()
+                            .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse::<usize>().unwrap()))
+                            .unwrap_or(0);
+                        if rest.len() >= length {
+                            break rest.to_owned();
+                        }
+                    }
+                    if read == 0 {
+                        break String::new();
+                    }
+                };
+                if let Ok(body) = serde_json::from_str(&body) {
+                    seen.lock().unwrap().push(body);
+                }
+                let content = json!({ "choices": [{ "message": { "role": "assistant", "content": answer } }] }).to_string();
+                let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}", content.len());
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        Engine { base, bodies }
+    }
+}
+
+#[test]
+fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
+    let engine = Engine::start(r#"{"action":"reply","text":"けいは今、席を外しています。"}"#);
+    let asr = FakeAsr::start();
+    // One utterance when the test says so, not one every few blocks.
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    *asr.behaviour.text.lock().unwrap() = "けい、いる？".into();
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let voice = FakeVoice::new();
+    let tts = FakeTts::speechcpp(0.3);
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "REALTIME_ASR_SETTINGS": {
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": true, "terms": [] },
+        },
+        "TALK_AI_PROXY_NAMES": ["けい"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_INSTRUCTIONS": "十分ほど席を外しています。",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    let ui = Ui::with(setup);
+    ui.ready();
+    // Speech into the virtual cable, in the original's voice.
+    let answer = ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    assert_eq!(answer["status"], 200, "{answer}");
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    assert_eq!(ui.ok("/run/enable_tts", Some(json!({ "generation": generation })))["tts_enabled"], true);
+    let missing = ui.ok("/get/data/talk_ai_proxy_readiness", None)["missing"].clone();
+    assert_eq!(missing, json!(["talk_proxy_listening_required"]), "everything but the listening is ready");
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    assert_eq!(ui.ok("/get/data/talk_ai_proxy_readiness", None)["missing"], json!([]));
+
+    let started = ui.ok(
+        "/set/enable/talk_ai_proxy",
+        Some(json!({
+            "backend": "local", "destination": engine.base,
+            "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true,
+        })),
+    );
+    let session_id = started["session_id"].clone();
+    assert_eq!((started["mode"].clone(), started["provider_id"].clone()), (json!("proxy"), json!("local")));
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    assert_eq!(status()["share_output"], true, "the answers go into the virtual microphone");
+    // One talk AI session at a time.
+    let direct = ui.request("/set/enable/talk_ai", Some(json!({ "provider": "openai", "destination": "wss://api.openai.com/v1/realtime", "consent": { "audio": true } })));
+    assert_eq!(error_code(&direct), "talk_already_running");
+
+    // Someone nearby calls the user by name.
+    asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(1500)]);
+    eventually("the engine is asked", || !engine.bodies.lock().unwrap().is_empty());
+    let body = engine.bodies.lock().unwrap()[0].clone();
+    assert_eq!(body["model"], "stand-in");
+    assert!(body["messages"][2]["content"].as_str().unwrap().contains("けい、いる？"));
+    assert!(body["messages"][1]["content"].as_str().unwrap().contains("十分ほど席を外しています。"));
+    // The answer is spoken in the user's voice into the virtual cable, after the notice.
+    eventually("the answer is spoken", || tts.requests().iter().any(|r| r["input"].as_str().is_some_and(|text| text.contains("席を外しています"))));
+    let spoken = tts.requests().into_iter().find(|r| r["input"].as_str().is_some_and(|text| text.contains("席を外しています"))).unwrap();
+    assert_eq!(spoken["input"], "けいの代理のAIです。けいは今、席を外しています。");
+    eventually("it plays on the virtual cable", || voice.played().iter().any(|p| p.device == OUTPUT));
+    let transcript = || ui.ok("/get/data/talk_ai_proxy_transcript", None);
+    eventually("the transcript says it was spoken", || transcript()["entries"][1]["outcome"] == "spoken");
+    let entries = transcript()["entries"].clone();
+    assert_eq!((entries[0]["role"].clone(), entries[0]["text"].clone()), (json!("heard"), json!("けい、いる？")));
+    assert_eq!((entries[1]["role"].clone(), entries[1]["text"].clone()), (json!("proxy"), json!("けいは今、席を外しています。")));
+
+    // Typed text is the user stepping in; Resume listens again.
+    ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "ただいま" })));
+    eventually("the proxy yields to typed text", || status()["proxy_state"] == "yielded");
+    assert_eq!(error_code(&ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": 0 })))), "talk_not_ready");
+    ui.ok("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": session_id })));
+    eventually("Resume listens again", || status()["proxy_state"] == "listening");
+    // So is the user's microphone, which the session listens to while nothing recognises it.
+    eventually("the microphone is watched", || capture.running(Source::Mic) == 1);
+    capture.hear(Source::Mic, &[speech(800)]);
+    eventually("the proxy yields to the user's voice", || status()["proxy_state"] == "yielded");
+
+    // Ending it keeps the transcript for the user until it is cleared.
+    let ended = ui.ok("/set/disable/talk_ai_proxy", None);
+    assert_eq!(ended["mode"], "proxy");
+    eventually("the session ends", || status()["phase"] == "idle");
+    assert_eq!(status()["proxy_state"], Value::Null);
+    eventually("the microphone is let go", || capture.running(Source::Mic) == 0);
+    assert_eq!(transcript()["entries"].as_array().unwrap().len(), 2);
+    ui.ok("/set/data/talk_ai_proxy_clear_transcript", None);
+    assert_eq!(transcript()["entries"], json!([]));
+
+    // Nothing that was heard or said reaches the log.
+    let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
+    assert!(!log.contains("席を外して") && !log.contains("けい、いる"), "the conversation reached the log");
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    ui.stop();
+}
+
+#[test]
+fn turning_the_feature_off_ends_the_open_session() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let voice = FakeVoice::new();
+    let tts = FakeTts::speechcpp(0.3);
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "REALTIME_ASR_SETTINGS": {
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+        },
+        "TALK_AI_PROXY_NAMES": ["けい"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent.clone()));
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    assert_eq!(error_code(&ui.request("/set/enable/talk_ai_proxy", Some(consent))), "talk_already_running");
+    // A setting it was started with ends it.
+    ui.ok("/set/data/talk_ai_proxy_model", Some(json!("another")));
+    eventually("a new setting ends the session", || status()["phase"] == "idle");
+    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+    eventually("the proxy listens again", || status()["proxy_state"] == "listening");
+    ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": false })));
+    eventually("turning the feature off ends the session", || status()["phase"] == "idle");
+    assert_eq!(error_code(&ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": 1 })))), "talk_proxy_disabled");
+    // Listening that stops for good fails a session.
+    ui.ok("/set/data/experimental_features", Some(on()));
+    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+    eventually("the proxy listens once more", || status()["proxy_state"] == "listening");
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    // It waits a few seconds first: a restart of the recognition passes.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while status()["phase"] != "failed" {
+        assert!(std::time::Instant::now() < deadline, "a session without listening did not fail: {}", status());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(status()["error"], "talk_proxy_listening_failed");
+    ui.stop();
+}

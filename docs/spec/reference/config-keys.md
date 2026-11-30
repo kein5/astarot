@@ -9,7 +9,7 @@
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（162件）
+## config.jsonに保存するキー（169件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -37,7 +37,7 @@
 | `MIC_NO_SPEECH_PROB` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |
 | `HOTKEYS` | 検証 `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 |
 | `SAVED_PHRASES` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 |
-| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false}` | 即時 |
+| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false}` | 即時 |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int（250〜10_000） | `1000` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_LONG_EDGE` | int（256〜2048） | `1024` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_DETAIL` | str、独自の検証 | `"auto"` | 2秒後にまとめて |
@@ -46,6 +46,13 @@
 | `TALK_AI_VOICE` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_LOCAL_URL` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |
+| `TALK_AI_PROXY_NAMES` | list、検証 `crate::controller::talk_ai::valid_proxy_names` | `[]` | 2秒後にまとめて |
+| `TALK_AI_PROXY_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_PROXY_BACKEND` | str、独自の検証 | `"openai"` | 2秒後にまとめて |
+| `TALK_AI_PROXY_MODEL` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_PROXY_LOCAL_URL` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて |
+| `TALK_AI_PROXY_OPTIONS` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて |
+| `TALK_AI_PROXY_NOTICE_ACK` | int（0〜1_000） | `0` | 2秒後にまとめて |
 | `USAGE_PRESETS` | 検証 `usage_presets` | `["basic"]` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |
 | `THEME` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて |

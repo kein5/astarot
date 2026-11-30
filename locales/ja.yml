@@ -1361,6 +1361,9 @@ config_page:
                 page:
                     label: "定型文のページ"
                     desc: "メニューの「声と読み取り」に加わるページです。文とそのホットキーを書きます。"
+            talk_ai_proxy:
+                label: "おしゃべりAIの代理会話"
+                desc: "離席中や手が離せないあいだ、VRChatで話しかけてきた人に、おしゃべりAIがあなたの声で代わりに答えます。始めるたびに同意を求めます。試験中の機能です。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"

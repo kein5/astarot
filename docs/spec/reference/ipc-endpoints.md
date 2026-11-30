@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（537件: 削除 13、取得 239、実行 53、有効化 48、無効化 50、設定 134）
+## 要求（558件: 削除 13、取得 248、実行 53、有効化 49、無効化 51、設定 144）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -389,6 +389,27 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/talk_ai_end_turn` | 設定 | 可 | （受け取るだけ） |  |
 | `/set/enable/talk_ai` | 有効化 | 可 | useTalkAiSession.answer |  |
 | `/set/disable/talk_ai` | 無効化 | 可 | useTalkAiSession.answer |  |
+| `/get/data/talk_ai_proxy_names` | 取得 | 可 | — | ログで伏せる |
+| `/set/data/talk_ai_proxy_names` | 設定 | 可 | — | ログで伏せる |
+| `/get/data/talk_ai_proxy_options` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_options` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_instructions` | 取得 | 可 | — | ログで伏せる |
+| `/set/data/talk_ai_proxy_instructions` | 設定 | 可 | — | ログで伏せる |
+| `/get/data/talk_ai_proxy_backend` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_backend` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_model` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_model` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_local_url` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_local_url` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_notice_ack` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_notice_ack` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_readiness` | 取得 | 可 | — |  |
+| `/set/enable/talk_ai_proxy` | 有効化 | 可 | — |  |
+| `/set/disable/talk_ai_proxy` | 無効化 | 可 | — |  |
+| `/set/data/talk_ai_proxy_stop_answer` | 設定 | 可 | — |  |
+| `/set/data/talk_ai_proxy_resume` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_transcript` | 取得 | 可 | — | ログで伏せる |
+| `/set/data/talk_ai_proxy_clear_transcript` | 設定 | 可 | — |  |
 | `/set/data/ocr_window_title` | 設定 | 可 | useOcr.setSuccessOcrWindowTitle |  |
 | `/set/data/ocr_poll_interval_ms` | 設定 | 可 | useOcr.setSuccessOcrPollIntervalMs |  |
 | `/set/data/ocr_min_confidence` | 設定 | 可 | useOcr.setSuccessOcrMinConfidence |  |
@@ -555,7 +576,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
 
-## 通知（中核からUIへ、92件）
+## 通知（中核からUIへ、93件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。
 
@@ -651,14 +672,24 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `config_save_recovered` | `/run/config_save_recovered` | （受け取るだけ） |
 | `secret_store_failed` | `/run/secret_store_failed` | （受け取るだけ） |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | — |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 
 
-## UIに受信先がないエンドポイント（16件）
+## UIに受信先がないエンドポイント（38件）
 
 200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
+- `/get/data/talk_ai_proxy_backend`
+- `/get/data/talk_ai_proxy_instructions`
+- `/get/data/talk_ai_proxy_local_url`
+- `/get/data/talk_ai_proxy_model`
+- `/get/data/talk_ai_proxy_names`
+- `/get/data/talk_ai_proxy_notice_ack`
+- `/get/data/talk_ai_proxy_options`
+- `/get/data/talk_ai_proxy_readiness`
+- `/get/data/talk_ai_proxy_transcript`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -672,9 +703,22 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/error_translation_speaker_vram_overflow`
 - `/run/initialization_complete`
 - `/run/message_output_error`
+- `/run/talk_ai_proxy_transcript`
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
+- `/set/data/talk_ai_proxy_backend`
+- `/set/data/talk_ai_proxy_clear_transcript`
+- `/set/data/talk_ai_proxy_instructions`
+- `/set/data/talk_ai_proxy_local_url`
+- `/set/data/talk_ai_proxy_model`
+- `/set/data/talk_ai_proxy_names`
+- `/set/data/talk_ai_proxy_notice_ack`
+- `/set/data/talk_ai_proxy_options`
+- `/set/data/talk_ai_proxy_resume`
+- `/set/data/talk_ai_proxy_stop_answer`
+- `/set/disable/talk_ai_proxy`
+- `/set/enable/talk_ai_proxy`
 
 
 ## UIだけにあるルート（65件）

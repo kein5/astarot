@@ -1362,6 +1362,9 @@ config_page:
                 page:
                     label: "Saved phrases page"
                     desc: "The page added under \"Voice and reading\" in the menu, where you write the phrases and their keys."
+            talk_ai_proxy:
+                label: "Talk AI proxy conversation"
+                desc: "While you are away or busy, the talk AI answers people who speak to you in VRChat, in your own voice. Each start asks for your consent. This feature is still being tested."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
