@@ -204,6 +204,21 @@ test("a translation model fetched from the catalog is applied once and then turn
     assert.deepEqual(s.notices, [["success", "studio.setup_translation_ready"]]);
 });
 
+// Translation turned on some other way while the model downloaded (another translator, say): the
+// model's arrival is still said, and the switch is not sent again.
+test("a model that arrives while Translation is already on is said, and the switch is left as it is", async context => {
+    const s = await fixture(context);
+    s.accept(s.press());
+    assert.equal(s.enables(), 1);
+    s.states.translation = { data: true, state: "ok" };
+    s.weight({ is_downloaded: true });
+    s.render();
+    s.render();
+    assert.deepEqual(s.notices, [["success", "studio.setup_translation_ready"]]);
+    assert.equal(s.enables(), 1);
+    assert.equal(s.setup.useTranslationSetup().waiting, null, "the wait is over");
+});
+
 test("a failed or cancelled catalog download leaves Translation off, even if the model arrives later", async context => {
     for (const phase of ["failed", "cancelled"]) {
         const s = await fixture(context);

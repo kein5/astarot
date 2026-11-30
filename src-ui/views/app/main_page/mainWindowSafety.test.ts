@@ -16,6 +16,7 @@ import * as switchBlocksModule from "../../../logics/main/switchBlocks.ts";
 import * as sameLanguage from "../../../logics/main/sameLanguage.ts";
 import * as translatorLabel from "../../../logics/main/translatorLabel.ts";
 import * as translatorPlacement from "./sidebar_section/language_settings/translator_selector_open_button/translator_selector/translatorPlacement.ts";
+import * as rootRem from "../../../logics/common/rootRem.ts";
 
 type BridgeStore = Awaited<ReturnType<typeof loadBridgeStore>>;
 type SwitchModule = typeof import("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx");
@@ -308,6 +309,7 @@ test("main language and log div buttons activate only on fresh Enter or Space pr
         "../../../../../../../logics/main/translatorLabel.ts": translatorLabel,
         "../../../../../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => () => {} },
         "./translatorPlacement.ts": translatorPlacement,
+        "../../../../../../../logics/common/rootRem.ts": rootRem,
         "react-dom": { createPortal: (node: unknown) => node } };
     const cases = [
         ["sidebar_section/language_settings/preset_tab_selector/PresetTabSelector.tsx", "PresetTabSelector", {}],
@@ -680,6 +682,9 @@ test("each feature's icon is a named button to its settings, the same while star
     }
     assert.deepEqual(prepared, ["translator", "transcription", "transcription", "ocr", "tts", "rvc"]);
     assert.equal(s.settingsLabel("translator", translate((key: string) => key)), "main_page.feature_settings.translator");
+    // Speech recognition whose models are missing opens the first-run setup (switchBlocks.ts): the
+    // icon says it gets the recommended models, not which settings page it opens.
+    assert.equal(s.settingsLabel("recognition_setup", translate((key: string) => key)), "main_page.feature_settings.recognition_models");
     const labels: unknown[][] = [];
     s.settingsLabel("ocr_models", translate((key: string, options?: { page?: string }) => { labels.push([key, options?.page]); return key; }));
     assert.deepEqual(labels, [["config_page.side_menu_labels.ocr", undefined], ["main_page.feature_settings.open_page", "config_page.side_menu_labels.ocr"]]);

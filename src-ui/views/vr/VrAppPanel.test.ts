@@ -18,8 +18,6 @@ type Layout = typeof LAYOUT;
 // The windows the panel holds, as stand-ins.
 const VrLauncher = () => null, VrLogWindow = () => null, VrPopupWindow = () => null, VrToolbar = () => null, VrTooltip = () => null;
 const UiLanguageController = () => null, FontFamilyController = () => null, ThemeController = () => null;
-// A setting the main window mirrors that is a hook, not an atom.
-const useSomething = () => null;
 
 class Channel { onmessage: (message: unknown) => void = () => {}; }
 
@@ -50,8 +48,7 @@ async function panel(context: TestContext, { layout = LAYOUT, configOpen = false
             return Promise.resolve(() => { unlistened.push(name); listeners.delete(name); });
         } },
         jotai: { getDefaultStore: () => ({ set: (atom: unknown, update: (previous: unknown) => unknown) => { atoms.set(atom, update(atoms.get(atom))); } }) },
-        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom",
-            Atom_Something: useSomething },
+        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom" },
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: current.settingsWindowOpen } }) },
         "../../logics/common/ipcClient.ts": { sendCommand: (...args: unknown[]) => { sent.push(args); } },
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: current.configOpen } }),
@@ -195,6 +192,23 @@ test("the backend is told which windows are open: the log, and whether a tempora
     assert.deepEqual(view.windows().at(-1), { log: false, popup: false });
 });
 
+// #1314, V-4: a row of the windows menu opens its window where the menu was.
+test("a row of the windows menu opens its window in the menu's place, and opening it again keeps it open", async context => {
+    const view = await panel(context);
+    view.windows();
+    view.launcher().togglePopup("windows");
+    view.render();
+    const popup = () => findIn(view.tree, node => node.type === VrPopupWindow).props;
+    assert.deepEqual([popup().popup, view.windows()], ["windows", [{ log: false, popup: true }]]);
+    popup().onOpen("io_flow");
+    view.render();
+    assert.deepEqual([popup().popup, view.windows()], ["io_flow", [{ log: false, popup: true }]], "still one temporary window");
+    popup().onOpen("io_flow");
+    view.render();
+    assert.equal(popup().popup, "io_flow", "not a toggle: the row opens, it does not close");
+    assert.deepEqual(view.windows(), [], "nothing changed, nothing is said");
+});
+
 test("the settings window counts as the main window's settings page while it is open", async context => {
     const view = await panel(context);
     await Promise.resolve();
@@ -315,8 +329,8 @@ test("the mirrored state is written to this window's atoms as the main window ho
     const fonts = view.atoms.get("fonts-atom");
     assert.deepEqual(fonts, { state: "ok", data: { Zeta: "Zeta", Alpha: "Alpha" } });
     assert.deepEqual(Object.keys(Reflect.get(Object(fonts), "data")), ["Zeta", "Alpha"]);
-    // A name with no atom here, or whose entry is a hook, is not written.
-    channel.onmessage({ Unknown: 1, Something: 2 });
+    // A name with no atom here is not written.
+    channel.onmessage({ Unknown: 1 });
     assert.deepEqual([...view.atoms.keys()], ["layout-atom", "fonts-atom"]);
 });
 

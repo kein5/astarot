@@ -120,6 +120,32 @@ test("a key left empty is put back, and only Enter on the empty field deletes it
     assert.equal(deletes, 1, "Enter on the empty field deletes the key");
 });
 
+test("leaving a field saves a changed value as Enter does, and a key typed in a key's field is saved", async context => {
+    const s = await setup(context);
+    s.render();
+    s.render().onChangeFunction("new");
+    const leaving = s.render().leaveFunction?.();
+    assert.deepEqual(s.requests.map(request => request.value), ["new"]);
+    s.requests[0].resolve({ status: 200, result: "new" }); await leaving;
+    let deletes = 0;
+    s.props.variable = "new";
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
+    s.render().onChangeFunction("sk-typed");
+    void s.render().leaveFunction?.();
+    assert.deepEqual([s.requests.map(request => request.value), deletes], [["new", "sk-typed"], 0]);
+});
+
+test("leaving a key's field that was never set sends nothing", async context => {
+    const s = await setup(context);
+    // An unset key is null (initializationFields.ts lets the credentials be unset).
+    s.props.variable = null;
+    s.props.deleteFunction = async () => assert.fail("nothing to delete");
+    s.render();
+    await s.render().leaveFunction?.();
+    assert.equal(s.requests.length, 0);
+    assert.equal(s.render().variable, null);
+});
+
 // A refusal of the field's own save is said under it in its code's words (#1111). The save says so
 // of itself (#1328), so the receive routes raise no notice for it as well.
 test("a field that saves by itself says a coded refusal in that code's words, and its save says the field says it", async context => {

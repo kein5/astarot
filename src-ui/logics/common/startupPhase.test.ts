@@ -24,3 +24,11 @@ test("a startup failure keeps whether it never started or ended early, and a sho
     const long = describeStartupFailure(new Error("x".repeat(500)));
     assert.equal(long.kind === "spawn" ? long.message?.length : undefined, 200);
 });
+
+test("a run that ended before it was ready without a code or a signal is an exit with no code", () => {
+    // The core's exit channel gives null when the run had no exit code (backendCommand.ts), and a
+    // close without its fields reads as undefined (sidecarSession.ts).
+    assert.deepEqual(describeStartupFailure({ code: null, signal: null }), { kind: "exit", code: null });
+    assert.deepEqual(describeStartupFailure({ code: undefined, signal: undefined }), { kind: "exit", code: null });
+});
+
