@@ -4,7 +4,27 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+/// `<MODEL>.held`: written when a mode below holds a request without answering it, so that a test
+/// knows the request waits (#1342).
+static HELD: OnceLock<String> = OnceLock::new();
+/// The standby requests answered so far (`irodori_standby_hold`).
+static STANDBY_ANSWERED: AtomicUsize = AtomicUsize::new(0);
+/// How many standby requests `irodori_standby_hold` answers before it holds the next one.
+const STANDBY_ANSWERS: usize = 2;
+
+/// Reads nothing more and answers nothing: the request waits on its read until the app gives up
+/// or ends this process. The connection stays open meanwhile.
+fn hold(stream: TcpStream) {
+    if let Some(path) = HELD.get() {
+        let _ = std::fs::write(path, b"");
+    }
+    std::thread::sleep(Duration::from_secs(30));
+    drop(stream);
+}
 
 fn stem(path: Option<&String>) -> String {
     path.and_then(|path| Path::new(path).file_stem())
@@ -92,6 +112,14 @@ fn handle(mut stream: TcpStream, mode: &str, diarization: bool) {
     }
     if line.starts_with("POST /v1/audio/speech ") {
         let text = String::from_utf8_lossy(body);
+        // `warm_hold` holds every sentence, the warm-up's first; `irodori_standby_hold` answers
+        // the warm-up and the first standby requests, then holds the next standby request.
+        let standby = text.contains("あ。");
+        if mode == "warm_hold"
+            || (mode == "irodori_standby_hold" && standby && STANDBY_ANSWERED.fetch_add(1, Ordering::SeqCst) >= STANDBY_ANSWERS)
+        {
+            return hold(stream);
+        }
         // The standby's one-syllable request names seed 0; no request names a voice.
         let valid = text.contains(r#""voice":"none""#) && (!text.contains("あ。") || text.contains(r#""seed":0"#));
         let pcm = [1u8, 0].repeat(480);
@@ -147,6 +175,9 @@ fn main() {
     }
     without_loader();
     let mode = stem(args.get(2));
+    if let Some(model) = args.get(2) {
+        let _ = HELD.set(format!("{model}.held"));
+    }
     let diarization = stem(args.get(4)) == "diarization";
     let fail = |message: &str, newline: bool| -> ! {
         eprint!("{message}{}", if newline { "\n" } else { "" });
