@@ -119,7 +119,6 @@ export const openSettingsView = async ({ invoke, Channel, store, handlers }: Set
     };
     store.backend_stopped = true;
     opened = await invoke<ViewOpened>("settings_view_open", { updates });
-    if (closed) return () => {};
     if (opened.session) join(opened.session);
     const snapshot = opened.snapshot;
     if (snapshot) {

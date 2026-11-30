@@ -43,10 +43,6 @@ export const useIsMainPageCompactMode = () => {
         if (!listOpen) setExpandedForList(false);
     }, [listOpen, setExpandedForList]);
 
-    const getIsMainPageCompactMode = () => {
-        asyncStdoutToPython("/get/data/main_window_sidebar_compact_mode");
-    };
-
     const toggleIsMainPageCompactMode = () => {
         if (isAutomaticCompact) {
             setExpandedWhileNarrow(expanded => !expanded);
@@ -84,7 +80,6 @@ export const useIsMainPageCompactMode = () => {
         currentIsMainPageCompactMode: { ...currentIsMainPageCompactMode,
             data: isAutomaticCompact ? !isExpandedWhileNarrow : currentIsMainPageCompactMode.data === true && !isExpandedForList },
         isAutomaticCompact,
-        getIsMainPageCompactMode,
         toggleIsMainPageCompactMode,
         closeOverlay,
         expandSidebar,

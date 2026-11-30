@@ -53,8 +53,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
     assert.ok(copy);
     copy.props.onClick();
     assert.ok(copies[0].includes(error.stack));
-    const safeActions = find(tree, node => componentName(node) === "SafeActionButtons");
-    const actions = drawWithoutProps(safeActions);
+    const actions = find(tree, node => componentName(node) === "ActionButtons");
     assert.ok(find(drawWithoutProps(actions), node => node.props.children === t("common_error.check_issues")));
     assert.ok(find(drawWithoutProps(actions), node => node.props.children === t("common_error.update_now")));
     updating = true;

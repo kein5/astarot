@@ -229,11 +229,6 @@ export const hasSetupWork = (work: SetupWork): boolean => work.recognition || wo
 // stand out instead, and the user opens it.
 export const setupSuggested = (pending: unknown, work: SetupWork): boolean => pending === true && hasSetupWork(work);
 
-// Whether another start-up dialog (the virtual microphone guide) should still wait: the setup is
-// pending and its state for this run is not known yet, or it is open.
-export const setupComesFirst = ({ notice, settled }: { notice: unknown; settled: unknown }): boolean =>
-    notice === true && settled !== true;
-
 // What the recognition's line in the setup's findings says while it needs setting up (#1308 N-3):
 // which of the inputs in use has no recognition model, or else that the VAD is missing. Listening
 // without a model of its own uses Mic input's. Null when neither applies (the engine or the server
