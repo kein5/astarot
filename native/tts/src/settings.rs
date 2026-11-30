@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use crate::error::TtsError;
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::{SynthesisOptions, SAFE_SEED_MAX};
+use crate::code::Code;
 
 /// A settings or request problem. The message is for developers only; it never
 /// reaches status, logs or the UI, because a caller may have put input in it.
@@ -668,7 +669,7 @@ impl VoiceSettings {
         if engine != SPEECHCPP {
             if self.engine_voice_id.is_empty() {
                 // A safe code the user can act on.
-                return Err(crate::error::SpeechError::new("tts_engine_voice_unset").into());
+                return Err(crate::error::SpeechError::new(Code::TtsEngineVoiceUnset).into());
             }
             let voice = EngineVoice { id: self.engine_voice_id.clone(), speaker: self.engine_voice_speaker.clone(), style: self.engine_voice_style.clone() };
             let coeiroink = (engine == "coeiroink").then(|| self.coeiroink_params());
@@ -792,7 +793,7 @@ mod tests {
         assert_eq!(bundled.request_for(&chat("x", "ja"), Some(&resolve)).unwrap().url, "http://127.0.0.1:9000");
         let remote = |_: &str| -> Result<String, TtsError> { Ok("http://example.com".into()) };
         assert!(matches!(bundled.request_for(&chat("x", "ja"), Some(&remote)), Err(TtsError::Unavailable(_))));
-        let stopped = |_: &str| -> Result<String, TtsError> { Err(crate::SpeechError::new("speech_server_not_ready").into()) };
+        let stopped = |_: &str| -> Result<String, TtsError> { Err(crate::SpeechError::new(Code::SpeechServerNotReady).into()) };
         assert_eq!(bundled.request_for(&chat("x", "ja"), Some(&stopped)).unwrap_err().failure_code(), "speech_server_not_ready");
     }
 
