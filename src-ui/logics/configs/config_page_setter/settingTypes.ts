@@ -16,7 +16,7 @@ import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "UsageEnvironment" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -316,6 +316,9 @@ export interface SettingValues {
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;
+    // UsageEnvironment (#1569): where the app is used, "vr", "desktop" or "both"; null until the
+    // backend answers.
+    UsageEnvironment: string | null;
 
     // SavedPhrases (#445): every slot's phrase, "" for a slot without one.
     SavedPhrases: SavedPhrases;

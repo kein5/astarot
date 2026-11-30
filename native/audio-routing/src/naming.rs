@@ -97,6 +97,17 @@ pub fn carries_own_voice(endpoint: &str, output: &str) -> bool {
     !output.is_empty() && is_virtual_cable(output) && (same_output(endpoint, output) || same_virtual_cable(endpoint, output))
 }
 
+/// Whether the device the app listens to the people around on (`Source::Speaker`) is the cable
+/// that one of the app's voices plays into: speech into the virtual microphone, or the converted
+/// voice. The talk AI's proxy answers through those voices (#1561), so listening there would hear
+/// each answer as someone else speaking and answer it again. `voice_outputs` are the outputs the
+/// voices play into; an empty one plays nowhere. A loop through the room or through another
+/// player's microphone has no device to tell it by: the proxy refuses what it hears while it
+/// speaks and what repeats its own answers.
+pub fn listening_hears_voice(listening: &str, voice_outputs: &[&str]) -> bool {
+    !listening.is_empty() && voice_outputs.iter().any(|output| carries_own_voice(listening, output))
+}
+
 /// A stable 32-bit cookie for a Windows identity (`zlib.crc32` of its UTF-8 bytes).
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -208,6 +219,36 @@ mod tests {
         assert!(!carries_own_voice("", ""));
         let headphones = output_identity("Windows WASAPI", "Headphones (Realtek)");
         assert!(!carries_own_voice(&headphones, &headphones));
+    }
+
+    #[test]
+    fn the_proxy_refuses_to_listen_on_the_cable_its_answers_play_into() {
+        // #1561: the listening device against speech's output and the converted voice's.
+        let speech = output_identity(WASAPI_HOST, "CABLE Input (VB-Audio Virtual Cable)");
+        let converted = output_identity(WASAPI_HOST, "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)");
+        let pairs = [
+            ("CABLE Output (VB-Audio Virtual Cable)", true),
+            ("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)", true),
+            ("CABLE Input (VB-Audio Virtual Cable)", true),
+            // The headphones the user hears VRChat on are where the people around are.
+            ("Headphones (Realtek Audio)", false),
+            ("Speakers (Steam Streaming Speakers)", false),
+            ("CABLE-A Output (VB-Audio Cable A)", false),
+            ("", false),
+        ];
+        for (listening, expected) in pairs {
+            assert_eq!(listening_hears_voice(listening, &[&speech, &converted]), expected, "{listening}");
+            if !listening.is_empty() {
+                let identity = output_identity(WASAPI_HOST, listening);
+                assert_eq!(listening_hears_voice(&identity, &[&speech, &converted]), expected, "{listening}");
+            }
+        }
+        // Steam's microphone cable: the voice played into it comes back.
+        let steam = output_identity(WASAPI_HOST, "Speakers (Steam Streaming Microphone)");
+        assert!(listening_hears_voice("Microphone (Steam Streaming Microphone)", &[&steam]));
+        // A voice that plays nowhere, or into headphones, loops through no cable.
+        assert!(!listening_hears_voice("CABLE Output (VB-Audio Virtual Cable)", &[]));
+        assert!(!listening_hears_voice("CABLE Output (VB-Audio Virtual Cable)", &["", "Headphones (Realtek Audio)"]));
     }
 
     #[test]

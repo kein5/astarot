@@ -20,7 +20,9 @@
 //!   choice of a removed recognition engine (the local Whisper of 0.2 and earlier, Google) loads
 //!   as none, so the user chooses again. Up to 0.5 the Whisper choice moved to speech.cpp with a
 //!   one-time notice (`LOCAL_ASR_MIGRATION`, with a copy `config.json.before-migration-<step>`);
-//!   that migration and its notice went in 0.6.0 (#288).
+//!   that migration and its notice went in 0.6.0 (#288). A file saved before the usage presets
+//!   (#554) shows every feature; one saved with the first presets maps each to purposes that show
+//!   at least as much (#1569).
 //! - A file that is not JSON (or not an object, or not UTF-8) is moved aside as
 //!   `config.json.unreadable-<time>-<random>` and the app starts with defaults. Any other read
 //!   failure keeps the file untouched and blocks saving for the run.
@@ -106,6 +108,21 @@ pub const RETIRED_KEYS: [&str; 6] = [
     "SPEAKER_NO_REPEAT_NGRAM_SIZE",
     "LOCAL_ASR_NOTICE_PENDING",
 ];
+/// The usage presets of #554 and the purposes each became in #1569 (the design
+/// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, 4.1): each shows at
+/// least the switches and pages the preset showed. `nonverbal` and `voice_changer` kept their ids
+/// but show less alone, so the old ones bring translation with them.
+const FIRST_USAGE_PRESETS: [(&str, &[&str]); 5] = [
+    ("basic", &["translation"]),
+    ("nonverbal", &["nonverbal", "translation"]),
+    ("multilingual", &["translation", "nonverbal"]),
+    ("voice_changer", &["voice_changer", "translation"]),
+    ("all", &["all"]),
+];
+
+/// The preset ids of #554 that no purpose took over (#1569). A file that names one was saved by
+/// the presets of #554, even when it has an environment.
+const RETIRED_USAGE_PRESETS: [&str; 2] = ["basic", "multilingual"];
 const DEBOUNCE: Duration = Duration::from_secs(2);
 const SAVE_RETRY: Duration = Duration::from_secs(30);
 
@@ -876,11 +893,38 @@ impl Config {
     }
 
     /// The usage presets came in a later version (#554). Someone who updates keeps seeing every
-    /// feature, as before; a new install (nothing saved) keeps the default, the basic preset. A
-    /// file that could not be read loads as nothing saved, so it counts as a new install.
+    /// feature, as before; a new install (nothing saved) keeps the default, translation in both
+    /// environments. A file that could not be read loads as nothing saved, so it counts as a new
+    /// install.
+    ///
+    /// The presets got two axes in #1569 (where the app is used, `USAGE_ENVIRONMENT`, and what for,
+    /// `USAGE_PRESETS`) and new purposes. A file saved before has presets but no environment, or
+    /// names a retired preset (an older version that opened a newer file keeps its environment):
+    /// each preset it names maps to purposes that show every switch and page the preset showed
+    /// ([`FIRST_USAGE_PRESETS`], decision ★5 (a) of the design), and the environment stays at the
+    /// default, both. Nothing that was shown goes away.
     fn migrate_usage_presets(&self, saved: &Map<String, Value>) {
-        if !saved.is_empty() && !saved.contains_key("USAGE_PRESETS") {
+        if saved.is_empty() {
+            return;
+        }
+        let Some(presets) = saved.get("USAGE_PRESETS") else {
             self.set_loading("USAGE_PRESETS", json!(["all"]));
+            return;
+        };
+        let names: Vec<&str> = presets.as_array().map(|ids| ids.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let retired = names.iter().any(|name| RETIRED_USAGE_PRESETS.contains(name));
+        if saved.contains_key("USAGE_ENVIRONMENT") && !retired {
+            return;
+        }
+        let mapped: Vec<&str> = names
+            .iter()
+            .filter_map(|name| FIRST_USAGE_PRESETS.iter().find(|(first, _)| first == name))
+            .flat_map(|(_, purposes)| purposes.iter().copied())
+            .collect();
+        // The check keeps each purpose once, in its order, and "all" alone. A list that named no
+        // preset this version knew keeps the default.
+        if !mapped.is_empty() {
+            self.set_loading("USAGE_PRESETS", json!(mapped));
         }
     }
 
