@@ -1,115 +1,22 @@
 import assert from "node:assert/strict";
 import * as usagePresetsModule from "../configs/usagePresets.ts";
-import { readFile } from "node:fs/promises";
 import { test, vi } from "vitest";
 import type { ComponentProps } from "react";
-import Babel from "@babel/standalone";
 import React from "react";
-import * as jsx from "react/jsx-runtime";
-import clsx from "clsx";
 import * as chatboxLength from "./chatboxLength.ts";
 import * as featureLabel from "./featureLabel.ts";
 import { nextLogView, rowsBetween } from "./messageLogView.ts";
 import { speakerContinuations } from "./speakerNames.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
-import * as settingsWindowModule from "./settingsWindow.ts";
-import * as breakPointModule from "./breakPoint.ts";
-import * as catalogModule from "../catalog/index.ts";
-import { find, findIn, held, isInitializer, isUpdater, kitStandIns, loaded, refOf, typeScriptAware, unchecked, windowState } from "../test/hookHarness.ts";
-import type { Slot, TreeNode } from "../test/hookHarness.ts";
+import { find, findIn, hooks, kitStandIns, loadModule, refOf, unchecked, windowState } from "../test/hookHarness.ts";
+import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
 import * as domainReceivers from "../state/domainReceivers.ts";
 
-type Deps = readonly unknown[] | undefined;
-
-// Exercise the production JSX handlers without a WebView or a new test runtime.
-// Hooks retain state across explicit renders; IPC promises are controlled by tests.
-function hooks() {
-    // Slot i belongs to the i-th hook: hooks run in the same order on every render.
-    const slots: (Slot | undefined)[] = [], effects: (() => unknown)[] = [];
-    let index = 0;
-    const memo = <T,>(factory: () => T, deps: Deps): T => {
-        const i = index++;
-        const slot = slots[i];
-        if (!slot || !deps || deps.some((v, n) => !Object.is(v, slot.deps?.[n]))) {
-            slots[i] = { deps, value: factory() };
-        }
-        return held<T>(slots[i] ?? {});
-    };
-    const effect = (fn: () => unknown, deps?: Deps) => memo(() => {
-        effects.push(fn);
-    }, deps);
-    const cleanups: unknown[] = [];
-    const api = { ...React,
-        useState: <S,>(initial: S | (() => S)): [S, (value: S | ((previous: S) => S)) => void] => {
-            const i = index++;
-            // React calls a function given to useState or to its setter instead of keeping it.
-            if (!(i in slots)) slots[i] = { value: isInitializer(initial) ? initial() : initial };
-            return [held<S>(slots[i] ?? {}), value => {
-                slots[i] = { value: isUpdater(value) ? value(held<S>(slots[i] ?? {})) : value };
-            }];
-        },
-        useRef: <T,>(initial: T) => memo(() => ({ current: initial }), []),
-        // An id that stays the same across renders, as hookHarness.ts gives (the log row names its
-        // speaker button's description by one).
-        useId: () => memo(() => `test-${index}`, []),
-        useMemo: memo, useCallback: <F,>(fn: F, deps: Deps) => memo(() => fn, deps),
-        useEffect: effect, useLayoutEffect: effect,
-    };
-    function render<R>(component: () => R): R;
-    function render<P, R>(component: (props: P) => R, props: P): R;
-    function render<P, R>(component: (props?: P) => R, props?: P): R {
-        index = 0;
-        const tree = component(props);
-        effects.splice(0).forEach(fn => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); });
-        return tree;
-    }
-    // Like fn() for each clean-up an effect returned: a TypeError for one that is not a function.
-    const runCleanup = (cleanup: unknown) => {
-        if (typeof cleanup !== "function") throw new TypeError("An effect's clean-up is not a function");
-        cleanup();
-    };
-    return { api, render, unmount: () => cleanups.splice(0).forEach(runCleanup) };
-}
-type LocalRuntime = ReturnType<typeof hooks>;
-
+// The views and hooks these tests draw, by their path under src-ui/views. loadModule builds them
+// with Vite (harnessModules.ts), so coverage and mutation testing see what these tests run.
+const load = <M,>(path: string, runtime: HookRuntime, imports: Record<string, unknown> = {}): Promise<M> =>
+    loadModule<M>(new URL(`../../views/${path}`, import.meta.url), runtime, imports);
 const icon = () => null;
-// The module a view evaluates to: the test names its type (load<typeof import("...")>), and the
-// harness hands back its exports as that type.
-async function load<M>(path: string, runtime: LocalRuntime, imports: Record<string, unknown> = {}): Promise<M> {
-    const url = new URL(`../../views/${path}`, import.meta.url);
-    const source = await readFile(url, "utf8");
-    // Views moving to TypeScript (ADR-010) lose their types first, as in hookHarness.ts.
-    const { code } = Babel.transform(source, typeScriptAware(url, {
-        presets: [["react", { runtime: "automatic" }]], plugins: ["transform-modules-commonjs"],
-    }));
-    const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx,
-        "@useI18n": { useI18n: () => ({ t: (key: string) => key }) }, ...imports };
-    const require = (name: string): unknown => {
-        if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
-        if (name.endsWith(".svg?react")) return icon;
-        if (name in dependencies) return dependencies[name];
-        // The common tooltip around a control: an element that keeps its words and its control (as hookHarness draws it).
-        if (/^(\.\.?\/)+common_components\/tooltip\/Tooltip$/.test(name)) return { Tooltip: "tooltip" };
-        // The settings window's helpers (#1236), as they are outside the app: the settings open in-page.
-        if (/(^|\/)settingsWindow(\.ts)?$/.test(name)) return settingsWindowModule;
-        if (/(^|\/)breakPoint(\.ts)?$/.test(name)) return breakPointModule;
-        // What the UI declares once (#1333), as it is.
-        if (/(^|\/)catalog\/index(\.ts)?$/.test(name)) return catalogModule;
-        // A TypeScript view names its relative imports with their extension.
-        const base = name.replace(/\.[jt]sx?$/, "");
-        if (/^\.\.?\//.test(name) && base in dependencies) return dependencies[base];
-        throw new Error(`Unexpected component dependency: ${name}`);
-    };
-    const exports: Record<string, unknown> = {};
-    new Function("require", "exports", code ?? "")(require, exports);
-    return loaded<M>(exports);
-}
-
-// The hooks the window's listeners and reads go through (#1337), loaded as the view is, on its runtime.
-const windowHooks = async (runtime: LocalRuntime) => ({
-    "./useTauriListener.ts": await load("../logics/common/useTauriListener.ts", runtime, { "@tauri-apps/api/event": {} }),
-    "./useLatestAsync.ts": await load("../logics/common/useLatestAsync.ts", runtime),
-});
 
 const button = (tree: unknown) => findIn(tree, node => node.type === "button");
 const switchNode = (tree: unknown) => findIn(tree, node => node.props?.role === "switch");
@@ -449,7 +356,6 @@ test("the window geometry controller keeps its listeners and only sends layout c
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },
-        ...await windowHooks(runtime),
     });
     const settle = () => new Promise(resolve => setTimeout(resolve));
     // A module-level component: re-rendering its parent must not remount it.
@@ -484,7 +390,6 @@ test("while the engine starts, resizing updates the layout but does not save the
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) }) },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
-        ...await windowHooks(runtime),
     });
     const settle = () => new Promise(resolve => setTimeout(resolve, 250));
     runtime.render(WindowGeometryController, { saveGeometry: false });
