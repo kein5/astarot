@@ -90,6 +90,7 @@ async function fixture(context: TestContext, kind: Kind, openerState: OpenerStat
         "./TranslationGpuRuntimes": { TranslationGpuRuntimes: () => null },
         "../../../../../../logics/main/translatorLabel.ts": { LOCAL_TRANSLATION_ENGINE: "CTranslate2", translatorLabel: () => "" }, "@logics_main": {},
         "../_components/compute_device/computeDeviceOptions": { computeDeviceLabel: (device?: { device_name?: string }) => device?.device_name, needsRestart: () => false },
+        "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "@ui_configs": {}, "@logics_common": {}, "@store": {},
     };
     const paths: Record<Kind, [string, string]> = { catalog: ["advanced_settings/ModelDownloads.tsx", "ModelDownloads"],

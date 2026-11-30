@@ -99,6 +99,7 @@ async function translationPage(options: PageOptions = {}) {
         "../../../../../../logics/translation/localModelList": localModelList,
         "../../../../../../logics/translation/translationCatalog": translationCatalog,
         "../_components/compute_device/computeDeviceOptions": computeDeviceOptions,
+        "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: (open: boolean, fallback: unknown) => {
             consent.asked.push({ open, fallback });
             return { dialog: "dialog", close: () => { consent.closed++; } };
@@ -554,11 +555,12 @@ test("the compute device row is the translation's, and says when the chosen GPU 
     row.setSelectedDevice("device");
     row.setSelectedComputeType("float16");
     assert.deepEqual(p.calls, [["setSelectedTranslationComputeDevice", "device"], ["setSelectedTranslationComputeType", "float16"]]);
-    const note = findIn(drawn, node => node.type === "p").props;
-    assert.deepEqual([note.role, note.children], ["status", "config_page.translation.translation_compute_device.restart_note"]);
+    // #1533: the tag of a change that waits for a restart, the sentence, and Restart now.
+    const note = findIn(drawn, node => node.type === "restart-offer").props;
+    assert.equal(note.text, "config_page.translation.translation_compute_device.restart_note");
 
     p.values.currentSelectedTranslationComputeDevice = ok({ device: "cuda", device_index: 0, device_name: "GPU" });
-    assert.equal(ofType(p.draw(p.reach("TranslationComputeDevice_Box")), "p").length, 0);
+    assert.equal(ofType(p.draw(p.reach("TranslationComputeDevice_Box")), "restart-offer").length, 0);
 });
 
 // The rows with a provider's key: [component, settings base, locale key, page with the key, what else it has].

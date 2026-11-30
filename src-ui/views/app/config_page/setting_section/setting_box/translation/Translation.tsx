@@ -11,6 +11,7 @@ import { useConsentDialog } from "../../../../../../logics/common/useConsentDial
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
 import { translationDownloadable } from "../../../../../../logics/main/setupNeeds";
 import { computeDeviceLabel, needsRestart } from "../_components/compute_device/computeDeviceOptions";
+import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 import { useTranslationCatalog } from "../../../../../../logics/translation/useTranslationCatalog";
 import { ENGINE_FORM_SETTING_ID, isUsersWeight, weightLabel } from "../../../../../../logics/translation/translationCatalog";
 import { revealSetting } from "../../../../../../logics/configs/revealSetting.ts";
@@ -596,9 +597,10 @@ const TranslationComputeDevice_Box = () => {
                 currentSelectedComputeType={currentSelectedTranslationComputeType}
                 setSelectedComputeType={setSelectedTranslationComputeType}
             />
-            {/* A GPU whose ONNX Runtime was set up during this run is used from the next start. */}
+            {/* A GPU whose ONNX Runtime was set up during this run is used from the next start: the
+                row says so with the tag of a change that waits for a restart, and offers it (#1533). */}
             {needsRestart(currentSelectedTranslationComputeDevice.data) &&
-                <p role="status">{t("config_page.translation.translation_compute_device.restart_note")}</p>}
+                <RestartOffer text={t("config_page.translation.translation_compute_device.restart_note")} />}
         </>
     );
 };
