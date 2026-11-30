@@ -1,4 +1,4 @@
-import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 
 // VRパネルとメインの間の emit は、Rust (serde_json::Value) を通るときにオブジェクトのキーを辞書順に並び替える。
 // 一覧の並び ({名前: 名前} のフォント・デバイスなど、挿入順に意味があるもの) を保つため、
@@ -109,8 +109,10 @@ export const VR_PANEL_RELAY_PATHS = new Set<string>([
     "/run/vr_panel_windows", "/run/vr_panel_recall_log", "/run/vr_panel_layout_rendered", "/run/vr_panel_tooltip",
     "/set/data/overlay_vr_panel_anchor", ...toggle("overlay_vr_panel_locked"),
     "/set/data/overlay_vr_panel_opacity", "/set/data/overlay_vr_panel_font_size",
-    // The launcher's switches that the core turns (the catalog's launcher and toggle, #1580).
-    ...TOGGLED_SWITCHES.filter(feature => feature.launcher !== null).flatMap(feature => toggleEndpoints(feature.toggle)),
+    // The launcher's switches that the core turns (the catalog's launcher and toggle, #1580). Written
+    // out, as the core's test reads this list as text (native/core/tests/endpoint_coverage.rs);
+    // vrPanelWire.test.ts holds it to the catalog.
+    ...toggle("translation"), ...toggle("transcription_send"), ...toggle("transcription_receive"), ...toggle("ocr_capture"),
     // The language window.
     "/set/data/selected_tab_no", "/set/data/selected_your_languages", "/set/data/selected_target_languages",
     "/set/data/selected_translation_engines", "/run/swap_your_language_and_target_language",
