@@ -83,14 +83,31 @@ export const caret = style({
 
 export const caretOpen = style({ transform: "rotate(180deg)" });
 
+// Where the app is used, then what for (#1570): two lists under the button.
+export const lists = style({
+    display: "flex",
+    flexDirection: "column",
+    gap: ".8rem",
+    paddingTop: ".4rem",
+});
+
 export const list = style({
     display: "flex",
     flexDirection: "column",
     gap: ".2rem",
     margin: 0,
-    padding: ".4rem 0 0",
+    padding: 0,
     border: 0,
     minWidth: 0,
+});
+
+// Each list's name, as quiet as the menu's group headings: the two lists read apart.
+export const legend = style({
+    padding: "0 .4rem .2rem",
+    fontSize: "1.2rem",
+    fontWeight: 600,
+    lineHeight: 1.4,
+    color: vars.vox_secondary_text,
 });
 
 export const visuallyHidden = style({
@@ -124,6 +141,17 @@ export const item = style({
 export const checkbox = style({
     appearance: "auto",
     WebkitAppearance: "checkbox",
+    width: "1.6rem",
+    height: "1.6rem",
+    marginTop: ".2rem",
+    accentColor: vars.primary_300_color,
+    cursor: "inherit",
+});
+
+// The same for the one-of-three choice of where the app is used.
+export const radio = style({
+    appearance: "auto",
+    WebkitAppearance: "radio",
     width: "1.6rem",
     height: "1.6rem",
     marginTop: ".2rem",

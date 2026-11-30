@@ -4,7 +4,7 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: pending
-implementation_checked: 2026-11-23
+implementation_checked: 2026-11-30
 evidence:
   - docs/adr/adr-019-voicevox-core-tts-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
@@ -20,6 +20,17 @@ Decision owners: The repository's maintainers
 Related: Issue #1061, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../voice-stack/licensing.md), [model downloads](../voice-stack/model-downloads.md), `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011). The layout at the time of writing is that of 0.6.0 (`rust-core`), in which the Rust core (`native/core`) runs inside the app process, and OCR, local translation and RVC use Microsoft's official ONNX Runtime `1.31.0`. The upstream versions used in the evaluation are `voicevox_core` `0.17.1`, `voicevox_onnxruntime` `1.17.3` (a stable release), `voicevox_vvm` `0.17.1`, and the Open JTalk system dictionary `v1.11.1`.
+
+> **Decision note** (2026-11-29 and 2026-11-30, Issue #1061, after the second investigation and the measurements on real Windows hardware): the second stage, the actual implementation, starts. The maintainers decided the following, and they take precedence over the parts of the body they touch. The body is kept as the record of the time it was written.
+>
+> - **Synthesis in parts**: the C API of `voicevox_core` `0.17.1` builds a sentence's audio features and renders them a part at a time. The worker renders about 0.3 seconds at a time, so the first sound does not wait for the whole sentence, and a stop takes effect between two parts. The statement in 4 that the CPU handles each sentence in one batch describes `0.17.0`, and the revisit trigger in 6 about `StreamingTalk` is met. The #556 target is p50 0.7 seconds and p95 1.0 seconds from the end of speech to the start of the voice (decided on 2026-11-20), not the 1.0 second in 4.
+> - **How synthesis runs is measured, not guessed**: the app measures at run time whether rendering in parts keeps up with playback, and only that measurement decides between parts and whole sentences; the length of the text does not. The measurement runs in a separate process, and whole-sentence synthesis is never tried in the process that reads aloud: on DirectML, one whole-sentence synthesis made later rendering in parts in the same process about five times slower.
+> - **The GPU route on Windows**: item 3 started with the CPU only. The GPU route is now a setting, and its default is the GPU. It uses the DirectML build of `voicevox_onnxruntime` `1.17.3` and the `DirectML.dll` of the operating system (System32); no DirectML library is downloaded. With VRChat running on the same PC, it rendered 1.76 times faster than real time (1.66 times with a real headset) without a gap in playback, while the CPU route of the same PC reached 0.70 times and broke up in every run. Linux has no GPU route: its GPU build needs CUDA, which item 3 keeps out.
+> - **CPU threads**: 4 on the GPU route and 8 on the CPU route. The automatic choice (`0`) is not used: on a PC with 16 cores it started 125 threads and broke up playback.
+> - **Text and scheduling**: long text is not cut into shorter pieces for synthesis beyond the sentence splitting of item 7. Windows' efficiency mode (EcoQoS) is not applied to the worker.
+> - **The representative pack**: `0.vvm` stays the representative pack, and Amehare Hau (雨晴はう) stays selectable. `TERMS.txt` (`0.16.1` to `0.17.1`) has no entry for this character, so the app links to the character's own terms and shows their conditions (no R18 use, no audio that VOICEVOX did not generate directly). A catalog restriction kind means "no voice conversion" and is set per character: for such a character, the route from TTS into voice conversion is off, and the screen says why.
+> - **Credits in VRChat**: besides the four places of item 6, the voice choice suggests putting the credit in the VRChat profile or a similar place.
+> - **Distribution**: the GitHub release bundles only the worker; the C API, `voicevox_onnxruntime`, the dictionary and the VVMs are downloaded after consent. The SignPath Foundation's conditions do not allow proprietary components in a signed package, and `voicevox_onnxruntime` and the VVMs are proprietary. The Microsoft Store version leaves out in-app VOICEVOX until its handling in the Store is decided, and offers only the external engines of ADR-008.
 
 ## 1. Context
 
@@ -152,6 +163,17 @@ Decision owners: リポジトリの保守担当者
 Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../voice-stack/licensing.md)、[モデルの取得](../voice-stack/model-downloads.md)、`NOTICE.md`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）である。書いた時点の構成は、Rust の中核（`native/core`）がアプリのプロセスの中で動き、OCR・ローカル翻訳・RVC に Microsoft 公式の ONNX Runtime `1.31.0` を使う 0.6.0 の構成（`rust-core`）である。評価に使った上流の版は `voicevox_core` `0.17.1`、`voicevox_onnxruntime` `1.17.3`（正式版）、`voicevox_vvm` `0.17.1`、Open JTalk システム辞書 `v1.11.1` である。
+
+> **決定の注記**（2026-11-29 と 2026-11-30、Issue #1061、再調査と Windows 実機の計測のあと）：2 段目の本実装を始める。保守担当者は次のことを決めた。本文のうち、これに関わる部分よりこちらが優先する。本文は書いた時点の記録として残す。
+>
+> - **区間ごとの合成**：`voicevox_core` `0.17.1` の C API は、文の中間表現を作り、それを少しずつ音にできる。ワーカーは約 0.3 秒ずつ合成するので、最初の音は文全体を待たず、停止は区間の切れ目で効く。4 の「CPU の合成は文ごとに一括で処理する」は `0.17.0` の説明で、6 の `StreamingTalk` についての見直しの条件は満たした。#556 の目標は、話し終わりから声が出るまでの p50 0.7 秒、p95 1.0 秒である（2026-11-20 に決定）。4 の 1.0 秒ではない。
+> - **合成のしかたは計測で決める**：区間ごとの合成が再生に追いつくかを実行時に測り、区間ごとか文ごとかはその計測だけで決める。文の長さでは決めない。計測は別のプロセスで行い、読み上げるプロセスでは文ごとの合成を試さない。DirectML では、文ごとの合成を 1 回でも使うと、同じプロセスのその後の区間ごとの合成が約 5 倍遅くなった。
+> - **Windows の GPU の経路**：3 は CPU だけで始めるとしていた。GPU の経路は設定で選び、既定は GPU にする。`voicevox_onnxruntime` `1.17.3` の DirectML 版と、OS の `DirectML.dll`（System32）を使い、DirectML のライブラリは取得しない。同じ PC で VRChat を動かしたまま、実時間の 1.76 倍（実機のヘッドセットでは 1.66 倍）で、再生を途切れさせずに合成できた。同じ PC の CPU の経路は 0.70 倍で、毎回途切れた。Linux に GPU の経路はない。Linux の GPU 版には CUDA が要り、3 が CUDA を外しているためである。
+> - **CPU のスレッド数**：GPU の経路で 4、CPU の経路で 8 とする。自動（`0`）は使わない。16 コアの PC で 125 本のスレッドを作り、再生が途切れた。
+> - **文と実行の扱い**：7 の文の分割のほかに、合成のために長文を短く区切ることはしない。Windows の効率モード（EcoQoS）はワーカーに効かせない。
+> - **代表パック**：`0.vvm` を代表パックのままにし、雨晴はうも選べるままにする。`TERMS.txt`（`0.16.1`〜`0.17.1`）にはこの人物の項目がないので、本人の規約へのリンクと、その条件（R18 の利用の禁止、VOICEVOX で直接生成していない音声の禁止）を示す。カタログに「声質変換に使わない」という制限の種類を持たせ、人物ごとに付ける。この制限のある人物では、読み上げから声質変換への経路を止め、その理由を画面に示す。
+> - **VRChat でのクレジット**：6 の 4 か所に加えて、声の選択の近くに、VRChat のプロフィールなどへクレジットを書く案内を出す。
+> - **配布**：GitHub のリリースに同梱するのはワーカーだけで、C API、`voicevox_onnxruntime`、辞書、VVM は同意のあとで取得する。SignPath Foundation の条件は、署名するパッケージに独自の部品を入れることを認めず、`voicevox_onnxruntime` と VVM は独自の部品である。Microsoft Store 版は、Store での扱いが決まるまでアプリ内の VOICEVOX を外し、ADR-008 の外部エンジンだけにする。
 
 ## 1. Context（背景）
 

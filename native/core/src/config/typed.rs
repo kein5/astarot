@@ -309,8 +309,10 @@ groups! {
         main_window_geometry: Value = MAIN_WINDOW_GEOMETRY,
         /// `x_pos`, `y_pos`, `width` and `height` (#1236).
         settings_window_geometry: Value = SETTINGS_WINDOW_GEOMETRY,
-        /// What the settings menu and the main switches show (#554).
+        /// What the settings menu and the main switches show (#554): what the app is used for.
         usage_presets: Vec<String> = USAGE_PRESETS,
+        /// Where the app is used: `vr`, `desktop` or `both` (#1569).
+        usage_environment: String = USAGE_ENVIRONMENT,
         /// `grid` or `list`.
         catalog_layout: String = CATALOG_LAYOUT,
         /// `preset` and the `custom` colors (#965).

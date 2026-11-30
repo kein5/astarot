@@ -1045,7 +1045,7 @@ test("models on the PC are checked, not downloaded, and are not in the consent",
 });
 
 test("a setup that ends says which switch to turn on for the inputs in use", async context => {
-    for (const [presets, key] of [[null, "both"], [["voice_changer"], "mic"], [["nonverbal"], "speaker"]] as const) {
+    for (const [presets, key] of [[null, "both"], [["translation"], "both"], [["accessibility"], "speaker"], [["nonverbal"], "speaker"]] as const) {
         const w = world({ presets: presets === null ? null : [...presets], engine: "SpeechCpp", server: "bundled", paths: { model: "/m.gguf", vad_model: "/v.gguf" } });
         const s = await setup(context, w);
         const finished = nodesIn(s.render()).find(node => [node.props?.children].flat().includes("first_run_setup.recognition.finished"));
