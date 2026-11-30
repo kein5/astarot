@@ -10,6 +10,7 @@ import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
@@ -352,10 +353,11 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
-    // The words for error codes and the saves that say their own refusal (#1328): pure, so every
-    // module a test loads uses the real ones.
+    // The words for error codes, the saves that say their own refusal and the routes of the core's
+    // errors (#1328): pure, so every module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    if (/(^|\/)errors\/backendErrorRoutes(\.[jt]sx?)?$/.test(name)) return backendErrorRoutesModule;
     // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
     // test's React, so every form a test loads saves as the app's do.
     if (named(name, "saveMachine")) return saveMachineModule;

@@ -134,7 +134,8 @@ ENDPOINT_WORDS = {
         "unrouted_text": (
             "If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error "
             "notifications that arrive with status 400 (`/run/error_…` and others) are handled by "
-            "`errorHandling_Backend`, and `/run/initialization_complete` is handled separately by "
+            "`errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and "
+            "`/run/initialization_complete` is handled separately by "
             "`receiveRoutes`, so an endpoint that is one of these does no harm."
         ),
         "ui_only": "Routes only in the UI ({count})",
@@ -182,7 +183,7 @@ ENDPOINT_WORDS = {
         "unrouted": "UIに受信先がないエンドポイント（{count}件）",
         "unrouted_text": (
             "200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。"
-            "ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、"
+            "ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、"
             "`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。"
         ),
         "ui_only": "UIだけにあるルート（{count}件）",
@@ -268,8 +269,8 @@ ERROR_WORDS = {
         "items": [
             "Default message: the English `message` that the core returns. In most cases the UI shows the text "
             "from `locales/` instead.",
-            "UI handling: `_useBackendErrorHandling.ts` has a branch of its own for the code (it rolls a value "
-            "back or shows translated text). A code with this cell empty is handled on another path, such as "
+            "UI handling: `errors/backendErrorRoutes.ts` has a route of its own for the code (how it is said, "
+            "the value it rolls back, what it reads again, the fix it leads to). A code with this cell empty is handled on another path, such as "
             "audio or model downloads, or becomes a generic notice.",
         ],
         "codes": "Codes ({count})",
@@ -286,7 +287,7 @@ ERROR_WORDS = {
         ),
         "items": [
             "既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。",
-            "UIの個別処理: `_useBackendErrorHandling.ts`に専用の分岐（値の巻き戻しや翻訳した文言の表示）がある。"
+            "UIの個別処理: `errors/backendErrorRoutes.ts`に専用の経路（言い方、値の巻き戻し、読み直し、直しへの案内）がある。"
             "空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。",
         ],
         "codes": "コード（{count}件）",
@@ -298,8 +299,8 @@ ERROR_WORDS = {
 
 
 def render_errors() -> str:
-    handler_js = (UI / "_useBackendErrorHandling.ts").read_text(encoding="utf-8")
-    handled = set(re.findall(r'case "([A-Z0-9_]+)"', handler_js)) | set(re.findall(r"^\s+([A-Z0-9_]+):\s*\"common_error", handler_js, re.M))
+    routes_ts = (UI / "errors" / "backendErrorRoutes.ts").read_text(encoding="utf-8")
+    handled = set(re.findall(r'case "([A-Z0-9_]+)"', routes_ts))
     errors = core_catalog()["errors"]
 
     def version(lang: str) -> list[str]:
