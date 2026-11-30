@@ -537,6 +537,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/usage_environment",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/usage_environment",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/catalog_layout",
       "wait_for_init": false,
       "immediate": false
@@ -4443,8 +4453,13 @@
       "key": "USAGE_PRESETS",
       "kind": "immediate",
       "default": [
-        "basic"
+        "translation"
       ]
+    },
+    {
+      "key": "USAGE_ENVIRONMENT",
+      "kind": "immediate",
+      "default": "both"
     },
     {
       "key": "CATALOG_LAYOUT",

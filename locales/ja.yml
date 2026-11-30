@@ -575,21 +575,21 @@ config_page:
         list_separator: "、"
         help: "選んだ用途で使う機能だけを、メイン画面のスイッチとこのメニューに出します。いくつ選んでもかまいません。機能のオン・オフや設定は変わりません。隠したページも、上の検索で見つかります。"
         items:
-            basic:
-                label: "基本"
-                desc: "自分の声を認識して翻訳し、字幕とチャットボックスに出す"
+            translation:
+                label: "翻訳"
+                desc: "自分の声と相手の声を翻訳し、字幕とチャットボックスに出す"
             nonverbal:
-                label: "無言勢向け"
-                desc: "声を出さずに文字で話す。相手の声やチャットを読む"
-            multilingual:
-                label: "多言語会話向け"
-                desc: "いくつもの言語の相手と、声で会話する"
+                label: "無言勢"
+                desc: "声を出さずに文字と読み上げで話し、相手の声やチャットを読む"
             voice_changer:
-                label: "RVC向け"
-                desc: "自分の声を変えて話す。翻訳は使っても使わなくてもよい"
+                label: "ボイチェン勢"
+                desc: "RVCで自分の声を変えて話す"
+            accessibility:
+                label: "字幕・読み取り支援"
+                desc: "翻訳なしで相手の声の字幕、チャット読み取り、文字の読みやすさを整える"
             all:
                 label: "すべて表示"
-                desc: "すべての機能とページを出す"
+                desc: "すべてのスイッチ、設定ページ、詳細項目を出す"
     side_menu_label: "設定のページ"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
@@ -1546,7 +1546,7 @@ vr_panel:
     automatic: "自動"
     # #1371: VR設定の窓で、設定がメインのウィンドウのページになるとき (ブラウザー) だけ出す。ページは翻訳と文字起こしを止める。
     # アプリの設定のウィンドウは何も止めないので (#1236)、アプリでは出さない
-    paused_while_settings: "設定中は翻訳と文字起こしを止めています。閉じると再開します。"
+    paused_while_settings: "設定中は翻訳と文字起こしを止めています。設定を閉じると再開します。"
     overlay_small_log: "字幕（一行）"
     overlay_large_log: "字幕（複数行）"
     tooltip:
@@ -1613,7 +1613,9 @@ vr_panel:
         volume_check: "音量を確認"
         collapse: "閉じる"
         expand: "開く"
-        close: "設定を閉じて翻訳・文字起こしを再開"
+        # #1397: この窓を閉じるだけ。アプリでは何も止めていない (#1236)。ブラウザーで設定のページが機能を再開するのは
+        # ページも閉じたときだけで、それは上の帯が伝える
+        close: "設定を閉じる"
     language:
         preset_number: "プリセット{{n}}"
         swap: "入れ替え"

@@ -1,20 +1,22 @@
 // Usage presets (#554; docs/design/information-architecture/README.md "用途別プリセット", the
-// decisions Q-09 to Q-15 on the Issue). This is the one table of what each preset shows: the
-// switches on the main page and the pages of the settings menu. The spec points here
-// (docs/spec/cross-cutting.md "用途別プリセット").
+// decisions Q-09 to Q-15 on the Issue; reviewed in #1569 to #1574 after
+// docs/design/information-architecture/usage-presets-review-2026-11-30.md, decisions ★1 to ★7).
+// This is the one table of what each purpose shows: the switches on the main page and the pages of
+// the settings menu. The spec points here (docs/spec/cross-cutting.md "用途別プリセット").
 //
 // A preset only chooses what is shown. It never changes a setting: no feature is turned on or
 // off, no device, route or model changes, and the microphone is not opened.
-//   - Several presets can be picked; what any of them shows is shown (Q-09).
+//   - Several purposes can be picked; what any of them shows is shown (Q-09).
 //   - A switch that is on, or on its way on or off, is shown whatever the presets (it can always
 //     be turned off). The main page lists the others under 「ほかの機能」 (Q-10).
 //   - The settings search finds every page; a page opened from it, or from a main page button,
 //     is shown in the menu while it is open, and shows all its settings.
 //   - The saved value is the config key USAGE_PRESETS (native/core/src/config/schema.rs,
-//     USAGE_PRESET_IDS lists the same ids). A new install starts with "basic"; an update from a
-//     version without presets gets "all", so nothing it showed goes away (Q-15).
-//   - The names are provisional until users have tried them (Q-14): the texts are
-//     config_page.usage_presets.items.<id>.label and .desc in en.yml and ja.yml.
+//     USAGE_PRESET_IDS lists the same ids). A new install starts with "translation"; an update
+//     from a version without presets gets "all", so nothing it showed goes away (Q-15), and one
+//     with the presets of #554 gets purposes that show at least as much (★5).
+//   - Where the app is used (VR, the desktop or both) is the other axis, USAGE_ENVIRONMENT (★2).
+//   - The texts are config_page.usage_presets.items.<id>.label and .desc in en.yml and ja.yml.
 //
 // No hooks here: the settings menu, the main switches and their tests read the same helpers.
 
@@ -27,19 +29,19 @@ export type UsagePreset = { readonly id: string; readonly switches: readonly str
 export const MAIN_SWITCHES: readonly string[] = FEATURE_SWITCH_IDS;
 
 export const USAGE_PRESETS: readonly UsagePreset[] = Object.freeze([
-    // Your own voice, recognized and translated, to the captions and the chatbox.
-    { id: "basic", switches: ["translation", "transcription_send", "transcription_receive"],
+    // Two-way voice translation: one's own voice and the others', to the captions and the chatbox.
+    { id: "translation", switches: ["translation", "transcription_send", "transcription_receive"],
         tabs: ["translation", "transcription", "vrchat", "vr", "device"] },
-    // Talking in text without speaking; reading the others' voices and chat. TTS brings its own
-    // route and virtual microphone help, on its page, so the device page is not needed.
-    { id: "nonverbal", switches: ["translation", "transcription_receive", "tts", "ocr"],
-        tabs: ["translation", "transcription", "vrchat", "vr", "tts", "ocr"] },
-    // Speaking with people of several languages.
-    { id: "multilingual", switches: ["translation", "transcription_send", "transcription_receive", "tts"],
-        tabs: ["translation", "transcription", "vrchat", "vr", "tts"] },
-    // Speaking in a changed voice; translation is optional.
-    { id: "voice_changer", switches: ["rvc", "translation", "transcription_send"],
-        tabs: ["rvc", "device", "vrchat", "translation"] },
+    // Talking without speaking, by typing and text to speech; reading the others' voices and chat.
+    // Listening needs the speaker on the device page.
+    { id: "nonverbal", switches: ["tts", "transcription_receive", "ocr"],
+        tabs: ["tts", "ocr", "transcription", "vrchat", "vr", "device"] },
+    // Speaking in a changed voice through RVC; translation is its own purpose, picked beside it.
+    { id: "voice_changer", switches: ["rvc"],
+        tabs: ["rvc", "device"] },
+    // Captions and reading support: the others' voices and chat, in the same language.
+    { id: "accessibility", switches: ["transcription_receive", "ocr"],
+        tabs: ["transcription", "ocr", "vr", "device"] },
     // Everything, as before the presets.
     { id: "all", switches: MAIN_SWITCHES, tabs: SETTINGS_MENU_TABS },
 ].map(preset => Object.freeze({ ...preset, switches: Object.freeze([...preset.switches]), tabs: Object.freeze([...preset.tabs]) })));
@@ -48,6 +50,17 @@ export const USAGE_PRESET_IDS: readonly string[] = Object.freeze(USAGE_PRESETS.m
 
 // The preset that shows every switch and page; mutually exclusive with specific presets (#1107).
 export const ALL_PRESET_ID = "all";
+
+// Where the app is used, the presets' other axis (#1569, ★2): with a VR headset, on a monitor, or
+// both. The saved value is USAGE_ENVIRONMENT (native/core/src/config/schema.rs,
+// USAGE_ENVIRONMENT_IDS lists the same ids); a new install and an update start with "both".
+export const USAGE_ENVIRONMENTS: readonly string[] = Object.freeze(["vr", "desktop", "both"]);
+export const BOTH_ENVIRONMENTS = "both";
+
+// The environment as saved, or "both" while it is not known (before the engine's first answer, or
+// a value this version cannot read): until then nothing is hidden for either.
+export const pickedEnvironment = (value: unknown): string =>
+    typeof value === "string" && USAGE_ENVIRONMENTS.includes(value) ? value : BOTH_ENVIRONMENTS;
 
 // Shown whatever the presets: the design, the hotkeys and the app's own pages, Talk AI (#388), and a
 // page the user added by turning its experimental feature on (settingsMenu.ts, FEATURE_TABS; off, it

@@ -41,7 +41,7 @@ const EMPTY_UNTIL_ANSWERED: ReadonlySet<string> = new Set([
     "MicRecordTimeout", "MicPhraseTimeout", "MicMaxWords", "SpeakerRecordTimeout", "SpeakerPhraseTimeout", "SpeakerMaxWords",
     "SelectedTranscriptionEngine", "SelectedGroqWhisperModel", "SelectedOpenAIWhisperModel", "SelectedCustomWhisperModel", "SelectedDeepgramModel",
     "MicAvgLogprob", "MicNoSpeechProb", "SpeakerAvgLogprob", "SpeakerNoSpeechProb",
-    "WebsocketAuthToken", "ExperimentalFeatures", "UsagePresets",
+    "WebsocketAuthToken", "ExperimentalFeatures", "UsagePresets", "UsageEnvironment",
     // The path of config.json, which the core works out on each machine.
     "PathConfig",
 ]);
