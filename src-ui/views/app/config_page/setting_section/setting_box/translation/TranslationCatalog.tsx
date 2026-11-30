@@ -98,8 +98,8 @@ const CatalogGroup = ({ group, catalog, layout, chooseWeight, reviewWeight }: { 
                 <CatalogList layout={layout}>{shipped.map(entry => entry.group === "engine" && <ShippedCard key={entry.item.id} item={entry.item}
                     layout={layout} chooseWeight={chooseWeight} reviewWeight={reviewWeight} />)}</CatalogList>
             </Fold>}
-            {group === "engine" && (catalog.runtimes ?? []).includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
-            {group === "engine" ? <EngineForm runtimes={catalog.runtimes ?? []} /> : <ApiForm protocols={catalog.protocols ?? []} />}
+            {group === "engine" && catalog.runtimes.includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
+            {group === "engine" ? <EngineForm runtimes={catalog.runtimes} /> : <ApiForm protocols={catalog.protocols} />}
         </CatalogSection>
     );
 };
