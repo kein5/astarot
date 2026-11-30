@@ -53,6 +53,7 @@
 /tools/linux_packages.py @kein5
 /tools/app_resources.py @kein5
 /tools/build_rvc_worker.py @kein5
+/tools/build_voicevox_worker.py @kein5
 /tools/speechcpp_bundle.py @kein5
 /tools/sudachi_dictionary.py @kein5
 /tools/runtime_libraries.py @kein5
