@@ -185,11 +185,8 @@ export const useHotkeys = () => {
     const bound = (actionKey: string) => savedPhrasesOn || !isSavedPhraseId(actionKey);
 
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
-    const {
-        toggleTranslation,
-        toggleTranscriptionSend,
-        toggleTranscriptionReceive,
-    } = useMainFunction();
+    // The main switches the core turns, pressed by their keys (the catalog's hotkey, #1580).
+    const { switches } = useMainFunction();
 
     const getHotkeys = () => {
         pendingHotkeys();
@@ -240,6 +237,11 @@ export const useHotkeys = () => {
     };
 
     const runAction: ActionRunner = async (actionKey, activationToken = null) => {
+        const feature = featureOfHotkey(actionKey);
+        if (feature?.toggle) {
+            switches[feature.id].toggle();
+            return;
+        }
         switch (actionKey) {
             case "open_quick_chat": {
                 await openQuickChat(activationToken);
@@ -279,18 +281,6 @@ export const useHotkeys = () => {
                     }
                     minimizedByHotkey = wayland;
                 }
-                break;
-            }
-            case "toggle_translation": {
-                toggleTranslation();
-                break;
-            }
-            case "toggle_transcription_send": {
-                toggleTranscriptionSend();
-                break;
-            }
-            case "toggle_transcription_receive": {
-                toggleTranscriptionReceive();
                 break;
             }
             // The same presses as the main page's switches and stop bar, with the state of the moment,

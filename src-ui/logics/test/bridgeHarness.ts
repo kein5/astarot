@@ -35,6 +35,7 @@ import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
 import * as messageLogLimit from "../common/messageLogLimit.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -153,7 +154,10 @@ export const loadBridgeRoutes = async (
         "@store": stores, "@ui_configs": { translator_status: [] },
         "./languageMutations": { canChangeLanguageSettings: () => true, createLanguageRequestId: () => "test" },
     });
-    const main = stubApi({ ...languages, ...overrides.main });
+    // The main switches the core turns (useMainFunction's switches, #1580): stand-ins whose presses
+    // do nothing, as the other hooks' functions here.
+    const switches = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, stubApi()]));
+    const main = stubApi({ ...languages, useMainFunction: () => stubApi({ switches }), ...overrides.main });
     const transcriptionConsent = await loadModule<typeof import("../transcription/useTranscriptionConsent.ts")>(new URL("../transcription/useTranscriptionConsent.ts", import.meta.url), runtime);
     const translationSetup = await loadModule<typeof import("../translation/useTranslationSetup.ts")>(new URL("../translation/useTranslationSetup.ts", import.meta.url), runtime);
     const ocrSetup = await loadModule<typeof import("../ocr/useOcrSetup.ts")>(new URL("../ocr/useOcrSetup.ts", import.meta.url), runtime);

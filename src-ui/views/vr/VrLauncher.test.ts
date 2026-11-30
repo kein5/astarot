@@ -3,6 +3,7 @@ import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { eventTarget, find, hooks, loadModule, findIn, drawWith } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import { mainSwitchesStandIn } from "../../logics/test/mainSwitches.ts";
 import * as switchBlocks from "../../logics/main/switchBlocks.ts";
 
 async function launcher(context: TestContext) {
@@ -26,7 +27,7 @@ async function launcher(context: TestContext) {
             useVrPanelLogOutOfView: () => ({ currentVrPanelLogOutOfView: { data: false } }),
             useVrPanelLauncherIntro: () => ({ currentVrPanelLauncherIntro: { data: "idle" } }),
         },
-        "@logics_main": { useMainFunction: () => ({}) },
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn() }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: {} } }), useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: false } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: { tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } } } }) },
         "../../logics/common/vrPanelSend": { sendToMain: async () => {} },
@@ -135,12 +136,9 @@ async function functionButtons({ blocks = {}, statuses = {}, configOpen = false 
             useVrPanelLogOutOfView: () => ({ currentVrPanelLogOutOfView: { data: false } }),
             useVrPanelLauncherIntro: () => ({ currentVrPanelLauncherIntro: { data: "idle" } }),
         },
-        "@logics_main": { useMainFunction: () => ({
-            toggleTranslation: () => calls.push("translation"), currentTranslationStatus: status("translation"),
-            toggleTranscriptionSend: () => calls.push("transcription_send"), currentTranscriptionSendStatus: status("transcription_send"),
-            toggleTranscriptionReceive: () => calls.push("transcription_receive"), currentTranscriptionReceiveStatus: status("transcription_receive"),
-            toggleOcrCapture: () => calls.push("ocr"), currentOcrCaptureStatus: status("ocr"),
-        }) },
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn(
+            Object.fromEntries(["translation", "transcription_send", "transcription_receive", "ocr"].map(id => [id, status(id)])),
+            (id, press) => { if (press === "toggle") calls.push(id); }) }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: blocks } }), useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: false } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: { tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } } } }) },
         "../../logics/common/vrPanelSend": { sendToMain: async () => {} },
