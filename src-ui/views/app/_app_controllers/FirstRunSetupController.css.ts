@@ -121,7 +121,25 @@ export const finished = within({ margin: 0, maxWidth: "none", fontSize: "1.4rem"
 // A row of buttons.
 export const actions = within({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".8rem" });
 
-// In the footer (the kit's DialogFooter), a line of its own under Later and Done. Its bubble
-// (the settings' Hint) opens above it, inside the dialog.
+// The dialog's foot (the kit's DialogFooter, #1525): the consent and the buttons that move the setup
+// on stay in view while the sections scroll under them. The dialog is the one that scrolls, laid out
+// as a column so that its last part can stick to its foot; the foot reaches over the dialog's
+// padding (the kit's 2.4rem) so the sections pass under its ground, with a hairline over it. A
+// sticky part keeps clear of its scroller's padding, so its offset takes that padding back.
+globalStyle(`dialog${dialog}[open]`, { display: "flex", flexDirection: "column" });
+export const footer = within({
+    position: "sticky",
+    bottom: "-2.4rem",
+    zIndex: 1,
+    marginInline: "-2.4rem",
+    marginBottom: "-2.4rem",
+    padding: "1.6rem 2.4rem 2.4rem",
+    background: vars.dark_875_color,
+    borderTop: `.1rem solid ${vars.vox_border}`,
+});
+// A line of its own in the foot: the consent and each acknowledgement over the buttons.
+export const footerWhole = within({ flexBasis: "100%" });
+// In the footer, a line of its own under Later and Done. Its bubble (the settings' Hint) opens
+// above it, inside the dialog.
 export const footerLine = within({ flexBasis: "100%", display: "flex", alignItems: "center", gap: ".4rem" });
 globalStyle(`${dialog} ${footerLine} [data-slot="tooltip-content"]`, { top: "auto", bottom: "calc(100% + .6rem)" });
