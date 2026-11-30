@@ -207,7 +207,6 @@ common_error:
         caption_overlay_no_monitor: "デスクトップ字幕を出すモニターが見つかりませんでした。画面がつながっているか確かめてから、デスクトップ字幕をいったんオフにしてオンにしてください。"
         caption_overlay_unsupported: "このデスクトップではデスクトップ字幕を表示できません。"
         vr_panel_open_failed: "VRパネルのウィンドウを開けませんでした。設定でVRパネルをいったんオフにしてからオンにしてください。"
-        vr_panel_surface_unavailable: "VRパネルを描く場所を用意できませんでした。ASTAROTを起動し直してから、VRパネルをもう一度オンにしてください。"
     request_404: "この操作は利用できません。ASTAROTを再起動してもう一度お試しください。"
     request_423: "別の処理が続いているため、操作できませんでした。処理が終わってからもう一度お試しください。"
     request_send_failed: "要求を送信できませんでした。表示されている値を確認してもう一度お試しください。繰り返し起きる場合はASTAROTを再起動してください。"
@@ -447,6 +446,8 @@ main_page:
         all: "全て"
         sent: "送信"
         sent_vrchat_off: "VRChatには未送信（設定でオフ）"
+        # VRChat（OSCが有効なもの）が見つからない間に出たメッセージ（#1515）。受け取ったものはない。
+        sent_vrchat_not_found: "VRChatが見つかりません"
         sending: "送信中…"
         send_unconfirmed: "送信を確認できません"
         not_sent: "送信しませんでした"
@@ -548,6 +549,11 @@ config_page:
             type_template_low: "{{type_name}}（精度が悪く、処理は早い）"
             type_template_high: "{{type_name}}（精度が良く、処理は遅い）"
             after_restart: "{{device}}（再起動後に使えます）"
+        # A change that applies once ASTAROT starts again (#1533): its tag, the offer, and a refusal.
+        restart_offer:
+            badge: "再起動が必要"
+            restart_now: "今すぐ再起動"
+            failed: "ASTAROTを再起動できませんでした。トレイのアイコンから終了し、起動し直してください。"
         warning_labels:
             unable_to_use_osc_query: "OSC受信またはOSCQueryの公開を開始できていません。ローカルのOSC設定を確認してください。"
             unable_to_use_osc_query_remote: "送信先が別のマシンのときは使えません。VRChatのミュート状態を確認できるのは、VRChatが同じPCで動いているときだけです。"
@@ -568,28 +574,46 @@ config_page:
         hotkeys_one: "{{count}}件にキーを割り当て済み"
         hotkeys_other: "{{count}}件にキーを割り当て済み"
     # The usage presets at the top of the settings menu (src-ui/logics/configs/usagePresets.ts, #554).
-    # The names are provisional until users have tried them (Q-14).
+    # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
         title: "用途"
         button_label: "用途：{{names}}。メイン画面とこのメニューに出す機能を選びます"
         list_separator: "、"
+        # Both axes on the closed button: where the app is used, then what for (#1570).
+        summary: "{{environment}}・{{names}}"
+        environment_title: "使う場所"
+        purpose_title: "何に使うか"
         help: "選んだ用途で使う機能だけを、メイン画面のスイッチとこのメニューに出します。いくつ選んでもかまいません。機能のオン・オフや設定は変わりません。隠したページも、上の検索で見つかります。"
         items:
-            basic:
-                label: "基本"
-                desc: "自分の声を認識して翻訳し、字幕とチャットボックスに出す"
+            translation:
+                label: "翻訳"
+                desc: "自分の声と相手の声を翻訳し、字幕とチャットボックスに出す"
             nonverbal:
-                label: "無言勢向け"
-                desc: "声を出さずに文字で話す。相手の声やチャットを読む"
-            multilingual:
-                label: "多言語会話向け"
-                desc: "いくつもの言語の相手と、声で会話する"
+                label: "無言勢"
+                desc: "声を出さずに文字と読み上げで話し、相手の声やチャットを読む"
             voice_changer:
-                label: "RVC向け"
-                desc: "自分の声を変えて話す。翻訳は使っても使わなくてもよい"
+                label: "ボイチェン勢"
+                desc: "RVCで自分の声を変えて話す"
+            accessibility:
+                label: "字幕・読み取り支援"
+                desc: "翻訳なしで相手の声の字幕、チャット読み取り、文字の読みやすさを整える"
             all:
                 label: "すべて表示"
-                desc: "すべての機能とページを出す"
+                desc: "すべてのスイッチ、設定ページ、詳細項目を出す"
+        environments:
+            vr:
+                label: "VR"
+                desc: "VRヘッドセットとSteamVRの字幕オーバーレイを使う"
+            desktop:
+                label: "デスクトップ"
+                desc: "VRヘッドセットなしでモニター画面で使う"
+            both:
+                label: "VRとデスクトップ"
+                desc: "VRとデスクトップの両方で使う"
+    # The settings menu's foot (#1570): the pages the purposes picked leave behind it.
+    more_pages: "ほかのページ（{{number}}）"
+    more_pages_hide: "ほかのページを隠す"
+    more_pages_hint: "用途で選んだものでは出さない、高度な設定と実験的機能のページです。ここで出しても、設定は変わりません。"
     side_menu_label: "設定のページ"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
@@ -1368,12 +1392,15 @@ config_page:
                 reset_launcher:
                     label: "ランチャーの位置と大きさを初期に戻す"
                     desc: "VRの中でランチャーが見つからなくなったときに使います。左手の手首に初期の位置と大きさで戻ります。"
-            # Not in experimentalFeatures.ts: the update channel keeps its own setting (SELECTED_RELEASE_CHANNEL, #466).
-            release_channel:
-                label: "アップデートのチャンネル"
-                desc: "アプリ内のアップデートで受け取る版です。Stableは安定版だけを、Betaはベータ版も受け取ります。ベータ版は先に新しい機能を試せますが、不具合が残っていることがあります。BetaからStableに戻しても前の版には戻さず、次の安定版が出たときに更新します。試験中の機能です。"
-                stable: "Stable（安定版だけ、既定）"
-                beta: "Beta（ベータ版も受け取る）"
+
+    # The Updater page (#466, #1537): its other texts are under app_update.
+    updater:
+        # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
+        release_channel:
+            label: "アップデートのチャンネル"
+            desc: "アプリ内のアップデートで受け取る版です。Stableは安定版だけを、Betaはベータ版も受け取ります。ベータ版は先に新しい機能を試せますが、不具合が残っていることがあります。BetaからStableに戻しても前の版には戻さず、次の安定版が出たときに更新します。"
+            stable: "Stable（安定版だけ、既定）"
+            beta: "Beta（ベータ版も受け取る）"
 
     advanced_settings:
         section_label_osc: "OSC"
@@ -1546,7 +1573,7 @@ vr_panel:
     automatic: "自動"
     # #1371: VR設定の窓で、設定がメインのウィンドウのページになるとき (ブラウザー) だけ出す。ページは翻訳と文字起こしを止める。
     # アプリの設定のウィンドウは何も止めないので (#1236)、アプリでは出さない
-    paused_while_settings: "設定中は翻訳と文字起こしを止めています。閉じると再開します。"
+    paused_while_settings: "設定中は翻訳と文字起こしを止めています。設定を閉じると再開します。"
     overlay_small_log: "字幕（一行）"
     overlay_large_log: "字幕（複数行）"
     tooltip:
@@ -1613,7 +1640,9 @@ vr_panel:
         volume_check: "音量を確認"
         collapse: "閉じる"
         expand: "開く"
-        close: "設定を閉じて翻訳・文字起こしを再開"
+        # #1397: この窓を閉じるだけ。アプリでは何も止めていない (#1236)。ブラウザーで設定のページが機能を再開するのは
+        # ページも閉じたときだけで、それは上の帯が伝える
+        close: "設定を閉じる"
     language:
         preset_number: "プリセット{{n}}"
         swap: "入れ替え"
@@ -2095,6 +2124,8 @@ voice_ui:
     rvc_running_gpu: "GPUで変換しています。声の遅れは約{{seconds}}秒です。"
     rvc_running_cpu: "CPUで変換しています。声の遅れは約{{seconds}}秒です。NVIDIAのGPUを使える実行環境にすると、遅れが小さくなります。"
     applies_now: "このページの変更はすぐに反映されます"
+    # The same place while a change waits for ASTAROT to start again (#1533).
+    applies_after_restart: "再起動を待つ変更があります。ほかの変更はすぐに反映されます"
     leave_title: "未保存の音声設定"
     leave_hint: "未保存の変更を破棄してこのページを離れますか？"
     keep_editing: "編集を続ける"
@@ -2454,6 +2485,22 @@ model_downloads:
     validation_passed_translation: "動作を確かめたCPU："
     scope_translation_onnx_cpu: "Windows 11（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の短い文を訳せることを確かめました。GPU、ほかの言語、長い文はまだ確かめていません。"
     scope_translation_onnx_cpu_linux: "Linux（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の文を訳せることを確かめました。Windows、GPU、ほかの言語はまだ確かめていません。"
+
+# アプリが勧める選択肢の印（#1514）。モデル、エンジン、サーバー、ファイルの種類を選ぶ場所に付ける。
+# 選択肢の名前はそのままで、勧める理由は印のヒントにする（どこから来た推奨かは logics/voice/recommendedModels.ts）。
+recommended:
+    badge: "推奨"
+    option: "{{name}}（推奨）"
+    file: "推奨"
+    other: "推奨：{{name}}"
+    reason:
+        language_screen: "speech.cppが、この画面の言語である{{language}}に勧めているモデルです。"
+        language: "speech.cppが{{language}}に勧めているモデルです。"
+        detects_one: "聞いた言語を判断できます（{{count}}言語）。前もって言語の分からない話し声に向きます。"
+        detects_other: "{{count}}の言語から、聞いた言語を判断できます。前もって言語の分からない話し声に向きます。"
+        built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
+        setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
+    advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"
 
 # モデルカタログ（モデルを選ぶ画面）。用途ごとのまとまりと、モデルごとのカード。
 model_catalog:
@@ -2932,8 +2979,13 @@ telemetry_contents:
 transcription_consent:
     title: "音声認識エンジンを選ぶ"
     cloud_notice: "クラウドのエンジン（Groq、OpenAI、Deepgram、自分のWhisperサーバー）を使うときは、エンジンの設定を開いてAPIキーを登録し、そこで選んでください。音声はそのサービスに送られます。"
-    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。認識モデルとVADモデルがないときは、設定 → 音声認識（ASR） → モデルとサーバーで内容を確認して取得してください。"
+    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。"
+    # #1365: 同梱サーバーにモデルがないときのローカル。スイッチの断り（recognition_fix.models_body）と同じく
+    # 初期設定がモデルを用意し、そのあとローカルを選ぶ。
+    speechcpp_setup_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。それに使う音声認識のモデルがまだありません。初期設定で、取得するモデルとその大きさを確かめ、同意したときだけ取得します。そのあと、初期設定がローカル（speech.cpp）を選びます。"
     speechcpp: "ローカル（speech.cpp）で文字起こしを始める"
+    # 灰色のスイッチの直し方（main_page.feature_settings.recognition_models）と同じ言葉。
+    get_models: "おすすめの音声認識モデルを取得"
     cancel: "キャンセル"
     settings: "エンジンの設定を開く"
     selected: "選択中のエンジン：{{engine}}"
@@ -3132,7 +3184,7 @@ first_run_setup:
     choice:
         label: "モデル"
         option: "{{name}} · {{size}}"
-        option_recommended: "{{name}} · {{size}}（おすすめ）"
+        option_recommended: "{{name}} · {{size}}（推奨）"
         skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3156,7 +3208,7 @@ first_run_setup:
     stop: "中止"
     retry: "やり直す"
     choose_other: "ほかのモデルを選ぶ"
-    dont_show: "次からは目立たせない"
+    dont_show: "最初の画面の「初期設定を開く」を目立たせない"
     dont_show_hint: "初期設定は、最初の画面の「初期設定を開く」からいつでも開けます。"
     found:
         heading: "いまの状態"
@@ -3268,7 +3320,10 @@ companion:
     open_main: "ASTAROTを開く"
     # The settings window (#1236).
     open_settings: "設定を開く"
-    close: "閉じる"
+    # パネルだけを閉じる（#1538）。アプリはトレイで動き続ける。
+    close: "パネルを閉じる"
+    # トレイのメニューの「終了」と同じく、アプリを終える（#1538）。
+    quit: "ASTAROTを終了"
     handle: "コントロールパネルを開く"
     # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
     saved_phrases: "定型文"
@@ -3328,11 +3383,15 @@ talk_ai:
         local: "ローカル"
         vision: "画面も見られる"
         voice_only: "声だけ"
-    # カードの状態（#1524）。始める前には何も確かめないので、「使える」とは書かない。
+    # カードの状態（#1524）。「使える」とは書かない。ローカルのサーバーが応答したかは、利用者が確かめたあとだけ書く。
     state:
         in_use: "使用中"
         key_set: "APIキーを設定済み"
         address_set: "アドレスを設定済み（未確認）"
+        # ローカルのカードの「接続確認」のあと（#1524）。確かめるのは利用者が押したときだけ。
+        checking: "確認中…"
+        answered: "応答あり"
+        no_answer: "応答なし"
         not_set: "APIキーが未設定"
         no_model: "モデルが未設定"
     fact:
@@ -3351,6 +3410,8 @@ talk_ai:
         connection: "つなぎ方"
         direct_client: "お使いのPCから、お使いのキーで直接つなぎます。GoogleはこのAPIをサーバーからつなぐものとしています。"
     use: "この相手を選ぶ"
+    # 「接続確認」でサーバーが応答したとき、ローカルのカードのボタンの下に出す（#1524）。
+    check_answered: "{{name}}がこのアドレスで応答しました。"
     key:
         label: "OpenAIのAPIキー"
         desc: "OpenAI Realtimeにつなぐキーです。翻訳のOpenAIのキーとは別に保存します。保存したキーは画面に表示しません。"

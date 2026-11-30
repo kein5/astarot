@@ -598,6 +598,78 @@ fn gemini_live_needs_its_own_key_and_a_model_and_takes_the_voice_and_instruction
     ui.stop();
 }
 
+/// "Check connection" on the local card (#1524): the saved address is opened and closed only when
+/// the user asks, nothing of a conversation is sent, and the answer says whether the server
+/// answered and why not. While a conversation is open, nothing is checked.
+#[test]
+fn the_local_server_is_checked_only_on_request_and_says_why_it_did_not_answer() {
+    use std::{net::TcpListener, thread, time::Duration};
+    use tungstenite::Message;
+
+    let ui = Ui::with(Setup::default());
+    ui.ready();
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    listen.set_nonblocking(true).unwrap();
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    // Saving the address and reading the catalog connect to nothing.
+    ui.ok("/get/data/talk_ai_catalog", None);
+    thread::sleep(Duration::from_millis(100));
+    assert!(listen.accept().is_err(), "nothing connects before the user asks");
+    listen.set_nonblocking(false).unwrap();
+
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        // The check's first and only word is its close.
+        let message = socket.read().unwrap();
+        assert!(matches!(message, Message::Close(_)), "{message:?}");
+        listen
+    });
+    let answered = ui.ok("/run/check_talk_ai_local_server", None);
+    assert_eq!(answered, json!({ "destination": address, "answered": true, "error": null }));
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "idle", "no conversation started");
+    drop(server.join().unwrap());
+
+    // Nothing listens there any more: the server is not running.
+    let silent = ui.ok("/run/check_talk_ai_local_server", None);
+    assert_eq!(silent, json!({ "destination": address, "answered": false, "error": "talk_unreachable" }));
+
+    // While a conversation is open, no check runs beside it.
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (connected, reached) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        let _ = connected.send(());
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // The conversation may end before its handshake does.
+        let Ok(mut socket) = tungstenite::accept(stream) else { return };
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+    );
+    // Wait until the conversation reaches the server. On a busy machine it can otherwise be ended
+    // before it connects, and the server above would wait for it forever.
+    reached.recv_timeout(Duration::from_secs(20)).expect("the conversation reaches the server");
+    assert_eq!(
+        ui.request("/run/check_talk_ai_local_server", None)["result"]["error_code"],
+        "talk_already_running"
+    );
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+    ui.stop();
+}
+
 /// A conversation with a local stand-in service (vLLM-Omni) that is ready for its voice, on a core
 /// started with `setup`. The service's thread ends with the conversation.
 fn ready_conversation(setup: Setup) -> (Ui, serde_json::Value, std::thread::JoinHandle<()>) {

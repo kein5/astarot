@@ -31,7 +31,7 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/speech-s
                  "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/model-catalog",
-                 "native/llama-server")
+                 "native/llama-server", "native/voicevox")
 # The members of the root Cargo workspace (Cargo.toml, #1353), which share one Cargo.lock: the
 # Tauri app, the crates above and the integration tests' host (check --scope integration builds it).
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
@@ -60,8 +60,8 @@ LINT_PATHS = [
     "tools/check_voice_distribution.py", "tools/release_candidate.py", "tools/native_acceptance.py",
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
     "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/app_resources.py",
-    "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/rvc_worker_bench.py",
-    "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
+    "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
+    "tools/rvc_worker_bench.py", "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
 ]
 
 

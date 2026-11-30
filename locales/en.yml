@@ -207,7 +207,6 @@ common_error:
         caption_overlay_no_monitor: "No monitor was found to show the desktop captions on. Check that a display is connected, then turn desktop captions off and on again."
         caption_overlay_unsupported: "Desktop captions cannot be shown on this desktop."
         vr_panel_open_failed: "The VR panel window could not be opened. Turn the VR panel off and on again in Settings."
-        vr_panel_surface_unavailable: "The VR panel could not prepare its drawing area. Restart ASTAROT, then turn the VR panel on again."
     request_404: "This operation is not available. Restart ASTAROT and try again."
     request_423: "The operation could not run because another one was still in progress. Wait for it to finish, then try again."
     request_send_failed: "The request could not be sent. Check the displayed value and try again. If this continues, restart ASTAROT."
@@ -447,6 +446,8 @@ main_page:
         all: "All"
         sent: "Sent"
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
+        # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
+        sent_vrchat_not_found: "VRChat not found"
         sending: "Sending…"
         send_unconfirmed: "Send unconfirmed"
         not_sent: "Not sent"
@@ -548,6 +549,11 @@ config_page:
             type_template_low: "{{type_name}} (lower accuracy, faster processing)"
             type_template_high: "{{type_name}} (higher accuracy, slower processing)"
             after_restart: "{{device}} (after a restart)"
+        # A change that applies once ASTAROT starts again (#1533): its tag, the offer, and a refusal.
+        restart_offer:
+            badge: "Restart needed"
+            restart_now: "Restart now"
+            failed: "ASTAROT could not restart. Quit it from the tray icon and start it again."
         warning_labels:
             unable_to_use_osc_query: "OSC reception or OSCQuery advertisement is not ready. Check the local OSC settings."
             unable_to_use_osc_query_remote: "Not available while messages go to another machine. VRChat's mute state can be checked only when VRChat runs on the same PC."
@@ -568,28 +574,46 @@ config_page:
         hotkeys_one: "{{count}} has a key"
         hotkeys_other: "{{count}} have a key"
     # The usage presets at the top of the settings menu (src-ui/logics/configs/usagePresets.ts, #554).
-    # The names are provisional until users have tried them (Q-14).
+    # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
         title: "Used for"
         button_label: "Used for: {{names}}. Choose the features the main page and this menu show"
         list_separator: ", "
+        # Both axes on the closed button: where the app is used, then what for (#1570).
+        summary: "{{environment}} · {{names}}"
+        environment_title: "Where"
+        purpose_title: "What for"
         help: "Shows only the features the chosen uses need: the main page's switches and this menu. Pick as many as you like. No feature is turned on or off, and no setting changes. The search above still finds hidden pages."
         items:
-            basic:
-                label: "Basic"
-                desc: "Your voice, recognized and translated, to the captions and the chatbox"
+            translation:
+                label: "Translation"
+                desc: "Speak and hear across languages with captions and chatbox"
             nonverbal:
-                label: "Nonverbal"
-                desc: "Talk in text without speaking; read others' voices and chat"
-            multilingual:
-                label: "Multilingual conversation"
-                desc: "Talk by voice with people of several languages"
+                label: "Silent (text and TTS)"
+                desc: "Talk by typing and text to speech; read others' voices and chat"
             voice_changer:
                 label: "Voice changer (RVC)"
-                desc: "Talk in a changed voice, with or without translation"
+                desc: "Speak in a changed voice through RVC"
+            accessibility:
+                label: "Captions and reading support"
+                desc: "Live captions, chat reading and larger text without translation"
             all:
                 label: "Everything"
-                desc: "Every feature and page"
+                desc: "Every switch, settings page and advanced section"
+        environments:
+            vr:
+                label: "VR"
+                desc: "Using a VR headset with SteamVR overlays"
+            desktop:
+                label: "Desktop"
+                desc: "Playing on a monitor without a VR headset"
+            both:
+                label: "VR and desktop"
+                desc: "Switching between VR and desktop"
+    # The settings menu's foot (#1570): the pages the purposes picked leave behind it.
+    more_pages: "More pages ({{number}})"
+    more_pages_hide: "Hide more pages"
+    more_pages_hint: "Advanced and Experimental, which the purposes picked under Used for leave out. Showing them here changes no setting."
     side_menu_label: "Settings pages"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
@@ -1369,12 +1393,15 @@ config_page:
                 reset_launcher:
                     label: "Reset the launcher position and size"
                     desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
-            # Not in experimentalFeatures.ts: the update channel keeps its own setting (SELECTED_RELEASE_CHANNEL, #466).
-            release_channel:
-                label: "Update channel"
-                desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out. This feature is still being tested."
-                stable: "Stable (stable releases only, default)"
-                beta: "Beta (beta releases too)"
+
+    # The Updater page (#466, #1537): its other texts are under app_update.
+    updater:
+        # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
+        release_channel:
+            label: "Update channel"
+            desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out."
+            stable: "Stable (stable releases only, default)"
+            beta: "Beta (beta releases too)"
 
     advanced_settings:
         section_label_osc: "OSC"
@@ -1547,7 +1574,7 @@ vr_panel:
     automatic: "Auto"
     # #1371: shown in the VR settings window only where the settings are a page of the main window (a browser),
     # which pauses these. The app's settings window pauses nothing (#1236), so the window does not show it there.
-    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when you close this."
+    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
     overlay_small_log: "Subtitles (single line)"
     overlay_large_log: "Subtitles (multiple lines)"
     tooltip:
@@ -1614,7 +1641,9 @@ vr_panel:
         volume_check: "Check volume"
         collapse: "Less"
         expand: "More"
-        close: "Close settings and resume translation / transcription"
+        # #1397: closing this window only closes it. In the app nothing was paused (#1236); in a browser the
+        # settings page resumes the functions only when it closes too, which the strip above says.
+        close: "Close settings"
     language:
         preset_number: "Preset {{n}}"
         swap: "Swap"
@@ -2096,6 +2125,8 @@ voice_ui:
     rvc_running_gpu: "Converting on the GPU. The voice is about {{seconds}} s behind."
     rvc_running_cpu: "Converting on the CPU. The voice is about {{seconds}} s behind. A runtime that can use an NVIDIA GPU makes the delay smaller."
     applies_now: "Changes on this page apply at once"
+    # The same place while a change waits for ASTAROT to start again (#1533).
+    applies_after_restart: "A change waits for a restart. Other changes apply at once"
     leave_title: "Unsaved voice settings"
     leave_hint: "Discard unsaved changes and leave this page?"
     keep_editing: "Keep editing"
@@ -2455,6 +2486,27 @@ model_downloads:
     validation_passed_translation: "Checked on:"
     scope_translation_onnx_cpu: "Checked on Windows 11 (ONNX Runtime 1.32, 4 CPU threads): it translates short English and Japanese sentences. GPUs, other languages and long text are not checked yet."
     scope_translation_onnx_cpu_linux: "Checked on Linux (ONNX Runtime 1.32, 4 CPU threads): it translates English and Japanese sentences. Windows, GPUs and other languages are not checked yet."
+
+# The mark of the option the app recommends (#1514), wherever a model, an engine, a server or a
+# file type is chosen. The names of the options stay as they are; why it is recommended is the
+# mark's hint (logics/voice/recommendedModels.ts says where each recommendation comes from).
+recommended:
+    badge: "Recommended"
+    # An option of a list, which cannot hold the badge: its name, then the mark.
+    option: "{{name}} (recommended)"
+    # A file type in a model's list of files.
+    file: "recommended"
+    # Under a list's label, while another option than the recommended one is set.
+    other: "Recommended: {{name}}"
+    reason:
+        language_screen: "speech.cpp recommends this model for {{language}}, the language of this screen."
+        language: "speech.cpp recommends this model for {{language}}."
+        detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
+        detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
+        setup: "What the setup prepares: it runs on your PC and needs no API key."
+    # After every reason.
+    advice: "This is a guide only. How well it runs depends on your PC."
 
 # The model catalog (where models are chosen): groups by use, one card per model.
 model_catalog:
@@ -2933,8 +2985,13 @@ telemetry_contents:
 transcription_consent:
     title: "Choose speech recognition"
     cloud_notice: "To use a cloud engine (Groq, OpenAI, Deepgram or your own Whisper server), open the engine settings, register its API key and choose it there. Audio is then sent to that service."
-    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. If the recognition model or the VAD model is missing, review and download them in Settings → Speech recognition (ASR) → Models and servers."
+    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC."
+    # #1365: Local on the bundled server without its models. The setup prepares them, as the
+    # switch's own refusal says (recognition_fix.models_body), and then chooses Local.
+    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. The setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
     speechcpp: "Start transcription with Local (speech.cpp)"
+    # The same words as the greyed switch's step (main_page.feature_settings.recognition_models).
+    get_models: "Get the recommended speech recognition models"
     cancel: "Cancel"
     settings: "Open engine settings"
     selected: "Selected engine: {{engine}}"
@@ -3157,7 +3214,7 @@ first_run_setup:
     stop: "Stop"
     retry: "Try again"
     choose_other: "Choose another model"
-    dont_show: "Stop highlighting"
+    dont_show: "Stop highlighting \"Open setup\" on the first screen"
     dont_show_hint: "You can open the setup at any time from \"Open setup\" on the first screen."
     found:
         heading: "What was found"
@@ -3269,7 +3326,10 @@ companion:
     open_main: "Open ASTAROT"
     # The settings window (#1236).
     open_settings: "Open settings"
-    close: "Close"
+    # It closes only the panel (#1538); the app goes on in the tray.
+    close: "Close panel"
+    # Ends the app, as the tray menu's Quit does (#1538).
+    quit: "Quit ASTAROT"
     handle: "Open the control panel"
     # The saved phrases (#445) under the switches: each button sends its phrase.
     saved_phrases: "Saved phrases"
@@ -3329,11 +3389,16 @@ talk_ai:
         local: "Local"
         vision: "Sees the screen"
         voice_only: "Voice only"
-    # A card's state (#1524): nothing is checked before a start, so no card says "Ready".
+    # A card's state (#1524): no card says "Ready". A local server's says whether it answered only
+    # after the user checked it.
     state:
         in_use: "In use"
         key_set: "API key set"
         address_set: "Address set (not checked)"
+        # After "Check connection" on the local card (#1524): only the user starts a check.
+        checking: "Checking…"
+        answered: "Server answered"
+        no_answer: "No answer"
         not_set: "No API key"
         no_model: "No model named"
     fact:
@@ -3352,6 +3417,8 @@ talk_ai:
         connection: "Connection"
         direct_client: "Straight from your PC with your key. Google intends this API for connections from a server."
     use: "Choose this partner"
+    # Under the local card's buttons, after "Check connection" found the server (#1524).
+    check_answered: "{{name}} answered at this address."
     key:
         label: "OpenAI API key"
         desc: "The key for OpenAI Realtime. It is kept apart from the OpenAI key for translation. A saved key is not shown on screen."

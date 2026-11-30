@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { recognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
+import { recognitionState, localRecognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
     setupSuggested, setupWork, hasSetupWork, setupSources, recommendedRecognizer, onPcModels, missingRecognition, BOTH_SOURCES } from "./firstRunSetup.ts";
 import type { RunView, SetupCatalog, SetupEntry } from "./firstRunSetup.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -30,6 +30,18 @@ test("the recognition is ready only with the bundled server and both models; ano
     // Settings not arrived yet: it says nothing, so the setup does not open on a guess.
     assert.equal(recognitionState({ engine: undefined, server: "bundled", paths: empty }), "unknown");
     assert.equal(recognitionState({ engine: "SpeechCpp", server: undefined, paths: empty }), "unknown");
+});
+
+test("with no engine chosen, Local (speech.cpp) needs the setup only on the bundled server without both models (#1365)", () => {
+    assert.equal(localRecognitionState({ server: "bundled", paths: empty }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "/m/a.gguf", vad_model: "" } }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "", vad_model: "/m/v.gguf" } }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "/m/a.gguf", vad_model: "/m/v.gguf" } }), "ready");
+    // The models of a server of one's own are the server's.
+    assert.equal(localRecognitionState({ server: "external", paths: empty }), "own_server");
+    // The speech settings not arrived yet: no guess.
+    assert.equal(localRecognitionState({ server: undefined, paths: empty }), "unknown");
+    assert.equal(localRecognitionState({ server: "bundled", paths: null }), "unknown");
 });
 
 test("the recommended model follows the UI language, with English's as the fallback", () => {
@@ -194,10 +206,14 @@ test("Listening's own model is applied for Listening, into its own field", () =>
 // #1308 ★2 (decided on 2026-11-28): the setup recommends what the chosen uses need. Both inputs:
 // as before. One input alone: one model that tells the language, so one model is enough.
 test("the inputs in use come from the uses chosen; none known counts as both", () => {
-    assert.deepEqual(setupSources(["basic"]), { mic: true, speaker: true });
+    assert.deepEqual(setupSources(["translation"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["nonverbal"]), { mic: false, speaker: true }, "the silent use listens only");
-    assert.deepEqual(setupSources(["voice_changer"]), { mic: true, speaker: false });
-    assert.deepEqual(setupSources(["nonverbal", "voice_changer"]), { mic: true, speaker: true });
+    assert.deepEqual(setupSources(["accessibility"]), { mic: false, speaker: true }, "captions and reading support listen only");
+    // The voice changer recognizes no speech of its own (#1569): neither input, so both, as before
+    // the uses are known.
+    assert.deepEqual(setupSources(["voice_changer"]), BOTH_SOURCES);
+    assert.deepEqual(setupSources(["nonverbal", "voice_changer"]), { mic: false, speaker: true });
+    assert.deepEqual(setupSources(["translation", "accessibility"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["all"]), BOTH_SOURCES);
     assert.deepEqual(setupSources(null), BOTH_SOURCES);
 });
