@@ -4,6 +4,7 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, find, nodesIn } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
+import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
 const all = (tree: unknown, predicate: (node: TreeNode) => boolean) => nodesIn(tree).filter(predicate);
 
@@ -15,7 +16,8 @@ async function form(context: TestContext, models: UserModel[], hintsOn = true) {
     const state = { models };
     context.onTestFinished(() => runtime.unmount());
     const { UserModelRegistration } = await loadModule<typeof import("./UserModels.tsx")>(new URL("./UserModels.tsx", import.meta.url), runtime, {
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({
+        // The catalog carries the kinds the core sends (#1579): the files each use takes.
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { kinds: CORE_MODEL_KINDS },
             userModels: { models: state.models }, send: (path: string, data: unknown) => sent.push([path, data]) }) },
         "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../../../../../../logics/common/fileDrop": { extensionOf: () => "" },

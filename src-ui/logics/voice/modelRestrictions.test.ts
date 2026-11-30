@@ -9,6 +9,7 @@ import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import { RESTRICTIONS, canStart, restrictionsOf, startRequest } from "./modelRestrictions.ts";
+import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 
 // A translation entry under NLLB-200's license, as the catalog row comes from the backend.
 const nllb = { id: "nllb-200-distilled-600m-onnx-int8", target: "translation", name: "NLLB-200 distilled 600M · int8",
@@ -58,7 +59,7 @@ const loadHeading = (runtime: HookRuntime) => loadModule<typeof import("../../vi
 
 async function dialog(context: TestContext, entry: object, state: object = { jobs: {} }, open = true, usable: string[] = []) {
     const runtime = hooks(), sent: [string, unknown][] = [];
-    const downloads = { catalog: { models: [entry], catalog_version: "reviewed-catalog" }, state, hardware: {},
+    const downloads = { catalog: { models: [entry], catalog_version: "reviewed-catalog", kinds: CORE_MODEL_KINDS }, state, hardware: {},
         ensureHardware: () => {}, send: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) };
     const { ModelDownloads } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { isTauri: () => false },

@@ -25,15 +25,20 @@ use super::Error;
 
 pub const FILE_NAME: &str = "user_models.json";
 const FORMAT_VERSION: u64 = 1;
-/// The targets a registered file may go to (`catalog::speech_field`, and RVC).
-pub const TARGETS: [&str; 6] = ["japanese", "multilingual", "asr", "vad", "diarization", "rvc"];
 const NAME_LIMIT: usize = 80;
 const PATH_LIMIT: usize = 4096;
 const MODEL_LIMIT: usize = 200;
 
-/// The roles a target takes and the suffix of each; `model` is required, the RVC index is not.
+/// The roles a target takes and the suffix of each, as its kind declares them
+/// ([`super::catalog::Kind::user_files`]); `model` is required, the RVC index is not. Empty for a
+/// target that takes no model of one's own, and for one that is not a target.
 pub fn suffixes(target: &str) -> &'static [(&'static str, &'static str)] {
-    if target == "rvc" { &[("model", ".pth"), ("index", ".index")] } else { &[("model", ".gguf")] }
+    super::catalog::kind(target).map_or(&[], |kind| kind.user_files)
+}
+
+/// Whether a model of one's own may be registered for `target` (`catalog::speech_field`, and RVC).
+pub fn registrable(target: &str) -> bool {
+    !suffixes(target).is_empty()
 }
 
 /// A name as Python's `valid_name`: 1 to 80 characters, no surrounding space, all printable.
@@ -88,7 +93,7 @@ fn file_status(record: &Value) -> &'static str {
 }
 
 fn valid_row(row: &Value) -> bool {
-    let Some(target) = row["target"].as_str().filter(|t| TARGETS.contains(t)) else { return false };
+    let Some(target) = row["target"].as_str().filter(|t| registrable(t)) else { return false };
     let Some(files) = row["files"].as_object() else { return false };
     let roles = suffixes(target);
     row["id"].is_string()
@@ -179,7 +184,7 @@ impl UserModels {
         let invalid = Error::Code("user_model_invalid");
         let fields = request.as_object().filter(|o| o.len() == 3 && ["target", "name", "paths"].iter().all(|k| o.contains_key(*k)));
         let Some(fields) = fields else { return Err(invalid) };
-        let Some(target) = fields["target"].as_str().filter(|t| TARGETS.contains(t)) else { return Err(invalid) };
+        let Some(target) = fields["target"].as_str().filter(|t| registrable(t)) else { return Err(invalid) };
         let Some(paths) = fields["paths"].as_object() else { return Err(invalid) };
         let Some(name) = fields["name"].as_str().filter(|n| valid_name(n)) else { return Err(Error::Code("user_model_name_invalid")) };
         let roles = suffixes(target);

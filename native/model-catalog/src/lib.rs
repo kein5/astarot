@@ -27,6 +27,44 @@ pub const OCR_TARGET: &str = "ocr";
 /// `native/ops/data/translation_models.json`, not of this table.
 pub const TRANSLATION_TARGET: &str = "translation";
 
+/// What the app does with the models of one target, declared once (#1579). The downloads, the
+/// models of one's own and the applying of paths read it here, and the catalog's answer
+/// (`/get/data/model_download_catalog`, `kinds`) sends it to the UI, which keeps no list of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    /// The target of the kind's entries and of the models registered for it.
+    pub id: &'static str,
+    /// A voice of text to speech, read through the speech server of the same name.
+    pub speech: bool,
+    /// The files a model of one's own takes, as `(role, suffix)`: the model file first, which is
+    /// required, then the optional ones (the RVC index). Empty: no model of one's own is taken.
+    pub user_files: &'static [(&'static str, &'static str)],
+    /// Its downloads hold no path in the settings: chat reading and the local translation find a
+    /// verified download by its catalog id, and the local translation marks its model downloaded
+    /// when it is applied.
+    pub pathless: bool,
+}
+
+const GGUF: &[(&str, &str)] = &[("model", ".gguf")];
+
+/// The kinds, in the order the catalog's targets are listed: [`TARGETS`], then
+/// [`TRANSLATION_TARGET`].
+pub const KINDS: [Kind; 8] = [
+    Kind { id: "japanese", speech: true, user_files: GGUF, pathless: false },
+    Kind { id: "multilingual", speech: true, user_files: GGUF, pathless: false },
+    Kind { id: "asr", speech: false, user_files: GGUF, pathless: false },
+    Kind { id: "vad", speech: false, user_files: GGUF, pathless: false },
+    Kind { id: "diarization", speech: false, user_files: GGUF, pathless: false },
+    Kind { id: "rvc", speech: false, user_files: &[("model", ".pth"), ("index", ".index")], pathless: false },
+    Kind { id: OCR_TARGET, speech: false, user_files: &[], pathless: true },
+    Kind { id: TRANSLATION_TARGET, speech: false, user_files: &[], pathless: true },
+];
+
+/// The kind of `target`, if it is one.
+pub fn kind(target: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|kind| kind.id == target)
+}
+
 /// One file of an entry, stored as `<root>/<id>/<revision>/<filename>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Artifact {

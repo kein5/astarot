@@ -235,7 +235,8 @@ impl Downloads {
     }
 
     /// What the backend answers for the catalog: every entry with its size, destination,
-    /// source pages and guidance.
+    /// source pages and guidance, and the kinds of model with what the app does with each
+    /// ([`kinds`]).
     pub fn catalog(&self) -> Json {
         let models = self
             .inner
@@ -265,7 +266,7 @@ impl Downloads {
                 Json::Object(row)
             })
             .collect::<Vec<_>>();
-        Object::new().with("catalog_version", CATALOG_VERSION).with("models", models).into()
+        Object::new().with("catalog_version", CATALOG_VERSION).with("models", models).with("kinds", kinds()).into()
     }
 
     /// `{observation_id, jobs: {id: {job_id, phase, received_bytes, total_bytes, paths, error_code}},
@@ -762,6 +763,18 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+/// The kinds of model as the catalog's answer sends them (`catalog::KINDS`, #1579):
+/// `{id, speech, user_files: [{role, suffix}], pathless}`, in the targets' order.
+fn kinds() -> Vec<Json> {
+    catalog::KINDS
+        .iter()
+        .map(|kind| {
+            let files: Vec<Json> = kind.user_files.iter().map(|(role, suffix)| Object::new().with("role", *role).with("suffix", *suffix).into()).collect();
+            Object::new().with("id", kind.id).with("speech", kind.speech).with("user_files", files).with("pathless", kind.pathless).into()
+        })
+        .collect()
 }
 
 /// The restrictions a start request acknowledges: a list of distinct known kinds, or `None`.

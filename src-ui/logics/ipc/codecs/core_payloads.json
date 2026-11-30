@@ -4302,6 +4302,90 @@
             "non_commercial"
           ]
         }
+      ],
+      "kinds": [
+        {
+          "id": "japanese",
+          "speech": true,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "multilingual",
+          "speech": true,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "asr",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "vad",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "diarization",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "rvc",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".pth"
+            },
+            {
+              "role": "index",
+              "suffix": ".index"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "ocr",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        },
+        {
+          "id": "translation",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        }
       ]
     },
     "/get/data/voice_settings": {

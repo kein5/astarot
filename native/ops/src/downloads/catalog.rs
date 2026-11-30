@@ -120,7 +120,7 @@ pub fn license_restrictions(license: &str) -> Vec<&'static str> {
 // `model_downloads.notice_translation`) unless the entry names one of [`TRANSLATION_NOTICES`],
 // and nothing goes into the settings when it is applied: the local translation finds verified
 // downloads by catalog id, as chat reading does.
-pub use astarot_model_catalog::{DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, TARGETS, TRANSLATION_TARGET};
+pub use astarot_model_catalog::{kind, Kind, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, KINDS, TARGETS, TRANSLATION_TARGET};
 
 /// The notices a translation entry may name (`model_downloads.notice_<notice>` in locales/):
 /// the general one, and one per model whose download review says more, such as the size and

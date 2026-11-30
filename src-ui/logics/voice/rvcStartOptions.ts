@@ -16,7 +16,7 @@ export const RVC_WORKER_DEFAULTS: Readonly<RvcWorkerOptions> = { rvc_device: "au
 export const RVC_DEVICES: readonly RvcDevice[] = ["auto", "cuda", "directml", "cpu"];
 export const MAX_RVC_THREADS = 64;
 // The runtime that holds the DirectML build of ONNX Runtime (native/voice-conversion runtime.rs),
-// shared with the local translation (the catalog, logics/catalog/modelKinds.ts).
+// shared with the local translation (the catalog, logics/catalog/runtimes.ts).
 export const DIRECTML_RUNTIME = RUNTIMES.onnxDirectml;
 
 // The devices to list: DirectML only where its runtime is offered (Windows), and a saved choice

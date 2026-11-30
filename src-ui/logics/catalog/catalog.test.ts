@@ -2,23 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { localeAt, readLocale } from "../test/locales.ts";
+import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 import {
-    FEATURE_SWITCHES, FEATURE_SWITCH_IDS, MODEL_KINDS, MODEL_KIND_IDS, PATHLESS_KINDS, RUNTIMES, SETTINGS_PAGES, SETTINGS_PAGE_GROUPS,
-    SETTINGS_PAGE_IDS, SPEECH_KINDS, SPEECH_SERVER_PROFILES, TRANSLATION_GPU_RUNTIMES, TRANSLATION_LLM_RUNTIMES, USER_MODEL_KINDS,
-    featureHotkeyLabel, featureLabelKey, featureOfHotkey, featureSwitch, isFeatureSwitchId, isSettingsPageId, settingsPageLabelKey,
+    FEATURE_SWITCHES, FEATURE_SWITCH_IDS, RUNTIMES, SETTINGS_PAGES, SETTINGS_PAGE_GROUPS, SETTINGS_PAGE_IDS, SPEECH_SERVER_PROFILES,
+    TRANSLATION_GPU_RUNTIMES, TRANSLATION_LLM_RUNTIMES, featureHotkeyLabel, featureLabelKey, featureOfHotkey, featureSwitch, isFeatureSwitchId,
+    isSettingsPageId, isSpeechServerProfile, settingsPageLabelKey,
 } from "./index.ts";
 
 // The catalog (#1333) against what it is declared for: the core's lists, read from its sources, and
-// the texts (locales/en.yml and ja.yml) its keys name.
+// the texts (locales/en.yml and ja.yml) its keys name. The kinds of model are the core's alone: it
+// sends them with the catalog (#1579), and the contract test holds the codec to its answer.
 
 const source = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
-// The strings of a Rust array constant, `NAME: [&str; n] = [...]`, with the constants it names resolved.
-const rustList = (path: string, name: string, constants: Record<string, string> = {}): string[] => {
-    const text = source(path);
-    const body = text.match(new RegExp(`${name}: \\[&(?:'static )?str; \\d+\\] = \\[([^\\]]*)\\]`))?.[1];
-    assert.ok(body !== undefined, `${name} in ${path}`);
-    return body.split(",").map(item => item.trim()).filter(Boolean).map(item => item.startsWith("\"") ? JSON.parse(item) : constants[item]);
-};
 const rustConstant = (path: string, name: string): string => {
     const value = source(path).match(new RegExp(`pub const ${name}: &str = "([^"]+)";`))?.[1];
     assert.ok(value !== undefined, `${name} in ${path}`);
@@ -70,21 +65,15 @@ test("each settings page has its name, its group's heading and a group in the me
     assert.ok(SETTINGS_PAGES.filter(page => "feature" in page).every(page => page.always));
 });
 
-test("the kinds of model are the core's, with the files the core takes for each", () => {
-    const catalog = "native/model-catalog/src/lib.rs";
-    const targets = rustList(catalog, "TARGETS", { OCR_TARGET: rustConstant(catalog, "OCR_TARGET") });
-    assert.deepEqual([...MODEL_KIND_IDS].sort(), [...targets, rustConstant(catalog, "TRANSLATION_TARGET")].sort());
-    // The kinds a model of one's own may be registered for, and their files (user_models.rs suffixes).
-    assert.deepEqual(Object.keys(USER_MODEL_KINDS), rustList("native/ops/src/downloads/user_models.rs", "TARGETS"));
-    for (const [kind, files] of Object.entries(USER_MODEL_KINDS))
-        assert.deepEqual(files, kind === "rvc" ? [["model", ".pth"], ["index", ".index"]] : [["model", ".gguf"]], kind);
-    assert.deepEqual(PATHLESS_KINDS, ["ocr", "translation"]);
-    assert.deepEqual(SPEECH_KINDS, ["japanese", "multilingual"]);
-    assert.ok(MODEL_KINDS.every(kind => kind.pathless === (kind.userFiles.length === 0)));
+test("the speech servers' profiles are the core's, and each voice the core sends has one", () => {
     // The speech servers' profiles with a settings row of their own, in their order.
     const profiles = [...source("native/speech-server/src/profiles.rs").matchAll(/name: "(\w+)",\s*\n[^\n]*\n\s*settings_row: Profile::(\w+)/g)]
         .filter(([, name, row]) => name === row.toLowerCase()).map(([, name]) => name);
     assert.deepEqual(SPEECH_SERVER_PROFILES, profiles);
+    assert.ok(SPEECH_SERVER_PROFILES.every(isSpeechServerProfile));
+    assert.equal(isSpeechServerProfile("asr_listening"), false);
+    // A voice is read through the speech server of its name.
+    for (const kind of CORE_MODEL_KINDS.filter(item => item.speech)) assert.ok(isSpeechServerProfile(kind.id), kind.id);
 });
 
 test("the runtimes are the core's", () => {
