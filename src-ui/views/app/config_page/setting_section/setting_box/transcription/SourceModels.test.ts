@@ -159,8 +159,9 @@ test("each input's list marks the model the setup recommends, and its row says w
     s.state.asr = { ...s.state.asr, listening_model: "/m/qwen.gguf" };
     tree = s.draw();
     assert.equal(status(LISTENING).props.current, true, "Listening's own is the one recommended");
-    // Mic input alone: the model that tells the language, and no recommendation for Listening.
-    const alone = await fixture(context, { catalog: recommending, language: "ja", presets: ["voice_changer"] });
+    // One input alone (Listening, with Silent): the model that tells the language, and no
+    // recommendation for Listening's own.
+    const alone = await fixture(context, { catalog: recommending, language: "ja", presets: ["nonverbal"] });
     tree = alone.draw();
     assert.deepEqual([status(MIC).props.name, status(MIC).props.current, status(LISTENING)], ["qwen name", false, null]);
     // A catalog without recommendations marks nothing.
