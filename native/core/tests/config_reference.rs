@@ -109,7 +109,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 
 /// What the core saves that Python never had (#277): the Ollama URL, Papago's Client ID, the subtitles' font and the
 /// keys of the official machine translation APIs. They are left out before comparing.
-// USAGE_PRESETS (#554) is also one: the Python backend has no usage presets. RVC_BLOCK_MS
+// USAGE_PRESETS (#554) and USAGE_ENVIRONMENT (#1569) are also ones: the Python backend has no
+// usage presets. RVC_BLOCK_MS
 // (#531) too: Python's RVC always cut 80 ms blocks.
 // OSC_QUERY (#559) too: the Python backend could not turn OSCQuery off. CATALOG_LAYOUT too: the
 // Python backend's UI had no layouts of the model catalogs. The AI translation's temperature and
@@ -124,11 +125,12 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
 // edge and came out unturned.
-const CORE_ONLY_KEYS: [&str; 28] = [
+const CORE_ONLY_KEYS: [&str; 29] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
     "USAGE_PRESETS",
+    "USAGE_ENVIRONMENT",
     "RVC_BLOCK_MS",
     "OSC_QUERY",
     "CATALOG_LAYOUT",

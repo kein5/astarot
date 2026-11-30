@@ -603,7 +603,7 @@ test("#554: the uses picked in settings choose the switches in sight; one that i
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_enabled: false, tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
-    const s = await loadSwitches(b, voice, { compact: false, blocks: {}, presets: ["basic"] });
+    const s = await loadSwitches(b, voice, { compact: false, blocks: {}, presets: ["translation"] });
     const draw = (): TreeNode[] => b.runtime.render(s.MainFunctionSwitch).props.children;
     const ids = (rows: TreeNode[]) => rows.filter(node => node.props.switch_id).map(node => node.props.switch_id);
     let rows = draw();
@@ -645,7 +645,7 @@ test("#955: a switch the first-run setup leads to stands out and stays in sight 
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
     const voice = { status: { tts_enabled: false, tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
-    const setup: SwitchSetup = { compact: false, blocks: {}, presets: ["basic"], leads: ["tts", "translation"], settled: [] };
+    const setup: SwitchSetup = { compact: false, blocks: {}, presets: ["translation"], leads: ["tts", "translation"], settled: [] };
     const s = await loadSwitches(b, voice, setup);
     const draw = (): TreeNode[] => b.runtime.render(s.MainFunctionSwitch).props.children;
     const row = (rows: TreeNode[], id: string) => {
@@ -688,7 +688,7 @@ test("#554: every switch is in sight while the uses are not known, and with ever
     const b = await loadBridgeStore();
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     const voice = { status: { tts_generation: 1 }, directState: { observation_id: "one" }, send() {} };
-    for (const presets of [null, ["all"], ["basic", "nonverbal", "voice_changer"]]) {
+    for (const presets of [null, ["all"], ["translation", "nonverbal", "voice_changer"]]) {
         const s = await loadSwitches(b, voice, { compact: false, blocks: {}, presets });
         const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
         assert.deepEqual(rows.map(node => node.props.switch_id), ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"], JSON.stringify(presets));
