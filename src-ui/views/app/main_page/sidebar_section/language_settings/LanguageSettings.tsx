@@ -26,7 +26,7 @@ import HeadphonesSvg from "@images/headphones.svg?react";
 import { useMainFunction } from "@logics_main";
 
 const PresetContainer = () => {
-    const { currentTranscriptionSendStatus, currentTranscriptionReceiveStatus } = useMainFunction();
+    const { transcription_send: { current: currentTranscriptionSendStatus }, transcription_receive: { current: currentTranscriptionReceiveStatus } } = useMainFunction().switches;
 
     const yourLanguageSettings = {
         TurnedOnSvgComponent: MicSvg,

@@ -8,12 +8,12 @@ import * as endpointPrivacy from "../common/endpointPrivacy.ts";
 import type { BackendErrorReport } from "../_useBackendErrorHandling.ts";
 import type { RadioGroup, RadioOption } from "../../views/app/config_page/setting_section/setting_box/_components/radio_button/RadioButton.tsx";
 import * as translatorLabel from "../main/translatorLabel.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
+import { switchStoreStandIn } from "../test/mainSwitches.ts";
 import * as firstRunSetup from "../setup/firstRunSetup.ts";
 
 const noop = () => {};
 const api = <T extends object>(values: T) => new Proxy(values, { get: (object, name) => Reflect.get(object, name) ?? noop });
-// A function given to an atom's update in place of its value.
-const isUpdate = (value: unknown): value is (previous: unknown) => unknown => typeof value === "function";
 
 interface SwitchState {
     data: unknown;
@@ -26,6 +26,8 @@ interface Transcription {
 }
 type Call = [string, ...unknown[]];
 type Direction = "Send" | "Receive";
+// The caption switch of each direction (the catalog's id).
+const SWITCH_OF = { Send: "transcription_send", Receive: "transcription_receive" } as const;
 // What the speech recognition has, as useRecognitionState reads it from the saved settings.
 interface Recognition {
     server: string | undefined;
@@ -38,21 +40,14 @@ async function fixture(context: TestContext) {
     const runtime = hooks(), calls: Call[] = [];
     const recognition: Recognition = withModels();
     const consent = await loadModule<typeof import("./useTranscriptionConsent.ts")>(new URL("./useTranscriptionConsent.ts", import.meta.url), runtime);
-    const states: Record<string, SwitchState> = {};
-    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
-    for (const name of ["Translation", "TranscriptionSend", "TranscriptionReceive", "OcrCapture", "Foreground"]) {
-        states[name] = { data: false, state: "ok" };
-        mainStore[`useStore_${name}Status`] = () => ({
-            [`current${name}Status`]: states[name],
-            [`pending${name}Status`]: () => { states[name].state = "pending"; },
-            [`update${name}Status`]: (value: unknown, options?: { set_state?: string }) => {
-                const data = isUpdate(value) ? value(states[name]) : value;
-                states[name] = { data, state: options?.set_state ?? "ok" };
-            },
-        });
-    }
+    // The main switches by the catalog's id (#1580), all off, and the window kept on top.
+    const states: Record<string, SwitchState> = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { data: false, state: "ok" }]));
+    const switchStore = switchStoreStandIn(states, runtime.jotai);
+    const foreground: SwitchState = { data: false, state: "ok" };
+    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }), ...switchStore.store,
+        useStore_ForegroundStatus: () => ({ currentForegroundStatus: foreground, pendingForegroundStatus: () => {}, updateForegroundStatus: () => {} }) };
     const main = await loadModule<typeof import("../main/useMainFunction.ts")>(new URL("../main/useMainFunction.ts", import.meta.url), runtime, {
-        "@store": mainStore,
+        "@store": mainStore, jotai: switchStore.jotai,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: Call) => { calls.push(args); return true; } }) },
     });
     const transcription: Transcription = api({
@@ -97,7 +92,7 @@ async function fixture(context: TestContext) {
     const click = (key: string) => findIn(render(), node => node.type === kitStandIns.Button && node.props.children === `transcription_consent.${key}`).props.onClick();
     const acknowledge = (value: string | null) => { transcription.currentSelectedTranscriptionEngine = { data: value, state: "ok" }; render(); };
     const firstEnable = (direction: Direction) => {
-        main.useMainFunction()[`toggleTranscription${direction}`]();
+        main.useMainFunction().switches[SWITCH_OF[direction]].toggle();
         error({ error_code: "TRANSCRIPTION_ENGINE_NOT_SELECTED", endpoint: `/set/enable/transcription_${direction === "Send" ? "send" : "receive"}`, data: false });
         render();
     };
@@ -111,8 +106,8 @@ for (const direction of ["Send", "Receive"] as const) test(`${direction}: first 
     assert.equal(s.render(), null);
     s.firstEnable(direction);
     assert.ok(find(s.render(), node => node.type === kitStandIns.Dialog));
-    assert.equal(s.states[`Transcription${direction}`].data, false);
-    assert.equal(s.states[`Transcription${direction}`].state, "ok");
+    assert.equal(s.states[SWITCH_OF[direction]].data, false);
+    assert.equal(s.states[SWITCH_OF[direction]].state, "ok");
     const enable = `/set/enable/transcription_${direction === "Send" ? "send" : "receive"}`;
     assert.equal(s.calls.filter(([path]) => path === enable).length, 1);
     await s.click("speechcpp");
@@ -153,7 +148,7 @@ for (const pending of [false, true]) test(`cancel leaves transcription off (sele
     s.click("cancel");
     s.acknowledge("SpeechCpp");
     assert.equal(s.render(), null);
-    assert.equal(s.states.TranscriptionSend.data, false);
+    assert.equal(s.states.transcription_send.data, false);
     assert.equal(s.calls.filter(([path]) => path.startsWith("/set/enable/")).length, 1);
 });
 
@@ -223,7 +218,7 @@ test("the chooser leads to the engine settings for a cloud engine without enabli
     assert.deepEqual(s.calls.slice(-2), [["config_tab", "transcription"], ["open_config_page", true]]);
     assert.equal(s.calls.filter(([path]) => path === "/set/data/selected_transcription_engine").length, 0);
     assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_send").length, 1);
-    assert.equal(s.states.TranscriptionSend.data, false);
+    assert.equal(s.states.transcription_send.data, false);
 });
 
 // #1365: a fresh configuration has no engine, and the bundled server has no models yet.
@@ -252,7 +247,7 @@ for (const direction of ["Send", "Receive"] as const) test(`${direction}: withou
     assert.equal(s.calls.filter(([path]) => path === "/set/data/selected_transcription_engine").length, 0);
     assert.equal(s.calls.filter(([path]) => path === enable).length, 1);
     assert.ok(!s.calls.some(([path]) => path.startsWith("/run/")), "the chooser does not download");
-    assert.equal(s.states[`Transcription${direction}`].data, false);
+    assert.equal(s.states[SWITCH_OF[direction]].data, false);
     s.render();
     assert.equal(s.calls.filter(([path]) => path === "open_setup").length, 1);
 });
