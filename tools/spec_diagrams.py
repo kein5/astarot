@@ -746,6 +746,154 @@ CRATES = Diagram(name="crate-dependencies", page=CRATES_PAGE,
                  sources=f"the Cargo manifests and {CRATES_DATA}", build=build_crates)
 
 
+# --- the state machines (tools/state_machines/) ---------------------------------------------------------
+#
+# Each file in tools/state_machines/ defines one state machine: its states and its transitions, with
+# what causes each (tools/state_machines/README.md describes the fields). A test next to the code
+# checks each file against the real state machine, with a driver for each transition that takes the
+# machine from the transition's `from` state to its `to` state (decision 3 of the design). Here the
+# files are read and their form is checked.
+
+MACHINES = PurePosixPath("tools/state_machines")
+# The pseudo-state of a machine being made (as `from`) or done (as `to`).
+ENDPOINT = "[*]"
+MACHINE_FIELDS = ("title", "title_ja", "summary", "summary_ja", "code", "test", "generation", "generation_ja",
+                  "state", "transition")
+STATE_FIELDS = ("id", "description", "description_ja")
+TRANSITION_FIELDS = ("id", "from", "to", "event", "event_ja", "guard", "guard_ja", "effect", "effect_ja")
+TRANSITION_ID = re.compile(r"[a-z][a-z0-9_]*")
+
+
+@dataclass
+class State:
+    id: str
+    description: Text
+
+
+@dataclass
+class Transition:
+    id: str
+    sources: list[str]
+    target: str
+    event: Text
+    guard: Text | None = None
+    effect: Text | None = None
+
+
+@dataclass
+class Machine:
+    name: str
+    path: PurePosixPath
+    title: Text
+    summary: Text
+    code: list[str]
+    test: str
+    generation: Text | None
+    states: list[State]
+    transitions: list[Transition]
+
+
+def text_pair(table: dict, key: str, where: str, report: Report, *, required: bool = True) -> Text | None:
+    """`key` and `key_ja` as a Text; None for an optional pair that is absent. They come together."""
+    if not required and key not in table and f"{key}_ja" not in table:
+        return None
+    if (key in table) != (f"{key}_ja" in table) and not required:
+        report.error(f"{where}: give '{key}' and '{key}_ja' together")
+        return None
+    return Text(field_text(table, key, where, report), field_text(table, f"{key}_ja", where, report))
+
+
+def repository_file(root: Path, value: object, what: str, report: Report) -> str:
+    """A path from the root that names an existing file; '' after an error."""
+    if not isinstance(value, str) or not value or value != posixpath.normpath(value) or value.startswith(("/", "..")):
+        report.error(f"{what} must be a plain file path in the repository: {value!r}")
+        return ""
+    if not (root / value).is_file():
+        report.error(f"{what} {value} is not a file in the repository")
+        return ""
+    return value
+
+
+def read_machine(root: Path, path: PurePosixPath, report: Report) -> Machine | None:
+    data = read_toml(root, path, report)
+    if data is None:
+        return None
+    where = str(path)
+    known_fields(data, MACHINE_FIELDS, where, report)
+    code = data.get("code")
+    if not isinstance(code, list) or not code:
+        report.error(f"{where}: 'code' must list the files that hold the state machine")
+        code = []
+    test = repository_file(root, data.get("test"), f"{where}: 'test'", report)
+    # The test named is the one that reads this file: it names the file.
+    if test and path.as_posix() not in (root / test).read_text(encoding="utf-8"):
+        report.error(f"{where}: the test {test} does not read {path}")
+    machine = Machine(
+        name=path.stem, path=path, title=text_pair(data, "title", where, report),
+        summary=text_pair(data, "summary", where, report),
+        code=[repository_file(root, file, f"{where}: 'code'", report) for file in code], test=test,
+        generation=text_pair(data, "generation", where, report, required=False), states=[], transitions=[])
+
+    for number, table in enumerate(tables(data, "state", where, report), 1):
+        at = f"{where}: state {number}"
+        known_fields(table, STATE_FIELDS, at, report)
+        state = State(id=field_text(table, "id", at, report), description=text_pair(table, "description", at, report))
+        if state.id:
+            node_id(state.id, at, report)
+        machine.states.append(state)
+    ids = [state.id for state in machine.states]
+    if not ids:
+        report.error(f"{where}: no state is listed")
+    for state_id in sorted({i for i in ids if i and ids.count(i) > 1}):
+        report.error(f"{where}: the state {state_id} is listed twice")
+
+    for number, table in enumerate(tables(data, "transition", where, report), 1):
+        at = f"{where}: transition {number}"
+        known_fields(table, TRANSITION_FIELDS, at, report)
+        transition = Transition(id=field_text(table, "id", at, report), sources=[], target=field_text(table, "to", at, report),
+                                event=text_pair(table, "event", at, report),
+                                guard=text_pair(table, "guard", at, report, required=False),
+                                effect=text_pair(table, "effect", at, report, required=False))
+        if transition.id and not TRANSITION_ID.fullmatch(transition.id):
+            report.error(f"{at}: id {transition.id!r} must be lower case letters, digits and '_'")
+        sources = table.get("from")
+        sources = [sources] if isinstance(sources, str) else sources
+        if not isinstance(sources, list) or not sources or not all(isinstance(s, str) for s in sources):
+            report.error(f"{at}: 'from' must be a state, a list of states or {ENDPOINT!r}")
+            sources = []
+        transition.sources = sources
+        if len(set(sources)) != len(sources):
+            report.error(f"{at}: 'from' names a state twice")
+        if ENDPOINT in sources and len(sources) > 1:
+            report.error(f"{at}: {ENDPOINT!r} stands alone in 'from'")
+        for name in [*sources, transition.target]:
+            if name and name != ENDPOINT and name not in ids:
+                report.error(f"{at}: {name} is not a state of the machine")
+        if sources == [ENDPOINT] and transition.target == ENDPOINT:
+            report.error(f"{at}: a transition joins at least one state")
+        machine.transitions.append(transition)
+    names = [transition.id for transition in machine.transitions]
+    for transition_id in sorted({i for i in names if i and names.count(i) > 1}):
+        report.error(f"{where}: the transition {transition_id} is listed twice")
+    pairs = [(source, t.target) for t in machine.transitions for source in t.sources]
+    if machine.transitions and not any(source == ENDPOINT for source, _ in pairs):
+        report.error(f"{where}: no transition comes from {ENDPOINT!r}, where the machine is made")
+    entered = {target for _, target in pairs}
+    for state_id in ids:
+        if state_id and state_id not in entered:
+            report.error(f"{where}: no transition enters the state {state_id}")
+    return machine
+
+
+def read_machines(root: Path, report: Report) -> list[Machine]:
+    """Every state machine in tools/state_machines/, in the order of their file names."""
+    files = sorted((root / MACHINES).glob("*.toml"))
+    if not files:
+        report.error(f"{MACHINES}/ holds no state machine")
+    machines = [read_machine(root, MACHINES / file.name, report) for file in files]
+    return [machine for machine in machines if machine is not None]
+
+
 # The pages this tool makes, in the order it makes them.
 DIAGRAMS: tuple[Diagram, ...] = (CRATES,)
 

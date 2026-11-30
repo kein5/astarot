@@ -473,6 +473,141 @@ label_ja = "表示する"
 """
 
 
+class StateMachineDefinitionRepositoryTests(unittest.TestCase):
+    """tools/state_machines/: the definitions the tests next to the code check."""
+
+    def test_the_definitions_read_without_a_problem(self):
+        report = TOOL.Report()
+        machines = TOOL.read_machines(ROOT, report)
+        self.assertEqual(report.errors, [])
+        self.assertEqual([machine.name for machine in machines],
+                         ["bundled-server", "talk-ai-conversation", "tray-hexagram", "voice-route"])
+
+    def test_the_readme_lists_every_definition_and_its_test(self):
+        readme = (ROOT / TOOL.MACHINES / "README.md").read_text(encoding="utf-8")
+        for machine in TOOL.read_machines(ROOT, TOOL.Report()):
+            with self.subTest(machine.name):
+                self.assertRegex(readme, rf"\| `{machine.path.name}` \|.*\| `{re.escape(machine.test)}` \|")
+
+
+DEFINITION = """title = "Lamp"
+title_ja = "ランプ"
+summary = "A lamp."
+summary_ja = "ランプです。"
+code = ["src/lamp.rs"]
+test = "tests/lamp.rs"
+
+[[state]]
+id = "Off"
+description = "Dark."
+description_ja = "暗い状態です。"
+
+[[state]]
+id = "On"
+description = "Lit."
+description_ja = "明るい状態です。"
+
+[[transition]]
+id = "made"
+from = "[*]"
+to = "Off"
+event = "new"
+event_ja = "作る"
+
+[[transition]]
+id = "switch_on"
+from = "Off"
+to = "On"
+event = "on()"
+event_ja = "on()"
+guard = "Power."
+guard_ja = "電源があるとき。"
+
+[[transition]]
+id = "switch_off"
+from = ["On"]
+to = "Off"
+event = "off()"
+event_ja = "off()"
+effect = "Darkens."
+effect_ja = "暗くします。"
+"""
+
+
+class StateMachineDefinitionFixtureTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        for path, text in (("src/lamp.rs", ""), ("tests/lamp.rs", "// tools/state_machines/lamp.toml\n")):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text, encoding="utf-8")
+        (self.root / TOOL.MACHINES).mkdir(parents=True)
+        self.define(DEFINITION)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def define(self, text):
+        (self.root / TOOL.MACHINES / "lamp.toml").write_text(text, encoding="utf-8")
+
+    def read(self):
+        report = TOOL.Report()
+        return TOOL.read_machines(self.root, report), report.errors
+
+    def test_a_definition_reads_into_states_and_transitions(self):
+        machines, errors = self.read()
+        self.assertEqual(errors, [])
+        lamp = machines[0]
+        self.assertEqual((lamp.name, lamp.title, lamp.code, lamp.test, lamp.generation),
+                         ("lamp", TOOL.Text("Lamp", "ランプ"), ["src/lamp.rs"], "tests/lamp.rs", None))
+        self.assertEqual([state.id for state in lamp.states], ["Off", "On"])
+        self.assertEqual([(t.id, t.sources, t.target) for t in lamp.transitions],
+                         [("made", ["[*]"], "Off"), ("switch_on", ["Off"], "On"), ("switch_off", ["On"], "Off")])
+        self.assertEqual(lamp.transitions[1].guard, TOOL.Text("Power.", "電源があるとき。"))
+        self.assertIsNone(lamp.transitions[1].effect)
+        self.assertEqual(lamp.transitions[2].effect, TOOL.Text("Darkens.", "暗くします。"))
+
+    def test_problems_in_a_definition_are_reported(self):
+        cases = [
+            ('title_ja = "ランプ"\n', "", "missing 'title_ja'"),
+            ('summary = "A lamp."', 'summary = "A lamp."\ncolour = "red"', "unknown field 'colour'"),
+            ('code = ["src/lamp.rs"]', 'code = "src/lamp.rs"', "'code' must list the files"),
+            ('code = ["src/lamp.rs"]', 'code = ["src/none.rs"]', "'code' src/none.rs is not a file"),
+            ('test = "tests/lamp.rs"', 'test = "../lamp.rs"', "'test' must be a plain file path"),
+            ('test = "tests/lamp.rs"', 'test = "src/lamp.rs"', "the test src/lamp.rs does not read tools/state_machines/lamp.toml"),
+            ('test = "tests/lamp.rs"', 'test = "tests/lamp.rs"\ngeneration = "Counts."', "give 'generation' and 'generation_ja' together"),
+            ('id = "On"', 'id = "end"', "is a Mermaid keyword"),
+            ('id = "On"', 'id = "Off"', "the state Off is listed twice"),
+            ('description_ja = "暗い状態です。"\n', "", "state 1: missing 'description_ja'"),
+            ('id = "switch_on"', 'id = "Switch on"', "must be lower case letters"),
+            ('id = "switch_on"', 'id = "made"', "the transition made is listed twice"),
+            ('from = "Off"', 'from = "Dim"', "Dim is not a state of the machine"),
+            ('from = "Off"', 'from = 3', "'from' must be a state, a list of states"),
+            ('from = ["On"]', 'from = ["On", "On"]', "'from' names a state twice"),
+            ('from = ["On"]', 'from = ["[*]", "On"]', "'[*]' stands alone in 'from'"),
+            ('to = "Off"\nevent = "new"', 'to = "[*]"\nevent = "new"', "a transition joins at least one state"),
+            ('from = "[*]"', 'from = "On"', "no transition comes from '[*]'"),
+            ('to = "On"', 'to = "Off"', "no transition enters the state On"),
+            ('guard_ja = "電源があるとき。"\n', "", "give 'guard' and 'guard_ja' together"),
+            ('event_ja = "作る"\n', "", "transition 1: missing 'event_ja'"),
+            ('event = "on()"', 'event = " on()"', "must be one line of text without spaces"),
+            ("title", "title = [", "cannot be read as TOML"),
+        ]
+        for old, new, fragment in cases:
+            with self.subTest(fragment):
+                self.assertIn(old, DEFINITION)
+                self.define(DEFINITION.replace(old, new, 1))
+                errors = self.read()[1]
+                self.assertTrue(any(fragment in error for error in errors), errors)
+        self.define(DEFINITION.replace("[[state]]", "[[extra]]").replace('summary_ja = "ランプです。"\n',
+                                                                          'summary_ja = "ランプです。"\nstate = 3\n'))
+        self.assertIn("tools/state_machines/lamp.toml: write each state as a [[state]] table", self.read()[1])
+
+    def test_an_empty_folder_is_a_problem(self):
+        (self.root / TOOL.MACHINES / "lamp.toml").unlink()
+        self.assertEqual(self.read(), ([], ["tools/state_machines/ holds no state machine"]))
+
+
 class MermaidHelperTests(unittest.TestCase):
     def report(self):
         return TOOL.Report()
