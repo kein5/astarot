@@ -18,8 +18,6 @@ type Layout = typeof LAYOUT;
 // The windows the panel holds, as stand-ins.
 const VrLauncher = () => null, VrLogWindow = () => null, VrPopupWindow = () => null, VrToolbar = () => null, VrTooltip = () => null;
 const UiLanguageController = () => null, FontFamilyController = () => null, ThemeController = () => null;
-// A setting the main window mirrors that is a hook, not an atom.
-const useSomething = () => null;
 
 class Channel { onmessage: (message: Readonly<Record<string, unknown>>) => void = () => {}; }
 
@@ -50,8 +48,7 @@ async function panel(context: TestContext, { layout = LAYOUT, configOpen = false
             return Promise.resolve(() => { unlistened.push(name); listeners.delete(name); });
         } },
         jotai: { getDefaultStore: () => ({ set: (atom: unknown, update: (previous: unknown) => unknown) => { atoms.set(atom, update(atoms.get(atom))); } }) },
-        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom",
-            Atom_Something: useSomething },
+        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom" },
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: current.settingsWindowOpen } }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => { sent.push(args); } }) },
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: current.configOpen } }),
@@ -325,8 +322,8 @@ test("the mirrored state is written to this window's atoms as the main window ho
     const fonts = view.atoms.get("fonts-atom");
     assert.deepEqual(fonts, { state: "ok", data: { Zeta: "Zeta", Alpha: "Alpha" } });
     assert.deepEqual(Object.keys(Reflect.get(Object(fonts), "data")), ["Zeta", "Alpha"]);
-    // A name with no atom here, or whose entry is a hook, is not written.
-    channel.onmessage({ Unknown: 1, Something: 2 });
+    // A name with no atom here is not written.
+    channel.onmessage({ Unknown: 1 });
     assert.deepEqual([...view.atoms.keys()], ["layout-atom", "fonts-atom"]);
 });
 

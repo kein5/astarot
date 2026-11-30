@@ -12,7 +12,7 @@ const atoms = getDefaultStore();
 // type; anything but text counts as none.
 const savedRestoreToken = (): string => {
     const tokenAtom = dynamicStoreRegistry.Atom_OcrPortalRestoreToken;
-    if (!tokenAtom || typeof tokenAtom === "function") return "";
+    if (!tokenAtom) return "";
     const state = atoms.get(tokenAtom);
     const token = typeof state === "object" && state !== null && "data" in state ? state.data : undefined;
     return typeof token === "string" ? token : "";

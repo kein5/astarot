@@ -294,7 +294,7 @@ test("composer reads history only on explicit recall and sees the latest retaine
             currentMessageInputValue: { data: input }, updateMessageInputValue: (text: string) => { input = text; edited.push(text); },
         }) },
         "jotai": { useStore: () => ({ get: (atom: string) => { assert.equal(atom, "logs"); reads++; return { data: logs }; } }) },
-        "@logics_common": { useMessageActions: () => actions },
+        "@logics_common": { useProvidedMessageActions: () => actions },
         "@logics_configs": { useSettingValue: (name: string) => {
             settingReads.push(name);
             return { data: name === "SendMessageButtonType" ? "show" : true };

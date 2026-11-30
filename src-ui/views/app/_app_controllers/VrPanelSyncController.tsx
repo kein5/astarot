@@ -56,13 +56,12 @@ interface VrPanelStdoutRequest {
 type NamedAtom = readonly [string, Atom<unknown>];
 
 let allowedNames: Set<string> | null = null;
-// The registry also holds the store hooks, which are functions; its "Atom_" entries are atoms.
+// The registry's atoms, each under its "Atom_" name.
 const atomEntries = (): NamedAtom[] => {
     allowedNames ??= vrPanelStateNames(SETTINGS_ARRAY);
     const allowed = allowedNames;
     return Object.entries(dynamicStoreRegistry)
-        .flatMap(([key, atom]): NamedAtom[] => key.startsWith("Atom_") && typeof atom !== "function"
-            ? [[key.slice("Atom_".length), atom]] : [])
+        .map(([key, atom]): NamedAtom => [key.slice("Atom_".length), atom])
         .filter(([name]) => allowed.has(name))
         .map(([name, atom]): NamedAtom => [name, name === "VrCustomTranslationModelNames" ? vrCustomTranslationModelNamesAtom : atom]);
 };

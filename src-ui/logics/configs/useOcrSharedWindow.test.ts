@@ -12,7 +12,7 @@ const SHARED: SharedWindowState = { supported: true, active: false, busy: false,
 
 interface Options {
     window?: SharedWindowState;
-    // The registry's entry for the restore token: an atom of { data }, or something else.
+    // The value of the restore token's atom: { data }, or something else.
     token?: unknown;
 }
 
@@ -23,7 +23,7 @@ const load = async (options: Options = {}) => {
     const store = createStore(), runtime = hooks();
     const windowAtom = atom({ state: "ok", data: window });
     const registry: Record<string, unknown> = {};
-    if (token !== undefined) registry.Atom_OcrPortalRestoreToken = typeof token === "function" ? token : atom(token);
+    if (token !== undefined) registry.Atom_OcrPortalRestoreToken = atom(token);
     const invoked: [string, unknown][] = [], sent: [string, unknown][][] = [[]];
     let sender = 0;
     const module = await loadModule<typeof import("./useOcrSharedWindow.ts")>(new URL("./useOcrSharedWindow.ts", import.meta.url), runtime, {
@@ -58,8 +58,8 @@ test("a start error reads differently where a window can be shared", async () =>
 test("the remembered window is shared again only with a saved restore token", async () => {
     const restore = async (token: unknown) => (await load({ token })).module.ocrShouldRestoreSharedWindow("OCR_DISABLED_WINDOW_NOT_FOUND");
     assert.equal(await restore({ state: "ok", data: "saved-token" }), true);
-    for (const token of [undefined, { state: "ok", data: "" }, { state: "ok", data: 7 }, { state: "ok" }, "saved-token", null, () => "saved-token"]) {
-        assert.equal(await restore(token), false, String(typeof token === "function" ? "a function" : JSON.stringify(token)));
+    for (const token of [undefined, { state: "ok", data: "" }, { state: "ok", data: 7 }, { state: "ok" }, "saved-token", null]) {
+        assert.equal(await restore(token), false, String(JSON.stringify(token)));
     }
     const busy = await load({ window: { ...SHARED, busy: true } });
     assert.equal(busy.module.ocrShouldRestoreSharedWindow("OCR_DISABLED_WINDOW_NOT_FOUND"), false);

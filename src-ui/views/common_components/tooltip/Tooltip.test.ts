@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, eventTarget, setRef, stubGlobals } from "../../../logics/test/hookHarness.ts";
 import * as placement from "./tooltipPlacement.ts";
+import * as rootRem from "../../../logics/common/rootRem.ts";
 import type { TooltipProps } from "./Tooltip.tsx";
 import { styleOf } from "../../../logics/test/styleSource.ts";
 
@@ -51,6 +52,7 @@ async function tooltip(props: TooltipProps, wrapper?: object) {
     const runtime = hooks();
     const { Tooltip } = await loadModule<typeof import("./Tooltip.tsx")>(new URL("./Tooltip.tsx", import.meta.url), runtime, {
         "react-dom": { createPortal: (node: ReactNode, target: unknown) => createElement("portal", { target }, node) }, "./tooltipPlacement.ts": placement,
+        "../../../logics/common/rootRem.ts": rootRem,
     });
     const draw = () => runtime.render(Tooltip, props, tree => { if (wrapper) setRef(tree, wrapper); });
     const content = () => find(draw(), node => node.props?.["data-slot"] === "tooltip-content");
@@ -223,6 +225,7 @@ async function measured(context: TestContext, props: TooltipProps, { rem = "10px
     stubGlobals(context, { window, document: { documentElement: {} }, getComputedStyle: () => ({ fontSize: rem }) });
     const { Tooltip } = await loadModule<typeof import("./Tooltip.tsx")>(new URL("./Tooltip.tsx", import.meta.url), runtime, {
         "react-dom": { createPortal: (node: unknown) => node }, "./tooltipPlacement.ts": placement,
+        "../../../logics/common/rootRem.ts": rootRem,
     });
     const button = { textContent: "", childElementCount: 0, parentElement: null, querySelectorAll: () => [],
         getBoundingClientRect: () => own, closest: (selector: string) => { asked.push(selector); return { getBoundingClientRect: () => row }; } };

@@ -5,6 +5,7 @@ import * as styles from "./Tooltip.css.ts";
 import clsx from "clsx";
 import { placeTooltip, wordsInSight } from "./tooltipPlacement.ts";
 import type { TooltipSide } from "./tooltipPlacement.ts";
+import { rootRem } from "../../../logics/common/rootRem.ts";
 
 // The app's tooltip for a control (DESIGN.md "Principles": it opens on mouse-over and on keyboard
 // focus). The bubble is drawn at the end of the page, placed in the window from the control's
@@ -62,7 +63,7 @@ export const Tooltip = ({ title, children, placement = "top", className, bare = 
         if (!open) { setPlace(null); return; }
         const target = control(), box = bubble.current;
         if (!target || !box) return;
-        const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+        const rem = rootRem();
         const own = target.getBoundingClientRect(), frame = beside ? target.closest(beside)?.getBoundingClientRect() : undefined;
         const anchor = frame ? { left: frame.left, width: frame.width, top: own.top, height: own.height } : own;
         const { left, top } = placeTooltip(anchor, box.getBoundingClientRect(),

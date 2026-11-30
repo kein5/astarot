@@ -126,7 +126,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
 test("the VR panel gets the listed state through invoke, and nothing else", async context => {
     const registry = {
         Atom_TranslationStatus: "translation", Atom_VrPanelLayout: "layout", Atom_WebsocketHost: "host",
-        Atom_DeepLAuthKey: "key", Atom_Hotkeys: "hotkeys", useStore_TranslationStatus: () => {},
+        Atom_DeepLAuthKey: "key", Atom_Hotkeys: "hotkeys",
     };
     const values = { translation: { data: true }, layout: { data: {} }, host: { data: "192.168.1.5" },
         key: { data: "secret" }, hotkeys: { data: {} } };

@@ -194,7 +194,7 @@ async function composer(subject: Subject, autoClear = false) {
     runtime.store = subject.runtime.store;
     const { MessageInputBox } = await loadModule<typeof import("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx")>(new URL("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx", import.meta.url), runtime, {
         "@store": subject.stores,
-        "@logics_common": { useMessageActions: () => subject.message },
+        "@logics_common": { useProvidedMessageActions: () => subject.message },
         "@logics_configs": { useSettingValue: (name: string) => ({ data: name === "SendMessageButtonType" ? "show" : autoClear }) },
         "@logics_main": { useMessageLogScroll: () => ({ scrollToBottom() {} }) },
         "../../../../../../logics/common/chatboxLength": chatboxLength,

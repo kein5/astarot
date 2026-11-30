@@ -5,7 +5,7 @@ import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 
 import { dynamicStoreRegistry } from "@store";
-import type { AtomState, RegisteredStoreHook } from "@store";
+import type { AtomState } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
 import { useSettingsOpen } from "@logics_common";
 
@@ -168,8 +168,7 @@ const VrPointerHover = ({ atlasRef }: { atlasRef: RefObject<HTMLDivElement | nul
 // name holds, so this window's atom takes it as it is. This guard is the one place that says so.
 // It checks only that the registry has an atom there, as the receiver always did.
 type MirroredAtom = WritableAtom<AtomState<unknown>, [(previous: AtomState<unknown>) => unknown], void>;
-const isMirroredAtom = (target: RegisteredStoreHook | Atom<unknown> | undefined): target is MirroredAtom =>
-    Boolean(target) && typeof target !== "function";
+const isMirroredAtom = (target: Atom<unknown> | undefined): target is MirroredAtom => target !== undefined;
 
 // The data of an atom's value, read as `value.data` reads it.
 const dataOf = (value: unknown): unknown => typeof value === "object" && value !== null && "data" in value ? value.data : undefined;

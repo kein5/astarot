@@ -8,6 +8,7 @@ import { MessageInputBox } from "./message_input_box/MessageInputBox";
 import { ChatboxLengthWarning } from "./message_input_box/ChatboxLengthWarning";
 import { useMessageInputBoxRatio } from "@logics_main";
 import { MessageActionsProvider } from "@logics_common";
+import { inputBoxRatio } from "./inputBoxRatio.ts";
 
 export const MessageContainer = memo(function MessageContainer() {
     const { currentMessageInputBoxRatio, asyncSetMessageInputBoxRatio } = useMessageInputBoxRatio();
@@ -24,16 +25,12 @@ export const MessageContainer = memo(function MessageContainer() {
 
     const calculateMessageInputBoxRatio = (position: number) => {
         if (log_box_ref.current && message_input_box_wrapper_ref.current && separator_ref.current && container_ref.current) {
-            const container_padding_bottom = parseFloat(
-                window.getComputedStyle(container_ref.current).paddingBottom
-            );
-            const total_height =
-                log_box_ref.current.offsetHeight +
-                separator_ref.current.offsetHeight * 2 +
-                message_input_box_wrapper_ref.current.offsetHeight;
-            const adjusted_position = position - container_padding_bottom;
-            const message_box_ratio = (adjusted_position / total_height) * 100;
-            return message_box_ratio;
+            return inputBoxRatio(position, {
+                paddingBottom: parseFloat(window.getComputedStyle(container_ref.current).paddingBottom),
+                log: log_box_ref.current.offsetHeight,
+                separator: separator_ref.current.offsetHeight,
+                inputBox: message_input_box_wrapper_ref.current.offsetHeight,
+            });
         }
         console.warn("References not ready for calculation");
         return 10; // Default initial height percentage

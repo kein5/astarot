@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-    angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, hull, innerHexagon, insideConvex, inwardSide,
+    angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, hull, indexAt, innerHexagon, insideConvex, inwardSide,
     keptTurns, LABEL_HEIGHT, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointAngle, pointTriangle, polygon, roomFor, TURN,
     TURN_ENDS, turnOf,
 } from "./hexagram.ts";
@@ -80,8 +80,7 @@ test("a press on an end of the ring brings the switch turned away on its side in
         for (let turns = -3; turns <= 3; turns++) {
             const rotation = baseRotation(edge) + TURN * turns;
             for (const end of TURN_ENDS) {
-                const next = [0, 1, 2, 3, 4, 5].find(index => placeFrom(index, rotation, edge) === nextBeyond(end));
-                assert.ok(next !== undefined);
+                const next = indexAt(nextBeyond(end), rotation, edge);
                 assert.ok(!facesInward(angleOf(next, rotation), edge), "turned away before");
                 assert.ok(facesInward(angleOf(next, rotation + TURN * turnOf(end)), edge), `${edge} ${turns} ${end}: shows after`);
                 assert.ok(placesBeyond(end).includes(nextBeyond(end)));
@@ -90,6 +89,23 @@ test("a press on an end of the ring brings the switch turned away on its side in
     }
     // The one opposite is behind both ends.
     assert.deepEqual([...placesBeyond(1), ...placesBeyond(-1)].filter(place => place === 3).length, 2);
+});
+
+// The hexagram finds the switch at a place by its index (CompanionHandle's nextOn): every place
+// has one point, whichever way it has turned, past a whole circle too.
+test("the six points take the six places one each, and the point at a place is found from it", () => {
+    for (const edge of EDGES) {
+        for (let turns = -13; turns <= 13; turns++) {
+            const rotation = baseRotation(edge) + TURN * turns;
+            const places = [0, 1, 2, 3, 4, 5].map(index => placeFrom(index, rotation, edge));
+            assert.deepEqual([...places].sort(), [0, 1, 2, 3, 4, 5], `${edge}, ${turns} turns`);
+            assert.deepEqual([0, 1, 2, 3, 4, 5].map(place => places[indexAt(place, rotation, edge)]), [0, 1, 2, 3, 4, 5], `${edge}, ${turns} turns`);
+        }
+    }
+    // Unturned, translation faces straight in, with the voice changer (place 2) and chat reading
+    // (place 4) turned away beyond the ends; a turn on, mic input faces straight in.
+    assert.deepEqual([0, 2, 4].map(place => indexAt(place, baseRotation("right"), "right")), [1, 3, 5]);
+    assert.deepEqual([0, 2, 4].map(place => indexAt(place, baseRotation("right") + TURN, "right")), [0, 2, 4]);
 });
 
 test("one turn brings one more feature into view and puts one away", () => {

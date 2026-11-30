@@ -48,10 +48,11 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     const ready = url.state !== "pending" && key.state !== "pending";
     const requiresKey = (value: Credential) => !!saved.auth_key && value.url.trim() !== saved.url.trim() && !value.auth_key.trim();
     const canSave = (value: Credential) => ready && !requiresKey(value);
+    // Sent only for a pair that can be saved: the form's commit and the fields' save check canSave
+    // first, on the same draft.
     const write = async (value: DraftWriteValue<Credential>) => {
         // The form sends its draft, the pair.
         if (!isCredential(value)) throw new TypeError("There is no pair of an endpoint and a key to save.");
-        if (!canSave(value)) return false;
         const submittedKey = enteredKey.current;
         const urlChanged = value.url.trim() !== saved.url.trim(), keyChanged = value.auth_key !== saved.auth_key;
         const pairChanged = urlChanged && (keyChanged || !!value.auth_key);

@@ -19,7 +19,7 @@ async function composer(context: TestContext, buttonType = "show") {
         "@store": { ...windowState({}), Atom_MessageLogs: "logs", useStore_MessageInputValue: () => ({
             currentMessageInputValue: { data: input }, updateMessageInputValue: (text: string) => { input = text; } }) },
         jotai: { useStore: () => ({ get: () => ({ data: [] }) }) },
-        "@logics_common": { useMessageActions: () => actions },
+        "@logics_common": { useProvidedMessageActions: () => actions },
         "@logics_configs": { useSettingValue: (name: string) => ({ data: name === "SendMessageButtonType" ? buttonType : false }) },
         "@logics_main": { useMessageLogScroll: () => ({ scrollToBottom: () => { scrolled.push("bottom"); } }) },
         "../../../../../../logics/common/chatboxLength": chatboxLength,

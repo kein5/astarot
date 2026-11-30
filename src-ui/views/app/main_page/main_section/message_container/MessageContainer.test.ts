@@ -3,6 +3,7 @@ import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, findIn, setRef, stubGlobals, componentName, draw } from "../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../logics/test/hookHarness.ts";
+import * as inputBoxRatio from "./inputBoxRatio.ts";
 
 // #912: the composer starts at the ratio already known (the saved one, or the store's default),
 // so the log above does not jump once the first frame is drawn.
@@ -16,6 +17,7 @@ test("the composer's first frame is drawn at the ratio already known", async () 
         "./message_input_box/ChatboxLengthWarning": { ChatboxLengthWarning: "warning" },
         "@logics_main": { useMessageInputBoxRatio: () => ({ currentMessageInputBoxRatio: { data: 35 }, asyncSetMessageInputBoxRatio: () => {} }) },
         "@logics_common": { MessageActionsProvider: "provider" },
+        "./inputBoxRatio.ts": inputBoxRatio,
     });
     const tree = runtime.render(MessageContainer.type, {});
     const composer = findIn(tree, node => node.props?.className === "message_box_resize_wrapper");
@@ -43,6 +45,7 @@ async function column(context: TestContext) {
         "@logics_main": { useMessageInputBoxRatio: () => ({ currentMessageInputBoxRatio: ratio,
             asyncSetMessageInputBoxRatio: (value: number) => { saved.push(value); } }) },
         "@logics_common": { MessageActionsProvider: "provider" },
+        "./inputBoxRatio.ts": inputBoxRatio,
     });
     const byClass = (name: string) => (node: TreeNode) => node.props?.className === name;
     const render = () => runtime.render(MessageContainer.type, {}, tree => {
