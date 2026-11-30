@@ -45,7 +45,7 @@ flowchart LR
 | Feature code | `native/core/src/controller/` and the other crates in `native/` | Each feature (translation in `translation`, speech recognition in `transcription`, TTS in `tts`, voice conversion in `voice-conversion`, the audio route in `audio-routing`, OCR in `ocr-runtime`, the overlay in `vr-overlay`, OSC and others in `adapters`, the bundled servers in `speech-server`, model downloads and telemetry in `ops`) |
 | Settings | `native/core/src/config/` | Declaring, validating (`config/schema.rs`) and saving settings |
 | Errors | `native/core/src/errors/` | Error codes and their default messages |
-| Native helpers | `native/`, `build/` | `astarot-rvc-worker`; on Linux, `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (window sharing); the speech.cpp binaries |
+| Native helpers | `native/`, `build/` | `astarot-rvc-worker`, `astarot-voicevox-worker` (in-app VOICEVOX, ADR-019); on Linux, `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (window sharing); the speech.cpp binaries |
 | Python backend (up to 0.4) | `src-python/` (removed in 0.6.0) | Not in the 0.5.0 distribution, and not started. Removed from the repository as well in 0.6.0 (#285). The lists in `reference/` are built from the core (`tools/spec_core_catalog.json`). The mapping to the core is in `native/core/README.md` |
 
 ## Screens
@@ -140,7 +140,7 @@ flowchart LR
 | 処理の本体 | `native/core/src/controller/`と、`native/`のほかのクレート | 各機能（翻訳は`translation`、音声認識は`transcription`、読み上げは`tts`、声質変換は`voice-conversion`、音声経路は`audio-routing`、OCRは`ocr-runtime`、オーバーレイは`vr-overlay`、OSCなどは`adapters`、同梱サーバーは`speech-server`、モデル取得とテレメトリは`ops`） |
 | 設定 | `native/core/src/config/` | 設定の宣言、検証（`config/schema.rs`）、保存 |
 | エラー | `native/core/src/errors/` | エラーコードと既定の文言 |
-| ネイティブの補助 | `native/`、`build/` | `astarot-rvc-worker`、Linuxの`astarot-voice-gate`・`astarot-source-bridge`・`astarot-screen-capture`（ウィンドウ共有）、speech.cppのバイナリ |
+| ネイティブの補助 | `native/`、`build/` | `astarot-rvc-worker`、`astarot-voicevox-worker`（アプリ内のVOICEVOX、ADR-019）、Linuxの`astarot-voice-gate`・`astarot-source-bridge`・`astarot-screen-capture`（ウィンドウ共有）、speech.cppのバイナリ |
 | Pythonバックエンド（0.4まで） | `src-python/`（0.6.0で消した） | 0.5.0の配布物には入らず、起動もしない。0.6.0でリポジトリからも消した（#285）。`reference/`の一覧は中核から作る（`tools/spec_core_catalog.json`）。中核との対応は`native/core/README.md`にある |
 
 ## 画面
