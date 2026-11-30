@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { companionReport } from "../companion/status.ts";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, companionTalkAi, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readKey,
+    IDLE_STATUS, INTERVAL_CHOICES_MS, companionTalkAi, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readCheck, readKey,
     readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
 } from "./talkAi.ts";
-import { AUDIO, INITIAL_VIEW, SCREEN, START, answered, refused, withStatus } from "./talkView.ts";
+import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
 import { FEATURE_TABS, SETTINGS_MENU_TABS, isTabAvailable } from "../configs/settingsMenu.ts";
 import { ALWAYS_SHOWN_TABS, isTabShown } from "../configs/usagePresets.ts";
@@ -176,4 +176,22 @@ test("the tray is told of a proxy session by its fixed state", () => {
     const menu = companionReport({ mic: undefined, translation: undefined, talkAi: proxy, t: key => key }).menu;
     assert.equal(menu.talk_ai_stop, "companion.menu_talk_ai_proxy_stop");
     assert.equal(companionReport({ mic: undefined, translation: undefined, t: key => key }).menu.talk_ai_stop, "companion.menu_talk_ai_stop");
+});
+
+// #1524: the check's answer names the address it checked; the view keeps it for that address, and a
+// refused check leaves nothing said of the server.
+test("the check of the user's own server is kept for the address the core checked", () => {
+    const destination = "ws://127.0.0.1:8000/v1/realtime";
+    assert.deepEqual(readCheck({ destination, answered: true, error: null }), { destination, answered: true, error: null });
+    assert.deepEqual(readCheck({ destination, answered: false, error: "talk_unreachable" }), { destination, answered: false, error: "talk_unreachable" });
+    assert.equal(readCheck({ destination, answered: true, error: "talk_unreachable" })?.error, null, "an answer has no reason");
+    for (const value of [null, true, { answered: true }, { destination, answered: "yes" }]) assert.equal(readCheck(value), null);
+    const checking: TalkView = { ...INITIAL_VIEW, check: { destination, phase: "checking", error: null } };
+    assert.deepEqual(checked(checking, { destination, answered: true, error: null }).check, { destination, phase: "answered", error: null });
+    assert.deepEqual(checked(checking, { destination, answered: false, error: "talk_endpoint_not_found" }).check,
+        { destination, phase: "no_answer", error: "talk_endpoint_not_found" });
+    assert.equal(checked(checking, "nonsense").check, null);
+    const refusedCheck = refused(checking, "talk_already_running", CHECK);
+    assert.deepEqual([refusedCheck.check, refusedCheck.error], [null, { code: "talk_already_running", endpoint: CHECK }]);
+    assert.deepEqual(refused(checking, "talk_key_invalid", "/set/data/talk_ai_auth_key").check, checking.check, "another refusal keeps the check");
 });

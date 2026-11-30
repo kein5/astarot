@@ -2,7 +2,7 @@ import { sendCommand } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { audioRequest, isActive, readCatalog, readKey, readSources, screenRequest, sessionRequest, startRequest, IDLE_STATUS } from "./talkAi.ts";
 import type { AnswerOutput, AudioChoice, ScreenSource, TalkProvider } from "./talkAi.ts";
-import { AUDIO, GEMINI_KEY, INITIAL_VIEW, KEY, SCREEN, SCREEN_STOP, START, STATUS, STOP, answered, refused, withStatus } from "./talkView.ts";
+import { AUDIO, CHECK, GEMINI_KEY, INITIAL_VIEW, KEY, SCREEN, SCREEN_STOP, START, STATUS, STOP, answered, checked, refused, withStatus } from "./talkView.ts";
 import type { KeySlot, TalkView } from "./talkView.ts";
 import { talkAiActions } from "./talkAiActions.ts";
 
@@ -26,6 +26,7 @@ const answerGeminiKey = (value: unknown) => set(view => ({ ...view, pending: nul
 const updateSources = (value: unknown) => set(view => ({ ...view, sources: readSources(value) }));
 const updateStatus = (value: unknown) => set(view => withStatus(view, value));
 const answer = (value: unknown) => set(view => answered(view, value));
+const answerCheck = (value: unknown) => set(view => checked(view, value));
 
 // A refused request. A voice that could not start leaves a session nobody talks in: it ends.
 export const fail = (code: string, endpoint: string) => {
@@ -92,13 +93,22 @@ const setKey = (key: string | null, slot: KeySlot = "openai") => {
     return send(slot === "gemini" ? GEMINI_KEY : KEY, key);
 };
 
+// Asks whether the user's own server answers at `destination`, the address its card shows (#1524).
+// Only this button connects before a start; a check does not run beside an open conversation.
+const checkLocal = (destination: string) => {
+    const now = current();
+    if (now.check?.phase === "checking" || isActive(now.status) || now.pending === "start") return Promise.resolve(false);
+    set(view => ({ ...view, error: view.error?.endpoint === CHECK ? null : view.error, check: { destination, phase: "checking", error: null } }));
+    return send(CHECK);
+};
+
 const setOutput = (output: AnswerOutput) => set(view => ({ ...view, output }));
 const setSource = (source: ScreenSource) => set(view => ({ ...view, source }));
 const clearError = () => set(view => ({ ...view, error: null }));
 const poll = () => sendCommand(STATUS);
 const reset = () => talkAiSession.reset();
 // The engine stopped, and the conversation with it.
-const backendStopped = () => set(view => ({ ...view, status: IDLE_STATUS, pending: null, partner: null, audio: null, screen: null }));
+const backendStopped = () => set(view => ({ ...view, status: IDLE_STATUS, pending: null, partner: null, audio: null, screen: null, check: null }));
 
 // Talk AI (#388): the catalog, whether the key is kept, the screen sources and the conversation.
 // Its settings (the provider, the local address, the screen's interval, size and detail) are
@@ -117,6 +127,7 @@ talkAiSession.receive({
     "/set/enable/talk_ai_audio": answer,
     "/set/enable/talk_ai_screen": answer,
     "/set/disable/talk_ai_screen": answer,
+    [CHECK]: answerCheck,
 });
 talkAiSession.lifecycle({ backendStopped, backendReady: reset });
 
@@ -135,6 +146,6 @@ talkAiActions.interrupt = () => {
 talkAiActions.endTurn = () => { if (current().status.manual_turns) void endTurn(); };
 
 export const useTalkAiSession = () => ({
-    view: talkAiSession.useValue("view"), start, sendAudio, share, sendScreen, stop, stopScreen, interrupt, endTurn, setKey, setOutput, setSource,
+    view: talkAiSession.useValue("view"), start, sendAudio, share, sendScreen, stop, stopScreen, interrupt, endTurn, setKey, checkLocal, setOutput, setSource,
     clearError, poll, updateCatalog, updateKey, answerKey, updateSources, updateStatus, answer, fail, reset, backendStopped,
 });

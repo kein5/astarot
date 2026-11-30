@@ -100,6 +100,8 @@ globalStyle(`${switchRow}[data-disabled="true"] > span, ${switchRow}[data-blocke
 globalStyle(`${switchRow}[data-blocked="true"][data-disabled="false"] > [data-slot="switch"]`, { opacity: 0.55 });
 globalStyle(`${switchRow}[data-busy="true"] > span`, { opacity: 0.75 });
 
+// Two rows of two: the main window and the settings, then closing the panel and quitting the app
+// (#1538). Each button takes half the width, so the words of either language fit.
 export const footer = style({
-    display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: ".6rem", marginTop: "auto",
+    display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem", marginTop: "auto",
 });

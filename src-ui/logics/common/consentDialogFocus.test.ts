@@ -70,7 +70,8 @@ async function fixture(context: TestContext, kind: Kind, openerState: OpenerStat
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../../../../../../logics/configs/ctranslate2License": {},
         // The translation review reads which translation models the app can use (#947).
-        "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: [] } }) },
+        "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: [] } }),
+            useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
         "../_templates/Templates": {}, "../_components": {},
         "../_components/compute_device/ComputeDevice": {}, "../_components/setup_section/SetupSection": {}, "../_components/advanced_section/AdvancedSection": {},
         "../_components/description/Description": {}, "../_components/custom_model_link/CustomModelLink": {},
