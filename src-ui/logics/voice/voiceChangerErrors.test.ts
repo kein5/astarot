@@ -11,7 +11,7 @@ import { readLocale } from "../test/locales.ts";
 const CODES = ["vc_start_failed", "vc_engine_unavailable", "source_bridge_stopping", "vc_worker_failed",
     "vc_model_missing", "vc_runtime_version_unsupported", "vc_checkpoint_incomplete", "vc_index_failed",
     "vc_engine_format_invalid", "vc_runtime_incomplete", "vc_router_timeout", "vc_router_failed", "vc_cleanup_failed", "vc_ready_invalid",
-    // DirectML (native/voice-conversion: process.rs, protocol.rs WORKER_FAILURES).
+    // DirectML (native/voice-conversion/src/code.rs: a start's code and two of a worker's).
     "vc_directml_missing", "vc_directml_unavailable", "vc_cpu_too_slow"];
 const resources = Object.fromEntries(["en", "ja"].map(language => [language, { translation: readLocale(language) }]));
 
