@@ -173,7 +173,7 @@ for (const language of ["en", "ja"]) {
 test("a catalog without a models list says none is published", async context => {
     const s = await dialogFixture(context, "en", {});
     const tree = s.render();
-    assert.notEqual(find(tree, node => node.props?.role === "status" && node.props.children === s.t("legacy_model_downloads.translation_not_published")), null);
+    assert.notEqual(find(tree, node => node.props?.role === "status" && node.props.children === s.t("translation_model_review.translation_not_published")), null);
     assert.equal(find(tree, node => componentName(node) === "ModelDownloads"), null);
 });
 
