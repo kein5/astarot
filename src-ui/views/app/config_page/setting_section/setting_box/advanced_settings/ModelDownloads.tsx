@@ -47,6 +47,10 @@ type SelectedModel = ModelCatalogRow & { catalog_version: string };
 // The restrictions the dialog has words for, as names to compare with any kind.
 const RESTRICTION_KINDS: readonly string[] = RESTRICTIONS;
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+// The characters of a VOICEVOX voice pack's row (`voices`, ADR-019): their names and terms pages.
+const voicesOf = (entry: { voices?: unknown }): { name: string; terms?: string }[] => (Array.isArray(entry.voices) ? entry.voices : [])
+    .filter((voice): voice is { name: string; terms?: unknown } => typeof voice === "object" && voice !== null && typeof voice.name === "string")
+    .map(voice => ({ name: voice.name, terms: typeof voice.terms === "string" ? voice.terms : undefined }));
 
 const activePhases = ["queued", "downloading", "verifying", "cancelling"];
 // The time of a reading in the display language, not the system's (\4:19:57 AM\ in a Japanese UI).
@@ -313,8 +317,13 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     };
     // A file in the model's repository is named by its file name (GEMMA_TERMS_OF_USE.md,
     // LICENSE-MIT…), so several terms of one model can be told apart.
-    const linkLabel = (model: SelectedModel, url: string, i: number) => i === 0 ? t("model_downloads.model_card")
-        : url.startsWith("https://huggingface.co/") ? url.split("/").pop() : `${model.license} (${i})`;
+    // A VOICEVOX voice pack's other links are its characters' own terms, named by the characters.
+    const linkLabel = (model: SelectedModel, url: string, i: number) => {
+        if (i === 0) return t("model_downloads.model_card");
+        const names = voicesOf(model).filter(voice => voice.terms === url).map(voice => voice.name);
+        if (names.length) return t("model_catalog.voicevox_terms", { names: names.join(", ") });
+        return url.startsWith("https://huggingface.co/") ? url.split("/").pop() : `${model.license} (${i})`;
+    };
     const request = (endpoint: string, entry: ModelCatalogRow, job: ModelDownloadJob) => send(endpoint, { id: entry.id, job_id: job.job_id });
     const failure = (code: string) => resolveErrorText(t, code, "model_download");
     const matching = catalog?.models.filter(entry => targets.includes(entry.target) && (!only || only.includes(entry.id))) ?? [];
@@ -476,6 +485,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             {/* One file: its type as the first fact, in the terms' column and the values'. */}
             {family.rows.length === 1 && variantLabel(current) !== current.name &&
                 <p className={styles.variant}><span>{t("model_catalog.variant")}</span><span>{variantLabel(current)}</span></p>}
+            {/* A VOICEVOX voice pack: the characters it holds (ADR-019). */}
+            {voicesOf(current).length > 0 && <p>{t("model_catalog.voicevox_characters", { names: voicesOf(current).map(voice => voice.name).join(", ") })}</p>}
         </>;
         const factsGuidance = guidanceHint ? guidance : undefined;
         // Only after the user picks another file; the file in use shown first is not a choice.
@@ -644,7 +655,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {selected.target === "rvc" && <p>{t("model_downloads.rvc_requirements")}</p>}
                 {selected.target === "vad" && <p>{t("model_downloads.vad_requirements")}</p>}
                 {selected.target === "diarization" && <p>{t("model_downloads.diarization_requirements")}</p>}
-                <p>{t("model_downloads.connection_notice")}</p>
+                {/* Hugging Face, or GitHub's releases for a VOICEVOX voice pack (ADR-019). */}
+                <p>{t(selected.target === "voicevox" ? "model_downloads.connection_notice_voicevox" : "model_downloads.connection_notice")}</p>
                 {/* The rest is in the breakdown (#1266): who provides it, its pages, where it goes,
                     each file's exact size, and what the download does not do. */}
                 <Fold size="link" summary={t("model_downloads.breakdown")}>

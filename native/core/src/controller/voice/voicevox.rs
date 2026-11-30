@@ -74,7 +74,7 @@ pub(super) fn voices_answer(request_id: &str, worker: Option<&Path>, runtimes_ro
             for style in character.styles {
                 voices.push(json!({
                     "id": style.id.to_string(), "speaker": character.name, "style": style.name, "model": pack.model.id,
-                    "credit": character.credit, "terms": character.terms, "restrictions": character.restrictions,
+                    "speaker_uuid": character.speaker_uuid, "credit": character.credit, "terms": character.terms, "restrictions": character.restrictions,
                 }));
             }
         }
@@ -93,6 +93,8 @@ pub(super) fn voices_answer(request_id: &str, worker: Option<&Path>, runtimes_ro
         "connected": error_code.is_none(), "version": if error_code.is_none() { json!(VOICEVOX_CORE_TAG) } else { Value::Null },
         "voices": voices, "error_code": error_code, "voicevox": status,
         "runtime_ready": runtime, "models": downloaded.iter().map(|pack| pack.model.id).collect::<Vec<_>>(),
+        // The GPU route is DirectML: Windows only (ADR-019).
+        "gpu_route": target == Some(Target::Windows),
     })
 }
 
@@ -122,10 +124,12 @@ mod tests {
         let answer = voices_answer("r", Some(&worker), &runtimes, &models, Some(Target::Linux), json!({}));
         assert_eq!(answer["voices"].as_array().unwrap().len(), 10, "the ten talk styles of 0.vvm, listed before the runtime is set up");
         assert_eq!(answer["voices"][9], json!({
-            "id": "10", "speaker": "雨晴はう", "style": "ノーマル", "model": "voicevox-vvm-0", "credit": "VOICEVOX:雨晴はう",
-            "terms": "https://amehau.com/?page_id=225", "restrictions": ["no_voice_conversion"],
+            "id": "10", "speaker": "雨晴はう", "style": "ノーマル", "model": "voicevox-vvm-0", "speaker_uuid": "3474ee95-c274-47f9-aa1a-8322163d96f1",
+            "credit": "VOICEVOX:雨晴はう", "terms": "https://amehau.com/?page_id=225", "restrictions": ["no_voice_conversion"],
         }));
         assert_eq!(answer["models"], json!(["voicevox-vvm-0"]));
+        assert_eq!(answer["gpu_route"], false, "Linux reads on the CPU");
+        assert_eq!(voices_answer("r", Some(&worker), &runtimes, &models, Some(Target::Windows), json!({}))["gpu_route"], true);
     }
 
     #[test]

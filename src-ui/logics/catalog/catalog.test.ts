@@ -73,12 +73,13 @@ test("each settings page has its name, its group's heading and a group in the me
 test("the kinds of model are the core's, with the files the core takes for each", () => {
     const catalog = "native/model-catalog/src/lib.rs";
     const targets = rustList(catalog, "TARGETS", { OCR_TARGET: rustConstant(catalog, "OCR_TARGET") });
-    assert.deepEqual([...MODEL_KIND_IDS].sort(), [...targets, rustConstant(catalog, "TRANSLATION_TARGET")].sort());
+    const voicevox = rustConstant("native/model-catalog/src/voicevox.rs", "VOICEVOX_TARGET");
+    assert.deepEqual([...MODEL_KIND_IDS].sort(), [...targets, rustConstant(catalog, "TRANSLATION_TARGET"), voicevox].sort());
     // The kinds a model of one's own may be registered for, and their files (user_models.rs suffixes).
     assert.deepEqual(Object.keys(USER_MODEL_KINDS), rustList("native/ops/src/downloads/user_models.rs", "TARGETS"));
     for (const [kind, files] of Object.entries(USER_MODEL_KINDS))
         assert.deepEqual(files, kind === "rvc" ? [["model", ".pth"], ["index", ".index"]] : [["model", ".gguf"]], kind);
-    assert.deepEqual(PATHLESS_KINDS, ["ocr", "translation"]);
+    assert.deepEqual(PATHLESS_KINDS, ["ocr", "translation", "voicevox"]);
     assert.deepEqual(SPEECH_KINDS, ["japanese", "multilingual"]);
     assert.ok(MODEL_KINDS.every(kind => kind.pathless === (kind.userFiles.length === 0)));
     // The speech servers' profiles with a settings row of their own, in their order.
@@ -93,6 +94,7 @@ test("the runtimes are the core's", () => {
         onnxCuda: rustConstant(runtime, "ONNX_CUDA"),
         onnxDirectml: rustConstant(runtime, "ONNX_DIRECTML"),
         llamacppVulkan: rustConstant(runtime, "LLAMACPP_VULKAN"),
+        voicevox: rustConstant(runtime, "VOICEVOX"),
     });
     assert.deepEqual(TRANSLATION_GPU_RUNTIMES, ["onnxruntime-cuda", "onnxruntime-directml"]);
     assert.deepEqual(TRANSLATION_LLM_RUNTIMES, ["llamacpp-vulkan"]);

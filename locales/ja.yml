@@ -511,6 +511,8 @@ config_page:
         vrchat_disclaimer: "（参考訳）ASTAROTとVRCTはVRChatの承認を受けたものではなく、VRChatやVRChatの制作物の制作と管理に公式に関わる人の見解や意見を表すものでもありません。VRChatとその関連する制作物はすべてVRChat Inc.の商標または登録商標です。VRChat © VRChat Inc."
         # #1266: the fold with the notice's English original, under its wording in another UI language.
         vrchat_disclaimer_original: "英語の原文"
+        voicevox_heading: "VOICEVOX"
+        voicevox: "アプリ内のVOICEVOXは、VOICEVOX CORE（MIT）、VOICEVOX用のONNX Runtime、Open JTalkの辞書（BSD-3-Clause）を使います。どれも公式のリリースから取得します。声: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:春日部つむぎ、VOICEVOX:雨晴はう。"
     search:
         placeholder: "設定を検索..."
         label: "設定を検索"
@@ -2028,6 +2030,8 @@ voice_ui:
             intonation: "抑揚（0〜2）"
             invalid: "範囲内の数値を入れてください。"
             reset: "初期値に戻す"
+        voicevox_core: "VOICEVOX（アプリ内）"
+        description_voicevox_core: "VOICEVOXがASTAROTの中で日本語を読み上げます。エンジンを入れたり起動したりする必要はありません。下の「モデルとサーバー」で実行環境を準備して声のパックを取得してから、ここで声を選んでください。"
     check_needs_url: "サーバーURLを入力すると確認できます"
     check_needs_server: "同梱サーバーが起動すると確認できます"
     setup_rvc: "モデルと実行環境"
@@ -2133,6 +2137,23 @@ voice_ui:
         VOICE_SETTINGS_INVALID: "読み上げの設定を保存できませんでした。出力先と使うサーバーを選んでください。"
         voice_request_failed: "読み上げの操作を完了できませんでした。もう一度操作してください。"
         audio_devices_unavailable: "音声デバイスの一覧を読めませんでした。少し待ってからもう一度試してください。"
+        voicevox_worker_missing: "このASTAROTにはアプリ内のVOICEVOXが入っていません。設定の「テキスト読み上げ（TTS）」でほかのエンジンを選んでください。"
+        voicevox_runtime_missing: "VOICEVOXの実行環境が準備されていません。設定の「テキスト読み上げ（TTS）」の「モデルとサーバー」で準備してから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        voicevox_model_missing: "選んだ声の声のパックが取得されていません。設定の「テキスト読み上げ（TTS）」の「モデルとサーバー」で取得してから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        voicevox_worker_failed: "VOICEVOXを起動できませんでした。「テキスト読み上げ（TTS）」をもう一度オンにしてください。"
+        voicevox_worker_exited: "読み上げの途中でVOICEVOXが止まりました。次のメッセージで起動し直します。"
+        voicevox_worker_stalled: "VOICEVOXの起動に時間がかかりすぎました。「テキスト読み上げ（TTS）」をもう一度オンにしてください。"
+        voicevox_runtime_incomplete: "VOICEVOXの実行環境のファイルが欠けています。設定の「テキスト読み上げ（TTS）」の「モデルとサーバー」で準備し直してください。"
+        voicevox_library_failed: "VOICEVOX COREを読み込めませんでした。VOICEVOXの実行環境を準備し直してください。"
+        voicevox_onnxruntime_failed: "VOICEVOX用のONNX Runtimeを読み込めませんでした。VOICEVOXの実行環境を準備し直してください。"
+        voicevox_dictionary_failed: "VOICEVOXのOpen JTalkの辞書を読めませんでした。VOICEVOXの実行環境を準備し直してください。"
+        voicevox_gpu_unavailable: "VOICEVOXをGPUで起動できませんでした。設定の「テキスト読み上げ（TTS）」の「読み上げる装置」でCPUを選ぶか、GPUのドライバーを確かめてから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        voicevox_synthesizer_failed: "VOICEVOXの合成器を起動できませんでした。「テキスト読み上げ（TTS）」をもう一度オンにしてください。"
+        voicevox_model_failed: "声のパックを読み込めませんでした。設定の「テキスト読み上げ（TTS）」の「モデルとサーバー」で取得し直してください。"
+        voicevox_arguments_invalid: "VOICEVOXを受け付けない設定で起動しました。VOICEVOXの設定を確かめてください。"
+        voicevox_style_missing: "声のパックに選んだ声がありません。設定の「テキスト読み上げ（TTS）」で声を選び直してください。"
+        voicevox_text_invalid: "VOICEVOXはこの文を読めませんでした。"
+        voicevox_synthesis_failed: "VOICEVOXで声を作れませんでした。メッセージをもう一度送ってください。"
     state_unknown: "状態を確認できません。ASTAROTの処理部分につながってからもう一度お試しください。"
     rvc_not_ready_device: "「テキスト読み上げ（TTS）」の設定で出力デバイスを選び、RVCのモデルを設定して、デバイス設定の「マイク」か「ボイスチェンジャー（RVC）」の設定で入力マイクを選択してください。"
     rvc_not_ready: "管理された音声経路を選び、RVCのモデルを設定して、デバイス設定の「マイク」か「ボイスチェンジャー（RVC）」の設定で入力マイクを選択してください。"
@@ -2167,6 +2188,36 @@ voice_ui:
     rvc_highpass_on: "あり"
     rvc_highpass_off: "なし"
     rvc_index_required: "検索結果の混合率が0より大きい場合は、検索インデックス（.index）が必要です。"
+    # アプリ内のVOICEVOX（ADR-019）。ASTAROTのワーカーでVOICEVOX COREを動かし、実行環境と声のパックは
+    # 同意のあとで取得する。
+    voicevox:
+        title: "アプリ内のVOICEVOX"
+        help: "VOICEVOX COREをASTAROTのワーカーで動かします。実行環境と声のパックは、利用規約に同意したあとで、VOICEVOXの公式のリリースから取得します。"
+        checking: "VOICEVOXを確かめています…"
+        ready: "使えます（VOICEVOX CORE {{version}}）"
+        recheck: "再確認"
+        voicevox_worker_missing: "このASTAROTにはアプリ内のVOICEVOXが入っていません。自分で入れたVOICEVOXを使ってください。"
+        voicevox_runtime_missing: "下の「モデルとサーバー」でVOICEVOXの実行環境を準備してください。"
+        voicevox_model_missing: "下の「モデルとサーバー」で声のパックを取得してください。"
+        starting: "VOICEVOXの読む速さを測ってから起動しています…"
+        parts_gpu: "GPUで少しずつ読み上げています。実時間の{{speed}}倍の速さです。"
+        parts_cpu: "CPUで少しずつ読み上げています。実時間の{{speed}}倍の速さです。"
+        whole_gpu: "GPUで1文ずつ読み上げています。少しずつ読む速さが実時間の{{speed}}倍しかなく、途切れずに流せないためです。"
+        whole_cpu: "CPUで1文ずつ読み上げています。少しずつ読む速さが実時間の{{speed}}倍しかなく、途切れずに流せないためです。"
+        stopped: "VOICEVOXは「テキスト読み上げ（TTS）」をオンにしたときに起動します。"
+        device: "読み上げる装置"
+        device_gpu: "GPU（DirectML）"
+        device_cpu: "CPU"
+        device_hint: "VRChatを動かしているときは、GPUのほうが追いつきやすくなります。GPUが使えないときはCPUを選んでください。次に「テキスト読み上げ（TTS）」をオンにしたときから使います。"
+        cpu_only: "Linuxでは、アプリ内のVOICEVOXはCPUで読み上げます。"
+        credit: "クレジット: {{credit}}"
+        terms: "{{name}}の利用規約"
+        credit_hint: "VOICEVOXと人物ごとの利用規約は、声のクレジットを求めています。VRChatで声を聞いてもらうときは、VRChatのプロフィールなど、相手が見られる場所にクレジット（例: {{credit}}）を書いてください。"
+        reading_terms: "声を何に使ってよいかは人物ごとの利用規約が決めていて、政治や宗教での利用や誹謗中傷を禁じているものもあります。使う前に読んでください。"
+        no_conversion: "この人物の利用規約は、VOICEVOXで直接生成していない音声を禁じています。そのため、この声の読み上げは声の変換（RVC）に通しません。"
+        no_conversion_active: "「読み上げを声の変換に通す」がオンですが、この声はそのまま流します。利用規約が、VOICEVOXで直接生成していない音声を禁じているためです。"
+        conditions:
+            amehare_hau: "雨晴はう本人の利用規約は、R18の利用と、VOICEVOXで直接生成していない音声（この声から作ったボイスチェンジャーのモデルを含む）を禁じています。文章の読み上げは認められています。"
 
 quick_chat:
     label: "チャット入力の小窓を開く"
@@ -2286,11 +2337,21 @@ vc_runtime:
         vc_runtime_gpu_unusable: "実行環境からGPUを使えません。NVIDIAのドライバーを580以降に更新してください。"
         vc_runtime_check_failed: "取得した実行環境を読み込めませんでした。もう一度取得してください。繰り返すときは、保存先のsetup.logに詳細があります。"
         backend_unavailable: "ASTAROTの処理部分が停止しています。"
+        vc_runtime_libraries_failed_voicevox: "VOICEVOX CORE、そのONNX Runtime、辞書のどれかを取得できないか、固定した版と一致しませんでした。ネットワークと空き容量を確かめてください。"
+        vc_runtime_check_failed_voicevox: "取得したVOICEVOXの実行環境を読み込めませんでした。取得し直してください。"
     warnings:
         vc_runtime_gpu_unusable_cpu: "GPUを使えなかったため、CPUで変換します。声の遅れは約1.3秒です。GPUで変換するには、GeForce GTX 16・RTX 20シリーズ以降のNVIDIAのGPUと、ドライバー580以降が必要です。ドライバーを更新したら、開始し直すとGPUで変換します。"
         onnx_runtime_gpu_unusable: "準備はできましたが、GPUを使えませんでした。処理デバイスで選んでも、翻訳はCPUで動きます。GPUで翻訳するには、GeForce GTX 16・RTX 20シリーズ以降のNVIDIAのGPUと、ドライバー580以降が必要です。"
         onnx_runtime_directml_unusable: "準備はできましたが、DirectMLでGPUを使えませんでした。処理デバイスで選んでも翻訳はCPUで動き、ボイスチェンジャーも自動ではCPUで変換します。GPUのドライバーを確かめてください。"
         llamacpp_no_gpu: "準備はできましたが、VulkanでGPUが見つかりませんでした。これを使う翻訳はCPUで動きます。GPUのドライバーを更新するとGPUを使えることがあります。"
+        voicevox_gpu_unusable: "準備はできましたが、DirectMLでVOICEVOXをGPUで起動できませんでした。「読み上げる装置」でCPUを選ぶか、GPUのドライバーを確かめてください。"
+    help_voicevox: "アプリ内のVOICEVOXが使う、VOICEVOX CORE（C API）、VOICEVOX用のONNX Runtime、Open JTalkの辞書です。WindowsではCPUでも読み上げられるDirectML版です。中身を確かめてから取得してください。"
+    cpu_only_voicevox: "LinuxではCPU版を取得します。アプリ内のVOICEVOXはCPUで読み上げます。"
+    notice_voicevox: "VOICEVOX CORE 0.17.1のC API（MIT）、VOICEVOX用のONNX Runtime 1.17.3（WindowsはDirectML版、LinuxはCPU版）、Open JTalkの辞書1.11（BSD-3-Clause）を、それぞれのGitHubのリリースから取得します。このONNX RuntimeはVOICEVOXの独自の規約の下にあり、VOICEVOXを使ったことが分かるクレジットが要り、音声は声ごとの規約に従い、逆コンパイルとリバースエンジニアリングは禁止です。WindowsのGPUの経路は、Windowsに入っているDirectMLを使います。どれもASTAROTの配布物ではなく、提供元から直接取得します。声は含まないので、声のパックも取得してください。"
+    connection_notice_voicevox: "GitHubのダウンロードのサーバーに接続します。約30 MBです。回線によって1〜2分かかります。"
+    no_start_voicevox: "取得しても、VOICEVOXは起動せず、何も読み上げません。"
+    phase_libraries_voicevox: "VOICEVOX CORE、そのONNX Runtime、辞書を取得しています"
+    phase_verifying_voicevox: "読み込めるかを確かめています"
 
 model_downloads:
     hardware_title: "GPUとメモリ"
@@ -2326,6 +2387,10 @@ model_downloads:
         other:
             title: "ライセンスに利用の制限があります。"
             note: "このバージョンのアプリはこのモデルのライセンス（{{license}}）の条件を示せず、同意も確かめられません。ここでは取得できません。"
+        no_voice_conversion:
+            title: "声の変換に通さない声があります。"
+            note: "このパックの人物には、{{license}}とは別に、VOICEVOXで直接生成していない音声を禁じる利用規約を持つ人がいます。ASTAROTはその声をそのまま読み上げ、「読み上げを声の変換に通す」がオンでも声の変換（RVC）に通しません。"
+            acknowledge: "この人物の読み上げが声の変換に通らないことを理解しました。"
     start: "同意してダウンロード"
     back: "戻る"
     cancel: "ダウンロードを取消"
@@ -2454,6 +2519,8 @@ model_downloads:
     validation_passed_translation: "動作を確かめたCPU："
     scope_translation_onnx_cpu: "Windows 11（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の短い文を訳せることを確かめました。GPU、ほかの言語、長い文はまだ確かめていません。"
     scope_translation_onnx_cpu_linux: "Linux（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の文を訳せることを確かめました。Windows、GPU、ほかの言語はまだ確かめていません。"
+    notice_voicevox: "VOICEVOXのGitHubのリリースにある、VOICEVOXの声のモデル（VVM）です。VOICEVOXの音声モデルの利用規約と、人物ごとの利用規約（下のリンク）の下にあります。声を使うには「VOICEVOX:ずんだもん」などのクレジットが要り、人物ごとの規約に従います。音声の利用をほかの人に認めるときは、その人にも同じ規約を守ってもらいます。逆コンパイルとリバースエンジニアリングは禁止です。"
+    connection_notice_voicevox: "GitHubのダウンロードのサーバーに接続します。通信量がかかることがあります。"
 
 # モデルカタログ（モデルを選ぶ画面）。用途ごとのまとまりと、モデルごとのカード。
 model_catalog:
@@ -2479,6 +2546,7 @@ model_catalog:
         rvc: "ボイスチェンジャーの声"
         translation: "翻訳"
         engines: "外部の音声合成エンジン"
+        voicevox: "VOICEVOXの声のパック"
     group_help:
         japanese: "日本語の文を読み上げるモデルです。取得したモデルは同梱のspeech.cppサーバーで動きます。"
         multilingual: "英語や中国語など日本語以外の文と、翻訳した文を読み上げるモデルです。"
@@ -2488,6 +2556,7 @@ model_catalog:
         rvc: "声を変えるRVCの音声モデルです。"
         translation: "文を翻訳するモデルです。取得したモデルは手元で動きます。"
         engines: "自分のPCに入れて起動しておく読み上げソフトです。このアプリはダウンロードもインストールもしません。公式サイトから入手して起動し、上の「日本語を読み上げるエンジン」で選んでください。"
+        voicevox: "アプリ内のVOICEVOXの声のモデルです。1つのパックに何人かの人物が入っています。使いたい声のパックを取得してください。"
     languages: "対応言語"
     languages_more: "{{languages}}ほか{{count}}言語"
     size: "ダウンロードサイズ"
@@ -2567,6 +2636,8 @@ model_catalog:
             coeiroink: "無料で使える日本語の音声合成ソフトです。対応するのはv2です。「COEIROINK:声の名前」のクレジットが必要です。"
             aivis: "日本語の音声合成ソフトです。声のモデルを追加して使い、モデルごとにライセンスがあります。"
             sharevox: "無料で使える日本語の音声合成ソフトで、VOICEVOXと同じ方式でつなぎます。声によってはクレジットが必要です。"
+    voicevox_characters: "声: {{names}}"
+    voicevox_terms: "{{names}}の利用規約"
 
 # 読み上げのモデルの試聴（#415）。決まった短い文を、モニター出力先だけで再生する。
 voice_audition:

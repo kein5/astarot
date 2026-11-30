@@ -37,7 +37,7 @@ async function setup(initial: VoiceSettingsValue = {}) {
             useSettingsDraft: () => ({ draft, setDraft, saving: false, dirty: false, submit: () => {}, navigationDialog: null }),
         },
         "../tts/GenerationOptions": { GenerationOptions: "generation-options", validGenerationOptions: () => true, currentModelOptions: () => null },
-        "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true },
+        "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core" }, "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true },
         "../device/VoiceRouteSettings": { VoiceRouteSummary: "route" },
         "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },
         "./StopVoiceButton": { StopVoiceButton: "stop-voice" },

@@ -36,6 +36,8 @@ export interface ModelCatalogRow extends CatalogEntry {
     readonly artifacts: readonly { readonly filename: string; readonly size: number }[];
     readonly guidance?: ModelCatalogGuidance | null;
     readonly restrictions?: unknown;
+    // A VOICEVOX voice pack's characters (ADR-019): name, credit, terms page, restrictions, styles.
+    readonly voices?: unknown;
 }
 
 // /get/data/model_download_catalog.

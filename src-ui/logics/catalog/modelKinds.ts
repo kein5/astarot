@@ -34,6 +34,8 @@ export const MODEL_KINDS = Object.freeze([
     { id: "rvc", speech: false, userFiles: [["model", ".pth"], ["index", ".index"]], pathless: false },
     { id: "ocr", speech: false, userFiles: [], pathless: true },
     { id: "translation", speech: false, userFiles: [], pathless: true },
+    // The voice models of in-app VOICEVOX (ADR-019): the worker finds a download by its catalog id.
+    { id: "voicevox", speech: false, userFiles: [], pathless: true },
 ] as const satisfies readonly ModelKind[]);
 
 export type ModelKindId = (typeof MODEL_KINDS)[number]["id"];
@@ -59,11 +61,12 @@ export type SpeechServerProfile = (typeof SPEECH_SERVER_PROFILES)[number];
 // The runtimes the app fetches after the user's consent (/get/data/vc_runtime_catalog), by id. The
 // GPU builds of ONNX Runtime run the local translation (core-integration, decision 2 (c)); the
 // DirectML one runs the voice changer's worker too. llama.cpp's Vulkan build runs a translation LLM
-// (ADR-015).
+// (ADR-015). VOICEVOX CORE runs in-app VOICEVOX (ADR-019).
 export const RUNTIMES = Object.freeze({
     onnxCuda: "onnxruntime-cuda",
     onnxDirectml: "onnxruntime-directml",
     llamacppVulkan: "llamacpp-vulkan",
+    voicevox: "voicevox",
 } as const);
 
 // The runtimes the local translation's ONNX models run on a GPU with, CUDA first (#945).

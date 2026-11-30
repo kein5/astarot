@@ -27,6 +27,7 @@ async function setup({ draft, saved = draft, engineVoices = null, translate }: O
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
+        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core" },
     });
     // Every edit of the page spreads the draft into a new one, so the draft it sets is always there.
     const setDraft: TtsDraftSetter = update => {
@@ -58,7 +59,7 @@ test("with speech.cpp chosen the part is only the engine choice and checks nothi
     const s = await setup({ draft: { japanese_engine: "speechcpp" } });
     const tree = s.render();
     assert.equal(selects(tree).length, 1);
-    assert.deepEqual(options(selects(tree)[0]).map(option => option.props.value), ["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox"]);
+    assert.deepEqual(options(selects(tree)[0]).map(option => option.props.value), ["speechcpp", "voicevox_core", "voicevox", "coeiroink", "aivis", "sharevox"]);
     assert.deepEqual(s.sent, []);
     s.runtime.unmount();
 });
@@ -256,4 +257,33 @@ test("the engine's lists are the kit's Select with the kit's options and groups,
     const gone = await setup({ draft: { ...voicevox, engine_voice_id: "9", engine_voice_style: "ささやき" }, engineVoices: connected, translate });
     assert.deepEqual(texts(selects(gone.render())[1])[1], ["9", 'voice_ui.engine.voice_saved {"speaker":"ずんだもん","style":"ささやき"}']);
     gone.runtime.unmount();
+});
+
+test("in-app VOICEVOX is offered apart from the VOICEVOX installed on the PC, with its voice and reading by the choice", async () => {
+    const s = await setup({ draft: { japanese_engine: "speechcpp" } });
+    selects(s.render())[0].props.onChange({ target: { value: "voicevox_core" } });
+    assert.equal(s.state.draft.japanese_engine, "voicevox_core");
+    const tree = s.render();
+    // Its voice part, then its reading (the AudioQuery's Scale fields), with the engine's choice.
+    assert.ok(find(tree, node => node.type === "in-app-voicevox"));
+    assert.equal(findIn(tree, node => node.type === s.AudioQueryOptions).props.engine, "voicevox_core");
+    // It has no address to check: nothing is asked of an installed engine.
+    assert.deepEqual(s.sent, []);
+    const description = findIn(tree, node => node.type === "row");
+    assert.equal(description.props.description, "voice_ui.engine.description_voicevox_core");
+    // Its reading has its own fields and their defaults; a value out of range cannot be saved.
+    assert.equal(s.validAudioQueryOptions({ voicevox_core_speed: "1.5" }), true);
+    assert.equal(s.validAudioQueryOptions({ voicevox_core_speed: "3" }), false);
+    s.runtime.unmount();
+    // The details part of the external engines has nothing of it.
+    const details = await setup({ draft: { japanese_engine: "voicevox_core" } });
+    const shown = hooks().render((await loadModule<typeof import("./TtsEngine.tsx")>(new URL("./TtsEngine.tsx", import.meta.url), hooks(), {
+        "@tauri-apps/api/core": { isTauri: () => false }, "@tauri-apps/plugin-opener": { openUrl: async () => {} },
+        "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices: null, send: () => {} }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" }, "../_components/form_row/FormRow": { FormRow: "row" },
+        "../_components/description/Description": { Description: "description" }, "../_components/setup_section/SetupSection": { SetupSection: "setup" },
+        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core" },
+    })).TtsEngine, { draft: details.state.draft, setDraft: () => {}, saved: null, part: "details" });
+    assert.equal(find(shown, node => node.type === "in-app-voicevox"), null);
+    details.runtime.unmount();
 });

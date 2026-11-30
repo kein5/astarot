@@ -7,6 +7,7 @@ import { GenerationOptions, currentModelOptions, validGenerationOptions } from "
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { createLanguageNames } from "../../../../../../logics/common/languageNames.ts";
 import { TtsEngine, validCoeiroinkOptions, validAudioQueryOptions } from "../tts/TtsEngine";
+import { InAppVoicevoxSetup, VOICEVOX_CORE } from "../tts/InAppVoicevox";
 import { VoiceRouteSummary } from "../device/VoiceRouteSettings";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
 import { StatusLine } from "./StatusLine";
@@ -108,7 +109,10 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
     const micSpeechOn = draft.mic_mode === "original" || draft.mic_mode === "translated";
     // What the external part holds: an engine installed for Japanese, and the languages read by a
     // speech.cpp server of the user's own.
-    const japaneseEngine = !speechcpp("japanese");
+    // In-app VOICEVOX (ADR-019) is not an external engine: its voice is with the choice above, and
+    // its runtime and voice packs are with the models of this PC.
+    const inAppVoicevox = draft.japanese_engine === VOICEVOX_CORE;
+    const japaneseEngine = !speechcpp("japanese") && !inAppVoicevox;
     const externalRoles = ROLES.filter(role => speechcpp(role) && serverOf(role) !== "bundled");
     // A reading turned on needs where it plays (the core refuses the settings without one): said
     // under the output device, not at the page's end (#1111, #1266 TT-1).
@@ -159,6 +163,7 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
             <div data-setting-id="local_section">
                 <SectionLabelComponent sub label={t("config_page.tts.local_section.label")} desc={t("config_page.tts.local_section.desc")} />
             </div>
+            {inAppVoicevox && <InAppVoicevoxSetup />}
             {setup}
         </div>
         <div className={styles.part} data-tts-part="external">
