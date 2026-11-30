@@ -192,7 +192,7 @@ test("speech recognition opens on the engine choice and its two systems; the res
     assert.deepEqual(order, ["HintDescriptions", "TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "SpeechServers", "EngineGroup", "CloudTranscription_Container",
         "AdvancedSection", "Mic_Container", "Speaker_Container", "RealtimeASRSettings"]);
     // The models and servers start open while speech recognition on the bundled server has no model (#1230).
-    assert.match(page, /<EngineGroup group="speechcpp">\s*<AsrServer \/>[\s\S]*?<SourceModels \/>\s*<SpeechServers profiles=\{\["asr"\]\} needed=\{asrModelsNeeded\} \/>\s*<\/EngineGroup>\s*<EngineGroup group="api">\s*<CloudTranscription_Container \/>\s*<\/EngineGroup>/);
+    assert.match(page, /<EngineGroup group="speechcpp" inUse=\{!apiInUse\}>\s*<AsrServer \/>[\s\S]*?<SourceModels \/>\s*<SpeechServers profiles=\{\["asr"\]\} needed=\{asrModelsNeeded\} \/>\s*<\/EngineGroup>\s*<EngineGroup group="api">\s*<CloudTranscription_Container \/>\s*<\/EngineGroup>/);
     assert.match(page, /<AdvancedSection [^>]*>\s*<Mic_Container \/>\s*<Speaker_Container \/>\s*<RealtimeASRSettings \/>\s*<\/AdvancedSection>/);
     const section = (name: string) => source.split(`const ${name} = () => {`)[1].split("\n};")[0];
     // The word filter is a list people edit; it stays in sight. The three numbers are folded.
@@ -209,8 +209,8 @@ test("speech recognition opens on the engine choice and its two systems; the res
         ...dependencies, react: runtime.api,
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready", server: "bundled" }) }, "@useI18n": { useI18n: () => ({ t }) },
         "@logics_configs": { useTranscription: () => ({ currentMicRecordTimeout: { data: 3 }, currentMicPhraseTimeout: { data: 5 }, currentMicMaxWords: { data: 10 },
-            currentSpeakerPhraseTimeout: { data: 4 }, currentSelectableTranscriptionEngines: { data: [] } }) },
-        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
+            currentSpeakerPhraseTimeout: { data: 4 }, currentSelectableTranscriptionEngines: { data: [] }, currentSelectedTranscriptionEngine: { data: "SpeechCpp" } }) },
+        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [], cloudTranscriptionEngine: () => null },
         "../_components/setup_section/SetupSection": { SetupSection },
     });
     const drawnPage = runtime.render(transcription.Transcription);
@@ -246,7 +246,8 @@ test("each API speech recognition provider is one fold; the selected one stays o
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready", server: "bundled" }) }, "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "@logics_configs": { useTranscription: () => state },
         "astarot-segal": kitStandIns,
-        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: engines },
+        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: engines,
+            cloudTranscriptionEngine: (id: unknown) => engines.find(engine => engine.id === id) ?? null },
         "../_components/setup_section/SetupSection": { SetupSection },
     });
     const page = runtime.render(transcription.Transcription);
