@@ -50,8 +50,9 @@ export const TranslationModelReviewDialog = ({ weightType, onCancel, extraAction
     const catalog: ReviewCatalog | null = downloadCatalog;
     const { dialog, close } = useConsentDialog(true);
     const cancel = () => { close(); onCancel(); };
+    // `send` records a failed request in the hook's state (`error`), which this review shows.
     useEffect(() => {
-        send("/get/data/model_download_catalog");
+        void send("/get/data/model_download_catalog");
     }, [send]);
     const translationRows = catalog ? (catalog.models ?? []).filter(model => model.target === "translation") : [];
     const variants = translationCatalogIds(weightType);
