@@ -115,7 +115,8 @@ export const FirstRunSetupController = () => {
     const { autoOpen, opened, markSettled, openByItself } = setup;
     const known = recognition !== "unknown" && setup.notice !== null && autoOpen !== null;
     useEffect(() => { if (ready && known && autoOpen === false && !opened) markSettled(); }, [ready, known, autoOpen, opened, markSettled]);
-    useEffect(() => { if (ready && autoOpen === true && noticeSettled && !opened) openByItself(); },
+    // What the core answers to the request is received as its state (useFirstRunSetup.ts).
+    useEffect(() => { if (ready && autoOpen === true && noticeSettled && !opened) void openByItself(); },
         [ready, autoOpen, noticeSettled, opened, openByItself]);
 
     const open = setup.opened;

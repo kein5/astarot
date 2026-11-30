@@ -51,7 +51,8 @@ export const FirstRunUsesStep = ({ onLater, onNext }: { onLater: () => void; onN
         if (offer === "vr_captions") vr.toggleIsEnabledOverlaySmallLog();
         if (offer === "larger_text") {
             const settings = vr.currentOverlayDesktopSettings.data;
-            if (environment !== "vr" && settings) setOverlayDesktop(settings);
+            // The answer is the setting's own state, as for every setting.
+            if (environment !== "vr" && settings) void setOverlayDesktop(settings);
             if (typeof currentUiScaling.data === "number" && currentUiScaling.data < LARGER_TEXT.ui_scaling) {
                 Promise.resolve(setUiScaling(LARGER_TEXT.ui_scaling)).then(() => asyncUpdateBreakPoint()).catch(() => undefined);
             }
