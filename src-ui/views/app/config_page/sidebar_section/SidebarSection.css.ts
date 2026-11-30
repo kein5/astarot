@@ -222,3 +222,27 @@ export const tab_text = style({
         [`&.${hide}`]: { opacity: 0 },
     },
 });
+
+export const is_open = style({});
+
+// 「ほかのページ」 at the menu's foot (#1570): a page's row in shape, so its icon stays in the icon
+// rail's column, but quieter than the pages: no fill until hovered, and secondary text.
+export const more_pages = style([tab_container, {
+    minHeight: "3.2rem",
+    padding: ".4rem 1.2rem",
+    color: vars.vox_secondary_text,
+}]);
+
+export const more_pages_text = style({
+    color: vars.vox_secondary_text,
+});
+
+export const more_pages_svg = style({
+    width: "1rem",
+    flexShrink: 0,
+    color: vars.dark_400_color,
+    transition: "transform .12s ease-out",
+    selectors: {
+        [`&.${is_open}`]: { transform: "rotate(180deg)" },
+    },
+});
