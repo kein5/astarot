@@ -274,6 +274,27 @@ Since the settings have a window of their own (#1236), the main window and the s
 
 The band also has "Stop the answer" and, while `manual_turns` is `true`, "Done speaking", and it says when `share_output` is `true`. "Stop speech" in the top bar stays for text to speech. Into the virtual microphone, the answer follows the voice's Mute (`/run/mute_voice`): while the route or the speech bus is muted, the core does not play the answer there, and the conversation goes on (decided on 2026-11-29 in PR #1497 ★5, #1499).
 
+
+### Proxy conversation
+
+Proxy conversation (`talk_ai_proxy`, #980, #1563; design `docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md`) is an experimental feature, off by default. While it is off, `/get/data/talk_ai_proxy_readiness`, `/get/data/talk_ai_proxy_transcript`, `/set/data/talk_ai_proxy_clear_transcript`, `/set/enable/talk_ai_proxy`, `/set/data/talk_ai_proxy_stop_answer` and `/set/data/talk_ai_proxy_resume` answer 409 with `talk_proxy_disabled`, and turning it off (`/set/data/experimental_features`) ends an open session. Its settings stay readable and writable.
+
+The settings have `/get/data/` and `/set/data/` endpoints: `talk_ai_proxy_names` (up to five call names), `talk_ai_proxy_instructions` (the user's note, up to 1000 characters), `talk_ai_proxy_backend` (`openai` or `local`), `talk_ai_proxy_model`, `talk_ai_proxy_local_url` (an OpenAI-compatible base on this PC or the LAN, `http` or `https`), `talk_ai_proxy_options` (an object; a request changes the fields it names) and `talk_ai_proxy_notice_ack` (only the current notice version, `1`). A refused value answers 400 with `talk_settings_invalid`. Saving one of them, or the OpenAI key (`/set/data/talk_ai_auth_key`), ends an open proxy session.
+
+`/get/data/talk_ai_proxy_readiness` answers `backend`, `provider_name`, `destination` (`https://api.openai.com/v1` for `openai`, the local URL for `local`), `cloud`, `missing` (the fixed codes of what a start still needs, in the order the settings page shows them: `talk_proxy_names_required`, `talk_proxy_model_required`, `talk_key_required` or `talk_credential_unavailable`, `talk_proxy_speech_required`, `talk_proxy_virtual_mic_required`, `talk_proxy_listening_required`, `talk_proxy_feedback`), `notice_version` and `notice_acknowledged`. The UI asks for it every 2 seconds while the proxy's section is shown; `process.log` does not write the poll.
+
+`/set/enable/talk_ai_proxy` starts a session. It takes `backend` and `destination` equal to the configured ones, `consent: { proxy: true }`, `virtual_mic_ack: true` (the answers go into the virtual microphone, where others hear them) and `indicator_visible: true`, given anew at every start. A wrong consent answers 400 with `talk_proxy_consent_required`, a missing indicator with `talk_indicator_required`, and a start before the first-run notice was acknowledged 409 with `talk_proxy_notice_required`. Then the first missing piece answers 409 with its code. While a conversation or another proxy session is open, a start answers 409 with `talk_already_running`, and a conversation's start answers the same while a proxy session is open. A proxy session shares no screen and never claims the microphone.
+
+`/set/disable/talk_ai_proxy` ends the session; `/set/disable/talk_ai` and the end of the run end it too. `/set/data/talk_ai_proxy_stop_answer` ("Stop the answer") and `/set/data/talk_ai_proxy_resume` take the current `session_id`.
+
+`/get/data/talk_ai_status` describes the session that started last. It adds `mode` (`"direct"` for a conversation, `"proxy"` for a proxy session, `null` before either) and `proxy_state` (`listening`, `thinking`, `answering`, `yielded`, `muted`, `rate_limited` while a proxy session is open, else `null`). A proxy session reports `phase` `connecting`, `ready`, `idle` (ended, also by the unattended limit with `error: "talk_proxy_unattended"`) or `failed` (`talk_proxy_feedback`, `talk_proxy_backend_failed`, `talk_proxy_listening_failed`), `share_output: true` while open, and `sending_audio`, `sending_screen` and `manual_turns` as `false`. `/run/talk_ai_status` notifies each change of its state.
+
+`/get/data/talk_ai_proxy_transcript` and the notification `/run/talk_ai_proxy_transcript` carry `{ session_id, silent, entries }`: the last 100 engaged lines, each `{ id, at_ms, role ("heard" or "proxy"), speaker, text, outcome }` with `outcome` one of `spoken`, `interrupted`, `yielded`, `muted`, `blocked` for an answer, and how many turns the proxy stayed silent on, without their words. It stays in memory until `/set/data/talk_ai_proxy_clear_transcript` or the end of the run. Both endpoints are masked in `process.log` (`proxy_transcript`), as are the call names (`proxy_names`).
+
+The engine is OpenAI's Chat Completions (`POST {base}/chat/completions`) with the talk AI's OpenAI key, or the user's OpenAI-compatible server. A turn's request carries ASTAROT's policy and the user's note as system messages and what was heard as JSON data in a user message, and reads one JSON decision (`{"action":"silent"}` or `{"action":"reply","text":…}`). Three failed turns in a row end the session with `talk_proxy_backend_failed`.
+
+While a session is open, the core feeds it the listening recognition's finals with their speaker labels, yields it at a final or a partial of the microphone's recognition, any `/run/send_message_box` and Stop the answer, and watches the microphone's level itself while nothing recognizes the microphone. An answer is spoken as typed chat is, into the virtual microphone. With the options `chatbox` and `avatar_parameter`, it also goes to the chatbox after `[AI Proxy] `, and the synced avatar parameter `ASTAROT/Proxy` is `true` while the session is open and `false` once it ends (#1566).
+
 ---
 
 # IPCプロトコル（UIとサイドカー）（日本語版）
@@ -549,3 +570,23 @@ Gemini Live（`gemini`、#1504、2026-11-29 の PR #1497 の ★4 の決定）�
 設定が専用のウィンドウになってから（#1236）、メインのウィンドウと設定のウィンドウは、それぞれのタイトルバーの下に帯を描く（#1498）。`/set/enable/talk_ai_audio` と `/set/enable/talk_ai_screen` を送るのは、利用者が同意したウィンドウ（アプリでは設定のウィンドウ）だけで、自分の帯を描いたあとに送る。もう一方のウィンドウは状態から帯を描く。状態を1秒ごとに問い合わせるのはメインのウィンドウで、設定のウィンドウには答えが届く。設定のウィンドウは、つながったときにも1回読む。失敗で対話が終わったときは、設定のウィンドウが開いていればそこで、開いていなければメインのウィンドウで知らせ、知らせは1回だけ出る。
 
 帯には「応答を止める」と、`manual_turns` が `true` の間は「話し終えた」も置き、`share_output` が `true` のときはそのことも示す。上のバーの「読み上げを停止」はテキスト読み上げ専用のままにする。仮想マイクへの応答の声は、声のミュート（`/run/mute_voice`）に従う。経路か読み上げのバスがミュートしている間は、中核はそこへ応答を流さず、対話は続ける（2026-11-29 の PR #1497 の ★5 の決定、#1499）。
+
+### 代理会話
+
+代理会話（`talk_ai_proxy`、#980、#1563。設計は `docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md`）は実験的機能で、既定はオフ。オフの間は、`/get/data/talk_ai_proxy_readiness`、`/get/data/talk_ai_proxy_transcript`、`/set/data/talk_ai_proxy_clear_transcript`、`/set/enable/talk_ai_proxy`、`/set/data/talk_ai_proxy_stop_answer`、`/set/data/talk_ai_proxy_resume` は409と`talk_proxy_disabled`を返し、オフにする（`/set/data/experimental_features`）と開いているセッションを終える。設定は読み書きできる。
+
+設定は`/get/data/`と`/set/data/`のエンドポイントを持つ。`talk_ai_proxy_names`（呼び名を5つまで）、`talk_ai_proxy_instructions`（利用者のメモ、1000文字まで）、`talk_ai_proxy_backend`（`openai`か`local`）、`talk_ai_proxy_model`、`talk_ai_proxy_local_url`（このPCかLANのOpenAI互換のベース、`http`か`https`）、`talk_ai_proxy_options`（オブジェクト。要求は書いた項目だけを変える）、`talk_ai_proxy_notice_ack`（いまの説明の版の`1`だけ）。断った値には400と`talk_settings_invalid`を返す。どれか、またはOpenAIのキー（`/set/data/talk_ai_auth_key`）を保存すると、開いている代理のセッションを終える。
+
+`/get/data/talk_ai_proxy_readiness`は、`backend`、`provider_name`、`destination`（`openai`は`https://api.openai.com/v1`、`local`はローカルのURL）、`cloud`、`missing`（始めるのにまだ足りないものの固定のコード。設定のページが示す順で、`talk_proxy_names_required`、`talk_proxy_model_required`、`talk_key_required`か`talk_credential_unavailable`、`talk_proxy_speech_required`、`talk_proxy_virtual_mic_required`、`talk_proxy_listening_required`、`talk_proxy_feedback`）、`notice_version`、`notice_acknowledged`を返す。UIは代理の節を出している間、2秒ごとに問い合わせる。`process.log`にはこの問い合わせを書かない。
+
+`/set/enable/talk_ai_proxy`はセッションを始める。設定と同じ`backend`と`destination`、`consent: { proxy: true }`、`virtual_mic_ack: true`（答えは仮想マイクへ流れ、周りに聞こえる）、`indicator_visible: true`を、始めるたびに受け取る。同意が合わなければ400と`talk_proxy_consent_required`、帯がなければ`talk_indicator_required`、初回の説明を確認する前なら409と`talk_proxy_notice_required`を返す。そのあと、最初に足りないものを409とそのコードで返す。対話か別の代理のセッションが開いている間は409と`talk_already_running`を返し、代理のセッションが開いている間の対話の開始にも同じものを返す。代理のセッションは画面を共有せず、マイクを占有しない。
+
+`/set/disable/talk_ai_proxy`はセッションを終える。`/set/disable/talk_ai`と実行の終わりも終える。`/set/data/talk_ai_proxy_stop_answer`（「答えを止める」）と`/set/data/talk_ai_proxy_resume`は、いまの`session_id`を受け取る。
+
+`/get/data/talk_ai_status`は、最後に始まったセッションを表す。`mode`（対話は`"direct"`、代理のセッションは`"proxy"`、どちらもまだなければ`null`）と`proxy_state`（代理のセッションが開いている間は`listening`、`thinking`、`answering`、`yielded`、`muted`、`rate_limited`、ほかは`null`）を足す。代理のセッションの`phase`は`connecting`、`ready`、`idle`（終わった。無人の上限で終わったときは`error: "talk_proxy_unattended"`）、`failed`（`talk_proxy_feedback`、`talk_proxy_backend_failed`、`talk_proxy_listening_failed`）で、開いている間は`share_output: true`、`sending_audio`、`sending_screen`、`manual_turns`は`false`である。`/run/talk_ai_status`は状態が変わるたびに知らせる。
+
+`/get/data/talk_ai_proxy_transcript`と通知の`/run/talk_ai_proxy_transcript`は、`{ session_id, silent, entries }`を運ぶ。やりとりした直近100行で、各行は`{ id, at_ms, role（"heard"か"proxy"）, speaker, text, outcome }`。答えの`outcome`は`spoken`、`interrupted`、`yielded`、`muted`、`blocked`のどれか。黙った回数も持つが、その中身は持たない。`/set/data/talk_ai_proxy_clear_transcript`か実行の終わりまでメモリにだけ置く。どちらのエンドポイントも`process.log`では伏せる（`proxy_transcript`）。呼び名も伏せる（`proxy_names`）。
+
+エンジンは、おしゃべりAIのOpenAIのキーで使うOpenAIのChat Completions（`POST {base}/chat/completions`）か、利用者のOpenAI互換のサーバー。発話ごとの要求は、ASTAROTの方針と利用者のメモをsystemのメッセージに、聞いたことをuserのメッセージのJSONのデータに入れ、JSONの判断を1つ読む（`{"action":"silent"}`か`{"action":"reply","text":…}`）。3回続けて失敗すると、`talk_proxy_backend_failed`でセッションを終える。
+
+セッションが開いている間、中核は聞き取りの認識の確定結果を話者のラベルつきで渡す。マイクの認識の確定結果と途中結果、`/run/send_message_box`、「答えを止める」で譲らせ、マイクを何も認識していない間は、自分でマイクの音量を見る。答えは入力した文と同じく、仮想マイクへ話す。オプションの`chatbox`と`avatar_parameter`がオンなら、答えを`[AI Proxy] `のあとに付けてチャットボックスにも送り、同期するアバターのパラメーター`ASTAROT/Proxy`を、セッションが開いている間`true`にし、終わったら1回だけ`false`にする（#1566）。
