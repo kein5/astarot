@@ -18,7 +18,7 @@ import { vrCustomTranslationModelNamesAtom } from "../../../logics/translation/t
 import type { LanguageMutationRequest } from "../../../logics/main/languageMutationCoordinator.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings.ts";
 import { closeSettingsWindow, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
-import { runVrVoiceAction } from "../../../logics/voice/voiceActions.ts";
+import { runVrVoiceAction } from "../../../logics/voice/useVoiceControls.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
 // VRパネル (vr_panel ウィンドウ) にこのウィンドウの状態を写す。

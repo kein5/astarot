@@ -5,6 +5,7 @@ import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
+import { useDownloadWorkflow } from "../../../../../../logics/voice/downloadWorkflow.ts";
 import { modelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import type { ModelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import { hardwareWarning, translationDeviceMode } from "../../../../../../logics/voice/modelHardwareWarning";
@@ -259,15 +260,21 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const restrictionId = useId();
     const [linkError, setLinkError] = useState<string | null>(null);
     const [choices, setChoices] = useState<Readonly<Record<string, string>>>({}), [ownReserve, setReserve] = useState('vr');
-    // The models on the PC the user chose to use (#1263), with the job each had before: once its
-    // check is ready, it is applied, with no review in between.
-    const [using, setUsing] = useState<Readonly<Record<string, string | null>>>({});
-    // The VAD taken with a recognition model (#1266): by the recognition model's id, the VAD's,
-    // the catalog version the review showed, whether the VAD is on the PC already (it is then
-    // checked, not downloaded), and the recognition model's job before its download. The VAD
-    // follows once that download is done; its card's progress shows on the recognition model's.
-    const [following, setFollowing] = useState<Readonly<Record<string, { id: string; version: string; onPc: boolean; before: string | null }>>>({});
-    const [paired, setPaired] = useState<Readonly<Record<string, string>>>({});
+    // What follows a download or a check asked for here (downloadWorkflow.ts, #1332): a model on the
+    // PC the user chose to use (#1263) and a download taken here (#1308 ★3) are applied once ready,
+    // and a recognition model's VAD (#1266) follows its download, in the logic, whether this page
+    // stays open or not. `paired`: the VAD taken with a recognition model, whose progress its card shows.
+    const { paired, follow, holdApplies } = useDownloadWorkflow();
+    // While the page holds them (a field an Apply writes is edited, the page is busy), a ready
+    // download of its uses is not applied by itself: its card offers the Apply, with the reason.
+    const owner = useId();
+    const targetsKey = targets.join(",");
+    const holding = !!blocked;
+    useEffect(() => {
+        const held = targetsKey.split(",");
+        holdApplies(owner, held, holding);
+        return () => holdApplies(owner, held, false);
+    }, [owner, targetsKey, holding, holdApplies]);
     // The recognition model on the PC the user chose for an input from its card, checked before it
     // is applied for that input, as the fields above check theirs: one at a time.
     const [assigning, setAssigning] = useState<SourceAsk | null>(null);
@@ -351,26 +358,11 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // downloaded, and no review or consent comes in between; the consent was given when it was
     // downloaded. A caller that goes on once the model is there applies it itself.
     const use = (entry: ModelCatalogRow, version: string) => {
-        if (!onStart) setUsing(previous => ({ ...previous, [entry.id]: state.jobs[entry.id]?.job_id ?? null }));
+        const savedPaths = expected?.[entry.target];
+        if (!onStart && savedPaths) follow({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, target: entry.target, apply: savedPaths });
         send("/run/check_model_download", { id: entry.id, catalog_version: version });
         onStart?.(entry.id);
     };
-    // A checked model is applied once its check is ready; a check that failed says why on its card.
-    // A ready check that cannot be applied now (the field was edited, a server runs) stays ready,
-    // with its Apply button and the reason, as a finished download does.
-    useEffect(() => {
-        for (const [id, before] of Object.entries(using)) {
-            const job = state.jobs[id];
-            if (!job || job.job_id === before || activePhases.includes(job.phase)) continue;
-            const entry = catalog?.models.find(model => model.id === id);
-            const savedPaths = entry ? expected?.[entry.target] : undefined;
-            if (job.phase === "ready" && savedPaths && !blocked) {
-                if (pending) continue;
-                send("/run/apply_model_download", { id, job_id: job.job_id, expected: savedPaths });
-            }
-            setUsing(({ [id]: _done, ...rest }) => rest);
-        }
-    }, [using, state.jobs, catalog, expected, blocked, pending, send]);
     // A model chosen for an input is applied for it once its check is ready, with the saved file
     // of that input; a check that failed or was stopped applies nothing and says why on its card.
     const assigned = sourceOutcome(assigning, state.jobs, inputs?.paths ?? { mic: "", speaker: "" });
@@ -387,24 +379,6 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // model (the fields above wait for it too), or the page holds the paths it would replace.
     const inputsWait = inputs?.running ? t("source_models.running")
         : blocked ? t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked") : null;
-    // The VAD follows the recognition model's download, one download at a time: a VAD on the PC is
-    // checked, another downloaded with the consent given in the review; either is applied once
-    // ready (using, above). A download that failed or was stopped takes no VAD with it.
-    useEffect(() => {
-        for (const [id, next] of Object.entries(following)) {
-            const job = state.jobs[id];
-            if (!job || job.job_id === next.before || activePhases.includes(job.phase)) continue;
-            const vad = catalog?.models.find(model => model.id === next.id);
-            if (["ready", "applied"].includes(job.phase) && vad) {
-                if (pending || Object.values(state.jobs).some(other => activePhases.includes(other.phase))) continue;
-                setUsing(previous => ({ ...previous, [vad.id]: state.jobs[vad.id]?.job_id ?? null }));
-                if (next.onPc) send("/run/check_model_download", { id: vad.id, catalog_version: next.version });
-                else send("/run/start_model_download", { id: vad.id, consent: true, catalog_version: next.version });
-            }
-            setFollowing(({ [id]: _done, ...rest }) => rest);
-        }
-    }, [following, state.jobs, catalog, pending, send]);
-
     // The model a caller asks about (reviewAtOnce, `only`): its review opens once the catalog is
     // here, when the model is one file not on the PC, as its card's 「取得内容を確認」 would open it.
     // A model with several files keeps its card, where the file is chosen first.
@@ -696,15 +670,14 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
                 <Button tone="primary" disabled={!agreed || busy} onClick={() => {
                     if (!agreed || busy) return;
-                    if (appliesOnceReady(selected)) setUsing(previous => ({ ...previous, [selected.id]: state.jobs[selected.id]?.job_id ?? null }));
+                    const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
                     send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
                     if (askedReview.current) askedReview.current = "started";
-                    // The VAD follows with the same consent (#1266).
-                    if (companion) {
-                        setFollowing(previous => ({ ...previous, [selected.id]: { id: companion.id, version: selected.catalog_version,
-                            onPc: status(companion) === "downloaded", before: state.jobs[selected.id]?.job_id ?? null } }));
-                        setPaired(previous => ({ ...previous, [selected.id]: companion.id }));
-                    }
+                    // Applied once ready, and the VAD follows with the same consent (#1266).
+                    const apply = appliesOnceReady(selected) ? savedPaths : undefined;
+                    if (apply || companion) follow({ id: selected.id, before, target: selected.target, ...(apply && { apply }),
+                        ...(companion && { companion: { id: companion.id, version: selected.catalog_version,
+                            onPc: status(companion) === "downloaded", ...(expected?.vad && { expected: expected.vad }) } }) });
                     close();
                 }}>{t("model_downloads.start")}</Button>
             </DialogFooter>

@@ -19,7 +19,8 @@ const makesAtoms = (source: string) => [...source.matchAll(/import\s*(type\s*)?\
     .some(([, onlyTypes, names]) => !onlyTypes && names.split(",").some(name => name.trim() === "atom"));
 
 // The makers of atoms, and the derived atoms that read a domain's own (atom(get => ...)).
-const MAKERS = ["logics/state/createDomainStore.ts", "logics/store.ts", "logics/translation/translationCatalogState.ts"];
+const MAKERS = ["logics/state/createDomainStore.ts", "logics/store.ts", "logics/translation/translationCatalogState.ts",
+    "logics/voice/useVoiceControls.ts"];
 test("only the factories and the derived atoms make atoms with jotai's atom", () => {
     const found = sources(root).filter(path => makesAtoms(readFileSync(path, "utf8"))).map(path => relative(root, path).replaceAll("\\", "/")).sort();
     assert.deepEqual(found, [...MAKERS].sort());

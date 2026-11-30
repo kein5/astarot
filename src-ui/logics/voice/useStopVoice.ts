@@ -21,7 +21,9 @@ export const failed = () => {
     if (stopVoice.get("stop").phase === "stopping") stopVoice.set("stop", current => ({ phase: "idle", press: current.press }));
 };
 
-const press = async () => {
+// Sent by the stop of every view, through useVoiceControls.ts (pressStop), which offers it only
+// while there is something to stop.
+export const press = async () => {
     // The store, not this render's value: a second press may come before the next render.
     const current = stopVoice.get("stop");
     if (current.phase === "stopping") return false;

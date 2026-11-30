@@ -66,7 +66,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "../../../logics/main/languageMutations": { isLanguageMutation: () => false, rejectLanguageMutation: () => {} },
-        "../../../logics/voice/voiceActions.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
+        "../../../logics/voice/useVoiceControls.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
         ...(windowed ? {
             "../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => (place: unknown, options: unknown) => settingsWindow.push(["open", place, options]) },
             "../../../logics/common/settingsWindow.ts": { settingsHaveAWindow: () => true,

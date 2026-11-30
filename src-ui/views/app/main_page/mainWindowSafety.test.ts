@@ -8,11 +8,8 @@ import { hooks, loadModule, find, unchecked, draw, treeNode, kitStandIns } from 
 import type { TreeNode } from "../../../logics/test/hookHarness.ts";
 import { loadBridgeStore } from "../../../logics/test/bridgeHarness.ts";
 import { chunkArray } from "../../../logics/utils.ts";
-import * as routeState from "../../../logics/voice/routeState.ts";
-import * as rvcStartOptions from "../../../logics/voice/rvcStartOptions.ts";
 import * as captionState from "../../../logics/transcription/realtimeCaptionState.ts";
-import { voiceActions, voiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
-import * as voiceErrorText from "../../../logics/voice/voiceErrorText.ts";
+import { loadVoiceControls, seedVoice } from "../../../logics/test/voiceControlsHarness.ts";
 import * as featureLabel from "../../../logics/common/featureLabel.ts";
 import * as switchBlocksModule from "../../../logics/main/switchBlocks.ts";
 import * as sameLanguage from "../../../logics/main/sameLanguage.ts";
@@ -79,8 +76,14 @@ const translate = (t: (key: string, options?: { page?: string }) => string) => u
 
 // The caption sessions the switches read their status from (#1314): none by default.
 const realtimeState: Record<string, unknown> = {};
-const loadSwitches = async (b: BridgeStore, voice: object = {}, setup: SwitchSetup = { blocks: {}, compact: false }, starting = false) => {
+// voice: the voice domain's fields as the core reported them (seedVoice), and `send`, which gets
+// what the text to speech and voice changer switches send (voiceControlsHarness.ts).
+const loadSwitches = async (b: BridgeStore, voice: { send?: (endpoint: string, data?: unknown) => unknown } & Record<string, unknown> = {},
+    setup: SwitchSetup = { blocks: {}, compact: false }, starting = false) => {
     const requests: string[] = [];
+    // The switches' presses and state are the logic's (#1329), on the voice domain of the test's store.
+    const voiceControls = await loadVoiceControls(b.runtime, { sessionRegistry: b.stores.sessionRegistry, send: voice.send });
+    seedVoice(voiceControls.voice, voice);
     const main = await loadModule<typeof import("../../../logics/main/useMainFunction.ts")>(new URL("../../../logics/main/useMainFunction.ts", import.meta.url), b.runtime, {
         "@store": b.stores,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => requests.push(endpoint) }) },
@@ -88,15 +91,10 @@ const loadSwitches = async (b: BridgeStore, voice: object = {}, setup: SwitchSet
     const switches = await loadModule<SwitchModule>(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), b.runtime, {
         "@store": b.stores,
         "@logics_common": { useIsBackendReady: b.stores.useStore_IsBackendReady },
-        "../../../../../logics/common/useNotificationStatus": { useNotificationStatus: () => ({ showNotification_Error() {} }) },
-        "../../../../../logics/voice/useVoice": { useVoice: () => voice },
         "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtimeState }) },
         "../../../../../logics/transcription/realtimeCaptionState": captionState,
-        "../../../../../logics/voice/voiceActions.ts": { voiceActions, voiceSwitchStates },
-        "../../../../../logics/voice/routeState": routeState,
-        "../../../../../logics/voice/rvcStartOptions": rvcStartOptions,
+        "../../../../../logics/voice/useVoiceControls.ts": voiceControls.controls,
         "../../../../../logics/common/featureLabel.ts": featureLabel,
-        "../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
         "../../../../../logics/main/switchBlocks": switchBlocksModule,
         // A tag name stands in for the words that keep the room of the longest (#1364).
         "../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
@@ -108,7 +106,7 @@ const loadSwitches = async (b: BridgeStore, voice: object = {}, setup: SwitchSet
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: "presets" in setup ? setup.presets : ["all"] } }) },
         "../../../../../logics/configs/usagePresets.ts": usagePresetsModule,
     });
-    return { ...switches, ...main, requests };
+    return { ...switches, ...main, requests, voiceControls };
 };
 
 for (const key of ["Enter", " "]) test(`holding ${JSON.stringify(key)} cannot restart a main function after its stop acknowledgement`, async () => {
@@ -157,27 +155,32 @@ test("TTS and RVC ignore held keys but allow a fresh press to cancel their pendi
     }
 });
 
-test("the TTS and RVC hotkeys press the switches with the state of the moment", async () => {
+// #1329: the rows press the logic's own functions, the same a hotkey and the tray press, so each
+// acts on the state of the moment whether the sidebar is drawn or not (useVoiceControls.test.ts).
+test("the TTS and RVC rows press the same functions as the hotkeys and the tray", async () => {
     const b = await loadBridgeStore(), sent: unknown[][] = [];
     b.stores.sessionRegistry.backend_subprocess = runningChild();
     b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
-    const voice: Record<string, unknown> = { status: { tts_generation: 4 }, directState: {}, send: (...args: unknown[]) => sent.push(args) };
-    const s = await loadSwitches(b, voice);
-    b.runtime.render(s.MainFunctionSwitch);
-    assert.ok(voiceActions.toggleTts);
-    voiceActions.toggleTts();
+    const s = await loadSwitches(b, { status: { tts_generation: 4 }, directState: {}, send: (...args: unknown[]) => sent.push(args) });
+    const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+    const row = (id: string) => rows.find(node => node.props.switch_id === id)?.props;
+    assert.equal(row("tts")?.toggleFunction, s.voiceControls.controls.voiceControls.toggleTts);
+    assert.equal(row("rvc")?.toggleFunction, s.voiceControls.controls.voiceControls.toggleRvc);
+    assert.deepEqual([row("tts")?.switchLabel, row("rvc")?.switchLabel], ["main_page.tts", "main_page.rvc"]);
+    row("tts")?.toggleFunction();
     assert.deepEqual(sent.at(-1), ["/run/enable_tts", { generation: 4 }]);
-    // The shortcut was registered before TTS came on; pressing it now turns TTS off.
-    voice.status = { tts_generation: 5, tts_enabled: true };
-    b.runtime.render(s.MainFunctionSwitch);
-    voiceActions.toggleTts();
+    // The switch the logic reports is the one the row draws, without the row drawing it first.
+    s.voiceControls.voice.set("ttsPending", null);
+    s.voiceControls.voice.set("status", { tts_generation: 5, tts_enabled: true });
+    s.voiceControls.controls.voiceControls.toggleTts();
     assert.deepEqual(sent.at(-1), ["/run/disable_tts"]);
-    voice.directOwner = "rvc";
-    voice.directState = { observation_id: "one", requested: true };
-    b.runtime.render(s.MainFunctionSwitch);
-    assert.ok(voiceActions.toggleRvc);
-    voiceActions.toggleRvc();
-    assert.deepEqual(sent.at(-1), ["/run/stop_direct_voice"]);
+    const drawn: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+    assert.deepEqual(drawn.find(node => node.props.switch_id === "tts")?.props.currentState, { data: true, state: "pending" });
+    // The voice changer's start on its way: the row waits with it.
+    s.voiceControls.voice.set("directOwner", "rvc");
+    s.voiceControls.voice.set("directPending", { intent: true, generation: 0 });
+    const starting: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+    assert.deepEqual(starting.find(node => node.props.switch_id === "rvc")?.props.currentState, { data: false, state: "pending" });
 });
 
 test("disconnected main switches hide retained activity and reject clicks, keys and stale handlers", async () => {

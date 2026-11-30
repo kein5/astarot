@@ -15,6 +15,7 @@ import { AppUpdateController } from "./AppUpdateController";
 import { TalkAiController } from "./TalkAiController";
 import { MicCaptureWaitController } from "./MicCaptureWaitController";
 import { VrVoiceControlsController } from "./VrVoiceControlsController";
+import { VoiceSwitchNoticesController } from "./VoiceSwitchNoticesController";
 
 // What runs the app, and only in the main window (#1335), apart from the shell every window shares
 // (WindowShell) and from what the window shows. None of it draws anything:
@@ -22,7 +23,8 @@ import { VrVoiceControlsController } from "./VrVoiceControlsController";
 //   phrases they send, the other windows
 //   (Quick Chat, the captions, the tray companion, the VR panel, the settings window), the input
 //   and output flow, the pause while the settings page is open, the window shared with chat
-//   reading and the update check;
+//   reading, the update check and the notices of the text to speech and voice changer switches,
+//   which a hotkey or the tray may press while the pages are not drawn (#1329);
 // - once the engine has sent its settings (locked false): Talk AI's status;
 // - and while the pages are shown, not while the app updates itself: what follows the main
 //   switches (the microphone waiting to open, the VR panel's text to speech and stop), as it did
@@ -46,6 +48,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <OcrSharedWindowController />
             <SettingsWindowController />
             <AppUpdateController />
+            <VoiceSwitchNoticesController />
             {!locked && <TalkAiController />}
             {!locked && pagesShown && <>
                 <MicCaptureWaitController />

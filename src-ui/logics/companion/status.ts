@@ -123,7 +123,7 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     translation: StoreValue;
     listening?: StoreValue;
     ocr?: StoreValue;
-    // Already worked out by the main page's switches (logics/voice/voiceActions.ts).
+    // Already worked out by the logic, for the main page too (logics/voice/useVoiceControls.ts).
     tts?: Partial<Switch>;
     rvc?: Partial<Switch>;
     // The switches whose main switch is greyed out now (activeSwitchBlock).
