@@ -673,7 +673,7 @@ impl AudioDevices {
     /// `getVirtualMicStatus`: the cables found and whether TTS already plays into one. Only
     /// reads the list: no device is opened and no choice changes.
     fn virtual_mic_status(&self) -> Value {
-        let output = self.config.read_json(keys::VOICE_SETTINGS)["output_device"].as_str().unwrap_or_default().to_owned();
+        let output = self.config.read(keys::VOICE_SETTINGS).output_device;
         let cables = self.platform.cables();
         let mut result = json!({
             "supported": cables.is_some(),
