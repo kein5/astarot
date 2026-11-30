@@ -51,6 +51,11 @@ export const choice = within({
     fontSize: "1.4rem", fontWeight: 500, color: vars.vox_secondary_text,
     "@media": { "(max-width: 700px)": { gridTemplateColumns: "minmax(0, 1fr)" } },
 });
+// Under the choice, where its field starts: whether the model chosen is the one recommended (#1514).
+export const choiceStatus = within({
+    margin: "-.4rem 0 0", paddingLeft: "calc((100% - 1.6rem) / 2.6 + 1.6rem)",
+    "@media": { "(max-width: 700px)": { paddingLeft: 0 } },
+});
 // The models to download: the same frame, one line per model, its name then its license and size
 // (decided on 2026-11-27, #1266); a narrow window wraps the facts under the name.
 export const models = within(list);

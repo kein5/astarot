@@ -1044,6 +1044,7 @@ SectionEnd
   !insertmacro StopLeftoverProcess "${OTHERBINARYNAME}.exe"
   !insertmacro StopLeftoverProcess "vrct-rvc-worker.exe"
   !insertmacro StopLeftoverProcess "astarot-rvc-worker.exe"
+  !insertmacro StopLeftoverProcess "astarot-voicevox-worker.exe"
 !macroend
 
 Function CheckAppIsRunning
