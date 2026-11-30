@@ -139,7 +139,8 @@ export const MainFunctionSwitch = () => {
         item.currentState?.data === true || item.currentState?.state === "pending" || leads.includes(item.switch_id));
     const hiddenCount = switch_items.filter(item => !inSight(item)).length;
     const rows = showOthers ? switch_items : switch_items.filter(inSight);
-    // The switches the first-run setup leads to (#955) stand out until each is turned on.
+    // The switches the first-run setup leads to (#955) stand out until one of them is turned on, or
+    // a short while after "Done" (useSetupLeads.ts, #1526).
     const isOn = (id: SwitchBlockId) => switch_items.find(item => item.switch_id === id)?.currentState.data === true;
     useEffect(() => { for (const id of leads) if (isOn(id)) settle(id); });
 
@@ -287,7 +288,7 @@ type SwitchContainerProps = {
     unavailableText?: string | null;
     blockedReason?: string | null;
     inRow?: boolean;
-    // The first-run setup leads here (#955): until it is turned on, a ring round the toggle, or in
+    // The first-run setup leads here (#955): for a while after its end, a ring round the toggle, or in
     // the icon rail, where the toggle is hidden, round the icon (data-lead).
     lead?: boolean;
     // A greyed switch's press: opens why it cannot be turned on yet and the step that fixes it.
