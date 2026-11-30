@@ -8,7 +8,7 @@ The components, their looks and where their behavior comes from are listed in th
 
 ## What a page needs to use Segal
 
-- React 19.
+- React 19 and React DOM, through which the tooltip draws its bubble at the end of the page.
 - A Vite build with vanilla-extract's plugin (`@vanilla-extract/vite-plugin`) and `vite-plugin-svgr`. Segal is published as its TypeScript sources, so the page's build compiles them: the `.css.ts` styles become CSS, and an icon is imported as `./assets/<name>.svg?react`.
 - The design tokens, as CSS custom properties on the page. The components take every color, corner radius and motion value from them. `src/theme.css.ts` lists their names. ASTAROT defines their values in `src-ui/views/app/_index_css/variables.css`.
 
@@ -18,7 +18,7 @@ The components, their looks and where their behavior comes from are listed in th
 |---|---|
 | `astarot-segal` | The components and the types of their props, and `useAppear`, the entrance of a surface that a screen shows itself |
 | `astarot-segal/theme` | `vars`, the typed names of the tokens Segal uses (`vars.dark_850_color` is `var(--dark_850_color)`), and their type `TokenName` |
-| `astarot-segal/styles` | The style values the components share: `focusRing`, `colourTransition` and `disabledLook`, for a page's own controls that have to look like the components |
+| `astarot-segal/styles` | The style values the components share: `focusRing`, `colourTransition`, `disabledLook` and `tooltipContent` (the tooltip's bubble), for a page's own controls that have to look like the components |
 
 The sources import only their own files and the packages that `package.json` names. `src/kit.test.ts` checks this, and checks that `src/theme.css.ts` lists exactly the tokens the sources use.
 
@@ -51,7 +51,7 @@ SegalはASTAROTのUIのデザインシステムです。画面を組み立てる
 
 ## Segalを使うページに要るもの
 
-- React 19。
+- React 19とReact DOM。吹き出しはReact DOMでページの末尾に描きます。
 - vanilla-extractのプラグイン（`@vanilla-extract/vite-plugin`）と`vite-plugin-svgr`を入れたViteのビルド。SegalはTypeScriptのソースのまま渡すので、ページのビルドがコンパイルします。`.css.ts`のスタイルはCSSになり、アイコンは`./assets/<名前>.svg?react`としてimportします。
 - ページのCSSのカスタムプロパティとして定義したデザイントークン。部品は色、角丸、動きの値をすべてトークンから取ります。名前の一覧は`src/theme.css.ts`にあります。ASTAROTは値を`src-ui/views/app/_index_css/variables.css`で定義しています。
 
@@ -61,7 +61,7 @@ SegalはASTAROTのUIのデザインシステムです。画面を組み立てる
 |---|---|
 | `astarot-segal` | 部品とそのpropsの型。画面が自分で出す面の現れ方の`useAppear` |
 | `astarot-segal/theme` | Segalが使うトークンの型付きの名前`vars`（`vars.dark_850_color`は`var(--dark_850_color)`）と、その型`TokenName` |
-| `astarot-segal/styles` | 部品が共有するスタイルの値`focusRing`、`colourTransition`、`disabledLook`。部品と同じ見た目にするページ側の部品のため |
+| `astarot-segal/styles` | 部品が共有するスタイルの値`focusRing`、`colourTransition`、`disabledLook`、`tooltipContent`（吹き出しの見た目）。部品と同じ見た目にするページ側の部品のため |
 
 ソースがimportするのは、自分のファイルと、`package.json`に書いたパッケージだけです。`src/kit.test.ts`がこれを確かめ、`src/theme.css.ts`の名前がソースの使うトークンとちょうど同じであることも確かめます。
 

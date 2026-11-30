@@ -19,5 +19,7 @@ export { InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmC
 export { Textarea, type TextareaProps } from "./Textarea.tsx";
 export { ChoiceCard, type ChoiceCardProps } from "./ChoiceCard.tsx";
 export { Combobox, type ComboboxGroup, type ComboboxOption, type ComboboxProps } from "./Combobox.tsx";
+// The tooltip of a control: the words it carries, opened on mouse-over and on keyboard focus (#766).
+export { Tooltip, type TooltipProps } from "./Tooltip.tsx";
 // How a surface that a screen shows itself comes in (#1378).
 export { useAppear, MOTION_FAST, prefersReducedMotion, type MotionSurface } from "./motion.ts";

@@ -11,8 +11,7 @@ import { uiRefs, Atom_MessageLogs, useStore_MessageInputValue } from "@store";
 import { chatboxOverflowLength } from "../../../../../../logics/common/chatboxLength";
 import { CHATBOX_LENGTH_WARNING_ID } from "./ChatboxLengthWarning";
 import { LogFontButtons } from "../log_font_buttons/LogFontButtons";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Textarea } from "astarot-segal";
+import { Textarea, Tooltip } from "astarot-segal";
 import type { MessageLogRow } from "../../../../../../logics/transcription/realtimeCaptionState";
 
 // Enter in the box or a press of the send button. Only a key repeats.

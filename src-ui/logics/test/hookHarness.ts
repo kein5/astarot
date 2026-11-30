@@ -257,6 +257,10 @@ export const kitStandIns = {
     // its props, read by a test from the element the screen draws.
     Combobox: ({ busy = false, disabled = false, ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type: "button", role: "combobox", "data-slot": "combobox-trigger", busy, disabled, ...rest }),
+    // The kit's tooltip around a control: an element named "tooltip" that keeps its words (title),
+    // its side and the control it wraps, so a test reads what the bubble says without a page to
+    // draw it on.
+    Tooltip: "tooltip",
     // The kit's dialog is a <dialog> named data-slot="dialog-content"; open and onOpenChange are the
     // owner's, read by a test from the element the screen draws, and do not reach the <dialog>.
     Dialog: ({ open: _open, onOpenChange: _onOpenChange, ...rest }: Record<string, unknown>) =>
@@ -427,10 +431,6 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
         if (name.endsWith(".svg?react")) return () => null;
         if (name in dependencies) return dependencies[name];
-        // The common tooltip around a control, unless the test hands in its own: an element named
-        // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
-        // what the bubble says without a page to draw it on.
-        if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
         // The mark of the option recommended (#1514), unless the test hands in its own: elements
         // named "recommended-badge" and "recommended-status" that keep what they were given (the
         // reason, the name, whether it is the one set), so a test reads what the mark says.

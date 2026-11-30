@@ -5,9 +5,8 @@ import { useVoiceAudition } from "../../../../../../logics/voice/useVoiceAuditio
 import { useVirtualMic } from "../../../../../../logics/voice/useVirtualMic";
 import { useStopVoice } from "../../../../../../logics/voice/useStopVoice";
 import { somethingToStop } from "../../../../../../logics/voice/stopVoice.ts";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
-import { Button } from "astarot-segal";
+import { Button, Tooltip } from "astarot-segal";
 
 // The TTS page's stop, as the top bar's (#937): the kit's danger Button (D-10, decided on
 // 2026-11-25), offered while the core has something to stop (the speech and its queue, an

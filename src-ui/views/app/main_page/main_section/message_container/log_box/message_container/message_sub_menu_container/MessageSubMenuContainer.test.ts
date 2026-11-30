@@ -13,7 +13,7 @@ const setup = async (context: TestContext) => {
         return timerId;
     }, clearTimeout: (id: number) => timers.delete(id) });
     const { MessageSubMenuContainer } = await loadModule<typeof import("./MessageSubMenuContainer.tsx")>(new URL("./MessageSubMenuContainer.tsx", import.meta.url), runtime, {
-        "@common_components": { Tooltip: () => null },
+        "astarot-segal": { Tooltip: () => null },
     });
     const props = { is_shown: true, resendFunction: () => sent.push("resend"), editFunction: () => edited.push("edit"),
         setIsHovered: (value: boolean) => hovered.push(value) };

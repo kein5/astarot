@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent, ComponentProps, Ref } from "react";
 import clsx from "clsx";
-import { Tooltip } from "../common_components/tooltip/Tooltip.tsx";
+import { Tooltip } from "./Tooltip.tsx";
 import { chevron, field, selectValue, selectWrap } from "./Field.css.ts";
 import { VALUE_SLOT, chosenWords, wordsCut } from "./selectModel.ts";
 import type { MeasureWords } from "./selectModel.ts";

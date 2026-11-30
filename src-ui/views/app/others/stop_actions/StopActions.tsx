@@ -2,9 +2,8 @@ import { useEffect, useId } from "react";
 import { useI18n } from "@useI18n";
 import { useVoice } from "../../../../logics/voice/useVoice";
 import { useVoiceControls } from "../../../../logics/voice/useVoiceControls.ts";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
 import { StableWords } from "../../../common_components/stable_words/StableWords";
-import { Button, Toggle } from "astarot-segal";
+import { Button, Toggle, Tooltip } from "astarot-segal";
 
 // Stop actions within reach during a conversation: on the main page and on
 // every settings page. Stop sends the TTS page's stop (it also clears the

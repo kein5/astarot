@@ -350,7 +350,7 @@ test("toggles and popovers are Radix's; a popover is not modal, so no <style> is
     // Radix's popover is modal only when asked; the kit never asks (react-remove-scroll would add a <style>).
     assert.doesNotMatch(popover, /\bmodal\s*[=:{]/);
     // A panel lies over every layer the screens draw (the rail opened over the conversation is 40)
-    // and under the app's tooltips (1500, src-ui/views/segalUse.test.ts).
+    // and under the kit's tooltips (1500, Tooltip.css.ts; src-ui/views/segalUse.test.ts).
     assert.match(read("Popover.css.ts"), /zIndex: 1000,/);
     // Mute keeps its amber while pressed (D-27): the warning tone of the toggle.
     assert.match(read("Toggle.css.ts"), /warning: \{\s*selectors: \{\s*\[on\]: \{ borderColor: vars\.vox_state_warning, color: vars\.vox_state_warning/);

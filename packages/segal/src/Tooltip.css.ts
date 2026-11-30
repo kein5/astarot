@@ -1,5 +1,5 @@
 import { keyframes, style } from "@vanilla-extract/css";
-import { tooltipContent } from "../../common_css/mixins.ts";
+import { tooltipContent } from "./shared.css.ts";
 
 const fadeIn = keyframes({
     to: { opacity: 1 },

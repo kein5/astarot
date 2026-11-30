@@ -83,8 +83,11 @@ test("a textarea is the text field's look in several lines, a form's field unles
     assert.deepEqual([framed.props.className, "inFrame" in framed.props], ["field kind=textarea mono=false fill=true inFrame=true", false]);
 });
 
+// The select wraps itself in the kit's Tooltip, drawn here as an element named "tooltip" that
+// keeps what it was given (as the screens' tests read it, src-ui/logics/test/hookHarness.ts).
 test("a select is the system's, in the field's look, with its own options and groups", async () => {
-    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]), "./selectModel.ts": selectModel });
+    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]), "./selectModel.ts": selectModel,
+        "./Tooltip.tsx": { Tooltip: "tooltip" } });
     const drawn = runtime.render(module.Select, { value: "a", children: "the options", className: "own" });
     assert.deepEqual([drawn.type, drawn.props["data-slot"], drawn.props.className], ["span", "native-select-wrapper", "selectWrap"]);
     const select = findIn(drawn, node => node.type === "select", "the select");
@@ -106,7 +109,8 @@ test("a select is the system's, in the field's look, with its own options and gr
 // ellipsis (kit.test.ts reads the styles), and its tooltip shows the whole name, only while the
 // name is cut.
 test("a select's tooltip is the chosen words, shown only while the field cuts them", async () => {
-    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]), "./selectModel.ts": selectModel });
+    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]), "./selectModel.ts": selectModel,
+        "./Tooltip.tsx": { Tooltip: "tooltip" } });
     // The select the page would draw: its chosen option, and a field narrower than the words.
     const chosen = { textContent: "  Headset Stereo Microphones (High Definition Audio)  " };
     const element = { selectedOptions: [chosen], clientWidth: 200, querySelector: () => ({ scrollWidth: 380, clientWidth: 160 }) };

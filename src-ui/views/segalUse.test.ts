@@ -46,11 +46,11 @@ test("the gallery is served by the dev server only", () => {
     assert.match(read("../kit-lab.html"), /views\/kit_lab\/index\.tsx/);
 });
 
-test("the kit's popovers lie under the app's tooltips", () => {
+test("the kit's popovers lie under its tooltips", () => {
     // A panel lies over every layer the screens draw (the rail opened over the conversation is 40)
     // and under the tooltips (1500).
     assert.match(readSegal("Popover.css.ts"), /zIndex: 1000,/);
-    assert.match(read("./common_components/tooltip/Tooltip.css.ts"), /zIndex: 1500,/);
+    assert.match(readSegal("Tooltip.css.ts"), /zIndex: 1500,/);
 });
 
 // #1378: Motion moves the kit's surfaces, and the screens take its motion from the kit. A screen

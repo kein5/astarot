@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
 
 import * as styles from "./SidebarSection.css.ts";
 import { useIsMainPageCompactMode } from "@logics_main";
@@ -14,7 +13,7 @@ import { LanguageSettings } from "./language_settings/LanguageSettings";
 import { LanguageReadout } from "./language_readout/LanguageReadout";
 import { OpenSettings } from "./open_settings/OpenSettings.tsx";
 import { StopActions } from "../../others/stop_actions/StopActions";
-import { Button } from "astarot-segal";
+import { Button, Tooltip } from "astarot-segal";
 
 // The top bar's toggle (SidebarCompactModeButton) and the portaled translator list carry these.
 const TOGGLE = "[data-sidebar-toggle]";

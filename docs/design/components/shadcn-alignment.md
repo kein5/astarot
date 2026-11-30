@@ -194,13 +194,13 @@ The app: `Slider` in `slider` (a hand-built `role="slider"` with an API like MUI
 
 ### Tooltip component
 
-The app: `common_components/tooltip` (it draws its bubble at the end of the page and places it inside the window from the component's position; it has `role="tooltip"` but is not passed to screen readers; the main screen's rail, top bar, title bar and composer and the resend button use it; #766). `Hint` (the bubble for settings descriptions), which came in with #676 and #677. Native `title` attributes in some settings components and in the conversation log. The VR panel's `VrTooltip` (drawn on the Python side).
+The app: Segal's `Tooltip` (`packages/segal/src/Tooltip.tsx`, `common_components/tooltip` until #1431; it draws its bubble at the end of the page and places it inside the window from the component's position; it has `role="tooltip"` but is not passed to screen readers; the main screen's rail, top bar, title bar and composer and the resend button use it; #766). `Hint` (the bubble for settings descriptions), which came in with #676 and #677. Native `title` attributes in some settings components and in the conversation log. The VR panel's `VrTooltip` (drawn on the Python side).
 
 | Aspect | ASTAROT | shadcn/ui | Handling |
 |---|---|---|---|
 | Base | `Tooltip` opens on mouse-over and on keyboard focus, and closes on a press and on Escape, Enter or Space (#766). It does not show the same words that are visible on the component. Screen readers get the component's accessible name or a description left in the page (`aria-describedby`). `Hint` opens with CSS hover and `:has(:focus-visible)`, and is read through `aria-describedby` | Radix Tooltip (Provider, Trigger, Content, Arrow; drawn in a portal) | Decide (D-21). ADR-010 names it as a candidate for replacement with Radix |
 | Time to open | `Tooltip` waits 0.1 seconds and appears over 0.15 seconds. `Hint` appears in 120 ms | `delayDuration` is 0 | Part of D-21 |
-| Look | `Tooltip` and `Hint` share one look (`tooltipContent` in `common_css/mixins.ts`; #721). Light text on a `dark_700` fill, 1.2rem/500, line height 1.6, padding `.6rem 1.2rem`, 8px, as wide as its words up to 36rem, keeping the line breaks in the text. Before, `Tooltip` had padding `.4rem .8rem`, 4px and one line (paragraphs inside it wrapped because of `root.css`, so they broke every few characters within the button's width), and `Hint` had `.8rem 1.2rem`. No arrow | `background` text on a `foreground` fill (the colors inverted), `text-xs` (1.2rem, line height 1.33), no weight set, `px-3 py-1.5` (1.2rem, .6rem), 8px, `text-balance`. Has an arrow | The padding and radius were aligned, and `Tooltip` and `Hint` got one look (#721). The inverted colors and the arrow are Decide (D-22). The text weight, the line height and `text-balance` stay as they are (D-42, decided 2026-11-19) |
+| Look | `Tooltip` and `Hint` share one look (`tooltipContent` in Segal's `shared.css.ts`, in `common_css/mixins.ts` until #1431; #721). Light text on a `dark_700` fill, 1.2rem/500, line height 1.6, padding `.6rem 1.2rem`, 8px, as wide as its words up to 36rem, keeping the line breaks in the text. Before, `Tooltip` had padding `.4rem .8rem`, 4px and one line (paragraphs inside it wrapped because of `root.css`, so they broke every few characters within the button's width), and `Hint` had `.8rem 1.2rem`. No arrow | `background` text on a `foreground` fill (the colors inverted), `text-xs` (1.2rem, line height 1.33), no weight set, `px-3 py-1.5` (1.2rem, .6rem), 8px, `text-balance`. Has an arrow | The padding and radius were aligned, and `Tooltip` and `Hint` got one look (#721). The inverted colors and the arrow are Decide (D-22). The text weight, the line height and `text-balance` stay as they are (D-42, decided 2026-11-19) |
 
 ### Dialog and AlertDialog components
 
@@ -654,13 +654,13 @@ VR パネルは px の段で描く別の画面（DESIGN.md「Typography」）な
 
 ### Tooltip
 
-アプリ: `common_components/tooltip`（吹き出しはページの末尾に描き、部品の位置からウィンドウの中に置く。`role="tooltip"` を持つが、読み上げには渡さない。メインの画面のレール、上のバー、タイトルバー、入力欄と、再送のボタンが使う。#766）。#676 と #677 で入った `Hint`（設定の説明の吹き出し）。設定の一部の部品と会話のログにあるネイティブの `title` 属性。VR パネルの `VrTooltip`（Python 側が描く）。
+アプリ: Segal の `Tooltip`（`packages/segal/src/Tooltip.tsx`。#1431 までは `common_components/tooltip`。吹き出しはページの末尾に描き、部品の位置からウィンドウの中に置く。`role="tooltip"` を持つが、読み上げには渡さない。メインの画面のレール、上のバー、タイトルバー、入力欄と、再送のボタンが使う。#766）。#676 と #677 で入った `Hint`（設定の説明の吹き出し）。設定の一部の部品と会話のログにあるネイティブの `title` 属性。VR パネルの `VrTooltip`（Python 側が描く）。
 
 | 観点 | ASTAROT | shadcn/ui | 扱い |
 |---|---|---|---|
 | 土台 | `Tooltip` は、マウスを重ねたときとキーボードのフォーカスで開き、押したときと Escape、Enter、Space で閉じる（#766）。部品に見えている言葉と同じ文は出さない。読み上げは、部品の名前か、ページに残した説明（`aria-describedby`）が受け持つ。`Hint` は CSS の hover と `:has(:focus-visible)` で開き、`aria-describedby` で読まれる | Radix Tooltip（Provider、Trigger、Content、Arrow。ポータルに描く） | 判断（D-21）。ADR-010 が Radix に置き換える候補に挙げている部品 |
 | 開くまで | `Tooltip` は .1 秒待って .15 秒で現れる。`Hint` は 120ms で現れる | `delayDuration` は 0 | D-21 に含める |
-| 見た目 | `Tooltip` と `Hint` は1つの見た目（`common_css/mixins.ts` の `tooltipContent`。#721）。`dark_700` の塗りに明るい文字、1.2rem/500、行の高さ 1.6、余白 `.6rem 1.2rem`、8px、言葉の幅で最大 36rem、文の改行を保つ。前は `Tooltip` が余白 `.4rem .8rem` と 4px の1行（中の段落は `root.css` で折り返すので、ボタンの幅の中で数文字ずつに折れていた）、`Hint` が `.8rem 1.2rem`。矢印なし | `foreground` の塗りに `background` の文字（色が反転）、`text-xs`（1.2rem、行の高さ 1.33）、太さの指定なし、`px-3 py-1.5`（1.2rem、.6rem）、8px、`text-balance`。矢印あり | 余白と角丸は寄せ、`Tooltip` と `Hint` の見た目を1つにした（#721）。色の反転と矢印は判断（D-22）。文字の太さ、行の高さ、`text-balance` は今のまま（D-42、2026-11-19 に決定） |
+| 見た目 | `Tooltip` と `Hint` は1つの見た目（Segal の `shared.css.ts` の `tooltipContent`。#1431 までは `common_css/mixins.ts`。#721）。`dark_700` の塗りに明るい文字、1.2rem/500、行の高さ 1.6、余白 `.6rem 1.2rem`、8px、言葉の幅で最大 36rem、文の改行を保つ。前は `Tooltip` が余白 `.4rem .8rem` と 4px の1行（中の段落は `root.css` で折り返すので、ボタンの幅の中で数文字ずつに折れていた）、`Hint` が `.8rem 1.2rem`。矢印なし | `foreground` の塗りに `background` の文字（色が反転）、`text-xs`（1.2rem、行の高さ 1.33）、太さの指定なし、`px-3 py-1.5`（1.2rem、.6rem）、8px、`text-balance`。矢印あり | 余白と角丸は寄せ、`Tooltip` と `Hint` の見た目を1つにした（#721）。色の反転と矢印は判断（D-22）。文字の太さ、行の高さ、`text-balance` は今のまま（D-42、2026-11-19 に決定） |
 
 ### Dialog と AlertDialog
 

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { hooks, loadModule, find, setRef } from "../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, setRef } from "../../../src-ui/logics/test/hookHarness.ts";
 import * as placement from "./tooltipPlacement.ts";
 import type { TooltipProps } from "./Tooltip.tsx";
-import { styleOf } from "../../../logics/test/styleSource.ts";
+import { styleOf } from "../../../src-ui/logics/test/styleSource.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-// The bubble's look, shared by the styles that draw a tooltip: the tooltipContent object of mixins.ts.
-const mixins = read("../../common_css/mixins.ts");
+// The bubble's look, shared by the styles that draw a tooltip: the tooltipContent object of shared.css.ts.
+const mixins = read("./shared.css.ts");
 
 
 // docs/design/components/shadcn-alignment.md, item 10: shadcn/ui's TooltipContent (rounded-md,
@@ -29,15 +29,15 @@ test("the common tooltip and the settings' Hint draw the same bubble, and only i
     // The common tooltip and the settings' Hint, in vanilla-extract: each bubble spreads the same
     // look and writes none over it.
     for (const [name, source, style] of [
-        ["common_components/tooltip", read("./Tooltip.css.ts"), "tooltipBox"],
-        ["the settings' Hint", read("../../app/config_page/setting_section/setting_box/_components/hint/Hint.css.ts"), "tip"],
+        ["Segal's Tooltip", read("./Tooltip.css.ts"), "tooltipBox"],
+        ["the settings' Hint", read("../../../src-ui/views/app/config_page/setting_section/setting_box/_components/hint/Hint.css.ts"), "tip"],
     ]) {
         const box = styleOf(source, style);
         assert.match(box, /\.\.\.tooltipContent,/, name);
         assert.doesNotMatch(box, /\b(padding|borderRadius|backgroundColor|fontSize|fontWeight|lineHeight|whiteSpace)\s*:/, name);
     }
     // The resend button's words take the bubble's size and colour, not their own.
-    const resend = "../../app/main_page/main_section/message_container/log_box/message_container/message_sub_menu_container/";
+    const resend = "../../../src-ui/views/app/main_page/main_section/message_container/log_box/message_container/message_sub_menu_container/";
     assert.doesNotMatch(read(resend + "MessageSubMenuContainer.css.ts"), /tooltip_title/);
 });
 
@@ -63,7 +63,7 @@ test("the tooltip's parts carry shadcn/ui's data-slot", async () => {
     assert.equal(bubble.props.children, "words");
     runtime.unmount();
     // The settings' Hint: its bubble is the content.
-    assert.match(read("../../app/config_page/setting_section/setting_box/_components/hint/Hint.tsx"), /role="tooltip" aria-hidden="true" data-slot="tooltip-content"/);
+    assert.match(read("../../../src-ui/views/app/config_page/setting_section/setting_box/_components/hint/Hint.tsx"), /role="tooltip" aria-hidden="true" data-slot="tooltip-content"/);
 });
 
 test("the tooltip opens on the pointer and on keyboard focus, and a press or an acting key puts it away", async () => {
