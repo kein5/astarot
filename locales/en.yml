@@ -575,21 +575,21 @@ config_page:
         list_separator: ", "
         help: "Shows only the features the chosen uses need: the main page's switches and this menu. Pick as many as you like. No feature is turned on or off, and no setting changes. The search above still finds hidden pages."
         items:
-            basic:
-                label: "Basic"
-                desc: "Your voice, recognized and translated, to the captions and the chatbox"
+            translation:
+                label: "Translation"
+                desc: "Speak and hear across languages with captions and chatbox"
             nonverbal:
-                label: "Nonverbal"
-                desc: "Talk in text without speaking; read others' voices and chat"
-            multilingual:
-                label: "Multilingual conversation"
-                desc: "Talk by voice with people of several languages"
+                label: "Silent (text and TTS)"
+                desc: "Talk by typing and text to speech; read others' voices and chat"
             voice_changer:
                 label: "Voice changer (RVC)"
-                desc: "Talk in a changed voice, with or without translation"
+                desc: "Speak in a changed voice through RVC"
+            accessibility:
+                label: "Captions and reading support"
+                desc: "Live captions, chat reading and larger text without translation"
             all:
                 label: "Everything"
-                desc: "Every feature and page"
+                desc: "Every switch, settings page and advanced section"
     side_menu_label: "Settings pages"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
@@ -1369,12 +1369,15 @@ config_page:
                 reset_launcher:
                     label: "Reset the launcher position and size"
                     desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
-            # Not in experimentalFeatures.ts: the update channel keeps its own setting (SELECTED_RELEASE_CHANNEL, #466).
-            release_channel:
-                label: "Update channel"
-                desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out. This feature is still being tested."
-                stable: "Stable (stable releases only, default)"
-                beta: "Beta (beta releases too)"
+
+    # The Updater page (#466, #1537): its other texts are under app_update.
+    updater:
+        # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
+        release_channel:
+            label: "Update channel"
+            desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out."
+            stable: "Stable (stable releases only, default)"
+            beta: "Beta (beta releases too)"
 
     advanced_settings:
         section_label_osc: "OSC"
@@ -1547,7 +1550,7 @@ vr_panel:
     automatic: "Auto"
     # #1371: shown in the VR settings window only where the settings are a page of the main window (a browser),
     # which pauses these. The app's settings window pauses nothing (#1236), so the window does not show it there.
-    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when you close this."
+    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
     overlay_small_log: "Subtitles (single line)"
     overlay_large_log: "Subtitles (multiple lines)"
     tooltip:
@@ -1614,7 +1617,9 @@ vr_panel:
         volume_check: "Check volume"
         collapse: "Less"
         expand: "More"
-        close: "Close settings and resume translation / transcription"
+        # #1397: closing this window only closes it. In the app nothing was paused (#1236); in a browser the
+        # settings page resumes the functions only when it closes too, which the strip above says.
+        close: "Close settings"
     language:
         preset_number: "Preset {{n}}"
         swap: "Swap"

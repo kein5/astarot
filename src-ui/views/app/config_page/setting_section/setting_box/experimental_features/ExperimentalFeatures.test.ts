@@ -33,15 +33,13 @@ async function load(context: TestContext, registryModule: typeof registry = regi
         "@logics_configs": { useExperimentalFeatures: () => ({
             currentExperimentalFeatures: current,
             setExperimentalFeatures: (value: unknown) => { writes.push(value); },
-            currentReleaseChannel: { state: "ok", data: "stable" },
-            setReleaseChannel: (value: unknown) => { writes.push(value); },
         }), useVr: () => ({
             currentIsEnabledOverlayVrPanel: vrPanel,
             toggleIsEnabledOverlayVrPanel: () => { vrPanelToggles.push(!vrPanel.data); },
         }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); } }) },
         [REGISTRY_PATH]: registryModule,
-        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
+        "../_templates/Templates": { SwitchContainer: "switch", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
         "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
@@ -117,7 +115,7 @@ test("every listed feature has a name and a description in English and Japanese"
 });
 
 // #355 and #388: the tray companion and Talk AI graduated. The saved phrases (#445) are the one
-// feature on trial; the page keeps the VR panel and the update channel too.
+// feature on trial; the page keeps the VR panel too.
 test("the saved phrases are listed and stay off until the user turns them on; the graduated features are not", async context => {
     const s = await load(context);
     assert.deepEqual(registry.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }]);
@@ -130,7 +128,7 @@ test("the saved phrases are listed and stay off until the user turns them on; th
     // The switch asks for its own feature only; the core keeps the others as they are.
     assert.deepEqual(s.writes, [{ saved_phrases: true }]);
     const rows = flat(list).filter(node => typeof node.type === "function");
-    assert.equal(rows.length, 2, "the VR panel and the update channel");
+    assert.equal(rows.length, 1, "the VR panel");
     assert.equal(children(list).some(item => item.type === "page-pointer"), false, "off: no row to a feature's page");
 });
 
@@ -183,30 +181,14 @@ test("#554 (Q-05): the VR panel is listed with the features on trial and keeps i
     assert.match(vr, /<PagePointer [^>]*tab="experimental_features"/);
 });
 
-// #466: which releases the in-app update offers. Stable by default; Beta gets the betas too.
-test("the update channel is chosen on the page: Stable by default, or Beta", async context => {
+// #1537: the update channel is no longer on trial here; it is on the Updater page.
+test("the update channel is not on this page", async context => {
     const s = await load(context);
-    const chosen: string[] = [];
-    const channelOf = (data: unknown) => ({ current: { state: "ok", data }, set: (value: string) => { chosen.push(value); } });
-    const dropdownOf = (data: unknown) => {
-        const list = s.render({ features: [], current: s.current, setValues: () => {}, channel: channelOf(data) });
-        assert.equal(children(list).some(item => item.props?.children === "config_page.experimental_features.empty"), false);
-        const chooser = children(list).find(item => typeof item.type === "function");
-        assert.ok(chooser);
-        return draw(chooser);
-    };
-    const dropdown = dropdownOf("stable");
-    assert.equal(dropdown.type, "dropdown");
-    assert.equal(dropdown.props.setting_id, "experimental_features.release_channel");
-    assert.deepEqual(Object.keys(dropdown.props.list), ["stable", "beta"]);
-    assert.equal(dropdown.props.list.beta, "config_page.experimental_features.items.release_channel.beta");
-    assert.equal(dropdown.props.desc, "config_page.experimental_features.items.release_channel.desc");
-    assert.equal(dropdown.props.selected_id, "stable");
-    // Not known yet, or anything else: Stable, the default.
-    assert.equal(dropdownOf(null).props.selected_id, "stable");
-    assert.equal(dropdownOf("beta").props.selected_id, "beta");
-    dropdown.props.selectFunction({ selected_id: "beta" });
-    assert.deepEqual(chosen, ["beta"]);
+    const rows = children(inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {}))));
+    assert.deepEqual(rows.filter(row => typeof row.type === "string" && row.type !== "heading").map(row => row.props.setting_id),
+        ["experimental_features.saved_phrases"]);
+    const source = readFileSync(new URL("./ExperimentalFeatures.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /ReleaseChannel|release_channel/);
 });
 
 test("the page is not empty while the VR panel is listed", async context => {

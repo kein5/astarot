@@ -479,18 +479,21 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
 }
 
 #[test]
-fn usage_presets_start_with_the_basic_one_and_keep_the_known_ids_in_order() {
-    // Nothing saved: a new install shows the basic features (#554, Q-15).
+fn usage_presets_start_with_translation_and_keep_the_known_ids_in_order() {
+    // Nothing saved: a new install shows what translation needs, in both environments, as the
+    // first-run setup leaves it when it is skipped (#1569, decision ★6 (a) of the design).
     let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/usage_presets"], json!(["basic"]));
-    let picked = json!(["nonverbal", "voice_changer"]);
+    assert_eq!(snapshot["/get/data/usage_presets"], json!(["translation"]));
+    let picked = json!(["nonverbal", "voice_changer", "accessibility"]);
     // Several can be picked; each is kept once, in the list's order, and an id this version
     // does not know is left out. "all" and specific presets are mutually exclusive (#1107).
-    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!(["voice_changer", "nonverbal", "nonverbal", "a_later_one"]))), picked);
-    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!(["basic", "all"]))), json!(["all"]));
+    let given = json!(["accessibility", "voice_changer", "nonverbal", "nonverbal", "a_later_one"]);
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(given)), picked);
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!(["translation", "all"]))), json!(["all"]));
     assert_eq!(ui.ok("/set/data/usage_presets", Some(picked.clone())), picked);
-    for bad in [json!([]), json!(["a_later_one"]), json!("basic"), json!([1]), json!(null)] {
+    // The presets of #554 that no purpose took over are not taken any more.
+    for bad in [json!([]), json!(["a_later_one"]), json!(["basic"]), json!(["multilingual"]), json!("translation"), json!([1]), json!(null)] {
         let answer = ui.request("/set/data/usage_presets", Some(bad.clone()));
         assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
         assert_eq!(answer["result"]["data"], picked, "{bad}");
@@ -501,23 +504,85 @@ fn usage_presets_start_with_the_basic_one_and_keep_the_known_ids_in_order() {
 }
 
 #[test]
-fn an_update_from_a_version_without_usage_presets_shows_every_feature() {
-    // Settings saved by an earlier version: what the screens show stays as it was (#554, Q-15).
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "OVERLAY_VR_PANEL": true })), ..Setup::default() });
+fn the_usage_environment_starts_at_both_and_takes_one_of_three() {
+    // Where the app is used (#1569): VR, the desktop or both; saved at once.
+    let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/usage_presets"], json!(["all"]));
-    assert_eq!(snapshot["/get/data/overlay_vr_panel"], json!(true), "the VR panel keeps its saved value");
+    assert_eq!(snapshot["/get/data/usage_environment"], json!("both"));
+    for environment in ["vr", "desktop", "both", "desktop"] {
+        assert_eq!(ui.ok("/set/data/usage_environment", Some(json!(environment))), json!(environment));
+    }
+    for bad in [json!("headset"), json!(""), json!(["vr"]), json!(1), json!(null)] {
+        let answer = ui.request("/set/data/usage_environment", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+        assert_eq!(answer["result"]["data"], json!("desktop"), "{bad}");
+    }
+    assert_eq!(ui.ok("/get/data/usage_environment", None), json!("desktop"));
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["USAGE_PRESETS"], json!(["all"]));
+    assert_eq!(ui.saved()["USAGE_ENVIRONMENT"], json!("desktop"));
     ui.stop();
-    // A saved choice is kept, also when it is not the default.
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "USAGE_PRESETS": ["basic", "multilingual"] })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/usage_presets"], json!(["basic", "multilingual"]));
+    // A saved choice is kept; one this version does not know falls back to both.
+    let ui = Ui::with(Setup { saved: Some(json!({ "USAGE_PRESETS": ["voice_changer"], "USAGE_ENVIRONMENT": "vr" })), ..Setup::default() });
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/usage_environment"], json!("vr"));
+    assert_eq!(snapshot["/get/data/usage_presets"], json!(["voice_changer"]), "a file saved with the environment is not migrated");
     ui.stop();
-    // A saved mix of specific presets and "all" collapses to ["all"] (#1107).
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "USAGE_PRESETS": ["basic", "all"] })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/usage_presets"], json!(["all"]));
+    let ui = Ui::with(Setup { saved: Some(json!({ "USAGE_PRESETS": ["nonverbal"], "USAGE_ENVIRONMENT": "a_later_one" })), ..Setup::default() });
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/usage_environment"], json!("both"));
+    assert_eq!(snapshot["/get/data/usage_presets"], json!(["nonverbal"]));
     ui.stop();
+}
+
+/// What a start makes of the saved usage presets: `(USAGE_PRESETS, USAGE_ENVIRONMENT)` as the
+/// start-up answers them and as the file keeps them after.
+fn usage_after_start(setup: Setup) -> (Value, Value) {
+    let ui = Ui::with(setup);
+    let snapshot = ui.ready();
+    let answered = (snapshot["/get/data/usage_presets"].clone(), snapshot["/get/data/usage_environment"].clone());
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    assert_eq!((saved["USAGE_PRESETS"].clone(), saved["USAGE_ENVIRONMENT"].clone()), answered, "the file keeps what the start answered");
+    ui.stop();
+    answered
+}
+
+#[test]
+fn an_update_keeps_every_switch_and_page_its_usage_presets_showed() {
+    // The migration table of the design (usage-presets-review-2026-11-30.md, 4.1; decision ★5 (a)):
+    // each preset of #554 maps to purposes that show at least what it showed, in both environments.
+    let saved = |presets: Value| Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "USAGE_PRESETS": presets })), ..Setup::default() };
+    let both = json!("both");
+    let cases = [
+        (json!(["all"]), json!(["all"])),
+        (json!(["basic"]), json!(["translation"])),
+        (json!(["nonverbal"]), json!(["translation", "nonverbal"])),
+        (json!(["multilingual"]), json!(["translation", "nonverbal"])),
+        (json!(["voice_changer"]), json!(["translation", "voice_changer"])),
+        // Several: the union, each purpose once, in the purposes' order.
+        (json!(["nonverbal", "voice_changer"]), json!(["translation", "nonverbal", "voice_changer"])),
+        (json!(["basic", "multilingual"]), json!(["translation", "nonverbal"])),
+        // A mix with "all" is "all" (#1107).
+        (json!(["basic", "all"]), json!(["all"])),
+        // An id no version knew is left out; a list with none known keeps the new default.
+        (json!(["basic", "a_later_one"]), json!(["translation"])),
+        (json!(["a_later_one"]), json!(["translation"])),
+        (json!("basic"), json!(["translation"])),
+    ];
+    for (presets, migrated) in cases {
+        assert_eq!(usage_after_start(saved(presets.clone())), (migrated, both.clone()), "{presets}");
+    }
+    // Settings saved before the presets (#554, Q-15): everything stays in sight.
+    let older = Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "OVERLAY_VR_PANEL": true })), ..Setup::default() };
+    assert_eq!(usage_after_start(older), (json!(["all"]), both.clone()));
+    // An older version that opened a newer file kept its environment but saved its own presets:
+    // a retired id still maps, and the environment the user chose stays.
+    let downgraded = Setup { saved: Some(json!({ "USAGE_PRESETS": ["basic", "nonverbal"], "USAGE_ENVIRONMENT": "desktop" })), ..Setup::default() };
+    assert_eq!(usage_after_start(downgraded), (json!(["translation", "nonverbal"]), json!("desktop")));
+    // A new install, and a file that could not be read (moved aside, a new start): the defaults.
+    assert_eq!(usage_after_start(Setup::default()), (json!(["translation"]), both.clone()));
+    let unreadable = Setup { raw: Some("{not json".into()), ..Setup::default() };
+    assert_eq!(usage_after_start(unreadable), (json!(["translation"]), both));
 }
 
 #[test]

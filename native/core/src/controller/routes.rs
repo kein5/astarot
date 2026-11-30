@@ -295,6 +295,10 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
+    // Where the app is used (#1569): the usage presets' other axis.
+    b.get("/get/data/usage_environment", OPEN, keys::USAGE_ENVIRONMENT);
+    let environment = store(core, keys::USAGE_ENVIRONMENT, UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/usage_environment", OPEN, environment);
     b.get("/get/data/catalog_layout", OPEN, keys::CATALOG_LAYOUT);
     let layout = store(core, keys::CATALOG_LAYOUT, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/catalog_layout", OPEN, layout);
