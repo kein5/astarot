@@ -197,18 +197,18 @@ test("production realtime and message hooks preserve logs on polls and handle ca
     unsubscribe();
 });
 
-// The realtime recognition's store alone: what it sent, and what the next request answers.
+// The realtime recognition's store alone: what it sent, and whether the next command is sent.
 async function loadRealtime() {
     const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });
     const sent: string[] = [];
-    let answer: unknown = true;
+    let answer = true;
     const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
         "@store": { Atom_MessageLogs }, "./realtimeCaptionState": captions,
-        "../common/ipcClient.ts": { sendOrRequest: async (endpoint: string) => { sent.push(endpoint); return answer; } },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return answer; } },
     });
     // An answer as the receive routes hand it over.
     const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
-    return { asr: () => runtime.render(realtime.useRealtimeASR), sent, receive, answer: (value: unknown) => { answer = value; },
+    return { asr: () => runtime.render(realtime.useRealtimeASR), sent, receive, answer: (value: boolean) => { answer = value; },
         logs: () => runtime.store.get(Atom_MessageLogs).data,
         setLogs: (data: MessageLogRow[]) => { runtime.store.set(Atom_MessageLogs, { state: "ok", data }); } };
 }

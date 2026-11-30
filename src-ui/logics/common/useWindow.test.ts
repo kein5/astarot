@@ -291,7 +291,7 @@ test("of maximized reads that cross, the one asked for last has the last word", 
 const loadWindow = async (runtime: HookRuntime, appWindow: object, sent: unknown[], context: Record<string, unknown> = {}) =>
     loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => sent.push(args) }) },
+        "./ipcClient.ts": { sendCommand: (...args: unknown[]) => sent.push(args) },
         "@store": { ...windowState({ appWindow, ...context }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });

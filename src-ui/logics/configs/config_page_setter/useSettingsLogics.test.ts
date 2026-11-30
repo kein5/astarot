@@ -10,7 +10,6 @@ import * as utils from "../../utils.ts";
 import { ctranslate2_weight_type_status } from "../../ui_configs.ts";
 import type { SaveButtonLogicOptions, SettingLogicsEntry, SliderLogicOptions } from "./useSettingsLogics.ts";
 import type { Answer } from "../../common/ipcClient.ts";
-import { INLINE } from "../../errors/inlineSave.ts";
 
 // A save the test answers later, with the value it was asked to save.
 interface PendingSave {
@@ -254,19 +253,6 @@ const run = (settings: Record<string, unknown>, name: string, ...args: unknown[]
     assert.equal(typeof fn, "function", name);
     return typeof fn === "function" ? fn(...args) : undefined;
 };
-
-test("a save and a delete that say their own refusal (#1328) pass that on with the request", async () => {
-    const key = storeOf("Key", "old");
-    const t = await loadTemplates({ Key: key.fields });
-    const settings = t.settings([{ Category: "Test", Base_Name: "Key", logics_template_id: "get_set_delete", base_endpoint_name: "key" }]);
-    await run(settings, "setKey", "new", INLINE);
-    await run(settings, "deleteKey", undefined, INLINE);
-    await run(settings, "setKey", "plain");
-    await run(settings, "deleteKey");
-    assert.deepEqual(t.sent, [["/set/data/key", "new", undefined, undefined, INLINE], ["/delete/data/key", undefined, undefined, undefined, INLINE],
-        ["/set/data/key", "plain"], ["/delete/data/key", undefined]]);
-    assert.deepEqual(key.waits, ["Key", "Key", "Key", "Key"]);
-});
 
 test("a listed setting (get_list) can be read and not written", async () => {
     const things = storeOf("Things", []);

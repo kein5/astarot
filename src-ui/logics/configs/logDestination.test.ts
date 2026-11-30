@@ -455,7 +455,7 @@ test("LogDestinationContainer stops saying a path is wrong as soon as it is type
     assert.deepEqual([alerts(), input().props["aria-invalid"], env.sent], [[], undefined, []], "typing clears it; nothing is sent until Enter");
 });
 
-// A settings write answers false when its answer never came (useStdoutToPython.ts).
+// A settings write answers false when its answer never came (lineOf, inFlightRequests.ts).
 test("LogDestinationContainer keeps a path whose save got no answer, and says so under the row", async () => {
     const env = await mountDestinationRows({ setPathLogs: async () => false });
     const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
