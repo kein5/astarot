@@ -13,7 +13,7 @@ import {
     experimentalFeatureRequest,
 } from "../../../../../../logics/configs/experimentalFeatures.ts";
 import type { ExperimentalFeature, ExperimentalFeatureValues } from "../../../../../../logics/configs/experimentalFeatures.ts";
-import { ActionButtonContainer, SwitchContainer, DropdownMenuContainer } from "../_templates/Templates";
+import { ActionButtonContainer, SwitchContainer } from "../_templates/Templates";
 import { SectionLabelComponent } from "../_components";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
@@ -26,8 +26,6 @@ type ListProps = {
     setValues: (values: ExperimentalFeatureValues) => unknown;
     // The VR panel (VR UI), listed here with the features on trial (#554, Q-05).
     vrPanel?: VrPanelProps;
-    // The update channel (#466): Stable, the default, or Beta.
-    channel?: { current: Current; set: (channel: string) => unknown };
 };
 
 // The VR panel keeps its own saved switch (OVERLAY_VR_PANEL, /set/enable/overlay_vr_panel),
@@ -38,7 +36,7 @@ type VrPanelProps = { current: Current; toggle: () => unknown; resetLauncher: ()
 // off until the user turns it on here (Issue #361).
 export const ExperimentalFeatures = () => {
     const { currentIsEnabledOverlayVrPanel, toggleIsEnabledOverlayVrPanel } = useVr();
-    const { currentExperimentalFeatures, setExperimentalFeatures, currentReleaseChannel, setReleaseChannel } = useExperimentalFeatures();
+    const { currentExperimentalFeatures, setExperimentalFeatures } = useExperimentalFeatures();
     return (
         <ExperimentalFeatureList
             features={EXPERIMENTAL_FEATURES}
@@ -46,14 +44,13 @@ export const ExperimentalFeatures = () => {
             setValues={setExperimentalFeatures}
             vrPanel={{ current: currentIsEnabledOverlayVrPanel, toggle: toggleIsEnabledOverlayVrPanel,
                 resetLauncher: () => sendCommand("/run/vr_launcher_reset") }}
-            channel={{ current: currentReleaseChannel, set: setReleaseChannel }}
         />
     );
 };
 
 // The rows' general descriptions and the trial notice are hints here (#614, #1013). A sentence that
 // says what turning a feature on changes beyond it stays on screen.
-export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel, channel }: ListProps) => {
+export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel }: ListProps) => {
     const { t } = useI18n();
     return (
         <HintDescriptions>
@@ -62,7 +59,7 @@ export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel,
                 the heading's hint (#614, #1013). */}
             <SectionLabelComponent label={t("config_page.experimental_features.section_label")}
                 desc={t("config_page.experimental_features.notice")} />
-            {features.length === 0 && !vrPanel && !channel
+            {features.length === 0 && !vrPanel
                 ? <p className={styles.empty}>{t("config_page.experimental_features.empty")}</p>
                 : features.map(({ id }) => {
                     const enabled = isExperimentalFeatureEnabled(current.data, id);
@@ -87,31 +84,8 @@ export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel,
                     );
                 })}
             {vrPanel && <VrPanelItem {...vrPanel} />}
-            {channel && <ReleaseChannelItem {...channel} />}
         </div>
         </HintDescriptions>
-    );
-};
-
-// Which releases the in-app update offers (#466): Stable (the default) only the stable ones, Beta
-// the betas too. A channel set here stays; the app never goes back to an older version, so from
-// Beta back to Stable it waits for the next stable release.
-export const RELEASE_CHANNELS = ["stable", "beta"] as const;
-const ReleaseChannelItem = ({ current, set }: NonNullable<ListProps["channel"]>) => {
-    const { t } = useI18n();
-    const key = "config_page.experimental_features.items.release_channel";
-    const list = Object.fromEntries(RELEASE_CHANNELS.map(channel => [channel, t(`${key}.${channel}`)]));
-    return (
-        <DropdownMenuContainer
-            setting_id="experimental_features.release_channel"
-            dropdown_id="release_channel"
-            label={t(`${key}.label`)}
-            desc={t(`${key}.desc`)}
-            selected_id={current.data === "beta" ? "beta" : "stable"}
-            list={list}
-            selectFunction={(selected: { selected_id: string }) => set(selected.selected_id)}
-            state={current.state}
-        />
     );
 };
 
