@@ -255,6 +255,9 @@ fn start_run(
     {
         options.services.talk_ai.screen = std::sync::Arc::new(crate::portal_screencast::open_talk_screen);
     }
+    // The VR panel's page, which the app hands over when it makes the page (#1491).
+    let page: std::sync::Arc<dyn astarot_core::vr_overlay::surface::PanelSurface> = app.state::<crate::VrPanelPage>().0.clone();
+    options.services.vr.panel_surface = Some(page);
     let backend = Backend::start(options, sink);
     let host = app.state::<BackendHost>();
     let id = session.clone();
