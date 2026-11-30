@@ -107,7 +107,7 @@ test("the controller decides the narrow layout for a new UI size before the brow
         // Only what runs before the browser paints: the passive effects (useEffect) never run here.
         react: { ...runtime.api, useEffect: () => {}, startTransition: (update: () => void) => update() },
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
+        "./ipcClient.ts": { sendCommand() {} },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => appearance },
     });
@@ -146,7 +146,7 @@ test("the window is placed before it shows, and the UI does not move it afterwar
 const loadClosing = async (runtime: HookRuntime, appWindow: object, sent: unknown[]) =>
     loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
     "@tauri-apps/api/window": {},
-    "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => sent.push(endpoint) }) },
+    "./ipcClient.ts": { sendCommand: (endpoint: string) => sent.push(endpoint) },
     "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
     "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
 });
@@ -167,6 +167,7 @@ test("Alt+F4 and the close button share one shutdown before the window is destro
 
     let prevented = false;
     requested({ preventDefault: () => { prevented = true; } }); // Alt+F4
+    assert.deepEqual(sent, ["/run/shutdown"]);
     useWindow().asyncCloseApp(); // and the title bar button while it waits
     assert.equal(prevented, true);
     assert.deepEqual(sent, ["/run/shutdown"]);
@@ -211,7 +212,7 @@ test("the settings window saves its own place and closes alone", async context =
     };
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => sent.push(args) }) },
+        "./ipcClient.ts": { sendCommand: (...args: unknown[]) => sent.push(args) },
         "@store": { ...windowState({ appWindow, companion_hide: async () => { calls.push("tray"); } }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
