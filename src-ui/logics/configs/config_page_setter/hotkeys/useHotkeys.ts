@@ -11,7 +11,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { Window as AppWindow } from "@tauri-apps/api/window";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
-import { voiceActions } from "../../../voice/voiceActions.ts";
+import { voiceControls } from "../../../voice/useVoiceControls.ts";
 import { talkAiActions } from "../../../talk_ai/talkAiActions.ts";
 import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
 import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
@@ -294,21 +294,22 @@ export const useHotkeys = () => {
                 toggleTranscriptionReceive();
                 break;
             }
-            // The switches and the stop actions on the main page own these; see voiceActions.js.
+            // The same presses as the main page's switches and stop bar, with the state of the moment,
+            // whether the page is drawn or not (useVoiceControls.ts, #1329).
             case "stop_voice": {
-                voiceActions.stop?.();
+                voiceControls.pressStop();
                 break;
             }
             case "toggle_voice_mute": {
-                voiceActions.toggleMute?.();
+                voiceControls.toggleMute();
                 break;
             }
             case "toggle_tts": {
-                voiceActions.toggleTts?.();
+                voiceControls.toggleTts();
                 break;
             }
             case "toggle_rvc": {
-                voiceActions.toggleRvc?.();
+                voiceControls.toggleRvc();
                 break;
             }
             // Talk AI's (#1501): only an open conversation takes them, and none starts one.

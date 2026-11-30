@@ -4,7 +4,6 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, windowState } from "../../../logics/test/hookHarness.ts";
 import { flush } from "../../../logics/test/bridgeHarness.ts";
 import * as status from "../../../logics/companion/status.ts";
-import * as voice from "../../../logics/voice/voiceActions.ts";
 import * as switchBlocks from "../../../logics/main/switchBlocks.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import type { CompanionReport } from "../../../logics/companion/status.ts";
@@ -34,6 +33,8 @@ interface State {
     // What the core last said of Talk AI (#1501), and what the tray and the panel asked of it.
     talk: unknown;
     talkAsked: string[];
+    // The text to speech and voice changer switches as the logic works them out (useVoiceControls.ts).
+    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStarting: boolean }>;
 }
 
 async function setup(context: TestContext, { on = false }: { on?: boolean } = {}) {
@@ -42,7 +43,8 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
     const state: State = { on, ready: false, mic: { state: "ok", data: false }, request: null, setup: null, blocks: {}, notice: null,
         startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [],
         // Whether the app has a tray icon to put the main window away in.
-        tray: true, talk: null, talkAsked: [] };
+        tray: true, talk: null, talkAsked: [],
+        voice: { tts: { on: false, pending: false, known: true, serverStarting: false }, rvc: { on: false, pending: false, known: true, serverStarting: false } } };
     const store: { companion_hide?: () => Promise<void> } = {};
     const invoke = async (command: string, args?: InvokeArgs) => {
         calls.push([command, args]);
@@ -71,7 +73,8 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
             currentTranscriptionReceiveStatus: { state: "ok", data: false }, currentOcrCaptureStatus: { state: "ok", data: true },
             toggleTranscriptionSend: () => toggles.push("mic"), toggleTranslation: () => toggles.push("translation"),
             toggleTranscriptionReceive: () => toggles.push("listening"), toggleOcrCapture: () => toggles.push("ocr") }) },
-        "../../../logics/voice/voiceActions.ts": voice,
+        "../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => state.voice,
+            voiceControls: { toggleTts: () => toggles.push("tts"), toggleRvc: () => toggles.push("rvc") } },
         "../../../logics/common/useBackendStartup": { useBackendStartup: () => ({ startupState: state.startup }) },
         "../../../logics/transcription/useTranscriptionConsent": { useTranscriptionConsent: () => ({ request: state.request }) },
         "../../../logics/translation/useTranslationSetup": { useTranslationSetup: () => ({ request: state.setup }) },
@@ -160,12 +163,8 @@ test("turned on, it reports the switches and runs what the tray and the panel as
     const reported = s.published();
     assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
     assert.deepEqual(reported.ocr, { on: true, pending: false, blocked: false });
-    voice.voiceActions.toggleTts = () => s.toggles.push("tts");
-    voice.voiceActions.toggleRvc = () => s.toggles.push("rvc");
-    context.onTestFinished(() => { voice.voiceActions.toggleTts = null; voice.voiceActions.toggleRvc = null; });
-    // The main page publishes what its TTS switch shows; the tray and the handle get the same.
-    voice.voiceSwitchStates.publish({ tts: { on: true, pending: false }, rvc: { on: false, pending: false } });
-    context.onTestFinished(() => voice.voiceSwitchStates.publish({ tts: { on: false, pending: false }, rvc: { on: false, pending: false } }));
+    // The logic works out the TTS switch for the main page; the tray and the handle get the same (#1329).
+    s.state.voice = { ...s.state.voice, tts: { ...s.state.voice.tts, on: true } };
     await s.render();
     assert.deepEqual(s.published().tts, { on: true, pending: false, blocked: false });
     s.state.queue.push("toggle_mic", "toggle_translation", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc", "unknown");

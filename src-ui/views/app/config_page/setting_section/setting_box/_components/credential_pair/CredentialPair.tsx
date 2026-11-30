@@ -6,7 +6,7 @@ import type { DraftState, DraftWriteValue } from "../../../../../../../logics/vo
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
 import { AuthKeyContainer, EntryWithSaveButtonContainer } from "../../_templates/Templates";
 import { useHintDescriptions } from "../hint/Hint";
-import { resolveErrorText } from "../../../../../../../logics/errors/errorText.ts";
+import { saveFailureText } from "../../../../../../../logics/configs/saveMachine.ts";
 import { INLINE } from "../../../../../../../logics/errors/inlineSave.ts";
 import * as styles from "./CredentialPair.css.ts";
 
@@ -34,9 +34,6 @@ export interface CredentialPairProps<B extends string> {
 
 const isCredential = (value: DraftWriteValue<Credential>): value is Credential =>
     typeof value === "object" && value !== null && typeof value.url === "string" && typeof value.auth_key === "string";
-
-// The value of a field as the form saves it: the record the backend answered, or a copy of it.
-const isAnswer = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 
 export const CredentialPair = <B extends string>({ settings, base, provider, section, keepUrlDescription = false }: CredentialPairProps<B>) => {
     const { t } = useI18n();
@@ -71,11 +68,9 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
         }
         // The refusal of this save is said under the pair, not as a notice too (#1328).
         const response = await asyncStdoutToPython(endpoint, data, undefined, undefined, INLINE);
-        const reply = typeof response === "object" && response !== null ? response : null;
-        if (reply?.status !== 200) {
-            updateError((isAnswer(reply?.result) ? reply.result.error_code : undefined) || "save_unconfirmed");
-            return response;
-        }
+        const reply = typeof response === "object" ? response : null;
+        // A refusal is the form's failed save (saveMachine.ts), said under the pair below.
+        if (reply?.status !== 200) return response;
         if (enteredKey.current === submittedKey) enteredKey.current = null;
         // Object.assign copies what a spread copies, from any value.
         const canonical: Readonly<Record<string, unknown>> = pairChanged ? Object.assign({}, reply.result) : {
@@ -118,8 +113,9 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
         onRevert: () => { enteredKey.current = null; form.discard(); },
         remove_border_bottom: true,
     });
-    // A save the core refused, said under the pair in the words of its code.
-    const problem = form.saveState === "save_failed" && typeof error === "string" ? resolveErrorText(t, error, "setting") : null;
+    // A save the core refused, said under the pair in the words of its code, or one not sent or not
+    // answered in time, as every form says it (saveMachine.ts).
+    const problem = saveFailureText(t, form.failure);
     // On a page that keeps descriptions out of sight (#614) the URL's description is its hint,
     // and the warning about plain HTTP on the LAN stays under the label as a warning.
     const urlDescription = t(`config_page.${section}.${provider}_url.desc`);

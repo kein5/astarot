@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@useI18n";
 import { windowContext, useStore_NotificationStatus, useStore_SwitchBlocks } from "@store";
@@ -11,7 +11,7 @@ import { useTranslationSetup } from "../../../logics/translation/useTranslationS
 import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
 import { companionReport, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
-import { voiceActions, voiceSwitchStates, type VoiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
+import { useVoiceControls, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
@@ -51,12 +51,10 @@ export const CompanionController = () => {
     const { showNotification_Error } = useNotificationStatus();
     const talkAi = companionTalkAi(useTalkAiSession().view.status);
     const talkAiKey = JSON.stringify(talkAi);
-    // The TTS and voice changer switches, as the main page's own switches work them out.
-    const [voiceStates, setVoiceStates] = useState<VoiceSwitchStates>(voiceSwitchStates.get());
-    useEffect(() => {
-        setVoiceStates(voiceSwitchStates.get());
-        return voiceSwitchStates.subscribe(() => setVoiceStates(voiceSwitchStates.get()));
-    }, []);
+    // The TTS and voice changer switches, as the logic works them out for the main page too
+    // (useVoiceControls.ts, #1329). Each stays the same object while it reads the same.
+    const { tts, rvc } = useVoiceControls();
+    const voiceStates = { tts, rvc };
 
     // The block a feature's main switch shows now (logics/main/switchBlocks.ts), if any.
     const blockOf = (feature: Feature) => {
@@ -134,7 +132,7 @@ export const CompanionController = () => {
             for (const action of actions ?? []) {
                 const feature = typeof action === "string" && action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
                 const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
-                const ran = runAction(action, { ...latest.current.main, toggleTts: voiceActions.toggleTts, toggleRvc: voiceActions.toggleRvc,
+                const ran = runAction(action, { ...latest.current.main, toggleTts: voiceControls.toggleTts, toggleRvc: voiceControls.toggleRvc,
                     setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
                     setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), setTurns: turns => latest.current.setTrayCompanionRotation(turns),
                     refuse: latest.current.refuse,
@@ -152,10 +150,10 @@ export const CompanionController = () => {
         currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;
     useEffect(() => {
         invoke("companion_publish", { report: companionReport({
-            mic, translation, listening, ocr, tts: voiceStates.tts, rvc: voiceStates.rvc, blocked, talkAi, t,
+            mic, translation, listening, ocr, tts, rvc, blocked, talkAi, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, voiceStates, blockedKey, talkAiKey, i18n.language, t]);
+        ocr?.data, ocr?.state, tts, rvc, blockedKey, talkAiKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

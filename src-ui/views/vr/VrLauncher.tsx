@@ -9,7 +9,7 @@ import { useStore_MicCaptureWaiting, useStore_SwitchBlocks, useStore_VrVoiceCont
 import { activeSwitchBlock } from "../../logics/main/switchBlocks";
 import { micWaitSystem } from "../../logics/transcription/micCaptureWait";
 import { sendToMain } from "../../logics/common/vrPanelSend";
-import type { VoiceStopState } from "../../logics/voice/voiceActions";
+import type { VoiceStopState } from "../../logics/voice/useVoiceControls.ts";
 import type { SwitchBlock, SwitchBlockId, SwitchStatus } from "../../logics/main/switchBlocks";
 import TranslationSvg from "@images/translation.svg?react";
 import MicSvg from "@images/mic.svg?react";

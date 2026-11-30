@@ -190,7 +190,7 @@ async function setup() {
         "@tauri-apps/api/event": { listen },
         "@useI18n": { useI18n: () => ({ t, i18n: { exists: (key: string) => localeAt(english, key) !== undefined } }) },
         "../../useExperimentalFeature.ts": { useExperimentalFeature: (id: string) => id === "saved_phrases" && state.savedPhrasesOn },
-        "../../../voice/voiceActions.ts": { voiceActions: Object.fromEntries(["stop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../../voice/useVoiceControls.ts": { voiceControls: Object.fromEntries(["pressStop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
         "../../../talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn"].map(name => [name, () => state.actions.push(`talk_ai:${name}`)])) },
         [HOT_DEPENDENCY]: hot,
     };
@@ -766,7 +766,7 @@ test("the voice hotkeys press the controls the main window published", async () 
         for (const callback of state.handlers) callback({ payload: { id } });
         await flush();
     }
-    assert.deepEqual(state.actions, ["stop", "toggleMute", "toggleTts", "toggleRvc"]);
+    assert.deepEqual(state.actions, ["pressStop", "toggleMute", "toggleTts", "toggleRvc"]);
 });
 
 // #1501: Talk AI's hotkeys act on the open conversation through the session's handlers; none starts one.

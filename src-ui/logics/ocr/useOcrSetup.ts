@@ -4,15 +4,44 @@ import { createDomainStore } from "../state/createDomainStore.ts";
 const isFocusable = (element: Element): element is Element & HTMLOrSVGElement =>
     "focus" in element && typeof element.focus === "function";
 
+// A model the dialog waits for, and the job it had when the wait began (#1332): only a newer job
+// says how its download went, so a download that failed or was stopped before does not end the wait.
+export interface OcrWait {
+    readonly id: string;
+    readonly before: string | null;
+}
+
 export interface OcrSetup {
     open: boolean;
     show: () => void;
     setOpen: (open: boolean) => void;
     // The models a download was started for from the dialog (#1241): once all of them are here,
     // chat reading is turned on. null while none was started.
-    waiting: readonly string[] | null;
-    setWaiting: (waiting: readonly string[] | null) => void;
+    waiting: readonly OcrWait[] | null;
+    setWaiting: (waiting: readonly OcrWait[] | null) => void;
 }
+
+// A download's job as far as the wait reads it (useModelDownloads).
+type WaitedJob = { readonly job_id?: string; readonly phase?: string } | undefined;
+const newerJob = (wait: OcrWait, jobs: Readonly<Record<string, WaitedJob>>): WaitedJob => {
+    const job = jobs[wait.id];
+    return job?.job_id && job.job_id !== wait.before ? job : undefined;
+};
+// What the wait has come to: every model is here ("arrived": not missing, or its new download is
+// ready), one of the downloads it started failed or was stopped ("abandoned"; its card says why),
+// or neither yet (null).
+export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, jobs: Readonly<Record<string, WaitedJob>>,
+    missing: readonly string[]): "arrived" | "abandoned" | null => {
+    if (!waiting) return null;
+    if (waiting.every(wait => !missing.includes(wait.id) || newerJob(wait, jobs)?.phase === "ready")) return "arrived";
+    if (waiting.some(wait => ["failed", "cancelled"].includes(String(newerJob(wait, jobs)?.phase)))) return "abandoned";
+    return null;
+};
+// The wait for the models missing now, as a download is started: a model already waited for keeps
+// the job it had when the wait began.
+export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null,
+    jobs: Readonly<Record<string, WaitedJob>>): readonly OcrWait[] | null => missing.length === 0 ? null
+    : missing.map(id => waiting?.find(wait => wait.id === id) ?? { id, before: jobs[id]?.job_id ?? null });
 
 // Main-window only. Raised when the user turns chat reading on and the models for
 // its language are missing. The dialog it opens offers them, each with its review

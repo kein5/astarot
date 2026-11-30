@@ -35,6 +35,10 @@
     "reason": "The retry button is drawn only during a sync error; otherwise its ref is null and nothing is focused.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:158:13 syncError -> true"
   },
+  "13bpzlfq5jl": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:156:23 ?. -> ."
+  },
   "13nn0osfrhi": {
     "reason": "The two loops before it remove every static and generated route from the map, so this loop never runs.",
     "where": "src-ui/logics/useReceiveRoutes.ts:907:49 { mergedList.push(remaining); } -> {}"
@@ -50,6 +54,10 @@
   "145cbdox73o": {
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:345:8 [] -> [\"Stryker was here!\"]"
+  },
+  "1460sgpeu5e": {
+    "reason": "No save waits once the saved value went away or the form was put back, and the draft is not dirty then, so the one commit a left-over again flag asks for after the next save finds nothing to send.",
+    "where": "src-ui/logics/voice/useSettingsDraft.tsx:148:126 false -> true"
   },
   "14l9hc3i7dq": {
     "reason": "The dependencies are constant either way, so the clean-up runs once, when the window closes.",
@@ -86,6 +94,10 @@
   "18j6ooz56a9": {
     "reason": "A fourth recipient's choices are disabled in the add list, so no click or Enter reaches this check.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:236:17 next.length > 3 -> false"
+  },
+  "18y716po8ph": {
+    "reason": "A dependency list of one constant never changes, as the empty list does: the watch starts once and stops on unmount either way.",
+    "where": "src-ui/views/app/_app_controllers/VoiceSwitchNoticesController.tsx:8:47 [] -> [\"Stryker was here!\"]"
   },
   "18zxk16j0xv": {
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
@@ -170,6 +182,10 @@
   "1ddc8odmey": {
     "reason": "A region is an object, null or undefined (its type), and for null or undefined every side falls back to the full region's either way.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:18:30 typeof region === \"object\" -> true"
+  },
+  "1dgfvsmd4x9": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:155:76 ?. -> ."
   },
   "1dyimpq44q2": {
     "reason": "useId gives a dialog one id for as long as it is drawn, so the ids made from it never need making again.",
@@ -370,6 +386,10 @@
   "1sbns8owryj": {
     "reason": "Only the order of the route table changes (the static routes come after the generated ones, each still once with its receiver), and the routes are looked up by endpoint.",
     "where": "src-ui/logics/useReceiveRoutes.ts:892:21 { mergedList.push(merged); mergedMap.delete(item.endpoint);… -> {}"
+  },
+  "1sezt1gemab": {
+    "reason": "The error only ends the save as unconfirmed (its catch); its words are never shown or logged.",
+    "where": "src-ui/logics/voice/useSettingsDraft.tsx:165:78 \"There is no draft to save.\" -> \"\""
   },
   "1sgheu6hzfg": {
     "reason": "Only the order of the route table changes (the static routes come after the generated ones, each still once with its receiver), and the routes are looked up by endpoint.",
@@ -599,6 +619,10 @@
     "reason": "In the engine list only the user's own Whisper server has an address, and its base is CustomWhisper, so either half of the check picks the same engine.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/transcription/Transcription.tsx:328:5 engine.has_url === true && engine.base === \"CustomWhisper\" -> (engine.has_url === true || engine.base === \"CustomWhisper\")"
   },
+  "2dyjnb2xzvo": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:155:93 ?. -> ."
+  },
   "2e4e7sbhs1t": {
     "reason": "choiceDisabled runs only for a drawn list, which is drawn only while the selectable list is an array.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:266:65 ?. -> ."
@@ -719,6 +743,10 @@
     "reason": "matches() reads only the type of each default, so any string works.",
     "where": "src-ui/logics/common/initializationFields.ts:60:66 \"\" -> \"Stryker was here!\""
   },
+  "7aog9ys00": {
+    "reason": "No save waits once the saved value went away or the form was put back, and the draft is not dirty then, so the one commit a left-over again flag asks for after the next save finds nothing to send.",
+    "where": "src-ui/logics/voice/useSettingsDraft.tsx:136:29 false -> true"
+  },
   "7v247qiyl0": {
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:397:8 [] -> [\"Stryker was here!\"]"
@@ -730,6 +758,10 @@
   "89lc90xp9u": {
     "reason": "rejectExpectedExit removes only the expected exits of the answer's own endpoint, and expectBackendExit makes them only for shutdown and the updates, so another failed answer removes nothing.",
     "where": "src-ui/logics/useReceiveRoutes.ts:485:32 isBackendUpdate(endpoint) || endpoint === \"/run/shutdown\" -> true"
+  },
+  "8dovv340ij": {
+    "reason": "The tracker is made once for the form's life (useState), so the effect that disposes it runs once either way.",
+    "where": "src-ui/logics/configs/useSaveMachine.ts:16:46 [tracker] -> []"
   },
   "9kvul0o75j": {
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
@@ -782,6 +814,10 @@
   "d2l8awqrmx": {
     "reason": "After disposal the old owner fails isCurrent and no listener is current, so nothing reads what this pause resets; the next registration, or a reconnect timer left running, pauses for itself first.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:105:5 pauseShortcuts(); -> ;"
+  },
+  "d4u3dfszrg": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:156:12 ?. -> ."
   },
   "d6gn3xaczg": {
     "reason": "flow is not nullish here: the check before it returned for that.",
@@ -899,6 +935,10 @@
     "reason": "The effect's dependencies are a constant list either way, so it runs once, when the editor is first drawn.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/vr/Vr.tsx:201:100 [] -> [\"Stryker was here!\"]"
   },
+  "kwokrdxw5a": {
+    "reason": "logDirectoryErrorKey takes any code it does not know, the empty one too, as log_directory_invalid, so the fallback code and an empty one give the same words.",
+    "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/AdvancedSettings.tsx:253:97 \"log_directory_invalid\" -> \"\""
+  },
   "l62kc16xjp": {
     "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
     "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> false"
@@ -914,6 +954,10 @@
   "lpw8zq5jmt": {
     "reason": "Only digits reach this point and an empty value has returned already, so the number is never NaN.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:106:13 !Number.isNaN(num) -> true"
+  },
+  "mf06uf2ue0": {
+    "reason": "editedSince is read only while a save waits, and sending a save sets it to false, so its value in the idle machine is never read.",
+    "where": "src-ui/logics/configs/saveMachine.ts:53:76 false -> true"
   },
   "mjkmljnn5n": {
     "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",

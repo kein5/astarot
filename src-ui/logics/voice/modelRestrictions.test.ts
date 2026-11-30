@@ -64,6 +64,8 @@ async function dialog(context: TestContext, entry: object, state: object = { job
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": {},
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
+        // What follows a download is the workflow's (downloadWorkflow.test.ts).
+        "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },
         "../../../../../../logics/voice/modelHardwareAdvice": { modelAdvice: () => ({}) },
         "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../../../../../../logics/voice/modelHardwareWarning": modelHardwareWarning,

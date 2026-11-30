@@ -88,9 +88,12 @@ export interface PendingModelRequest {
     readonly job_id: unknown;
 }
 
-// The phases of a download under way, which the state is asked for while one lasts.
-const ACTIVE_PHASES: readonly string[] = ["queued", "downloading", "verifying", "cancelling"];
-const isActive = (job: ModelDownloadJob) => ACTIVE_PHASES.some(phase => phase === job.phase);
+// The phases of a download under way, which the state is asked for while one lasts. The catalogs'
+// pages and the download workflow read the same (#1332).
+export const ACTIVE_DOWNLOAD_PHASES: readonly string[] = ["queued", "downloading", "verifying", "cancelling"];
+export const isActiveDownload = (job: Pick<ModelDownloadJob, "phase"> | null | undefined) =>
+    ACTIVE_DOWNLOAD_PHASES.some(phase => phase === job?.phase);
+const isActive = isActiveDownload;
 
 export const modelDownloads = createDomainStore<{
     catalog: ModelDownloadCatalog | null; state: ModelDownloadState; error: string | null; pending: PendingModelRequest[] | null;
