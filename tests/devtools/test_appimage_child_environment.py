@@ -30,6 +30,8 @@ SITES = {
     # speech.cpp's and llama.cpp's servers and their listings: `astarot-server-runner`'s `command`,
     # which `astarot-speech-server` and `astarot-llama-server` both use (#1478).
     "native/server-runner/src/start.rs": "appimage::restore_host_environment(",
+    # In-app VOICEVOX's worker (ADR-019), measuring and reading aloud.
+    "native/tts/src/in_app_voicevox.rs": "appimage::restore_host_environment(",
     "native/voice-conversion/src/runtime.rs": "appimage::restore_host_environment(",
     "native/voice-conversion/src/worker.rs": "appimage::restore_host_environment(",
     "src-tauri/src/portal_screencast.rs": "appimage::restore_host_environment(",
