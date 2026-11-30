@@ -1,5 +1,6 @@
 import * as styles from "./SidebarSection.css.ts";
 import { useEffect, useState } from "react";
+import type { ReactElement } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
 import {
@@ -33,6 +34,7 @@ import { isExperimentalFeatureEnabled } from "../../../../logics/configs/experim
 import { isTabShown, pickedPresets } from "../../../../logics/configs/usagePresets.ts";
 import { UsagePresetSelector } from "./usage_presets/UsagePresetSelector.tsx";
 import type { SettingsMenuGroup } from "../../../../logics/configs/settingsMenu.ts";
+import { isSettingsPageId, type SettingsPageId } from "../../../../logics/catalog/index.ts";
 import { Tooltip } from "../../../common_components/tooltip/Tooltip";
 
 // Keyboard focus expands the rail; focus from a click or from opening the page does
@@ -104,28 +106,29 @@ type TabIconProps = {
     className?: string;
 };
 
-export const TabIcon = ({ tab_id, className }: TabIconProps) => {
-    switch (tab_id) {
-        case "tts": return <TtsSpeakerSvg className={className} />;
-        case "rvc": return <VoiceConversionSvg className={className} />;
-        case "device": return <MicSvg className={className} />;
-        case "appearance": return <AppearanceSvg className={clsx(className, styles.mui_icon)} />;
-        case "translation": return <TranslationSvg className={className} />;
-        case "transcription": return <GraphicEqSvg className={clsx(className, styles.mui_icon)} />;
-        case "vrchat": return <ChatTranscribeSvg className={clsx(className, styles.mui_icon, styles.ocr_icon)} />;
-        case "ocr": return <DocumentScannerSvg className={clsx(className, styles.mui_icon)} />;
-        case "talk_ai": return <TalkAiSvg className={clsx(className, styles.mui_icon)} />;
-        case "vr": return <HMDSvg className={clsx(className, styles.mui_icon)} />;
-        case "hotkeys": return <KeyboardAltSvg className={clsx(className, styles.mui_icon)} />;
-        // The saved phrases (#445) are sent as the main screen's send button sends.
-        case "saved_phrases": return <SendMessageSvg className={className} />;
-        case "advanced_settings": return <CodeBlocksSvg className={clsx(className, styles.mui_icon)} />;
-        case "experimental_features": return <ScienceSvg className={clsx(className, styles.mui_icon)} />;
-        case "updater": return <RefreshSvg className={clsx(className, styles.updater_icon)} />;
-        case "about_vrct": return <img alt="" src={vrct_vox_icon} className={clsx(className, styles.about_vrct_icon)} />;
-        default: return null;
-    }
+// Each page's icon (the catalog's pages, logics/catalog/settingsPages.ts); a page the catalog adds
+// does not compile until it has one.
+const TAB_ICONS: Readonly<Record<SettingsPageId, (className: string | undefined) => ReactElement>> = {
+    tts: className => <TtsSpeakerSvg className={className} />,
+    rvc: className => <VoiceConversionSvg className={className} />,
+    device: className => <MicSvg className={className} />,
+    appearance: className => <AppearanceSvg className={clsx(className, styles.mui_icon)} />,
+    translation: className => <TranslationSvg className={className} />,
+    transcription: className => <GraphicEqSvg className={clsx(className, styles.mui_icon)} />,
+    vrchat: className => <ChatTranscribeSvg className={clsx(className, styles.mui_icon, styles.ocr_icon)} />,
+    ocr: className => <DocumentScannerSvg className={clsx(className, styles.mui_icon)} />,
+    talk_ai: className => <TalkAiSvg className={clsx(className, styles.mui_icon)} />,
+    vr: className => <HMDSvg className={clsx(className, styles.mui_icon)} />,
+    hotkeys: className => <KeyboardAltSvg className={clsx(className, styles.mui_icon)} />,
+    // The saved phrases (#445) are sent as the main screen's send button sends.
+    saved_phrases: className => <SendMessageSvg className={className} />,
+    advanced_settings: className => <CodeBlocksSvg className={clsx(className, styles.mui_icon)} />,
+    experimental_features: className => <ScienceSvg className={clsx(className, styles.mui_icon)} />,
+    updater: className => <RefreshSvg className={clsx(className, styles.updater_icon)} />,
+    about_vrct: className => <img alt="" src={vrct_vox_icon} className={clsx(className, styles.about_vrct_icon)} />,
 };
+
+export const TabIcon = ({ tab_id, className }: TabIconProps) => isSettingsPageId(tab_id) ? TAB_ICONS[tab_id](className) : null;
 
 // One group of the menu: its heading, then its pages. The icon rail has no room for the
 // heading's words; a thin rule stands for it there, and the group keeps its name for

@@ -35,6 +35,7 @@ import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
+import { SPEECH_KINDS } from "../../../../../../logics/catalog/index.ts";
 
 // Why the Apply of a ready download waits: the page is busy, or the field it writes was edited.
 export type DownloadBlock = false | "busy" | "edited";
@@ -279,7 +280,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const [assigning, setAssigning] = useState<SourceAsk | null>(null);
     const shared = sharedReserve !== undefined, reserve = shared ? sharedReserve : ownReserve;
     const [, setNow] = useState(Date.now());
-    const ttsTargets = targets.filter(target => ['japanese', 'multilingual'].includes(target));
+    const ttsTargets = targets.filter(target => SPEECH_KINDS.some(kind => kind === target));
     const hasTTS = ttsTargets.length > 0;
     const section = useRef<HTMLElement>(null);
     const { dialog, close: closeDialog } = useConsentDialog(!!selected, section);

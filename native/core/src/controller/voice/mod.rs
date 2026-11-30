@@ -469,6 +469,12 @@ impl Voice {
         ok(self.route_status())
     }
 
+    /// Whether direct voice goes to the chosen output device (Windows) rather than the managed
+    /// route: `output_route` of the direct voice state.
+    pub(crate) fn output_route_is_device(&self) -> bool {
+        self.windows
+    }
+
     fn direct_state(&self) -> Value {
         let health = self.direct.health();
         // The conversion's errors are not kept elsewhere: log each new monitor code once.
@@ -484,7 +490,7 @@ impl Voice {
         let mut state = health.to_json();
         let settings = self.core().map(|core| core.config().read_json(DIRECT_KEY)).unwrap_or(Value::Null);
         state.insert("settings".into(), settings);
-        state.insert("output_route".into(), json!(if self.windows { "device" } else { "managed" }));
+        state.insert("output_route".into(), json!(if self.output_route_is_device() { "device" } else { "managed" }));
         if self.seed_vc_moved.load(Ordering::SeqCst) {
             state.insert("notice".into(), json!("seed_vc_moved_to_rvc"));
         }

@@ -5,13 +5,14 @@ import { VcRuntimeSetup } from "../advanced_settings/VcRuntimeSetup";
 import { catalogHeading } from "../advanced_settings/catalogHeading";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
+import { TRANSLATION_LLM_RUNTIMES } from "../../../../../../logics/catalog/index.ts";
 
 // llama.cpp's server, which runs a translation LLM such as TranslateGemma (ADR-015). The app does
 // not ship it: its Vulkan build, which runs on the GPU or the CPU, is fetched from llama.cpp's
 // GitHub release after the user's consent, through the same runtime setup as the GPU builds of
 // ONNX Runtime. Only that build is offered (decision 5 of the LLM runtime plan). Where the
 // backend does not offer it (another platform), this renders nothing.
-export const LLAMACPP_RUNTIMES = ["llamacpp-vulkan"];
+export const LLAMACPP_RUNTIMES = TRANSLATION_LLM_RUNTIMES;
 
 // onInstalled: called when a build comes or goes, so the catalog asks again which entries can run.
 export interface TranslationLlamaRuntimesProps {

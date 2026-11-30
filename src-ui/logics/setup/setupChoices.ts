@@ -5,14 +5,16 @@
 import { catalogFamilies, firstVariant } from "../voice/modelCatalog";
 import type { SetupCatalog, SetupEntry } from "./firstRunSetup.ts";
 import type { SwitchBlockId } from "../main/switchBlocks";
+import { SPEECH_KINDS } from "../catalog/index.ts";
 
 // The choice that installs nothing for a feature.
 export const SKIP = "skip";
 
 export type SetupFeature = "recognition" | "translation" | "speech";
 
-// The text-to-speech models the setup offers, by the speech server's profile they go to.
-export const SPEECH_TARGETS = ["japanese", "multilingual"] as const;
+// The text-to-speech models the setup offers, by the speech server's profile they go to (the
+// catalog, logics/catalog/modelKinds.ts).
+export const SPEECH_TARGETS = SPEECH_KINDS;
 
 // The UI language's primary subtag ("ja-JP" → "ja").
 const primary = (language: unknown): string => typeof language === "string" ? language.split(/[-_]/)[0].toLowerCase() : "";

@@ -2680,6 +2680,11 @@
       "endpoint": "/get/data/gpu_memory",
       "wait_for_init": false,
       "immediate": false
+    },
+    {
+      "endpoint": "/get/data/feature_readiness",
+      "wait_for_init": false,
+      "immediate": false
     }
   ],
   "notifications": [

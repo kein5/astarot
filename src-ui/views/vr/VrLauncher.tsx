@@ -53,7 +53,7 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
     const intro = currentVrPanelLauncherIntro.data;
     const is_log_lost = windows.log && currentVrPanelLogOutOfView.data === true;
     const is_locked = currentIsOpenedConfigPage.data === true;
-    // The same blocks as the main window's switches, worked out there (SwitchBlocksController).
+    // The same blocks as the main window's switches: the core's answer (useSwitchBlocks.ts).
     const { currentSwitchBlocks } = useStore_SwitchBlocks();
     const blockOf = (id: SwitchBlockId, state: SwitchStatus) => activeSwitchBlock(currentSwitchBlocks.data, id, state);
     // Mic input's microphone waits to open, perhaps on Windows' question on the desktop (#1300).

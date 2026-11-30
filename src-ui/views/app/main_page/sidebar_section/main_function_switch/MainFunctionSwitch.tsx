@@ -10,6 +10,7 @@ import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts"
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
 import { activeSwitchBlock } from "../../../../../logics/main/switchBlocks";
+import { featureSwitch } from "../../../../../logics/catalog/index.ts";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady } from "@logics_common";
 import { useIsStartingUp } from "../../startupContext";
@@ -145,8 +146,10 @@ export const MainFunctionSwitch = () => {
                 const ready = currentIsBackendReady.data === true;
                 const block = ready ? activeSwitchBlock(blocks, item.switch_id, item.currentState) : undefined;
                 const blockedReason = block ? switchBlockText(block, t) : null;
-                // The icon leads to the place the switch needs now, otherwise to its settings.
-                const destination = block?.action ?? SETTINGS_DESTINATION[item.switch_id];
+                // The icon leads to the place the switch needs now, otherwise to its settings: the
+                // translator list for translation, the feature's page for the others (the catalog,
+                // logics/catalog/features.ts).
+                const destination: SwitchBlockAction = block?.action ?? featureSwitch(item.switch_id).settings;
                 return <SwitchRow
                     key={item.switch_id}
                     switch_id={item.switch_id}
@@ -199,18 +202,6 @@ export const MoreFeaturesButton = ({ count, expanded, onToggle }: { count: numbe
             </Button>
         </Tooltip>
     );
-};
-
-// Where each feature's icon leads when nothing is missing: the translator list for translation,
-// the feature's settings page for the others. A missing setup sends the icon to the place that
-// provides it instead (switchBlocks.ts).
-export const SETTINGS_DESTINATION: Record<SwitchBlockId, SwitchBlockAction> = {
-    translation: "translator",
-    transcription_send: "transcription",
-    transcription_receive: "transcription",
-    ocr: "ocr",
-    tts: "tts",
-    rvc: "rvc",
 };
 
 // Why a switch cannot be turned on yet, in words: its reason, or everything it misses when more

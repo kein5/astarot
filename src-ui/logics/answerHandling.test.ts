@@ -528,7 +528,7 @@ test("a stopped backend settles every request still waiting", async () => {
         call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
         call("useVoiceAudition.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
         call("useTalkAiSession.backendStopped"), call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"),
-        call("useRealtimeASR.backendStopped")]);
+        call("useRealtimeASR.backendStopped"), call("useSwitchBlocks.backendStopped")]);
 });
 
 // A feature's state: its hook's values, or, for a domain that keeps its own polls (state/, #1326),

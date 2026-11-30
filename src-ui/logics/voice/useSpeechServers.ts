@@ -4,11 +4,13 @@ import { sameValue } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { voice } from "./useVoice.ts";
 import type { AsrProfile } from "../main/setupNeeds.ts";
+import type { SpeechServerProfile } from "../catalog/index.ts";
 
 // The speech server replies of the core, as far as this hook reads them. They are not checked
 // here, but for the state rows below; the settings pages read the other fields.
 
-export type SpeechProfile = "japanese" | "multilingual" | "asr";
+// The catalog's (logics/catalog/modelKinds.ts).
+export type SpeechProfile = SpeechServerProfile;
 // A server the state lists: one for each settings profile, and Listening's own recognition server
 // (#1242), which runs the asr profile's settings with Listening's model and has no profile of its own.
 export type SpeechServerName = SpeechProfile | "asr_listening";

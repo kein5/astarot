@@ -18,12 +18,13 @@
 //
 // No hooks here: the settings menu, the main switches and their tests read the same helpers.
 
+import { FEATURE_SWITCH_IDS, SETTINGS_PAGES } from "../catalog/index.ts";
 import { SETTINGS_MENU_TABS } from "./settingsMenu.ts";
 
 export type UsagePreset = { readonly id: string; readonly switches: readonly string[]; readonly tabs: readonly string[] };
 
-// The main page's switches, in their order (MainFunctionSwitch.tsx).
-export const MAIN_SWITCHES: readonly string[] = Object.freeze(["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"]);
+// The main page's switches, in their order (the catalog, logics/catalog/features.ts).
+export const MAIN_SWITCHES: readonly string[] = FEATURE_SWITCH_IDS;
 
 export const USAGE_PRESETS: readonly UsagePreset[] = Object.freeze([
     // Your own voice, recognized and translated, to the captions and the chatbox.
@@ -50,10 +51,8 @@ export const ALL_PRESET_ID = "all";
 
 // Shown whatever the presets: the design, the hotkeys and the app's own pages, Talk AI (#388), and a
 // page the user added by turning its experimental feature on (settingsMenu.ts, FEATURE_TABS; off, it
-// is not shown): the saved phrases (#445). Talk AI was shown whatever the presets while it was an
-// experimental feature the user turned on; it graduated with no switch, and stays shown so that
-// nobody who used it loses its page.
-export const ALWAYS_SHOWN_TABS: readonly string[] = Object.freeze(["appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct", "talk_ai", "saved_phrases"]);
+// is not shown): the saved phrases (#445). The catalog marks them (`always`, logics/catalog/settingsPages.ts).
+export const ALWAYS_SHOWN_TABS: readonly string[] = Object.freeze(SETTINGS_PAGES.filter(page => page.always).map(page => page.id));
 
 // The presets as saved, in the table's order, or null while they are not known (before the
 // engine's first answer, or a value this version cannot read). Until then nothing is hidden.

@@ -35,6 +35,7 @@
     "/get/data/direct_voice_sources": "useVoice.updateDirectSources",
     "/get/data/direct_voice_state": "useVoice.updateDirectState",
     "/get/data/experimental_features": "useExperimentalFeatures.updateFromBackendExperimentalFeatures",
+    "/get/data/feature_readiness": "useSwitchBlocks.updateFeatureReadiness",
     "/get/data/first_run_setup": "useFirstRunSetup.updateNotice",
     "/get/data/font_family": "useAppearance.updateFromBackendSelectedFontFamily",
     "/get/data/foreground": "useMainFunction.restoreForeground",

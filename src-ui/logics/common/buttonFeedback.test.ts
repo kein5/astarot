@@ -14,6 +14,7 @@ import { speakerContinuations } from "./speakerNames.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
 import * as settingsWindowModule from "./settingsWindow.ts";
 import * as breakPointModule from "./breakPoint.ts";
+import * as catalogModule from "../catalog/index.ts";
 import { find, findIn, held, isInitializer, isUpdater, kitStandIns, loaded, refOf, typeScriptAware, unchecked, windowState } from "../test/hookHarness.ts";
 import type { Slot, TreeNode } from "../test/hookHarness.ts";
 import * as domainReceivers from "../state/domainReceivers.ts";
@@ -92,6 +93,8 @@ async function load<M>(path: string, runtime: LocalRuntime, imports: Record<stri
         // The settings window's helpers (#1236), as they are outside the app: the settings open in-page.
         if (/(^|\/)settingsWindow(\.ts)?$/.test(name)) return settingsWindowModule;
         if (/(^|\/)breakPoint(\.ts)?$/.test(name)) return breakPointModule;
+        // What the UI declares once (#1333), as it is.
+        if (/(^|\/)catalog\/index(\.ts)?$/.test(name)) return catalogModule;
         // A TypeScript view names its relative imports with their extension.
         const base = name.replace(/\.[jt]sx?$/, "");
         if (/^\.\.?\//.test(name) && base in dependencies) return dependencies[base];

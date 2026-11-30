@@ -14,6 +14,7 @@ import * as inlineSaveModule from "../errors/inlineSave.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
+import * as catalogModule from "../catalog/index.ts";
 import * as polledStateModule from "../common/polledState.ts";
 import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
@@ -349,6 +350,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
+    // What the UI declares once (#1333): the switches, the settings pages, the kinds of model. Pure,
+    // so every module a test loads uses the real ones.
+    if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
     // publishes (savedPhraseActions), which a test sets itself.
     if (named(name, "savedPhrases")) return savedPhrasesModule;

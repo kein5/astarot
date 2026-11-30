@@ -34,6 +34,8 @@ import { failSentMessageLog } from "./common/useMessage";
 import "./common/useVolume";
 // The main page: the main switches, the rail, the composer's height and the language settings.
 import "./main/useMainFunction";
+// Why each main switch cannot be turned on yet, as the core answers it (#1333).
+import "./main/useSwitchBlocks";
 import "./main/useIsMainPageCompactMode";
 import "./main/useMessageInputBoxRatio";
 import "./main/useLanguageSettings";

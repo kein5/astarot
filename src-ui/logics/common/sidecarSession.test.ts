@@ -435,7 +435,6 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         "./_app_controllers/TelemetryNoticeController": {},
         "./_app_controllers/VirtualMicGuideController": {},
         "./_app_controllers/FirstRunSetupController": {},
-        "./_app_controllers/SwitchBlocksController": {},
         "./_app_controllers/MicCaptureWaitController": {},
         "./_app_controllers/VrVoiceControlsController": {},
         "./_app_controllers/SettingsWindowController": {},
