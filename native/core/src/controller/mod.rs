@@ -192,7 +192,8 @@ pub struct Core {
     pub(crate) language_lock: OrderedMutex<()>,
     /// A key, its URL and its models change together under this lock (`config.credential_lock`).
     pub(crate) credential_lock: OrderedMutex<()>,
-    /// The VR windows' saved positions change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
+    /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
+    /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
     pub(crate) vr_window_lock: OrderedMutex<()>,
     translation_available: Mutex<Option<bool>>,
     speech: speech::SpeechServers,
