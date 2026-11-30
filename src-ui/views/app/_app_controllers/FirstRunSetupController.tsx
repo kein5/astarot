@@ -38,6 +38,9 @@ import * as dialogStyles from "../config_page/setting_section/setting_box/_compo
 import { Fold } from "../config_page/setting_section/setting_box/_components/fold/Fold";
 import { Hint } from "../config_page/setting_section/setting_box/_components/hint/Hint";
 import { pageLinkLabel } from "../config_page/setting_section/setting_box/_components/page_pointer/PagePointer";
+import { RecommendedStatus } from "../config_page/setting_section/setting_box/_components/recommended/Recommended";
+import { recognitionRecommendation, speechRecommendation, translationCatalogRecommendation } from "../../../logics/voice/recommendedModels";
+import type { RecommendationReason } from "../../../logics/voice/recommendedModels";
 import * as ui from "./FirstRunSetupController.css.ts";
 import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Item, ItemActions, ItemContent, ItemDescription, ItemGroup,
     ItemMedia, ItemTitle, Progress, Select, SelectOptGroup, SelectOption } from "../../kit/index.ts";
@@ -112,6 +115,8 @@ export const FirstRunSetupController = () => {
     const { currentUsagePresets } = useUsagePresets();
     const sources = setupSources(currentUsagePresets.data);
     const recommendedRecognition = recommendedRecognizer(downloads.catalog, language, sources);
+    // Why it is recommended, under the choice (#1514): the same model, from the same uses.
+    const recognitionReason = recognitionRecommendation(downloads.catalog, language, currentUsagePresets.data)?.reason;
     const recognitionChoices = modelChoices(downloads.catalog, ["asr"], recommendedRecognition?.id);
     const [recognitionChoice, setRecognitionChoice] = useState<string | null>(null);
     // null while the catalog is not known yet: nothing chosen, nothing skipped.
@@ -267,7 +272,7 @@ export const FirstRunSetupController = () => {
                     ? <p role="status" className={ui.finished}>{t("first_run_setup.recognition.finished")} {t(`first_run_setup.recognition.turn_on_${sourcesKey(sources)}`)}</p>
                     : <>
                         {!run && recognition === "needs_setup" && recognitionChoices.length > 0 && <ModelChoice label={choiceLabel} choices={recognitionChoices}
-                            recommended={recommendedRecognition?.id} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} />}
+                            recommended={recommendedRecognition?.id} reason={recognitionReason} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} />}
                         {recognitionSkipped && !run
                             ? <p className={ui.text}>{t("first_run_setup.recognition.skipped")}</p>
                             : <RecognitionSetup plan={plan} view={view} run={run} catalogReady={!!downloads.catalog} />}
@@ -278,14 +283,14 @@ export const FirstRunSetupController = () => {
             </section>}
             {(translationNeed || translationRun) && <ModelSetup words="translation" offer={translationOffered} run={translationRun} busy={anyRunning}
                 choice={translationChoices.length > 0 && <ModelChoice label={choiceLabel} choices={translationChoices} recommended={defaultTranslation?.id}
-                    value={translationValue ?? SKIP} onChange={setTranslationChoice} warned={translationWarned} />}
+                    reason={translationCatalogRecommendation(downloads.catalog)?.reason} value={translationValue ?? SKIP} onChange={setTranslationChoice} warned={translationWarned} />}
                 modelReady={!!translationOffered && downloadedWeights.includes(translationOffered.weight)} onLeave={() => finish(false)}
                 settingsTab="translation" settingsLabel={pageLinkLabel(t, "translation", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
             {speechUnavailable
                 ? <p className={ui.text}>{t("first_run_setup.speech.needs_gpu")}</p>
                 : <ModelSetup words="speech" offer={speechOffered} run={speechRun} alreadyReady={speechReadyBefore} busy={anyRunning}
                     choice={speechChoices.length > 0 && <ModelChoice label={choiceLabel} choices={speechChoices} recommended={recommendedVoice?.id}
-                        value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} />}
+                        reason={speechRecommendation(downloads.catalog, language)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} />}
                     modelReady={speechDone} onLeave={() => finish(false)}
                     settingsTab="tts" settingsLabel={pageLinkLabel(t, "tts", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
             {startable && <StartPreparation models={startModels} restrictions={startRestrictions} acknowledged={acknowledged} onAcknowledge={acknowledge}
@@ -338,11 +343,15 @@ const NextSteps = ({ features }: { features: Record<SetupFeature, FeatureView> }
 
 // The model a section prepares, chosen in the setup (#955): one file per model, the recommended
 // one first and marked, and "do not install" last. A list of the forms' kind, as every choice
-// from a list is; the section's facts and consent follow for the model chosen.
+// from a list is; the section's facts and consent follow for the model chosen. Under it, whether
+// the model chosen is the recommended one, with why it is recommended as its hint (#1514), as the
+// settings' choices say it.
 interface ModelChoiceProps {
     label: string;
     choices: readonly SetupEntry[];
     recommended: string | null | undefined;
+    // Why the recommended model is (recommendedModels.ts); none, no status line.
+    reason?: RecommendationReason | null;
     value: string;
     onChange: (value: string) => void;
     // The heading of a choice's group, when the list holds more than one kind (the text to speech's).
@@ -351,7 +360,7 @@ interface ModelChoiceProps {
     // then says so, as the catalog's file choice does.
     warned?: (entry: SetupEntry) => boolean;
 }
-const ModelChoice = ({ label, choices, recommended, value, onChange, groupOf, warned }: ModelChoiceProps) => {
+const ModelChoice = ({ label, choices, recommended, reason, value, onChange, groupOf, warned }: ModelChoiceProps) => {
     const { t } = useI18n();
     // The recommended mark is part of the words, so each language places it as it writes it.
     const option = (entry: SetupEntry) => <SelectOption key={entry.id} value={entry.id}>
@@ -360,15 +369,20 @@ const ModelChoice = ({ label, choices, recommended, value, onChange, groupOf, wa
             warned?.(entry) && t("model_catalog.hardware_warning.option")].filter(Boolean).join(" · ")}
     </SelectOption>;
     const groups = groupOf ? [...new Set(choices.map(groupOf))] : [];
-    return <label className={ui.choice}>
-        <span>{label}</span>
-        <Select value={value} onChange={event => onChange(event.target.value)}>
-            {groupOf
-                ? groups.map(group => <SelectOptGroup key={group} label={group}>{choices.filter(entry => groupOf(entry) === group).map(option)}</SelectOptGroup>)
-                : choices.map(option)}
-            <SelectOption value={SKIP}>{t("first_run_setup.choice.skip")}</SelectOption>
-        </Select>
-    </label>;
+    const recommendedEntry = choices.find(entry => entry.id === recommended);
+    return <>
+        <label className={ui.choice}>
+            <span>{label}</span>
+            <Select value={value} onChange={event => onChange(event.target.value)}>
+                {groupOf
+                    ? groups.map(group => <SelectOptGroup key={group} label={group}>{choices.filter(entry => groupOf(entry) === group).map(option)}</SelectOptGroup>)
+                    : choices.map(option)}
+                <SelectOption value={SKIP}>{t("first_run_setup.choice.skip")}</SelectOption>
+            </Select>
+        </label>
+        {recommendedEntry && reason && <p className={ui.choiceStatus}>
+            <RecommendedStatus reason={reason} name={familyLabel(recommendedEntry)} current={value === recommendedEntry.id} /></p>}
+    </>;
 };
 
 // A one-model section (#936, #955), laid out as the recognition's section above: the choice of the
