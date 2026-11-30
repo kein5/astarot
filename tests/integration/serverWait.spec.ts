@@ -45,13 +45,26 @@ test.describe("a main switch that waits for its server", () => {
         `);
         await coreLine(page, "/get/data/realtime_asr_state", { mic: session("loading"), speaker: session(null) });
         await expect(mic).toHaveAccessibleDescription("Loading the model… Usually about 10 s");
-        // The two parts are on lines of their own.
+        // The two parts are on lines of their own: the hint starts below the stage. Their text is
+        // measured, not the box, which StableWords stretches to the longest words the switch may
+        // show, and how many lines those take depends on the fonts.
         const line = row.getByRole("status");
-        const lines = await line.evaluate(element => {
+        const parts = await line.evaluate(element => {
             const shown = [...element.querySelectorAll("[id$=_status] span:not([aria-hidden])")].at(-1);
-            return shown ? Math.round(shown.getBoundingClientRect().height / parseFloat(getComputedStyle(shown).lineHeight)) : 0;
+            const text = shown?.firstChild;
+            if (!(shown instanceof HTMLElement) || !(text instanceof Text)) return null;
+            // The break is kept as the line shows it (innerText follows white-space), not only in the words.
+            const breakAt = shown.innerText.includes("\n") ? text.data.indexOf("\n") : -1;
+            const box = (start: number, end: number) => {
+                const range = document.createRange();
+                range.setStart(text, start);
+                range.setEnd(text, end);
+                return range.getBoundingClientRect();
+            };
+            // A glyph's box can be taller than the line, so the tops are compared: on one line they are the same.
+            return breakAt < 0 ? { parts: 1, below: false } : { parts: 2, below: box(breakAt + 1, text.data.length).top > box(0, breakAt).top + 1 };
         });
-        expect(lines).toBe(2);
+        expect(parts).toEqual({ parts: 2, below: true });
 
         // A press during the wait sends the source's stop, not the switch's own OFF, which would wait
         // behind the start in the core's queue.
