@@ -126,7 +126,7 @@ const NOT_SETTINGS: ReadonlySet<string> = new Set([
     // translation and speech recognition provider's, and the segmenting fold's.
     "translation.setup_downloaded", "translation.setup_not_downloaded", "translation.setup_unavailable",
     "translation.provider_in_use", "translation.provider_ready", "translation.provider_not_set",
-    "transcription.timing_status",
+    "transcription.timing_status", "transcription.engine_not_in_use",
     // A state shown in place of a model's download button.
     "translation.download_unavailable",
     // Notes beside settings, which are found by their own texts: no built-in model can be

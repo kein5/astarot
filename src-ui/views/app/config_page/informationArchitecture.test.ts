@@ -330,7 +330,7 @@ test("speech recognition shows its engine and the engine's two systems in sight;
     // picked do not use has its settings folded behind its name (#1571).
     assert.deepEqual(outside, ["TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "ScopeRevealRow", "SpeechServers", "EngineGroup", "CloudTranscription_Container"]);
     assert.deepEqual(fold, ["Mic_Container", "OutOfScope", "Mic_Container", "Speaker_Container", "OutOfScope", "Speaker_Container", "RealtimeASRSettings"]);
-    assert.deepEqual([...source.matchAll(/<EngineGroup group="(\w+)">/g)].map(match => match[1]), ["speechcpp", "api"]);
+    assert.deepEqual([...source.matchAll(/<EngineGroup group="(\w+)"/g)].map(match => match[1]), ["speechcpp", "api"]);
     // The search finds both groups by their names, and leads to their headings.
     assert.match(source, /const ENGINE_GROUPS = \{ speechcpp: "speechcpp_section", api: "cloud_section" \};/);
     for (const language of ["en", "ja"]) {
