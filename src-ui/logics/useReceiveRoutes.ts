@@ -174,7 +174,7 @@ const TALK_AI_REQUESTS = ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_k
     "/get/data/talk_ai_gemini_auth_key", "/set/data/talk_ai_gemini_auth_key",
     "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status", "/set/enable/talk_ai", "/set/disable/talk_ai",
     "/set/enable/talk_ai_audio", "/set/enable/talk_ai_screen", "/set/disable/talk_ai_screen",
-    "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn"];
+    "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn", "/run/check_talk_ai_local_server"];
 // The proxy conversation's own requests (#1564): a refusal of one is said in its section
 // (useTalkAiProxy.fail). Its settings are not among them, as Talk AI's are not.
 const TALK_AI_PROXY_REQUESTS = ["/get/data/talk_ai_proxy_readiness", "/get/data/talk_ai_proxy_transcript", "/set/enable/talk_ai_proxy",

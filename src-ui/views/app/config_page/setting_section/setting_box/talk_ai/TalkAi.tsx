@@ -105,16 +105,24 @@ const usable = (item: TalkProvider, view: Pick<TalkView, "key" | "geminiKey">) =
 const useCanStart = (view: TalkView, selected: TalkProvider | null) =>
     selected !== null && usable(selected, view) && !useLocked(view);
 
-// What a card says of its entry (#1524): "Ready" is never said, since nothing was checked before a
-// start. An API with its key says the key is set; a server of one's own says its address is set,
-// not that it answers. The badge's look repeats the words (catalogLayout.tsx).
-type CardState = "in_use" | "key_set" | "address_set" | "not_set" | "no_model";
-const cardState = (item: TalkProvider, selected: boolean, view: Pick<TalkView, "key" | "geminiKey">): CardState => {
+// What a card says of its entry (#1524): "Ready" is never said of what was not checked. An API with
+// its key says the key is set. A server of one's own says its address is set, not that it answers,
+// until the user checks it from its card: then whether it answered at that address. The badge's
+// look repeats the words (catalogLayout.tsx).
+type CardState = "in_use" | "key_set" | "address_set" | "checking" | "answered" | "no_answer" | "not_set" | "no_model";
+const cardState = (item: TalkProvider, selected: boolean, view: Pick<TalkView, "key" | "geminiKey" | "check">): CardState => {
     const lacking = missing(item, view);
     if (lacking) return lacking === "key" ? "not_set" : "no_model";
-    return selected ? "in_use" : item.cloud ? "key_set" : "address_set";
+    if (selected) return "in_use";
+    return item.cloud ? "key_set" : checkOf(item, view)?.phase ?? "address_set";
 };
-const CARD_LOOKS: Readonly<Record<CardState, string>> = { in_use: "in_use", key_set: "ready", address_set: "address_set", not_set: "not_set", no_model: "not_set" };
+const CARD_LOOKS: Readonly<Record<CardState, string>> = {
+    in_use: "in_use", key_set: "ready", address_set: "address_set", checking: "checking", answered: "connected", no_answer: "not_connected",
+    not_set: "not_set", no_model: "not_set",
+};
+// The last check of a server of one's own, while it is for the address the card shows (#1524).
+const checkOf = (item: TalkProvider, view: Pick<TalkView, "check">) =>
+    !item.cloud && view.check?.destination === item.destination ? view.check : null;
 // What a disabled Start waits for: the key, or Gemini Live's model (#1504).
 const startNeeds = (item: TalkProvider, view: Pick<TalkView, "key" | "geminiKey">): string | null => {
     const lacking = missing(item, view);
@@ -171,10 +179,11 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
 // the conversation's start right there, as the conversation above does (#1540).
 const ProviderCard = ({ item, selected, layout, onStart }: { item: TalkProvider; selected: boolean; layout: CatalogLayout; onStart: () => void }) => {
     const { t } = useI18n();
-    const { view } = useTalkAiSession();
+    const { view, checkLocal } = useTalkAiSession();
     const { currentTalkAiProvider, setTalkAiProvider } = useTalkAi();
     const locked = useLocked(view);
     const canStart = useCanStart(view, selected ? item : null);
+    const checking = checkOf(item, view)?.phase === "checking";
     const state = cardState(item, selected, view);
     const key = keyOf(item, view);
     const badges = <>
@@ -210,9 +219,26 @@ const ProviderCard = ({ item, selected, layout, onStart }: { item: TalkProvider;
                     ? <Button tone="primary" disabled={!canStart} onClick={onStart}>{t("talk_ai.start")}</Button>
                     : <Button tone="primary" disabled={locked || currentTalkAiProvider.state === "pending"}
                         onClick={() => void setTalkAiProvider(item.id)}>{t("talk_ai.use")}</Button>}
+                {/* Whether a server of one's own answers at its address (#1524, decided on 2026-11-30 in
+                    PR #1555, Decisions needed 1). It connects only when pressed, and not beside an open
+                    conversation. */}
+                {!item.cloud && <Button disabled={locked || checking || item.destination === ""}
+                    onClick={() => void checkLocal(item.destination)}>{t("config_page.common.connection_check.button_label")}</Button>}
             </div>
+            {!item.cloud && checkLine(t, item, view)}
         </CardFooter>
     </Card>;
+};
+
+// What the last check found, under the card's buttons: that the server answered, or why it did not
+// in the words for a server of one's own ("Check that vLLM-Omni is running" first, #1524). A check
+// the core refused says so. While it runs, the card's state says "Checking…".
+const checkLine = (t: TFunction, item: TalkProvider, view: TalkView) => {
+    const check = checkOf(item, view);
+    const refusal = view.error?.endpoint === "/run/check_talk_ai_local_server" ? view.error.code : null;
+    if (check?.phase === "answered") return <p role="status" className={styles.note} data-check="answered">{t("talk_ai.check_answered", { name: item.name })}</p>;
+    const problem = check?.phase === "no_answer" ? talkErrorText(t, check.error ?? "talk_unreachable", true) : refusal ? talkErrorText(t, refusal) : null;
+    return problem ? <p role="alert" className={styles.problem} data-check="no_answer">{problem}</p> : null;
 };
 
 const keyState = (key: TalkKey | null): string => key === null ? "common.loading"
