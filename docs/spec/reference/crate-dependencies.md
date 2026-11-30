@@ -6,7 +6,7 @@
 
 This page shows the packages of the Cargo workspace (`Cargo.toml`, [#1353](https://github.com/kein5/astarot/issues/1353)) and the dependencies between them, as their manifests give them, with the parts of ASTAROT that are not Cargo packages. The code names of the components and the repositories kept outside ASTAROT are on the [component map](component-map.md).
 
-The workspace has 24 packages, with 64 dependencies between them in the builds: 1 applies only on some systems and 1 is optional. The diagram draws 38 of them. The manifests also name 2 dev-dependencies or build-dependencies between packages of the workspace, which only the table lists.
+The workspace has 25 packages, with 65 dependencies between them in the builds: 1 applies only on some systems and 1 is optional. The diagram draws 43 of them. The manifests also name 2 dev-dependencies or build-dependencies between packages of the workspace, which only the table lists.
 
 ## Diagram
 
@@ -36,6 +36,7 @@ flowchart TB
     astarot_ocr_runtime["<b>astarot-ocr-runtime</b><br/>native/ocr-runtime"]
     astarot_openvr_client["<b>astarot-openvr-client</b><br/>native/openvr-client"]
     astarot_ops["<b>astarot-ops</b><br/>native/ops"]
+    astarot_server_runner["<b>astarot-server-runner</b><br/>native/server-runner"]
     astarot_speech_server["<b>astarot-speech-server</b><br/>native/speech-server"]
     astarot_talk_ai["<b>astarot-talk-ai</b><br/>native/talk-ai"]
     astarot_transcription["<b>astarot-transcription</b><br/>native/transcription"]
@@ -62,13 +63,15 @@ flowchart TB
   astarot_core --> astarot_adapters
   astarot_core --> astarot_llama_server
   astarot_core --> astarot_ocr_runtime
+  astarot_core --> astarot_speech_server
   astarot_core --> astarot_talk_ai
   astarot_core --> astarot_transcription
   astarot_core -.->|"optional, feature onnx-translation"| astarot_translate_onnx
   astarot_core --> astarot_tts
   astarot_core --> astarot_voice_conversion
   astarot_core --> astarot_vr_overlay
-  astarot_llama_server --> astarot_speech_server
+  astarot_llama_server --> astarot_ops
+  astarot_llama_server --> astarot_server_runner
   astarot_ocr_runtime --> astarot_app_identity
   astarot_ocr_runtime --> astarot_error_codes
   astarot_ocr_runtime --> astarot_model_catalog
@@ -80,7 +83,10 @@ flowchart TB
   astarot_ops --> astarot_net_transport
   astarot_rvc_runtime --> astarot_error_codes
   astarot_rvc_runtime --> astarot_onnx_runtime
+  astarot_server_runner --> astarot_app_identity
+  astarot_server_runner --> astarot_net_transport
   astarot_speech_server --> astarot_ops
+  astarot_speech_server --> astarot_server_runner
   astarot_talk_ai --> astarot_net_transport
   astarot_transcription --> astarot_audio_routing
   astarot_transcription --> astarot_translation
@@ -99,7 +105,7 @@ flowchart TB
 |---|---|---|
 | Entrypoints and workers | 3 | No package of the workspace depends on it |
 | Core | 1 | Only entrypoints depend on it, and it depends on packages of the workspace |
-| Domain crates | 14 | Other packages depend on it, and it depends on packages of the workspace |
+| Domain crates | 15 | Other packages depend on it, and it depends on packages of the workspace |
 | Foundation crates | 6 | It depends on no package of the workspace |
 
 ## Packages
@@ -108,20 +114,21 @@ flowchart TB
 |---|---|---|---|---|---|
 | `astarot` | `src-tauri` | Entrypoints and workers | `astarot-app-identity`, `astarot-core` |  |  |
 | `astarot-adapters` | `native/adapters` | Domain crates | `astarot-app-identity`, `astarot-net-transport` | `astarot-browser-core-bridge`, `astarot-core` |  |
-| `astarot-app-identity` | `native/app-identity` | Foundation crates |  | `astarot`, `astarot-adapters`, `astarot-audio-routing`, `astarot-core`, `astarot-ocr-runtime`, `astarot-openvr-client`, `astarot-ops`, `astarot-speech-server`, `astarot-tts`, `astarot-voice-conversion`, `astarot-vr-overlay` |  |
+| `astarot-app-identity` | `native/app-identity` | Foundation crates |  | `astarot`, `astarot-adapters`, `astarot-audio-routing`, `astarot-core`, `astarot-ocr-runtime`, `astarot-openvr-client`, `astarot-ops`, `astarot-server-runner`, `astarot-tts`, `astarot-voice-conversion`, `astarot-vr-overlay` |  |
 | `astarot-audio-routing` | `native/audio-routing` | Domain crates | `astarot-app-identity`, `astarot-error-codes`, `astarot-ops` | `astarot-browser-core-bridge`, `astarot-core`, `astarot-transcription`, `astarot-voice-conversion` |  |
 | `astarot-browser-core-bridge` | `native/browser-core-bridge` | Entrypoints and workers | `astarot-adapters`, `astarot-audio-routing`, `astarot-core`, `astarot-ops`, `astarot-transcription`, `astarot-translation`, `astarot-voice-conversion` |  |  |
 | `astarot-core` | `native/core` | Core | `astarot-adapters`, `astarot-app-identity`, `astarot-audio-routing`, `astarot-error-codes`, `astarot-llama-server`, `astarot-ocr-runtime`, `astarot-onnx-runtime`, `astarot-openvr-client`, `astarot-ops`, `astarot-speech-server`, `astarot-talk-ai`, `astarot-transcription`, `astarot-translate-onnx` (optional, feature `onnx-translation`), `astarot-translation`, `astarot-tts`, `astarot-voice-conversion`, `astarot-voicevox`, `astarot-vr-overlay` | `astarot`, `astarot-browser-core-bridge` | `astarot-translation` |
 | `astarot-error-codes` | `native/error-codes` | Foundation crates |  | `astarot-audio-routing`, `astarot-core`, `astarot-ocr-runtime`, `astarot-rvc-runtime`, `astarot-transcription`, `astarot-voice-conversion` |  |
-| `astarot-llama-server` | `native/llama-server` | Domain crates | `astarot-ops`, `astarot-speech-server` | `astarot-core` |  |
+| `astarot-llama-server` | `native/llama-server` | Domain crates | `astarot-ops`, `astarot-server-runner` | `astarot-core` |  |
 | `astarot-model-catalog` | `native/model-catalog` | Foundation crates |  | `astarot-ocr-runtime`, `astarot-ops` |  |
-| `astarot-net-transport` | `native/net-transport` | Foundation crates |  | `astarot-adapters`, `astarot-ops`, `astarot-speech-server`, `astarot-talk-ai`, `astarot-transcription`, `astarot-translation`, `astarot-tts` |  |
+| `astarot-net-transport` | `native/net-transport` | Foundation crates |  | `astarot-adapters`, `astarot-ops`, `astarot-server-runner`, `astarot-talk-ai`, `astarot-transcription`, `astarot-translation`, `astarot-tts` |  |
 | `astarot-ocr-runtime` | `native/ocr-runtime` | Domain crates | `astarot-app-identity`, `astarot-error-codes`, `astarot-model-catalog`, `astarot-onnx-runtime`, `astarot-openvr-client` (linux / windows) | `astarot-core` |  |
 | `astarot-onnx-runtime` | `native/onnx-runtime` | Foundation crates |  | `astarot-core`, `astarot-ocr-runtime`, `astarot-rvc-runtime`, `astarot-translate-onnx` |  |
 | `astarot-openvr-client` | `native/openvr-client` | Domain crates | `astarot-app-identity` | `astarot-core`, `astarot-ocr-runtime`, `astarot-vr-overlay` |  |
 | `astarot-ops` | `native/ops` | Domain crates | `astarot-app-identity`, `astarot-model-catalog`, `astarot-net-transport` | `astarot-audio-routing`, `astarot-browser-core-bridge`, `astarot-core`, `astarot-llama-server`, `astarot-speech-server`, `astarot-voice-conversion` |  |
 | `astarot-rvc-runtime` | `native/rvc-runtime` | Entrypoints and workers | `astarot-error-codes`, `astarot-onnx-runtime` |  |  |
-| `astarot-speech-server` | `native/speech-server` | Domain crates | `astarot-app-identity`, `astarot-net-transport`, `astarot-ops` | `astarot-core`, `astarot-llama-server` |  |
+| `astarot-server-runner` | `native/server-runner` | Domain crates | `astarot-app-identity`, `astarot-net-transport` | `astarot-llama-server`, `astarot-speech-server` |  |
+| `astarot-speech-server` | `native/speech-server` | Domain crates | `astarot-ops`, `astarot-server-runner` | `astarot-core` |  |
 | `astarot-talk-ai` | `native/talk-ai` | Domain crates | `astarot-net-transport` | `astarot-core` |  |
 | `astarot-transcription` | `native/transcription` | Domain crates | `astarot-audio-routing`, `astarot-error-codes`, `astarot-net-transport`, `astarot-translation` | `astarot-browser-core-bridge`, `astarot-core` |  |
 | `astarot-translate-onnx` | `native/translate-onnx` | Domain crates | `astarot-onnx-runtime` | `astarot-core` |  |
@@ -170,7 +177,7 @@ The packages and their dependencies come from the Cargo manifests: `Cargo.toml` 
 
 Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）のパッケージと、その間の依存を、マニフェストに書いてあるとおりに示します。Cargoのパッケージでない、ASTAROTの部品も載せます。コンポーネントのコードネームと、ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にあります。
 
-ワークスペースのパッケージは24個で、ビルドで使うその間の依存は64本です。そのうち1本は一部のOSだけ、1本は任意です。図には38本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も2本あり、表だけに載せます。
+ワークスペースのパッケージは25個で、ビルドで使うその間の依存は65本です。そのうち1本は一部のOSだけ、1本は任意です。図には43本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も2本あり、表だけに載せます。
 
 ## 図
 
@@ -200,6 +207,7 @@ flowchart TB
     astarot_ocr_runtime["<b>astarot-ocr-runtime</b><br/>native/ocr-runtime"]
     astarot_openvr_client["<b>astarot-openvr-client</b><br/>native/openvr-client"]
     astarot_ops["<b>astarot-ops</b><br/>native/ops"]
+    astarot_server_runner["<b>astarot-server-runner</b><br/>native/server-runner"]
     astarot_speech_server["<b>astarot-speech-server</b><br/>native/speech-server"]
     astarot_talk_ai["<b>astarot-talk-ai</b><br/>native/talk-ai"]
     astarot_transcription["<b>astarot-transcription</b><br/>native/transcription"]
@@ -226,13 +234,15 @@ flowchart TB
   astarot_core --> astarot_adapters
   astarot_core --> astarot_llama_server
   astarot_core --> astarot_ocr_runtime
+  astarot_core --> astarot_speech_server
   astarot_core --> astarot_talk_ai
   astarot_core --> astarot_transcription
   astarot_core -.->|"optional, feature onnx-translation"| astarot_translate_onnx
   astarot_core --> astarot_tts
   astarot_core --> astarot_voice_conversion
   astarot_core --> astarot_vr_overlay
-  astarot_llama_server --> astarot_speech_server
+  astarot_llama_server --> astarot_ops
+  astarot_llama_server --> astarot_server_runner
   astarot_ocr_runtime --> astarot_app_identity
   astarot_ocr_runtime --> astarot_error_codes
   astarot_ocr_runtime --> astarot_model_catalog
@@ -244,7 +254,10 @@ flowchart TB
   astarot_ops --> astarot_net_transport
   astarot_rvc_runtime --> astarot_error_codes
   astarot_rvc_runtime --> astarot_onnx_runtime
+  astarot_server_runner --> astarot_app_identity
+  astarot_server_runner --> astarot_net_transport
   astarot_speech_server --> astarot_ops
+  astarot_speech_server --> astarot_server_runner
   astarot_talk_ai --> astarot_net_transport
   astarot_transcription --> astarot_audio_routing
   astarot_transcription --> astarot_translation
@@ -263,7 +276,7 @@ flowchart TB
 |---|---|---|
 | 入口とワーカー | 3 | ワークスペースのどのパッケージも依存しない |
 | 中核 | 1 | 入口だけが依存し、ワークスペースのパッケージに依存する |
-| 機能のクレート | 14 | ほかのパッケージが依存し、ワークスペースのパッケージに依存する |
+| 機能のクレート | 15 | ほかのパッケージが依存し、ワークスペースのパッケージに依存する |
 | 土台のクレート | 6 | ワークスペースのパッケージに依存しない |
 
 ## パッケージ
@@ -272,20 +285,21 @@ flowchart TB
 |---|---|---|---|---|---|
 | `astarot` | `src-tauri` | 入口とワーカー | `astarot-app-identity`、`astarot-core` |  |  |
 | `astarot-adapters` | `native/adapters` | 機能のクレート | `astarot-app-identity`、`astarot-net-transport` | `astarot-browser-core-bridge`、`astarot-core` |  |
-| `astarot-app-identity` | `native/app-identity` | 土台のクレート |  | `astarot`、`astarot-adapters`、`astarot-audio-routing`、`astarot-core`、`astarot-ocr-runtime`、`astarot-openvr-client`、`astarot-ops`、`astarot-speech-server`、`astarot-tts`、`astarot-voice-conversion`、`astarot-vr-overlay` |  |
+| `astarot-app-identity` | `native/app-identity` | 土台のクレート |  | `astarot`、`astarot-adapters`、`astarot-audio-routing`、`astarot-core`、`astarot-ocr-runtime`、`astarot-openvr-client`、`astarot-ops`、`astarot-server-runner`、`astarot-tts`、`astarot-voice-conversion`、`astarot-vr-overlay` |  |
 | `astarot-audio-routing` | `native/audio-routing` | 機能のクレート | `astarot-app-identity`、`astarot-error-codes`、`astarot-ops` | `astarot-browser-core-bridge`、`astarot-core`、`astarot-transcription`、`astarot-voice-conversion` |  |
 | `astarot-browser-core-bridge` | `native/browser-core-bridge` | 入口とワーカー | `astarot-adapters`、`astarot-audio-routing`、`astarot-core`、`astarot-ops`、`astarot-transcription`、`astarot-translation`、`astarot-voice-conversion` |  |  |
 | `astarot-core` | `native/core` | 中核 | `astarot-adapters`、`astarot-app-identity`、`astarot-audio-routing`、`astarot-error-codes`、`astarot-llama-server`、`astarot-ocr-runtime`、`astarot-onnx-runtime`、`astarot-openvr-client`、`astarot-ops`、`astarot-speech-server`、`astarot-talk-ai`、`astarot-transcription`、`astarot-translate-onnx`（任意、機能`onnx-translation`）、`astarot-translation`、`astarot-tts`、`astarot-voice-conversion`、`astarot-voicevox`、`astarot-vr-overlay` | `astarot`、`astarot-browser-core-bridge` | `astarot-translation` |
 | `astarot-error-codes` | `native/error-codes` | 土台のクレート |  | `astarot-audio-routing`、`astarot-core`、`astarot-ocr-runtime`、`astarot-rvc-runtime`、`astarot-transcription`、`astarot-voice-conversion` |  |
-| `astarot-llama-server` | `native/llama-server` | 機能のクレート | `astarot-ops`、`astarot-speech-server` | `astarot-core` |  |
+| `astarot-llama-server` | `native/llama-server` | 機能のクレート | `astarot-ops`、`astarot-server-runner` | `astarot-core` |  |
 | `astarot-model-catalog` | `native/model-catalog` | 土台のクレート |  | `astarot-ocr-runtime`、`astarot-ops` |  |
-| `astarot-net-transport` | `native/net-transport` | 土台のクレート |  | `astarot-adapters`、`astarot-ops`、`astarot-speech-server`、`astarot-talk-ai`、`astarot-transcription`、`astarot-translation`、`astarot-tts` |  |
+| `astarot-net-transport` | `native/net-transport` | 土台のクレート |  | `astarot-adapters`、`astarot-ops`、`astarot-server-runner`、`astarot-talk-ai`、`astarot-transcription`、`astarot-translation`、`astarot-tts` |  |
 | `astarot-ocr-runtime` | `native/ocr-runtime` | 機能のクレート | `astarot-app-identity`、`astarot-error-codes`、`astarot-model-catalog`、`astarot-onnx-runtime`、`astarot-openvr-client`（linux / windows） | `astarot-core` |  |
 | `astarot-onnx-runtime` | `native/onnx-runtime` | 土台のクレート |  | `astarot-core`、`astarot-ocr-runtime`、`astarot-rvc-runtime`、`astarot-translate-onnx` |  |
 | `astarot-openvr-client` | `native/openvr-client` | 機能のクレート | `astarot-app-identity` | `astarot-core`、`astarot-ocr-runtime`、`astarot-vr-overlay` |  |
 | `astarot-ops` | `native/ops` | 機能のクレート | `astarot-app-identity`、`astarot-model-catalog`、`astarot-net-transport` | `astarot-audio-routing`、`astarot-browser-core-bridge`、`astarot-core`、`astarot-llama-server`、`astarot-speech-server`、`astarot-voice-conversion` |  |
 | `astarot-rvc-runtime` | `native/rvc-runtime` | 入口とワーカー | `astarot-error-codes`、`astarot-onnx-runtime` |  |  |
-| `astarot-speech-server` | `native/speech-server` | 機能のクレート | `astarot-app-identity`、`astarot-net-transport`、`astarot-ops` | `astarot-core`、`astarot-llama-server` |  |
+| `astarot-server-runner` | `native/server-runner` | 機能のクレート | `astarot-app-identity`、`astarot-net-transport` | `astarot-llama-server`、`astarot-speech-server` |  |
+| `astarot-speech-server` | `native/speech-server` | 機能のクレート | `astarot-ops`、`astarot-server-runner` | `astarot-core` |  |
 | `astarot-talk-ai` | `native/talk-ai` | 機能のクレート | `astarot-net-transport` | `astarot-core` |  |
 | `astarot-transcription` | `native/transcription` | 機能のクレート | `astarot-audio-routing`、`astarot-error-codes`、`astarot-net-transport`、`astarot-translation` | `astarot-browser-core-bridge`、`astarot-core` |  |
 | `astarot-translate-onnx` | `native/translate-onnx` | 機能のクレート | `astarot-onnx-runtime` | `astarot-core` |  |
