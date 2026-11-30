@@ -10,11 +10,15 @@
 //! [`playback`], [`converted`] and [`listener`].
 //!
 //! Nothing here logs or returns spoken text, instructions, audio or server bodies.
-//! Failures carry short, fixed codes only.
+//! Failures carry short, fixed codes only ([`code`]).
+
+// The table of codes: a duplicate wire string would be an unreachable arm of its lookup.
+#![deny(unreachable_patterns)]
 
 pub mod cancel;
 pub mod client;
 pub mod clock;
+pub mod code;
 pub mod converted;
 pub mod engines;
 pub mod error;
@@ -33,6 +37,7 @@ pub mod trace;
 
 pub use cancel::CancelToken;
 pub use client::{PcmStream, SpeechCppTts};
+pub use code::Code;
 pub use error::{SpeechError, TtsError};
 pub use events::{AudioFrame, Source, SpeechMessageEvent};
 pub use model_options::SynthesisOptions;
