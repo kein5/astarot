@@ -40,6 +40,17 @@ it (`conversation.item.truncate` with the milliseconds the app reported through
 `Talk::played`), so that the model knows what was said. The cut is never past the audio that
 came.
 
+## Proxy conversation
+
+`src/proxy/` is the proxy conversation mode (#980, #1093; the design is
+`docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md`): the talk AI listens to the
+people around the user and answers them on the user's behalf. It is pure, like
+`src/conversation.rs`: no I/O and no clock; the core gives it the time.
+
+| File | What |
+|---|---|
+| `src/proxy/trust.rs` | Whether something heard may reach the proxy (#1561): too little voice, no words, one character over and over, the recognition's vocabulary hint written out (#1508), anything heard while an answer plays and 400 ms after it, and a transcript that repeats one of the last two answers |
+
 ## Privacy
 
 Nothing is logged. Audio, pictures, what was said and the key never go into errors or
