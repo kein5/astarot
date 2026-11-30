@@ -52,8 +52,9 @@ const textOf = (value: unknown): string => {
 const ofType = (tree: unknown, type: unknown) => nodesIn(tree).filter(node => node.type === type);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
 const cardsIn = (drawn: unknown) => [drawn].flat().map(item => treeNode(item)).filter((item): item is TreeNode => item !== null);
-// A button by its words: the row's own, or one of the kit's confirmation inside the row.
-const BUTTONS: unknown[] = ["button", kitStandIns.InlineConfirmTrigger, kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction];
+// A button by its words: the row's own (the kit's Button on a card, #1636 ★2, and the form's), or one of
+// the kit's confirmation inside the row.
+const BUTTONS: unknown[] = ["button", kitStandIns.Button, kitStandIns.InlineConfirmTrigger, kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction];
 const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => BUTTONS.includes(node.type) && textOf(node) === words, `the button ${words}`);
 const isConfirm = (node: TreeNode) => node.type === kitStandIns.InlineConfirmContent;
 const facts = (tree: unknown) => ofType(tree, "dl").map(list => ofType(list, "div").map(row => [textOf(findIn(row, node => node.type === "dt")), textOf(findIn(row, node => node.type === "dd"))]));
@@ -105,14 +106,15 @@ test("Use writes the model's paths over the saved ones when nothing else runs; t
     const u = await userModels(context, [own("ok"), own("used"), own("gone", { status: "missing" })]);
     const expected = { rvc: { model: "/m/used.pth", index: "/m/used.index" } };
     const use = (props: Record<string, unknown>) => Object.fromEntries(cardsIn(u.cards({ expected, ...props })).map(card => {
-        const button = find(card, node => node.type === "button" && textOf(node) === "user_models.use");
-        return [card.props["aria-label"], button && [button.props.disabled, button.props.className]];
+        const button = find(card, node => node.type === kitStandIns.Button && textOf(node) === "user_models.use");
+        return [card.props["aria-label"], button && [button.props.disabled, button.props.tone, button.props.className]];
     }));
-    // A registered model's Use covers its card, pressed anywhere (#1254), also while it waits.
-    assert.deepEqual(use({}), { "Voice ok": [false, "primary press"], "Voice used": null, "Voice gone": [true, "primary"] });
-    assert.deepEqual(use({ busy: true })["Voice ok"], [true, "primary press"]);
-    assert.deepEqual(use({ blocked: "edited" })["Voice ok"], [true, "primary press"]);
-    assert.deepEqual(use({ expected: {} })["Voice ok"], [true, "primary press"], "without the saved paths it would replace");
+    // A registered model's Use is the kit's primary Button (#1636 ★2) and covers its card, pressed
+    // anywhere (#1254), also while it waits.
+    assert.deepEqual(use({}), { "Voice ok": [false, "primary", "press"], "Voice used": null, "Voice gone": [true, "primary", undefined] });
+    assert.deepEqual(use({ busy: true })["Voice ok"], [true, "primary", "press"]);
+    assert.deepEqual(use({ blocked: "edited" })["Voice ok"], [true, "primary", "press"]);
+    assert.deepEqual(use({ expected: {} })["Voice ok"], [true, "primary", "press"], "without the saved paths it would replace");
     const shown = cardsIn(u.cards({ expected }));
     const [ok] = shown;
     // Pressed anywhere on the card, named with the model (#1254); the card in use and a model whose
