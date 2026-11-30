@@ -92,6 +92,8 @@ export function VrPickerList<T>({ options, children, scrollRef, navigationRef, c
         queueMicrotask(() => {
             if (cancelled || initialized.current) return;
             initialized.current = true;
+            /* v8 ignore else -- the list is measured only once the box is attached, and the box stays
+               attached while the list is drawn in it; the ref's type allows null. */
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
             scrollToIndex(initialIndex);
         });
