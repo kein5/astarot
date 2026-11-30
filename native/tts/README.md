@@ -22,6 +22,7 @@ The backend core (`native/core`) uses this crate for TTS in the application proc
 | [`external_engine.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/external_engine.py), [`voicevox_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/voicevox_tts.py), [`coeiroink_tts.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/coeiroink_tts.py), [`engines.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/engines.py) | `src/engines.rs` | Installed engines (ADR-008): VOICEVOX, SHAREVOX, AivisSpeech and COEIROINK v2; version, voice list, sentence-by-sentence WAV synthesis with one sentence prefetched |
 | [`voice_trace.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/tts/voice_trace.py) | `src/trace.rs` | Opt-in `ASTAROT_VOICE_TRACE` timing records |
 | (none) | `src/onset.rs` | speech.cpp speech starts at its first sound: the near-silence before it is dropped (#556) |
+| (none) | `src/in_app_voicevox.rs` | In-app VOICEVOX (ADR-019): the owner of `astarot-voicevox-worker` (`native/voicevox`). It measures parts in a process of its own, starts the worker that reads in parts or whole sentences by that measurement alone, reads a message sentence by sentence a few parts ahead of playback, and cancels in the worker on a stop |
 
 Nothing is logged. Text, instructions, audio, server bodies and device names never go
 into errors, status or the trace; failures are short fixed codes.
@@ -36,6 +37,7 @@ These stay where they are and plug in through traits:
 | Speech monitor (a local copy) | `playback::Monitor`, `scheduler::MonitorFactory` | Audio routing (#280): `MonitorTee` |
 | The running voice conversion | `converted::ConversionSpeaker` | Voice conversion (`DirectVoice`) |
 | A started speech.cpp process | `listener::ProcessExit`, `ListenerMonitors::own`/`forget` | The backend core, from the speech server's `on_listener` hook: a run owns its address until it ends |
+| Where in-app VOICEVOX finds its worker, runtime and voice model, and how it starts processes | `in_app_voicevox::Locate`, `in_app_voicevox::Launcher` | The backend core: the shipped worker, the runtime setup and the downloads (`controller/voice/voicevox.rs`) |
 | Bundled server URL | `scheduler::ResolveServer` | The backend core, from the speech server hub |
 | Failure reports, flow panel | `BusOptions::on_failure`, `on_first_audio`, `on_monitor_error` | The application core |
 
@@ -48,8 +50,9 @@ devices, the speech.cpp servers and the voice conversion.
   0.43 s from Qwen3-TTS 0.6B, up to 0.27 s from Irodori-TTS v4.1), which Python played
   as it came. Here the samples at or below 64 (about -54 dBFS) before the first louder
   one are dropped, except the last 20 ms and at most 1 s of them (`src/onset.rs`), so the
-  voice is heard that much sooner. The installed engines keep the silence their own
-  settings put first. The start deadline now counts from that first sound.
+  voice is heard that much sooner. In-app VOICEVOX is treated the same way: its AudioQuery
+  keeps the 0.1 s VOICEVOX puts before the speech. The installed engines keep the silence
+  their own settings put first. The start deadline now counts from that first sound.
 
 - **Resampling for the conversion.** Python used soxr's `HQ` resampler. This crate has
   its own streaming windowed-sinc resampler (Kaiser window, pass band to 95% of the

@@ -138,9 +138,10 @@ impl Core {
     /// `listening_model`.
     fn apply_model_paths(&self, target: &str, id: &str, paths: &[(String, String)], expected: &Value, listening: bool) -> Result<(), Error> {
         let path = |role: &str| paths.iter().find(|(r, _)| r == role).map(|(_, p)| p.clone());
-        if target == "ocr" || target == catalog::TRANSLATION_TARGET || target == catalog::VOICEVOX_TARGET {
+        if catalog::kind(target).is_some_and(|kind| kind.pathless) || target == catalog::VOICEVOX_TARGET {
             // Chat reading, the local translation and in-app VOICEVOX find verified downloads by
-            // catalog id; no setting holds a path.
+            // catalog id; no setting holds a path. VOICEVOX's voice packs are listed apart from the
+            // kinds (`catalog::voicevox`), so its target is named here.
             if !(expected.is_null() || *expected == json!({})) {
                 return Err(Error::Code("download_request_invalid"));
             }

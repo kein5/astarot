@@ -11,13 +11,15 @@ import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import type { ModelDownloadCatalog, ModelDownloadState } from "./useModelDownloads.ts";
+import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 
 const apply = "/run/apply_model_download", cancel = "/run/cancel_model_download";
 const request = { id: "model", job_id: "job" };
 type Call = [string, ...unknown[]];
 // Test data: download states and catalogs with only the fields the code under test reads.
 const downloadState = (value: object) => unchecked<ModelDownloadState>(value);
-const catalog = (value: object) => unchecked<ModelDownloadCatalog>(value);
+// A catalog with the kinds the core sends (#1579).
+const catalog = (value: object) => unchecked<ModelDownloadCatalog>({ kinds: CORE_MODEL_KINDS, ...value });
 
 async function setup(t: TestContext, transport: (...args: Call) => Promise<boolean> = async () => true) {
     const runtime = hooks(), calls: Call[] = [];

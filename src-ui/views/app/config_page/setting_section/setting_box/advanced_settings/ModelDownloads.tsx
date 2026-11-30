@@ -10,7 +10,7 @@ import { modelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice"
 import type { ModelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import { hardwareWarning, translationDeviceMode } from "../../../../../../logics/voice/modelHardwareWarning";
 import { restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
-import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, variantLabel } from "../../../../../../logics/voice/modelCatalog";
+import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, isSpeechKind, kindsOf, userModelFiles, variantLabel } from "../../../../../../logics/voice/modelCatalog";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
@@ -25,7 +25,7 @@ import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
 import { AuditionButton, AuditionNote } from "./VoiceAudition";
 import { InputChoice } from "./InputChoice";
-import { USER_MODEL_FILES, userModelStatus } from "../../../../../../logics/voice/modelCatalog";
+import { userModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { CatalogFamily, DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
@@ -33,7 +33,6 @@ import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
-import { SPEECH_KINDS } from "../../../../../../logics/catalog/index.ts";
 import { useUsagePresets } from "@logics_configs";
 import { catalogRecommendations } from "../../../../../../logics/voice/recommendedModels";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
@@ -198,7 +197,9 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const [assigning, setAssigning] = useState<SourceAsk | null>(null);
     const shared = sharedReserve !== undefined, reserve = shared ? sharedReserve : ownReserve;
     const [, setNow] = useState(Date.now());
-    const ttsTargets = targets.filter(target => SPEECH_KINDS.some(kind => kind === target));
+    // What the core does with each target's models (#1579): the voices of text to speech among them.
+    const kinds = kindsOf(catalog);
+    const ttsTargets = targets.filter(target => isSpeechKind(kinds, target));
     const hasTTS = ttsTargets.length > 0;
     const section = useRef<HTMLElement>(null);
     const { dialog, close: closeDialog } = useConsentDialog(!!selected, section);
@@ -317,7 +318,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         const shownStatus = status(current);
         const downloaded = ["downloaded", "in_use"].includes(shownStatus);
         // Ready to use: nothing to check or prepare, so no button offers it (#947).
-        const prepared = isPrepared(current.target, shownStatus, !!usable?.includes(current.id));
+        const prepared = isPrepared(kinds, current.target, shownStatus, !!usable?.includes(current.id));
         // A download of another file of this model keeps its progress and actions in view.
         const others = family.rows.filter(entry => entry.id !== current.id &&
             (activePhases.includes(state.jobs[entry.id]?.phase) || state.jobs[entry.id]?.phase === "ready"));
@@ -354,7 +355,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         // hardware's value (DESIGN.md "Components", #1266 A-6).
         const profileMemory = current.profile && isNumber(current.profile.memory_bytes) ? t("model_catalog.memory",
             { memory: gib(current.profile.memory_bytes), device: current.profile.memory_measured_on }) : null;
-        const checks = record && showsValidation(current) ? [
+        const checks = record && showsValidation(kinds, current) ? [
             // A tier's own wording where the speech models' (a GPU, a provider's figure) does not fit.
             measured !== null && `${t(`model_downloads.tier_${record.tier}`)} · ${t([`model_downloads.memory_reference_${record.tier}`, 'model_downloads.memory_reference'])}: ${memory(measured)}`,
             // A check that names no device (the voice changer's) says what it covered in its scope.
@@ -482,7 +483,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         </>}
         {catalog && targets.map(target => {
             const families = catalogFamilies(matching.filter(entry => entry.target === target));
-            const own = !!USER_MODEL_FILES[target];
+            const roles = userModelFiles(kinds, target);
+            const own = roles.length > 0;
             if (!families.length && !own) return null;
             const hint = advice[target], tts = ttsTargets.includes(target);
             const heading = `model-catalog-${target}`;
@@ -511,7 +513,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {/* The models of one's own sit in the same list, after the reviewed ones (#403). */}
                 <CatalogList layout={layout}>
                     {families.map(family => card(target, family, catalog.catalog_version))}
-                    {own && <UserModelCards target={target} roles={USER_MODEL_FILES[target]} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
+                    {own && <UserModelCards target={target} roles={roles} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
                 </CatalogList>
                 {own && <UserModelRegistration target={target} busy={busy} />}
             </CatalogSection>;

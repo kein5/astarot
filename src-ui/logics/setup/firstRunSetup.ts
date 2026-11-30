@@ -7,7 +7,7 @@
 // only then written into the settings ("apply"), which keeps the previous working settings when
 // a step fails (#517). Nothing here downloads without the consent given in the dialog.
 
-import type { CatalogEntry } from "../voice/modelCatalog";
+import type { CatalogEntry, ModelKinds } from "../voice/modelCatalog";
 import { isSwitchShown, pickedPresets } from "../configs/usagePresets.ts";
 
 export type SetupEntry = CatalogEntry & {
@@ -19,7 +19,7 @@ export type SetupEntry = CatalogEntry & {
     restrictions?: unknown;
 };
 
-export type SetupCatalog = { catalog_version?: string; models?: readonly SetupEntry[] } | null | undefined;
+export type SetupCatalog = { catalog_version?: string; models?: readonly SetupEntry[]; kinds?: ModelKinds } | null | undefined;
 
 export type AsrPaths = { model?: unknown; vad_model?: unknown; listening_model?: unknown } | null | undefined;
 

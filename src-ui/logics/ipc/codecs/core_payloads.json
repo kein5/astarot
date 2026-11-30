@@ -4427,6 +4427,90 @@
             }
           ]
         }
+      ],
+      "kinds": [
+        {
+          "id": "japanese",
+          "speech": true,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "multilingual",
+          "speech": true,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "asr",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "vad",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "diarization",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "rvc",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".pth"
+            },
+            {
+              "role": "index",
+              "suffix": ".index"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "ocr",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        },
+        {
+          "id": "translation",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        }
       ]
     },
     "/get/data/voice_settings": {
@@ -4476,7 +4560,12 @@
       "sharevox_speed": "1.0",
       "sharevox_volume": "1.0",
       "sharevox_pitch": "0.0",
-      "sharevox_intonation": "1.0"
+      "sharevox_intonation": "1.0",
+      "voicevox_core_device": "gpu",
+      "voicevox_core_speed": "1.0",
+      "voicevox_core_volume": "1.0",
+      "voicevox_core_pitch": "0.0",
+      "voicevox_core_intonation": "1.0"
     },
     "/get/data/speech_server_settings": {
       "version": 1,

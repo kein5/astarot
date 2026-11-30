@@ -16,7 +16,9 @@ import { pathExample } from "../../../../../../logics/common/pathExample";
 import type { SpeechProfile, SpeechServerName, SpeechServerProfileSettings, SpeechServerRow, SpeechServerSettings } from "../../../../../../logics/voice/useSpeechServers";
 import { listeningApart, recognitionServerRuns, sourcesByPath } from "../../../../../../logics/transcription/listeningModel";
 import { Button } from "../../../../../kit/index.ts";
-import { SPEECH_KINDS, SPEECH_SERVER_PROFILES } from "../../../../../../logics/catalog/index.ts";
+import { SPEECH_SERVER_PROFILES } from "../../../../../../logics/catalog/index.ts";
+import { useModelKinds } from "../../../../../../logics/voice/useModelDownloads";
+import { isSpeechKind } from "../../../../../../logics/voice/modelCatalog";
 
 // The path fields of a profile.
 type PathField = "model" | "voice_file" | "vad_model" | "diarization_model";
@@ -63,7 +65,9 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
     const pendingKey = JSON.stringify(pending);
     // TTS engines on one page share one GPU/memory reading and headroom choice.
     const [reserve, setReserve] = useState('vr');
-    const tts = profiles.some(name => SPEECH_KINDS.some(kind => kind === name));
+    // A profile of a voice's name runs that voice (the core's kinds, #1579).
+    const kinds = useModelKinds();
+    const tts = profiles.some(name => isSpeechKind(kinds, name));
     useEffect(() => {
         send("/get/data/speech_server_settings");
         send("/get/data/speech_server_state");

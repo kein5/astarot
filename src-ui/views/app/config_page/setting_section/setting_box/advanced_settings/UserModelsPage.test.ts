@@ -5,6 +5,7 @@ import { find, findIn, hooks, kitStandIns, loadModule, nodesIn, treeNode } from 
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import * as fileDrop from "../../../../../../logics/common/fileDrop.ts";
+import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
 // The models of one's own (UserModels.tsx): their cards in a catalog's list and the form that
 // registers one, drawn with the real catalog rules (the file kinds of each use, the registration's
@@ -23,7 +24,8 @@ async function userModels(context: TestContext, models: unknown[] | null, option
     const state = { userModels: models === null ? null : { models } };
     const module = await loadModule<typeof import("./UserModels.tsx")>(new URL("./UserModels.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ userModels: state.userModels,
+        // The catalog carries the kinds the core sends (#1579): the files each use takes.
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { kinds: CORE_MODEL_KINDS }, userModels: state.userModels,
             send: (...args: unknown[]) => { sent.push(args); } }) },
         "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../../../../../../logics/common/fileDrop": fileDrop,
@@ -36,7 +38,7 @@ async function userModels(context: TestContext, models: unknown[] | null, option
         "./InputChoice": { InputChoice: "input-choice" },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
     });
-    const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", roles: modelCatalog.USER_MODEL_FILES.rvc, busy: false, ...props });
+    const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", roles: modelCatalog.userModelFiles(CORE_MODEL_KINDS, "rvc"), busy: false, ...props });
     const form = (props: Record<string, unknown> = {}) => runtime.render(module.UserModelRegistration, { target: "rvc", busy: false, ...props });
     return { state, sent, cards, form };
 }
