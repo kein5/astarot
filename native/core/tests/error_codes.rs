@@ -14,7 +14,10 @@ struct Row {
 
 fn spec_rows() -> Vec<Row> {
     let text = include_str!("../../../docs/spec/reference/error-codes.md");
-    text.lines()
+    // The English version, which comes first; the Japanese version after the divider repeats the table.
+    let english = text.split("\n---\n").next().unwrap();
+    english
+        .lines()
         .filter(|line| line.starts_with("| `"))
         .map(|line| {
             let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
@@ -23,7 +26,7 @@ fn spec_rows() -> Vec<Row> {
                 category: cells[1].to_string(),
                 message: cells[2].replace("\\|", "|"),
                 severity: cells[3].to_string(),
-                action: cells[4] == "要",
+                action: cells[4] == "required",
             }
         })
         .collect()
