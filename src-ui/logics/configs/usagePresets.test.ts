@@ -64,18 +64,20 @@ test("the table follows the design: what each purpose shows", () => {
 });
 
 // #1539 (U-26): Talk AI is shown for every preset, at the end of the conversation's group. No preset
-// leaves a group whose only page is Talk AI, as "Voice and reading" was with "basic". The menu as the
-// sidebar makes it, with the experimental features off as they start.
-test("no preset leaves a group that holds only Talk AI", () => {
+// leaves it alone under "Voice and reading", as the translation preset did. The menu as the sidebar
+// makes it, with the experimental features off as they start.
+test("Talk AI ends the conversation's group with every preset and is never alone under Voice and reading", () => {
     const menu = (picked: string[]) => visibleMenuGroups(tab => isTabAvailable(tab, () => false) && isTabShown(picked, tab));
     for (const id of USAGE_PRESET_IDS) {
         const groups = menu([id]);
-        const conversation = groups.find(group => group.id === "conversation");
-        assert.equal(conversation?.tabs.at(-1), "talk_ai", id);
-        assert.ok(!groups.some(group => group.tabs.length === 1 && group.tabs[0] === "talk_ai"), id);
+        assert.equal(groups.find(group => group.id === "conversation")?.tabs.at(-1), "talk_ai", id);
+        assert.ok(!groups.some(group => group.id !== "conversation" && group.tabs.includes("talk_ai")), id);
     }
-    assert.deepEqual(menu(["basic"]).map(group => group.id), ["conversation", "comfort", "app"],
-        "with basic, the voice and reading group has no page and is left out");
+    assert.deepEqual(menu(["translation"]).map(group => group.id), ["conversation", "comfort", "app"],
+        "with translation, the voice and reading group has no page and is left out");
+    // With the voice changer alone, Talk AI is the only page under "Conversation", a heading that
+    // names what it is.
+    assert.deepEqual(menu(["voice_changer"]).find(group => group.id === "conversation")?.tabs, ["talk_ai"]);
 });
 
 test("no purpose shows a switch without its settings page, and each that hears has the device page", () => {

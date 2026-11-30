@@ -56,8 +56,8 @@ test("specific purposes leave Advanced and Experimental behind 「ほかのペ�
     more = s.more(tree);
     assert.ok(more);
     assert.deepEqual([more.props.count, more.props.expanded], [2, true]);
-    // Talk AI stays in its group with every purpose (★7 (a)).
-    assert.ok(nodesIn(tree).find(node => node.props?.group?.id === "voice_and_reading")?.props.group.tabs.includes("talk_ai"));
+    // Talk AI stays in its group with every purpose (★7 (a)), at the end of Conversation (#1539).
+    assert.equal(nodesIn(tree).find(node => node.props?.group?.id === "conversation")?.props.group.tabs.at(-1), "talk_ai");
 });
 
 test("Everything, and presets not known yet, show every page and no 「ほかのページ」", async () => {
