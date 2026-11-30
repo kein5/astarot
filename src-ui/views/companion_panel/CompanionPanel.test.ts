@@ -140,12 +140,13 @@ test("each row is the label of the kit's switch, named by the row's words; the f
     assert.deepEqual([stateWords(mic), stateWords(translation)], ["companion.off", "companion.on"]);
     assert.deepEqual([translationSwitch.checked, translationSwitch["aria-busy"], translationSwitch.disabled], [true, true, true]);
     assert.deepEqual([translation.props["data-checked"], translation.props["data-busy"], translation.props["data-disabled"]], [true, true, true]);
-    // The main window, the settings window (#1236), and closing the panel.
+    // The main window, the settings window (#1236), then closing the panel and quitting the app (#1538).
     const buttons: TreeNode[] = findIn(s.render(), node => node.type === "footer").props.children;
     assert.deepEqual(buttons.map(button => [button.type, button.props.size, button.props.tone, button.props.children]), [
         [kitStandIns.Button, "compact", undefined, "companion.open_main"],
         [kitStandIns.Button, "compact", undefined, "companion.open_settings"],
-        [kitStandIns.Button, "compact", undefined, "companion.close"]]);
+        [kitStandIns.Button, "compact", undefined, "companion.close"],
+        [kitStandIns.Button, "compact", undefined, "companion.quit"]]);
 });
 
 test("a switch asks the main window and changes only when the new state comes back", async context => {
@@ -450,4 +451,22 @@ test("the panel's top has Stop speech and Mute, which the main window presses as
     s.callbacks.changed?.();
     await flush();
     assert.deepEqual([parts().stop.props["aria-disabled"], parts().mute.props.disabled], [true, true]);
+});
+
+// #1538: "Close panel" closes only the panel; "Quit ASTAROT" asks the shell to end the app as the
+// tray menu's Quit does.
+test("the panel's foot closes only the panel, and its Quit asks to end the app", async context => {
+    const s = await setup(context);
+    const button = (words: string) => {
+        const buttons: TreeNode[] = findIn(s.render(), node => node.type === "footer").props.children;
+        const found = buttons.find(node => node.props.children === words);
+        assert.ok(found, words);
+        return found;
+    };
+    button("companion.close").props.onClick();
+    await flush();
+    assert.deepEqual([s.hides, s.requests], [1, []], "closing asks the main window for nothing");
+    button("companion.quit").props.onClick();
+    await flush();
+    assert.deepEqual([s.hides, s.requests], [1, ["quit"]]);
 });

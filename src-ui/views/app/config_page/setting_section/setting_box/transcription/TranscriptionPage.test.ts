@@ -171,7 +171,10 @@ test("the engine is one choice: speech.cpp, or an API once the backend has its k
     assert.deepEqual([props.label, props.desc, props.name], ["config_page.transcription.select_transcription_engine.label", "config_page.transcription.select_transcription_engine.desc",
         "select_transcription_engine"]);
     const engine = (key: string) => `config_page.transcription.select_transcription_engine.engines.${key}`;
-    assert.deepEqual(props.groups, [
+    // speech.cpp, which the setup prepares, carries the mark of the option recommended (#1514).
+    const [local] = props.groups[0].options;
+    assert.deepEqual([local.mark.type, local.mark.props], ["recommended-badge", { reason: { kind: "setup" } }]);
+    assert.deepEqual(props.groups.map((group: { options: { mark?: unknown }[] }) => ({ ...group, options: group.options.map(({ mark: _mark, ...option }) => option) })), [
         { id: "speechcpp", label: "config_page.transcription.speechcpp_section.label", options: [{ id: "SpeechCpp", label: engine("speechcpp") }] },
         { id: "api", label: "config_page.transcription.cloud_section.label", options: [{ id: "Groq_Whisper", label: engine("groq_whisper"), disabled: false },
             { id: "OpenAI_Whisper", label: engine("openai_whisper"), disabled: true }, { id: "Deepgram", label: engine("deepgram"), disabled: false },

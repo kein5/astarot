@@ -109,6 +109,25 @@ test("in the grid a card's first line is its name and its state, and its marks a
     }
 });
 
+// #1514: the built-in default model is marked as recommended, with why, as in the model list: on
+// the name's line in the list, in the line of marks under it in the grid.
+test("the built-in default model carries the mark of the option recommended", async context => {
+    const weight = "m2m100_418M-ct2-int8";
+    shownCatalog = unchecked<TranslationCatalog>({ ...CATALOG,
+        engine: [{ id: weight, weight, origin: "builtin", name: "M2M100", runtime: "onnx", available: true, in_use: true }] });
+    listed = new Set([weight]);
+    context.onTestFinished(() => { shownCatalog = CATALOG; listed = new Set(["shipped"]); });
+    for (const layout of ["list", "grid"]) {
+        const { cards } = await catalog(context, false, layout);
+        const card = cards.get(weight);
+        assert.ok(card, layout);
+        const place = findIn(card, node => classOf(node) === (layout === "list" ? "card_head" : "card_badges"));
+        assert.deepEqual(nodesIn(place).filter(node => node.type === "recommended-badge").map(node => node.props), [{ reason: { kind: "built_in" } }], layout);
+    }
+    const { cards } = await catalog(context, false, "list");
+    assert.equal(nodesIn(cards.get("home")).some(node => node.type === "recommended-badge"), false, "an entry the user added");
+});
+
 // #1266 T-6: what the app ships carries no mark of its own, its fold's title says so. T-8: the APIs
 // the app ships are the providers of the page's API part, with their keys, not listed again here.
 test("a shipped model has no mark saying it is shipped, and the APIs the app ships are not listed again", async context => {

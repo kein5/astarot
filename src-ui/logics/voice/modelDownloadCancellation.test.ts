@@ -143,6 +143,7 @@ const counted = { "@useI18n": { useI18n: () => ({ i18n: { language: "en" },
 const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints = false, layout = "list", words: object = {}) => loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), ui, {
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/plugin-opener": {},
+    "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
     "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: s.render },
     // What follows a download is the workflow's (downloadWorkflow.test.ts).
     "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },

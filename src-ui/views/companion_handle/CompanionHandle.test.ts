@@ -235,7 +235,7 @@ test("pressing a triangle that shows switches it and docks its label; one beyond
     assert.deepEqual(s.calls, [["request", "toggle_ocr"]]);
 });
 
-// #536, as decided: the first time the hexagram ever comes out it says, for a moment, that the
+// #536, as decided: the first time the pointer brings the hexagram out it says, for a moment, that the
 // wheel turns it, and asks the main window to keep that it has. Not again, and not before the main
 // window knows.
 test("the first time it comes out it says that the wheel turns it, once", async context => {
@@ -272,6 +272,43 @@ test("the first time it comes out it says that the wheel turns it, once", async 
     turned.tree().props.onWheel({ deltaY: 100 });
     await turned.settle();
     assert.equal(hint(turned), null);
+});
+
+// #1522: turning the hexagram on brings it out for a moment on its own (#1502), while the user looks
+// at the settings. The hint is said then too, but kept as told only once the pointer brings it out,
+// or once the user turns it.
+test("out for a moment on its own it says the wheel's hint without using it up", async context => {
+    const hint = (s: { render: () => TreeNode | null }) => find(s.render(), node => node.type === "p" && node.props.className === "hint");
+    const away = { out: false, edge: "right", x: 0, y: 0, width: 0, height: 0, leaving: false };
+    const out = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false };
+    const s = await setup(context, { layout: { ...out, peek: true }, current: { ...ready, hinted: false } });
+    assert.ok(hint(s), "said while out on its own");
+    assert.deepEqual(s.calls, [], "not kept as told");
+    // It goes back in after its moment, then the pointer brings it out.
+    s.state.layout = away;
+    await s.callbacks.layout();
+    await s.settle();
+    assert.equal(hint(s), null);
+    vi.advanceTimersByTime(3000);
+    s.state.layout = out;
+    await s.callbacks.layout();
+    await s.settle();
+    assert.ok(hint(s), "said again, now that the pointer brought it out");
+    assert.deepEqual(s.calls, [["request", "wheel_hint_seen"]]);
+    // The earlier hint's moment ends without hiding this one before its own.
+    vi.advanceTimersByTime(2500);
+    await s.settle();
+    assert.ok(hint(s), "still said: its own five seconds are not over");
+    vi.advanceTimersByTime(2600);
+    await s.settle();
+    assert.equal(hint(s), null);
+
+    // Turned while out on its own: the wheel has been found, and that is kept.
+    const turned = await setup(context, { layout: { ...out, peek: true }, current: { ...ready, hinted: false } });
+    turned.tree().props.onWheel({ deltaY: 100 });
+    await turned.settle();
+    assert.equal(hint(turned), null);
+    assert.equal(turned.calls.filter(([, action]) => action === "wheel_hint_seen").length, 1);
 });
 
 // #536: after a press the label says that it is switching, and cannot be pressed again, until the
