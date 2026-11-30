@@ -28,7 +28,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `spec` | Rebuilds the lists in the functional specifications (rewrites the core's list, `tools/spec_core_catalog.json`, and the UI's routes, `src-ui/logics/ipc/route_manifest.json`, then runs `python tools/spec_catalog.py --write`) |
 | `adr` | Rebuilds the ADR index table (`python tools/adr_catalog.py --write`) |
 | `component-map` | Rebuilds the [component map](spec/reference/component-map.md) (`python tools/component_map.py --write`) |
-| `build:voice-gate`, `build:rvc-worker` | Builds the audio helper programs and the RVC worker into `build/` |
+| `build:voice-gate`, `build:rvc-worker`, `build:voicevox-worker` | Builds the audio helper programs, the RVC worker and the VOICEVOX worker into `build/` |
 | `build:windows`, `build:linux` | `npm run build`, `python tools/build_linux.py` |
 | `changelog:print` | Shows the changes for the next release without writing them |
 | `changelog:notes` | Creates the template of the release notes for a stable release at `docs/release-notes/<version>.md`. Does not overwrite an existing file ([release notes format](release-notes/README.md#雛形から書き始める)) |
@@ -178,7 +178,7 @@ python tools/dev.py check --scope integration
 | `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the two standalone tests in `tests/platform` |
 | `ui` | The UI tests (Vitest), the lint and formatting checks of [Biome](#ui-lint-and-formatting-biome), type checking (`npm run typecheck`), `npm run vite-build` and the build of the component catalog (`npm run build:catalog`, into `build/storybook/`). No browser interaction |
 | `rust` | `cargo check --locked --offline` of `src-tauri`, and the tests of `native/app-identity`, `native/net-transport`, `native/speech-server`, `native/ops`, `native/audio-routing`, `native/adapters`, `native/translation`, `native/transcription`, `native/openvr-client`, `native/onnx-runtime`, `native/vr-overlay`, `native/voice-conversion`, `native/translate-onnx`, `native/tts`, `native/core`, `native/ocr-runtime`, `native/rvc-runtime`, `native/talk-ai`, `native/error-codes`, `native/model-catalog` and `native/llama-server`, run with cargo-nextest (`cargo nextest run --locked --offline`). A binary that builds only with features (`required-features` in `Cargo.toml`, such as the RVC worker `astarot-rvc-worker`) is skipped by that run, so its tests run on their own with those features (`--features <features> --bin <binary>`). nextest does not run doctests, so for the crates that have `src/lib.rs` it then runs `cargo test --doc`. Fails without the cache or the OS dependencies (on Linux, the development files of `libpipewire-0.3` and libclang; `src-tauri` also uses them, through the core) |
-| `integration` | The [integration tests](#integration-tests-playwright). Builds `native/browser-core-bridge` with `cargo build --locked --offline`, builds the UI with `tests/integration/vite.config.ts`, then runs the tests in Chromium and WebKit with Playwright. Does not fetch browsers. If they are not installed, it points to `setup --scope integration` and stops |
+| `integration` | The [integration tests](#integration-tests-playwright). Builds `native/browser-core-bridge` with `cargo build --locked --offline` and runs its own tests with `cargo test --locked --offline`, builds the UI with `tests/integration/vite.config.ts`, then runs the tests in Chromium and WebKit with Playwright. Does not fetch browsers. If they are not installed, it points to `setup --scope integration` and stops |
 | `workflows` | Checks the workflows and our own actions with actionlint (including shellcheck) and zizmor ([repository checks](#repository-checks)) |
 | `crates` | Checks the licenses, the banned settings and the sources of the dependencies of the Cargo workspace with cargo-deny ([repository checks](#repository-checks)). Needs `setup --scope rust` first |
 | `links` | Checks the links between the repository's Markdown files and the links to headings with lychee. Does not query external sites ([repository checks](#repository-checks)) |
@@ -287,7 +287,7 @@ npm run test:coverage    # coverage (HTML and json-summary in build/coverage/ui)
 - Assertions use `node:assert/strict`. Import `test` and `vi` from `vitest`.
 - Register cleanup with `context.onTestFinished(fn)`. `src-ui/logics/test/vitestSetup.ts` calls the callbacks in the order they were registered, as node:test's `after` does (Vitest's default is the reverse order).
 - Fake clocks use `vi.useFakeTimers({ toFake: [...] })` and `vi.advanceTimersByTime(ms)`. Real time comes back when the test ends. `vi.spyOn` is undone before the next test (`restoreMocks`).
-- Vite also transforms the source that `loadModule` in `hookHarness.ts` loads (`src-ui/logics/test/harnessModules.ts`). For a module loaded with `?harness`, after the TypeScript and JSX transforms, its imports and exports are wrapped in a function that takes `require` and `exports`. `loadModule` calls that function with the stand-ins the test passed. As before, the top level of the source runs again on every load. Source loaded this way also counts toward coverage and is a target of mutation testing.
+- Vite also transforms the source that `loadModule` in `hookHarness.ts` loads (`src-ui/logics/test/harnessModules.ts`). For a module loaded with `?harness`, after the TypeScript and JSX transforms, its imports and exports are wrapped in a function that takes `require` and `exports`. `loadModule` calls that function with the stand-ins the test passed. As before, the top level of the source runs again on every load. Source loaded this way also counts toward coverage and is a target of mutation testing. The code that the transform writes itself (Babel's interop helpers, the assignments to `exports`, and the loop that copies another module's exports for `export *`) maps to no place in the source, so coverage counts only what the source has. One gap remains: when a test run loads the same source both ways, through `loadModule` and by a plain import, the two builds can end a node at different columns, and coverage counts it twice. The copy from the build that ran less can show as not covered (for example `watch = []` in `src-ui/logics/state/createDomainStore.ts`).
 - `loadModule` does not load an import that the test did not pass (it stops with `Unexpected dependency`). To make the module use the same singleton as the test (such as `inFlightRequests.ts`), pass the module that the test file imported, as it is (`ipcClient.test.ts`).
 - `import.meta.hot` (Vite's hot module replacement) is one of the stand-ins too. If the test passes it under the name `HOT_DEPENDENCY` (`harnessModules.ts`), the module uses it. If not, it is `undefined`, as in a build. A test that carries state across a replacement passes the same stand-in and loads the module again (`useHotkeys.test.ts`).
 - When you move an existing `.js` file to `.ts`, rewrite every reference in the same commit: the imports in views, the loading in tests, and the paths that Python tests or tools point to.
@@ -594,6 +594,12 @@ To use RVC in the app started from source, also build the RVC worker into `build
 mise run build:rvc-worker
 ```
 
+In-app VOICEVOX (ADR-019) needs its worker in `build/` in the same way. The worker carries none of VOICEVOX's files; it loads the C API, VOICEVOX's ONNX Runtime and the dictionary that the app downloaded with the user's consent, so this build downloads nothing either. The release builds run it too.
+
+```sh
+mise run build:voicevox-worker
+```
+
 For the tests of `native/rvc-runtime` itself (`cargo test`), `ort` downloads ONNX Runtime at build time. The steps are in [the crate's README](../native/rvc-runtime/README.md).
 
 The npm, Cargo and Python dependencies use `package-lock.json`, `Cargo.lock` and `uv.lock` respectively. For Python, what is verified is the distribution archives and the Git commits in the lock. The versions of Node, Rust, Python itself, uv and Cocogitto are pinned in `mise.toml`. The build dependencies added to the isolated environment during a source build, and the OS libraries, are not pinned. None of this guarantees bit-for-bit identical release packages or correct behavior on every machine. Verification records give the output of `doctor --json`, the scope that was run, the commit and the OS alongside the results.
@@ -646,7 +652,7 @@ mise run check               # 軽量チェック
 | `spec` | 機能仕様書の一覧を作り直す（中核の一覧`tools/spec_core_catalog.json`とUIの経路`src-ui/logics/ipc/route_manifest.json`を書き直してから`python tools/spec_catalog.py --write`） |
 | `adr` | ADR の索引の表を作り直す（`python tools/adr_catalog.py --write`） |
 | `component-map` | [構成図](spec/reference/component-map.md#astarotの構成図日本語版)を作り直す（`python tools/component_map.py --write`） |
-| `build:voice-gate`、`build:rvc-worker` | 音声の補助プログラムとRVCのワーカーを `build/` にビルドする |
+| `build:voice-gate`、`build:rvc-worker`、`build:voicevox-worker` | 音声の補助プログラム、RVCのワーカー、VOICEVOXのワーカーを `build/` にビルドする |
 | `build:windows`、`build:linux` | `npm run build`、`python tools/build_linux.py` |
 | `changelog:print` | 次のリリースの変更を、書き込まずに表示する |
 | `changelog:notes` | 正式版のリリースノートの雛形を `docs/release-notes/<版>.md` に作る。既にあれば上書きしない（[リリースノートの書式](release-notes/README.md#雛形から書き始める)） |
@@ -796,7 +802,7 @@ python tools/dev.py check --scope integration
 | `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform`にある単体の試験2件 |
 | `ui` | UIの試験（Vitest）、[Biome](#uiのlintと整形biome)のlintと整形の検査、型チェック（`npm run typecheck`）、`npm run vite-build`、部品のカタログのビルド（`npm run build:catalog`、`build/storybook/` へ）。ブラウザの操作は含まない |
 | `rust` | `src-tauri` の `cargo check --locked --offline` と、`native/app-identity`、`native/net-transport`、`native/speech-server`、`native/ops`、`native/audio-routing`、`native/adapters`、`native/translation`、`native/transcription`、`native/openvr-client`、`native/onnx-runtime`、`native/vr-overlay`、`native/voice-conversion`、`native/translate-onnx`、`native/tts`、`native/core`、`native/ocr-runtime`、`native/rvc-runtime`、`native/talk-ai`、`native/error-codes`、`native/model-catalog`、`native/llama-server` の試験を、cargo-nextestで実行（`cargo nextest run --locked --offline`）。機能を指定しないとビルドしないバイナリ（`Cargo.toml` の `required-features`。RVCのworker `astarot-rvc-worker` など）はこの実行で飛ばされるので、その機能を付けて別に試験する（`--features <機能> --bin <バイナリ>`）。nextestはdoctestを流さないので、`src/lib.rs` のあるクレートは続けて `cargo test --doc` を実行する。キャッシュやOS依存（Linuxでは `libpipewire-0.3` の開発ファイルとlibclang。`src-tauri` も中核を通して使う）がなければ失敗 |
-| `integration` | [結合テスト](#結合テストplaywright)。`native/browser-core-bridge` を `cargo build --locked --offline` で組み、`tests/integration/vite.config.ts` で画面を組んでから、Playwright で Chromium と WebKit の試験を流す。ブラウザは取得しない。未導入なら `setup --scope integration` を案内して止まる |
+| `integration` | [結合テスト](#結合テストplaywright)。`native/browser-core-bridge` を `cargo build --locked --offline` で組んで、そのクレート自身の試験を `cargo test --locked --offline` で実行し、`tests/integration/vite.config.ts` で画面を組んでから、Playwright で Chromium と WebKit の試験を流す。ブラウザは取得しない。未導入なら `setup --scope integration` を案内して止まる |
 | `workflows` | ワークフローと自前のアクションを、actionlint（shellcheckを含む）とzizmorで検査（[リポジトリの検査](#リポジトリの検査)） |
 | `crates` | Cargoのワークスペースの依存のライセンス、禁止の設定、取得元を、cargo-denyで検査（[リポジトリの検査](#リポジトリの検査)）。先に `setup --scope rust` が要る |
 | `links` | リポジトリのMarkdownのファイル同士のリンクと見出しへのリンクを、lycheeで検査。外部のサイトには問い合わせない（[リポジトリの検査](#リポジトリの検査)） |
@@ -905,7 +911,7 @@ npm run test:coverage    # カバレッジ（build/coverage/ui に HTML と json
 - アサーションは `node:assert/strict` を使います。`test` と `vi` は `vitest` から import します。
 - 後片付けは `context.onTestFinished(fn)` で登録します。`src-ui/logics/test/vitestSetup.ts` が、node:test の `after` と同じく登録した順に呼びます（Vitest の既定は逆順）。
 - 時計の偽装は `vi.useFakeTimers({ toFake: [...] })` と `vi.advanceTimersByTime(ms)` です。テストが終わると実時間に戻ります。`vi.spyOn` は次のテストの前に元に戻ります（`restoreMocks`）。
-- `hookHarness.ts` の `loadModule` で読むソースも、Vite が変換します（`src-ui/logics/test/harnessModules.ts`）。`?harness` を付けて読み込むと、TypeScript と JSX の変換のあと、import と export を `require` と `exports` を受け取る関数に包みます。`loadModule` はその関数を、試験が渡した差し替え品で呼びます。読み込むたびにソースの最上位が実行し直されるのは、前と同じです。この読み込み方のソースも、カバレッジに数えられ、ミューテーションテストの対象になります。
+- `hookHarness.ts` の `loadModule` で読むソースも、Vite が変換します（`src-ui/logics/test/harnessModules.ts`）。`?harness` を付けて読み込むと、TypeScript と JSX の変換のあと、import と export を `require` と `exports` を受け取る関数に包みます。`loadModule` はその関数を、試験が渡した差し替え品で呼びます。読み込むたびにソースの最上位が実行し直されるのは、前と同じです。この読み込み方のソースも、カバレッジに数えられ、ミューテーションテストの対象になります。変換が自分で書き足すコード（Babelの相互運用の補助関数、`exports`への代入、`export *`で別のモジュールのexportを写すループ）は、ソースのどこにも対応させません。そのため、カバレッジが数えるのはソースにあるものだけです。ただし、1回の試験の実行で同じソースを両方の読み込み方（`loadModule` と普通の import）で読むと、2つの変換で同じ構文の要素の終わりの列がずれ、カバレッジがその要素を2回数えることがあります。実行の少ない方の写しが未計測に見えます（たとえば `src-ui/logics/state/createDomainStore.ts` の `watch = []`）。
 - `loadModule` は、試験が渡さなかった import を読みません（`Unexpected dependency` で止まります）。試験と同じシングルトン（`inFlightRequests.ts` など）を使わせるときは、試験ファイルが import したモジュールをそのまま渡します（`ipcClient.test.ts`）。
 - `import.meta.hot`（Viteのモジュールの差し替え）も、差し替え品の1つです。試験が `HOT_DEPENDENCY`（`harnessModules.ts`）の名前で渡せば、モジュールはそれを使います。渡さなければ `undefined` で、ビルドしたときと同じです。差し替えをまたいで状態を引き継ぐ試験は、同じ品を渡してモジュールを読み直します（`useHotkeys.test.ts`）。
 - 既存の `.js` を `.ts` に移すときは、同じコミットで参照をすべて書き換えます。ビューのimport、試験の読み込み、Pythonの試験やツールが指すパスが対象です。
@@ -1210,6 +1216,12 @@ mise run check:voice
 
 ```sh
 mise run build:rvc-worker
+```
+
+アプリ内のVOICEVOX（ADR-019）も、同じようにワーカーを `build/` に置きます。ワーカーはVOICEVOXのファイルを持たず、アプリが同意のうえで取得したC API、VOICEVOX用のONNX Runtime、辞書を読み込むので、このビルドも何もダウンロードしません。配布物のビルドもこれを実行します。
+
+```sh
+mise run build:voicevox-worker
 ```
 
 `native/rvc-runtime` 自体の試験（`cargo test`）は、ビルド時に `ort` がONNX Runtimeを取得します。手順は[クレートのREADME](../native/rvc-runtime/README.md)にあります。

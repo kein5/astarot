@@ -34,6 +34,7 @@ async function fixture(saved: boolean, context: TestContext) {
         "./language_settings/LanguageSettings": { LanguageSettings: "languages" },
         "./language_readout/LanguageReadout": { LanguageReadout: "readout" },
         "./open_settings/OpenSettings": { OpenSettings: "settings" },
+        "../../others/stop_actions/StopActions": { StopActions: "stop-actions" },
     });
     const { SidebarCompactModeButton } = await loadModule<typeof import("../../views/app/main_page/main_section/top_bar/sidebar_compact_mode_button/SidebarCompactModeButton.tsx")>(new URL("../../views/app/main_page/main_section/top_bar/sidebar_compact_mode_button/SidebarCompactModeButton.tsx", import.meta.url), runtime, {
         "@logics_main": logic,
@@ -134,6 +135,24 @@ for (const saved of [false, true]) {
         // A wide window has no overlay, whatever the saved preference.
         s.setNarrow(false);
         assert.doesNotMatch(s.render().sidebar.props.className ?? "", /isOverlay/);
+    });
+
+    // #1523: the opened rail lies over the top bar's stop and mute, so it carries them, under its
+    // logo row and before the switches; they do not say a stop again to screen readers. The icon
+    // rail and a wide rail leave them to the top bar.
+    test(`the rail opened over the conversation carries stop and mute, which it covers in the top bar (${saved})`, async context => {
+        const s = await fixture(saved, context);
+        const stops = (tree: unknown) => find(tree, node => node.type === "stop-actions");
+        assert.equal(stops(s.render().sidebar), null, "the icon rail");
+        s.render().button.props.onClick();
+        const sidebar = s.render().sidebar;
+        const shown = stops(sidebar);
+        assert.ok(shown);
+        assert.deepEqual([shown.props.size, shown.props.announce, shown.props.classes.stop_actions], ["compact", false, "stop_actions"]);
+        const order = [sidebar.props.children].flat().filter(Boolean).map(node => node.type === "div" ? node.props["data-sidebar-scroll"] ?? "div" : node.type);
+        assert.ok(order.indexOf("stop-actions") < order.indexOf(""), "above the switches");
+        s.setNarrow(false);
+        assert.equal(stops(s.render().sidebar), null, "a wide window shows the top bar's");
     });
 
     test(`a language selector opened from the rail over a narrow window closes the rail first (${saved})`, async context => {
