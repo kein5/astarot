@@ -28,7 +28,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `spec` | Rebuilds the lists in the functional specifications (rewrites the core's list, `tools/spec_core_catalog.json`, and the UI's routes, `src-ui/logics/ipc/route_manifest.json`, then runs `python tools/spec_catalog.py --write`) |
 | `adr` | Rebuilds the ADR index table (`python tools/adr_catalog.py --write`) |
 | `component-map` | Rebuilds the [component map](spec/reference/component-map.md) (`python tools/component_map.py --write`) |
-| `build:voice-gate`, `build:rvc-worker` | Builds the audio helper programs and the RVC worker into `build/` |
+| `build:voice-gate`, `build:rvc-worker`, `build:voicevox-worker` | Builds the audio helper programs, the RVC worker and the VOICEVOX worker into `build/` |
 | `build:windows`, `build:linux` | `npm run build`, `python tools/build_linux.py` |
 | `changelog:print` | Shows the changes for the next release without writing them |
 | `changelog:notes` | Creates the template of the release notes for a stable release at `docs/release-notes/<version>.md`. Does not overwrite an existing file ([release notes format](release-notes/README.md#雛形から書き始める)) |
@@ -594,6 +594,12 @@ To use RVC in the app started from source, also build the RVC worker into `build
 mise run build:rvc-worker
 ```
 
+In-app VOICEVOX (ADR-019) needs its worker in `build/` in the same way. The worker carries none of VOICEVOX's files; it loads the C API, VOICEVOX's ONNX Runtime and the dictionary that the app downloaded with the user's consent, so this build downloads nothing either. The release builds run it too.
+
+```sh
+mise run build:voicevox-worker
+```
+
 For the tests of `native/rvc-runtime` itself (`cargo test`), `ort` downloads ONNX Runtime at build time. The steps are in [the crate's README](../native/rvc-runtime/README.md).
 
 The npm, Cargo and Python dependencies use `package-lock.json`, `Cargo.lock` and `uv.lock` respectively. For Python, what is verified is the distribution archives and the Git commits in the lock. The versions of Node, Rust, Python itself, uv and Cocogitto are pinned in `mise.toml`. The build dependencies added to the isolated environment during a source build, and the OS libraries, are not pinned. None of this guarantees bit-for-bit identical release packages or correct behavior on every machine. Verification records give the output of `doctor --json`, the scope that was run, the commit and the OS alongside the results.
@@ -646,7 +652,7 @@ mise run check               # 軽量チェック
 | `spec` | 機能仕様書の一覧を作り直す（中核の一覧`tools/spec_core_catalog.json`とUIの経路`src-ui/logics/ipc/route_manifest.json`を書き直してから`python tools/spec_catalog.py --write`） |
 | `adr` | ADR の索引の表を作り直す（`python tools/adr_catalog.py --write`） |
 | `component-map` | [構成図](spec/reference/component-map.md#astarotの構成図日本語版)を作り直す（`python tools/component_map.py --write`） |
-| `build:voice-gate`、`build:rvc-worker` | 音声の補助プログラムとRVCのワーカーを `build/` にビルドする |
+| `build:voice-gate`、`build:rvc-worker`、`build:voicevox-worker` | 音声の補助プログラム、RVCのワーカー、VOICEVOXのワーカーを `build/` にビルドする |
 | `build:windows`、`build:linux` | `npm run build`、`python tools/build_linux.py` |
 | `changelog:print` | 次のリリースの変更を、書き込まずに表示する |
 | `changelog:notes` | 正式版のリリースノートの雛形を `docs/release-notes/<版>.md` に作る。既にあれば上書きしない（[リリースノートの書式](release-notes/README.md#雛形から書き始める)） |
@@ -1210,6 +1216,12 @@ mise run check:voice
 
 ```sh
 mise run build:rvc-worker
+```
+
+アプリ内のVOICEVOX（ADR-019）も、同じようにワーカーを `build/` に置きます。ワーカーはVOICEVOXのファイルを持たず、アプリが同意のうえで取得したC API、VOICEVOX用のONNX Runtime、辞書を読み込むので、このビルドも何もダウンロードしません。配布物のビルドもこれを実行します。
+
+```sh
+mise run build:voicevox-worker
 ```
 
 `native/rvc-runtime` 自体の試験（`cargo test`）は、ビルド時に `ort` がONNX Runtimeを取得します。手順は[クレートのREADME](../native/rvc-runtime/README.md)にあります。

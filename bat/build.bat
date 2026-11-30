@@ -11,6 +11,9 @@ REM The RVC worker (cargo rebuilds only what changed); it loads ONNX Runtime fro
 REM runtime the user sets up.
 python tools/build_rvc_worker.py --output-dir build
 if errorlevel 1 exit /b 1
+REM The VOICEVOX worker (ADR-019); it loads VOICEVOX CORE from the runtime the user sets up.
+python tools/build_voicevox_worker.py --output-dir build
+if errorlevel 1 exit /b 1
 REM ONNX Runtime (chat reading, local translation) and the OpenVR client library (VR overlay),
 REM pinned by size and SHA-256 and kept in build/runtime-libraries.
 python tools/runtime_libraries.py --platform windows --download --output build
