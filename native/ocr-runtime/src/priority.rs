@@ -88,4 +88,42 @@ mod tests {
         .unwrap();
         assert_eq!(priority, 0, "normal priority");
     }
+
+    /// Each `.rs` file under this crate's `src`, without its test module, by its path there.
+    fn sources() -> Vec<(String, String)> {
+        fn walk(folder: &std::path::Path, found: &mut Vec<(String, String)>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let lines: Vec<&str> = text.lines().collect();
+                    // A test module begins with a `cfg` that names `test`, then `mod <name>`.
+                    let starts_tests = |i: usize| lines[i].starts_with("#[cfg(") && lines[i].contains("test") && lines.get(i + 1).is_some_and(|next| next.starts_with("mod "));
+                    let end = (0..lines.len()).find(|&i| starts_tests(i)).unwrap_or(lines.len());
+                    found.push((path.display().to_string(), lines[..end].join("\n")));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        found
+    }
+
+    // #924, item 19: every ONNX Runtime session that chat reading builds creates its threads
+    // through `BelowNormalThreads`. A session built without it would run its threads at normal
+    // priority beside VRChat and the VR panel, which only Windows shows.
+    #[test]
+    fn every_session_chat_reading_builds_runs_its_threads_below_normal() {
+        let mut sessions = 0;
+        for (path, code) in sources() {
+            let built = code.matches("Session::builder(").count();
+            let lowered = code.matches(".with_thread_manager(crate::priority::BelowNormalThreads)").count();
+            assert_eq!(lowered, built, "{path}: a session that does not create its threads through BelowNormalThreads");
+            sessions += built;
+        }
+        // The reading models' sessions (`engine::session`) and the chat bubble detector's.
+        assert!(sessions >= 2, "found {sessions} sessions");
+    }
 }

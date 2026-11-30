@@ -113,7 +113,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedPresetTabNumber = () => {
         pendingSelectedPresetTabNumber();
-        sendCommand("/get/data/selected_tab_no");
+        void sendCommand("/get/data/selected_tab_no");
     };
 
     const setSelectedPresetTabNumber = (preset_number: string) => {
@@ -125,7 +125,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedYourLanguages = () => {
         pendingSelectedYourLanguages();
-        sendCommand("/get/data/selected_your_languages");
+        void sendCommand("/get/data/selected_your_languages");
     };
 
     const setSelectedYourLanguages = (selected_language_data: SelectableLanguage) => {
@@ -146,7 +146,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedTargetLanguages = () => {
         pendingSelectedTargetLanguages();
-        sendCommand("/get/data/selected_target_languages");
+        void sendCommand("/get/data/selected_target_languages");
     };
 
     const setSelectedTargetLanguages = (selected_language_data: TargetLanguageChoice) => {
@@ -223,7 +223,7 @@ export const useLanguageSettings = () => {
 
     const getTranslationEngines = () => {
         pendingTranslationEngines();
-        sendCommand("/get/data/selectable_translation_engines");
+        void sendCommand("/get/data/selectable_translation_engines");
     };
 
     const { updateTranslatorAvailability, updateBothSelectedLanguages } = languages;
@@ -231,7 +231,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedTranslationEngines = () => {
         pendingSelectedTranslationEngines();
-        sendCommand("/get/data/selected_translation_engines");
+        void sendCommand("/get/data/selected_translation_engines");
     };
 
     const setSelectedTranslationEngines = (selected_translator: string) => {

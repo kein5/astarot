@@ -103,7 +103,7 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
 
         const buildRun = () => {
             return () => {
-                sendCommand(`/run/${s.base_endpoint_name}`);
+                void sendCommand(`/run/${s.base_endpoint_name}`);
             };
         };
 
@@ -154,9 +154,9 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
                 const data = isRecord(current) ? current.data : undefined;
                 const isOn = isRecord(data) ? data.enabled === true : data;
                 if (isOn) {
-                    sendCommand(`/set/disable/${s.base_endpoint_name}`);
+                    void sendCommand(`/set/disable/${s.base_endpoint_name}`);
                 } else {
-                    sendCommand(`/set/enable/${s.base_endpoint_name}`);
+                    void sendCommand(`/set/enable/${s.base_endpoint_name}`);
                 }
             };
             continue;
@@ -164,7 +164,7 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
 
         if (s.logics_template_id === "weight_download_status") {
             result[`download${base}`] = (weight_type: unknown) => {
-                sendCommand(`/run/download_${s.base_endpoint_name}`, weight_type);
+                void sendCommand(`/run/download_${s.base_endpoint_name}`, weight_type);
             };
 
             continue;
@@ -180,7 +180,7 @@ export const useConfigFunctions = (Category: string): ConfigFunctions => {
         case "Vr":
             return {
                 sendTextToOverlay: (text: string) => {
-                    sendCommand("/run/send_text_overlay", text);
+                    void sendCommand("/run/send_text_overlay", text);
                 },
             };
         default:

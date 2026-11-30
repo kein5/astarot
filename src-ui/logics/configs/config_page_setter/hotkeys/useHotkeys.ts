@@ -193,7 +193,7 @@ export const useHotkeys = () => {
 
     const getHotkeys = () => {
         pendingHotkeys();
-        sendCommand("/get/data/hotkeys");
+        void sendCommand("/get/data/hotkeys");
     };
     const { showNotification_Error, showNotification_Warning, closeNotification } = useNotificationStatus();
 

@@ -57,7 +57,7 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
     const blockOf = (id: SwitchBlockId, state: SwitchStatus) => activeSwitchBlock(currentSwitchBlocks.data, id, state);
     // Mic input's microphone waits to open, perhaps on Windows' question on the desktop (#1300).
     const { currentMicCaptureWaiting } = useStore_MicCaptureWaiting();
-    const recallLog = () => { openLog(); sendCommand("/run/vr_panel_recall_log"); };
+    const recallLog = () => { openLog(); void sendCommand("/run/vr_panel_recall_log"); };
     // The text to speech switch and its stop, as the main window shows them (#1314, V-4). A press
     // asks the main window to press its own (vr-panel-voice), which checks and answers as it does.
     const { currentVrVoiceControls } = useStore_VrVoiceControls();

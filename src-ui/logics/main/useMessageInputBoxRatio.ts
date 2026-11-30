@@ -27,7 +27,7 @@ export const useMessageInputBoxRatio = () => {
         if (minimized === true) return; // don't save while the window is minimized.
         const parsed = parseFloat(ratio.toFixed(2));
         const valid_ratio = clampMinMax(parsed, 1, 99);
-        sendCommand("/set/data/message_box_ratio", valid_ratio);
+        void sendCommand("/set/data/message_box_ratio", valid_ratio);
     };
 
     return {

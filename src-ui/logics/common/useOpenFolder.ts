@@ -28,10 +28,10 @@ registerReceivers(getDefaultStore(), "openFolder", {
 export const useOpenFolder = () => {
 
     const openFolder_MessageLogs = () => {
-        sendCommand("/run/open_filepath_logs");
+        void sendCommand("/run/open_filepath_logs");
     };
     const openFolder_ConfigFile = () => {
-        sendCommand("/run/open_filepath_config_file");
+        void sendCommand("/run/open_filepath_config_file");
     };
 
     return {

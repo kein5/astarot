@@ -55,11 +55,11 @@ export const useVolume = () => {
     return {
         volumeCheckStart_Mic: () => {
             pendingMicThresholdCheckStatus();
-            sendCommand("/set/enable/check_mic_threshold");
+            void sendCommand("/set/enable/check_mic_threshold");
         },
         volumeCheckStop_Mic: () => {
             pendingMicThresholdCheckStatus();
-            sendCommand("/set/disable/check_mic_threshold");
+            void sendCommand("/set/disable/check_mic_threshold");
         },
         updateVolumeVariable_Mic: volume.updateVolumeVariable_Mic,
         currentMicThresholdCheckStatus: currentMicThresholdCheckStatus,
@@ -68,11 +68,11 @@ export const useVolume = () => {
         volumeCheckStart_Speaker: () => {
             updateStore_SpeakerVolume("0");
             pendingSpeakerThresholdCheckStatus();
-            sendCommand("/set/enable/check_speaker_threshold");
+            void sendCommand("/set/enable/check_speaker_threshold");
         },
         volumeCheckStop_Speaker: () => {
             pendingSpeakerThresholdCheckStatus();
-            sendCommand("/set/disable/check_speaker_threshold");
+            void sendCommand("/set/disable/check_speaker_threshold");
         },
         updateVolumeVariable_Speaker: volume.updateVolumeVariable_Speaker,
         currentSpeakerThresholdCheckStatus: currentSpeakerThresholdCheckStatus,
