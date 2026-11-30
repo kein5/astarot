@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { componentName, draw, findIn, hooks, loadModule, nodesIn } from "../../../../../logics/test/hookHarness.ts";
+import { mainSwitchesStandIn } from "../../../../../logics/test/mainSwitches.ts";
 
 // The translator list opens as a floating popover beside the rail (#1095) and handles
 // outside presses, Escape and focus-out itself, so LanguageSettings does not close it
@@ -24,7 +25,8 @@ test("your language's button lights with the transcription of what you say, and 
     for (const [send, receive] of [[true, false], [false, true]]) {
         const runtime = hooks();
         const { LanguageSettings } = await loadModule<typeof import("./LanguageSettings.tsx")>(new URL("./LanguageSettings.tsx", import.meta.url), runtime, {
-            "@logics_main": { useMainFunction: () => ({ currentTranscriptionSendStatus: { data: send }, currentTranscriptionReceiveStatus: { data: receive } }) },
+            "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn({ transcription_send: { state: "ok", data: send },
+                transcription_receive: { state: "ok", data: receive } }) }) },
             "./preset_tab_selector/PresetTabSelector": { PresetTabSelector: "presets" },
             "./language_selector_open_button/LanguageSelectorOpenButton": { LanguageSelectorOpenButton: "language" },
             "./language_swap_button/LanguageSwapButton": { LanguageSwapButton: "swap" },

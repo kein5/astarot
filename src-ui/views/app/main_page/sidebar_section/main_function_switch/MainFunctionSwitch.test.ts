@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { draw, find, findIn, hooks, kitStandIns, loadModule, treeNode } from "../../../../../logics/test/hookHarness.ts";
+import { mainSwitchesStandIn } from "../../../../../logics/test/mainSwitches.ts";
 import type { TreeNode } from "../../../../../logics/test/hookHarness.ts";
 import { readLocale, textAt } from "../../../../../logics/test/locales.ts";
 import * as captionState from "../../../../../logics/transcription/realtimeCaptionState.ts";
@@ -33,15 +34,14 @@ interface Setup {
 // The switches, every one in sight and off; the icon buttons' destinations are kept.
 const load = async ({ t = english, compact = false, ready = true, blocks = {} }: Setup = {}) => {
     const runtime = hooks(), prepared: unknown[] = [];
-    const off = { data: false, state: "ok" };
     const module = await loadModule<SwitchModule>(new URL("./MainFunctionSwitch.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: ready } }) },
         "../../startupContext": { useIsStartingUp: () => false },
         "@logics_main": {
             useIsMainPageCompactMode: () => ({ currentIsMainPageCompactMode: { data: compact } }),
-            useMainFunction: () => ({ currentTranslationStatus: off, toggleTranslation() {}, currentTranscriptionSendStatus: off, toggleTranscriptionSend() {},
-                currentTranscriptionReceiveStatus: off, toggleTranscriptionReceive() {}, currentOcrCaptureStatus: off, toggleOcrCapture() {} }),
+            // The main switches by the catalog's id (#1580), all off.
+            useMainFunction: () => ({ switches: mainSwitchesStandIn() }),
         },
         "../../../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => ({ tts: { known: true, on: false, pending: false, serverStarting: false },
             rvc: { known: true, on: false, pending: false }, toggleTts() {}, toggleRvc() {} }) },
