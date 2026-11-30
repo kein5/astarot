@@ -35,10 +35,10 @@ async function fixture(context: TestContext) {
     const hook = await loadModule<typeof import("../../../logics/transcription/useRecognitionFix.ts")>(new URL("../../../logics/transcription/useRecognitionFix.ts", import.meta.url), runtime);
     const { RecognitionFixController } = await loadModule<typeof import("./RecognitionFixController.tsx")>(new URL("./RecognitionFixController.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: unknown) => { words.push([key, values]); return key; }, i18n: { language: "ja" } }) },
-        "@logics_main": { useMainFunction: () => ({
-            setTranscriptionSend: (value: unknown) => events.push(["send", value]),
-            setTranscriptionReceive: (value: unknown) => events.push(["receive", value]),
-        }) },
+        "@logics_main": { useMainFunction: () => ({ switches: {
+            transcription_send: { set: (value: unknown) => events.push(["send", value]) },
+            transcription_receive: { set: (value: unknown) => events.push(["receive", value]) },
+        } }) },
         "@logics_common": { useNotificationStatus: () => ({
             showNotification_Success: (text: unknown) => events.push(["success", text]),
             showNotification_Error: (text: unknown) => events.push(["error", text]),

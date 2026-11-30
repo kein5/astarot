@@ -8,6 +8,11 @@ import * as switchBlocks from "../../../logics/main/switchBlocks.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import type { CompanionReport } from "../../../logics/companion/status.ts";
 import * as talkAi from "../../../logics/talk_ai/talkAi.ts";
+import { mainSwitchesStandIn } from "../../../logics/test/mainSwitches.ts";
+import { FEATURE_SWITCHES } from "../../../logics/catalog/index.ts";
+
+// Each main switch's tray companion name (the catalog's companion), as the presses are noted.
+const COMPANION_OF: Readonly<Record<string, string>> = Object.fromEntries(FEATURE_SWITCHES.map(feature => [feature.id, feature.companion]));
 
 // What the controller hands the native commands it calls.
 interface InvokeArgs {
@@ -91,11 +96,9 @@ async function setup(context: TestContext, { on = false, fail = () => null, list
                 setTrayCompanionMonitor: (value: unknown) => { state.monitorSaved.push(value); },
                 setTrayCompanionWheelHintShown: (value: unknown) => { state.hintedSaved.push(value); },
                 setTrayCompanionRotation: (value: unknown) => { state.rotationSaved.push(value); } }) },
-        "@logics_main": { useMainFunction: () => ({ currentTranscriptionSendStatus: state.mic,
-            currentTranslationStatus: { state: "ok", data: false },
-            currentTranscriptionReceiveStatus: { state: "ok", data: false }, currentOcrCaptureStatus: { state: "ok", data: true },
-            toggleTranscriptionSend: () => toggles.push("mic"), toggleTranslation: () => toggles.push("translation"),
-            toggleTranscriptionReceive: () => toggles.push("listening"), toggleOcrCapture: () => toggles.push("ocr") }) },
+        // The main switches by the catalog's id (#1580); a press notes the tray companion's name.
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn({ transcription_send: state.mic, ocr: { state: "ok", data: true } },
+            (id, press) => { if (press === "toggle") toggles.push(COMPANION_OF[id]); }) }) },
         "../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => state.voice,
             voiceControls: { toggleTts: () => toggles.push("tts"), toggleRvc: () => toggles.push("rvc"),
                 pressStop: () => toggles.push("stop"), pressMute: () => toggles.push("mute"), pressUnmute: () => toggles.push("unmute") } },
