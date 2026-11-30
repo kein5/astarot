@@ -38,7 +38,8 @@ fn main() {
     let behaviour = behaviour.trim();
     let mut stdout = std::io::stdout().lock();
     if let Some(code) = behaviour.strip_prefix("fail:") {
-        send(&mut stdout, p::failed_info(&session, code).expect("a listed code"), &[]);
+        let code = astarot_voice_conversion::Code::from_wire(code).expect("a code of the table");
+        send(&mut stdout, p::failed_info(&session, code).expect("a code a worker may say"), &[]);
         return;
     }
     let (profile, latency) = if behaviour == "cpu" { ("cpu", 1182) } else { ("low", 52) };

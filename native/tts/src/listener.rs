@@ -23,6 +23,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use crate::cancel::CancelToken;
+use crate::code::Code;
 use crate::sync::{lock, Event};
 
 /// A host (`127.0.0.1`, `::1` or `localhost`) and port.
@@ -140,7 +141,7 @@ fn unavailable(watch: &WatchShared) {
     let _gate = lock(&watch.gate);
     if !watch.closed.load(Ordering::SeqCst) && !watch.stopped.is_set() {
         // Runs the token's closers on this thread; they detach without the gate.
-        watch.token.cancel_with("server_unavailable");
+        watch.token.cancel_with(Code::ServerUnavailable);
     }
 }
 
