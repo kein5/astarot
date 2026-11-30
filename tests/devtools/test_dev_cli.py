@@ -261,9 +261,12 @@ class DeveloperCLITests(unittest.TestCase):
         code, output = self.call("check", "--scope", "integration", "--dry-run")
         self.assertEqual(code, 0)
         host = output.index("cargo build --locked --offline --manifest-path native/browser-core-bridge/Cargo.toml")
+        # The host's own tests (#1419): the integration job is the one that builds it, on Windows too.
+        host_tests = output.index("cargo test --locked --offline --manifest-path native/browser-core-bridge/Cargo.toml")
         page = output.index("vite.js build --config tests/integration/vite.config.ts")
         tests = output.index("@playwright/test/cli.js test --config tests/integration/playwright.config.ts")
-        self.assertLess(host, page)
+        self.assertLess(host, host_tests)
+        self.assertLess(host_tests, page)
         self.assertLess(page, tests)
         self.assertNotIn("playwright install", output, "a check never downloads the browsers")
         self.assertIn("integration", self.dev.GROUPS["all"])
