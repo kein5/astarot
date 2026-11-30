@@ -201,9 +201,14 @@ test("an external server needs its address; the bundled one asks nothing more", 
     let tree = f.open();
     assert.deepEqual([tree.type, tree.props["data-setting-id"], tree.props["aria-label"]], ["section", "asr_server", "speech_servers.asr_selection"]);
     const server = selectNamed(tree, "speech_servers.asr_selection");
-    assert.deepEqual([server.props.value, optionsOf(server)], ["external", [["bundled", "speech_servers.bundled"], ["external", "speech_servers.external"]]]);
+    // The bundled server, which the setup prepares, is marked as recommended, and the row says under
+    // its label that another one is set (#1514).
+    assert.deepEqual([server.props.value, optionsOf(server)], ["external",
+        [["bundled", `recommended.option {"name":"speech_servers.bundled"}`], ["external", "speech_servers.external"]]]);
     const row = (name: string) => findIn(tree, node => node.type === "form-row" && find(node, inner => inner.props?.["aria-label"] === name) !== null).props;
     assert.deepEqual([row("speech_servers.asr_selection").label, row("speech_servers.asr_selection").description], ["speech_servers.asr_selection", "realtime.server_help"]);
+    const recommended = () => row("speech_servers.asr_selection").status;
+    assert.deepEqual([recommended().type, recommended().props], ["recommended-status", { reason: { kind: "setup" }, name: "speech_servers.bundled", current: false }]);
     const url = findIn(tree, node => node.type === "input" && node.props["aria-label"] === "realtime.url");
     assert.deepEqual([url.props.value, url.props.readOnly], ["http://asr.local", false]);
     assert.equal(row("realtime.url").label, "realtime.url");
@@ -213,6 +218,7 @@ test("an external server needs its address; the bundled one asks nothing more", 
     selectNamed(f.draw(), "speech_servers.asr_selection").props.onChange({ target: { value: "bundled" } });
     tree = f.draw();
     assert.equal(selectNamed(tree, "speech_servers.asr_selection").props.value, "bundled");
+    assert.equal(recommended().props.current, true, "the bundled server is the one recommended");
     assert.equal(find(tree, node => node.props?.["aria-label"] === "realtime.url"), null);
     // The main switches always start the bundled servers they need (#1396, decided on 2026-11-28):
     // no choice about it is offered.

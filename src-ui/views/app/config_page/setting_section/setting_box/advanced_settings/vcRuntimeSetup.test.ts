@@ -32,6 +32,7 @@ const load = async (runtime: HookRuntime, vc: VcRuntimes) => (await loadModule<t
     "../../../../../../logics/voice/useVcRuntimes": { activeSetupPhases, useVcRuntimes: () => vc },
     "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => {} }) },
     "../_components/env_readout/EnvReadout": { EnvReadout: "env-readout" },
+    "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
     "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => hints },
 })).VcRuntimeSetup;
 

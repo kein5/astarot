@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { hooks, loadModule, find } from "../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, setRef } from "../../../logics/test/hookHarness.ts";
 import * as placement from "./tooltipPlacement.ts";
 import type { TooltipProps } from "./Tooltip.tsx";
 import { styleOf } from "../../../logics/test/styleSource.ts";
@@ -100,6 +100,37 @@ test("without words the tooltip draws its control alone; a bare wrapper makes no
     assert.match(styleOf(read("./Tooltip.css.ts"), "bare"), /display: "contents",/);
     // The bubble is placed in the window, so nothing that scrolls or clips its control cuts it.
     assert.match(styleOf(read("./Tooltip.css.ts"), "tooltipBox"), /position: "fixed",/);
+});
+
+// #1534: the kit's select ends a long value with an ellipsis, so the words are in its box all the
+// same; it says itself whether they are cut, and keeps its wrapper while it has no words.
+test("a control that says whether its words are in sight decides when the bubble opens", async () => {
+    let cut = false;
+    const asked: unknown[] = [];
+    const select = { name: "the select" };
+    const props: TooltipProps = { title: "Headset Stereo Microphones", children: "select", bare: true, inSight: control => { asked.push(control); return !cut; } };
+    const runtime = hooks();
+    const { Tooltip } = await loadModule<typeof import("./Tooltip.tsx")>(new URL("./Tooltip.tsx", import.meta.url), runtime, {
+        "react-dom": { createPortal: (node: unknown) => node }, "./tooltipPlacement.ts": placement,
+    });
+    const draw = (own = props) => runtime.render(Tooltip, own, tree => setRef(tree, { firstElementChild: select }));
+    const content = () => find(draw(), node => node.props?.["data-slot"] === "tooltip-content");
+    // The value fits: the pointer and the keyboard open nothing, and the control was asked.
+    draw().props.onMouseEnter();
+    draw().props.onFocus({ target: {} });
+    assert.equal(content(), null);
+    assert.deepEqual(asked, [select, select]);
+    // The value is cut: the bubble shows the whole of it.
+    cut = true;
+    draw().props.onMouseEnter();
+    assert.equal(content()?.props.children, "Headset Stereo Microphones");
+    draw().props.onMouseLeave();
+    // No words yet (the list has not arrived): the wrapper stays, so the select is not drawn anew
+    // when the words come, and nothing opens.
+    const empty = draw({ ...props, title: "" });
+    assert.equal(empty.props["data-slot"], "tooltip-trigger");
+    empty.props.onMouseEnter();
+    assert.equal(find(draw({ ...props, title: "" }), node => node.props?.["data-slot"] === "tooltip-content"), null);
 });
 
 const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });

@@ -30,6 +30,8 @@ astarot-audio-routing = { path = "../audio-routing", default-features = false }
 astarot-ops = { path = "../ops" }
 # The files of the VOICEVOX runtime and the names the VOICEVOX worker loads them by (ADR-019).
 astarot-voicevox = { path = "../voicevox" }
+# The causes of the failures, for the diagnostic log (#1350).
+astarot-error-codes = { path = "../error-codes" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

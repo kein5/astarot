@@ -1579,9 +1579,12 @@ fn the_rvc_runtime_is_set_up_only_after_consent_and_checked_by_the_worker() {
     let destination = row["destination"].as_str().unwrap().to_owned();
     assert!(Path::new(&destination).starts_with(&run.ui.dir), "{destination}");
 
-    assert_eq!(error_code(&run.ui.request("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc", "consent": false, "version": version })))), "consent_required");
-    assert_eq!(error_code(&run.ui.request("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc", "consent": true, "version": "0" })))), "vc_runtime_changed");
-    assert_eq!(error_code(&run.ui.request("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc" })))), "vc_runtime_request_invalid");
+    // A refusal is 400, or 409 when the request may pass once the state changes (#1350: read
+    // from the core's table of codes instead of a list of the voice controller's own).
+    let refusal = |answer: Value| (answer["status"].as_u64().unwrap_or_default(), error_code(&answer).to_owned());
+    assert_eq!(refusal(run.ui.request("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc", "consent": false, "version": version })))), (400, "consent_required".into()));
+    assert_eq!(refusal(run.ui.request("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc", "consent": true, "version": "0" })))), (400, "vc_runtime_changed".into()));
+    assert_eq!(refusal(run.ui.request("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc" })))), (400, "vc_runtime_request_invalid".into()));
     assert!(run.voice.fetched().is_empty(), "something was fetched without consent");
 
     run.ui.ok("/run/start_vc_runtime_setup", Some(json!({ "id": "rvc", "consent": true, "version": version })));
@@ -1590,8 +1593,8 @@ fn the_rvc_runtime_is_set_up_only_after_consent_and_checked_by_the_worker() {
     assert_eq!(std::fs::read(Path::new(&destination).join("lib/onnxruntime.dll")).unwrap(), b"onnx runtime");
     assert!(Path::new(&destination).join("assets/rmvpe/rmvpe.onnx").is_file());
     assert!(!Path::new(&destination).join("downloads").exists());
-    assert_eq!(error_code(&run.ui.request("/run/cancel_vc_runtime_setup", Some(json!({ "id": "rvc", "job_id": "other" })))), "stale_job");
-    assert_eq!(error_code(&run.ui.request("/run/cancel_vc_runtime_setup", Some(json!({ "id": "rvc" })))), "download_request_invalid");
+    assert_eq!(refusal(run.ui.request("/run/cancel_vc_runtime_setup", Some(json!({ "id": "rvc", "job_id": "other" })))), (409, "stale_job".into()));
+    assert_eq!(refusal(run.ui.request("/run/cancel_vc_runtime_setup", Some(json!({ "id": "rvc" })))), (400, "download_request_invalid".into()));
     run.ui.stop();
 }
 

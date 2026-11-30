@@ -35,6 +35,7 @@ use serde::Serialize;
 use crate::cancel::CancelToken;
 use crate::client::SpeechCppTts;
 use crate::clock::monotonic_ns;
+use crate::code::Code;
 use crate::converted::ConvertedRouter;
 use crate::error::{SpeechError, TtsError};
 use crate::events::{Source, SpeechMessageEvent};
@@ -691,7 +692,7 @@ impl RequestTimer {
             .name("astarot-request-timeout".into())
             .spawn(move || {
                 if !flag.wait(Some(timeout)) {
-                    token.cancel_with("request_timeout");
+                    token.cancel_with(Code::RequestTimeout);
                 }
             })
             .expect("spawn the request timer");
@@ -817,14 +818,14 @@ fn work(inner: &Arc<Inner>) {
                 let mut failure = None;
                 let outcome = {
                     let mut state = inner.state();
-                    if token.is_set() && token.reason() == "cancelled" {
+                    if token.is_set() && token.reason() == Code::Cancelled {
                         state.stats.cancelled += 1;
                         "cancelled"
                     } else {
                         state.stats.errors += 1;
                         // Settings and driver errors can include input content or
                         // device paths; only fixed codes go into status.
-                        let code = if token.is_set() { token.reason() } else { error.failure_code().to_owned() };
+                        let code = if token.is_set() { token.reason().code().to_owned() } else { error.failure_code().to_owned() };
                         let detail = if token.is_set() { None } else { error.failure_detail() };
                         if job.epoch == state.epoch {
                             state.stats.last_error = Some(code.clone());
