@@ -261,6 +261,7 @@
     "/run/check_mic_volume": "useVolume.updateVolumeVariable_Mic",
     "/run/check_model_download": "useModelDownloads.acknowledge",
     "/run/check_speaker_volume": "useVolume.updateVolumeVariable_Speaker",
+    "/run/check_talk_ai_local_server": "useTalkAiSession.answerCheck",
     "/run/config_file_unreadable": null,
     "/run/config_save_failed": null,
     "/run/config_save_recovered": null,

@@ -1797,6 +1797,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/check_talk_ai_local_server",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/talk_ai_screen_interval_ms",
       "wait_for_init": false,
       "immediate": false
