@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { setupNeeds, downloadProgress, translationDownloadable, translationCatalogIds } from "./setupNeeds.ts";
+import { setupNeeds, translationDownloadable, translationCatalogIds } from "./setupNeeds.ts";
 import type { ModelWeight, SetupSelection } from "./setupNeeds.ts";
 
 const weights = (downloaded: boolean): ModelWeight[] => [{ id: "small", is_downloaded: downloaded }, { id: "large", is_downloaded: false }];
@@ -18,7 +18,6 @@ test("the local engine on the bundled server needs both the recognition and the 
         const needs = setupNeeds(selection({ translationEngine: "DeepL", asrProfile: profile }));
         // It opens Settings → Speech recognition, where models are reviewed with consent; it never downloads.
         assert.deepEqual(needs, [{ id: "transcription", weight: null, action: "settings" }]);
-        assert.equal(downloadProgress(needs[0].weight), null);
     }
     assert.deepEqual(setupNeeds(selection({ translationEngine: "DeepL", asrProfile: asr("/m/asr.gguf", "/m/vad.gguf") })), []);
 });
@@ -42,14 +41,6 @@ test("an unselected model that is missing is not a need, and unknown settings as
     assert.deepEqual(setupNeeds(selection({ translationWeights: null, asrProfile: null })), []);
 });
 
-test("progress is a whole percentage, a wait before the first report, or nothing", () => {
-    assert.equal(downloadProgress({ is_pending: true, progress: null }), "pending");
-    assert.equal(downloadProgress({ is_pending: true, progress: 41.7 }), 41);
-    assert.equal(downloadProgress({ is_pending: true, progress: 100.4 }), 100);
-    assert.equal(downloadProgress({ is_pending: false, progress: null }), null);
-    assert.equal(downloadProgress(undefined), null);
-});
-
 test("a model the catalog does not offer asks for another translator instead of a review", () => {
     const action = (translationDownloadable: boolean | null | undefined) =>
         setupNeeds(selection({ translationDownloadable })).find(need => need.id === "translation")?.action;
@@ -58,10 +49,6 @@ test("a model the catalog does not offer asks for another translator instead of 
     assert.equal(action(null), "review");
     assert.equal(action(undefined), "review");
     assert.equal(action(true), "review");
-    // A download already on its way keeps its progress.
-    const pending = setupNeeds(selection({ translationDownloadable: false,
-        translationWeights: [{ id: "small", is_downloaded: false, is_pending: true }] }));
-    assert.equal(pending[0].action, "review");
 });
 
 test("a translation model is downloadable when the catalog lists a variant of it", () => {

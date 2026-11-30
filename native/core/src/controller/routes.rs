@@ -291,7 +291,12 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.add("/set/data/saved_phrases", OPEN, saved_phrases);
     b.get("/get/data/experimental_features", OPEN, keys::EXPERIMENTAL_FEATURES);
     let experimental = store(core, keys::EXPERIMENTAL_FEATURES, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/experimental_features", OPEN, experimental);
+    // Turning proxy conversation off ends its open session at once (#1563).
+    b.with("/set/data/experimental_features", OPEN, move |core, data| {
+        let reply = experimental(data);
+        core.stop_talk_proxy_unless_enabled();
+        reply
+    });
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);

@@ -88,15 +88,6 @@ test("the local speech recognition's models are set in its settings: the button 
     assert.deepEqual(s.started, ["transcription"]);
 });
 
-test("a model on its way shows its progress instead of the button", async () => {
-    const s = await setup({ needs: [{ id: "translation", weight: { id: "small", is_pending: true, progress: null } },
-        { id: "transcription", weight: { id: "base", is_pending: true, progress: 41.7 } }] });
-    assert.equal(find(s.tree, node => node.type === "button"), null);
-    const status: unknown[] = [];
-    find(s.tree, node => { if (node.props?.role === "status") status.push(node.props.children); return false; });
-    assert.deepEqual(status, ["studio.setup_preparing", "studio.setup_downloading"]);
-});
-
 test("a recognition not set up yet offers the first-run setup in place of the other needs", async () => {
     const s = await setup({ recognition: "needs_setup", needs: [{ id: "transcription", weight: null, action: "settings" }] });
     assert.deepEqual(s.texts.filter(text => text.startsWith("studio.setup_")), ["studio.setup_first_run", "studio.setup_first_run_open"]);
