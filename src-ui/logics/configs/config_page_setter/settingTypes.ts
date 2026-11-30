@@ -255,6 +255,8 @@ export interface SettingValues {
     // Others
     EnableAutoClearMessageInputBox: boolean;
     EnableCheckSoftwareUpdates: boolean;
+    // The update channel (#466): "stable" or "beta".
+    ReleaseChannel: string;
     EnableSendOnlyTranslatedMessages: boolean;
     EnableAutoExportMessageLogs: boolean;
     // "found", "not_found" or "unknown"; null until asked.
@@ -301,7 +303,6 @@ export interface SettingValues {
 
     // ExperimentalFeatures
     ExperimentalFeatures: ExperimentalFeatureValues;
-    ReleaseChannel: string;
 
     // TalkAi (#388): the service to talk with, the local server's address, and how the screen is sent.
     TalkAiProvider: string;
