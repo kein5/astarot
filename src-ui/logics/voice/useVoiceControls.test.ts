@@ -253,6 +253,27 @@ test("mute toggles as the core reports it, and resume waits for the route to be 
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined], "muting never waits");
 });
 
+// #1521: the tray's Mute and Unmute each ask only for their own change: a menu or a panel drawn
+// before the route changed does not undo it.
+test("the tray's mute only mutes and its unmute only unmutes, as the core reports the route now", async () => {
+    const s = await setup();
+    s.controls.voiceControls.pressUnmute();
+    assert.equal(s.sent.length, 0, "not muted: nothing to unmute");
+    s.controls.voiceControls.pressMute();
+    assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined], "no reported state: a plain mute");
+    s.voice.set("route", { requested_muted: true, ready: true, pending: false });
+    s.controls.voiceControls.pressMute();
+    assert.equal(s.sent.length, 1, "already muted: mute asks nothing");
+    s.controls.voiceControls.pressUnmute();
+    assert.deepEqual(s.sent.at(-1), ["/run/resume_voice", undefined]);
+    s.voice.set("route", { requested_muted: true, ready: false, pending: false });
+    s.controls.voiceControls.pressUnmute();
+    assert.equal(s.sent.length, 2, "unmuting waits for the route to be ready, as the button does");
+    s.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    s.controls.voiceControls.pressMute();
+    assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined]);
+});
+
 test("the VR panel's launcher presses the same switch and stop, and nothing else", async () => {
     const s = await setup();
     s.voice.set("status", { tts_generation: 2, active: true });
@@ -308,6 +329,6 @@ test("the hook gives the views the same state and presses", async () => {
     assert.equal(drawn.rvc, s.read(s.controls.rvcSwitchAtom));
     assert.equal(drawn.stop, s.read(s.controls.voiceStopAtom));
     assert.equal(drawn.mute, s.read(s.controls.voiceMuteAtom));
-    for (const name of ["toggleTts", "toggleRvc", "pressStop", "toggleMute"] as const) assert.equal(drawn[name], s.controls.voiceControls[name]);
+    for (const name of ["toggleTts", "toggleRvc", "pressStop", "toggleMute", "pressMute", "pressUnmute"] as const) assert.equal(drawn[name], s.controls.voiceControls[name]);
     assert.ok(Object.isFrozen(s.controls.voiceControls), "nothing puts handlers in it");
 });
