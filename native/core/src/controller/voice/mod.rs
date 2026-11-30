@@ -450,6 +450,9 @@ impl Voice {
     fn route_status(&self) -> Value {
         let status = self.route.status();
         let mut reply = json!({
+            // The state of the mute control as one value (RoutePhase, #1670): the UI reads whether the
+            // route has settled and whether a resume may be asked for from it.
+            "phase": status.phase().name(),
             "managed": status.managed, "requested_muted": status.requested_muted, "observed_muted": status.observed_muted,
             "ready": status.ready, "pending": status.pending, "error": status.error, "preparing": status.preparing,
             "generation": status.generation, "closed": status.closed,

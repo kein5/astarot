@@ -8,6 +8,8 @@
 // later for the same request_id is not for anyone, and the receive routes handle the line as any
 // other.
 
+import type { BackendResponse } from "./pendingRequestRecovery.ts";
+
 // How long a request waits for its answer. The core answers a request that waits for its lock or
 // for start-up within about 30 seconds (423), so a request still unanswered then has lost its
 // answer.
@@ -32,6 +34,12 @@ export type IpcReply =
     | { ok: false; reason: "not_sent" | "unconfirmed" | "stopped" | "relayed" };
 
 export type IpcFailure = Exclude<IpcReply, { ok: true } | { reason: "refused" }>["reason"];
+
+// The answer as the forms and fields that read it take it: the core's line, or false without one.
+export type Answer = BackendResponse | false;
+
+export const lineOf = (reply: IpcReply): Answer =>
+    reply.ok || reply.reason === "refused" ? { endpoint: reply.endpoint, status: reply.status, result: reply.result } : false;
 
 // Who says a refusal of the request (#1328). notify: the receive routes show its notice, as for
 // any refusal. inline: the caller says it itself, under its field, so the notice is not shown as

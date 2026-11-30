@@ -10,7 +10,7 @@ import { virtualMic } from "./useVirtualMic.ts";
 import { stopVoice, press } from "./useStopVoice.ts";
 import { somethingToStop } from "./stopVoice.ts";
 import type { StopPhase } from "./stopVoice.ts";
-import { directRouteReady, usesOutputDevice } from "./routeState.ts";
+import { directRouteReady, resumeAllowed, usesOutputDevice } from "./routeState.ts";
 import { rvcStartOptions } from "./rvcStartOptions.ts";
 import { voiceErrorText } from "./voiceErrorText.ts";
 
@@ -67,7 +67,7 @@ export const voiceStopAtom = steady<VoiceStopState>(get => {
 export const voiceMuteAtom = steady<VoiceMuteState>(get => {
     const route = get(voice.atoms.route), requested = route.requested_muted;
     const known = typeof requested === "boolean", muted = known && requested;
-    return { known, muted, resumeBlocked: muted && (!route.ready || !!route.pending) };
+    return { known, muted, resumeBlocked: muted && !resumeAllowed(route) };
 });
 
 // What the launcher shows: the text to speech switch and the stop, as the main window has them.

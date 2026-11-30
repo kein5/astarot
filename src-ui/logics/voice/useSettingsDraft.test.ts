@@ -4,7 +4,7 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, stubGlobals, eventTarget, fieldOf, unchecked } from "../test/hookHarness.ts";
 import { rebaseDraft } from "./draftRebase.ts";
 import type { DraftWrite, SettingsDraft } from "./useSettingsDraft.tsx";
-import type { StdoutResult } from "../common/useStdoutToPython.ts";
+import type { Answer } from "../common/ipcClient.ts";
 
 // The form the tests edit: a vocabulary and a model.
 interface Vocabulary {
@@ -40,7 +40,7 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
         assert.ok(isVocabulary(value), "the form writes its whole draft");
         // Test data: the tests answer with only what the draft reads of an answer (status and
         // result), or with false.
-        return new Promise<StdoutResult>(resolve => requests.push({ value, resolve: response => resolve(unchecked<StdoutResult>(response)) }));
+        return new Promise<Answer>(resolve => requests.push({ value, resolve: response => resolve(unchecked<Answer>(response)) }));
     };
     const updateError = (value: string | null) => { state.error = value; };
     const render = () => {
@@ -200,7 +200,7 @@ test("a draft with an edit does not guard leaving the page or the app", async co
         "./draftRebase": { rebaseDraft },
     });
     const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
-    const write: DraftWrite<Vocabulary> = () => new Promise<StdoutResult>(() => {});
+    const write: DraftWrite<Vocabulary> = () => new Promise<Answer>(() => {});
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
     render().setDraft({ ...saved, model: "new" });
@@ -222,7 +222,7 @@ test("a group that saves by itself saves a choice at once, on leaving, and after
     const write: DraftWrite<Vocabulary> = value => {
         assert.ok(isVocabulary(value));
         sent.push(value);
-        return new Promise<StdoutResult>(resolve => answers.push(response => resolve(unchecked<StdoutResult>(response))));
+        return new Promise<Answer>(resolve => answers.push(response => resolve(unchecked<Answer>(response))));
     };
     const canSave = (draft: Vocabulary) => draft.model !== "";
     const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { write, canSave }));
@@ -269,7 +269,7 @@ test("leaving a group twice in one render saves once", async context => {
         "./draftRebase": { rebaseDraft }, 
     });
     const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
-    const write: DraftWrite<Vocabulary> = value => { sent.push(value); return new Promise<StdoutResult>(() => {}); };
+    const write: DraftWrite<Vocabulary> = value => { sent.push(value); return new Promise<Answer>(() => {}); };
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
     render().setDraft(previous => previous && { ...previous, model: "new" });
@@ -296,7 +296,7 @@ test("a group's element saves a choice at once, a slider when let go and a line 
     const write: DraftWrite<Vocabulary> = value => {
         assert.ok(isVocabulary(value));
         sent.push(value);
-        return new Promise<StdoutResult>(resolve => answers.push(() => resolve(unchecked<StdoutResult>({ status: 200, result: value }))));
+        return new Promise<Answer>(resolve => answers.push(() => resolve(unchecked<Answer>({ status: 200, result: value }))));
     };
     const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
         return runtime.render(() => useSettingsDraft(saved, null, () => {}, { write })); };
@@ -334,9 +334,9 @@ test("a form's write waits for its answer, and every form passes that on", async
     stubGlobals(context, { window: eventTarget() });
     const awaitAnswer = { awaited: true };
     const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
-        "./draftRebase": { rebaseDraft }, "@useStdoutToPython": { AWAIT_ANSWER: awaitAnswer },
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: awaitAnswer },
     });
-    const write: DraftWrite<{ a: number }> = async (...args) => { given.push(args); return unchecked<StdoutResult>({ status: 200, result: { a: 2 } }); };
+    const write: DraftWrite<{ a: number }> = async (...args) => { given.push(args); return unchecked<Answer>({ status: 200, result: { a: 2 } }); };
     const saved = { a: 1 };
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();

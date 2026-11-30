@@ -78,8 +78,8 @@ test.describe("in English, used on the desktop for translation", () => {
         await app.openSettings("Appearance");
         const menu = page.getByRole("navigation", { name: "Settings pages" });
         await expect(menu.getByRole("button", { name: "Advanced", exact: true })).toHaveCount(0);
-        // U-26 (#1539), as decided (★7 (a)): Talk AI keeps its group with translation alone.
-        await expect(menu.getByRole("group", { name: "Voice and reading" }).getByRole("button")).toHaveText(["Talk AI"]);
+        await expect(menu.getByRole("group", { name: "Conversation" }).getByRole("button", { name: "Talk AI", exact: true })).toBeVisible();
+        await expect(menu.getByRole("group", { name: "Voice and reading" })).toHaveCount(0);
         const more = menu.getByRole("button", { name: "More pages (2)" });
         await reachesByTab(page, more, 40);
         await page.keyboard.press("Enter");

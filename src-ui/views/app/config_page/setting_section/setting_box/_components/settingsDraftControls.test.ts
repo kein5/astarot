@@ -4,7 +4,7 @@ import type { TestContext } from "vitest";
 import type { ReactNode } from "react";
 import { hooks, loadModule, find, findIn, componentName, draw as drawElement, fieldOf, stubGlobals, eventTarget, unchecked } from "../../../../../../logics/test/hookHarness.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
-import type { StdoutResult } from "../../../../../../logics/common/useStdoutToPython.ts";
+import type { Answer } from "../../../../../../logics/common/ipcClient.ts";
 
 const draftPath = "../../../../../../logics/voice/useSettingsDraft.tsx";
 const importsPath = "../../../../../../../logics/voice/useSettingsDraft";
@@ -12,7 +12,7 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 
 interface SentRequest {
     value: unknown;
-    resolve: (result: StdoutResult) => void;
+    resolve: (result: Answer) => void;
 }
 
 async function setup(context: TestContext, kind: "word" | "message") {
@@ -30,7 +30,7 @@ async function setup(context: TestContext, kind: "word" | "message") {
     const words = { state: "ok", data: ["old"] };
     const format = { state: "ok", data: structuredClone(defaults) };
     const saved: { state: string; data: unknown } = kind === "word" ? words : format;
-    const send = (value: unknown) => new Promise<StdoutResult>(resolve => { saved.state = "pending"; requests.push({ value, resolve }); });
+    const send = (value: unknown) => new Promise<Answer>(resolve => { saved.state = "pending"; requests.push({ value, resolve }); });
     const Entry = () => null;
     const common = { [importsPath]: { useSettingsDraft }, "../_atoms/_entry/_Entry": { _Entry: Entry }, "../fold/Fold": { Fold: "fold" } };
     let draw: () => ReactNode;
@@ -87,7 +87,7 @@ test("word filter saves each addition and deletion at once, and a refused save p
     const row = findIn(s.render(), node => node.props?.value === "old");
     row.props.deleteAction("old", {}); s.render(); s.render();
     assert.deepEqual(s.requests.at(-1)?.value, []);
-    s.requests.at(-1)?.resolve(unchecked<StdoutResult>({ status: 200, result: [] })); s.saved.data = []; s.saved.state = "ok";
+    s.requests.at(-1)?.resolve(unchecked<Answer>({ status: 200, result: [] })); s.saved.data = []; s.saved.state = "ok";
     await flush(); s.render();
     assert.ok(!find(s.render(), node => node.type === "field-problem"), "a save takes the problem away");
 });

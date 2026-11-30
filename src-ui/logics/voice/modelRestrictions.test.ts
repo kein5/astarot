@@ -87,7 +87,8 @@ async function dialog(context: TestContext, entry: object, state: object = { job
     });
     context.onTestFinished(() => runtime.unmount());
     const render = () => runtime.render(ModelDownloads, { targets: ["translation"], expected: { translation: {} }, usable });
-    if (open) findIn(render(), node => node.type === "button" && node.props.children === "model_downloads.review").props.onClick();
+    // The card's review is the kit's Button (#1636 ★2).
+    if (open) findIn(render(), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
     return { render, sent };
 }
 
@@ -95,7 +96,7 @@ async function dialog(context: TestContext, entry: object, state: object = { job
 // in this run, or found after a restart; the core checked its files), it is ready, and its card
 // offers no check or preparation again.
 test("a translation model on the PC that the app can use offers no check or preparation", async context => {
-    const buttonWords = (tree: unknown) => nodesIn(tree).filter(node => node.type === "button").map(node => node.props.children);
+    const buttonWords = (tree: unknown) => nodesIn(tree).filter(node => node.type === kitStandIns.Button).map(node => node.props.children);
     const words = (tree: unknown) => nodesIn(tree).flatMap(node => [node.props?.children].flat()).filter(child => typeof child === "string");
     const offersNothing = (tree: unknown) => !buttonWords(tree).some(word => word === "model_catalog.use" || word === "model_downloads.review")
         && !words(tree).includes("model_catalog.use_hint");
@@ -193,7 +194,7 @@ test("reopening the review clears an earlier acknowledgement", async context => 
     tree = s.render();
     findIn(tree, node => node.type === kitStandIns.Button && node.props.autoFocus).props.onClick();
     tree = s.render();
-    findIn(tree, node => node.type === "button" && node.props.children === "model_downloads.review").props.onClick();
+    findIn(tree, node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
     tree = s.render();
     assert.deepEqual(checkboxes(tree).map(box => box.props.checked), [false, false]);
     assert.equal(start(tree).props.disabled, true);

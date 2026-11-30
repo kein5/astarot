@@ -77,11 +77,11 @@ async function setup(context: TestContext, base: string, provider: string, secti
         "../../../../../../../logics/common/endpointPrivacy": { endpointDescription, endpointNotices },
         "../../_templates/Templates": { EntryWithSaveButtonContainer: "url", AuthKeyContainer: "key" },
         "../hint/Hint": { useHintDescriptions: () => hints },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => {
+        "../../../../../../../logics/common/ipcClient.ts": { requestCommand: (endpoint: string, data?: unknown) => {
             const request = owners.begin(endpoint);
             requests.push({ endpoint, data, request });
-            return request.response;
-        } }) },
+            return request.reply;
+        } },
     });
     const render = () => {
         for (let count = 0; count < 20; count++) {

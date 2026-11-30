@@ -483,7 +483,7 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let route = ui.ok("/get/data/voice_route", None);
-        if route["requested_muted"] == true && route["pending"] == false && route["ready"] == true {
+        if route["phase"] == "muted" {
             break;
         }
         assert!(Instant::now() < deadline, "the mute is confirmed");
@@ -495,7 +495,7 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let route = ui.ok("/get/data/voice_route", None);
-        if route["requested_muted"] == false && route["pending"] == false {
+        if route["phase"] == "open" {
             break;
         }
         assert!(Instant::now() < deadline, "the resume is confirmed");

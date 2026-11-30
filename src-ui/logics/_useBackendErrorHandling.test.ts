@@ -683,7 +683,7 @@ const loadWindowErrors = async (view: boolean | undefined) => {
     const record = (name: string) => (value: unknown) => calls.push([name, value]);
     const module = await loadModule<typeof import("./_useBackendErrorHandling.ts")>(new URL("./_useBackendErrorHandling.ts", import.meta.url), hooks(), {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { exists: () => true } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); return true; } }) },
+        "./common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
         "@logics_common": { useNotificationStatus: hook({
             showNotification_Error: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "error", key, options }),
             showNotification_Warning: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "warning", key, options }) }),

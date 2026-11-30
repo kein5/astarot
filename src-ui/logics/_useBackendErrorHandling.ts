@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { translatorName } from "./main/translatorLabel";
 import { switchOfToggleEndpoint } from "./catalog/index.ts";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "./common/ipcClient.ts";
 
 import {
     useNotificationStatus,
@@ -112,8 +112,7 @@ const RetiredWeightNotice = ({ retired, selected }: { retired: unknown; selected
 export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = {}) => {
     const { t, i18n } = useI18n();
     const { showNotification_Error: notifyError, showNotification_Warning } = useNotificationStatus();
-    const { asyncStdoutToPython: send } = useStdoutToPython();
-    const asyncStdoutToPython: typeof send = view ? async () => true : send;
+    const readAgain: typeof sendCommand = view ? async () => true : sendCommand;
     const { updateIsSoftwareUpdating } = useIsSoftwareUpdating();
 
     const { updateMicThresholdCheckStatus, updateSpeakerThresholdCheckStatus } = useVolume();
@@ -219,36 +218,36 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
             }
             // Rollback may have disabled a service if its old address was
             // taken too. Read the dependent switches instead of guessing.
-            asyncStdoutToPython("/get/data/websocket_server");
-            asyncStdoutToPython("/get/data/obs_browser_source");
+            void readAgain("/get/data/websocket_server");
+            void readAgain("/get/data/obs_browser_source");
         };
         switch (error_code) {
             case "OVERLAY_RUNTIME_FAILED":
                 showNotification_Error(localized, { category_id: error_code });
-                asyncStdoutToPython("/get/data/overlay_small_log");
-                asyncStdoutToPython("/get/data/overlay_large_log");
-                asyncStdoutToPython("/get/data/overlay_vr_panel");
+                void readAgain("/get/data/overlay_small_log");
+                void readAgain("/get/data/overlay_large_log");
+                void readAgain("/get/data/overlay_vr_panel");
                 break;
             case "OVERLAY_VR_PANEL_UNSUPPORTED":
                 // Nothing was started or stopped; only the switch has to show what is saved.
                 showNotification_Error(localized, { category_id: error_code });
-                asyncStdoutToPython("/get/data/overlay_vr_panel");
+                void readAgain("/get/data/overlay_vr_panel");
                 break;
             case "STEAMVR_AUTO_LAUNCH_UNAVAILABLE":
                 // SteamVR stopped before the change reached it: the switch reads SteamVR again
                 // and says why it cannot be pressed (#1384).
                 showNotification_Warning(localized, { category_id: error_code });
-                asyncStdoutToPython("/get/data/steamvr_auto_launch");
+                void readAgain("/get/data/steamvr_auto_launch");
                 break;
             case "STEAMVR_AUTO_LAUNCH_FAILED":
                 // SteamVR refused the change: the switch shows what SteamVR holds now.
                 showNotification_Error(localized, { category_id: error_code });
-                asyncStdoutToPython("/get/data/steamvr_auto_launch");
+                void readAgain("/get/data/steamvr_auto_launch");
                 break;
             case "OVERLAY_FONT_NOT_FOUND":
                 // The saved font stays; the list shows it again.
                 showNotification_Warning(localized, { category_id: error_code });
-                asyncStdoutToPython("/get/data/overlay_font_family");
+                void readAgain("/get/data/overlay_font_family");
                 break;
             case "MESSAGE_OUTPUT_FAILED": {
                 const outputs = ["osc", "overlay_small", "overlay_large", "clipboard", "ui", "websocket", "logger", "history", "tts"];
@@ -469,7 +468,7 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
             // box ratio come from the window itself and are not re-applied.
             case "VALIDATION_CONFIG_VALUE_INVALID": {
                 const name = endpoint?.match(/^\/set\/data\/(\w+)$/)?.[1];
-                if (name && !UI_OWNED_SETTINGS.has(name)) asyncStdoutToPython(`/get/data/${name}`);
+                if (name && !UI_OWNED_SETTINGS.has(name)) void readAgain(`/get/data/${name}`);
                 showNotification_Error(t("common_error.invalid_config_value"), { category_id: error_code });
                 return;
             }
@@ -630,8 +629,8 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
                 if (error_code === "WEBSOCKET_HOST_INVALID") updateWebsocketHost(keptValue(data));
                 else updateWebsocketPort(keptValue(data));
                 // 変更に失敗して元のアドレスでも立て直せないと、サイドカーはサーバーと OBS をオフにする
-                asyncStdoutToPython("/get/data/websocket_server");
-                asyncStdoutToPython("/get/data/obs_browser_source");
+                void readAgain("/get/data/websocket_server");
+                void readAgain("/get/data/obs_browser_source");
                 showNotification_Error(localized, { category_id: error_code });
                 return;
             case "WEBSOCKET_SERVER_UNAVAILABLE":
@@ -639,8 +638,8 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
                 else if (endpoint === "/set/data/websocket_tls") {
                     // The servers could not restart with the new certificate and went back to the old one.
                     updateWebsocketTls(keptValue(data));
-                    asyncStdoutToPython("/get/data/websocket_server");
-                    asyncStdoutToPython("/get/data/obs_browser_source");
+                    void readAgain("/get/data/websocket_server");
+                    void readAgain("/get/data/obs_browser_source");
                 } else updateEnableWebsocket(keptValue(data));
                 showNotification_Error(localized, { category_id: error_code });
                 return;
@@ -704,7 +703,7 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
             // use it cuts by volume. details.reason names the next step when there is one.
             case "VAD_UNAVAILABLE": {
                 const refused = endpoint === "/set/enable/mic_vad_filter" || endpoint === "/set/enable/speaker_vad_filter";
-                if (refused) asyncStdoutToPython(endpoint.replace("/set/enable/", "/get/data/"));
+                if (refused) void readAgain(endpoint.replace("/set/enable/", "/get/data/"));
                 const named = fieldOf(fieldOf(result, "details"), "reason");
                 const reason = typeof named === "string" ? named : "";
                 const next = reason && i18n.exists(`realtime_toggle.${reason}`) ? t(`realtime_toggle.${reason}`) : "";
