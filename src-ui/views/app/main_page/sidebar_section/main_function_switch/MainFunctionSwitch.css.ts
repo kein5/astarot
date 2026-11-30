@@ -120,8 +120,10 @@ export const switch_row = style({
 export const settings_button = style({ flex: "none", marginLeft: ".4rem" });
 
 // Read by screen readers as the description of a disabled switch; shown as its tooltip. The icon
-// rail's switch too: focused and read, its row drawn in its place.
-export const visually_hidden = style({
+// rail's switch too: focused and read, its row drawn in its place. A state line with no words and
+// no room to keep, the switch's name before a state's words, and the icon rail's state line too
+// (switch_status).
+const hiddenFromSight = {
     position: "absolute",
     width: ".1rem",
     height: ".1rem",
@@ -130,7 +132,8 @@ export const visually_hidden = style({
     overflow: "hidden",
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
-});
+} as const;
+export const visually_hidden = style(hiddenFromSight);
 
 // The state's line (switch_status) is the only part that wraps; it sits right under the name, as
 // the short name in brackets does, so a row that keeps one line for it is as tall as a two-line
@@ -180,13 +183,15 @@ export const switch_label_abbr = style({
 // The switch's state in words, on a line of its own under its name (#1314, M-5): beside the name it
 // squeezed a short name onto two lines. A row that knows every state it may say keeps the lines the
 // longest of them needs, empty until then (statusWords, StableWords, #1364).
+// The icon rail has no room for the line and shows its words in the switch's tooltip: there the
+// line is out of sight, still read and told when it changes (#1366).
 export const switch_status = style({
     flexBasis: "100%",
     fontSize: "1.2rem",
     lineHeight: 1.3,
     color: PENDING_LABEL_COLOR,
     selectors: {
-        [`&.${is_compact_mode}`]: { display: "none" },
+        [`&.${is_compact_mode}`]: hiddenFromSight,
     },
 });
 
