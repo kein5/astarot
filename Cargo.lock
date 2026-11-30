@@ -223,6 +223,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-llama-server",
+ "astarot-model-catalog",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
@@ -413,7 +414,10 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-model-catalog",
  "astarot-net-transport",
+ "astarot-ops",
+ "astarot-voicevox",
  "libc",
  "serde",
  "serde_json",

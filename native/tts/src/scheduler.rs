@@ -40,7 +40,7 @@ use crate::error::{SpeechError, TtsError};
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::SynthesisOptions;
 use crate::playback::{Frames, Monitor, SpeechRouter};
-use crate::settings::{is_blank, SpeechRequest, VoiceSettings, SPEECHCPP};
+use crate::settings::{is_blank, SpeechRequest, VoiceSettings, SPEECHCPP, VOICEVOX_CORE};
 use crate::sync::{lock, Event};
 use crate::trace::write_voice_trace;
 
@@ -872,14 +872,18 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
     };
     let options = settings.options_for(request.language)?;
     let frames = provider.synthesize_stream(&request, token, &options)?;
-    // speech.cpp's models put near-silence before the voice; it is heard as a wait (#556). The
-    // installed engines keep the silence their own settings put there.
-    let frames = if request.engine == SPEECHCPP { crate::onset::skip_leading_silence(frames) } else { frames };
+    // speech.cpp's models put near-silence before the voice; it is heard as a wait (#556). So does
+    // in-app VOICEVOX, whose AudioQuery keeps its 0.1 s before the speech (ADR-019). The installed
+    // engines keep the silence their own settings put there.
+    let skips_silence = request.engine == SPEECHCPP || request.engine == VOICEVOX_CORE;
+    let frames = if skips_silence { crate::onset::skip_leading_silence(frames) } else { frames };
     let (converted_router, on_first_audio) = {
         let hooks = inner.hooks.read().unwrap_or_else(|p| p.into_inner());
         (hooks.converted_router.clone(), hooks.on_first_audio.clone())
     };
-    let converted_router = converted_router.filter(|router| settings.conversion == "on" && router.available());
+    // A voice whose terms forbid voice conversion plays as itself, past the conversion (decision ★3
+    // (a) of 2026-11-29, ADR-019); the screen says why.
+    let converted_router = converted_router.filter(|router| settings.conversion == "on" && router.available() && !request.conversion_forbidden());
     let converted = converted_router.is_some();
     let mut first_audio = |timestamp: i64, rate: u32| -> Result<(), SpeechError> {
         *first_write = Some((timestamp, rate));
