@@ -672,7 +672,7 @@ config_page:
         # The rows to the realtime captions' microphone and game audio on the speech recognition page (#1266 ★3).
         realtime_mic_pointer:
             label: "Realtime captions microphone"
-            desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", not to this one."
+            desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen under \"Realtime captions\" in \"Speech recognition (ASR)\" instead of this one. Choose \"Same as the Device page\" there to use this one."
             action: "Change the microphone"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "Speech recognition listens to: {{device}}"
@@ -681,7 +681,7 @@ config_page:
             unset: "no microphone chosen yet"
         realtime_speaker_pointer:
             label: "Realtime captions listening"
-            desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", not to this speaker."
+            desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen under \"Realtime captions\" in \"Speech recognition (ASR)\" instead of this speaker. Choose \"Same as the Device page\" there to use this one."
             action: "Change the output"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "Speech recognition listens to: {{device}}"
@@ -1745,6 +1745,11 @@ realtime:
   save_help: "Changing an input stops its captions; changing the server or model stops both inputs."
   auto_language: "Detect automatically (auto)"
   auto_help: "Automatic detection needs a model that detects the language, such as Qwen3-ASR. If other players speak languages other than Japanese, use such a model for Listening. On the bundled ASR server, choose it under \"Listening's model\" in \"On your PC (speech.cpp)\"; Mic input keeps its own."
+  # The default (#1510): the captions hear what the Device page chose, as the API engines do.
+  follow_devices_mic: "Same as the Device page"
+  follow_devices_speaker: "Same as the Device page"
+  follow_devices_help_mic: "Listens to the microphone chosen on the Device page, as the API engines do. Choose another input here only to override it for the captions."
+  follow_devices_help_speaker: "Listens to the speaker chosen on the Device page, as the API engines do. Choose another output here only to override it for the captions."
   follow_default_mic: "Follow the system default input"
   follow_default_speaker: "Follow the system default output"
   follow_default_help: "The system default is read when captions start and kept until they stop. ASTAROT's own virtual devices, and a virtual cable set as the default microphone, are never captured."
@@ -1830,6 +1835,8 @@ realtime_toggle:
   generic: "Realtime recognition could not start or has stopped ({{reason}}). Check Settings → Speech recognition (ASR) → Realtime captions."
   realtime_endpoint_required: "No input is selected. In Settings → Speech recognition (ASR) → Realtime captions, choose a device or the system default, and turn this on again."
   realtime_default_endpoint_missing: "The system default device was not found. Connect a device, or choose one in Settings → Speech recognition (ASR) → Realtime captions, then turn this on again."
+  # #1510: the captions follow the Device page, whose device they could not find among their inputs.
+  realtime_device_missing: "The device chosen in Settings → Device is not among the inputs realtime captions can use. Choose it again there, or choose another input in Settings → Speech recognition (ASR) → Realtime captions, then turn this on again."
   realtime_default_endpoint_feedback: "The system default is a virtual device, which would capture ASTAROT's own speech. Choose your real device in Settings → Speech recognition (ASR) → Realtime captions or change the system default, then turn this on again."
   asr_capture_stream_create_failed: "The microphone could not be opened. Check that no other app holds it. On Windows, also check that ASTAROT is allowed under Settings → Privacy & security → Microphone. Leaving Windows' permission question unanswered counts as a refusal."
   asr_capture_start_timeout: "No audio arrived from the microphone. If Windows is asking for permission, allow it and start again. Otherwise check the device, and Settings → Privacy & security → Microphone."

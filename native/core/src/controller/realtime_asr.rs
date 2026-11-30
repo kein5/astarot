@@ -21,6 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::{Endpoint, SourceId};
+use astarot_audio_routing::identity::Device;
+use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
+use astarot_transcription::capture::CapturePlatform;
 use astarot_speech_server::Profile;
 use astarot_transcription::realtime::{Admission, Delivery, Options, Session, Update};
 use astarot_transcription::server_vad::{self, ServerVad};
@@ -244,6 +247,21 @@ fn pinned_endpoint(settings: &Value, source: Source) -> Result<Option<Endpoint>,
     endpoint_of(&row["endpoint"]).map(Some).ok_or("realtime_endpoint_invalid")
 }
 
+/// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
+/// PipeWire node the row names; on Windows the one WASAPI endpoint listed under the row's name (a
+/// speaker's row ends in [`LOOPBACK_SUFFIX`]). `None` when none is, or when two are.
+fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
+    if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
+        return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+    }
+    let label = device.name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&device.name);
+    let mut named = listed.iter().filter(|(_, listed)| listed == label);
+    match (named.next(), named.next()) {
+        (Some((endpoint, _)), None) => Some(endpoint.clone()),
+        _ => None,
+    }
+}
+
 /// What starts a session.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Starter {
@@ -451,20 +469,19 @@ impl Core {
         state.requested[index(source)] || state.paused[index(source)]
     }
 
-    /// The endpoint a source's realtime recognition records, by name: the pinned one, or the
-    /// system's default while it follows it. `None` while it is not requested.
+    /// The endpoint a source's realtime recognition records, by name, as a start finds it
+    /// (`capture_endpoint`): the Device page's choice while it follows it (#1510), else the pinned
+    /// one or the system's default. `None` while it is not requested.
     pub(crate) fn realtime_endpoint(&self, source: Source) -> Option<String> {
-        let pinned = {
+        let settings = {
             let state = self.realtime().state();
             if !state.requested[index(source)] {
                 return None;
             }
-            pinned_endpoint(&state.settings, source).ok()?
+            state.settings.clone()
         };
-        match pinned {
-            Some(endpoint) => Some(endpoint.name),
-            None => (self.services().transcription.capture)(self.config().environment()).default_endpoint(source).ok().map(|e| e.name),
-        }
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        self.capture_endpoint(&settings, source, platform.as_ref()).ok().map(|endpoint| endpoint.name)
     }
 
     /// Whether a source listens on the bundled server (a download may not replace its model).
@@ -912,6 +929,31 @@ impl Core {
         self.start_asr_server(profile, AsrHold::Launch).map(|(run, started)| started.then_some(run))
     }
 
+    /// The endpoint a source's captions open. While the source follows the Device page (#1510),
+    /// the device the recorder opens there (`AudioDevices::target`): the system default while Auto
+    /// Select follows it, else the chosen row's endpoint, or the system default when the page lists
+    /// none for the source (a speaker on Linux). Otherwise the input chosen in the realtime
+    /// settings. It asks the system for its lists: never called under the state's lock.
+    fn capture_endpoint(&self, settings: &Value, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
+        if crate::voice_settings::follows_devices(&settings[source.as_str()]) {
+            let devices = self.audio_devices();
+            if devices.saved(source).auto {
+                return platform.default_endpoint(source);
+            }
+            return match devices.target(source, true) {
+                Some(device) if !device.is_no_device() => {
+                    endpoint_of_device(&platform.endpoints(source)?, &device).ok_or_else(|| "realtime_device_missing".to_string())
+                }
+                _ => platform.default_endpoint(source),
+            };
+        }
+        match pinned_endpoint(settings, source) {
+            Ok(Some(endpoint)) => Ok(endpoint),
+            Ok(None) => platform.default_endpoint(source),
+            Err(code) => Err(code.into()),
+        }
+    }
+
     /// `_prepareRealtimeToggle`, with the list request of the session's `_preflight`: checks a
     /// start against the settings and the server, and lists the server's models for the
     /// session. The list is asked for here, where a stop of the source ends it, before the
@@ -931,11 +973,7 @@ impl Core {
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         // Fail before loading a model for a missing device.
-        let endpoint = match pinned_endpoint(&settings, source) {
-            Ok(Some(endpoint)) => endpoint,
-            Ok(None) => platform.default_endpoint(source)?,
-            Err(code) => return Err(code.into()),
-        };
+        let endpoint = self.capture_endpoint(&settings, source, platform.as_ref())?;
         if self.carries_own_voice(&endpoint.name) {
             return Err("realtime_endpoint_feedback".into());
         }
@@ -1118,22 +1156,22 @@ impl Core {
             }
             Ok(())
         };
-        let follow = {
+        // The device is looked up outside the state's lock (the lists ask the system), from the
+        // settings read here; settings changed meanwhile make the start stale.
+        let settings = {
             let state = self.realtime().state();
             precheck(&state)?;
-            let row = &state.settings[source.as_str()];
-            row["endpoint"].is_null() && row["follow_default"] != false
+            state.settings.clone()
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
-        let default = if follow { Some(platform.default_endpoint(source)?) } else { None };
+        let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
         let (generation, options, endpoint, detect, language) = {
             let mut state = self.realtime().state();
             precheck(&state)?;
-            let endpoint = match pinned_endpoint(&state.settings, source) {
-                Ok(Some(endpoint)) => endpoint,
-                Ok(None) => default.clone().ok_or("realtime_endpoint_required")?,
-                Err(code) => return Err(code.into()),
-            };
+            if state.settings[source.as_str()] != settings[source.as_str()] {
+                return Err("realtime_stale_start".into());
+            }
+            let endpoint = looked_up;
             if self.carries_own_voice(&endpoint.name) {
                 return Err("realtime_endpoint_feedback".into());
             }
@@ -1539,6 +1577,30 @@ fn speech_update(update: &Update) -> astarot_tts::message_hook::TranscriptUpdate
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_page_row_finds_its_endpoint_by_node_on_linux_and_by_name_on_windows() {
+        // #1510: the captions open the device the Device page chose. A Linux row names its PipeWire
+        // node; a Windows row is listed under the endpoint's name, a speaker's with " [Loopback]".
+        let endpoint = |name: &str, class: &str| Endpoint { cookie: 7, serial: 1, name: name.into(), media_class: class.into() };
+        let linux = vec![
+            (endpoint("alsa_input.usb", "Audio/Source"), "USB Microphone".to_string()),
+            (endpoint("alsa_input.pci", "Audio/Source"), "Built-in Audio".to_string()),
+        ];
+        let row = Device { name: "USB Microphone".into(), node_name: Some("alsa_input.usb".into()), ..Device::default() };
+        assert_eq!(endpoint_of_device(&linux, &row), Some(linux[0].0.clone()));
+        let gone = Device { node_name: Some("alsa_input.gone".into()), ..row.clone() };
+        assert_eq!(endpoint_of_device(&linux, &gone), None, "a node is never guessed from its name");
+        let windows = vec![
+            (endpoint("[\"Windows WASAPI\", \"Headset\"]", "Audio/Sink"), "Headset".to_string()),
+            (endpoint("[\"Windows WASAPI\", \"Speakers\"]", "Audio/Sink"), "Speakers".to_string()),
+        ];
+        let speaker = Device { name: format!("Headset{LOOPBACK_SUFFIX}"), endpoint_id: Some("{0.0.0}".into()), ..Device::default() };
+        assert_eq!(endpoint_of_device(&windows, &speaker), Some(windows[0].0.clone()));
+        let twice = vec![windows[0].clone(), (endpoint("other", "Audio/Sink"), "Headset".to_string())];
+        assert_eq!(endpoint_of_device(&twice, &speaker), None, "two endpoints under one name are not told apart");
+        assert_eq!(endpoint_of_device(&windows, &Device { name: "Monitor".into(), ..Device::default() }), None);
+    }
 
     /// Japanese to English and German (slot 2 off), as a final might have arrived with.
     fn arrived_with(multi_target: bool, only_translated: bool) -> Snapshot {

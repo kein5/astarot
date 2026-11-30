@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, isRecord, stubGlobals, componentName } from "../../../../../../logics/test/hookHarness.ts";
+import * as realtimeSource from "../../../../../../logics/transcription/realtimeSourceInUse.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
 import * as vocabularyTerms from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { RealtimeAsrSettings } from "../../../../../../logics/transcription/useRealtimeASR.ts";
@@ -73,6 +74,7 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
+        "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
         "../../../../../../logics/transcription/recognitionFix": recognitionFix,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => speech },
         // Listening's own model (#1242): no model on the PC unless given; listeningModel.test.ts covers the choice.
@@ -94,6 +96,7 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
     const { AsrServer } = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
+        "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
         "../../../../../../logics/voice/useSettingsDraft": draftHooks,
         "../_components/form_row/FormRow": { FormRow: "form-row" },
         "../_components/hint/HintCheck": { HintCheck: "hint-check" },
@@ -344,9 +347,10 @@ for (const hints of [false, true]) test(`${hints ? "hints" : "no hints"}: the ca
     // The ASR model is an external server's: not shown for the bundled one (#1308 ★4).
     assert.equal(find(tree, node => node.type === "form-row" && node.props.label === "realtime.model"), null);
     assert.equal(row("realtime.silence").description, "realtime.silence_help");
-    // Following the system's default says what that does; the game audio says which output to pick.
-    assert.equal(row("realtime.mic_input").description, "realtime.follow_default_help");
-    assert.equal(row("realtime.speaker_input").description, "realtime.speaker_help\nrealtime.follow_default_help");
+    // Following the Device page, the default (#1510), says what that does; the game audio says which
+    // output to pick.
+    assert.equal(row("realtime.mic_input").description, "realtime.follow_devices_help_mic");
+    assert.equal(row("realtime.speaker_input").description, "realtime.speaker_help\nrealtime.follow_devices_help_speaker");
     // The server and whether a main switch starts it are chosen in the page's speech.cpp part (#1266).
     assert.equal(find(tree, node => node.type === "hint-check"), null);
     const descriptions: unknown[] = [];

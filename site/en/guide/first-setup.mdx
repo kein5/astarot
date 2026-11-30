@@ -57,8 +57,8 @@ To use an external translation API, enter its key under Settings → "Translatio
 
 Do this before you use a voice feature (captions, text to speech, the voice changer). Open the settings with the gear at the bottom left of the main screen.
 
-- For captions with "Local (speech.cpp)", choose the microphone and what Listening hears under "Speech recognition (ASR)" → "More settings" → "Realtime captions", in "Microphone" and "Listening output". At first they follow the system's defaults ([Speech recognition (ASR) and realtime captions](../features/transcription)). The rows under the microphone and the speaker on the "Device" page say which input speech recognition listens to now, and open these fields too. They are not shown while an API engine is chosen: it records the "Device" page's microphone and speaker.
-- "Mic" and "Speaker" under "Device" are used by the cloud speech recognition engines. "Mic" is also where the voice changer's "Input to forward" starts. On Linux it lists PipeWire inputs.
+- "Mic" and "Speaker" under "Device" are what speech recognition listens to, with every engine: the cloud engines record them, and the captions of "Local (speech.cpp)" follow them. "Mic" is also where the voice changer's "Input to forward" starts. On Linux it lists PipeWire inputs, and the captions hear the system's default output.
+- To caption another input for the captions only, override it under "Speech recognition (ASR)" → "More settings" → "Realtime captions", in "Microphone" and "Listening output" ([Speech recognition (ASR) and realtime captions](../features/transcription)). While an override is set, a row under the microphone or the speaker on the "Device" page says which input the captions listen to, and opens the field. It is not shown while an API engine is chosen, which records the "Device" page's microphone and speaker.
 
 "Auto select" follows the default microphone. On Windows, automatic speaker selection can also follow the output that is playing sound.
 

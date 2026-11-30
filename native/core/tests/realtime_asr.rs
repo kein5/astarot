@@ -11,6 +11,7 @@
 mod common;
 
 use common::fake_asr::{FakeAsr, RealtimeFault, recognition_model};
+use common::fake_audio::{FakeAudio, windows};
 use common::fake_capture::{FakeCapture, Sound, speech};
 use common::net::eventually;
 use common::{Setup, Ui, error_code};
@@ -679,6 +680,46 @@ fn listening_on_auto_is_refused_with_the_models_languages() {
 }
 
 #[test]
+fn the_captions_listen_to_the_device_pages_microphone_unless_overridden() {
+    // #1510: one microphone choice. The Device page chose the headset (Auto Select off), so the
+    // captions open the headset's endpoint, found under its name, as the recorder would open it.
+    let fake = FakeAudio::with(windows(&[("USB Mic", "{u}"), ("Headset Mic", "{h}"), ("Desk Mic", "{d}")], Some("{u}"), &[], None));
+    let saved = json!({ "AUTO_MIC_SELECT": false, "SELECTED_MIC_HOST": "Windows WASAPI", "SELECTED_MIC_DEVICE": "Headset Mic",
+        "SELECTED_MIC_DEVICE_ID": "mic:Windows WASAPI:{h}" });
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    run.capture.add_endpoint(Source::Mic, "alsa.headset", "Headset Mic");
+    let switch = |on: bool| {
+        let endpoint = if on { "/set/enable/transcription_send" } else { "/set/disable/transcription_send" };
+        let mark = run.ui.send(endpoint, None);
+        run.ui.wait_from(mark, "the answer", |l| l["endpoint"] == endpoint)
+    };
+    let first = switch(true);
+    assert_eq!(first["result"], true, "{first}");
+    eventually("the headset opened", || run.capture.opened() == vec![(Source::Mic, "alsa.headset".to_string())]);
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["device"], "Headset Mic");
+    switch(false);
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+
+    // A row the captions cannot find among their inputs is said, not guessed.
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("Desk Mic")));
+    let answer = switch(true);
+    assert_eq!(error_code(&answer), "TRANSCRIPTION_SEND_NOT_READY", "{answer}");
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing");
+
+    // An override in "Realtime captions" wins: the system default here.
+    let mut value = run.ui.ok("/get/data/realtime_asr_settings", None);
+    value["mic"]["follow_devices"] = json!(false);
+    value["mic"]["follow_default"] = json!(true);
+    let written = run.ui.ok("/set/data/realtime_asr_settings", Some(value));
+    assert_eq!(written["mic"]["follow_devices"], false, "{written}");
+    let overridden = switch(true);
+    assert_eq!(overridden["result"], true, "{overridden}");
+    eventually("the default opened", || run.capture.opened().last() == Some(&(Source::Mic, "alsa.mic".to_string())));
+    switch(false);
+    run.ui.stop();
+}
+
+#[test]
 fn a_switch_says_what_is_missing() {
     let run = start(Platform::Linux, json!({}), true);
     let details = |run: &Run| {
@@ -709,7 +750,12 @@ fn a_switch_says_what_is_missing() {
     assert_eq!(details(&run), json!({ "reason": "realtime_language_unsupported", "languages": ["ja"] }));
     set(&run, &|s| s["mic"]["language"] = json!("auto"));
     assert_eq!(details(&run), json!({ "reason": "realtime_language_auto_unsupported", "languages": ["ja"] }));
-    set(&run, &|s| s["mic"]["follow_default"] = json!(false));
+    // An override that chose no input (#1510): without follow_devices off, a source with no device
+    // pinned follows the Device page instead.
+    set(&run, &|s| {
+        s["mic"]["follow_default"] = json!(false);
+        s["mic"]["follow_devices"] = json!(false);
+    });
     assert_eq!(not_ready(&run), "realtime_endpoint_required");
     set(&run, &|s| s["server"] = json!("bundled"));
     // Stopped, and the server needs its model files first.
