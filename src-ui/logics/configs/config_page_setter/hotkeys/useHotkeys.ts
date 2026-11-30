@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
 import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
-import { AWAIT_ANSWER, useStdoutToPython } from "@useStdoutToPython";
+import { AWAIT_ANSWER, lineOf, requestCommand, sendCommand } from "../../../common/ipcClient.ts";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
 import { register, unregister, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -184,7 +184,6 @@ export const useHotkeys = () => {
     const savedPhrasesOn = useExperimentalFeature("saved_phrases");
     const bound = (actionKey: string) => savedPhrasesOn || !isSavedPhraseId(actionKey);
 
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
     const {
         toggleTranslation,
@@ -194,7 +193,7 @@ export const useHotkeys = () => {
 
     const getHotkeys = () => {
         pendingHotkeys();
-        asyncStdoutToPython("/get/data/hotkeys");
+        sendCommand("/get/data/hotkeys");
     };
     const { showNotification_Error, showNotification_Warning, closeNotification } = useNotificationStatus();
 
@@ -427,8 +426,8 @@ export const useHotkeys = () => {
             pendingHotkeys();
             closeNotification();
             edit.sent = true;
-            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, undefined, undefined, AWAIT_ANSWER);
-            return response !== false && (response === true || !response?.status || response.status === 200);
+            const response = lineOf(await requestCommand("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, AWAIT_ANSWER));
+            return response !== false && (!response.status || response.status === 200);
         } finally {
             if (pendingEdits.get(targetActionKey) === edit) pendingEdits.delete(targetActionKey);
         }

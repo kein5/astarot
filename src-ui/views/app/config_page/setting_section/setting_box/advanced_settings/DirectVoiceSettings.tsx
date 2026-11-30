@@ -31,7 +31,7 @@ import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition"
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
 import type { DirectVoiceSettings as SavedDirectVoice } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption, Switch, TextField } from "../../../../../kit/index.ts";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
 import { directVoiceState } from "../../../../../../logics/ipc/codecs/index.ts";
 
 // The direct voice form: the mode, Seed-VC's and RVC's paths and RVC's numbers.

@@ -1,7 +1,7 @@
 import { getDefaultStore } from "jotai";
 import { windowContext } from "@store";
 import { updateStore_MessageInputBoxRatio, useStore_MessageInputBoxRatio } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../common/ipcClient.ts";
 import { clampMinMax } from "@utils";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
@@ -18,7 +18,6 @@ registerReceivers(getDefaultStore(), "messageInputBoxRatio", {
 export const useMessageInputBoxRatio = () => {
     const appWindow = windowContext.appWindow;
 
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentMessageInputBoxRatio, updateMessageInputBoxRatio } = useStore_MessageInputBoxRatio();
 
     const asyncSetMessageInputBoxRatio = async (ratio: number) => {
@@ -28,7 +27,7 @@ export const useMessageInputBoxRatio = () => {
         if (minimized === true) return; // don't save while the window is minimized.
         const parsed = parseFloat(ratio.toFixed(2));
         const valid_ratio = clampMinMax(parsed, 1, 99);
-        asyncStdoutToPython("/set/data/message_box_ratio", valid_ratio);
+        sendCommand("/set/data/message_box_ratio", valid_ratio);
     };
 
     return {

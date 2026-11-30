@@ -1,5 +1,5 @@
 import { getDefaultStore } from "jotai";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "./ipcClient.ts";
 import {
     updateStore_IsLMStudioConnected,
     updateStore_IsOllamaConnected,
@@ -22,7 +22,6 @@ registerReceivers(getDefaultStore(), "LLMConnection", {
 });
 
 export const useLLMConnection = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
     const {
         currentIsLMStudioConnected,
         updateIsLMStudioConnected,
@@ -36,13 +35,13 @@ export const useLLMConnection = () => {
 
     const checkConnection_LMStudio = () => {
         pendingIsLMStudioConnected();
-        asyncStdoutToPython("/run/lmstudio_connection");
+        sendCommand("/run/lmstudio_connection");
     };
     const { setConnectionStatus_LMStudio } = connections;
 
     const checkConnection_Ollama = () => {
         pendingIsOllamaConnected();
-        asyncStdoutToPython("/run/ollama_connection");
+        sendCommand("/run/ollama_connection");
     };
     const { setConnectionStatus_Ollama } = connections;
 

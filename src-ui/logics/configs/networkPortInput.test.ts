@@ -69,10 +69,10 @@ async function settingsHarness({ host = "127.0.0.1" } = {}) {
             dialogs.push(open);
             return { dialog: { current: null }, close: () => {} };
         } },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => {
+        "../../../../../../logics/common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => {
             ipc.push([endpoint, data]);
-            return { status: 200, result: "new-token" };
-        } }) },
+            return { ok: true, endpoint, status: 200, result: "new-token" };
+        } },
         "@logics_common": {
             useCopyToClipboard: () => ({ copyToClipboard: (url: string) => copied.push(url) }),
             useNotificationStatus: () => ({ showNotification_Success: (text: string) => notices.push(text) }),

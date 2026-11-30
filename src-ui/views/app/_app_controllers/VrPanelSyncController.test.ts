@@ -61,7 +61,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "../../../logics/configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },
         "@logics_common": common,
         "@logics_configs": { useVr: () => ({ currentIsEnabledOverlayVrPanel: { data: state.enabled } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: unknown[]) => requests.push(args) }) },
+        "../../../logics/common/ipcClient.ts": { sendCommand: async (...args: unknown[]) => requests.push(args) },
         "../../../logics/common/vrPanelWire": wire,
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
@@ -175,8 +175,8 @@ test("the VR panel's requests are relayed marked as its own, and unlisted ones a
     for (const path of ["/set/enable/telemetry", "/set/data/telemetry_notice", "/set/data/deepl_auth_key",
         "/run/shutdown", "/set/data/a_setting_added_later"]) relay({ payload: { path, value: { send: true } } });
     assert.deepEqual(view.requests, [
-        ["/set/enable/translation", undefined, undefined, "vr_panel"],
-        ["/set/data/overlay_vr_panel_opacity", 0.8, undefined, "vr_panel"],
+        ["/set/enable/translation", undefined, { origin: "vr_panel", language: undefined }],
+        ["/set/data/overlay_vr_panel_opacity", 0.8, { origin: "vr_panel", language: undefined }],
     ]);
 });
 
@@ -244,7 +244,7 @@ test("while the settings window is open nothing pauses, and the VR panel's reque
     view.state.settingsWindowOpen = true;
     view.render();
     view.listener("vr-panel-stdout")({ payload: { path: "/set/enable/translation" } });
-    assert.deepEqual(view.requests, [["/set/enable/translation", undefined, undefined, "vr_panel"]]);
+    assert.deepEqual(view.requests, [["/set/enable/translation", undefined, { origin: "vr_panel", language: undefined }]]);
     assert.equal(view.state.configOpen, false);
     assert.equal(view.state.mic, true);
     assert.deepEqual(view.actions, []);

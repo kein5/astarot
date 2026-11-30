@@ -357,13 +357,13 @@ test("the settings window asks nothing again that a line calls for; the main win
     ];
     const main = await loadRecordedRoutes();
     for (const line of lines) main.receiveRoutes(line);
-    const asked = main.argsOf("useStdoutToPython.asyncStdoutToPython").map(args => args[0]);
+    const asked = main.argsOf("ipcClient.sendCommand").map(args => args[0]);
     assert.ok(asked.includes("/get/data/transcription_catalog") || asked.includes("/get/data/selectable_transcription_engines"), String(asked));
     assert.ok(asked.includes("/get/data/websocket_server"), String(asked));
     asSettingsWindow(context);
     const view = await loadRecordedRoutes({ view: true });
     for (const line of lines) view.receiveRoutes(line);
-    assert.deepEqual(view.argsOf("useStdoutToPython.asyncStdoutToPython"), []);
+    assert.deepEqual(view.argsOf("ipcClient.sendCommand"), []);
 });
 
 // The settings window draws its page once the narrow state is the one its width and UI size call
@@ -388,7 +388,7 @@ test("the settings window's page waits for the narrow layout its width and UI si
 test("a read a line asks again that does not go out says the request was not sent, unless the core stopped", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     let sends: () => Promise<unknown> = async () => false;
-    const r = await loadRecordedRoutes({ values: { useStdoutToPython: { asyncStdoutToPython: () => sends() } } });
+    const r = await loadRecordedRoutes({ values: { ipcClient: { sendCommand: () => sends() } } });
     const notices = () => r.argsOf("useNotificationStatus.showNotification_Error");
     const enabled = () => r.receive("/set/enable/obs_browser_source", 200, true);
     enabled();

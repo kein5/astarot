@@ -19,6 +19,7 @@ import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
 import * as domainPollsModule from "../state/domainPolls.ts";
 import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
+import { lineOf } from "../common/inFlightRequests.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -321,6 +322,20 @@ const windowHooks = () => windowHooksBuilt ??= (async () => ({
 // as one that Tauri refused does.
 const noTauriEvents = { listen: async () => { throw new TypeError("The test gave no @tauri-apps/api/event"); } };
 const named = (name: string, module: string) => new RegExp(`(^|/)${module}(\\.[jt]sx?)?$`).test(name);
+// The client the UI sends through (ipcClient.ts, #1327), as a module has it whose test gives none
+// of it, or only some of its functions, wherever the test imported it from: a command is sent; a
+// request goes unanswered, since no core runs, and ends as one whose wait ran out. lineOf, which
+// reads the answer, is the real one.
+const ipcClientStandIn = {
+    sendCommand: async () => true,
+    requestCommand: async () => ({ ok: false, reason: "unconfirmed" }),
+    lineOf,
+    AWAIT_ANSWER: {},
+};
+const ipcClientOf = (name: string, dependencies: Record<string, unknown>) => {
+    const given = name in dependencies ? dependencies[name] : Object.entries(dependencies).find(([key]) => named(key, "ipcClient"))?.[1];
+    return { ...ipcClientStandIn, ...(typeof given === "object" && given !== null ? given : {}) };
+};
 const sharedModule = (name: string, dependencies: Record<string, unknown>,
     openers: Awaited<typeof settingsOpeners>, hooksOfWindows: Awaited<ReturnType<typeof windowHooks>>): unknown => {
     if (named(name, "settingsWindow")) return settingsWindowModule;
@@ -413,11 +428,12 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
     const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }), AWAIT_ANSWER: {} }, [HOT_DEPENDENCY]: undefined, ...imports };
+        [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
         if (name.endsWith(".svg?react")) return () => null;
+        if (/^\.\.?\//.test(name) && named(name, "ipcClient")) return ipcClientOf(name, dependencies);
         if (name in dependencies) return dependencies[name];
         // The common tooltip around a control, unless the test hands in its own: an element named
         // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads

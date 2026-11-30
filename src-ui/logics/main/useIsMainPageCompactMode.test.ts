@@ -24,8 +24,8 @@ async function fixture(saved: boolean, context: TestContext) {
     let selector: unknown = {};
     let list = false;
     const logic = await loadModule<typeof import("./useIsMainPageCompactMode.ts")>(new URL("./useIsMainPageCompactMode.ts", import.meta.url), runtime, {
-        "@store": store, "@useStdoutToPython": { useStdoutToPython: () => ({
-            asyncStdoutToPython: (endpoint: string) => requests.push(endpoint) }) },
+        "@store": store, "../common/ipcClient.ts": {
+            sendCommand: (endpoint: string) => requests.push(endpoint) },
     });
     const { SidebarSection } = await loadModule<typeof import("../../views/app/main_page/sidebar_section/SidebarSection.tsx")>(new URL("../../views/app/main_page/sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@store": store, "@logics_main": logic, "./logo/Logo": { Logo: "logo" },

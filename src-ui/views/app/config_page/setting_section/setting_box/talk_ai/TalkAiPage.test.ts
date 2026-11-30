@@ -27,7 +27,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": { openUrl: async () => {} },
         "@useI18n": { useI18n: () => ({ t }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) },
+        "../../../../../../logics/common/ipcClient.ts": { sendCommand: async () => true },
         "@logics_configs": {
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: async () => {}, currentTalkAiLocalUrl: setting("ws://127.0.0.1:8091/v1/realtime"),
                 setTalkAiLocalUrl: async () => {}, currentTalkAiScreenIntervalMs: setting(1000), setTalkAiScreenIntervalMs: async () => {},

@@ -3,7 +3,7 @@ import { windowContext, useStore_LanguageMutation, useStore_SelectedPresetTabNum
     updateStore_SelectableLanguageList, updateStore_SelectedPresetTabNumber, updateStore_SelectedTargetLanguages, updateStore_SelectedTranslationEngines,
     updateStore_SelectedYourLanguages, updateStore_TranslationEngines } from "@store";
 import type { SelectableLanguage } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../common/ipcClient.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 import { canChangeLanguageSettings, createLanguageRequestId } from "./languageMutations";
 import type { LanguageSnapshot } from "./languageMutations";
@@ -64,7 +64,6 @@ registerReceivers(getDefaultStore(), "languageSettings", {
 });
 
 export const useLanguageSettings = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentLanguageMutation } = useStore_LanguageMutation();
 
     const {
@@ -108,13 +107,13 @@ export const useLanguageSettings = () => {
         const request = { requestId, source: windowContext.is_vr_panel ? "vr" : "pc", expectedSnapshot };
         // The main transport owns pending and completion. A /run notification
         // alone does not finish the operation.
-        asyncStdoutToPython(endpoint, value, request).catch(console.error);
+        sendCommand(endpoint, value, { language: request }).catch(console.error);
         return requestId;
     };
 
     const getSelectedPresetTabNumber = () => {
         pendingSelectedPresetTabNumber();
-        asyncStdoutToPython("/get/data/selected_tab_no");
+        sendCommand("/get/data/selected_tab_no");
     };
 
     const setSelectedPresetTabNumber = (preset_number: string) => {
@@ -126,7 +125,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedYourLanguages = () => {
         pendingSelectedYourLanguages();
-        asyncStdoutToPython("/get/data/selected_your_languages");
+        sendCommand("/get/data/selected_your_languages");
     };
 
     const setSelectedYourLanguages = (selected_language_data: SelectableLanguage) => {
@@ -147,7 +146,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedTargetLanguages = () => {
         pendingSelectedTargetLanguages();
-        asyncStdoutToPython("/get/data/selected_target_languages");
+        sendCommand("/get/data/selected_target_languages");
     };
 
     const setSelectedTargetLanguages = (selected_language_data: TargetLanguageChoice) => {
@@ -224,7 +223,7 @@ export const useLanguageSettings = () => {
 
     const getTranslationEngines = () => {
         pendingTranslationEngines();
-        asyncStdoutToPython("/get/data/selectable_translation_engines");
+        sendCommand("/get/data/selectable_translation_engines");
     };
 
     const { updateTranslatorAvailability, updateBothSelectedLanguages } = languages;
@@ -232,7 +231,7 @@ export const useLanguageSettings = () => {
 
     const getSelectedTranslationEngines = () => {
         pendingSelectedTranslationEngines();
-        asyncStdoutToPython("/get/data/selected_translation_engines");
+        sendCommand("/get/data/selected_translation_engines");
     };
 
     const setSelectedTranslationEngines = (selected_translator: string) => {

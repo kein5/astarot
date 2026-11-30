@@ -9,7 +9,7 @@ import type { SentRequest, SettingsList } from "../../test/settingsHarness.ts";
 import * as utils from "../../utils.ts";
 import { ctranslate2_weight_type_status } from "../../ui_configs.ts";
 import type { SaveButtonLogicOptions, SettingLogicsEntry, SliderLogicOptions } from "./useSettingsLogics.ts";
-import type { StdoutResult } from "../../common/useStdoutToPython.ts";
+import type { Answer } from "../../common/ipcClient.ts";
 
 // A save the test answers later, with the value it was asked to save.
 interface PendingSave {
@@ -28,7 +28,7 @@ async function setup(context: TestContext) {
     });
     const props: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: (value, write) => new Promise<StdoutResult>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })) };
+        setFunction: (value, write) => new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) })) };
     let last: ReturnType<typeof useSaveButtonLogic> | undefined;
     const render = () => {
         runtime.render(useSaveButtonLogic, props);
@@ -108,7 +108,7 @@ test("a field that saves by itself says a failed save under it and keeps the val
 test("a key left empty is put back, and only Enter on the empty field deletes it", async context => {
     const s = await setup(context);
     let deletes = 0;
-    s.props.deleteFunction = async () => { deletes += 1; return unchecked<StdoutResult>({ status: 200, result: "" }); };
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
     s.render();
     s.render().onChangeFunction("");
     await s.render().leaveFunction?.();
@@ -140,7 +140,7 @@ test("a field that saves by itself says a coded refusal in that code's words, an
 test("batched transport failure and thrown saves preserve text until explicit discard", async context => {
     const s = await setup(context);
     s.render().onChangeFunction("draft");
-    s.props.setFunction = async () => false;
+    s.props.setFunction = async () => false as const;
     await s.render().saveFunction();
     assert.equal(s.render().variable, "draft");
     assert.equal(s.entry?.saveState, "save_failed");
@@ -204,8 +204,11 @@ async function loadTemplates(stores: Record<string, Record<string, unknown>>) {
     const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": { getStoreHook: (name: string) => name in stores ? () => stores[name] : undefined },
         "@utils": utils, "@logics_common": { useNotificationStatus: () => ({ showNotification_SaveSuccess: () => {} }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...request: SentRequest) => { sent.push(request); return true; } }) },
-        
+        // What the settings send, a command or a request alike; no core answers a request.
+        "../../common/ipcClient.ts": {
+            sendCommand: async (...request: SentRequest) => { sent.push(request); return true; },
+            requestCommand: async (...request: SentRequest) => { sent.push(request); return { ok: false, reason: "unconfirmed" }; },
+        },
     });
     const settings = (list: readonly SettingLogicsEntry[], category = "Test") => runtime.render(() => logics.useSettingsLogics(list, category)).settings;
     return { sent, settings, logics, runtime };
@@ -553,7 +556,7 @@ async function field(context: TestContext, props: Partial<SaveButtonLogicOptions
     });
     const options: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: (value, write) => new Promise<StdoutResult>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })),
+        setFunction: (value, write) => new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) })),
         ...props };
     const render = () => runtime.render(useSaveButtonLogic, options);
     // The field's state as the tests read it, from a render (the save bar that listed it is gone):
@@ -593,7 +596,7 @@ test("a second save while one is on its way sends nothing", async context => {
 
 test("an emptied field deletes the value where it can, and saves it empty where it cannot", async context => {
     for (const empty of ["", null]) {
-        const f = await field(context, { deleteFunction: async () => { f.deletes.push(1); return unchecked<StdoutResult>({ status: 200, result: "" }); } });
+        const f = await field(context, { deleteFunction: async () => { f.deletes.push(1); return unchecked<Answer>({ status: 200, result: "" }); } });
         f.render().onChangeFunction(empty);
         await f.render().saveFunction();
         assert.deepEqual([f.deletes, f.requests.length], [[1], 0], JSON.stringify(empty));
@@ -602,7 +605,7 @@ test("an emptied field deletes the value where it can, and saves it empty where 
         void plain.render().saveFunction();
         assert.deepEqual(plain.requests.map(request => request.value), [""], JSON.stringify(empty));
     }
-    const typed = await field(context, { deleteFunction: async () => false });
+    const typed = await field(context, { deleteFunction: async () => false as const });
     typed.render().onChangeFunction(" ");
     void typed.render().saveFunction();
     assert.deepEqual(typed.requests.map(request => request.value), [" "], "a field with text is saved, not deleted");
@@ -674,11 +677,11 @@ test("a save that fails after a newer save began leaves the newer one alone", as
     const f = await field(context);
     f.render().onChangeFunction("first");
     let fail: (reason: Error) => void = () => {};
-    f.options.setFunction = () => new Promise<StdoutResult>((_, reject) => { fail = reject; });
+    f.options.setFunction = () => new Promise<Answer>((_, reject) => { fail = reject; });
     const first = f.render().saveFunction();
     f.render();
     vi.advanceTimersByTime(5000); f.render();
-    f.options.setFunction = (value, write) => new Promise<StdoutResult>(resolve => f.requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) }));
+    f.options.setFunction = (value, write) => new Promise<Answer>(resolve => f.requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) }));
     const second = f.render().saveFunction();
     f.render();
     fail(new Error("late"));

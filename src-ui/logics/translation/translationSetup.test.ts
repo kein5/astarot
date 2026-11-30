@@ -45,7 +45,7 @@ async function fixture(context: TestContext) {
     }
     const main = await loadModule<typeof import("../main/useMainFunction.ts")>(new URL("../main/useMainFunction.ts", import.meta.url), runtime, {
         "@store": mainStore,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: Call) => { calls.push(args); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (...args: Call) => { calls.push(args); return true; } },
     });
     const weightRows: WeightRow[] = [{ id: "small", is_downloaded: false }];
     const translationValues = {

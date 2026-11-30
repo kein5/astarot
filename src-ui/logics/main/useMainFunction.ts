@@ -14,7 +14,7 @@ import {
     useStore_OcrCaptureStatus,
     useStore_ForegroundStatus,
 } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../common/ipcClient.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
 // Why a switch changes when it is not the user pressing it: settings pause the inputs while
@@ -97,8 +97,6 @@ export const useMainFunction = () => {
         pendingForegroundStatus,
     } = useStore_ForegroundStatus();
 
-    const { asyncStdoutToPython } = useStdoutToPython();
-
     const windowToChange = () => windowOf(appWindow);
 
     const createTogglePair = (pendingFn: () => void, updateFn: UpdateSwitch, endpointName: string) => {
@@ -109,9 +107,9 @@ export const useMainFunction = () => {
             if (!windowContext.is_vr_panel && (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped)) return;
             pendingFn();
             if (to_enable) {
-                asyncStdoutToPython(`/set/enable/${endpointName}`, intent);
+                sendCommand(`/set/enable/${endpointName}`, intent);
             } else {
-                asyncStdoutToPython(`/set/disable/${endpointName}`, intent);
+                sendCommand(`/set/disable/${endpointName}`, intent);
             }
         };
         const toggleFn = () => {
@@ -155,7 +153,7 @@ export const useMainFunction = () => {
             await windowToChange().setAlwaysOnTop(is_foreground_enabled);
             updateForegroundStatus(is_foreground_enabled);
             // The window is already changed; the sidecar only remembers it for the next start.
-            asyncStdoutToPython(is_foreground_enabled ? "/set/enable/foreground" : "/set/disable/foreground");
+            sendCommand(is_foreground_enabled ? "/set/enable/foreground" : "/set/disable/foreground");
         } catch (e) {
             updateForegroundStatus(currentForegroundStatus.data);
             console.error(e);

@@ -4,7 +4,7 @@
 // They live apart from SETTINGS_ARRAY because tests read that file's entries as text.
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import type { CTranslate2WeightStatus, ui_configs } from "@ui_configs";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import type { Answer, WriteOptions } from "../../common/ipcClient.ts";
 import type { DeviceOption } from "@utils";
 import type vr_layout from "../../../views/vr/vr_layout.json";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
@@ -359,9 +359,15 @@ type ValueOf<E extends Entry> = SettingValues[E["Base_Name"]];
 type PayloadOf<E extends Entry> = E extends { response_transform: infer R extends SettingResponseTransform }
     ? SettingTransformInputs[R] : ValueOf<E>;
 
-type Send = () => Promise<StdoutResult>;
-// The value the setting's request carries, passed through to the backend as it is.
-type SendValue = (value?: unknown, write?: WriteOptions) => Promise<StdoutResult>;
+// Whether the read was sent.
+type Send = () => Promise<boolean>;
+// The value the setting's request carries, passed through to the backend as it is. Given `write`
+// (a write whose caller reads its answer, AWAIT_ANSWER or an error policy), it gives the answer;
+// without, whether it was sent.
+type SendValue = {
+    (value?: unknown): Promise<boolean>;
+    (value: unknown, write: WriteOptions): Promise<Answer>;
+};
 type Receive<P> = (payload: P) => void;
 
 type Getters = "get_list" | "get_only" | "get_set" | "get_set_delete" | "toggle_enable_disable";
