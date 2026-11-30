@@ -217,7 +217,7 @@ fn a_transport_error_says_how_the_answer_failed() {
     let error = speak(&url).unwrap_err();
     assert_eq!((error.code(), error.detail()), ("transport_error", Some("socket")));
     // The detail is not part of what the error is.
-    assert_eq!(error, astarot_tts::SpeechError::new("transport_error"));
+    assert_eq!(error, astarot_tts::SpeechError::new(astarot_tts::Code::TransportError));
 }
 
 #[test]
