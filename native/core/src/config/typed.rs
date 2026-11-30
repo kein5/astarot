@@ -21,8 +21,14 @@
 //! check (or was stored by the core itself), so it is of that type; [`SettingValue::from_stored`]
 //! still gives a value for anything else, the one the untyped readers gave (`false` for a switch,
 //! `""` for a name).
+//!
+//! A setting whose value is an object is read and written as its own Rust type where it has one
+//! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`. Such a
+//! type reads the value with the setting's own normalization and writes the form its check keeps,
+//! so `config.json` holds the same bytes. The other objects stay JSON, shaped by their checks.
 
 use super::{Config, Invalid};
+use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use serde_json::{Map, Value, json};
 use std::marker::PhantomData;
 
@@ -126,7 +132,22 @@ impl SettingValue for Vec<Value> {
     }
 }
 
+/// The bundled speech servers' settings (`SPEECH_SERVER_SETTINGS`): read with their own
+/// normalization, and written as their check keeps them (#1477).
+impl SettingValue for SpeechServerSettings {
+    fn from_stored(value: &Value) -> Self {
+        astarot_speech_server::settings::normalize_settings(value).unwrap_or_default()
+    }
+    fn to_stored(&self) -> Value {
+        self.to_json()
+    }
+    fn holds(value: &Value) -> bool {
+        astarot_speech_server::settings::normalize_settings(value).is_ok_and(|settings| settings.to_json() == *value)
+    }
+}
+
 /// An object its check gives the shape of: the check is the one place that knows its fields.
+/// The objects that have a type of their own are read and written as that type instead.
 impl SettingValue for Value {
     fn from_stored(value: &Value) -> Self {
         value.clone()
@@ -244,7 +265,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::Setting;
+            use super::{Setting, SpeechServerSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -501,7 +522,7 @@ groups! {
     /// The bundled speech.cpp servers.
     Saved SpeechServerConfig, fn speech_servers {
         /// Each role's profile: its models and options.
-        settings: Value = SPEECH_SERVER_SETTINGS,
+        settings: SpeechServerSettings = SPEECH_SERVER_SETTINGS,
         /// The launch starts them before any switch (#1154).
         start_at_launch: bool = START_SPEECH_SERVERS_AT_LAUNCH,
     }
@@ -729,6 +750,28 @@ mod tests {
         assert_eq!(Option::<String>::from_stored(&json!(false)), None);
         assert_eq!(Vec::<String>::from_stored(&json!(["a", 1, "b"])), ["a", "b"]);
         assert!(Vec::<Value>::from_stored(&json!({})).is_empty());
+        assert_eq!(SpeechServerSettings::from_stored(&json!({ "version": 2 })), SpeechServerSettings::default());
+    }
+
+    #[test]
+    fn an_object_with_a_type_of_its_own_holds_only_the_form_its_check_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let stored = config.read_json(keys::SPEECH_SERVER_SETTINGS);
+        assert!(SpeechServerSettings::holds(&stored));
+        assert_eq!(config.read(keys::SPEECH_SERVER_SETTINGS).to_stored(), stored);
+        // A part of it is checked whole, so it is not the type's form.
+        assert!(!SpeechServerSettings::holds(&json!({ "version": 1 })));
+
+        let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
+        *settings.file_mut(astarot_speech_server::Profile::Asr, "model").unwrap() = "/models/asr.gguf".into();
+        let written = config.write(keys::SPEECH_SERVER_SETTINGS, settings.clone());
+        assert_eq!(written, Ok(settings.clone()));
+        assert_eq!(config.read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"]["model"], "/models/asr.gguf");
+        assert_eq!(config.speech_servers().settings, settings);
+        config.close();
     }
 
 }
