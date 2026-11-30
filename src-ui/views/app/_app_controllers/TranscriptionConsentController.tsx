@@ -7,7 +7,7 @@ import { useTranscriptionConsent } from "../../../logics/transcription/useTransc
 import type { TranscriptionConsentRequest } from "../../../logics/transcription/useTranscriptionConsent";
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
 
 // The engine the user chose, and the request it answers.

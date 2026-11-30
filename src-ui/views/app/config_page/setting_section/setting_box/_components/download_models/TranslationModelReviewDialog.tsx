@@ -4,7 +4,7 @@ import { useI18n } from "@useI18n";
 import { useTranslation } from "@logics_configs";
 import { useModelDownloads } from "../../../../../../../logics/voice/useModelDownloads";
 import * as styles from "../../advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "./LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../app_dialog/AppDialog.css.ts";
 import { useConsentDialog } from "../../../../../../../logics/common/useConsentDialog";
 import { translationCatalogIds } from "../../../../../../../logics/main/setupNeeds";
 import { ModelDownloads } from "../../advanced_settings/ModelDownloads";
@@ -30,7 +30,7 @@ interface ReviewCatalog {
     models?: readonly { id: string; target?: string }[] | null;
 }
 
-export interface LegacyModelDownloadDialogProps {
+export interface TranslationModelReviewDialogProps {
     // The translation model (CTranslate2 weight type) the review is about.
     weightType: string;
     onCancel: () => void;
@@ -43,7 +43,7 @@ export interface LegacyModelDownloadDialogProps {
     onCatalogStart?: (id: string) => void;
 }
 
-export const LegacyModelDownloadDialog = ({ weightType, onCancel, extraAction = null, note = null, computeDevice, onCatalogStart }: LegacyModelDownloadDialogProps) => {
+export const TranslationModelReviewDialog = ({ weightType, onCancel, extraAction = null, note = null, computeDevice, onCatalogStart }: TranslationModelReviewDialogProps) => {
     const { t } = useI18n();
     const { catalog: downloadCatalog, error, send } = useModelDownloads();
     const { currentCTranslate2WeightTypeStatus } = useTranslation();
@@ -70,19 +70,19 @@ export const LegacyModelDownloadDialog = ({ weightType, onCancel, extraAction = 
                     ? <ModelDownloads targets={["translation"]} expected={{ translation: {} }} usable={usable}
                         only={ownRows.length > 0 ? ownRows.map(model => model.id) : undefined} translationDevice={computeDevice}
                         onStart={onCatalogStart} reviewAtOnce={ownRows.length > 0} onReviewDone={started => { if (!started) cancel(); }} />
-                    : <p role="status">{t("legacy_model_downloads.translation_not_published")}</p>}
+                    : <p role="status">{t("translation_model_review.translation_not_published")}</p>}
                 {/* What the download goes on to, when the caller continues something (#1015). */}
                 {note && translationRows.length > 0 && <p>{note}</p>}
                 {/* A model of one's own is added in the translation catalog, from any folder (#597). Said
                     only when none is published: someone getting a built-in model is not asked about
                     their own (#1266). */}
                 {translationRows.length === 0 && <>
-                    <p>{t("legacy_model_downloads.translation_own_model")}</p>
+                    <p>{t("translation_model_review.translation_own_model")}</p>
                     <CustomModelLink section="translation" />
                 </>}
-            </> : <p role="status">{t(error ? "legacy_model_downloads.review_unavailable" : "model_downloads.loading")}</p>}
+            </> : <p role="status">{t(error ? "translation_model_review.review_unavailable" : "model_downloads.loading")}</p>}
             <DialogFooter>
-                <Button autoFocus onClick={cancel}>{t(catalog ? "legacy_model_downloads.close" : "model_downloads.back")}</Button>
+                <Button autoFocus onClick={cancel}>{t(catalog ? "translation_model_review.close" : "model_downloads.back")}</Button>
             </DialogFooter>
             {/* Another way forward: the kit's quiet Button, on its own line under the footer
                 (decided on 2026-11-25). */}

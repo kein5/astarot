@@ -7,7 +7,7 @@ import { useTranslationSetup } from "../../../logics/translation/useTranslationS
 import { useOpenTranslatorList } from "../../../logics/translation/useOpenTranslatorList";
 import { translationCatalogIds } from "../../../logics/main/setupNeeds";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
-import { LegacyModelDownloadDialog } from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog";
+import { TranslationModelReviewDialog } from "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog";
 
 // Turning Translation on without its model used to fail with a notice that
 // named a settings path and vanished. The review settings use (the translation
@@ -64,7 +64,7 @@ export const TranslationSetupController = () => {
     if (!request) return null;
     const close = () => setRequest(null);
     const reviewed = request.weightType ?? currentSelectedCTranslate2WeightType.data;
-    return <LegacyModelDownloadDialog weightType={reviewed}
+    return <TranslationModelReviewDialog weightType={reviewed}
         onCancel={close} computeDevice={currentSelectedTranslationComputeDevice?.data}
         onCatalogStart={model => {
             // Only a variant of the reviewed model brings the weight the switch asked for; another

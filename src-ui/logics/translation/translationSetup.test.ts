@@ -94,7 +94,7 @@ async function fixture(context: TestContext) {
         "../../../logics/main/setupNeeds": { translationCatalogIds: catalogIds },
         "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs },
             send: async (...args: Call) => { calls.push(args); } }) },
-        "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog": { LegacyModelDownloadDialog: "review" },
+        "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog": { TranslationModelReviewDialog: "review" },
     });
     let { TranslationSetupController } = await controller(runtime);
     let owner = runtime;

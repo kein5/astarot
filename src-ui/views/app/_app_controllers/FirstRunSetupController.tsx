@@ -33,7 +33,7 @@ import { useModelRunner, useRunner, useSetupRuns } from "../../../logics/setup/u
 import { useVrchatPresence } from "../others/vrchat_presence/VrchatPresence";
 import type { VrchatPresenceState } from "../others/vrchat_presence/VrchatPresence";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import { Fold } from "../config_page/setting_section/setting_box/_components/fold/Fold";
 import { Hint } from "../config_page/setting_section/setting_box/_components/hint/Hint";
 import { pageLinkLabel } from "../config_page/setting_section/setting_box/_components/page_pointer/PagePointer";

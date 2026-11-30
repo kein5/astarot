@@ -2860,7 +2860,8 @@ studio:
     # The settings window while the main window's run of the engine has ended (#1236).
     settings_disconnected: "Engine disconnected. The settings connect again when the main window starts the engine, and cannot be changed until then."
 
-legacy_model_downloads:
+# The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
+translation_model_review:
     review_unavailable: "Model details could not be loaded. Close this dialog and try again."
     translation_not_published: "No translation model can be downloaded yet. The models for the new translation engine have not been published."
     translation_own_model: "To use a model of your own, add it with \"Add a model of your own\" in the translation catalog under Settings > Translation. The model's folder can be anywhere. You are responsible for that model's license."

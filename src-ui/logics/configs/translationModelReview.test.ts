@@ -7,7 +7,7 @@ import { loadBridgeRoutes, settingAtom } from "../test/bridgeHarness.ts";
 import { readLocale } from "../test/locales.ts";
 import * as setupNeeds from "../main/setupNeeds.ts";
 
-// The review of a translation model (LegacyModelDownloadDialog): the translation models of the
+// The review of a translation model (TranslationModelReviewDialog): the translation models of the
 // shared download catalog. Its built-in CTranslate2 half went with #1015.
 
 // A row of a weight list, as the bridge keeps it in the setting's atom.
@@ -19,7 +19,7 @@ interface WeightRow {
 const weightsAtom = (subject: Awaited<ReturnType<typeof loadBridgeRoutes>>, name: string) =>
     settingAtom<WeightRow[]>(subject.stores.dynamicStoreRegistry, name);
 
-const componentURL = new URL("../../views/app/config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.tsx", import.meta.url);
+const componentURL = new URL("../../views/app/config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog.tsx", import.meta.url);
 // The model the review is opened for.
 const weightType = "nllb-200-distilled-600M-ct2-int8";
 
@@ -34,7 +34,7 @@ async function dialogFixture(context: TestContext, language: string, catalog: un
     const runtime = hooks(), reads: unknown[][] = [];
     const dialogHooks = await loadModule<typeof import("../common/useConsentDialog.ts")>(new URL("../common/useConsentDialog.ts", import.meta.url), runtime);
     const downloads: { catalog: unknown; error?: string | null; send: (...args: unknown[]) => void } = { catalog, send: (...args: unknown[]) => reads.push(args) };
-    const { LegacyModelDownloadDialog } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.tsx")>(componentURL, runtime, {
+    const { TranslationModelReviewDialog } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog.tsx")>(componentURL, runtime, {
         "@useI18n": { useI18n: () => ({ t: translations.t.bind(translations) }) },
         "../../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
         "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: [] } }) },
@@ -45,7 +45,7 @@ async function dialogFixture(context: TestContext, language: string, catalog: un
     });
     const props = { weightType, onCancel: () => events.closed++, ...extra };
     const modal = { open: false, showModal() { this.open = true; events.opened++; }, close() { this.open = false; } };
-    const render = () => runtime.render(LegacyModelDownloadDialog, props, tree => {
+    const render = () => runtime.render(TranslationModelReviewDialog, props, tree => {
         // The fake modal goes where React would put the dialog: into the kit's Dialog's ref (D-23).
         setRef(findIn(tree, node => node.type === kitStandIns.Dialog), modal);
     });
@@ -74,7 +74,7 @@ for (const language of ["en", "ja"]) {
             .map(node => [node.props.children, node.props.tone]), [[s.t("model_downloads.back"), undefined]]);
         s.downloads.error = "backend_unavailable";
         assert.notEqual(find(s.render(), node => node.props?.role === "status"
-            && node.props.children === s.t("legacy_model_downloads.review_unavailable")), null);
+            && node.props.children === s.t("translation_model_review.review_unavailable")), null);
     });
     test(`${language}: Escape closes the review and gives the focus back`, async context => {
         const s = await dialogFixture(context, language, published("nllb-200-distilled-600m-onnx-int8"));
@@ -89,15 +89,15 @@ for (const language of ["en", "ja"]) {
         const s = await dialogFixture(context, language, { models: [] });
         const tree = s.render();
         const paragraph = (key: string) => find(tree, node => node.type === "p" && node.props.children === s.t(key));
-        assert.notEqual(paragraph("legacy_model_downloads.translation_not_published"), null);
-        assert.notEqual(paragraph("legacy_model_downloads.translation_own_model"), null);
+        assert.notEqual(paragraph("translation_model_review.translation_not_published"), null);
+        assert.notEqual(paragraph("translation_model_review.translation_own_model"), null);
         // No folder to place a model in is named any more (#597): no path at all.
         assert.equal(find(tree, node => node.type === "code"), null);
-        assert.match(s.t("legacy_model_downloads.translation_own_model"), language === "ja" ? /自分のモデルを追加/ : /Add a model of your own/);
+        assert.match(s.t("translation_model_review.translation_own_model"), language === "ja" ? /自分のモデルを追加/ : /Add a model of your own/);
         assert.equal(paragraph("model_downloads.loading"), null);
         assert.equal(find(tree, node => node.type === kitStandIns.Button && node.props.children === s.t("model_downloads.start")), null);
         const close = findIn(tree, node => node.type === kitStandIns.Button && node.props.autoFocus);
-        assert.equal(close.props.children, s.t("legacy_model_downloads.close"));
+        assert.equal(close.props.children, s.t("translation_model_review.close"));
         close.props.onClick();
         assert.equal(s.events.closed, 1);
     });
@@ -109,9 +109,9 @@ for (const language of ["en", "ja"]) {
         assert.deepEqual(card.props.expected, { translation: {} });
         // Opened for NLLB, which the catalog does not offer: every translation model is shown.
         assert.equal(card.props.only, undefined);
-        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("legacy_model_downloads.translation_not_published")), null);
+        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("translation_model_review.translation_not_published")), null);
         // Someone getting a built-in model is not told about their own (#1266): no note, no link.
-        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("legacy_model_downloads.translation_own_model")), null);
+        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("translation_model_review.translation_own_model")), null);
         assert.equal(find(tree, node => componentName(node) === "CustomModelLink"), null);
     });
     test(`${language}: the switch's review says what follows and hears a card's download start (#1015)`, async context => {
