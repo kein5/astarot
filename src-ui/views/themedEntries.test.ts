@@ -4,8 +4,9 @@ import { hooks, loadModule, stubGlobals, windowState } from "../logics/test/hook
 
 // Every window that follows the theme puts the theme the shell gave it in place before its first
 // render (#1259): the main window, the settings window and the VR panel through their Appearance
-// setting (startWithSavedTheme), the tray panel and Quick Chat on their root (applyStartupTheme).
-// The VR panel's page has its own test (vr/index.test.ts).
+// setting (startWithSavedTheme), the tray panel, Quick Chat and the Talk AI pill on their root
+// (applyStartupTheme). The VR panel's page has its own test (vr/index.test.ts), and what the small
+// windows draw is in windowEntries.test.ts.
 
 const Stand = () => null;
 const entries: { name: string; url: URL; theme: string; dependencies: Record<string, unknown> }[] = [
@@ -19,6 +20,8 @@ const entries: { name: string; url: URL; theme: string; dependencies: Record<str
         dependencies: { "../../../locales/config": {}, "../app/_index_css/root.css": {}, "./CompanionPanel.tsx": { CompanionPanel: Stand } } },
     { name: "Quick Chat", url: new URL("./quick_chat/index.tsx", import.meta.url), theme: "../../logics/theme/startupTheme.ts",
         dependencies: { "../../../locales/config": {}, "../app/_index_css/root.css": {}, "./QuickChat": { QuickChat: Stand } } },
+    { name: "the Talk AI pill", url: new URL("./talk_ai_pill/index.tsx", import.meta.url), theme: "../../logics/theme/startupTheme.ts",
+        dependencies: { "../../../locales/config": {}, "../app/_index_css/root.css": {}, "./TalkAiPill.tsx": { TalkAiPill: Stand } } },
 ];
 
 for (const entry of entries) test(`${entry.name} puts the shell's theme in place before its first render`, async context => {
