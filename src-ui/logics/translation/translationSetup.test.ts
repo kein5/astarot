@@ -210,7 +210,7 @@ test("a model that arrives while Translation is already on is said, and the swit
     const s = await fixture(context);
     s.accept(s.press());
     assert.equal(s.enables(), 1);
-    s.states.Translation = { data: true, state: "ok" };
+    s.states.translation = { data: true, state: "ok" };
     s.weight({ is_downloaded: true });
     s.render();
     s.render();

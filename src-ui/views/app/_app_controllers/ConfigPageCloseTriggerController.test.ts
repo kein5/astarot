@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
+import { mainSwitchesStandIn } from "../../../logics/test/mainSwitches.ts";
 
 // The switches the settings pause, and the volume checks the settings page runs.
 interface State {
@@ -12,6 +13,9 @@ interface State {
     speakerCheck: boolean;
 }
 
+// The main switches' presses by the names the checks below use (setTranslation, pendingTranslationStatus…).
+const NAMES: Readonly<Record<string, string>> = { translation: "Translation", transcription_send: "TranscriptionSend", transcription_receive: "TranscriptionReceive" };
+
 async function setup(initial: State) {
     const runtime = hooks(), state = { ...initial }, calls: unknown[][] = [];
     let memory: unknown = {};
@@ -20,17 +24,17 @@ async function setup(initial: State) {
             currentMainFunctionsStateMemory: { data: memory },
             updateMainFunctionsStateMemory: (value: unknown) => { memory = value; },
         }) },
-        "@logics_main": { useMainFunction: () => ({
-            currentTranslationStatus: { data: state.translation },
-            currentTranscriptionSendStatus: { data: state.send },
-            currentTranscriptionReceiveStatus: { data: state.receive },
-            setTranslation: (...args: unknown[]) => calls.push(["setTranslation", ...args]),
-            setTranscriptionSend: (...args: unknown[]) => calls.push(["setTranscriptionSend", ...args]),
-            setTranscriptionReceive: (...args: unknown[]) => calls.push(["setTranscriptionReceive", ...args]),
-            pendingTranslationStatus: () => calls.push(["pendingTranslationStatus"]),
-            pendingTranscriptionSendStatus: () => calls.push(["pendingTranscriptionSendStatus"]),
-            pendingTranscriptionReceiveStatus: () => calls.push(["pendingTranscriptionReceiveStatus"]),
-        }) },
+        // The main switches by the catalog's id (#1580).
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn({
+            translation: { state: "ok", data: state.translation },
+            transcription_send: { state: "ok", data: state.send },
+            transcription_receive: { state: "ok", data: state.receive },
+        }, (id, press, ...args) => {
+            // A switch that says no reason is given none (undefined); the checks leave it out.
+            while (args.length > 0 && args.at(-1) === undefined) args.pop();
+            if (press === "set") calls.push([`set${NAMES[id]}`, ...args]);
+            if (press === "pending") calls.push([`pending${NAMES[id]}Status`]);
+        }) }) },
         "@logics_common": {
             useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: state.open } }),
             useVolume: () => ({

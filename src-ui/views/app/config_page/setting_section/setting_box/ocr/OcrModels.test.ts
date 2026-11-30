@@ -214,20 +214,24 @@ async function page(given: Partial<Downloads> = {}, platform: { tauri?: boolean;
     const runtime = hooks();
     const sent: unknown[] = [], opened: string[] = [], changed: number[] = [];
     const downloads: Downloads = { catalog: { catalog_version: "1", models: [MODEL] }, state: { jobs: {} }, error: null, pending: null, ...given };
-    const { OcrModels } = await loadModule<typeof import("./OcrModels.tsx")>(new URL("./OcrModels.tsx", import.meta.url), runtime, {
+    // With the cards and the review the catalogs share, as ocrModels above.
+    const { OcrModels } = await loadCatalogPage<typeof import("./OcrModels.tsx")>(new URL("./OcrModels.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string | string[], options?: object) => t([key].flat()[0], options) }) },
         "@tauri-apps/api/core": { isTauri: () => platform.tauri ?? false },
         "@tauri-apps/plugin-opener": { openUrl: async (url: string) => { opened.push(url); if (platform.refuse) throw new Error("no browser"); } },
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ ...downloads, send: (...request: unknown[]) => sent.push(request) }) },
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ ...downloads, send: async (...request: unknown[]) => { sent.push(request); } }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../advanced_settings/catalogLayout": { useCatalogLayout: () => "list", CatalogList: "ul", CatalogFacts: "catalog-facts",
             CatalogLayoutSwitch: "catalog-layout-switch", CatalogSection: "catalog-section", CatalogState: "catalog-state" },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
+        "../../../../../../logics/voice/modelRestrictions": modelRestrictions,
+        "../../../../../../logics/common/languageNames": languageNames,
+        "../_components/hint/Hint": { Hint: "hint" },
     });
     const onChanged = () => { changed.push(1); };
     const draw = (missing: string[] = ["ppocr"]) => runtime.render(OcrModels, { ids: ["ppocr"], missing, onChanged, title: "Recognition models", note: "Needed" });
-    return { draw, sent, opened, changed, downloads };
+    return { draw, sent, opened, changed, downloads, runtime };
 }
 
 // Until the catalog arrives the part asks for it and says it is loading; once here it is not asked again.
@@ -254,15 +258,16 @@ test("a model that turns ready asks the page for its readiness again, once", asy
     const tree = s.draw();
     s.draw();
     assert.equal(s.changed.length, 1);
-    assert.equal(state(card(tree)).state, "downloaded", "ready counts as on the PC");
+    assert.equal(state(s.runtime, card(tree)).state, "downloaded", "ready counts as on the PC");
     assert.equal(part(tree).readout, 'model_catalog.group_readout:{"count":1,"obtained":1}');
 });
 
-// The review names the source by its repository and each license page by the license, or as the
-// model card; in the app a link opens in the system browser, and one that cannot is shown to copy.
+// The review names the source by its repository, the model card (which the catalog lists first) as
+// such, the license's page by the license and a file of the repository by its name (catalogCard.tsx);
+// in the app a link opens in the system browser, and one that cannot is shown to copy.
 const LINKED = { ...MODEL, sources: ["https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/tree/main"],
-    licenses: ["https://www.apache.org/licenses/LICENSE-2.0", "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/blob/main/LICENSE",
-        "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec"] };
+    licenses: ["https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/blob/main/README.md", "https://www.apache.org/licenses/LICENSE-2.0",
+        "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/blob/main/LICENSE"] };
 const review = (s: Awaited<ReturnType<typeof page>>) => {
     findIn(card(s.draw()), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
     return findIn(s.draw(), node => node.type === kitStandIns.Dialog);
@@ -270,11 +275,11 @@ const review = (s: Awaited<ReturnType<typeof page>>) => {
 const links = (dialog: TreeNode) => nodesIn(dialog).filter(node => node.type === "a");
 const click = () => { const event = { prevented: false, preventDefault: () => { event.prevented = true; } }; return event; };
 
-test("the review names its source by its repository and its license pages by the license or as the model card", async () => {
+test("the review names its source by its repository, the model card as such, and the license by its name or its file", async () => {
     const s = await page({ catalog: { catalog_version: "1", models: [LINKED] } });
     assert.deepEqual(links(review(s)).map(node => [node.props.href, node.props.children]), [
         [LINKED.sources[0], "PaddlePaddle/PP-OCRv5_mobile_rec"],
-        [LINKED.licenses[0], "Apache-2.0"], [LINKED.licenses[1], "Apache-2.0"], [LINKED.licenses[2], "model_downloads.model_card (3)"],
+        [LINKED.licenses[0], "model_downloads.model_card"], [LINKED.licenses[1], "Apache-2.0"], [LINKED.licenses[2], "LICENSE"],
     ]);
     // In a browser a link opens by itself.
     const event = click();
