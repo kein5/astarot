@@ -3182,6 +3182,9 @@ first_run_setup:
         label: "Model"
         option: "{{name}} · {{size}}"
         option_recommended: "{{name}} · {{size}} (recommended)"
+        # A model on the PC is used, not downloaded: no size (#1513).
+        option_on_pc: "{{name}} · On your PC"
+        option_on_pc_recommended: "{{name}} · On your PC (recommended)"
         skip: "Don't install"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3232,6 +3235,8 @@ first_run_setup:
         recognition_missing_mic: "Mic input has no speech recognition model yet."
         recognition_missing_speaker: "Listening has no speech recognition model yet."
         recognition_missing_vad: "The voice activity detection (VAD) model is not set yet."
+        # Every model it lacks is on the PC: nothing is downloaded (#1513).
+        recognition_on_pc: "The model is on your PC. Setup only selects it."
         recognition_unknown: "Checking…"
     translation:
         heading: "Prepare translation"

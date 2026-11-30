@@ -260,6 +260,9 @@ export const FirstRunSetupController = () => {
     // (decided on 2026-11-27, #1266); the models stay in the settings' catalog.
     const needsGpu = (entry: SetupEntry) => hardwareWarning(entry, hardware)?.reason === "no_gpu";
     const speechUnavailable = !!downloads.catalog && !speechReadyBefore && !speechRun && speechChoices.every(needsGpu);
+    // A model whose files are on the PC already is used, not downloaded (#1263, #1308 S-6): its
+    // choice says so in place of a download's size (#1513).
+    const onPc = (entry: SetupEntry) => !!downloads.state.downloaded?.[entry.id];
 
     // The kit's Dialog (D-23), named by its title alone: the sections' headings say what it is for.
     return <div className={`${styles.container} ${dialogStyles.host}`}>
@@ -268,6 +271,7 @@ export const FirstRunSetupController = () => {
                 <DialogTitle>{t("first_run_setup.title")}</DialogTitle>
             </DialogHeader>
             <Findings recognition={recognition} missing={missingRecognition(paths, sources)} onLeave={() => finish(false)}
+                recognitionOnPc={!run && !recognitionSkipped && !!draftPlan && planModels(draftPlan).length === 0 && onPcModels(draftPlan).length > 0}
                 translationPreparing={translationUnderWay} translationHere={!!translationOffered}
                 translationSwitches={!!translationOffered?.switches} translationLoading={!!translationNeed && !translationOffered && !downloads.catalog && translationValue !== SKIP} />
             {recognitionShown && <section className={ui.section} aria-labelledby="first-run-recognition">
@@ -277,7 +281,7 @@ export const FirstRunSetupController = () => {
                     ? <p role="status" className={ui.finished}>{t("first_run_setup.recognition.finished")} {t(`first_run_setup.recognition.turn_on_${sourcesKey(sources)}`)}</p>
                     : <>
                         {!run && recognition === "needs_setup" && recognitionChoices.length > 0 && <ModelChoice label={choiceLabel} choices={recognitionChoices}
-                            recommended={recommendedRecognition?.id} reason={recognitionReason} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} />}
+                            recommended={recommendedRecognition?.id} reason={recognitionReason} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} onPc={onPc} />}
                         {recognitionSkipped && !run
                             ? <p className={ui.text}>{t("first_run_setup.recognition.skipped")}</p>
                             : <RecognitionSetup plan={plan} view={view} run={run} catalogReady={!!downloads.catalog} />}
@@ -288,14 +292,14 @@ export const FirstRunSetupController = () => {
             </section>}
             {(translationNeed || translationRun) && <ModelSetup words="translation" offer={translationOffered} run={translationRun} busy={anyRunning}
                 choice={translationChoices.length > 0 && <ModelChoice label={choiceLabel} choices={translationChoices} recommended={defaultTranslation?.id}
-                    reason={translationCatalogRecommendation(downloads.catalog)?.reason} value={translationValue ?? SKIP} onChange={setTranslationChoice} warned={translationWarned} />}
+                    reason={translationCatalogRecommendation(downloads.catalog)?.reason} value={translationValue ?? SKIP} onChange={setTranslationChoice} warned={translationWarned} onPc={onPc} />}
                 modelReady={!!translationOffered && downloadedWeights.includes(translationOffered.weight)} onLeave={() => finish(false)}
                 settingsTab="translation" settingsLabel={pageLinkLabel(t, "translation", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
             {speechUnavailable
                 ? <p className={ui.text}>{t("first_run_setup.speech.needs_gpu")}</p>
                 : <ModelSetup words="speech" offer={speechOffered} run={speechRun} alreadyReady={speechReadyBefore} busy={anyRunning}
                     choice={speechChoices.length > 0 && <ModelChoice label={choiceLabel} choices={speechChoices} recommended={recommendedVoice?.id}
-                        reason={speechRecommendation(downloads.catalog, language)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} />}
+                        reason={speechRecommendation(downloads.catalog, language)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} onPc={onPc} />}
                     modelReady={speechDone} onLeave={() => finish(false)}
                     settingsTab="tts" settingsLabel={pageLinkLabel(t, "tts", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
             {startable && <StartPreparation models={startModels} restrictions={startRestrictions} />}
@@ -365,12 +369,15 @@ interface ModelChoiceProps {
     // Whether the model may be too heavy for the user's PC (modelHardwareWarning.ts): its option
     // then says so, as the catalog's file choice does.
     warned?: (entry: SetupEntry) => boolean;
+    // Whether the model's files are on the PC: its option then says so in place of a download's
+    // size, as a size is said only for a download (#1513).
+    onPc?: (entry: SetupEntry) => boolean;
 }
-const ModelChoice = ({ label, choices, recommended, reason, value, onChange, groupOf, warned }: ModelChoiceProps) => {
+const ModelChoice = ({ label, choices, recommended, reason, value, onChange, groupOf, warned, onPc }: ModelChoiceProps) => {
     const { t } = useI18n();
     // The recommended mark is part of the words, so each language places it as it writes it.
     const option = (entry: SetupEntry) => <SelectOption key={entry.id} value={entry.id}>
-        {[t(entry.id === recommended ? "first_run_setup.choice.option_recommended" : "first_run_setup.choice.option",
+        {[t(`first_run_setup.choice.option${onPc?.(entry) ? "_on_pc" : ""}${entry.id === recommended ? "_recommended" : ""}`,
             { name: familyLabel(entry), size: gib(entry.total_bytes) }),
             warned?.(entry) && t("model_catalog.hardware_warning.option")].filter(Boolean).join(" · ")}
     </SelectOption>;
@@ -573,14 +580,17 @@ interface FindingsProps {
     recognition: RecognitionState;
     // What the recognition still lacks, by input (#1308 N-3).
     missing?: ReturnType<typeof missingRecognition>;
+    // What it lacks is on the PC already: the setup puts it in the settings and downloads nothing
+    // (#1513). The row then says that, not that a model is missing.
+    recognitionOnPc?: boolean;
     onLeave: () => void;
     translationHere?: boolean;
     translationSwitches?: boolean;
     translationPreparing?: boolean;
     translationLoading?: boolean;
 }
-const Findings = ({ recognition, missing = null, onLeave, translationHere = false, translationSwitches = false, translationPreparing = false,
-    translationLoading = false }: FindingsProps) => {
+const Findings = ({ recognition, missing = null, recognitionOnPc = false, onLeave, translationHere = false, translationSwitches = false,
+    translationPreparing = false, translationLoading = false }: FindingsProps) => {
     const { t } = useI18n();
     const mic = useSettingValue("SelectedMicDevice");
     const vrchat = useVrchatPresence();
@@ -625,7 +635,9 @@ const Findings = ({ recognition, missing = null, onLeave, translationHere = fals
         ...(virtualMicRow ? [virtualMicRow] : []),
         { id: "translation", name: t("first_run_setup.found.translation"), ...translationRow() },
         { id: "recognition", state: RECOGNITION_STATES[recognition], name: t("first_run_setup.found.recognition"),
-            children: t(recognition === "needs_setup" && missing ? `first_run_setup.found.recognition_missing_${missing}` : `first_run_setup.found.recognition_${recognition}`) },
+            children: t(recognition !== "needs_setup" ? `first_run_setup.found.recognition_${recognition}`
+                : recognitionOnPc ? "first_run_setup.found.recognition_on_pc"
+                : missing ? `first_run_setup.found.recognition_missing_${missing}` : "first_run_setup.found.recognition_needs_setup") },
     ];
     const urgent = rows.filter(row => row.state === "attention");
     const settled = rows.filter(row => row.state !== "attention");
@@ -695,19 +707,22 @@ const RecognitionSetup = ({ plan, view, run, catalogReady }: RecognitionSetupPro
                 const state = stepState(plan, index, view, failedAt);
                 const job = step.kind === "model" ? view.jobs[step.entry.id] : null;
                 const active = job && ACTIVE.includes(job.phase);
+                const onPcStep = step.kind === "model" && !!step.onPc;
                 const label = step.kind === "model"
                     ? t(`first_run_setup.recognition.step_${step.target === "listening" ? "listening_model" : "model"}${step.onPc ? "_on_pc" : ""}`, { name: familyLabel(step.entry) })
                     : t(`first_run_setup.recognition.step_${step.kind}`);
                 return <li key={index} className={ui.step} data-state={state}>
                     <span className={ui.stepLabel}>{label}</span>
                     <span className={ui.stepState} role={state === "failed" ? "alert" : undefined}>
-                        {state === "working" && active && job.phase === "downloading" && finiteNumber(job.total_bytes) && job.total_bytes > 0
+                        {state === "working" && active && !onPcStep && job.phase === "downloading" && finiteNumber(job.total_bytes) && job.total_bytes > 0
                             ? t("first_run_setup.recognition.state_downloading", { done: gib(job.received_bytes ?? 0), total: gib(job.total_bytes) })
+                            // A model on the PC is only checked: its step never says it waits for or makes a download (#1513).
+                            : state === "working" && active && onPcStep ? t(job.phase === "verifying" ? "model_downloads.phase_verifying" : "first_run_setup.recognition.state_working")
                             : state === "working" && active ? t(`model_downloads.phase_${job.phase}`)
                             : state === "failed" ? failureText(t, run.failure?.code)
                             : t(`first_run_setup.recognition.state_${state}`)}
                     </span>
-                    {state === "working" && active && job.phase === "downloading" && (job.total_bytes ?? 0) > 0 &&
+                    {state === "working" && active && !onPcStep && job.phase === "downloading" && (job.total_bytes ?? 0) > 0 &&
                         <Progress value={job.received_bytes ?? 0} max={job.total_bytes} aria-label={label} />}
                 </li>;
             })}
