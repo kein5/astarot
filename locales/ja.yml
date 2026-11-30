@@ -3195,6 +3195,8 @@ first_run_setup:
         name_translation: "翻訳"
         name_speech: "読み上げ"
         switch_recognition: "「マイク入力」と「聞き取り」"
+        switch_recognition_mic: "「マイク入力」"
+        switch_recognition_speaker: "「聞き取り」"
         switch_translation: "「翻訳」"
         switch_speech: "「テキスト読み上げ（TTS）」"
         use: "左の{{switches}}をオンにすると使えます。"
@@ -3289,10 +3291,6 @@ first_run_setup:
         state_stopped: "中止しました。"
         kept: "設定は前のままです。原因を取り除いてから「やり直す」を押すと、済んだところは飛ばして続きから進めます。"
         finished: "音声認識の準備ができました。"
-        # #1308, ★13's rest: the switch to turn on for the inputs in use.
-        turn_on_both: "メイン画面で、マイク入力と聞き取りをオンにしてください。"
-        turn_on_mic: "メイン画面で、マイク入力をオンにしてください。"
-        turn_on_speaker: "メイン画面で、聞き取りをオンにしてください。"
         skipped: "音声認識は使いません。"
 
 # 実験中のコンパニオン形態（トレイ、字幕、コントロールパネル）。Issue #355
