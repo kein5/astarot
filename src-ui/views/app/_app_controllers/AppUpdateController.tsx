@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady, useNotificationStatus } from "@logics_common";
-import { useExperimentalFeatures, useOthers } from "@logics_configs";
+import { useOthers } from "@logics_configs";
 import { useAppUpdate } from "../../../logics/common/useAppUpdate";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
@@ -16,8 +16,7 @@ let checkedThisRun = false;
 
 export const AppUpdateController = () => {
     const { currentIsBackendReady } = useIsBackendReady();
-    const { currentEnableCheckSoftwareUpdates } = useOthers();
-    const { currentReleaseChannel } = useExperimentalFeatures();
+    const { currentEnableCheckSoftwareUpdates, currentReleaseChannel } = useOthers();
     const { loadAppUpdateInfo, checkAppUpdate, switchAppUpdateChannel } = useAppUpdate();
     const ready = currentIsBackendReady.data === true;
     const enabled = currentEnableCheckSoftwareUpdates.data === true;

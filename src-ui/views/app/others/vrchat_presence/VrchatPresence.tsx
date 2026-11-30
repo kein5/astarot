@@ -19,7 +19,9 @@ const TONES: Partial<Record<PresenceState, EnvReadoutTone>> = { found: "active",
 // What the readout says: the presence answer, or why it is not asked.
 export type VrchatPresenceState = PresenceState | "sending_off" | "osc_query_off";
 
-export const useVrchatPresence = (): { state: VrchatPresenceState; tone: EnvReadoutTone; lines: string[] } => {
+// ask: whether this one asks while it is on screen. The line above the log (VrchatLogLine) leaves it to
+// the empty conversation's line while the log is empty, so VRChat is not asked twice as often.
+export const useVrchatPresence = ({ ask: asks = true }: { ask?: boolean } = {}): { state: VrchatPresenceState; tone: EnvReadoutTone; lines: string[] } => {
     const { t } = useI18n();
     const { currentVrchatOscPresence, getVrchatOscPresence, currentEnableSendMessageToVrc } = useOthers();
     const { currentEnableOscQuery } = useAdvancedSettings();
@@ -30,11 +32,11 @@ export const useVrchatPresence = (): { state: VrchatPresenceState; tone: EnvRead
     // OSCQuery turned off (#559): the backend can only answer "unknown", so it is not asked.
     const osc_query_off = currentEnableOscQuery.data === false;
     useEffect(() => {
-        if (!sends || osc_query_off) return;
+        if (!asks || !sends || osc_query_off) return;
         ask.current();
         const timer = setInterval(() => ask.current(), 5000);
         return () => clearInterval(timer);
-    }, [sends, osc_query_off]);
+    }, [asks, sends, osc_query_off]);
     if (!sends) return { state: "sending_off", tone: "neutral", lines: [t("vrchat_presence.sending_off")] };
     if (osc_query_off) return { state: "osc_query_off", tone: "neutral", lines: [t("vrchat_presence.osc_query_off")] };
     const answer = currentVrchatOscPresence.data;
