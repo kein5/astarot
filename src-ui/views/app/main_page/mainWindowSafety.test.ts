@@ -435,9 +435,9 @@ test("the caption switches say when their captions start and when they stopped o
     // #1516: Mic input says that its captions listen; Listening is named for it.
     realtimeState.mic = { generation: 1, state: "ready" };
     realtimeState.speaker = { generation: 2, state: "ready" };
-    assert.deepEqual(status(), { transcription_send: "realtime.state_listening", transcription_receive: null });
+    assert.deepEqual(status(), { transcription_send: "realtime.state_hearing", transcription_receive: null });
     realtimeState.speaker = { generation: 2, state: "idle" };
-    assert.deepEqual(status(), { transcription_send: "realtime.state_listening", transcription_receive: null });
+    assert.deepEqual(status(), { transcription_send: "realtime.state_hearing", transcription_receive: null });
     delete realtimeState.mic;
     delete realtimeState.speaker;
 });
@@ -459,7 +459,7 @@ test("the caption switches keep the room for their state while it is empty", asy
     // Every state the caption switches may say, in the order captionSwitchStatus names them; Mic
     // input also says that its captions listen (#1516).
     const kept = ["realtime.state_starting", "realtime.switch_failed"];
-    const micKept = [...kept, "realtime.state_listening"];
+    const micKept = [...kept, "realtime.state_hearing"];
     assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept: micKept }, transcription_receive: { shown: "", kept } });
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };

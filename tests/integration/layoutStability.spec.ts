@@ -131,7 +131,7 @@ test.describe("the main window's rail", () => {
                 await expect(shown("Stopped on an error")).toHaveCount(1);
                 await expect(shown("Starting captions")).toHaveCount(0);
                 // #1516: Mic input says that its captions listen.
-                await expect(shown("Listening to the mic")).toHaveCount(1);
+                await expect(shown("Hearing the microphone")).toHaveCount(1);
             }],
             // #1516: the meter at the end of that line comes where the line kept room for it.
             ["the mic's level coming", async () => {

@@ -307,13 +307,13 @@ test("session states: both sources update together, negative generations are ref
 // meter's scale; Listening, named for what it does, says neither.
 test("Mic input says that its captions listen, with how loud the microphone is", () => {
     const ready: RealtimeSession = { generation: 1, state: "ready", level: 500 };
-    assert.equal(captions.captionSwitchStatus(ready, "mic"), "realtime.state_listening");
+    assert.equal(captions.captionSwitchStatus(ready, "mic"), "realtime.state_hearing");
     assert.equal(captions.captionSwitchStatus(ready, "speaker"), null);
     assert.equal(captions.captionSwitchStatus(ready), null);
     assert.equal(captions.captionSwitchStatus({ generation: 1, state: "starting" }, "mic"), "realtime.state_starting");
     assert.equal(captions.captionSwitchStatus({ generation: 1, state: "failed" }, "mic"), "realtime.switch_failed");
     assert.equal(captions.captionSwitchStatus(undefined, "mic"), null);
-    assert.deepEqual(captions.MIC_SWITCH_STATUSES, [...captions.CAPTION_SWITCH_STATUSES, "realtime.state_listening"]);
+    assert.deepEqual(captions.MIC_SWITCH_STATUSES, [...captions.CAPTION_SWITCH_STATUSES, "realtime.state_hearing"]);
     assert.equal(captions.listeningLevel(ready), 0.25, "on the 2000 of the threshold meter");
     assert.equal(captions.listeningLevel(ready, 1000), 0.5);
     assert.equal(captions.listeningLevel({ ...ready, level: 9000 }), 1);

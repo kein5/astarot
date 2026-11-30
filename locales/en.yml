@@ -1722,7 +1722,7 @@ realtime:
   # #1314 (M-5): under the caption switch's name, which has room for one short line.
   switch_failed: "Stopped on an error"
   # #1516: under Mic input's name while its captions run, beside a small level meter.
-  state_listening: "Listening to the mic"
+  state_hearing: "Hearing the microphone"
   # #1300: Mic input's microphone has taken 3 s to open, as when Windows asks on the desktop.
   # #1314 (M-4): only Windows asks there. On Linux the device, or another app holding it, keeps it closed.
   mic_wait:

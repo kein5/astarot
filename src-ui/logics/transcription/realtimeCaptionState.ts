@@ -197,11 +197,11 @@ export const pruneRealtimeCaptions = (current: RealtimeCaptionLog, activeNamespa
 export const CAPTION_SWITCH_STATUSES = ["realtime.state_starting", "realtime.switch_failed"] as const;
 // Mic input also says while its captions listen (#1516), so that a microphone that hears nothing is
 // told from speech that is not recognised. Listening, named for what it does, needs no such words.
-export const MIC_SWITCH_STATUSES = [...CAPTION_SWITCH_STATUSES, "realtime.state_listening"] as const;
+export const MIC_SWITCH_STATUSES = [...CAPTION_SWITCH_STATUSES, "realtime.state_hearing"] as const;
 export const captionSwitchStatus = (session: RealtimeSession | undefined, source: CaptionSource = "speaker"): typeof MIC_SWITCH_STATUSES[number] | null => {
     if (session?.state === "starting") return "realtime.state_starting";
     if (session?.state === "failed") return "realtime.switch_failed";
-    return session?.state === "ready" && source === "mic" ? "realtime.state_listening" : null;
+    return session?.state === "ready" && source === "mic" ? "realtime.state_hearing" : null;
 };
 
 // How full Mic input's small meter is while its captions listen (#1516): the level on the scale of
