@@ -13,7 +13,6 @@ import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
 import { useVirtualMic } from "../../../logics/voice/useVirtualMic";
 import { useSetupNeeds } from "../../../logics/main/useSetupNeeds";
-import { downloadProgress } from "../../../logics/main/setupNeeds";
 import { useFirstRunSetup } from "../../../logics/setup/useFirstRunSetup";
 import { useRecognitionState } from "../../../logics/setup/useRecognitionState";
 import { setupPlan, planModels, onPcModels, stepState, recommendedRecognizer, setupSources, missingRecognition } from "../../../logics/setup/firstRunSetup.ts";
@@ -564,15 +563,12 @@ const Findings = ({ recognition, missing = null, onLeave, translationHere = fals
     // (#936), and the row says where. With another model selected, the row also leads to the
     // Translation settings, where an API key is registered or another model prepared (decided in
     // #938). The model's list not read yet: the row waits for it. Nothing to prepare here: only
-    // the Translation settings. A download started elsewhere shows how far it has come.
+    // the Translation settings.
     const openTranslationSettings = <Button onClick={() => { onLeave(); openSettings({ page: "translation" }); }}>
         {pageLinkLabel(t, "translation")}</Button>;
-    const translationProgress = translation ? downloadProgress(translation.weight) : null;
     const translationRow = (): Pick<FindingProps, "state" | "action" | "children"> => {
         if (!translation) return { state: "ready", children: t("first_run_setup.found.translation_ready") };
         if (translationPreparing) return { state: "checking", children: t("first_run_setup.found.translation_preparing") };
-        if (translationProgress !== null) return { state: "checking",
-            children: t(translationProgress === "pending" ? "studio.setup_preparing" : "studio.setup_downloading", { progress: translationProgress }) };
         if (translationHere && translationSwitches) return { state: "attention", children: t("first_run_setup.found.translation_switch_here"),
             action: openTranslationSettings };
         if (translationHere) return { state: "attention", children: t("first_run_setup.found.translation_model_missing") };
