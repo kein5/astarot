@@ -307,6 +307,18 @@ fn a_switch_that_waits_for_its_server_says_how_far_it_has_come() {
     run.ui.stop();
 }
 
+// #1393: a start refused while its switch waited for its server (here the server fails to load its
+// model) leaves no stage behind: the switch says its refusal, not a wait.
+#[test]
+fn a_refused_start_leaves_no_stage_behind() {
+    let run = Run::start("asr_oom", "");
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_out_of_memory", "{answer}");
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!((state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone()), (Value::Null, Value::Null), "{state}");
+    run.ui.stop();
+}
+
 /// A local Talk AI service that says it is ready and then listens until the run ends.
 fn talk_service() -> String {
     use tungstenite::Message;
