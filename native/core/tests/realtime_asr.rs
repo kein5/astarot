@@ -697,11 +697,27 @@ fn the_captions_listen_to_the_device_pages_microphone_unless_overridden() {
     assert_eq!(first["result"], true, "{first}");
     eventually("the headset opened", || run.capture.opened() == vec![(Source::Mic, "alsa.headset".to_string())]);
     assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["device"], "Headset Mic");
-    switch(false);
+
+    // ★2 (b) of PR #1671: choosing another microphone while the captions run starts them again on
+    // it, and the switch stays on meanwhile.
+    let mark = run.ui.lines().len();
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("USB Mic")));
+    eventually("the captions moved to the USB microphone", || {
+        run.capture.opened().last() == Some(&(Source::Mic, "alsa.mic".to_string())) && run.capture.running(Source::Mic) == 1
+    });
+    eventually("the state names it", || run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["device"] == "USB Mic");
+    assert!(run.ui.on(mark, "/set/disable/transcription_send").is_empty(), "the switch stayed on");
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["requested"], true);
+    // One it cannot find among its inputs stops the captions and says why on the switch.
+    let mark = run.ui.lines().len();
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("Desk Mic")));
+    let told = run.ui.wait_from(mark, "the switch told why it stopped", |l| {
+        l["endpoint"] == "/set/enable/transcription_send" && l["result"]["details"]["reason"] == "realtime_device_missing"
+    });
+    assert_eq!(error_code(&told), "TRANSCRIPTION_SEND_NOT_READY", "{told}");
     eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
 
-    // A row the captions cannot find among their inputs is said, not guessed.
-    run.ui.ok("/set/data/selected_mic_device", Some(json!("Desk Mic")));
+    // Started again on it, the row is still refused, not guessed.
     let answer = switch(true);
     assert_eq!(error_code(&answer), "TRANSCRIPTION_SEND_NOT_READY", "{answer}");
     assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing");

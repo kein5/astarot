@@ -67,6 +67,9 @@ struct Owner {
     /// The device the session records, by the name the device list shows it with (#1314, M-6):
     /// the inputs and outputs panel says which microphone and which output the captions use.
     device: String,
+    /// The endpoint it records, by its name: a change of the Device page's choice starts a
+    /// session that follows it again only when the choice now names another (#1510).
+    endpoint: String,
 }
 
 struct State {
@@ -125,6 +128,9 @@ fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Prof
 #[derive(Default)]
 struct Toggle {
     shown: [bool; 2],
+    /// A session that starts again on the Device page's new choice (#1510): the switch shows on
+    /// until the new one has started or failed, so the end of the old one changes nothing.
+    restarting: [bool; 2],
     /// Each bundled ASR server's run the core started, and who holds it ([`ASR_SERVERS`]).
     asr_owned: [Option<AsrHold>; 2],
     starting: usize,
@@ -163,6 +169,8 @@ pub(crate) struct Realtime {
     settings_lock: Mutex<()>,
     toggle: Mutex<Toggle>,
     owners: AtomicU64,
+    /// One look at a change of the Device page's choice at a time, for each source (#1510).
+    following: [Mutex<()>; 2],
 }
 
 impl Realtime {
@@ -185,6 +193,7 @@ impl Realtime {
             settings_lock: Mutex::new(()),
             toggle: Mutex::new(Toggle::default()),
             owners: AtomicU64::new(0),
+            following: Default::default(),
         }
     }
 
@@ -720,6 +729,9 @@ impl Core {
     /// a session stopped that nobody asked to stop.
     pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<String>) {
         let i = index(source);
+        if self.realtime().toggle().restarting[i] {
+            return;
+        }
         if !self.realtime_toggles() && !self.realtime().toggle().shown[i] {
             return;
         }
@@ -1112,6 +1124,74 @@ impl Core {
         ok(json!(false))
     }
 
+    /// The Device page's choice of `source` was saved ([`super::audio_devices::AudioDevices::on_choice`]):
+    /// a running session that follows it starts again on the device it names now (#1510, ★2 (b) of
+    /// PR #1671). Told under the devices' lock, so it looks on a thread of its own.
+    pub(crate) fn device_choice_changed(self: &Arc<Self>, source: Source) {
+        let core = Arc::clone(self);
+        let _ = std::thread::Builder::new().name("astarot-realtime-follow".into()).spawn(move || core.follow_device_choice(source));
+    }
+
+    fn follow_device_choice(self: &Arc<Self>, source: Source) {
+        let i = index(source);
+        let _one = self.realtime().following[i].lock().unwrap_or_else(|e| e.into_inner());
+        let (settings, recorded) = {
+            let state = self.realtime().state();
+            if state.closed || !Self::realtime_active(&state, source) {
+                return;
+            }
+            let Some(owner) = &state.owners[i] else { return };
+            (state.settings.clone(), owner.endpoint.clone())
+        };
+        if !crate::voice_settings::follows_devices(&settings[source.as_str()]) {
+            return;
+        }
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| wanted.name == recorded) {
+            return;
+        }
+        // Talk AI holds the microphone: the session it left running stays as it is.
+        let Ok(microphone) = self.microphone.recognition(source) else { return };
+        self.restart_realtime(source, &microphone);
+    }
+
+    /// Stops a running session and starts it again, as its switch or its page started it, keeping
+    /// the bundled server and the switch on meanwhile. A start that fails turns the switch off and
+    /// says why, as a session that ended by itself does.
+    fn restart_realtime(self: &Arc<Self>, source: Source, microphone: &Ticket<'_>) {
+        let i = index(source);
+        {
+            let mut toggle = self.realtime().toggle();
+            toggle.starting += 1;
+            toggle.restarting[i] = true;
+        }
+        let expected = {
+            let mut state = self.realtime().state();
+            if state.closed || !Self::realtime_active(&state, source) {
+                None
+            } else {
+                self.invalidate_locked(&mut state, source);
+                Some(state.generation[i])
+            }
+        };
+        let refused = expected.and_then(|expected| {
+            let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
+            match self.prepare_realtime(source, expected, starter) {
+                Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
+                Err(refusal) => Some(refusal),
+            }
+        });
+        {
+            let mut toggle = self.realtime().toggle();
+            toggle.starting -= 1;
+            toggle.restarting[i] = false;
+        }
+        self.release_asr_server();
+        if expected.is_some() {
+            self.publish_realtime_toggle(source, refused.map(|refusal| refusal.code));
+        }
+    }
+
     /// `startRealtimeASR`. The model list is asked for before the session is placed (decision
     /// 81): a server that does not answer it, or does not list the saved model or its language,
     /// is answered here (409), where Python's session started and then failed with it.
@@ -1252,10 +1332,11 @@ impl Core {
             drop(state);
             return Err(fail_start(super::microphone::IN_USE));
         }
+        let recorded = endpoint.name.clone();
         let session = Session::new(source, options, endpoint, platform);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language);
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
-        state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device });
+        state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         drop(state);
         if session.start().is_err() || delivery.start().is_err() {
             return Err(fail_start("realtime_start_failed"));
@@ -1510,6 +1591,13 @@ fn is_bad_request(code: &str) -> bool {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
+    // A session that follows the Device page starts again on its new choice (#1510).
+    let following = Arc::downgrade(b.core);
+    b.core.audio_devices().on_choice(Arc::new(move |source| {
+        if let Some(core) = following.upgrade() {
+            core.device_choice_changed(source);
+        }
+    }));
     let weak = Arc::downgrade(b.core);
     b.core.speech_servers().on_end(Arc::new(move |ended| {
         if ended.profile.recognizes()
