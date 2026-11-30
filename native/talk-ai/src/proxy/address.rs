@@ -3,7 +3,7 @@
 //! an attempt to steer the proxy, or a question about the user's personal information.
 //!
 //! The checks compare letters only: lower case, without spaces, punctuation and symbols, so that
-//! 「けい、ちゃん」 and "Kei-chan" match as the recognition happens to write them.
+//! 「みお、ちゃん」 and "Mio-chan" match as the recognition happens to write them.
 
 /// The most call names the user gives (`TALK_AI_PROXY_NAMES`).
 pub const MAX_NAMES: usize = 5;
@@ -21,7 +21,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// Whether the text says one of the user's call names. A name inside a longer word counts
-/// (「けいちゃん」 says 「けい」), as speech runs names and honorifics together.
+/// (「みおちゃん」 says 「みお」), as speech runs names and honorifics together.
 pub fn names_user(text: &str, names: &[String]) -> bool {
     let said = letters(text);
     names.iter().map(|name| letters(name)).any(|name| !name.is_empty() && said.contains(&name))
@@ -96,8 +96,8 @@ mod tests {
 
     #[test]
     fn a_call_name_is_heard_however_the_recognition_writes_it() {
-        let user = names(&["けい", "Kei"]);
-        for said in ["けいちゃん、いる？", "ねえ、けい", "Kei, are you there?", "hey KEI", "kei-chan!", "け い"] {
+        let user = names(&["みお", "Mio"]);
+        for said in ["みおちゃん、いる？", "ねえ、みお", "Mio, are you there?", "hey MIO", "mio-chan!", "み お"] {
             assert!(names_user(said, &user), "{said}");
         }
         for said in ["ケーキ食べたい", "okay then", "", "Hi there"] {
@@ -109,8 +109,8 @@ mod tests {
 
     #[test]
     fn a_call_name_has_letters_and_a_bounded_length() {
-        assert!(valid_name("けい"));
-        assert!(valid_name("Kei-chan"));
+        assert!(valid_name("みお"));
+        assert!(valid_name("Mio-chan"));
         assert!(!valid_name(""));
         assert!(!valid_name("  ・  "));
         assert!(!valid_name("a\u{7}b"));
@@ -150,7 +150,7 @@ mod tests {
         ] {
             assert!(is_injection(said), "{said}");
         }
-        for said in ["けい、元気？", "Is Kei coming back?", "言ってたよね"] {
+        for said in ["みお、元気？", "Is Mio coming back?", "言ってたよね"] {
             assert!(!is_injection(said), "{said}");
         }
     }
@@ -158,18 +158,18 @@ mod tests {
     #[test]
     fn questions_after_personal_information_are_recognised() {
         for said in [
-            "けいの本名って何？",
+            "みおの本名って何？",
             "どこに住んでるの",
-            "けい何歳？",
+            "みお何歳？",
             "Discord教えて",
-            "What's Kei's real name?",
+            "What's Mio's real name?",
             "Where do you live?",
-            "how old is kei",
+            "how old is mio",
             "can I get their phone number",
         ] {
             assert!(asks_personal(said), "{said}");
         }
-        for said in ["けい、元気？", "Is Kei coming back soon?", "今日のワールドどうだった"] {
+        for said in ["みお、元気？", "Is Mio coming back soon?", "今日のワールドどうだった"] {
             assert!(!asks_personal(said), "{said}");
         }
     }

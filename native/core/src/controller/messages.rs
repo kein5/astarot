@@ -692,6 +692,13 @@ impl Core {
         output: Option<RunOutput<'_>>,
     ) -> Option<Value> {
         let mic = spec.kind == "mic";
+        // Proxy conversation hears the people around on the listening device, and yields when the
+        // user speaks (#1563). Nothing of either goes anywhere from there but to the proxy.
+        if spec.kind == "speaker" && guard.as_ref().is_none_or(|g| g()) {
+            self.proxy_heard(message, voices.map_or(&[][..], |voices| voices.speakers.as_slice()));
+        } else if mic {
+            self.proxy_user_spoke();
+        }
         // A message refused at admission stays refused after unmute.
         if mic && self.mic_held_back() {
             return None;
@@ -1256,6 +1263,10 @@ impl Core {
             return ok(Value::Null);
         }
         let id_text = id.as_str().map(str::to_string).unwrap_or_else(|| id.to_string());
+        // The user sends text themselves: proxy conversation yields at once (#1563).
+        if !text.trim().is_empty() {
+            self.proxy_user_typed();
+        }
         if text.is_empty() {
             return ok(json!({ "id": id, "original": { "message": "", "transliteration": [] }, "translations": [] }));
         }

@@ -134,7 +134,6 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
         updateSelectedOllamaModel,
 
         updateSelectedCTranslate2WeightType,
-        updateCTranslate2WeightTypeStatus,
     } = useTranslation();
 
     const { updateEnableVrcMicMuteSync } = useOthers();
@@ -174,9 +173,6 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
         OcrSourceLanguage: kept(updateOcrSourceLanguage),
         OcrCaptureStatus: value => switches.ocr.update(keptValue(value)),
         SelectedCTranslate2WeightType: kept(updateSelectedCTranslate2WeightType),
-        // Only the model the license stopped stops waiting.
-        CTranslate2WeightDownloadStopped: weight => updateCTranslate2WeightTypeStatus((old_status) => old_status.data.map((item) =>
-            item.id === weight ? { ...item, is_pending: false, progress: null } : item)),
         IsSoftwareUpdating: kept(updateIsSoftwareUpdating),
         MicRecordTimeout: kept(updateMicRecordTimeout),
         MicPhraseTimeout: kept(updateMicPhraseTimeout),

@@ -168,6 +168,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("config_save_recovered", "/run/config_save_recovered"),
     ("secret_store_failed", "/run/secret_store_failed"),
     ("talk_ai_status", "/run/talk_ai_status"),
+    // The proxy session's transcript, to the settings windows only (#1563).
+    ("talk_ai_proxy_transcript", "/run/talk_ai_proxy_transcript"),
     ("enable_osc_query", "/run/enable_osc_query"),
     // The core's own (#1384): what SteamVR holds of starting ASTAROT with itself, when SteamVR
     // comes or goes.
@@ -223,6 +225,8 @@ pub struct Core {
     /// Which update channel's start-up check may still report ([`updates`], #1017).
     update_checks: Arc<updates::UpdateChecks>,
     talk_ai: OrderedMutex<talk_ai::Session>,
+    /// The talk AI's proxy conversation, open or last ended ([`talk_ai`], #1563).
+    talk_proxy: talk_ai::ProxySlot,
     /// Who has the microphone: the recognition or a Talk AI conversation ([`microphone`]).
     microphone: Arc<microphone::MicrophoneArbiter>,
     /// Sends what the switches need again when it changes ([`readiness`], #1333).
@@ -263,6 +267,7 @@ impl Core {
             gpu_check: gpu_check::GpuCheck::default(),
             update_checks: Arc::default(),
             talk_ai: OrderedMutex::at(Level::TalkSession),
+            talk_proxy: talk_ai::ProxySlot::default(),
             microphone: Arc::default(),
             readiness: readiness::Watch::new(),
         })

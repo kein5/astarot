@@ -71,11 +71,6 @@ test("before the catalog arrives nothing is marked, and nothing that may not be 
     assert.equal(list.unavailable, false);
 });
 
-test("a download on its way keeps its row", () => {
-    const rows = weights().map(row => row.id === NLLB ? { ...row, is_pending: true } : row);
-    assert.ok(ids(localModelList(rows, DEFAULT, published())).includes(NLLB));
-});
-
 test("an empty or missing list is an empty list", () => {
     assert.deepEqual(localModelList(null, DEFAULT, published()), { rows: [], unavailable: true });
     assert.deepEqual(localModelList([], "", null), { rows: [], unavailable: false });

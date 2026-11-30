@@ -27,6 +27,11 @@ astarot-error-codes = { path = "../error-codes" }
 astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }
 
+[dev-dependencies]
+# The mute control's definition (tools/state_machines/voice-route.toml), which
+# src/voice_route/tests/conformance.rs checks against the code.
+toml = { workspace = true }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
 # v0_3_49: a stream buffer says how many frames the cycle wants. Supported

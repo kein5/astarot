@@ -4,7 +4,7 @@
 
 This document proposes a design for generating architecture and behavior diagrams in `docs/spec/reference/` from the codebase and structured definitions, and keeping them current through automated checks. It covers which diagram types to adopt, what source of truth each diagram uses, how generation and freshness verification fit into the repository workflow and how to split implementation into issues.
 
-- Status: design proposal awaiting decisions (`★1` to `★6` are open, 2026-11-29)
+- Status: decided on 2026-11-29 (option A for each of `★1` to `★6`) and implemented through #1517, #1527, #1528, #1531 and #1536. Section 4 lists where the implementation differs from this proposal
 - Scope: generated diagrams under `docs/spec/reference/`, generator tools under `tools/`, verification in `tools/dev.py` and CI
 - Out of scope: implementing the generators, modifying existing hand-written specifications or opening implementation issues
 - Baseline: inspected against `develop` at commit `c291ed159` (2026-11-29)
@@ -265,6 +265,12 @@ Under the recommended choices (`★1` Option A, `★2` Option A, `★5` Option A
 
 The following six decisions remain open for the maintainer. Implementation should wait until these choices are settled.
 
+Decided on 2026-11-29: option A for each of the six, with the issues in section 5 filed as #1517, #1527, #1528, #1531 and #1536 (Candidate Issue 5 was left out under `★2`). The options below are kept as they were proposed. The implementation differs from them as follows.
+
+- `★3`: the definitions are TOML files, one per state machine, in `tools/state_machines/`. No JSON snapshot is exported: the conformance tests read the files with the `toml` crate.
+- `★4`: the tray companion's hexagram has five states. `Leaving` came with #1500, after this proposal listed four.
+- `★6`: the parts outside Cargo have a small diagram of their own on `crate-dependencies.md`, so that their lines do not cross the crates' diagram. The warning of `tools/component_map.py` for packages without a code name stays as it was (decision 4 of #1391).
+
 ### ★1 Generation trigger and placement of generated files
 
 What needs to be decided: whether generated diagrams are committed in `docs/spec/reference/` and checked for freshness in CI, rewritten during every Cargo/Vite build, or written only as untracked build artifacts.
@@ -315,7 +321,7 @@ What needs to be decided: how `crate-dependencies.md` relates to `component-map.
 
 ## 5. Proposed issue breakdown for implementation
 
-Once `★1` to `★6` are decided, implementation can be split into small, independently reviewable issues and pull requests. No issues have been filed yet.
+Once `★1` to `★6` are decided, implementation can be split into small, independently reviewable issues and pull requests. No issues have been filed yet. (Filed on 2026-11-29 as #1517, #1527, #1528, #1531 and #1536.)
 
 ### 5.1 Dependency order
 
@@ -353,7 +359,7 @@ flowchart LR
 
 この文書は、`docs/spec/reference/`にアーキテクチャや振る舞いの図をコードや構造化定義から生成して配置し、自動検査で鮮度を保つ仕組みの設計を提案します。採用する図の種類、図ごとの正本の持ち方、生成と鮮度検査をリポジトリの運用へ組み込む方式、実装に向けたIssue分解案をまとめます。
 
-- 状態：設計提案、判断待ち（`★1`〜`★6`は未決、2026-11-29）
+- 状態：2026-11-29に決定し（`★1`〜`★6`はすべて案A）、#1517、#1527、#1528、#1531、#1536で実装しました。この提案と実装の違いは第4章にあります
 - 対象範囲：`docs/spec/reference/`配下に生成する図、`tools/`配下の生成ツール、`tools/dev.py`およびCIでの検査
 - 対象外：生成ツールの実装、既存の手書き仕様書の改訂、実装Issueの起票
 - 調査基準：`develop`のコミット`c291ed159`（2026-11-29）
@@ -614,6 +620,12 @@ flowchart LR
 
 次の6点は保守担当者の判断が必要です。これらが決まってから実装へ進みます。
 
+2026-11-29に、6点ともすべて案Aに決まりました。第5章のIssueは、#1517、#1527、#1528、#1531、#1536として起票しました（候補Issue 5は`★2`により外しました）。下の選択肢は提案したときのまま残します。実装との違いは次のとおりです。
+
+- `★3`：定義は、状態機械ごとに1つのTOMLを`tools/state_machines/`に置きました。JSONのスナップショットは書き出さず、適合試験が`toml`クレートでファイルを読みます。
+- `★4`：トレイのコンパニオンの六芒星の状態は5つです。`Leaving`は、この提案が4つを挙げたあとの#1500で入りました。
+- `★6`：Cargoの外の部品は、クレートの図に線が交差しないよう、`crate-dependencies.md`の中に専用の小さな図を置きました。コードネームのないパッケージへの`tools/component_map.py`の警告は、そのままです（#1391の判断4）。
+
 ### ★1 生成のタイミングと生成物の置き方
 
 決めること：生成した図を`docs/spec/reference/`へコミットしてCIで鮮度検査するか、CargoやViteのビルドごとに書き換えるか、未追跡のビルド成果物にとどめるか。
@@ -664,7 +676,7 @@ flowchart LR
 
 ## 5. 実装に向けたIssue分解案
 
-`★1`〜`★6`が決まったら、実装は小さくレビューしやすい単位のIssueとPRに分けます。この段階ではIssueは起票していません。
+`★1`〜`★6`が決まったら、実装は小さくレビューしやすい単位のIssueとPRに分けます。この段階ではIssueは起票していません（2026-11-29に#1517、#1527、#1528、#1531、#1536として起票しました）。
 
 ### 5.1 依存関係
 

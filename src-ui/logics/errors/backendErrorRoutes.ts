@@ -61,8 +61,6 @@ export type ShownValue =
     | "TranslationStatus" | "TranscriptionSendStatus" | "TranscriptionReceiveStatus"
     | "OcrSourceLanguage" | "OcrCaptureStatus"
     | "SelectedCTranslate2WeightType"
-    // Not a value: the download of the model `value` names stops waiting.
-    | "CTranslate2WeightDownloadStopped"
     | "IsSoftwareUpdating"
     | "MicRecordTimeout" | "MicPhraseTimeout" | "MicMaxWords" | "SpeakerRecordTimeout" | "SpeakerPhraseTimeout" | "SpeakerMaxWords"
     | "RvcBlockMs" | "OscIpAddress" | "OscPort"
@@ -313,11 +311,10 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
 
         // Model weights and their licenses.
         case "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED":
-            // Normally unreachable: Config -> Translation asks before sending. The optimistic state of
-            // whichever request was refused goes back.
+            // Normally unreachable: Config -> Translation asks before sending. The selection the core
+            // refused goes back to the one it kept (#1651).
             return planOf({
-                restore: endpoint === "/set/data/selected_ctranslate2_weight_type"
-                    ? put("SelectedCTranslate2WeightType", fieldOf(data, "selected")) : put("CTranslate2WeightDownloadStopped", fieldOf(data, "weight_type")),
+                restore: endpoint === "/set/data/selected_ctranslate2_weight_type" ? put("SelectedCTranslate2WeightType", fieldOf(data, "selected")) : null,
                 notice: said("warning", t => ({ weight_type: context.translatorName(fieldOf(data, "weight_type"), null, t) })),
             });
         case "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE":

@@ -245,12 +245,12 @@ mod tests {
 
     #[test]
     fn an_answer_is_cut_to_two_sentences_within_the_length() {
-        assert_eq!(check_reply("  Kei is away. Back soon. Want to leave a message? ", &[]).unwrap(), "Kei is away. Back soon.");
-        assert_eq!(check_reply("けいは席を外しています。すぐ戻ります！伝言しますか？", &[]).unwrap(), "けいは席を外しています。すぐ戻ります！");
+        assert_eq!(check_reply("  Mio is away. Back soon. Want to leave a message? ", &[]).unwrap(), "Mio is away. Back soon.");
+        assert_eq!(check_reply("みおは席を外しています。すぐ戻ります！伝言しますか？", &[]).unwrap(), "みおは席を外しています。すぐ戻ります！");
         assert_eq!(check_reply("No mark at the end", &[]).unwrap(), "No mark at the end");
         // A second sentence that would pass the limit is left out.
-        let long_second = format!("Kei is away. {}.", "a".repeat(MAX_CHARS_OTHER));
-        assert_eq!(check_reply(&long_second, &[]).unwrap(), "Kei is away.");
+        let long_second = format!("Mio is away. {}.", "a".repeat(MAX_CHARS_OTHER));
+        assert_eq!(check_reply(&long_second, &[]).unwrap(), "Mio is away.");
         // A first sentence past the limit is not spoken at all.
         assert_eq!(check_reply(&"あ".repeat(MAX_CHARS_JAPANESE + 1), &[]), Err(Blocked::TooLong));
         assert_eq!(check_reply(&"a".repeat(MAX_CHARS_OTHER), &[]).unwrap().len(), MAX_CHARS_OTHER);
@@ -265,7 +265,7 @@ mod tests {
             "See https://example.com",
             "go to www.example.org now",
             "join discord.gg/abc",
-            "mail kei@example.com",
+            "mail mio@example.com",
             "call 090-1234-5678",
             "call ０９０１２３４５６７８",
             "+81 90 1234 5678",
@@ -274,7 +274,7 @@ mod tests {
         ] {
             assert_eq!(check_reply(contact, &[]), Err(Blocked::Contact), "{contact}");
         }
-        for fine in ["Back at 9.", "I have 3 cats and 12 dogs.", "けいは10分くらいで戻ります。", "e.g. later", "Kei said hi."] {
+        for fine in ["Back at 9.", "I have 3 cats and 12 dogs.", "みおは10分くらいで戻ります。", "e.g. later", "Mio said hi."] {
             assert!(check_reply(fine, &[]).is_ok(), "{fine}");
         }
     }
@@ -288,8 +288,8 @@ mod tests {
 
     #[test]
     fn the_notice_and_the_deferral_follow_the_language() {
-        assert_eq!(notice(true, Some("けい")), "けいの代理のAIです。");
-        assert_eq!(notice(false, Some("Kei")), "This is Kei's AI stand-in.");
+        assert_eq!(notice(true, Some("みお")), "みおの代理のAIです。");
+        assert_eq!(notice(false, Some("Mio")), "This is Mio's AI stand-in.");
         assert_eq!(notice(false, Some("  ")), "This is an AI stand-in.");
         assert_eq!(notice(true, None), "代理のAIです。");
         assert!(is_japanese(deferral(true)) && !is_japanese(deferral(false)));
