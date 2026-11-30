@@ -1007,6 +1007,9 @@ config_page:
         select_transcription_engine:
             label: "音声認識で使用するエンジン"
             desc: "APIのエンジンは下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。「ローカル（speech.cpp）」はお使いのPCのspeech.cppサーバーで音声を認識します。サーバーは下の「ASRサーバー」で、入力ごとのモデルは「マイク入力のモデル」と「聞き取りのモデル」で選び、モデルは「モデルとサーバー」で取得します。"
+            # Why an API engine cannot be chosen, its option's hint (#1532).
+            needs_key: "下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。"
+            needs_url: "下の「API（クラウドや自分のサーバー）」でサーバーのURLを入れると選べます。"
             # The mark on the own Whisper server's fold: the user's connection, not a service the app provides (#414).
             badge_own: "自分のサーバー"
             engines:
@@ -1015,6 +1018,8 @@ config_page:
                 openai_whisper: "OpenAI Whisper"
                 custom_whisper: "カスタムWhisperサーバー"
                 deepgram: "Deepgram"
+        # The line of speech.cpp's fold while an API engine is in use (#1532).
+        engine_not_in_use: "APIのエンジンを選んでいる間は使いません"
         # The engines' two systems (#414), in the order the page shows them.
         speechcpp_section:
             label: "お使いのPCで動かす（speech.cpp）"
