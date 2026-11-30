@@ -28,8 +28,10 @@ import { Button, Toggle } from "astarot-segal";
 // ready. Before a state is reported it is a plain mute action, not a toggle.
 // classes: the host bar's stylesheet (stop_actions, stop, long, short, muted_badge, stop_status);
 // each bar places the buttons. A bar with a `tiny` class also gets the shortest words, for its
-// narrowest layout. size: the kit's size of both buttons in that bar.
-export const StopActions = ({ classes, size }: { classes: Readonly<Record<string, string>>; size?: "regular" | "compact" }) => {
+// narrowest layout. size: the kit's size of both buttons in that bar. announce: whether this copy
+// says what a stop did to screen readers; a second copy on the screen at the same time (the rail
+// opened over the top bar, #1523) leaves it to the first, so it is not said twice.
+export const StopActions = ({ classes, size, announce = true }: { classes: Readonly<Record<string, string>>; size?: "regular" | "compact"; announce?: boolean }) => {
     const { t } = useI18n();
     const { status, route, send } = useVoice();
     const { stop: { offered, phase }, mute: { known, muted, resumeBlocked }, pressStop, toggleMute } = useVoiceControls();
@@ -62,7 +64,7 @@ export const StopActions = ({ classes, size }: { classes: Readonly<Record<string
                 <span id={stopScopeId} hidden>{stopScope}</span>
             </Button>
         </Tooltip>
-        <span role="status" className={classes.stop_status}>{phase === "stopped" ? t("voice_ui.topbar_stopped_announce") : ""}</span>
+        {announce && <span role="status" className={classes.stop_status}>{phase === "stopped" ? t("voice_ui.topbar_stopped_announce") : ""}</span>}
         <Tooltip bare placement="bottom" title={muteScope}>
             {/* The press is the reported state's: the kit's Toggle draws it and does not keep one of its own. */}
             <Toggle tone="warning" size={size} className={classes.stop} pressed={muted} aria-pressed={known ? muted : undefined}

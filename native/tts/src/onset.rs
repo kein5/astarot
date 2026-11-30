@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn an_error_comes_through_after_what_was_kept() {
-        let items: Vec<Result<AudioFrame, SpeechError>> = vec![Ok(AudioFrame::mono(pcm(&vec![1; ms(100)]), RATE).unwrap()), Err(SpeechError::new("transport_error"))];
+        let items: Vec<Result<AudioFrame, SpeechError>> = vec![Ok(AudioFrame::mono(pcm(&vec![1; ms(100)]), RATE).unwrap()), Err(SpeechError::new(crate::code::Code::TransportError))];
         let mut stream = skip_leading_silence(Box::new(items.into_iter()));
         assert_eq!(stream.next().unwrap().unwrap().pcm().len(), ms(20) * 2);
         assert_eq!(stream.next().unwrap().unwrap_err().code(), "transport_error");
