@@ -167,9 +167,10 @@ test("fields and outlined controls draw their edge with the field border", () =>
     for (const tone of ["quiet", "danger"]) {
         assert.match(buttons.slice(buttons.indexOf(`${tone}: {`)), /^[^}]*borderColor: vars\.vox_field_border/, tone);
     }
-    // The settings forms' quiet buttons. Only the rule's own declarations count, not a state's.
+    // The settings forms have no quiet button of their own: the catalogs' audition stop, their last
+    // one, is the kit's quiet Button, held above (#1636 ★2).
     const forms = read(views + "app/config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts");
-    assert.match(forms, /inForm\(`button\.\$\{quiet\}`\), \{[^{}]*borderColor: vars\.vox_field_border/, "the forms' quiet buttons");
+    assert.doesNotMatch(forms, /button\.\$\{quiet\}/, "no quiet class of the forms' own");
     // Quit beside Retry when the app fails to start. (The update check beside Install is the kit's
     // quiet Button, held above.)
     for (const [path, rule] of [
