@@ -28,6 +28,8 @@ uuid = { workspace = true, features = ["v4"] }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
 # The download transport and the root lease of the runtime setup.
 astarot-ops = { path = "../ops" }
+# The files of the VOICEVOX runtime and the names the VOICEVOX worker loads them by (ADR-019).
+astarot-voicevox = { path = "../voicevox" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

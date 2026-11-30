@@ -138,9 +138,9 @@ impl Core {
     /// `listening_model`.
     fn apply_model_paths(&self, target: &str, id: &str, paths: &[(String, String)], expected: &Value, listening: bool) -> Result<(), Error> {
         let path = |role: &str| paths.iter().find(|(r, _)| r == role).map(|(_, p)| p.clone());
-        if target == "ocr" || target == catalog::TRANSLATION_TARGET {
-            // Chat reading and the local translation find verified downloads by catalog id;
-            // no setting holds a path.
+        if target == "ocr" || target == catalog::TRANSLATION_TARGET || target == catalog::VOICEVOX_TARGET {
+            // Chat reading, the local translation and in-app VOICEVOX find verified downloads by
+            // catalog id; no setting holds a path.
             if !(expected.is_null() || *expected == json!({})) {
                 return Err(Error::Code("download_request_invalid"));
             }

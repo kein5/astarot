@@ -374,6 +374,7 @@ impl Voice {
                 Arc::new(move || platform.nvidia_driver())
             },
             worker: platform.rvc_worker(&app_dir),
+            voicevox_worker: platform.voicevox_worker(&app_dir),
             free_space: Arc::new(|path: &Path| astarot_ops::downloads::free_space(path).ok()),
             entries: platform.runtime_entries(),
             loaded: {
