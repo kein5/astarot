@@ -25,7 +25,7 @@ import type { SetupSources } from "../../../logics/setup/firstRunSetup.ts";
 import type { RecognitionState, RunView, SetupEntry, SetupStep } from "../../../logics/setup/firstRunSetup.ts";
 import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationOffer } from "../../../logics/setup/translationSetup.ts";
 import type { TranslationOffer } from "../../../logics/setup/translationSetup.ts";
-import { SKIP, SPEECH_TARGETS, chosenEntry, featureOutcome, modelChoices, recommendedSpeech, settled as isSettled, switchesToLead } from "../../../logics/setup/setupChoices.ts";
+import { SKIP, SPEECH_TARGETS, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, switchesToLead } from "../../../logics/setup/setupChoices.ts";
 import { useSetupLeads } from "../../../logics/setup/useSetupLeads";
 import type { FeatureView, SetupFeature } from "../../../logics/setup/setupChoices.ts";
 import { canStart, restrictionsOf } from "../../../logics/voice/modelRestrictions";
@@ -224,9 +224,10 @@ export const FirstRunSetupController = () => {
     const finish = (forGood: boolean) => {
         close();
         if (forGood) setup.dismissNotice();
-        // "Done" at the end: the main screen's switches of the features prepared stand out until
-        // each is turned on (#955). Nothing is turned on here.
-        if (forGood && finished) leads.lead(switchesToLead(features));
+        // "Done" at the end: the main screen's switches of the features prepared, the recognition's
+        // for the inputs in use, stand out until one is turned on or a short while has passed (#955,
+        // #1526). Nothing is turned on here.
+        if (forGood && finished) leads.lead(switchesToLead(features, sources));
         setup.closeSetup();
     };
     const recognitionShown = !["cloud", "own_server"].includes(recognition);
@@ -301,8 +302,8 @@ export const FirstRunSetupController = () => {
             {recognitionShown && <section className={ui.section} aria-labelledby="first-run-recognition">
                 <h4 id="first-run-recognition" className={ui.sectionTitle}>{t("first_run_setup.recognition.heading")}</h4>
                 {recognitionDone
-                    // Ready, with the switch to turn on for the inputs in use (#1308, ★13's rest).
-                    ? <p role="status" className={ui.finished}>{t("first_run_setup.recognition.finished")} {t(`first_run_setup.recognition.turn_on_${sourcesKey(sources)}`)}</p>
+                    // Ready. Which switch to turn on is said once, in the setup's end (NextSteps, #1526).
+                    ? <p role="status" className={ui.finished}>{t("first_run_setup.recognition.finished")}</p>
                     : <>
                         {!run && recognition === "needs_setup" && recognitionChoices.length > 0 && <ModelChoice label={choiceLabel} choices={recognitionChoices}
                             recommended={recommendedRecognition?.id} reason={recognitionReason} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} />}
@@ -332,7 +333,7 @@ export const FirstRunSetupController = () => {
             {startable && <StartPreparation models={startModels} restrictions={startRestrictions} />}
             {/* The setup's end (#955): which switches on the main screen to turn on, for the features
                 prepared; the others can stay off. Nothing is turned on here. */}
-            {finished && <NextSteps features={features} />}
+            {finished && <NextSteps features={features} sources={sources} />}
             {/* Pinned to the dialog's foot (#1525): the consent, then Later and the step the setup is at. */}
             <DialogFooter className={ui.footer}>
                 {startable && <StartConsent models={startModels} restrictions={startRestrictions} acknowledged={acknowledged}
@@ -369,13 +370,21 @@ const PagePart = ({ words, tab, busy, onLeave }: { words: "rvc" | "ocr"; tab: st
 
 // What to do on the main screen once the setup is settled (#955): for each feature, its switch to
 // turn on when it was prepared, or that it is not used now and its switch can stay off. The rows
-// are drawn as the findings' quiet list: a mark, the feature's name, then the words.
-const FEATURE_SWITCHES: Record<SetupFeature, string> = {
-    recognition: "first_run_setup.next.switch_recognition",
+// are drawn as the findings' quiet list: a mark, the feature's name, then the words. It is the one
+// place that says which switches to turn on (#1526); the recognition's are those of the inputs the
+// chosen uses show (#1308 ★2): Mic input's, Listening's or both.
+const SWITCH_WORDS: Record<Exclude<SetupFeature, "recognition">, string> = {
     translation: "first_run_setup.next.switch_translation",
     speech: "first_run_setup.next.switch_speech",
 };
-const NextSteps = ({ features }: { features: Record<SetupFeature, FeatureView> }) => {
+const RECOGNITION_SWITCH_WORDS = {
+    both: "first_run_setup.next.switch_recognition",
+    mic: "first_run_setup.next.switch_recognition_mic",
+    speaker: "first_run_setup.next.switch_recognition_speaker",
+} as const;
+const switchWords = (feature: SetupFeature, sources: SetupSources) =>
+    feature === "recognition" ? RECOGNITION_SWITCH_WORDS[recognitionSwitches(sources)] : SWITCH_WORDS[feature];
+const NextSteps = ({ features, sources }: { features: Record<SetupFeature, FeatureView>; sources: SetupSources }) => {
     const { t } = useI18n();
     return <section className={ui.section} aria-labelledby="first-run-next">
         <h4 id="first-run-next" className={ui.sectionTitle}>{t("first_run_setup.next.heading")}</h4>
@@ -383,7 +392,7 @@ const NextSteps = ({ features }: { features: Record<SetupFeature, FeatureView> }
             {(Object.keys(features) as SetupFeature[]).map(feature => {
                 const outcome = featureOutcome(features[feature]);
                 return <Finding key={feature} id={`next-${feature}`} state={outcome === "use" ? "ready" : "neutral"} name={t(`first_run_setup.next.name_${feature}`)}>
-                    {t(outcome === "use" ? "first_run_setup.next.use" : "first_run_setup.next.unused", { switches: t(FEATURE_SWITCHES[feature]) })}
+                    {t(outcome === "use" ? "first_run_setup.next.use" : "first_run_setup.next.unused", { switches: t(switchWords(feature, sources)) })}
                 </Finding>;
             })}
         </ItemGroup>
@@ -773,6 +782,3 @@ const OpenSettings = ({ tab, label, onLeave }: { tab: string; label: string; onL
     const openSettings = useOpenSettings();
     return <Button onClick={() => { onLeave(); openSettings({ page: tab }); }}>{label}</Button>;
 };
-
-// The key of the words for the inputs in use (#1308): both, Mic input's or Listening's.
-const sourcesKey = (sources: SetupSources): "both" | "mic" | "speaker" => sources.mic && sources.speaker ? "both" : sources.mic ? "mic" : "speaker";
