@@ -5,7 +5,7 @@ import { SectionLabelComponent } from "../_components/section_label_component/Se
 import * as styles from "./VoiceSettings.css.ts";
 import { useI18n } from "@useI18n";
 import { useVoice, sourceKey as key } from "../../../../../../logics/voice/useVoice";
-import { directRouteReady, usesOutputDevice } from "../../../../../../logics/voice/routeState";
+import { directRouteReady, routeSettled, usesOutputDevice } from "../../../../../../logics/voice/routeState";
 import { directRvcSelection, directSavedDraft, directSelectionPending, directShowsConversion } from "../../../../../../logics/voice/directVoiceDraft";
 import { ModelDownloads } from "./ModelDownloads";
 import { VcRuntimeSetup } from "./VcRuntimeSetup";
@@ -31,7 +31,7 @@ import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition"
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
 import type { DirectVoiceSettings as SavedDirectVoice } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption, Switch, TextField } from "../../../../../kit/index.ts";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
 import { directVoiceState } from "../../../../../../logics/ipc/codecs/index.ts";
 
 // The direct voice form: the mode, Seed-VC's and RVC's paths and RVC's numbers.
@@ -155,7 +155,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             directState.conversion_verified ? "voice.vc_active" : "voice.vc_ready";
     // The first thing start waits for, as a voice_ui key, or null when it can start.
     const startBlocked = !routeReady ? (deviceRoute ? "start_needs_output" : "start_needs_mic") : !source ? "start_needs_input" : !complete ? "start_needs_setup" :
-        needsSelection(draft) ? "start_needs_rvc" : dirty || saving ? "start_needs_save" : !route.ready || route.pending || !directState.observation_id ? "start_waiting_route" :
+        needsSelection(draft) ? "start_needs_rvc" : dirty || saving ? "start_needs_save" : !routeSettled(route) || !directState.observation_id ? "start_waiting_route" :
         directSources.error ? "start_input_unavailable" : busy ? "start_running" : null;
     const savedPaths: SavedDirectVoice = directState.settings || {};
     // What the form cannot run without and is not set yet (#1230): the runtime and the model (RVC)

@@ -225,6 +225,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-llama-server",
+ "astarot-model-catalog",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
@@ -263,7 +264,7 @@ name = "astarot-llama-server"
 version = "0.0.0"
 dependencies = [
  "astarot-ops",
- "astarot-speech-server",
+ "astarot-server-runner",
  "serde_json",
 ]
 
@@ -353,12 +354,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "astarot-speech-server"
+name = "astarot-server-runner"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-net-transport",
+ "serde_json",
+]
+
+[[package]]
+name = "astarot-speech-server"
+version = "0.0.0"
+dependencies = [
  "astarot-ops",
+ "astarot-server-runner",
  "serde_json",
  "sha2 0.11.1",
  "toml 1.2.1+spec-1.1.0",
@@ -417,7 +426,10 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-model-catalog",
  "astarot-net-transport",
+ "astarot-ops",
+ "astarot-voicevox",
  "libc",
  "serde",
  "serde_json",

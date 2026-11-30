@@ -13,6 +13,7 @@ import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import * as catalogStyles from "./TranslationCatalog.css.ts";
 import * as cardPress from "../advanced_settings/catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
@@ -176,8 +177,8 @@ const EntryCard = ({ group, item, layout }: CatalogEntry & { layout: CatalogLayo
         <CatalogFacts layout={layout}><dl className={styles.facts}>
             {group === "engine" ? <>
                 <div><dt>{t("translation_catalog.fact.runtime")}</dt><dd>{t(`translation_catalog.runtime.${item.runtime}`, { defaultValue: item.runtime })}</dd></div>
-                {item.file && <div><dt>{t("translation_catalog.fact.file")}</dt><dd><code>{item.file}</code></dd></div>}
-                {item.folder && <div><dt>{t("translation_catalog.fact.folder")}</dt><dd><code>{item.folder}</code></dd></div>}
+                {item.file && <div><dt>{t("translation_catalog.fact.file")}</dt><dd><PathText path={item.file} /></dd></div>}
+                {item.folder && <div><dt>{t("translation_catalog.fact.folder")}</dt><dd><PathText path={item.folder} /></dd></div>}
                 {item.runtime === LLAMACPP && item.device && <div><dt>{t("translation_catalog.fact.device")}</dt>
                     <dd>{t(`translation_catalog.device.${item.device}`, { defaultValue: item.device })}</dd></div>}
                 <div><dt>{t("translation_catalog.fact.languages")}</dt>

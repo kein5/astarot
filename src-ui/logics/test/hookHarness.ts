@@ -21,6 +21,7 @@ import * as domainReceiversModule from "../state/domainReceivers.ts";
 import * as domainPollsModule from "../state/domainPolls.ts";
 import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
 import * as presetSurfacesModule from "../configs/presetSurfaces.ts";
+import { lineOf } from "../common/inFlightRequests.ts";
 import * as recommendedModelsModule from "../voice/recommendedModels.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
@@ -332,6 +333,20 @@ const presetScopeStandIns = {
     ScopeRevealRow: (props: Record<string, unknown>) => jsx.jsx("div", { "data-scope-reveal-row": true, ...props }),
 };
 
+// The client the UI sends through (ipcClient.ts, #1327), as a module has it whose test gives none
+// of it, or only some of its functions, wherever the test imported it from: a command is sent; a
+// request goes unanswered, since no core runs, and ends as one whose wait ran out. lineOf, which
+// reads the answer, is the real one.
+const ipcClientStandIn = {
+    sendCommand: async () => true,
+    requestCommand: async () => ({ ok: false, reason: "unconfirmed" }),
+    lineOf,
+    AWAIT_ANSWER: {},
+};
+const ipcClientOf = (name: string, dependencies: Record<string, unknown>) => {
+    const given = name in dependencies ? dependencies[name] : Object.entries(dependencies).find(([key]) => named(key, "ipcClient"))?.[1];
+    return { ...ipcClientStandIn, ...(typeof given === "object" && given !== null ? given : {}) };
+};
 const sharedModule = (name: string, dependencies: Record<string, unknown>,
     openers: Awaited<typeof settingsOpeners>, hooksOfWindows: Awaited<ReturnType<typeof windowHooks>>): unknown => {
     if (named(name, "settingsWindow")) return settingsWindowModule;
@@ -432,7 +447,7 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
     const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }), AWAIT_ANSWER: {} }, [HOT_DEPENDENCY]: undefined, ...imports };
+        [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
         // What a page shows for the usage presets (#1571): the whole page, as with "Everything"
         // picked, unless the test gives its own usePresetScope (a test that stands in an empty
@@ -444,11 +459,15 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
         if (name.endsWith(".svg?react")) return () => null;
+        if (/^\.\.?\//.test(name) && named(name, "ipcClient")) return ipcClientOf(name, dependencies);
         if (name in dependencies) return dependencies[name];
         // The common tooltip around a control, unless the test hands in its own: an element named
         // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
         // what the bubble says without a page to draw it on.
         if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
+        // A path shown as text (PathText.tsx, #1535), unless the test hands in its own: an element
+        // named "path-text" that keeps its path, so a test reads which path is shown without its parts.
+        if (/^(\.\.?\/)+(_components\/)?path_text\/PathText(\.tsx)?$/.test(name)) return { PathText: "path-text" };
         // The mark of the option recommended (#1514), unless the test hands in its own: elements
         // named "recommended-badge" and "recommended-status" that keep what they were given (the
         // reason, the name, whether it is the one set), so a test reads what the mark says.

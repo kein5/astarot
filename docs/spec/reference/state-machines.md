@@ -165,7 +165,7 @@ stateDiagram-v2
 
 ## Managed voice route mute control
 
-`VoiceRoute` decides whether the speech the app makes may be heard. Its output stays closed until the OS gate of the managed source (when the route is managed) and the saved mute state both confirm a resume, and any doubt mutes it again and asks for another explicit resume (CT-23). It has no enum: each state here is a combination of the fields of its status (`RouteStatus`), and the test names them the same way.
+`VoiceRoute` decides whether the speech the app makes may be heard. Its output stays closed until the OS gate of the managed source (when the route is managed) and the saved mute state both confirm a resume, and any doubt mutes it again and asks for another explicit resume (CT-23). Its states are the variants of `RoutePhase`, which `RouteStatus::phase()` derives from the fields of its status; the core sends the state to the UI as `phase` of `/get/data/voice_route`, in lower case.
 
 The code is in [`native/audio-routing/src/voice_route.rs`](../../../native/audio-routing/src/voice_route.rs). [`native/audio-routing/src/voice_route/tests/conformance.rs`](../../../native/audio-routing/src/voice_route/tests/conformance.rs) checks [`tools/state_machines/voice-route.toml`](../../../tools/state_machines/voice-route.toml) against it.
 
@@ -392,7 +392,7 @@ stateDiagram-v2
 
 ## 管理対象の音声ルートのミュート制御
 
-`VoiceRoute`は、アプリが作る音声を聞こえるようにしてよいかを決めます。出力は、管理対象の音源のOSのゲート（ルートが管理対象のとき）と保存したミュートの状態の両方が再開を確かめるまで閉じたままで、疑わしいことがあればミュートに戻し、もう一度はっきりした再開を求めます（CT-23）。列挙型はなく、ここの状態はどれも状態の報告（`RouteStatus`）のフィールドの組み合わせで、試験も同じ名前で呼びます。
+`VoiceRoute`は、アプリが作る音声を聞こえるようにしてよいかを決めます。出力は、管理対象の音源のOSのゲート（ルートが管理対象のとき）と保存したミュートの状態の両方が再開を確かめるまで閉じたままで、疑わしいことがあればミュートに戻し、もう一度はっきりした再開を求めます（CT-23）。状態は`RoutePhase`の列挙子で、`RouteStatus::phase()`が状態の報告のフィールドから決めます。中核は、この状態を`/get/data/voice_route`の`phase`として小文字でUIに送ります。
 
 コードは[`native/audio-routing/src/voice_route.rs`](../../../native/audio-routing/src/voice_route.rs)にあります。[`native/audio-routing/src/voice_route/tests/conformance.rs`](../../../native/audio-routing/src/voice_route/tests/conformance.rs)が、[`tools/state_machines/voice-route.toml`](../../../tools/state_machines/voice-route.toml)をコードと照らし合わせます。
 
