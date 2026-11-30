@@ -2,6 +2,8 @@ import { VoiceRouteSettings } from "./VoiceRouteSettings";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { HintDescriptions } from "../_components/hint/Hint";
+import { OutOfScope } from "../_components/preset_scope/PresetScope";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
 import { useI18n } from "@useI18n";
 import * as styles from "./Device.css.ts";
 import clsx from "clsx";
@@ -61,17 +63,22 @@ export const Device = () => {
         currentEnableAutomaticSpeakerThreshold, currentVadAvailable } = useDevice();
     const mode = (vad: AtomState<boolean>, automatic: AtomState<boolean>) => currentVadAvailable.data === true && vad.data === true ? "option_vad"
         : automatic.data === true ? "option_auto" : "option_manual";
+    // The uses picked (#1571): the microphone is folded when neither Mic input nor the voice changer
+    // is among them (and both are off), the speaker when Listening is not (and it is off); each
+    // keeps its place, closed behind its name. "Everything" shows the page whole.
+    const scope = usePresetScope();
+    const mic = t("config_page.device.section_label_mic"), speaker = t("config_page.device.section_label_speaker");
     // Reviewed against #614: the rows' descriptions are their labels' hints.
     return (
         <HintDescriptions>
         <div className={styles.container}>
-            <MicContainer part="device" />
-            <SpeakerContainer part="device" />
+            {scope.microphone ? <MicContainer part="device" /> : <OutOfScope name={mic}><MicContainer part="device" /></OutOfScope>}
+            {scope.listening ? <SpeakerContainer part="device" /> : <OutOfScope name={speaker}><SpeakerContainer part="device" /></OutOfScope>}
             <AdvancedSection status={t("config_page.advanced_status.device", {
                 mic: t(`config_page.device.mic_dynamic_energy_threshold.${mode(currentMicVadFilter, currentEnableAutomaticMicThreshold)}`),
                 speaker: t(`config_page.device.speaker_dynamic_energy_threshold.${mode(currentSpeakerVadFilter, currentEnableAutomaticSpeakerThreshold)}`) })}>
-                <MicContainer part="sensitivity" />
-                <SpeakerContainer part="sensitivity" />
+                {scope.microphone ? <MicContainer part="sensitivity" /> : <OutOfScope name={mic}><MicContainer part="sensitivity" /></OutOfScope>}
+                {scope.listening ? <SpeakerContainer part="sensitivity" /> : <OutOfScope name={speaker}><SpeakerContainer part="sensitivity" /></OutOfScope>}
                 <VoiceRouteSettings subheading />
                 {/* Mute sync lives on the VRChat page, which it is about (IA-03). */}
                 <PagePointer label={t("config_page.others.vrc_mic_mute_sync.label")} description={t("config_page.device.mute_sync_pointer")}

@@ -117,6 +117,9 @@ const NOT_SETTINGS: ReadonlySet<string> = new Set([
     "vrchat.tts_output_action", "device.mute_sync_action",
     // The sentence of a row that leads to another page; the row is found by its label.
     "vrchat.tts_output_pointer", "device.mute_sync_pointer",
+    // A row captions and reading support brings beside Listening's model (#1571): it leads to the
+    // diarization model's path, which the search finds by its own text.
+    "transcription.diarization_pointer",
     // The experimental features page's notice and empty state; its items are listed one by one.
     "experimental_features.notice", "experimental_features.empty",
     // States shown on a fold's line: the selected translation model's (on 「Model and device」), each

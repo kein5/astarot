@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (561: get 249, set 145, delete 13, enable 49, disable 51, run 54)
+## Requests (563: get 250, set 145, delete 13, enable 49, disable 52, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -180,6 +180,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/virtual_mic_notice` | disable | accepted | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | get | accepted | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | disable | accepted | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | get | accepted | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | disable | accepted | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | get | accepted | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | get | accepted | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | get | accepted | useVr.updateFromBackendOverlayVrPanelLocked |  |
@@ -800,7 +802,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（561件: 取得 249、設定 145、削除 13、有効化 49、無効化 51、実行 54）
+## 要求（563件: 取得 250、設定 145、削除 13、有効化 49、無効化 52、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -968,6 +970,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/virtual_mic_notice` | 無効化 | 可 | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | 取得 | 可 | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | 無効化 | 可 | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | 取得 | 可 | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | 無効化 | 可 | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelLocked |  |

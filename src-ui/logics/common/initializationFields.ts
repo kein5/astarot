@@ -67,6 +67,7 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         selected_translation_compute_device: record,
         virtual_mic_notice: boolean,
         first_run_setup: boolean,
+        first_run_setup_auto_open: boolean,
         virtual_mic_status: record,
         hotkeys: value => record(value) && ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
             "toggle_transcription_send", "toggle_transcription_receive",
