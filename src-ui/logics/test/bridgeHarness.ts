@@ -80,6 +80,9 @@ type BridgeStore = Awaited<ReturnType<typeof loadBridgeStore>>;
 interface BridgeOverrides {
     configs?: Record<string, unknown>;
     main?: Record<string, unknown>;
+    // Modules the error handling imports, in place of the stand-ins below (the cloud speech
+    // recognition engines and the UI's limits are empty there).
+    errors?: Record<string, unknown>;
 }
 // A notice the routes showed: its text (a translation key, or an element such as TranslatedNotice)
 // and its options, as useNotificationStatus takes them.
@@ -169,6 +172,7 @@ export const loadBridgeRoutes = async (
         "./ocr/useOcrSetup": ocrSetup,
         "./transcription/useRecognitionFix": recognitionFix,
         "./transcription/recognitionFix": recognitionFixes,
+        ...overrides.errors,
     });
     // The real hooks below get their own hook slots, on the same store, so a test can read them
     // without disturbing the routes' render. Their domains register their receivers, lifecycles and

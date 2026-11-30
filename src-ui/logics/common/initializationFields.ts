@@ -75,6 +75,8 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
             value[key] === null || (Array.isArray(value[key]) && value[key].every(string))),
         // The usage presets: ids the UI filters itself (usagePresets.ts, pickedPresets).
         usage_presets: value => Array.isArray(value) && value.every(string),
+        // Where the app is used: an id the UI checks itself (usagePresets.ts, pickedEnvironment).
+        usage_environment: string,
         // The model catalogs' layout: only the two the catalogs know keep a saved choice.
         catalog_layout: value => value === "grid" || value === "list",
         // The theme: a preset id and two "#rrggbb" colours (logics/theme/themes.ts); a preset the
