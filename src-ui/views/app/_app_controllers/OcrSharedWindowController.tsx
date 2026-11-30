@@ -12,7 +12,7 @@ import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 // chat reading on again where a window was shared before (_useBackendErrorHandling.ts).
 export const OcrSharedWindowController = () => {
     const { t } = useI18n();
-    const { currentOcrCaptureStatus, pendingOcrCaptureStatus } = useMainFunction();
+    const { current: currentOcrCaptureStatus, pending: pendingOcrCaptureStatus } = useMainFunction().switches.ocr;
     const { currentOcrSharedWindow, refresh, stop, ended } = useOcrSharedWindow();
     const { showNotification_Warning, showNotification_Error } = useNotificationStatus();
 

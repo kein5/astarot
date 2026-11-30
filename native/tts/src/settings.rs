@@ -409,6 +409,15 @@ impl VoiceSettings {
     }
 
     pub fn from_value_on(value: &Value, platform: Platform) -> Result<Self, SettingsError> {
+        let settings = Self::read_fields(value)?;
+        settings.validate(platform)?;
+        Ok(settings)
+    }
+
+    /// The fields of a settings object, each a string this type names, the missing ones at their
+    /// defaults, without the platform's rules: settings that passed [`VoiceSettings::from_value_on`]
+    /// before, read back as they are (the core's saved settings, checked by its own platform).
+    pub fn read_fields(value: &Value) -> Result<Self, SettingsError> {
         let object = value.as_object().ok_or(SettingsError("Invalid voice settings"))?;
         if object.keys().any(|key| !Self::FIELDS.contains(&key.as_str())) {
             return Err(SettingsError("Invalid voice settings"));
@@ -418,7 +427,6 @@ impl VoiceSettings {
             let value = value.as_str().ok_or(SettingsError("Voice settings must be strings"))?;
             settings.set(key, value.to_owned());
         }
-        settings.validate(platform)?;
         Ok(settings)
     }
 
@@ -868,6 +876,19 @@ mod tests {
         assert!(VoiceSettings::from_value_on(&json!({"mic_mode": "translated", "output_device": "cable"}), Platform::Windows).is_ok());
         let external = settings(json!({"mic_mode": "translated", "direct_policy": "mix", "output_device": "cable"}));
         assert_eq!(external.playback_device(), "cable");
+    }
+
+    #[test]
+    fn saved_settings_read_back_without_the_platforms_rules() {
+        // Checked on Windows, these settings read back as they are on any platform.
+        let windows = VoiceSettings::from_value_on(&json!({"mic_mode": "translated", "output_device": "cable"}), Platform::Windows).unwrap();
+        assert_eq!(VoiceSettings::read_fields(&windows.to_value()), Ok(windows.clone()));
+        assert!(VoiceSettings::from_value_on(&windows.to_value(), Platform::Other).is_err());
+        // A missing field is its default; a field that is not a string, or not one of these, is refused.
+        assert_eq!(VoiceSettings::read_fields(&json!({"mode": "original"})).map(|s| (s.mode, s.routing)), Ok(("original".into(), "external".into())));
+        for bad in [json!(null), json!({"mode": 1}), json!({"unknown": "x"})] {
+            assert!(VoiceSettings::read_fields(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
