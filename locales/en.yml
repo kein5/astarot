@@ -3293,6 +3293,8 @@ companion:
     menu_monitor_missing: "Monitor not connected"
     # The tray menu's item that ends an open Talk AI conversation, there only while one is open (#1501).
     menu_talk_ai_stop: "End Talk AI"
+    # The tray menu's item while a proxy conversation is on (#1565).
+    menu_talk_ai_proxy_stop: "End proxy conversation"
     # Talk AI's open conversation, at the top of the control panel and in the pill shown while no
     # ASTAROT window is on screen (#1501): what is sent and to which service, never what was said.
     talk_ai:
@@ -3303,6 +3305,16 @@ companion:
         virtual_mic: "Playing to the virtual mic"
         # The pill's name for screen readers, with the service.
         pill: "Talk AI is sending to {{name}}"
+        # A proxy conversation (#1565): which service decides, and what it does now, by fixed states.
+        proxy: "with {{name}}"
+        proxy_pill: "The proxy conversation is on with {{name}}"
+        proxy_state:
+            listening: "Listening"
+            thinking: "Deciding"
+            answering: "Answering for you"
+            yielded: "Holding back"
+            muted: "Muted"
+            rate_limited: "Paused by its limit"
     common:
         title: "Common settings"
         edge: "Hide at"

@@ -27,8 +27,12 @@ const PILL_MARGIN: f64 = 16.0;
 const LOOK_EVERY: Duration = Duration::from_millis(400);
 
 /// What the panel, the tray menu and the pill may ask of an open conversation. None starts one: a
-/// start always asks for consent on the Talk AI page.
-pub(super) const ACTIONS: [&str; 3] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"];
+/// start always asks for consent on the Talk AI page. `talk_ai_resume` asks a proxy session that
+/// holds back to listen again (#1565).
+pub(super) const ACTIONS: [&str; 4] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"];
+
+/// What an open proxy session does, by the core's fixed codes (#1565).
+const PROXY_STATES: [&str; 6] = ["listening", "thinking", "answering", "yielded", "muted", "rate_limited"];
 
 /// Talk AI's open conversation as the main window reports it: fixed flags and the service's name.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -45,11 +49,17 @@ pub struct TalkAi {
     /// The user ends each turn: "Done speaking" is offered.
     manual_turns: bool,
     provider_name: String,
+    /// The session is the proxy conversation, which answers people around the user (#1565).
+    proxy: bool,
+    /// What the proxy session does, as one of [`PROXY_STATES`]: never what was heard or said.
+    proxy_state: Option<String>,
 }
 
-/// A report whose service name is too long or more than one line is refused, as the menu's words are.
+/// A report whose service name is too long or more than one line is refused, as the menu's words
+/// are, and so is a proxy state that is not one of the fixed codes.
 pub(super) fn valid(talk: &TalkAi) -> bool {
-    talk.provider_name.is_empty() || valid_label(&talk.provider_name)
+    (talk.provider_name.is_empty() || valid_label(&talk.provider_name))
+        && talk.proxy_state.as_deref().is_none_or(|state| PROXY_STATES.contains(&state))
 }
 
 /// Whether the pill shows: a conversation is open, and neither window that shows the sending band
@@ -229,8 +239,12 @@ mod tests {
         let long = TalkAi { provider_name: "a".repeat(super::super::MAX_LABEL + 1), ..TalkAi::default() };
         assert!(!valid(&long));
         assert!(!valid(&TalkAi { provider_name: "a\nb".into(), ..TalkAi::default() }));
+        // #1565: a proxy session's state is one of the fixed codes, never words of its own.
+        let proxy: TalkAi = serde_json::from_value(serde_json::json!({ "active": true, "proxy": true, "proxy_state": "yielded" })).unwrap();
+        assert!(proxy.proxy && valid(&proxy));
+        assert!(!valid(&TalkAi { proxy_state: Some("Kei is away".into()), ..TalkAi::default() }));
         let mut fields: Vec<String> = serde_json::to_value(TalkAi::default()).unwrap().as_object().unwrap().keys().cloned().collect();
         fields.sort();
-        assert_eq!(fields, ["active", "manual_turns", "provider_name", "ready", "sending_audio", "sending_screen", "share_output"]);
+        assert_eq!(fields, ["active", "manual_turns", "provider_name", "proxy", "proxy_state", "ready", "sending_audio", "sending_screen", "share_output"]);
     }
 }

@@ -29,3 +29,12 @@ export const item = style({});
 globalStyle(`${item}[data-sent="virtual_mic"]`, { fontWeight: 600 });
 
 export const actions = style({ display: "flex", flexWrap: "wrap", gap: ".6rem" });
+
+// A proxy session's state mark (ProxyStateMark.tsx, #1565): lines in the text's colour, beside the
+// state's words.
+export const stateMark = style({
+    width: "1.4rem", height: "1.4rem", flexShrink: 0, fill: "none", stroke: "currentColor", strokeWidth: 1.5,
+    strokeLinecap: "round", strokeLinejoin: "round", verticalAlign: "-0.2rem",
+});
+
+export const state = style({ display: "inline-flex", alignItems: "center", gap: ".4rem" });

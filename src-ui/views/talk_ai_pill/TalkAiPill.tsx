@@ -34,16 +34,16 @@ export const TalkAiPill = ({ bridge = companionBridge }: { bridge?: CompanionBri
     const talk = status?.talk_ai;
     if (!talk?.active) return null;
     return (
-        <main className={styles.pill} aria-label={t("companion.talk_ai.pill", { name: talk.provider_name })}
+        <main className={styles.pill} aria-label={t(talk.proxy ? "companion.talk_ai.proxy_pill" : "companion.talk_ai.pill", { name: talk.provider_name })}
             data-talk-ai-pill={talk.ready ? "sending" : "connecting"}>
             <span className={styles.mark} aria-hidden="true" />
             <p role="status" className={styles.words}>
-                <span className={styles.title}>{t("talk_ai.indicator.title")}</span>
+                <span className={styles.title}>{t(talk.proxy ? "talk_ai.proxy.title" : "talk_ai.indicator.title")}</span>
                 <TalkAiSending talk={talk} />
             </p>
             <Button tone="danger" size="compact" className={styles.stop}
                 onClick={() => { bridge.request("talk_ai_stop").catch(error => console.warn("Talk AI could not be ended", error)); }}>
-                {t("talk_ai.stop")}
+                {t(talk.proxy ? "talk_ai.proxy.stop" : "talk_ai.stop")}
             </Button>
         </main>
     );

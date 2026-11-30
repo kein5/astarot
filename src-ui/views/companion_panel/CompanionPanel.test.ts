@@ -56,8 +56,10 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
         onOpened: async (callback: () => void) => { callbacks.opened = callback; return () => removals.push("opened"); },
     });
+    const mark = await loadModule(new URL("./ProxyStateMark.tsx", import.meta.url), runtime, {});
     const strip = await loadModule<typeof import("./TalkAiStrip.tsx")>(new URL("./TalkAiStrip.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
+        "./ProxyStateMark.tsx": mark,
     });
     const { CompanionPanel } = await loadModule<typeof import("./CompanionPanel.tsx")>(new URL("./CompanionPanel.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
@@ -373,4 +375,30 @@ test("while a Talk AI conversation is open the panel shows what is sent and its 
     const connecting = strip();
     assert.equal(connecting?.props["data-talk-ai-strip"], "connecting");
     assert.deepEqual(nodesIn(connecting).filter(node => node.type === kitStandIns.Button).map(node => node.props.children), ["talk_ai.stop"]);
+});
+
+// #1565: a proxy session's strip says what the proxy does by a fixed state, never what was said, and
+// offers Stop the answer or Resume as that state allows.
+test("a proxy session's strip says its state and offers what it allows", async context => {
+    const s = await setup(context);
+    const strip = () => drawWith(s.runtime, findIn(s.render(), node => componentName(node) === "TalkAiStrip"));
+    const talk = (proxy_state: string) => ({ ...status.NO_TALK_AI, active: true, ready: true, share_output: true, provider_name: "Local server",
+        proxy: true, proxy_state });
+    const show = async (proxy_state: string) => {
+        s.set({ ...ready, ...{ talk_ai: talk(proxy_state) } });
+        s.callbacks.changed?.();
+        await flush();
+        return strip();
+    };
+    let open = await show("thinking");
+    const words = componentOf(findIn(open, node => componentName(node) === "TalkAiSending"))({ talk: talk("thinking") });
+    assert.ok(find(words, node => node.props?.["data-proxy-state"] === "thinking"));
+    assert.deepEqual(nodesIn(open).filter(node => node.type === kitStandIns.Button).map(node => node.props.children),
+        ["talk_ai.proxy.stop", "talk_ai.interrupt"]);
+    open = await show("rate_limited");
+    const buttons = nodesIn(open).filter(node => node.type === kitStandIns.Button);
+    assert.deepEqual(buttons.map(node => node.props.children), ["talk_ai.proxy.stop", "talk_ai.proxy.resume"]);
+    buttons[1].props.onClick();
+    await flush();
+    assert.equal(s.requests.at(-1), "talk_ai_resume");
 });

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
+import { companionReport } from "../companion/status.ts";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readKey,
+    IDLE_STATUS, INTERVAL_CHOICES_MS, companionTalkAi, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readKey,
     readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
 } from "./talkAi.ts";
 import { AUDIO, INITIAL_VIEW, SCREEN, START, answered, refused, withStatus } from "./talkView.ts";
@@ -162,4 +163,17 @@ test("the Talk AI page is in the menu whatever the usage presets, with no switch
     assert.equal(experimentalFeatureLeadKey("talk_ai"), null);
     assert.ok(ALWAYS_SHOWN_TABS.includes("talk_ai"));
     for (const picked of [["basic"], ["nonverbal", "voice_changer"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));
+});
+
+// #1565: the tray is told that a proxy session is open and what it does, by fixed codes only.
+test("the tray is told of a proxy session by its fixed state", () => {
+    const proxy = companionTalkAi(readStatus({ session_id: 2, mode: "proxy", phase: "ready", provider_name: "OpenAI", proxy_state: "yielded", share_output: true }));
+    assert.deepEqual([proxy.active, proxy.proxy, proxy.proxy_state, proxy.share_output], [true, true, "yielded", true]);
+    const direct = companionTalkAi(readStatus({ session_id: 3, mode: "direct", phase: "ready" }));
+    assert.deepEqual([direct.proxy, direct.proxy_state], [false, null]);
+    const ended = companionTalkAi(readStatus({ session_id: 2, mode: "proxy", phase: "idle", proxy_state: "listening" }));
+    assert.deepEqual([ended.active, ended.proxy, ended.proxy_state], [false, false, null]);
+    const menu = companionReport({ mic: undefined, translation: undefined, talkAi: proxy, t: key => key }).menu;
+    assert.equal(menu.talk_ai_stop, "companion.menu_talk_ai_proxy_stop");
+    assert.equal(companionReport({ mic: undefined, translation: undefined, t: key => key }).menu.talk_ai_stop, "companion.menu_talk_ai_stop");
 });

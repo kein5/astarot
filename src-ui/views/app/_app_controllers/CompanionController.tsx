@@ -137,7 +137,8 @@ export const CompanionController = () => {
                     setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), setTurns: turns => latest.current.setTrayCompanionRotation(turns),
                     refuse: latest.current.refuse,
                     sendSavedPhrase: id => savedPhraseActions.send?.(id) === true,
-                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn } });
+                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn,
+                        talk_ai_resume: talkAiActions.resume } });
                 if (ran && feature) asked.current = { at: Date.now(), feature, was };
             }
         } catch (error) { console.error("Companion request could not be taken", error); }

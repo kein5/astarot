@@ -95,6 +95,8 @@ export const companionTalkAi = (status: TalkStatus): TalkAiState => {
         share_output: active && status.share_output,
         manual_turns: active && status.manual_turns,
         provider_name: active ? status.provider_name ?? "" : "",
+        proxy: active && status.mode === "proxy",
+        proxy_state: active && status.mode === "proxy" ? status.proxy_state : null,
     };
 };
 

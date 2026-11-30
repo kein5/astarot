@@ -1,7 +1,10 @@
 import { useEffect } from "react";
 import { useI18n } from "@useI18n";
 import { useTalkAiSession } from "../../../../logics/talk_ai/useTalkAiSession.ts";
-import { isActive } from "../../../../logics/talk_ai/talkAi.ts";
+import { useTalkAiProxy } from "../../../../logics/talk_ai/useTalkAiProxy.ts";
+import { isActive, isProxy } from "../../../../logics/talk_ai/talkAi.ts";
+import { canResume, canStopAnswer, proxyReadout } from "../../../../logics/talk_ai/talkAiProxy.ts";
+import { ProxyStateMark } from "../../../companion_panel/ProxyStateMark.tsx";
 import { partnerName } from "../../../../logics/talk_ai/talkView.ts";
 import { isSettingsWindow } from "../../../../logics/common/settingsWindow.ts";
 import { useOpenSettings } from "../../../../logics/common/useOpenSettings.ts";
@@ -37,6 +40,7 @@ export const TalkAiIndicator = () => {
     useEffect(() => { if (shown && status.phase === "ready" && screen && !screen.sent) sendScreen(); }, [shown, status.phase, screen, sendScreen]);
 
     if (!shown) return null;
+    if (isProxy(status)) return <ProxyBand />;
     const connecting = status.phase !== "ready";
     const sending = connecting ? undefined : source ? "voice_screen" : "voice";
     return <div className={styles.bar} role="status" aria-live="polite" data-talk-ai-indicator={connecting ? "connecting" : "sending"} data-sending={sending}>
@@ -59,6 +63,41 @@ export const TalkAiIndicator = () => {
             <Button tone="danger" size="compact" disabled={pending === "stop"} onClick={() => void stop()}>
                 {t("talk_ai.stop")}
             </Button>
+            {!isSettingsWindow() && <Button tone="quiet" size="compact" onClick={() => openSettings({ page: "talk_ai" })}>
+                {t("talk_ai.indicator.settings")}
+            </Button>}
+        </div>
+    </div>;
+};
+
+// The band of a proxy session (#1565): that the proxy answers people around the user into the
+// virtual microphone, what it does now by its words and a mark of its own (never by colour alone),
+// and its controls: "Stop the answer" while it decides or speaks, "Resume" while it holds back or is
+// paused by its limit, and "End proxy conversation". Nothing of what was heard or said is shown here.
+const ProxyBand = () => {
+    const { t } = useI18n();
+    const { view, stop } = useTalkAiSession();
+    const { stopAnswer, resume } = useTalkAiProxy();
+    const openSettings = useOpenSettings();
+    const { status } = view;
+    const state = proxyReadout(status);
+    const connecting = state === "connecting";
+    return <div className={styles.bar} role="status" aria-live="polite" data-talk-ai-indicator={connecting ? "connecting" : "proxy"} data-proxy-state={state}>
+        <span className={styles.mark} data-state={connecting ? "connecting" : "sending"} aria-hidden="true" />
+        <p className={styles.words}>
+            <span className={styles.name}>{t("talk_ai.proxy.title")}</span>
+            {connecting
+                ? <span>{t("talk_ai.proxy.state.connecting")}</span>
+                : <span className={styles.screen}>
+                    <ProxyStateMark state={status.proxy_state} />
+                    {t(`companion.talk_ai.proxy_state.${status.proxy_state ?? "listening"}`)}
+                </span>}
+            {status.share_output && <Badge tone="warning" mark="alert" data-sent="virtual_mic">{t("talk_ai.indicator.virtual_mic")}</Badge>}
+        </p>
+        <div className={styles.actions}>
+            {canStopAnswer(state) && <Button size="compact" onClick={() => void stopAnswer()}>{t("talk_ai.proxy.stop_answer")}</Button>}
+            {canResume(state) && <Button size="compact" onClick={() => void resume()}>{t("talk_ai.proxy.resume")}</Button>}
+            <Button tone="danger" size="compact" disabled={view.pending === "stop"} onClick={() => void stop()}>{t("talk_ai.proxy.stop")}</Button>
             {!isSettingsWindow() && <Button tone="quiet" size="compact" onClick={() => openSettings({ page: "talk_ai" })}>
                 {t("talk_ai.indicator.settings")}
             </Button>}
