@@ -19,7 +19,7 @@ export const container = style({
 });
 
 // The step that turns OSC on in VRChat, above the log while no VRChat with OSC on is found (#1515):
-// a small line in the descriptions' colour, as the empty conversation's own.
+// a small line in the descriptions' color, as the empty conversation's own.
 export const vrchat_line = style({
     flexShrink: 0,
     margin: "0 0 .8rem",

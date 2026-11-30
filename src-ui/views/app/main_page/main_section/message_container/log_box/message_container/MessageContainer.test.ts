@@ -264,7 +264,7 @@ test("a typed message kept out of the chatbox by the setting says so, quietly an
 });
 
 // #1515: "Sent" only means that a message left. One that left while no VRChat with OSC on was found
-// says so, in the warning colour, typed or from the microphone; the rows that did not leave, the
+// says so, in the warning color, typed or from the microphone; the rows that did not leave, the
 // ones kept back by the setting and what others said keep their words.
 test("a message of the user's own that left while VRChat was not found says so instead of Sent", async () => {
     const runtime = hooks();
