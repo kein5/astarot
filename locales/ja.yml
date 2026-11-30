@@ -260,7 +260,6 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "おしゃべりAIの設定の値を受け付けませんでした。接続先のアドレスは、お使いのPCかLANの中のws://かwss://のアドレスにしてください。"
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "選択した音声認識エンジンを起動できませんでした。エンジンの設定を確認してから、文字起こしをもう一度オンにしてください。"
-    WEIGHT_DOWNLOAD_CONSENT_REQUIRED: "{{model}} はダウンロードしていません。設定の「翻訳」または「音声認識（ASR）」でライセンスと容量を確認し、同意してからダウンロードしてください。モデルの版が変わったときはもう一度確認してください。"
     OVERLAY_RUNTIME_FAILED: "VRオーバーレイの描画または画面の取り込みに失敗したため、表示を止めました。SteamVRとVR画面の状態を確かめてから、もう一度オンにしてください。"
     OVERLAY_VR_PANEL_UNSUPPORTED: "この環境ではVR UIを使えません。字幕オーバーレイには影響しません。"
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "SteamVRと一緒に起動するかどうかは、SteamVRが動いている間だけ変えられます。"
@@ -689,7 +688,7 @@ config_page:
             desc: "通常の音声認識で使うマイクです。選んだマイクはRVCの入力の初期値にもなります（RVCはメイン画面の「ボイスチェンジャー（RVC）」スイッチで開始）。"
             desc_pipewire: "LinuxではPipeWireの入力デバイスを表示します。選んだマイクがRVCの入力の初期値になります（RVCはメイン画面の「ボイスチェンジャー（RVC）」スイッチで開始）。"
         mic_dynamic_energy_threshold:
-            label: "マイク入力感度の調整"
+            label: "マイクの感度の決め方"
             desc_for_automatic: "マイクの入力感度を自動的に調節する。"
             desc_for_manual: "スライダーを調整して入力感度を手動で決められます。マイクのアイコンを押すと、実際に声を入力し、音量を確認しながら調節できます。"
             option_vad: "VAD (自動)"
@@ -699,7 +698,7 @@ config_page:
         speaker_device:
             label: "スピーカー（デバイス）"
         speaker_dynamic_energy_threshold:
-            label: "スピーカー入力感度の調整"
+            label: "スピーカーの感度の決め方"
             desc_for_automatic: "スピーカーの入力感度を自動的に調節する。"
             desc_for_manual: "スライダーを調整して入力感度を手動で決められます。ヘッドフォンのアイコンを押すと、実際に音声を聞き取り、音量を確認しながら調節できます。"
             option_vad: "VAD (自動)"
@@ -710,7 +709,7 @@ config_page:
 
     appearance:
         section_label_display_more: "文字と不透明度"
-        section_label_display: "表示"
+        section_label_display: "デザイン"
         section_label_send_buttons: "送信ボタン"
         transparency:
             label: "不透明度"
@@ -974,7 +973,7 @@ config_page:
                 transcription_catalog_model_invalid: "モデルの名前を見直してください。"
                 transcription_catalog_protocol_unsupported: "このAPIの種類はこの版では使えません。"
                 transcription_catalog_invalid: "入力を見直してください。"
-        section_label_mic: "マイク"
+        section_label_mic: "マイク入力"
         section_label_speaker: "聞き取り"
         section_label_transcription_engines: "音声認識エンジン"
         timing_title: "区切りと待機の調整"
@@ -986,7 +985,7 @@ config_page:
             label: "発話を区切るまでの待ち時間"
             desc: "最後に話してからこの秒数が過ぎると、それまでの音声を1つのメッセージにします。短くすると早く送れます。長くすると少し間があいても1つのメッセージになります。15秒続けて話したときも区切ります。"
         mic_max_phrase:
-            label: "マイクの最大待機メッセージ数"
+            label: "マイク入力の最大待機メッセージ数"
             desc: "文字起こしされたメッセージが送信されるまでに溜められる最大数です。これを超えると古いものからVRChatに送信されずに破棄されます。"
         mic_word_filter:
             remove_word: "「{{word}}」を削除"
@@ -1045,13 +1044,13 @@ config_page:
             label: "Deepgramのモデル"
         whisper_filter:
             title: "Whisperの認識結果のふるい分け"
-            status: "マイク {{mic_logprob}} / {{mic_no_speech}} · 聞き取り {{speaker_logprob}} / {{speaker_no_speech}}"
+            status: "マイク入力 {{mic_logprob}} / {{mic_no_speech}} · 聞き取り {{speaker_logprob}} / {{speaker_no_speech}}"
             desc: "Groq Whisper、OpenAI Whisper（whisper-1）、カスタムWhisperサーバーで使います。認識結果の区間ごとに確からしさと無音らしさを見て、しきい値を外れた区間を捨てます。ほかのエンジンでは使いません。"
             mic_avg_logprob:
-                label: "マイクの確からしさの下限"
+                label: "マイク入力の確からしさの下限"
                 desc: "区間の平均対数確率がこの値より低いと捨てます。0に近づけるほどふるい分けが厳しくなります。初期値は-0.8です。"
             mic_no_speech_prob:
-                label: "マイクの無音らしさの上限"
+                label: "マイク入力の無音らしさの上限"
                 desc: "区間が無音である確率がこの値より高いと捨てます。小さくするほどふるい分けが厳しくなります。初期値は0.6です。"
             speaker_avg_logprob:
                 label: "聞き取りの確からしさの下限"
@@ -1568,8 +1567,8 @@ vr_panel:
         windows: "マイクの許可を待っています。デスクトップで許可してください。"
         linux: "マイクが開くのを待っています。接続とほかのアプリを確かめてください。"
     log_opacity: "ログの不透明度"
-    mic_threshold: "マイクの入力感度"
-    speaker_threshold: "スピーカーの入力感度"
+    mic_threshold: "マイクの感度"
+    speaker_threshold: "スピーカーの感度"
     automatic: "自動"
     # #1371: VR設定の窓で、設定がメインのウィンドウのページになるとき (ブラウザー) だけ出す。ページは翻訳と文字起こしを止める。
     # アプリの設定のウィンドウは何も止めないので (#1236)、アプリでは出さない
@@ -1691,11 +1690,11 @@ realtime:
   unavailable: "利用不可"
   refresh_models: "ASRモデル一覧を更新"
   refresh_devices: "音声デバイス一覧を更新"
-  mic: "マイクの字幕"
+  mic: "マイク入力の字幕"
   speaker: "聞き取りの字幕"
-  mic_input: "マイク入力"
+  mic_input: "マイク"
   speaker_input: "聞き取りの出力先"
-  mic_language: "マイクの言語"
+  mic_language: "マイク入力の言語"
   speaker_language: "聞き取りの言語"
   # #1242: 同梱サーバーでの聞き取りだけのモデル。
   listening_model: "聞き取りのモデル"
@@ -2921,7 +2920,6 @@ legacy_model_downloads:
     translation_not_published: "翻訳モデルはまだダウンロードできません。新しい翻訳エンジン用のモデルを公開していないためです。"
     translation_own_model: "自分で用意したモデルは、設定の「翻訳」にある翻訳のカタログの「自分のモデルを追加」で追加します。モデルのフォルダーはどこにあってもかまいません。そのモデルのライセンスは自分で確かめてください。"
     close: "閉じる"
-    startup_skipped: "{{model}} のこの版にはまだ同意していないため、起動時にはダウンロードしませんでした。設定の「翻訳」または「音声認識（ASR）」でライセンスと容量を確認してから、ダウンロードしてください。"
 message_outputs:
     osc: "VRChatのチャットボックス"
     overlay_small: "字幕（一行）"
@@ -3334,9 +3332,9 @@ companion:
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "ASTAROTのコントロールパネルを開く"
     menu_main: "ASTAROTを開く"
-    menu_settings: "ASTAROTの設定を開く"
+    menu_settings: "設定を開く"
     menu_quit: "終了"
-    # The same words as the setting on the experimental features page.
+    # The same words as the setting on the Appearance page.
     menu_monitor: "六芒星を出すモニター"
     menu_monitor_primary: "メインのモニター"
     menu_monitor_display: "ディスプレイ"
