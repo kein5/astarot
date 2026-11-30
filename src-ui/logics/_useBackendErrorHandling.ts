@@ -381,10 +381,6 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
             // ============================================================================
             // ウェイトダウンロード関連エラー (WEIGHT_*)
             // ============================================================================
-            case "WEIGHT_DOWNLOAD_CONSENT_REQUIRED":
-                showNotification_Warning(t(fieldOf(data, "startup") ? "legacy_model_downloads.startup_skipped" : "backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
-                    { model: fieldOf(data, "weight_type") }), { category_id: `${error_code}:${fieldOf(data, "kind")}:${fieldOf(data, "weight_type")}`, hide_duration: null });
-                return;
             case "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED":
                 // Normally unreachable: Config -> Translation asks before sending.
                 // Undo the optimistic UI state of whichever request was refused.
