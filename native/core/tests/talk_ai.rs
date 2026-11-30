@@ -639,8 +639,10 @@ fn the_local_server_is_checked_only_on_request_and_says_why_it_did_not_answer() 
     // While a conversation is open, no check runs beside it.
     let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (connected, reached) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         let stream = listen.accept().unwrap().0;
+        let _ = connected.send(());
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         // The conversation may end before its handshake does.
         let Ok(mut socket) = tungstenite::accept(stream) else { return };
@@ -656,6 +658,9 @@ fn the_local_server_is_checked_only_on_request_and_says_why_it_did_not_answer() 
         "/set/enable/talk_ai",
         Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
     );
+    // Wait until the conversation reaches the server. On a busy machine it can otherwise be ended
+    // before it connects, and the server above would wait for it forever.
+    reached.recv_timeout(Duration::from_secs(20)).expect("the conversation reaches the server");
     assert_eq!(
         ui.request("/run/check_talk_ai_local_server", None)["result"]["error_code"],
         "talk_already_running"
