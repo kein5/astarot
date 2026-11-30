@@ -524,6 +524,8 @@ config_page:
         # What pressing a fold's bar does (_components/fold/Fold.tsx), for the eye only.
         fold_open: "Open"
         fold_close: "Close"
+        # A part of a page the uses picked do not need, folded (OutOfScope.tsx, #1571).
+        out_of_scope: "{{name}}: not among the uses picked"
         open_color_picker: "Choose color: {{label}}"
         duration_seconds_one: "{{count}} second"
         duration_seconds_other: "{{count}} seconds"
@@ -577,7 +579,7 @@ config_page:
         summary: "{{environment}} · {{names}}"
         environment_title: "Where"
         purpose_title: "What for"
-        help: "Shows only the features the chosen uses need: the main page's switches and this menu. Pick as many as you like. No feature is turned on or off, and no setting changes. The search above still finds hidden pages."
+        help: "Shows only the features the chosen uses need: the main page's switches, this menu and the parts of each page. Where you use it chooses the VR and desktop parts. Pick as many uses as you like. No feature is turned on or off, and no setting changes. The search above still finds everything hidden."
         items:
             translation:
                 label: "Translation"
@@ -818,6 +820,12 @@ config_page:
         llm_temperature_default: "default"
         llm_instructions_set: "set"
         llm_instructions_unset: "none"
+        # The APIs and servers of one's own, folded while specific uses are picked (#1571).
+        apis_fold:
+            title: "Add an API or local LLM"
+            status_none: "None set up"
+            status_one: "{{count}} set up above"
+            status_other: "{{count}} set up above"
         llm_privacy_lead: "LLM engines receive the text to translate and the prompt, plus up to five recent messages of the conversation."
         llm_privacy_desc: "The messages are what you said in chat or into the microphone and what the speaker transcription heard from others, each with the time it was said (hours and minutes). The conversation is kept in memory only and cleared when you change the engine, server or model, or turn translation off."
         # Shown while the translation-models folder of earlier versions holds a folder (#597).
@@ -968,6 +976,17 @@ config_page:
                 transcription_catalog_model_invalid: "Check the model name."
                 transcription_catalog_protocol_unsupported: "This kind of API cannot be used in this version."
                 transcription_catalog_invalid: "Check what you entered."
+        # The cloud APIs, folded while specific uses are picked (#1571).
+        cloud_fold:
+            title: "Use a cloud ASR API"
+            status_none: "None set up"
+            status_one: "{{count}} set up above"
+            status_other: "{{count}} set up above"
+        # Captions and reading support (#1571): who speaks, beside Listening's model.
+        diarization_pointer:
+            label: "Who speaks in Listening captions"
+            desc: "A diarization model labels each voice (A, B, …) in the Listening captions."
+            action: "Set up the diarization model"
         section_label_mic: "Mic"
         section_label_speaker: "Listening"
         section_label_transcription_engines: "Transcription engines"
@@ -1082,6 +1101,10 @@ config_page:
         display_duration: "Display duration"
         fadeout_duration: "Fade-out duration"
         common_settings: "Common settings"
+        # The SteamVR captions and what goes with them, folded on the desktop (#1571).
+        vr_fold:
+            title: "VR headset (SteamVR)"
+            status: "Not used on the desktop"
         section_label_overlay: "Subtitle overlay"
         section_label_overlay_look: "Subtitle overlay position and look"
         tracker: "Tracker"

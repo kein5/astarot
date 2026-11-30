@@ -19,6 +19,7 @@ import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
 import * as domainPollsModule from "../state/domainPolls.ts";
 import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
+import * as presetSurfacesModule from "../configs/presetSurfaces.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -321,6 +322,14 @@ const windowHooks = () => windowHooksBuilt ??= (async () => ({
 // as one that Tauri refused does.
 const noTauriEvents = { listen: async () => { throw new TypeError("The test gave no @tauri-apps/api/event"); } };
 const named = (name: string, module: string) => new RegExp(`(^|/)${module}(\\.[jt]sx?)?$`).test(name);
+// The parts of a page the usage presets change (PresetScope.tsx, #1571): elements that name what they
+// are, so a test sees what a page folds or brings into sight without their own dependencies.
+const presetScopeStandIns = {
+    OutOfScope: ({ name, children }: { name: string; children?: unknown }) => jsx.jsx("details", { "data-out-of-scope": name, children }),
+    OutOfScopeSection: ({ title, children }: { title: string; children?: unknown }) => jsx.jsx("details", { "data-out-of-scope": title, children }),
+    ScopeRevealRow: (props: Record<string, unknown>) => jsx.jsx("div", { "data-scope-reveal-row": true, ...props }),
+};
+
 const sharedModule = (name: string, dependencies: Record<string, unknown>,
     openers: Awaited<typeof settingsOpeners>, hooksOfWindows: Awaited<ReturnType<typeof windowHooks>>): unknown => {
     if (named(name, "settingsWindow")) return settingsWindowModule;
@@ -355,6 +364,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The answers a setting takes, made from its template (#1326): pure, so every module a test
     // loads uses the real ones.
     if (named(name, "settingAnswers")) return settingAnswersModule;
+    if (named(name, "presetSurfaces")) return presetSurfacesModule;
+    if (named(name, "PresetScope")) return presetScopeStandIns;
     const state = WINDOW_STATE.find(module => named(name, module));
     if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
     if (named(name, "createDomainStore")) {
@@ -415,6 +426,13 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }), AWAIT_ANSWER: {} }, [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
+        // What a page shows for the usage presets (#1571): the whole page, as with "Everything"
+        // picked, unless the test gives its own usePresetScope (a test that stands in an empty
+        // module for every import gets the whole page too).
+        if (named(name, "usePresetScope")) {
+            const given = Object.entries(dependencies).find(([key]) => named(key, "usePresetScope"))?.[1];
+            return { usePresetScope: () => presetSurfacesModule.EVERYTHING_SCOPE, ...(typeof given === "object" && given !== null ? given : {}) };
+        }
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
         if (name.endsWith(".svg?react")) return () => null;

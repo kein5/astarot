@@ -174,9 +174,12 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
                             <CustomModelLink section={tts ? "tts" : "asr"} />
                             {input("model")}{input(name === "asr" ? "vad_model" : "voice_file")}
                             {/* Optional: with it the server also tells who speaks in the Listening captions. */}
-                            {name === "asr" && <FormRow label={t("speech_servers.diarization_model")} description={t("speech_servers.diarization_help")}>
-                                {pathField("diarization_model")}
-                            </FormRow>}
+                            {/* The speech recognition page leads here for captions and reading support (#1571). */}
+                            {name === "asr" && <div data-setting-id="asr_diarization_model">
+                                <FormRow label={t("speech_servers.diarization_model")} description={t("speech_servers.diarization_help")}>
+                                    {pathField("diarization_model")}
+                                </FormRow>
+                            </div>}
                         </Fold>
                         <FormRow label={t("speech_servers.device")} description={deviceHelp || undefined}>
                             <select aria-label={t("speech_servers.device")} value={row.device} disabled={locked}
