@@ -4929,7 +4929,12 @@
         "sharevox_speed": "1.0",
         "sharevox_volume": "1.0",
         "sharevox_pitch": "0.0",
-        "sharevox_intonation": "1.0"
+        "sharevox_intonation": "1.0",
+        "voicevox_core_device": "gpu",
+        "voicevox_core_speed": "1.0",
+        "voicevox_core_volume": "1.0",
+        "voicevox_core_pitch": "0.0",
+        "voicevox_core_intonation": "1.0"
       }
     },
     {

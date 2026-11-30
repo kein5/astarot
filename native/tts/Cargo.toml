@@ -15,6 +15,11 @@ name = "astarot_tts"
 astarot-app-identity = { path = "../app-identity" }
 # The connections to the speech.cpp servers (#1343).
 astarot-net-transport = { path = "../net-transport" }
+# In-app VOICEVOX (ADR-019): the worker's pipe contract, the characters' restrictions in the
+# catalog, and the owned child process the worker runs as.
+astarot-voicevox = { path = "../voicevox" }
+astarot-model-catalog = { path = "../model-catalog" }
+astarot-ops = { path = "../ops" }
 serde = { workspace = true, features = ["derive"] }
 # arbitrary_precision keeps integer literals beyond u64 as integers, as Python's json does.
 serde_json = { workspace = true, features = ["arbitrary_precision"] }

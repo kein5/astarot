@@ -246,18 +246,18 @@ test("mute toggles as the core reports it, and resume waits for the route to be 
     assert.deepEqual(s.read(s.controls.voiceMuteAtom), { known: false, muted: false, resumeBlocked: false });
     s.controls.voiceControls.toggleMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined]);
-    s.voice.set("route", { requested_muted: true, ready: true, pending: false });
+    s.voice.set("route", { phase: "muted", requested_muted: true, ready: true, pending: false });
     assert.deepEqual(s.read(s.controls.voiceMuteAtom), { known: true, muted: true, resumeBlocked: false });
     s.controls.voiceControls.toggleMute();
     assert.deepEqual(s.sent.at(-1), ["/run/resume_voice", undefined]);
-    for (const route of [{ requested_muted: true, ready: false, pending: false }, { requested_muted: true, ready: true, pending: true }]) {
+    for (const route of [{ phase: "unavailable", requested_muted: true, ready: false, pending: false }, { phase: "confirming", requested_muted: true, ready: true, pending: true }]) {
         s.voice.set("route", route);
         assert.equal(s.read(s.controls.voiceMuteAtom).resumeBlocked, true);
         const before = s.sent.length;
         s.controls.voiceControls.toggleMute();
         assert.equal(s.sent.length, before, JSON.stringify(route));
     }
-    s.voice.set("route", { requested_muted: false, ready: false });
+    s.voice.set("route", { phase: "confirming", requested_muted: false, ready: false });
     s.controls.voiceControls.toggleMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined], "muting never waits");
 });
@@ -270,15 +270,15 @@ test("the tray's mute only mutes and its unmute only unmutes, as the core report
     assert.equal(s.sent.length, 0, "not muted: nothing to unmute");
     s.controls.voiceControls.pressMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined], "no reported state: a plain mute");
-    s.voice.set("route", { requested_muted: true, ready: true, pending: false });
+    s.voice.set("route", { phase: "muted", requested_muted: true, ready: true, pending: false });
     s.controls.voiceControls.pressMute();
     assert.equal(s.sent.length, 1, "already muted: mute asks nothing");
     s.controls.voiceControls.pressUnmute();
     assert.deepEqual(s.sent.at(-1), ["/run/resume_voice", undefined]);
-    s.voice.set("route", { requested_muted: true, ready: false, pending: false });
+    s.voice.set("route", { phase: "unavailable", requested_muted: true, ready: false, pending: false });
     s.controls.voiceControls.pressUnmute();
     assert.equal(s.sent.length, 2, "unmuting waits for the route to be ready, as the button does");
-    s.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    s.voice.set("route", { phase: "open", requested_muted: false, ready: true, pending: false });
     s.controls.voiceControls.pressMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined]);
 });

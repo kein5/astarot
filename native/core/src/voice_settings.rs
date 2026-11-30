@@ -348,15 +348,20 @@ const VOICE_ADDED_IN_0_6: [&str; 12] = [
     "sharevox_speed", "sharevox_volume", "sharevox_pitch", "sharevox_intonation",
 ];
 
-/// The speech settings as `config.json` holds them: the fields 0.6 added are left out while they
-/// hold their defaults, which a load fills in again. 0.5 refuses the whole value when it finds a
-/// field it does not know and would reset every speech setting; so a file saved without those
-/// values changed stays readable by 0.5. A changed value is saved, and 0.5 then still resets.
+/// The fields in-app VOICEVOX added to the speech settings (ADR-019): where it synthesizes and how
+/// it reads.
+const VOICE_ADDED_FOR_IN_APP_VOICEVOX: [&str; 5] = ["voicevox_core_device", "voicevox_core_speed", "voicevox_core_volume", "voicevox_core_pitch", "voicevox_core_intonation"];
+
+/// The speech settings as `config.json` holds them: the fields added since 0.6 (the AudioQuery
+/// readings, in-app VOICEVOX) are left out while they hold their defaults, which a load fills in
+/// again. An earlier version refuses the whole value when it finds a field it does not know and
+/// would reset every speech setting; so a file saved without those values changed stays readable
+/// by it. A changed value is saved, and an earlier version then still resets.
 pub fn file_voice(value: &Value) -> Value {
     let defaults = astarot_tts::settings::VoiceSettings::default().to_value();
     let mut value = value.clone();
     if let Value::Object(object) = &mut value {
-        for field in VOICE_ADDED_IN_0_6 {
+        for field in VOICE_ADDED_IN_0_6.into_iter().chain(VOICE_ADDED_FOR_IN_APP_VOICEVOX) {
             if object.get(field) == defaults.get(field) {
                 object.remove(field);
             }
@@ -544,6 +549,13 @@ mod tests {
         assert_eq!(file_voice(&chosen)["aivis_speed"], "1.25");
         assert!(file_voice(&chosen).get("voicevox_pitch").is_none());
         assert_eq!(VoiceSettings::from_value(&file_voice(&chosen)).unwrap().to_value(), chosen);
+        // In-app VOICEVOX's fields too (ADR-019): left out at their defaults, kept when chosen.
+        for field in VOICE_ADDED_FOR_IN_APP_VOICEVOX {
+            assert!(settings.get(field).is_some() && file.get(field).is_none(), "{field}");
+        }
+        let cpu = VoiceSettings::from_value(&json!({ "voicevox_core_device": "cpu", "voicevox_core_speed": "1.0" })).unwrap().to_value();
+        assert_eq!(file_voice(&cpu)["voicevox_core_device"], "cpu");
+        assert!(file_voice(&cpu).get("voicevox_core_speed").is_none());
     }
 
     #[test]
