@@ -22,7 +22,7 @@ test("the readiness says where the answers are decided and what a start still ne
 
 test("the transcript keeps only lines in the core's shape", () => {
     const transcript = readTranscript({ session_id: 2, silent: 4, entries: [
-        { id: 1, at_ms: 1_700_000_000_000, role: "heard", speaker: "A", text: "けい、いる？", outcome: null },
+        { id: 1, at_ms: 1_700_000_000_000, role: "heard", speaker: "A", text: "みお、いる？", outcome: null },
         { id: 2, at_ms: 1_700_000_001_000, role: "proxy", speaker: null, text: "席を外しています。", outcome: "spoken" },
         { id: 3, at_ms: 1_700_000_002_000, role: "bystander", text: "?" },
         { id: -1, at_ms: 0, role: "heard", text: "x" },
@@ -34,7 +34,7 @@ test("the transcript keeps only lines in the core's shape", () => {
     assert.deepEqual(readTranscript("nothing"), EMPTY_TRANSCRIPT);
     const lines = transcriptText(transcript, entry => entry.role).split("\n");
     assert.equal(lines.length, 3);
-    assert.match(lines[0], /heard: けい、いる？$/);
+    assert.match(lines[0], /heard: みお、いる？$/);
 });
 
 test("the readout follows the session's status, and only a proxy session's", () => {
@@ -53,11 +53,11 @@ test("the readout follows the session's status, and only a proxy session's", () 
 });
 
 test("call names are typed with commas and kept to five without repeats", () => {
-    assert.deepEqual(namesFromText(" けい、Kei,, kei-chan\nけい "), { names: ["けい", "Kei", "kei-chan"], more: false });
+    assert.deepEqual(namesFromText(" みお、Mio,, mio-chan\nみお "), { names: ["みお", "Mio", "mio-chan"], more: false });
     const many = namesFromText("a, b, c, d, e, f, g");
     assert.deepEqual([many.names.length, many.more], [MAX_NAMES, true]);
     assert.deepEqual(namesFromText("   "), { names: [], more: false });
-    assert.equal(namesText(["けい", "Kei", 3]), "けい, Kei");
+    assert.equal(namesText(["みお", "Mio", 3]), "みお, Mio");
     assert.equal(namesText(null), "");
 });
 

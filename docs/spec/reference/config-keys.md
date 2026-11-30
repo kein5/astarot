@@ -9,7 +9,7 @@
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（169件）
+## config.jsonに保存するキー（170件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -53,7 +53,8 @@
 | `TALK_AI_PROXY_LOCAL_URL` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて |
 | `TALK_AI_PROXY_OPTIONS` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて |
 | `TALK_AI_PROXY_NOTICE_ACK` | int（0〜1_000） | `0` | 2秒後にまとめて |
-| `USAGE_PRESETS` | 検証 `usage_presets` | `["basic"]` | 即時 |
+| `USAGE_PRESETS` | 検証 `usage_presets` | `["translation"]` | 即時 |
+| `USAGE_ENVIRONMENT` | str、独自の検証 | `"both"` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |
 | `THEME` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて |
 | `TRAY_COMPANION_HEXAGRAM` | bool | `false` | 即時 |

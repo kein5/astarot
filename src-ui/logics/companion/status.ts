@@ -1,6 +1,7 @@
 import { isEdge, type Edge } from "./hexagram.ts";
 import type { ThemeSetting } from "../theme/themes.ts";
 import type { ProxyState } from "../talk_ai/talkAi.ts";
+import type { StopPhase } from "../voice/stopVoice.ts";
 import { isSavedPhraseId, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
 import { FEATURE_SWITCHES, featureLabelKey, type CompanionFeatureId, type FeatureSwitchId } from "../catalog/index.ts";
 
@@ -22,6 +23,8 @@ export type MenuLabels = {
     start: string; stop: string; panel: string; main: string; settings: string; quit: string;
     // The item that ends an open Talk AI conversation, there only while one is open (#1501).
     talk_ai_stop: string;
+    // The top bar's Stop speech and Mute, at the top of the menu too (#1521).
+    stop_speech: string; mute: string;
     // The monitor submenu: its title, the primary monitor, the word before a monitor's number,
     // and a chosen monitor that is not connected now.
     monitor: string; primary: string; display: string; missing: string;
@@ -63,6 +66,23 @@ export const TALK_AI_ACTIONS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_en
 export type TalkAiAction = (typeof TALK_AI_ACTIONS)[number];
 const isTalkAiAction = (value: unknown): value is TalkAiAction => TALK_AI_ACTIONS.some(action => action === value);
 
+// The top bar's Stop speech and Mute (#1521), as the main window has them (useVoiceControls.ts):
+// whether there is speech to stop and how a press of it is answered, and the route's mute. The panel
+// and the tray menu offer both at their top, so that the voice can be silenced from the tray at once.
+export type VoiceState = {
+    stop_offered: boolean; stop_phase: StopPhase;
+    // mute_known: the core reported the route's mute (only then is Mute a toggle); resume_blocked:
+    // muted, and unmuting waits for the route to be ready.
+    mute_known: boolean; muted: boolean; resume_blocked: boolean;
+};
+export const NO_VOICE: VoiceState = Object.freeze({ stop_offered: false, stop_phase: "idle", mute_known: false, muted: false, resume_blocked: false });
+// What the panel and the tray menu may ask of them: the same presses as the top bar's. Mute and
+// Unmute each ask only for their own change, so a press made on a state that changed since does
+// not undo it.
+export const VOICE_ACTIONS = ["stop_speech", "mute", "unmute"] as const;
+export type VoiceAction = (typeof VOICE_ACTIONS)[number];
+const isVoiceAction = (value: unknown): value is VoiceAction => VOICE_ACTIONS.some(action => action === value);
+
 // A saved phrase the control panel offers (#445): its slot, and its words on one line.
 export type PhraseButton = { id: SavedPhraseId; label: string };
 
@@ -86,6 +106,8 @@ export type CompanionStatus = {
     phrases: PhraseButton[];
     // Talk AI's open conversation (#1501); missing from a shell that does not say it.
     talk_ai?: TalkAiState;
+    // Stop speech and Mute (#1521); missing from a shell that does not say them.
+    voice?: VoiceState;
 } & Record<Feature, Switch>;
 
 // A store value as the main window's hooks hand it over: { state: "ok" | "pending", data }.
@@ -104,7 +126,7 @@ export const turnAction = (turns: number): TurnAction => TURN_ACTIONS[((Math.rou
 // The hexagram has told, the first time it came out, that the wheel turns it (#536).
 export const WHEEL_HINT_SEEN = "wheel_hint_seen";
 // A saved phrase's slot (#445): the main window sends its phrase as typed text.
-export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | TurnAction | typeof WHEEL_HINT_SEEN | SavedPhraseId | TalkAiAction;
+export type CompanionAction = ToggleAction | EdgeAction | MonitorAction | TurnAction | typeof WHEEL_HINT_SEEN | SavedPhraseId | TalkAiAction | VoiceAction;
 export const actionFor = (feature: Feature): ToggleAction => `toggle_${feature}`;
 // Each feature's main switch (the catalog's switch_id).
 export const SWITCH_IDS: Readonly<Record<Feature, FeatureSwitchId>> = Object.freeze({
@@ -123,9 +145,9 @@ export type PanelState = "starting" | "active" | "idle";
 const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.data === true, pending: value?.state === "pending", blocked });
 
 // What the main window reports (#1352): each switch as its main page shows it, the menu's words
-// in the UI language, and Talk AI's open conversation (#1501).
-export type CompanionReport = { menu: MenuLabels; talk_ai: TalkAiState } & Record<Feature, Switch>;
-export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, talkAi = NO_TALK_AI, t }: {
+// in the UI language, Talk AI's open conversation (#1501), and Stop speech and Mute (#1521).
+export type CompanionReport = { menu: MenuLabels; talk_ai: TalkAiState; voice: VoiceState } & Record<Feature, Switch>;
+export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, talkAi = NO_TALK_AI, stop, mute, t }: {
     mic: StoreValue;
     translation: StoreValue;
     listening?: StoreValue;
@@ -137,6 +159,9 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     blocked?: Partial<Record<Feature, boolean>>;
     // companionTalkAi (logics/talk_ai/talkAi.ts).
     talkAi?: TalkAiState;
+    // The top bar's Stop speech and Mute, as the logic works them out (useVoiceControls.ts, #1521).
+    stop?: { offered: boolean; phase: StopPhase };
+    mute?: { known: boolean; muted: boolean; resumeBlocked: boolean };
     t: (key: string) => string;
 }): CompanionReport => ({
     mic: toSwitch(mic, blocked.mic === true),
@@ -157,8 +182,15 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
         display: t("companion.menu_monitor_display"),
         missing: t("companion.menu_monitor_missing"),
         talk_ai_stop: t(talkAi.proxy ? "companion.menu_talk_ai_proxy_stop" : "companion.menu_talk_ai_stop"),
+        // The same names as the top bar's buttons: Mute has one name everywhere.
+        stop_speech: t("voice_ui.topbar_stop"),
+        mute: t("voice_ui.mute_row"),
     },
     talk_ai: talkAi,
+    voice: {
+        stop_offered: stop?.offered === true, stop_phase: stop?.phase ?? "idle",
+        mute_known: mute?.known === true, muted: mute?.muted === true, resume_blocked: mute?.resumeBlocked === true,
+    },
 });
 export const panelState = (status: CompanionStatus | null): PanelState => {
     if (!status?.ready) return "starting";
@@ -191,14 +223,16 @@ export type Toggles = {
     sendSavedPhrase?: ((id: SavedPhraseId) => boolean) | null;
     // Talk AI's actions on an open conversation (#1501, talkAiActions).
     talkAi?: Partial<Record<TalkAiAction, (() => unknown) | null>>;
+    // The top bar's Stop speech, Mute and Unmute (#1521, voiceControls).
+    voice?: Partial<Record<VoiceAction, (() => unknown) | null>>;
 };
 
 // Requests the panel, the handle and the tray may queue; anything else is ignored. Each one
 // runs the same toggle as the main window's switch, so its consents and checks still apply.
 export const runAction = (action: unknown, toggles: Toggles): boolean => {
     if (isSavedPhraseId(action)) return toggles.sendSavedPhrase?.(action) === true;
-    if (isTalkAiAction(action)) {
-        const run = toggles.talkAi?.[action];
+    if (isTalkAiAction(action) || isVoiceAction(action)) {
+        const run = isTalkAiAction(action) ? toggles.talkAi?.[action] : toggles.voice?.[action];
         if (!run) return false;
         run();
         return true;

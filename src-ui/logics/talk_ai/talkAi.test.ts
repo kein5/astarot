@@ -162,7 +162,7 @@ test("the Talk AI page is in the menu whatever the usage presets, with no switch
     assert.equal(isTabAvailable("talk_ai", id => id === "first_trial", { talk_ai: "first_trial" }), true);
     assert.equal(experimentalFeatureLeadKey("talk_ai"), null);
     assert.ok(ALWAYS_SHOWN_TABS.includes("talk_ai"));
-    for (const picked of [["basic"], ["nonverbal", "voice_changer"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));
+    for (const picked of [["translation"], ["nonverbal", "voice_changer"], ["accessibility"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));
 });
 
 // #1565: the tray is told that a proxy session is open and what it does, by fixed codes only.
