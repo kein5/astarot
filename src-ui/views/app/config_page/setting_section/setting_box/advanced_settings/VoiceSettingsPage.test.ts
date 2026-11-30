@@ -4,7 +4,6 @@ import type { TestContext } from "vitest";
 import { eventTarget, find, findIn, hooks, loadModule, nodesIn, stubGlobals, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as voiceErrorText from "../../../../../../logics/voice/voiceErrorText.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 
 // The TTS page's voice form (VoiceSettings.tsx) drawn with the real settings draft, which makes the
@@ -81,7 +80,6 @@ async function voicePage(context: TestContext, given: Partial<Voice> = {}, optio
         "../device/VoiceRouteSettings": { VoiceRouteSummary: "route-summary" },
         "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },
         "./StopVoiceButton": { StopVoiceButton: "stop-voice" },
-        "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "./StatusLine": { StatusLine: "status" },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },

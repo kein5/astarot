@@ -4,6 +4,8 @@ import { test, vi } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, kitStandIns, treeNode, unchecked } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { SpeechProfile } from "../../../../../../logics/voice/useSpeechServers.ts";
+import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
+import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
 const all = (tree: unknown, predicate: (node: TreeNode) => boolean) => nodesIn(tree).filter(predicate);
 // The elements straight inside a node, as React keeps them (no false or null).
@@ -36,6 +38,9 @@ async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ 
             builds: { cpu_build: cpuBuild, gpu_build: gpuBuild }, pending: {}, error: null, send() {}, updateError() {} }) },
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
+        // The kinds the core sends with the catalog (#1579): its voices are the TTS servers.
+        "../../../../../../logics/voice/useModelDownloads": { useModelKinds: () => CORE_MODEL_KINDS },
+        "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
@@ -107,6 +112,9 @@ async function server({ state = {}, pending = {}, dirty = false, saving = false,
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft: (next: unknown) => edits.push(next),
             saving, dirty, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
+        // The kinds the core sends with the catalog (#1579): its voices are the TTS servers.
+        "../../../../../../logics/voice/useModelDownloads": { useModelKinds: () => CORE_MODEL_KINDS },
+        "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
@@ -358,6 +366,8 @@ async function form({ profiles = ["japanese", "asr"], devices = [], device = "au
                 commit: () => commits.push(true), groupProps: { onBlur() {} } };
         } },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
+        "../../../../../../logics/voice/useModelDownloads": { useModelKinds: () => CORE_MODEL_KINDS },
+        "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
         "../_components/form_row/FormRow": { FormRow: "form-row" },

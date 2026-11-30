@@ -436,6 +436,10 @@ impl VoicePlatform for FakeVoice {
     fn rvc_worker(&self, _: &Path) -> PathBuf {
         self.0.worker.lock().unwrap().clone()
     }
+    fn voicevox_worker(&self, _: &Path) -> Option<PathBuf> {
+        // The browser's core host builds no stand-in and names none (its build.rs).
+        Some(PathBuf::from(env!("CARGO_BIN_EXE_fake-voicevox-worker"))).filter(|path| !path.as_os_str().is_empty())
+    }
     fn runtime_transport(&self) -> Arc<dyn Transport> {
         Arc::new(self.clone())
     }

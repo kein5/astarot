@@ -5,7 +5,7 @@ import {
     USAGE_PRESETS, USAGE_PRESET_IDS, USAGE_ENVIRONMENTS, MAIN_SWITCHES, ALWAYS_SHOWN_TABS,
     pickedPresets, pickedEnvironment, isSwitchShown, isTabShown, togglePreset, usagePresetLabelKey, usagePresetDescKey,
 } from "./usagePresets.ts";
-import { SETTINGS_MENU_TABS } from "./settingsMenu.ts";
+import { SETTINGS_MENU_TABS, isTabAvailable, visibleMenuGroups } from "./settingsMenu.ts";
 import { FEATURE_SWITCHES } from "../catalog/index.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 
@@ -62,7 +62,32 @@ test("the table follows the design: what each purpose shows", () => {
     }
     // Design, hotkeys and the app's own pages are in every preset.
     // In the menu's order (the catalog, #1333).
-    assert.deepEqual([...ALWAYS_SHOWN_TABS], ["saved_phrases", "talk_ai", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]);
+    assert.deepEqual([...ALWAYS_SHOWN_TABS], ["talk_ai", "saved_phrases", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]);
+});
+
+// #1539 (U-26): Talk AI is shown for every preset, at the end of the conversation's group, and the
+// saved phrases (#445) follow it there while their experimental feature is on (decided on
+// 2026-11-30, ★2 (b)). No preset leaves either alone under "Voice and reading", as the translation
+// preset did. The menu as the sidebar makes it, with the experimental features off as they start
+// and with the saved phrases turned on.
+test("Talk AI and the saved phrases end the conversation's group with every preset and are never alone under Voice and reading", () => {
+    const menu = (picked: string[], phrases = false) =>
+        visibleMenuGroups(tab => isTabAvailable(tab, feature => phrases && feature === "saved_phrases") && isTabShown(picked, tab));
+    for (const phrases of [false, true]) {
+        const end = phrases ? ["talk_ai", "saved_phrases"] : ["talk_ai"];
+        for (const id of USAGE_PRESET_IDS) {
+            const groups = menu([id], phrases);
+            const conversation = groups.find(group => group.id === "conversation")?.tabs ?? [];
+            assert.deepEqual(conversation.slice(-end.length), end, `${id}, saved phrases ${phrases ? "on" : "off"}`);
+            assert.ok(!groups.some(group => group.id !== "conversation" && end.some(tab => group.tabs.includes(tab))), id);
+            assert.ok(groups.every(group => group.tabs.length > 0), id);
+        }
+        assert.deepEqual(menu(["translation"], phrases).map(group => group.id), ["conversation", "comfort", "app"],
+            "with translation, the voice and reading group has no page and is left out");
+        // With the voice changer alone, Talk AI (and the saved phrases) are the only pages under
+        // "Conversation", a heading that names what they are.
+        assert.deepEqual(menu(["voice_changer"], phrases).find(group => group.id === "conversation")?.tabs, end);
+    }
 });
 
 test("no purpose shows a switch without its settings page, and each that hears has the device page", () => {

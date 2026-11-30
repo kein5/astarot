@@ -95,6 +95,27 @@ test("the list measures where it starts in the scroll box's own pixels, and watc
     assert.deepEqual(h.observers.at(-1)?.observed, [h.scroll, h.header]);
 });
 
+// The VR language window draws its scroll box and the list in the same commit when its picker
+// opens, and React attaches an ancestor's ref only after the list's layout effects have run: the
+// list's first look finds no box (a ref that has it from the second look on stands in). Once the
+// commit is done, the list measures the box and watches it, as when the box was there before.
+test("a scroll box attached only after the list's layout effects is measured and watched once the commit is done", async context => {
+    const h = await picker(context);
+    let looks = 0;
+    const scrollRef = { get current() { looks++; return looks > 1 ? h.scroll : null; } };
+    h.render({ scrollRef, options: optionsOf(60), virtualized: true });
+    assert.equal(h.observers.length, 0, "nothing to measure yet");
+    assert.equal(h.virtual(), null, "the long list waits for its start");
+    h.render();
+    assert.equal(h.virtual()?.props.startMargin, undefined, "measured in this commit, drawn in the next");
+    assert.deepEqual(h.observers.at(-1)?.observed, [h.scroll, h.header]);
+    h.render();
+    assert.equal(h.virtual()?.props.startMargin, 150);
+    // Later commits find the box measured, and measure nothing again.
+    h.render();
+    assert.equal(h.observers.length, 1);
+});
+
 test("a scroll box that is not laid out is not measured, and the long list waits for it", async context => {
     const h = await picker(context);
     h.scroll.height = 0;

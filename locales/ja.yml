@@ -524,6 +524,8 @@ config_page:
         # What pressing a fold's bar does (_components/fold/Fold.tsx), for the eye only.
         fold_open: "開く"
         fold_close: "閉じる"
+        # A part of a page the uses picked do not need, folded (OutOfScope.tsx, #1571).
+        out_of_scope: "{{name}}（選んだ用途では使いません）"
         open_color_picker: "{{label}}の色を選択"
         duration_seconds_one: "{{count}}秒"
         duration_seconds_other: "{{count}}秒"
@@ -582,7 +584,7 @@ config_page:
         summary: "{{environment}}・{{names}}"
         environment_title: "使う場所"
         purpose_title: "何に使うか"
-        help: "選んだ用途で使う機能だけを、メイン画面のスイッチとこのメニューに出します。いくつ選んでもかまいません。機能のオン・オフや設定は変わりません。隠したページも、上の検索で見つかります。"
+        help: "選んだ用途で使う機能だけを、メイン画面のスイッチ、このメニュー、各ページの項目に出します。使う場所で、VRとデスクトップの項目を選びます。用途はいくつ選んでもかまいません。機能のオン・オフや設定は変わりません。隠したものも、上の検索で見つかります。"
         items:
             translation:
                 label: "翻訳"
@@ -833,6 +835,12 @@ config_page:
         llm_temperature_default: "既定"
         llm_instructions_set: "あり"
         llm_instructions_unset: "なし"
+        # The APIs and servers of one's own, folded while specific uses are picked (#1571).
+        apis_fold:
+            title: "APIやローカルLLMを追加"
+            status_none: "設定済みなし"
+            status_one: "{{count}}件を上で設定済み"
+            status_other: "{{count}}件を上で設定済み"
         llm_privacy_lead: "LLMのエンジンには翻訳する文とプロンプトのほかに、直近の会話を最大5件送ります。"
         llm_privacy_desc: "会話はチャットとマイクの自分の発言と、スピーカーから聞き取った相手の発言です。どれにも言った時刻（時:分）が付きます。会話はメモリにだけ置き、エンジンや接続先やモデルを変えたときと翻訳をオフにしたときに消します。"
         # 以前の版のtranslation-modelsフォルダーに何か入っているあいだだけ出す（#597）。
@@ -983,6 +991,17 @@ config_page:
                 transcription_catalog_model_invalid: "モデルの名前を見直してください。"
                 transcription_catalog_protocol_unsupported: "このAPIの種類はこの版では使えません。"
                 transcription_catalog_invalid: "入力を見直してください。"
+        # The cloud APIs, folded while specific uses are picked (#1571).
+        cloud_fold:
+            title: "クラウドAPIを使う"
+            status_none: "設定済みなし"
+            status_one: "{{count}}件を上で設定済み"
+            status_other: "{{count}}件を上で設定済み"
+        # Captions and reading support (#1571): who speaks, beside Listening's model.
+        diarization_pointer:
+            label: "聞き取りの字幕の話者"
+            desc: "話者分離のモデルがあると、聞き取りの字幕に声ごとの印（A、B…）が付きます。"
+            action: "話者分離のモデルを設定"
         section_label_mic: "マイク入力"
         section_label_speaker: "聞き取り"
         section_label_transcription_engines: "音声認識エンジン"
@@ -1102,6 +1121,10 @@ config_page:
         display_duration: "表示時間"
         fadeout_duration: "フェードアウト時間"
         common_settings: "共通設定"
+        # The SteamVR captions and what goes with them, folded on the desktop (#1571).
+        vr_fold:
+            title: "VRヘッドセット（SteamVR）"
+            status: "デスクトップでは使いません"
         section_label_overlay: "字幕オーバーレイ"
         section_label_overlay_look: "字幕オーバーレイの位置と見た目"
         tracker: "表示するトラッカーの位置"
@@ -1398,7 +1421,7 @@ config_page:
                 desc: "よく使う文を、キー1つか六芒星のオーバーレイのパネルから送ります。入力した文と同じように、翻訳し、チャットボックスへ送り、読み上げます。試験中の機能です。"
                 page:
                     label: "定型文のページ"
-                    desc: "メニューの「声と読み取り」に加わるページです。文とそのホットキーを書きます。"
+                    desc: "メニューの「会話の基本」のおしゃべりAIの後ろに加わるページです。文とそのホットキーを書きます。"
             talk_ai_proxy:
                 label: "おしゃべりAIの代理会話"
                 desc: "離席中や手が離せないあいだ、VRChatで話しかけてきた人に、おしゃべりAIがあなたの声で代わりに答えます。始めるたびに同意を求めます。試験中の機能です。"
@@ -3188,6 +3211,31 @@ virtual_mic:
 # 初期設定（#557）。起動時に一度だけ開き、最初の画面からも開ける。
 first_run_setup:
     title: "初期設定"
+    # The first step (#1572): the UI language, where the app is used and what for. They are the
+    # same choices as "Used for" at the top of Settings.
+    uses:
+        heading: "言語と使い方"
+        lead: "ASTAROTの使い方を選んでください。あとから、設定の上の「用途」で変えられます。"
+        environment: "どこでASTAROTを使いますか"
+        purposes: "何に使いますか。いくつ選んでもかまいません。"
+        everything: "すべて表示"
+        # Display settings the place and the uses suggest, offered behind one checkbox (★1 (a)).
+        display_defaults: "あわせてオンにする：{{items}}。何も送信せず、マイクもオンになりません。"
+        display_default:
+            desktop_captions: "デスクトップの字幕"
+            vr_captions: "VRの1行の字幕"
+            larger_text: "大きな文字（デスクトップの字幕を36px・不透明度80%、ウィンドウを120%）"
+        list_separator: "、"
+        next: "次へ"
+    # Set up on their own pages (#1572): the voice changer and chat reading.
+    rvc:
+        heading: "ボイスチェンジャー（RVC）"
+        what: "ボイスチェンジャーには、実行環境と声のモデルが要ります。そのページで準備してください。ここでは何もダウンロードしません。"
+        action: "準備"
+    ocr:
+        heading: "チャット読み取り"
+        what: "チャット読み取りには、そのモデルが要ります。そのページでダウンロードしてください。"
+        action: "モデルをダウンロード"
     # The model each section prepares (#955): one file per model, the recommended one marked, or none.
     choice:
         label: "モデル"

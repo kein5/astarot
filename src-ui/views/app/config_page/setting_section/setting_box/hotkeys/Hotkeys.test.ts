@@ -179,7 +179,7 @@ test("the stop, toggle and Talk AI parts each list their keys in order, on the p
     // Stop and mute are not among the keys of 「詳細設定」; an empty key is not set.
     assert.equal(findIn(page, node => node.type === "advanced").props.status, 'config_page.advanced_status.hotkeys {"count":2}');
     assert.equal(find(page, node => node.type === "pointer"), null, "no way to the saved phrases while their feature is off");
-    const part = (name: string) => runtime.render(componentOf(findIn(page, (node: TreeNode) => componentName(node) === name, name)));
+    const part = (name: string) => runtime.render(componentOf(findIn(page, (node: TreeNode) => componentName(node) === name, name)), {});
     const rows = (tree: TreeNode) => {
         const [heading, ...entries] = tree.props.children.flat();
         for (const entry of entries) assert.deepEqual([entry.type, entry.props.value, entry.props.state, entry.props.setHotkeys], ["hotkey", hotkeys, "pending", setHotkeys]);

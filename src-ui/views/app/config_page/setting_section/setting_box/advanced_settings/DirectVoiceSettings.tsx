@@ -5,7 +5,7 @@ import { SectionLabelComponent } from "../_components/section_label_component/Se
 import * as styles from "./VoiceSettings.css.ts";
 import { useI18n } from "@useI18n";
 import { useVoice, sourceKey as key } from "../../../../../../logics/voice/useVoice";
-import { directRouteReady, usesOutputDevice } from "../../../../../../logics/voice/routeState";
+import { directRouteReady, routeSettled, usesOutputDevice } from "../../../../../../logics/voice/routeState";
 import { directRvcSelection, directSavedDraft, directSelectionPending, directShowsConversion } from "../../../../../../logics/voice/directVoiceDraft";
 import { ModelDownloads } from "./ModelDownloads";
 import { VcRuntimeSetup } from "./VcRuntimeSetup";
@@ -17,7 +17,7 @@ import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton, PagePointer } from "../_components/page_pointer/PagePointer";
 import { Fold } from "../_components/fold/Fold";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { CustomModelLink } from "../_components/custom_model_link/CustomModelLink";
 import { FileDropZone } from "../_components/file_drop_zone/FileDropZone";
 import { PathField } from "../_components/path_field/PathField";
@@ -25,7 +25,7 @@ import type { PathPick } from "../../../../../../logics/common/pickPath";
 import { extensionOf } from "../../../../../../logics/common/fileDrop";
 import { conversionDelaySeconds } from "../../../../../../logics/voice/conversionLatency";
 import { pathExample } from "../../../../../../logics/common/pathExample";
-import { DIRECTML_RUNTIME, MAX_RVC_THREADS, RVC_WORKER_DEFAULTS, rvcDevices, rvcStartOptions } from "../../../../../../logics/voice/rvcStartOptions";
+import { MAX_RVC_THREADS, RVC_WORKER_DEFAULTS, rvcDevices, rvcStartOptions } from "../../../../../../logics/voice/rvcStartOptions";
 import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition";
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
@@ -89,7 +89,8 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         selectedSource: selected, setSelectedSource: setSelected } = useVoice();
     // The DirectML runtime is offered on Windows only; the runtime setup below loads the catalog.
     const { catalog: runtimeCatalog } = useVcRuntimes();
-    const directmlOffered = !!runtimeCatalog?.runtimes?.some(row => row.id === DIRECTML_RUNTIME);
+    const directmlRuntime = runtimeCatalog?.roles?.onnx_directml;
+    const directmlOffered = directmlRuntime && runtimeCatalog?.runtimes?.some(row => row.id === directmlRuntime);
     const saved = useMemo<DirectVoiceDraft | null>(() => directSavedDraft(defaults, directState.settings, variant), [directState.settings, variant]);
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping;
     const validThreads = (draft: DirectVoiceDraft) => Number.isInteger(draft.rvc_threads) && draft.rvc_threads >= 0 && draft.rvc_threads <= MAX_RVC_THREADS;
@@ -155,7 +156,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             directState.conversion_verified ? "voice.vc_active" : "voice.vc_ready";
     // The first thing start waits for, as a voice_ui key, or null when it can start.
     const startBlocked = !routeReady ? (deviceRoute ? "start_needs_output" : "start_needs_mic") : !source ? "start_needs_input" : !complete ? "start_needs_setup" :
-        needsSelection(draft) ? "start_needs_rvc" : dirty || saving ? "start_needs_save" : !route.ready || route.pending || !directState.observation_id ? "start_waiting_route" :
+        needsSelection(draft) ? "start_needs_rvc" : dirty || saving ? "start_needs_save" : !routeSettled(route) || !directState.observation_id ? "start_waiting_route" :
         directSources.error ? "start_input_unavailable" : busy ? "start_running" : null;
     const savedPaths: SavedDirectVoice = directState.settings || {};
     // What the form cannot run without and is not set yet (#1230): the runtime and the model (RVC)
@@ -226,7 +227,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                 What DirectML offers stays in one sentence; what it needs is that sentence's hint (#614). */}
             {converted && rvc && directmlOffered && !!savedPaths.rvc_runtime && <>
                 <Lead text={t("voice_ui.rvc_directml_lead")} details={t("voice_ui.rvc_directml_details")} />
-                <VcRuntimeSetup engine={DIRECTML_RUNTIME} disabled={busy || saving} />
+                <VcRuntimeSetup engine={directmlRuntime} disabled={busy || saving} />
             </>}
             {converted && <Fold size="link" className={styles.more} summary={t("speech_servers.own_model")} data-own-model={rvc ? "rvc" : "seed-vc"}>
                 <fieldset className={styles.fields} aria-busy={saving} {...form.groupProps}>
@@ -307,7 +308,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             <label>{t("voice.vc_rvc_device")}
                 <Select aria-label={t("voice.vc_rvc_device")} value={draft.rvc_device} disabled={busy}
                     onChange={e => setDraft({ ...draft, rvc_device: e.target.value })}>
-                    {rvcDevices(directmlOffered, draft.rvc_device).map(device => <SelectOption key={device} value={device}>{t(`voice.vc_rvc_device_${device}`)}</SelectOption>)}
+                    {rvcDevices(!!directmlOffered, draft.rvc_device).map(device => <SelectOption key={device} value={device}>{t(`voice.vc_rvc_device_${device}`)}</SelectOption>)}
                 </Select>
             </label>
             <label>{t("voice.vc_rvc_threads")}

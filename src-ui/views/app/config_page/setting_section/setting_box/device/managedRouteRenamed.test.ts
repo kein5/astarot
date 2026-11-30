@@ -3,6 +3,7 @@ import { test } from "vitest";
 import { readFileSync } from "node:fs";
 import { readLocale, localeAt, textAt } from "../../../../../../logics/test/locales.ts";
 import { hooks, loadModule, nodesIn, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
+import * as routeState from "../../../../../../logics/voice/routeState.ts";
 
 // ADR-014, 2.8: the Linux virtual microphone took its ASTAROT name. The core made the user's
 // managed route again under it, so VRChat has to be pointed at the new microphone once. The
@@ -44,14 +45,14 @@ test("the route's close, mute and unmute are the kit's plain buttons and send th
         const { VoiceRouteControls } = await loadModule<typeof import("./VoiceRouteSettings.tsx")>(new URL("./VoiceRouteSettings.tsx", import.meta.url), runtime, {
             "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key}:${JSON.stringify(values)}` : key, i18n: { language: "en" } }) },
             "../../../../../../logics/voice/useVoice": { useVoice: () => ({ route, error: null, send: (endpoint: string) => sent.push(endpoint) }) },
-            "../../../../../../logics/voice/routeState": { usesOutputDevice: () => false },
+            "../../../../../../logics/voice/routeState": { ...routeState, usesOutputDevice: () => false },
             "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => null },
             "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
             "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
             "../_components/lead/Lead": { Lead: "lead" },
             "../_components/form_row/FormRow": { FormRow: "row" },
             "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
-            "../../../../../../logics/voice/voiceErrorText.ts": { voiceErrorText: () => "" },
+            "../../../../../../logics/errors/errorText.ts": { voiceErrorText: () => "" },
         });
         const tree = runtime.render(VoiceRouteControls);
         const buttons = nodesIn(tree).filter(node => node.type === kitStandIns.Button);
@@ -59,7 +60,7 @@ test("the route's close, mute and unmute are the kit's plain buttons and send th
         const notice = nodesIn(tree).find(node => node.type === "p" && node.props.children === "voice_ui.managed_route_renamed");
         return { buttons, sent, row, notice };
     };
-    const muted = await draw({ managed: true, notice: "managed_route_renamed", ready: true, pending: false, requested_muted: true });
+    const muted = await draw({ managed: true, notice: "managed_route_renamed", phase: "muted", ready: true, pending: false, requested_muted: true });
     assert.deepEqual(muted.buttons.map(button => [button.props.tone, button.props.children, button.props.disabled]),
         [[undefined, "common.close_button_label", undefined], [undefined, "voice.mute", undefined], [undefined, "voice.resume", false]]);
     // The notice says why it is there, and the mute row says what it silences on this route.
@@ -68,13 +69,45 @@ test("the route's close, mute and unmute are the kit's plain buttons and send th
         ["voice_ui.mute_row", 'voice_ui.mute_row_description:{"scope":"voice.mute_scope_managed"}']);
     for (const button of muted.buttons) button.props.onClick();
     assert.deepEqual(muted.sent, ["/set/disable/managed_route_rename_notice", "/run/mute_voice", "/run/resume_voice"]);
-    const unmuted = await draw({ ready: true, pending: false, requested_muted: false });
+    const unmuted = await draw({ phase: "open", ready: true, pending: false, requested_muted: false });
     assert.equal(unmuted.notice, undefined);
     assert.equal(unmuted.row?.props.description, 'voice_ui.mute_row_description:{"scope":"voice.mute_scope_external"}');
     assert.equal((await draw({ covers_direct: true })).row?.props.description, 'voice_ui.mute_row_description:{"scope":"voice.mute_scope_device"}');
     assert.deepEqual(unmuted.buttons.map(button => [button.props.children, button.props.disabled]), [["voice.mute", undefined], ["voice.resume", true]]);
-    for (const route of [{ ready: false, requested_muted: true }, { ready: true, pending: true, requested_muted: true }]) {
+    for (const route of [{ phase: "unavailable", ready: false, requested_muted: true }, { phase: "confirming", ready: true, pending: true, requested_muted: true }]) {
         assert.equal((await draw(route)).buttons[1].props.disabled, true);
+    }
+});
+
+// The readout under the mute row reads the route's phase (#1670): a failure, the wait for a
+// confirmation and, once the route has settled, what the gate itself reports.
+test("the route's readout reads the phase, and the gate's own state once the route has settled", async () => {
+    const readout = async (route: Record<string, unknown>) => {
+        const runtime = hooks();
+        const { VoiceRouteControls } = await loadModule<typeof import("./VoiceRouteSettings.tsx")>(new URL("./VoiceRouteSettings.tsx", import.meta.url), runtime, {
+            "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "en", exists: () => false } }) },
+            "../../../../../../logics/voice/useVoice": { useVoice: () => ({ route, error: null, send: () => undefined }) },
+            "../../../../../../logics/voice/routeState": { ...routeState, usesOutputDevice: () => false },
+            "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => null },
+            "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
+            "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+            "../_components/lead/Lead": { Lead: "lead" },
+            "../_components/form_row/FormRow": { FormRow: "row" },
+            "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
+            "../../../../../../logics/errors/errorText.ts": { voiceErrorText: () => "" },
+        });
+        const nodes = nodesIn(runtime.render(VoiceRouteControls));
+        const box = nodes.find(node => node.type === "readout");
+        const line = nodesIn(box).find(node => node.type === "p");
+        return [box?.props.tone, line?.props.children];
+    };
+    assert.deepEqual(await readout({ phase: "muted", observed_muted: true }), ["warning", "voice.gate_muted"]);
+    assert.deepEqual(await readout({ phase: "open", observed_muted: false, covers_direct: true }), ["active", "voice.gate_open_device"]);
+    assert.deepEqual(await readout({ phase: "confirming", observed_muted: true }), ["neutral", "voice.gate_pending"]);
+    assert.deepEqual(await readout({ phase: "confirming", preparing: true }), ["neutral", "voice.preparing_microphone"]);
+    for (const phase of ["faulted", "unavailable"]) assert.deepEqual(await readout({ phase, observed_muted: true }), ["failed", "voice.gate_error"], phase);
+    for (const route of [{ phase: "closed", observed_muted: true }, { phase: "muted" }, {}]) {
+        assert.deepEqual(await readout(route), ["neutral", "voice.gate_unknown"], JSON.stringify(route));
     }
 });
 
@@ -89,14 +122,14 @@ test("the route is chosen with the kit's Select, which offers the managed route 
             "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "en" } }) },
             "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: form.draft, directState, directPending: false, error: null,
                 updateError: () => {}, send: () => {} }) },
-            "../../../../../../logics/voice/routeState": { usesOutputDevice: () => outputDevice },
+            "../../../../../../logics/voice/routeState": { ...routeState, usesOutputDevice: () => outputDevice },
             "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => form },
             "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
             "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
             "../_components/lead/Lead": { Lead: "lead" },
             "../_components/form_row/FormRow": { FormRow: "row" },
             "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
-            "../../../../../../logics/voice/voiceErrorText.ts": { voiceErrorText: () => "" },
+            "../../../../../../logics/errors/errorText.ts": { voiceErrorText: () => "" },
         });
         const tree = runtime.render(VoiceRouteSettings, {});
         const select = nodesIn(tree).find(node => node.type === kitStandIns.Select);
@@ -135,14 +168,14 @@ const loadRoute = async (voice: Record<string, unknown>, voiceErrorText: (...arg
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key}:${JSON.stringify(values)}` : key,
             i18n: { language: "en", exists: (key: string) => key.startsWith("voice_setup_errors.") } }) },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ route: {}, error: null, send: () => {}, ...voice }) },
-        "../../../../../../logics/voice/routeState": { usesOutputDevice: () => false },
+        "../../../../../../logics/voice/routeState": { ...routeState, usesOutputDevice: () => false },
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => null },
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
-        "../../../../../../logics/voice/voiceErrorText.ts": { voiceErrorText },
+        "../../../../../../logics/errors/errorText.ts": { voiceErrorText },
     });
     return { runtime, module };
 };
@@ -166,15 +199,15 @@ test("the route summary says the route in use, or that it is loading, and opens 
 // to read back, so it says what was asked, not "confirmed".
 test("the route's readout says what its gate is doing, in a tone of the same", async () => {
     const cases: [Record<string, unknown>, string, string][] = [
-        [{ preparing: true, ready: true, observed_muted: false }, "neutral", "voice.preparing_microphone"],
-        [{ error: "managed_setup_failed", ready: true, observed_muted: false }, "failed", "voice.gate_error"],
-        [{ pending: true, ready: true, observed_muted: false }, "neutral", "voice.gate_pending"],
-        [{ ready: false, observed_muted: false }, "neutral", "voice.gate_unknown"],
-        [{ ready: true, observed_muted: null }, "neutral", "voice.gate_unknown"],
-        [{ ready: true, observed_muted: true }, "warning", "voice.gate_muted"],
-        [{ ready: true, observed_muted: false }, "active", "voice.gate_open"],
-        [{ ready: true, observed_muted: true, covers_direct: true }, "warning", "voice.gate_muted_device"],
-        [{ ready: true, observed_muted: false, covers_direct: true }, "active", "voice.gate_open_device"],
+        [{ preparing: true, phase: "open", observed_muted: false }, "neutral", "voice.preparing_microphone"],
+        [{ error: "managed_setup_failed", phase: "faulted", observed_muted: false }, "failed", "voice.gate_error"],
+        [{ phase: "confirming", observed_muted: false }, "neutral", "voice.gate_pending"],
+        [{ phase: "closed", observed_muted: false }, "neutral", "voice.gate_unknown"],
+        [{ phase: "open", observed_muted: null }, "neutral", "voice.gate_unknown"],
+        [{ phase: "muted", observed_muted: true }, "warning", "voice.gate_muted"],
+        [{ phase: "open", observed_muted: false }, "active", "voice.gate_open"],
+        [{ phase: "muted", observed_muted: true, covers_direct: true }, "warning", "voice.gate_muted_device"],
+        [{ phase: "open", observed_muted: false, covers_direct: true }, "active", "voice.gate_open_device"],
     ];
     for (const [route, tone, words] of cases) {
         const { runtime, module } = await loadRoute({ route });
@@ -210,14 +243,14 @@ test("saved voice settings that name no route choose none in the list", async ()
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "en" } }) },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: form.draft, directState: { observation_id: "o-1" }, directPending: false,
             route: {}, error: null, updateError: () => {}, send: () => {} }) },
-        "../../../../../../logics/voice/routeState": { usesOutputDevice: () => false },
+        "../../../../../../logics/voice/routeState": { ...routeState, usesOutputDevice: () => false },
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => form },
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
-        "../../../../../../logics/voice/voiceErrorText.ts": { voiceErrorText: () => "" },
+        "../../../../../../logics/errors/errorText.ts": { voiceErrorText: () => "" },
     });
     const tree = runtime.render(VoiceRouteSettings, {});
     const select = nodesIn(tree).find(node => node.type === kitStandIns.Select);

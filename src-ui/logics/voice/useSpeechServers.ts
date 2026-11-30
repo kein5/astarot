@@ -9,7 +9,7 @@ import type { SpeechServerProfile } from "../catalog/index.ts";
 // The speech server replies of the core, as far as this hook reads them. They are not checked
 // here, but for the state rows below; the settings pages read the other fields.
 
-// The catalog's (logics/catalog/modelKinds.ts).
+// The catalog's (logics/catalog/speechServers.ts).
 export type SpeechProfile = SpeechServerProfile;
 // A server the state lists: one for each settings profile, and Listening's own recognition server
 // (#1242), which runs the asr profile's settings with Listening's model and has no profile of its own.
@@ -32,6 +32,7 @@ export interface SpeechServerProfileSettings extends AsrProfile {
 
 // /get/data/speech_server_settings: one profile for each server.
 export interface SpeechServerSettings {
+    readonly profile_order: readonly SpeechProfile[];
     readonly profiles: Readonly<Record<SpeechProfile, SpeechServerProfileSettings>>;
     readonly [key: string]: unknown;
 }

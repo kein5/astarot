@@ -45,6 +45,10 @@ pub trait VoicePlatform: Send + Sync {
     fn voicevox_worker(&self, _app_dir: &Path) -> Option<PathBuf> {
         None
     }
+    /// How in-app VOICEVOX starts its worker: the owned child processes of the app.
+    fn voicevox_launcher(&self) -> Arc<dyn astarot_tts::in_app_voicevox::Launcher> {
+        Arc::new(astarot_tts::in_app_voicevox::OwnedLauncher)
+    }
     /// How the worker's runtime is downloaded.
     fn runtime_transport(&self) -> Arc<dyn Transport>;
     fn nvidia_driver(&self) -> bool;

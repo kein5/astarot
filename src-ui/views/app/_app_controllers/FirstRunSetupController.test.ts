@@ -16,9 +16,13 @@ import * as catalogLogic from "../../../logics/voice/modelCatalog.ts";
 import * as licenseLogic from "../../../logics/configs/ctranslate2License.ts";
 import * as warningLogic from "../../../logics/voice/modelHardwareWarning.ts";
 import * as runsLogic from "../../../logics/setup/setupRuns.ts";
+import * as usesLogic from "../../../logics/setup/setupUses.ts";
+import { CORE_MODEL_KINDS } from "../../../logics/test/coreAnswers.ts";
 
 const CATALOG = {
     catalog_version: "2026-11-16.3",
+    // The kinds the core sends (#1579): which models are voices of text to speech.
+    kinds: CORE_MODEL_KINDS,
     models: [
         { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", provider: "Reazon Research / sakasegawa",
             license: "Apache-2.0", licenses: ["https://example.invalid/card"], total_bytes: 660910656,
@@ -47,6 +51,9 @@ const NO_TRANSLATION = { ...CATALOG, models: CATALOG.models.filter(model => mode
 // A world the dialog reads: the saved settings, the download state and what it sent.
 interface World {
     notice: boolean;
+    // It still opens by itself once (a new install, #1572), and the step it shows.
+    autoOpen: boolean;
+    step: "uses" | "prepare";
     settled: boolean;
     opened: boolean;
     telemetryPending: boolean;
@@ -95,7 +102,7 @@ interface World {
 }
 
 function world(values: Partial<World> = {}): World {
-    return { notice: true, settled: false, opened: true, telemetryPending: false,
+    return { notice: true, autoOpen: false, step: "prepare", settled: false, opened: true, telemetryPending: false,
         engine: null, server: "external", paths: { model: "", vad_model: "" }, catalog: CATALOG, jobs: {},
         downloadError: null, realtimeError: null, sent: [], calls: [],
         mic: "Microphone (USB)", vrchat: "found", cables: [], needs: [], weight: "m2m100_418M-ct2-int8", downloaded: [], speech: { japanese: { model: "" }, multilingual: { model: "" } }, hardware: { phase: "unknown", devices: [] }, leads: [], ...values };
@@ -152,9 +159,11 @@ async function setup(context: TestContext, w = world()) {
         "../../../logics/configs/ctranslate2License": licenseLogic,
         "../../../logics/voice/modelHardwareWarning": warningLogic,
         "../../../logics/setup/useSetupLeads": { useSetupLeads: () => ({ leads: w.leads, lead: (ids: string[]) => { w.leads = [...ids]; }, settle: () => {} }) },
-        "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: w.speech && { profiles: w.speech } }) },
+        "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: w.speech && { profiles: w.speech, profile_order: Object.keys(w.speech) } }) },
         "../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({
-            notice: w.notice, opened: w.opened, settled: w.settled,
+            notice: w.notice, autoOpen: w.autoOpen, opened: w.opened, step: w.step, settled: w.settled,
+            openByItself: () => { w.calls.push("opened by itself"); w.autoOpen = false; w.opened = true; w.step = "uses"; },
+            showStep: (step: "uses" | "prepare") => { w.calls.push(["step", step]); w.step = step; },
             dismissNotice: () => { w.calls.push("dismiss"); w.notice = false; },
             closeSetup: () => { w.calls.push("close"); w.opened = false; w.settled = true; },
             markSettled: () => { w.settled = true; } }) },
@@ -163,6 +172,10 @@ async function setup(context: TestContext, w = world()) {
             return { state, engine: w.engine, server: w.server, paths: w.paths };
         } },
         "../../../logics/setup/firstRunSetup.ts": logic,
+        "../../../logics/setup/setupUses.ts": usesLogic,
+        // The usage data notice (#1572): settled once it is not pending.
+        "./TelemetryNoticeController": { useTelemetryNoticeSettled: () => !w.telemetryPending },
+        "./FirstRunUsesStep": { FirstRunUsesStep: "uses-step" },
         "../config_page/setting_section/setting_box/_components/fold/Fold": { Fold: "fold" },
         "../config_page/setting_section/setting_box/_components/hint/Hint": { Hint: "hint" },
         // A button to a settings page names the page and what is done there (#537).
@@ -200,16 +213,80 @@ async function setup(context: TestContext, w = world()) {
     return { render, button, buttons, part, modelPart, start, consentPart, startButton, canBegin, consent, begin };
 }
 
-// #935: it never opens by itself, not even pending with the recognition needing it, after the
-// other notices; the first screen's line to it stands out instead (EmptyState).
-test("it never opens by itself; it opens from the first screen whatever the notice says", async context => {
-    // #936: nor with only the translation's model left.
+// #1572 (★6 (a), revising #935): on a new install it opens by itself once, after the usage data
+// notice, on its first step. Otherwise it never opens by itself; it opens from the first screen.
+test("it opens by itself once on a new install, after the usage data notice; otherwise from the first screen", async context => {
+    // #936: not with only the translation's model left either.
     const ready = { engine: "SpeechCpp", server: "bundled", paths: { model: "/m/a.gguf", vad_model: "/m/v.gguf" } };
     const translationLeft = { ...ready, needs: [{ id: "translation", action: "review", weight: { id: "m2m100_418M-ct2-int8" } }] };
     for (const values of [{}, { telemetryPending: true }, { engine: "Deepgram" }, { notice: false }, translationLeft])
         assert.equal((await setup(context, world({ ...values, opened: false }))).render(), null, JSON.stringify(values));
     assert.notEqual((await setup(context, world({ opened: true }))).render(), null);
     assert.notEqual((await setup(context, world({ notice: false, opened: true }))).render(), null);
+    // A new install: it waits while the usage data notice is shown, and does not settle, so the
+    // virtual microphone guide waits for it too.
+    const w = world({ autoOpen: true, opened: false, telemetryPending: true });
+    const s = await setup(context, w);
+    assert.equal(s.render(), null);
+    assert.deepEqual([w.calls.includes("opened by itself"), w.settled], [false, false]);
+    // The notice answered or put away: it opens by itself, on the uses.
+    w.telemetryPending = false;
+    const tree = s.render();
+    assert.ok(tree);
+    assert.deepEqual([w.calls.filter(call => call === "opened by itself").length, w.step, w.autoOpen], [1, "uses", false]);
+    assert.equal(w.settled, false, "the guide waits until it is put away");
+});
+
+// #1572: the first step asks the UI language, where the app is used and what for; "Next" goes on
+// to what those uses need, and "Later" puts the setup away with the choices as they are.
+test("it opens on the uses; Next goes on to the preparation, Later puts it away", async context => {
+    const w = world({ step: "uses" });
+    const s = await setup(context, w);
+    let tree = s.render();
+    const step = findIn(tree, node => node.type === "uses-step", "uses-step");
+    assert.equal(find(tree, node => componentName(node) === "Findings"), null, "nothing is prepared on the first step");
+    step.props.onNext();
+    assert.deepEqual(w.calls.at(-1), ["step", "prepare"]);
+    tree = s.render();
+    assert.ok(s.part(tree, "Findings"));
+    const later = await setup(context, world({ step: "uses" }));
+    findIn(later.render(), node => node.type === "uses-step", "uses-step").props.onLater();
+    assert.equal(later.render(), null);
+});
+
+// #1572 (3.2): what the setup looks for and offers follows the uses chosen.
+test("the findings and the choices follow the uses chosen", async context => {
+    const rowsFor = async (presets: string[] | null, values: Partial<World> = {}) => {
+        const s = await setup(context, world({ presets, cables: [], ...values }));
+        const tree = s.render();
+        const rows = nodesIn(draw(s.part(tree, "Findings"))).filter(isFinding).map(node => node.props.id);
+        return { s, tree, rows };
+    };
+    // Everything, or nothing known: every row, as before.
+    assert.deepEqual((await rowsFor(null)).rows.sort(), ["mic", "recognition", "translation", "virtual_mic", "vrchat"]);
+    // Silent: no microphone, the virtual cable for text to speech; text to speech starts at its
+    // recommended model (the download waits for the consent), translation at "do not install".
+    const silent = await rowsFor(["nonverbal"]);
+    assert.deepEqual(silent.rows.sort(), ["recognition", "virtual_mic", "vrchat"]);
+    assert.equal(silent.s.modelPart(silent.tree, "speech").props.offer?.weight, "irodori-v41-f16");
+    assert.equal(silent.s.modelPart(silent.tree, "speech").props.offer?.entry?.id, "irodori-v41-f16");
+    // The PC known to lack the GPU it needs: not chosen for the user.
+    const noGpu = await rowsFor(["nonverbal"], { hardware: { phase: "ready", devices: [], gpu: false, gpus: [] } });
+    const speech = find(noGpu.tree, node => componentName(node) === "ModelSetup" && node.props.words === "speech");
+    assert.ok(!speech || speech.props.offer === null);
+    // The voice changer alone: the microphone and the cable; no recognition, translation or VRChat,
+    // and nothing chosen to download for them; its page is pointed to.
+    const voice = await rowsFor(["voice_changer"], { needs: [{ id: "translation", action: "review", weight: { id: "m2m100_418M-ct2-int8" } }] });
+    assert.deepEqual(voice.rows.sort(), ["mic", "virtual_mic"]);
+    assert.equal(find(voice.tree, node => componentName(node) === "StartPreparation"), null, "no download is chosen for it");
+    assert.equal(voice.s.modelPart(voice.tree, "translation").props.offer, null);
+    assert.ok(find(voice.tree, node => componentName(node) === "PagePart" && node.props.words === "rvc"));
+    assert.equal(find(voice.tree, node => componentName(node) === "PagePart" && node.props.words === "ocr"), null);
+    // Captions and reading support: Listening only, chat reading's page pointed to.
+    const captions = await rowsFor(["accessibility"]);
+    assert.deepEqual(captions.rows.sort(), ["recognition"]);
+    assert.ok(find(captions.tree, node => componentName(node) === "PagePart" && node.props.words === "ocr"));
+    assert.equal(captions.s.part(captions.tree, "Findings").props.missing ?? "speaker", "speaker");
 });
 
 test("once its state is known it settles, so the virtual microphone guide may open", async context => {
@@ -1079,7 +1156,13 @@ test("a setup that ends says once which switch to turn on, for the inputs in use
         const w = world({ presets: presets === null ? null : [...presets], engine: "SpeechCpp", server: "bundled", paths: { model: "/m.gguf", vad_model: "/v.gguf" } });
         const s = await setup(context, w), local = hooks();
         context.onTestFinished(() => local.unmount());
-        const tree = s.render();
+        let tree = s.render();
+        // With the silent use, text to speech starts at its recommended model (#1572); it is put
+        // back to "do not install" here, so that the setup is at its end as with the other uses.
+        if (presets?.[0] === "nonverbal") {
+            choiceIn(drawWith(local, s.modelPart(tree, "speech")))[0].props.onChange("skip");
+            tree = s.render();
+        }
         const finished = nodesIn(tree).find(node => [node.props?.children].flat().includes("first_run_setup.recognition.finished"));
         assert.ok(finished, key);
         assert.deepEqual([finished.props.children].flat(), ["first_run_setup.recognition.finished"], `${key}: said once, below`);

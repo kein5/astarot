@@ -7,7 +7,6 @@ import * as rvcStartOptions from "../voice/rvcStartOptions.ts";
 import * as stopShapes from "../voice/stopVoice.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
 import * as voiceAuditionShapes from "../voice/voiceAudition.ts";
-import * as voiceErrorText from "../voice/voiceErrorText.ts";
 
 // The voice switches, the stop and the mute as the logic works them out (useVoiceControls.ts,
 // #1329), on the voice domains of the test's store. What they send goes to `send` (each request
@@ -17,7 +16,7 @@ export interface VoiceControlsWorld {
     sessionRegistry: { backend_subprocess: unknown; backend_stopped?: boolean };
     send?: (endpoint: string, data?: unknown) => unknown;
     notices?: (message: string) => void;
-    // Which of i18next's keys exist (voiceErrorText.ts reads a code's own sentence only then).
+    // Which of i18next's keys exist (voiceErrorText in errors/errorText.ts reads a code's own sentence only then).
     exists?: (key: string) => boolean;
 }
 
@@ -46,7 +45,7 @@ export const loadVoiceControls = async (runtime: HookRuntime, world: VoiceContro
         "@store": { sessionRegistry: world.sessionRegistry },
         "../common/useNotificationStatus.ts": { notices: { error: (message: string) => world.notices?.(message) } },
         "./useVoice.ts": voice, "./useVoiceAudition.ts": audition, "./useVirtualMic.ts": mic, "./useStopVoice.ts": stop,
-        "./stopVoice.ts": stopShapes, "./routeState.ts": routeState, "./rvcStartOptions.ts": rvcStartOptions, "./voiceErrorText.ts": voiceErrorText,
+        "./stopVoice.ts": stopShapes, "./routeState.ts": routeState, "./rvcStartOptions.ts": rvcStartOptions,
     });
     // The modules, for a view that reads them as well, and their domains, for the test to set.
     return { controls, voiceModule: voice, voice: voice.voice, audition: audition.voiceAudition, mic: mic.virtualMic, stop: stop.stopVoice };

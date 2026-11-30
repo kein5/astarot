@@ -1,12 +1,9 @@
 import { FEATURE_SWITCH_IDS } from "../../catalog/index.ts";
 import { SWITCH_BLOCK_ACTIONS, SWITCH_BLOCK_REASONS } from "../../main/switchBlocks.ts";
 import type { FeatureReadiness } from "../../main/switchBlocks.ts";
-import { codec, isRecord, listOf, object } from "./decode.ts";
+import { codec, isRecord, listOf, object, oneOf } from "./decode.ts";
 import type { Check } from "./decode.ts";
 
-// One of a fixed list of words.
-const oneOf = (words: readonly string[], what: string): Check => (value, at) =>
-    typeof value === "string" && words.includes(value) ? null : `${at} is not ${what}`;
 const reason = oneOf(SWITCH_BLOCK_REASONS, "a reason a switch is held off for");
 const action = oneOf(SWITCH_BLOCK_ACTIONS, "a place that provides what a switch needs");
 

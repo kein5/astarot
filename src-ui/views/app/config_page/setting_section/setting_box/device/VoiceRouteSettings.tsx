@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useI18n } from "@useI18n";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
-import { usesOutputDevice } from "../../../../../../logics/voice/routeState";
+import { resumeAllowed, routeFailed, routePhase, routeSettled, usesOutputDevice } from "../../../../../../logics/voice/routeState";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
@@ -10,7 +10,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton } from "../_components/page_pointer/PagePointer";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption } from "../../../../../kit/index.ts";
@@ -38,6 +38,9 @@ export const VoiceRouteControls = () => {
     // The Linux virtual microphone has a new name (ADR-014, 2.8): VRChat has to be pointed at it
     // once. The core keeps the notice until it is closed here.
     const renamed = !!route.managed && route.notice === "managed_route_renamed";
+    // What the readout says, from the route's phase: preparing the microphone and the gate's own
+    // reading (observed_muted) are what the phase does not hold.
+    const failed = routeFailed(route), known = routeSettled(route) && route.observed_muted != null;
     return <>
         {renamed && <div role="status">
             <p>{t("voice_ui.managed_route_renamed")}</p>
@@ -46,11 +49,11 @@ export const VoiceRouteControls = () => {
         <FormRow group label={t("voice_ui.mute_row")} description={t("voice_ui.mute_row_description", { scope: t(route.managed ? "voice.mute_scope_managed" : route.covers_direct ? "voice.mute_scope_device" : "voice.mute_scope_external") })}>
             {/* The kit's plain Buttons; the form's rules for its own buttons leave them alone (VoiceSettings.css.ts). */}
             <Button onClick={() => send("/run/mute_voice")}>{t("voice.mute")}</Button>
-            <Button disabled={!route.ready || !!route.pending || !route.requested_muted} onClick={() => send("/run/resume_voice")}>{t("voice.resume")}</Button>
+            <Button disabled={!resumeAllowed(route)} onClick={() => send("/run/resume_voice")}>{t("voice.resume")}</Button>
         </FormRow>
-        <EnvReadout tone={route.error ? "failed" : route.preparing || route.pending || !route.ready || route.observed_muted == null ? "neutral" : route.observed_muted ? "warning" : "active"}>
+        <EnvReadout tone={failed ? "failed" : route.preparing || !known ? "neutral" : route.observed_muted ? "warning" : "active"}>
             {/* A device route has no OS gate to read back, so it cannot say "confirmed". */}
-            <p>{t(route.preparing ? "voice.preparing_microphone" : route.error ? "voice.gate_error" : route.pending ? "voice.gate_pending" : !route.ready || route.observed_muted == null ? "voice.gate_unknown" :
+            <p>{t(route.preparing ? "voice.preparing_microphone" : failed ? "voice.gate_error" : routePhase(route) === "confirming" ? "voice.gate_pending" : !known ? "voice.gate_unknown" :
                 `voice.gate_${route.observed_muted ? "muted" : "open"}${route.covers_direct ? "_device" : ""}`)}</p>
         </EnvReadout>
         {/* The route's own codes (managed_setup_*) first, then the voice requests' (#460). */}

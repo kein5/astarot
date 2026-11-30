@@ -4,8 +4,9 @@ import { mergeTrace } from "./ioFlow.ts";
 import type { IoFlow, TraceCandidate } from "./ioFlow.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
-// The map as /get/data/io_flow sends it. Only the two lanes are checked, as before; the panel
-// reads their fields with fallbacks.
+// The map as /get/data/io_flow sends it, held to its shape where it comes in
+// (logics/ipc/codecs/ioFlow.ts). The core sends null while it has no voice to describe; the panel
+// keeps the map it has.
 const hasBothLanes = (result: unknown): result is IoFlow => typeof result === "object" && result !== null
     && "voice" in result && !!result.voice && "chat" in result && !!result.chat;
 

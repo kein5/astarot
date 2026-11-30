@@ -110,6 +110,8 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
             setRun(previous => previous && { ...previous, phase: "failed", failure: { step: action.step, code: action.code } });
             return;
         }
+        /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
+           with the same key; the app runs it once per key. */
         if (sent.current.has(key)) return;
         sent.current.add(key);
         if (action.kind === "start") {
@@ -162,6 +164,8 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
         if (!action || action.kind === "wait") return;
         if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
         if (action.kind === "failed") { setRun(previous => previous && { ...previous, phase: "failed", failure: action.code }); return; }
+        /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
+           with the same key; the app runs it once per key. */
         if (sent.current.has(key)) return;
         sent.current.add(key);
         if (action.kind === "switch") {

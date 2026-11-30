@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { componentName, draw, drawWith, findIn, hooks, loadModule, nodesIn, setRef, stubGlobals } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
@@ -19,7 +19,7 @@ type Layout = typeof LAYOUT;
 const VrLauncher = () => null, VrLogWindow = () => null, VrPopupWindow = () => null, VrToolbar = () => null, VrTooltip = () => null;
 const UiLanguageController = () => null, FontFamilyController = () => null, ThemeController = () => null;
 
-class Channel { onmessage: (message: Readonly<Record<string, unknown>>) => void = () => {}; }
+class Channel { onmessage: (message: unknown) => void = () => {}; }
 
 async function panel(context: TestContext, { layout = LAYOUT, configOpen = false }: { layout?: Layout; configOpen?: unknown } = {}) {
     const runtime = hooks();
@@ -288,6 +288,8 @@ test("the VR laser's position, forwarded by the main window, marks what it point
     assert.ok(listener);
     listener({ payload: { x: 10, y: 20 } });
     listener({ payload: null });
+    // A position of another shape is passed over: the pointer stays where it was (#1334).
+    for (const payload of [{ x: "10", y: 20 }, { x: 10 }, "x", undefined]) listener({ payload });
     assert.deepEqual(view.tracked[0].pointers, [{ x: 10, y: 20 }, null]);
     // Drawn again: nothing starts again.
     drawWith(hoverRuntime, hover);
@@ -314,6 +316,11 @@ async function receiver(view: Panel) {
     return { channel, stop: () => stateRuntime.unmount() };
 }
 const log = (sent: wire.SentLog<unknown> | null, data: unknown[], full = false) => wire.encodeLogUpdate(sent, { data, state: "ok" }, full);
+// A row of the log as the main window keeps it: its id and its texts.
+const row = (id: string) => ({ id, messages: { original: { message: id, transliteration: [] }, translations: [] } });
+// A layout with every window's place.
+const regions = { panel: [0, 0, 1, 1], launcher: [0, 0, 1, 1], popup: [0, 0, 1, 1], toolbar: [0, 0, 1, 1], tooltip: [0, 0, 1, 1] };
+const layoutOf = (tooltip_epoch: number, size: number) => ({ tooltip_epoch, atlas: [size, size], regions });
 
 test("the mirrored state is written to this window's atoms as the main window holds it, in order", async context => {
     const view = await panel(context);
@@ -337,11 +344,11 @@ test("the log arrives whole, then as changes to what was received; a change to s
     await Promise.resolve();
     assert.equal(ready(), 1);
     // A change before the whole log has come is dropped: the whole log is on its way.
-    const x = { id: "x" };
-    const early = log({ seq: 3, rows: [x] }, [x, { id: "y" }]);
+    const x = row("x");
+    const early = log({ seq: 3, rows: [x] }, [x, row("y")]);
     channel.onmessage({ MessageLogs: early.message });
     assert.deepEqual([view.atoms.has("logs-atom"), ready()], [false, 1]);
-    const a = { id: "a" }, b = { id: "b" }, c = { id: "c" };
+    const a = row("a"), b = row("b"), c = row("c");
     const whole = log(null, [a, b]);
     channel.onmessage({ MessageLogs: whole.message });
     assert.deepEqual(view.atoms.get("logs-atom"), { state: "ok", data: [a, b] });
@@ -365,20 +372,47 @@ test("the log arrives whole, then as changes to what was received; a change to s
     assert.equal(ready(), 3);
 });
 
+// #1334: the panel takes the main window's values only in their shape. It has no error page to
+// fall to: a log or a value of another shape leaves what it had, and the log is asked whole again.
+test("a mirrored value of another shape is not taken, and a log of another shape is asked whole again", async context => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = await panel(context);
+    const { channel } = await receiver(view);
+    const ready = () => view.toMain.filter(([name]) => name === "vr-panel-ready").length;
+    view.subscribed();
+    await Promise.resolve();
+    await Promise.resolve();
+    const whole = log(null, [row("a")]);
+    channel.onmessage({ MessageLogs: whole.message });
+    const kept = view.atoms.get("logs-atom");
+    assert.deepEqual(kept, { state: "ok", data: [row("a")] });
+    // No message at all, and an atom state of another shape: nothing is written, nothing throws.
+    for (const payload of [null, "x", { SelectableFontFamilyList: wire.encodeOrdered(null) }]) channel.onmessage(payload);
+    assert.equal(view.atoms.has("fonts-atom"), false);
+    // A whole log whose rows the log window could not draw: kept as it was, and asked for again.
+    const broken = log(whole.sent, [{ id: "b", text: "secret" }], true);
+    channel.onmessage({ MessageLogs: broken.message, SelectableFontFamilyList: wire.encodeOrdered({ state: "ok", data: {} }) });
+    await Promise.resolve();
+    assert.deepEqual([view.atoms.get("logs-atom"), ready()], [kept, 2]);
+    assert.deepEqual(view.atoms.get("fonts-atom"), { state: "ok", data: {} }, "the other names in that message are still written");
+    assert.doesNotMatch(JSON.stringify(errors.mock.calls), /secret/);
+});
+
 test("an older layout never replaces a newer one", async context => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const view = await panel(context);
     const { channel } = await receiver(view);
     const layout = (data: unknown) => ({ VrPanelLayout: wire.encodeOrdered({ state: "ok", data }) });
     const kept = view.atoms.get("layout-atom");
-    channel.onmessage(layout({ tooltip_epoch: 4, atlas: [2, 2] }));
+    channel.onmessage(layout(layoutOf(4, 2)));
     assert.equal(view.atoms.get("layout-atom"), kept);
-    // Values with no layout in them read as the oldest.
+    // Values with no layout in them are not taken (#1334).
     for (const value of [null, "x", { state: "ok" }]) {
         channel.onmessage({ VrPanelLayout: wire.encodeOrdered(value) });
         assert.equal(view.atoms.get("layout-atom"), kept, JSON.stringify(value));
     }
-    channel.onmessage(layout({ tooltip_epoch: 6, atlas: [3, 3] }));
-    assert.deepEqual(view.atoms.get("layout-atom"), { state: "ok", data: { tooltip_epoch: 6, atlas: [3, 3] } });
+    channel.onmessage(layout(layoutOf(6, 3)));
+    assert.deepEqual(view.atoms.get("layout-atom"), { state: "ok", data: layoutOf(6, 3) });
     // The rule is the layout's own: another name is written as it comes.
     channel.onmessage({ SelectableFontFamilyList: wire.encodeOrdered({ state: "ok", data: { tooltip_epoch: 1 } }) });
     assert.deepEqual(view.atoms.get("fonts-atom"), { state: "ok", data: { tooltip_epoch: 1 } });

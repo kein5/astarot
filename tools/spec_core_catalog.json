@@ -812,6 +812,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/overlay_vr_panel_opacity",
       "wait_for_init": false,
       "immediate": false
@@ -4929,7 +4939,12 @@
         "sharevox_speed": "1.0",
         "sharevox_volume": "1.0",
         "sharevox_pitch": "0.0",
-        "sharevox_intonation": "1.0"
+        "sharevox_intonation": "1.0",
+        "voicevox_core_device": "gpu",
+        "voicevox_core_speed": "1.0",
+        "voicevox_core_volume": "1.0",
+        "voicevox_core_pitch": "0.0",
+        "voicevox_core_intonation": "1.0"
       }
     },
     {
@@ -5272,6 +5287,11 @@
     },
     {
       "key": "FIRST_RUN_SETUP_PENDING",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "FIRST_RUN_SETUP_AUTO_OPEN",
       "kind": "saved",
       "default": true
     },

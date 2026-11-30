@@ -135,19 +135,21 @@ test("the side menu groups its pages in the order a conversation uses them, each
     const groups = all(tree, node => node.props?.group?.tabs).map(node => node.props.group);
     // #554 (Q-02, Q-03): four groups with headings; the devices are with the settings set once.
     assert.deepEqual(groups.map(group => [group.id, group.tabs]), [
-        ["conversation", ["translation", "transcription", "vrchat", "vr"]],
-        // Talk AI (#388) is in the voice and reading group; it needs no switch since it graduated.
-        ["voice_and_reading", ["tts", "rvc", "ocr", "talk_ai"]],
+        // Talk AI (#388) ends the conversation's group (#1539); it needs no switch since it graduated.
+        ["conversation", ["translation", "transcription", "vrchat", "vr", "talk_ai"]],
+        ["voice_and_reading", ["tts", "rvc", "ocr"]],
         ["comfort", ["device", "appearance", "hotkeys"]],
         ["app", ["updater", "advanced_settings", "experimental_features", "about_vrct"]],
     ]);
     const tabs = menuTabs(runtime, tree).map(node => node.props.tab_id);
     assert.deepEqual(tabs, groups.flatMap(group => group.tabs));
-    // The saved phrases (#445) join the voice and reading group while their feature is on.
+    // The saved phrases (#445) join the conversation's group, after Talk AI, while their feature is
+    // on (#1539, ★2 (b)).
     menuFeatures = { saved_phrases: true };
     const withPhrases = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
-    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]);
+    assert.deepEqual(withPhrases.find(group => group.id === "conversation")?.tabs, ["translation", "transcription", "vrchat", "vr", "talk_ai", "saved_phrases"]);
+    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr"]);
     tabs.push("saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
@@ -290,11 +292,13 @@ test("speech recognition opens on the engine choice and its two systems; the res
     // APIs with their keys. The word filter, the timing and the realtime captions are set once
     // (#554). The old Whisper models' screen went in 0.6.0 (#288). The page keeps its descriptions
     // out of sight, as hints (#614).
-    assert.deepEqual(order, ["HintDescriptions", "TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "SpeechServers", "EngineGroup", "CloudTranscription_Container",
-        "AdvancedSection", "Mic_Container", "Speaker_Container", "RealtimeASRSettings"]);
+    // Captions and reading support brings who speaks beside Listening's model, and an input the uses
+    // picked do not use has its settings folded behind its name (#1571).
+    assert.deepEqual(order, ["HintDescriptions", "TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "ScopeRevealRow", "SpeechServers", "EngineGroup", "CloudTranscription_Container",
+        "AdvancedSection", "Mic_Container", "OutOfScope", "Mic_Container", "Speaker_Container", "OutOfScope", "Speaker_Container", "RealtimeASRSettings"]);
     // The models and servers start open while speech recognition on the bundled server has no model (#1230).
-    assert.match(page, /<EngineGroup group="speechcpp" inUse=\{!apiInUse\}>\s*<AsrServer \/>[\s\S]*?<SourceModels \/>\s*<SpeechServers profiles=\{\["asr"\]\} needed=\{asrModelsNeeded\} \/>\s*<\/EngineGroup>\s*<EngineGroup group="api">\s*<CloudTranscription_Container \/>\s*<\/EngineGroup>/);
-    assert.match(page, /<AdvancedSection [^>]*>\s*<Mic_Container \/>\s*<Speaker_Container \/>\s*<RealtimeASRSettings \/>\s*<\/AdvancedSection>/);
+    assert.match(page, /<EngineGroup group="speechcpp" inUse=\{!apiInUse\}>\s*<AsrServer \/>[\s\S]*?<SourceModels \/>[\s\S]*?<SpeechServers profiles=\{\["asr"\]\} needed=\{asrModelsNeeded\} \/>\s*<\/EngineGroup>\s*<EngineGroup group="api">\s*<CloudTranscription_Container \/>\s*<\/EngineGroup>/);
+    assert.match(page, /<AdvancedSection [^>]*>\s*\{scope\.micRecognition \? <Mic_Container \/>[\s\S]*?<\/OutOfScope>\}\s*\{scope\.listening \? <Speaker_Container \/>[\s\S]*?<\/OutOfScope>\}\s*<RealtimeASRSettings \/>\s*<\/AdvancedSection>/);
     const section = (name: string) => source.split(`const ${name} = () => {`)[1].split("\n};")[0];
     // The word filter is a list people edit; it stays in sight. The three numbers are folded.
     assert.match(section("Mic_Container"), /<MicWordFilter_Box \/>\s*<TimingFold record=\{currentMicRecordTimeout\.data\} phrase=\{currentMicPhraseTimeout\.data\} queue=\{currentMicMaxWords\.data\}>\s*<MicRecordTimeout_Box \/>\s*<MicPhraseTimeout_Box \/>\s*<MicMaxWords_Box \/>\s*<\/TimingFold>/);
