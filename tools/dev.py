@@ -537,13 +537,16 @@ def setup(args, root):
                 (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
     # The export is a complete transitive set. Owned environments are synced
     # to it exactly; an explicit existing environment only gains packages.
+    # --no-build takes wheels only, as CI does: building a source distribution
+    # would run the package's own scripts. A Python or system that the lock's
+    # wheels do not cover stops here instead of building one.
     method = "install" if args.python else "sync"
     return execute([
         Step("verify Python lock", [sys.executable, str(root / "tools/check_python_lock.py"), str(root / "uv.lock")]),
         Step("locked requirements", [*uv, "export", "--quiet", "--frozen", "--no-header",
             "--no-annotate", "--format", "requirements-txt", "--no-emit-project", *groups,
             "--output-file", requirement]),
-        Step("Python dependencies", [*uv, "pip", method, "--python", python,
+        Step("Python dependencies", [*uv, "pip", method, "--no-build", "--python", python,
             *([] if method == "sync" else ["-r"]), requirement]),
     ], root, dry_run=args.dry_run)
 

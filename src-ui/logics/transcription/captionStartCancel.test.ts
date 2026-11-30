@@ -11,8 +11,8 @@ test("the press sends the source's stop, which does not wait behind the start in
     const realtime = r.domains["./transcription/useRealtimeASR"];
     assert.ok(realtime && typeof realtime.cancelCaptionStart === "function");
     for (const source of ["mic", "speaker"]) realtime.cancelCaptionStart(source);
-    assert.deepEqual(r.calls.filter(({ name }) => name === "ipcClient.sendOrRequest").map(({ args }) => args),
-        [["/run/stop_realtime_asr", { source: "mic" }, undefined], ["/run/stop_realtime_asr", { source: "speaker" }, undefined]]);
+    assert.deepEqual(r.calls.filter(({ name }) => name === "ipcClient.sendCommand").map(({ args }) => args),
+        [["/run/stop_realtime_asr", { source: "mic" }], ["/run/stop_realtime_asr", { source: "speaker" }]]);
 });
 
 test("a start a newer request made stale settles off with no notice and no fix to offer", async () => {

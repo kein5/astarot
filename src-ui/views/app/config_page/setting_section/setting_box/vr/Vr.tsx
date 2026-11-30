@@ -34,8 +34,8 @@ import { OverlayFontFamily } from "./OverlayFontFamily";
 import { SteamVrAutoLaunch } from "./SteamVrAutoLaunch";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
 import type { AtomState } from "@store";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { OverlayLogSettings } from "../../../../../../logics/configs/config_page_setter/settingTypes.ts";
 
 // The steps and limits of an overlay log's sliders (ui_configs.overlay_small_log, the same for both logs).
@@ -165,7 +165,7 @@ export const Vr = () => {
 type OverlaySettingsContainerProps = {
     current_overlay_settings: OverlayLogSettings;
     state: string;
-    setOverlaySettings: (value?: unknown, write?: WriteOptions) => Promise<StdoutResult>;
+    setOverlaySettings: (value: unknown, write: WriteOptions) => Promise<Answer>;
     ui_configs: OverlayLimits;
     default_ui_configs: OverlayLogSettings;
     id: string;

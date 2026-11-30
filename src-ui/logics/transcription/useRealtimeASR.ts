@@ -1,7 +1,7 @@
 import { getDefaultStore } from "jotai";
 import { Atom_MessageLogs, Atom_SwitchStates } from "@store";
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { mergeRealtimeState, pruneRealtimeCaptions } from "./realtimeCaptionState";
 import type { CaptionSource, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
@@ -169,13 +169,16 @@ const updateEndpoints = (value: RealtimeAsrEndpoint | null | undefined) => {
 };
 // Identity and ordering always read the atom store, including within one
 // response batch before React rerenders. Hook closures are not authority.
-// `write`: what a write that waits for its answer says of itself (who says its refusal).
-export const send = async (endpoint: string, data?: unknown, write?: WriteOptions): Promise<SentLine> => {
+// `write`: what a write that waits for its answer says of itself (who says its refusal); it then
+// gets the answer (requestCommand), and a command without it only whether it was sent.
+export function send(endpoint: string, data?: unknown): Promise<boolean>;
+export function send(endpoint: string, data: unknown, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: unknown, write?: WriteOptions): Promise<boolean | Answer> {
     if (endpoint !== "/get/data/realtime_asr_state") updateError(null);
-    const response = await sendOrRequest(endpoint, data, write);
+    const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
     if (response === false) updateError("backend_unavailable");
     return response;
-};
+}
 // Pressing Mic input or Listening while it waits for the bundled server it started stops the start
 // (#1393), as text to speech's OFF does. The switch's own OFF would wait in the core's queue behind
 // the start it is meant to stop (the two share a lock, native/core/src/dispatch.rs), so the press

@@ -8,7 +8,7 @@ import {
     updateStore_ForegroundStatus,
     useStore_ForegroundStatus,
 } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../common/ipcClient.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
 import type { ToggledFeature, ToggledSwitchId } from "../catalog/index.ts";
@@ -121,14 +121,12 @@ export const useMainFunction = () => {
         pendingForegroundStatus,
     } = useStore_ForegroundStatus();
 
-    const { asyncStdoutToPython } = useStdoutToPython();
-
     const windowToChange = () => windowOf(appWindow);
 
     // Every main switch the core turns, by the catalog's id.
     const states = useAtomValue(Atom_SwitchStates);
     const switches: MainSwitches = Object.freeze(Object.fromEntries(TOGGLED_SWITCHES.map(feature =>
-        [feature.id, mainSwitch(feature, states[feature.id], asyncStdoutToPython)]))) as MainSwitches;
+        [feature.id, mainSwitch(feature, states[feature.id], sendCommand)]))) as MainSwitches;
 
     const toggleForeground = async () => {
         if (currentForegroundStatus.state === "pending") return;
@@ -138,7 +136,7 @@ export const useMainFunction = () => {
             await windowToChange().setAlwaysOnTop(is_foreground_enabled);
             updateForegroundStatus(is_foreground_enabled);
             // The window is already changed; the sidecar only remembers it for the next start.
-            asyncStdoutToPython(is_foreground_enabled ? "/set/enable/foreground" : "/set/disable/foreground");
+            void sendCommand(is_foreground_enabled ? "/set/enable/foreground" : "/set/disable/foreground");
         } catch (e) {
             updateForegroundStatus(currentForegroundStatus.data);
             console.error(e);
