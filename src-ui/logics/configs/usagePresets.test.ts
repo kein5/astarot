@@ -5,7 +5,7 @@ import {
     USAGE_PRESETS, USAGE_PRESET_IDS, MAIN_SWITCHES, ALWAYS_SHOWN_TABS,
     pickedPresets, isSwitchShown, isTabShown, togglePreset, usagePresetLabelKey, usagePresetDescKey,
 } from "./usagePresets.ts";
-import { SETTINGS_MENU_TABS } from "./settingsMenu.ts";
+import { SETTINGS_MENU_TABS, isTabAvailable, visibleMenuGroups } from "./settingsMenu.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 
 const root = new URL("../../../", import.meta.url);
@@ -48,7 +48,22 @@ test("the table follows the design: what each preset shows", () => {
     }
     // Design, hotkeys and the app's own pages are in every preset.
     // In the menu's order (the catalog, #1333).
-    assert.deepEqual([...ALWAYS_SHOWN_TABS], ["saved_phrases", "talk_ai", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]);
+    assert.deepEqual([...ALWAYS_SHOWN_TABS], ["talk_ai", "saved_phrases", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]);
+});
+
+// #1539 (U-26): Talk AI is shown for every preset, at the end of the conversation's group. No preset
+// leaves a group whose only page is Talk AI, as "Voice and reading" was with "basic". The menu as the
+// sidebar makes it, with the experimental features off as they start.
+test("no preset leaves a group that holds only Talk AI", () => {
+    const menu = (picked: string[]) => visibleMenuGroups(tab => isTabAvailable(tab, () => false) && isTabShown(picked, tab));
+    for (const id of USAGE_PRESET_IDS) {
+        const groups = menu([id]);
+        const conversation = groups.find(group => group.id === "conversation");
+        assert.equal(conversation?.tabs.at(-1), "talk_ai", id);
+        assert.ok(!groups.some(group => group.tabs.length === 1 && group.tabs[0] === "talk_ai"), id);
+    }
+    assert.deepEqual(menu(["basic"]).map(group => group.id), ["conversation", "comfort", "app"],
+        "with basic, the voice and reading group has no page and is left out");
 });
 
 test("several presets show what any of them shows (Q-09)", () => {

@@ -102,9 +102,9 @@ test("the side menu groups its pages in the order a conversation uses them, each
     const groups = all(tree, node => node.props?.group?.tabs).map(node => node.props.group);
     // #554 (Q-02, Q-03): four groups with headings; the devices are with the settings set once.
     assert.deepEqual(groups.map(group => [group.id, group.tabs]), [
-        ["conversation", ["translation", "transcription", "vrchat", "vr"]],
-        // Talk AI (#388) is in the voice and reading group; it needs no switch since it graduated.
-        ["voice_and_reading", ["tts", "rvc", "ocr", "talk_ai"]],
+        // Talk AI (#388) ends the conversation's group (#1539); it needs no switch since it graduated.
+        ["conversation", ["translation", "transcription", "vrchat", "vr", "talk_ai"]],
+        ["voice_and_reading", ["tts", "rvc", "ocr"]],
         ["comfort", ["device", "appearance", "hotkeys"]],
         ["app", ["updater", "advanced_settings", "experimental_features", "about_vrct"]],
     ]);
@@ -114,7 +114,7 @@ test("the side menu groups its pages in the order a conversation uses them, each
     menuFeatures = { saved_phrases: true };
     const withPhrases = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
-    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases", "talk_ai"]);
+    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases"]);
     tabs.push("saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
