@@ -68,9 +68,14 @@ test.describe("a main switch that waits for its server", () => {
 
         // A press during the wait sends the source's stop, not the switch's own OFF, which would wait
         // behind the start in the core's queue.
+        // These background reads can coincide with the click.
+        const statusReads = new Set([
+            "/get/data/realtime_asr_state", "/get/data/voice_status",
+            "/get/data/voice_route", "/get/data/direct_voice_state",
+        ]);
         await recordSent(page);
         await mic.click();
-        await expect.poll(async () => (await sent(page)).filter(request => request.endpoint !== "/get/data/realtime_asr_state"))
+        await expect.poll(async () => (await sent(page)).filter(request => request.data !== undefined || !statusReads.has(request.endpoint)))
             .toEqual([{ endpoint: "/run/stop_realtime_asr", data: { source: "mic" } }]);
         // The core's answer says nothing waits any more: the line is empty again.
         await expect(mic).not.toHaveAttribute("aria-describedby");
