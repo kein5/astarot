@@ -48,13 +48,15 @@ export const PageLinkButton = ({ tab, action = null, target = null, className = 
 // of a second copy of its fields.
 export interface PagePointerProps {
     label: ReactNode;
+    // What the setting there is now, kept in sight under the label (#1510).
+    status?: ReactNode;
     description?: string;
     tab: string;
     action?: string | null;
     target?: string | null;
 }
 
-export const PagePointer = ({ label, description, tab, action, target = null }: PagePointerProps) =>
-    <FormRow group label={label} description={description} fold={false}>
+export const PagePointer = ({ label, status = null, description, tab, action, target = null }: PagePointerProps) =>
+    <FormRow group label={label} status={status} description={description} fold={false}>
         <PageLinkButton tab={tab} action={action} target={target} />
     </FormRow>;

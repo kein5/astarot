@@ -674,10 +674,20 @@ config_page:
             label: "Realtime captions microphone"
             desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", not to this one."
             action: "Change the microphone"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "Speech recognition listens to: {{device}}"
+            default: "the system default input"
+            missing: "the microphone chosen, which is not connected"
+            unset: "no microphone chosen yet"
         realtime_speaker_pointer:
             label: "Realtime captions listening"
             desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", not to this speaker."
             action: "Change the output"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "Speech recognition listens to: {{device}}"
+            default: "the system default output"
+            missing: "the output chosen, which is not connected"
+            unset: "no output chosen yet"
         mute_sync_action: "Set up mute sync"
         check_volume: "Check volume"
         label_auto_select: "Auto select"
@@ -3581,6 +3591,8 @@ talk_ai:
         talk_output_failed: "The answer could not be played. Check the output device."
         talk_microphone_in_use: "Microphone transcription cannot be used while you talk with Talk AI. Turn it on after the conversation ends."
         talk_microphone_missing: "No microphone was found. Choose one on the Device page of the settings."
+        # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
+        talk_microphone_feedback: "The microphone is the virtual microphone the answer plays into, so Talk AI would hear its own answers. Choose your real microphone on the Device page of the settings, or set \"Where the answer plays\" to \"Your headphones\"."
         talk_microphone_failed: "Your voice could not be captured. Check the microphone on the Device page of the settings."
         talk_playback_overrun: "Playing the answer fell behind, so the conversation stopped."
         talk_audio_worker: "The microphone could not be started."
