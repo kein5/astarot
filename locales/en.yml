@@ -2956,8 +2956,13 @@ telemetry_contents:
 transcription_consent:
     title: "Choose speech recognition"
     cloud_notice: "To use a cloud engine (Groq, OpenAI, Deepgram or your own Whisper server), open the engine settings, register its API key and choose it there. Audio is then sent to that service."
-    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. If the recognition model or the VAD model is missing, review and download them in Settings → Speech recognition (ASR) → Models and servers."
+    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC."
+    # #1365: Local on the bundled server without its models. The setup prepares them, as the
+    # switch's own refusal says (recognition_fix.models_body), and then chooses Local.
+    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. The setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
     speechcpp: "Start transcription with Local (speech.cpp)"
+    # The same words as the greyed switch's step (main_page.feature_settings.recognition_models).
+    get_models: "Get the recommended speech recognition models"
     cancel: "Cancel"
     settings: "Open engine settings"
     selected: "Selected engine: {{engine}}"
