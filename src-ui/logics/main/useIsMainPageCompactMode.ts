@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { getDefaultStore } from "jotai";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { updateStore_IsMainPageCompactMode, useStore_IsMainPageCompactMode, useStore_IsBreakPoint, useStore_IsOpenedTranslatorSelector } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../common/ipcClient.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
 const rail = createDomainStore("mainPageRail", {
@@ -27,7 +27,6 @@ registerReceivers(getDefaultStore(), "isMainPageCompactMode", {
 export const useIsMainPageCompactMode = () => {
     const { currentIsBreakPoint } = useStore_IsBreakPoint();
     const isAutomaticCompact = currentIsBreakPoint.data;
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentIsMainPageCompactMode, updateIsMainPageCompactMode } = useStore_IsMainPageCompactMode();
     const isExpandedWhileNarrow = rail.useValue("expandedWhileNarrow"), setExpandedWhileNarrow = rail.setters.expandedWhileNarrow;
     const isExpandedForList = rail.useValue("expandedForList"), setExpandedForList = rail.setters.expandedForList;
@@ -54,9 +53,9 @@ export const useIsMainPageCompactMode = () => {
             return;
         }
         if (currentIsMainPageCompactMode.data) {
-            asyncStdoutToPython("/set/disable/main_window_sidebar_compact_mode");
+            void sendCommand("/set/disable/main_window_sidebar_compact_mode");
         } else {
-            asyncStdoutToPython("/set/enable/main_window_sidebar_compact_mode");
+            void sendCommand("/set/enable/main_window_sidebar_compact_mode");
         }
     };
 

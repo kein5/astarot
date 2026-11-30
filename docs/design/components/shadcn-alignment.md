@@ -204,7 +204,7 @@ The app: `common_components/tooltip` (it draws its bubble at the end of the page
 
 ### Dialog and AlertDialog components
 
-The app: the native `<dialog>`, opened with `showModal()` (`useConsentDialog.ts`). Its look comes from the `dialog` rules in `VoiceSettings.css.ts` and `LegacyModelDownloadDialog.css.ts`, and `Topbar.tsx`, `Translation.tsx` and `useSettingsDraft.tsx` copy the same look. The quick settings modal (`ModalController.tsx`) is separate. A failed start is a non-modal `<dialog open role="alertdialog">` (`StartupFailedDialog.tsx`).
+The app: the native `<dialog>`, opened with `showModal()` (`useConsentDialog.ts`). Its look comes from the `dialog` rules in `VoiceSettings.css.ts` and `AppDialog.css.ts`, and `Topbar.tsx`, `Translation.tsx` and `useSettingsDraft.tsx` copy the same look. The quick settings modal (`ModalController.tsx`) is separate. A failed start is a non-modal `<dialog open role="alertdialog">` (`StartupFailedDialog.tsx`).
 
 | Aspect | ASTAROT | shadcn/ui | Handling |
 |---|---|---|---|
@@ -664,7 +664,7 @@ VR パネルは px の段で描く別の画面（DESIGN.md「Typography」）な
 
 ### Dialog と AlertDialog
 
-アプリ: ネイティブの `<dialog>` を `showModal()` で開きます（`useConsentDialog.ts`）。見た目は `VoiceSettings.css.ts` と `LegacyModelDownloadDialog.css.ts` の `dialog` の規則で決まり、`Topbar.tsx`、`Translation.tsx`、`useSettingsDraft.tsx` が同じ見た目を写しています。クイック設定のモーダル（`ModalController.tsx`）は別です。起動の失敗は、モーダルでない `<dialog open role="alertdialog">`（`StartupFailedDialog.tsx`）です。
+アプリ: ネイティブの `<dialog>` を `showModal()` で開きます（`useConsentDialog.ts`）。見た目は `VoiceSettings.css.ts` と `AppDialog.css.ts` の `dialog` の規則で決まり、`Topbar.tsx`、`Translation.tsx`、`useSettingsDraft.tsx` が同じ見た目を写しています。クイック設定のモーダル（`ModalController.tsx`）は別です。起動の失敗は、モーダルでない `<dialog open role="alertdialog">`（`StartupFailedDialog.tsx`）です。
 
 | 観点 | ASTAROT | shadcn/ui | 扱い |
 |---|---|---|---|

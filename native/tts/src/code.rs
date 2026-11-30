@@ -72,6 +72,12 @@ codes! {
     TtsEngineQueryFailed = "tts_engine_query_failed";
     TtsEngineSynthesisFailed = "tts_engine_synthesis_failed";
 
+    // In-app VOICEVOX's worker (ADR-019) that could not be started, ended, or did not answer in
+    // time. The worker's own codes (`astarot_voicevox::protocol::codes`) are reported as they are.
+    VoicevoxWorkerFailed = "voicevox_worker_failed";
+    VoicevoxWorkerExited = "voicevox_worker_exited";
+    VoicevoxWorkerStalled = "voicevox_worker_stalled";
+
     // An answer that is not audio the app can play.
     ExpectedPcm = "expected_pcm";
     TruncatedPcm = "truncated_pcm";

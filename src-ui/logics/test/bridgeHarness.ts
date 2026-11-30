@@ -167,7 +167,7 @@ export const loadBridgeRoutes = async (
     const errors = await loadModule<typeof import("../_useBackendErrorHandling.ts")>(new URL("../_useBackendErrorHandling.ts", import.meta.url), runtime, {
         "@logics_common": common, "@logics_main": main, "@logics_configs": configs,
         "@useI18n": { useI18n },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "./common/ipcClient.ts": { sendCommand: send },
         "./ui_configs": { ui_configs: {} }, "./configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
         "./main/translatorLabel": translatorLabel,
         "./transcription/useTranscriptionConsent": transcriptionConsent,
@@ -201,13 +201,13 @@ export const loadBridgeRoutes = async (
     // downloads and the catalogs, as their reads went out after theirs. The speech servers read the
     // voice's status.
     const voice = await loadModule<typeof import("../voice/useVoice.ts")>(new URL("../voice/useVoice.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendOrRequest: send }, "./routeState": routeStateModule, "./pendingVoiceRequest.ts": pendingVoiceRequestModule,
+        "../common/ipcClient.ts": { sendCommand: send }, "./routeState": routeStateModule, "./pendingVoiceRequest.ts": pendingVoiceRequestModule,
     });
     const speech = await loadModule<typeof import("../voice/useSpeechServers.ts")>(new URL("../voice/useSpeechServers.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendOrRequest: send }, "./useVoice.ts": voice,
+        "../common/ipcClient.ts": { sendCommand: send }, "./useVoice.ts": voice,
     });
     const realtime = await loadModule<typeof import("../transcription/useRealtimeASR.ts")>(new URL("../transcription/useRealtimeASR.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendOrRequest: send }, "@store": stores, "./realtimeCaptionState": realtimeCaptionStateModule,
+        "../common/ipcClient.ts": { sendCommand: send }, "@store": stores, "./realtimeCaptionState": realtimeCaptionStateModule,
     });
     const virtualMic = await loadModule<typeof import("../voice/useVirtualMic.ts")>(new URL("../voice/useVirtualMic.ts", import.meta.url), localRuntime, {
         "../common/ipcClient.ts": { sendCommand: send },
@@ -290,11 +290,10 @@ export const loadBridgeRoutes = async (
         "./_useBackendErrorHandling": errors,
         "./configs/config_page_setter/ui_config_setter": settings,
         "./configs/config_page_setter/hotkeys/useHotkeys": hotkeys,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: requests.receive },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
     // The route table the routes run with: the table's own routes, and the receivers the settings and

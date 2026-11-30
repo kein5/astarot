@@ -53,6 +53,9 @@ base64 = { workspace = true }
 # Already locked through tauri-plugin-updater; the AppImage replacement's tests use a folder of
 # their own.
 tempfile = { workspace = true }
+# Already locked through tauri-build; the hexagram's definition (tools/state_machines/tray-hexagram.toml)
+# is read with it and checked against the code (src/companion/machine/conformance.rs).
+toml = { workspace = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "=2.4.1"

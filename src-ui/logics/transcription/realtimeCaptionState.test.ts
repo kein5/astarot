@@ -122,7 +122,7 @@ test("production realtime and message hooks preserve logs on polls and handle ca
         updateStore_MessageLogs(update: (value: MessageLogs) => MessageLogRow[]) { runtime.store.set(Atom_MessageLogs, value => ({ ...value, data: update(value) })); },
     };
     const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
-        "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendOrRequest: async () => true },
+        "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendCommand: async () => true },
     });
     const { useMessage } = await loadModule<typeof import("../common/useMessage.ts")>(new URL("../common/useMessage.ts", import.meta.url), runtime, {
         "@store": storeImports, "../transcription/useRealtimeASR": realtime,

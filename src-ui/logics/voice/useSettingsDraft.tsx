@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent, SetStateAction } from "react";
 import type { TargetHolder } from "../common/targetHolder.ts";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { rebaseDraft } from "./draftRebase";
 import { useSaveMachine } from "../configs/useSaveMachine.ts";
 import type { SaveFailure, SavePhase } from "../configs/saveMachine.ts";
@@ -16,8 +16,9 @@ export type DraftState<T> = T | null | undefined;
 
 // What a write sends: the draft, or with `patch` only its changed top-level fields.
 export type DraftWriteValue<T> = DraftState<T> | Readonly<Record<string, unknown>>;
-// `write`: what the write says of itself, which a form that says its own refusal passes on (#1328).
-export type DraftWrite<T> = (value: DraftWriteValue<T>, write?: WriteOptions) => Promise<StdoutResult> | StdoutResult;
+// `write`: what the write says of itself (AWAIT_ANSWER, or the error policy of a form that says its
+// own refusal, #1328), which the form passes on to the setter, so the setter gives the answer.
+export type DraftWrite<T> = (value: DraftWriteValue<T>, write: WriteOptions) => Promise<Answer> | Answer;
 
 export interface SettingsDraftOptions<T> {
     write?: DraftWrite<T>;

@@ -1,10 +1,10 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { AWAIT_ANSWER, lineOf, requestCommand } from "../../../../../../logics/common/ipcClient.ts";
 import * as styles from "./AdvancedSettings.css.ts";
 import * as voiceStyles from "./VoiceSettings.css.ts";
-import * as dialogStyles from "../_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import { AutoExportMessageLogsContainer } from "../shared_items/SharedItems";
 import { Description } from "../_components/description/Description";
 import { HintDescriptions } from "../_components/hint/Hint";
@@ -24,8 +24,7 @@ import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProble
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 
 import { useCopyToClipboard, useOpenFolder, useNotificationStatus } from "@logics_common";
@@ -50,6 +49,7 @@ import {
 } from "../_components";
 import { _Entry } from "../_components/_atoms/_entry/_Entry";
 import { PathPickButton } from "../_components/path_field/PathField";
+import { PathText } from "../_components/path_text/PathText.tsx";
 
 import OpenFolderSvg from "@images/open_folder.svg?react";
 import CopyThinSvg from "@images/copy_thin.svg?react";
@@ -63,8 +63,8 @@ const fieldValue = (value: unknown): string | number | null | undefined =>
 const fieldText = (value: unknown): string | null | undefined => value === null || value === undefined ? value : String(value);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
-// The backend's answer to a request, when it answered with one (not a bare true or false).
-const answerOf = (response: StdoutResult | undefined) => typeof response === "object" && response !== null ? response : null;
+// The backend's answer to a request, when it answered with one (not false).
+const answerOf = (response: Answer | undefined) => typeof response === "object" && response !== null ? response : null;
 // The error code in a refused answer's result, if it names one.
 const errorCodeOf = (result: unknown): string | undefined =>
     isRecord(result) && typeof result.error_code === "string" ? result.error_code : undefined;
@@ -342,6 +342,7 @@ export const LogDestinationContainer = () => {
             <LabelComponent label={label} label_id={labelId} />
             <div className={styles.log_destination_control} data-invalid={activeError ? "true" : undefined}>
                 <_Entry
+                    mono
                     label={label}
                     aria-labelledby={labelId}
                     aria-invalid={activeError ? true : undefined}
@@ -393,7 +394,8 @@ export const LogDestinationContainer = () => {
     );
 };
 
-// Read-only config file path (#1096, #1115, #1118) with open-folder action.
+// Read-only config file path (#1096, #1115, #1118) with open-folder action. The path is shown as
+// a path, in a face whose backslash is a backslash, broken only after a separator (#1535).
 export const OpenConfigFolderContainer = () => {
     const { t } = useI18n();
     const { currentPathConfig } = useAdvancedSettings();
@@ -404,7 +406,7 @@ export const OpenConfigFolderContainer = () => {
         <ActionButtonContainer
             setting_id="config_file_destination"
             label={t("config_page.advanced_settings.open_config_filepath.label")}
-            desc={configPath}
+            desc={configPath ? <PathText path={configPath} /> : undefined}
             keep_desc={Boolean(configPath)}
             action_label={t("config_page.advanced_settings.open_config_filepath.open_folder")}
             IconComponent={OpenFolderSvg}
@@ -655,14 +657,13 @@ const WebsocketUrlContainer = () => {
 const WebsocketTokenContainer = () => {
     const { t } = useI18n();
     const key = (name: string) => t(`config_page.advanced_settings.websocket_token.${name}`);
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { showNotification_Success } = useNotificationStatus();
     const [open, setOpen] = useState(false);
     const { dialog, close } = useConsentDialog(open);
     const cancel = () => { close(); setOpen(false); };
     const regenerate = async () => {
         close(); setOpen(false);
-        const response = await asyncStdoutToPython("/run/regenerate_websocket_auth_token", undefined, undefined, undefined, AWAIT_ANSWER);
+        const response = lineOf(await requestCommand("/run/regenerate_websocket_auth_token", undefined, AWAIT_ANSWER));
         if (answerOf(response)?.status === 200) showNotification_Success(key("done"), { category_id: "websocket_token_regenerated" });
     };
     return <>

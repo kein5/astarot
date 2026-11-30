@@ -616,24 +616,21 @@ test("a model whose language was reset names the model and the languages, and st
 
 test("a local translation model's license: the refused choice goes back, and the notices name the model", async () => {
     const { s, t, refuse, setting } = await loadEnglishRoutes();
+    // The weights have no download of their own to undo since #1052: their list stays as it was.
+    const weights = [{ id: "nllb_600M", is_downloaded: false }, { id: "m2m100_1_2B", is_downloaded: true }];
+    s.runtime.store.set(setting("CTranslate2WeightTypeStatus"), { state: "ok", data: weights });
     s.runtime.store.set(setting("SelectedCTranslate2WeightType"), { state: "pending", data: "nllb_600M" });
     refuse("/set/data/selected_ctranslate2_weight_type", "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED", { weight_type: "nllb_600M", selected: "m2m100_418M" });
     assert.deepEqual(s.runtime.store.get(setting("SelectedCTranslate2WeightType")), { state: "ok", data: "m2m100_418M" });
-    // A download refused for its license: only that model stops waiting.
-    const waiting = { is_pending: true, progress: 40 };
-    s.runtime.store.set(setting("CTranslate2WeightTypeStatus"), { state: "ok", data: [{ id: "nllb_600M", ...waiting }, { id: "m2m100_1_2B", ...waiting }] });
-    refuse("/run/download_ctranslate2_weight", "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED", { weight_type: "nllb_600M" });
-    assert.deepEqual(s.runtime.store.get(setting("CTranslate2WeightTypeStatus")).data,
-        [{ id: "nllb_600M", is_pending: false, progress: null }, { id: "m2m100_1_2B", ...waiting }]);
+    assert.deepEqual(s.runtime.store.get(setting("CTranslate2WeightTypeStatus")), { state: "ok", data: weights });
     refuse("/run/ctranslate2_license_notice", "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", { weight_type: "nllb_600M", license: "CC-BY-NC-4.0" });
     const name = translatorName("nllb_600M", null, t);
     assert.deepEqual(s.notices, [
         { type: "warning", key: t("common_error.ctranslate2_license_consent_required", { weight_type: name }), options: { category_id: "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" } },
-        { type: "warning", key: t("common_error.ctranslate2_license_consent_required", { weight_type: name }), options: { category_id: "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" } },
         { type: "warning", key: t("config_page.translation.ctranslate2_weight_type.non_commercial_notice", { weight_type: name, license: "CC-BY-NC-4.0" }),
             options: { category_id: "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", hide_duration: null } },
     ]);
-    assert.match(String(s.notices[2]?.key), /CC-BY-NC-4\.0/);
+    assert.match(String(s.notices[1]?.key), /CC-BY-NC-4\.0/);
 });
 
 for (const language of ["en", "ja"]) test(`${language}: a retired translation model names the old and the new model when the notice is drawn`, async () => {
@@ -686,7 +683,7 @@ const loadWindowErrors = async (view: boolean | undefined) => {
     const record = (name: string) => (value: unknown) => calls.push([name, value]);
     const module = await loadModule<typeof import("./_useBackendErrorHandling.ts")>(new URL("./_useBackendErrorHandling.ts", import.meta.url), hooks(), {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { exists: () => true } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); return true; } }) },
+        "./common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
         "@logics_common": { useNotificationStatus: hook({
             showNotification_Error: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "error", key, options }),
             showNotification_Warning: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "warning", key, options }) }),
