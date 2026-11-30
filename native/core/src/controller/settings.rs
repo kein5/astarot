@@ -5,7 +5,7 @@ use super::{Core, error, ok};
 use crate::config::{Setting, keys};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
-use crate::protocol::input::{FromRequest, Int, Measure, Text};
+use crate::protocol::input::{FromRequest, Int, Measure, ObjectSetting, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -52,6 +52,18 @@ pub fn store<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErrorCode) -
     move |data| match core.config().write_json(key, data.clone()) {
         Ok(value) => ok(value),
         Err(_) => error(code, core.config().read_json(key)),
+    }
+}
+
+/// A setting whose value is an object, from its typed input ([`ObjectSetting`]): the value the
+/// input makes of the saved one, stored through the key's check. A refused input, or a value the
+/// check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with the saved value, as the check's
+/// refusal of the request's object did.
+pub fn store_object(core: &Core, key: Setting<Value>, input: Option<impl ObjectSetting>) -> Reply {
+    let config = core.config();
+    match input.and_then(|input| config.write_json(key, input.setting(&config.read_json(key))).ok()) {
+        Some(value) => ok(value),
+        None => error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key)),
     }
 }
 

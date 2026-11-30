@@ -45,7 +45,7 @@ use astarot_tts::settings::{self as tts_settings, VoiceSettings};
 use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
-use astarot_voice_conversion::{DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
+use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
 use crate::config::{Setting, keys};
 
 const SETTINGS_KEY: Setting<Value> = keys::VOICE_SETTINGS;
@@ -264,17 +264,17 @@ impl Voice {
                 // Seed-VC ran on Python and ended with it; a start of it fails as one whose
                 // runtime is missing did.
                 if options.get("engine").and_then(Value::as_str) != Some("rvc") {
-                    return Err("vc_engine_unavailable".into());
+                    return Err(VcCode::VcEngineUnavailable.into());
                 }
                 let route: Arc<dyn VcRoute> = match output {
                     // Windows: the chosen output device.
                     Some(output) => {
-                        let devices = platform.route_devices().ok_or("vc_engine_unavailable")?;
+                        let devices = platform.route_devices().ok_or(VcCode::VcEngineUnavailable)?;
                         Arc::new(DeviceRoute::new(output, devices, platform.monitor_output()))
                     }
                     // Linux: the managed VC input, captured from PipeWire (decision 11).
                     None => {
-                        let devices = platform.managed_vc_devices().ok_or("vc_engine_unavailable")?;
+                        let devices = platform.managed_vc_devices().ok_or(VcCode::VcEngineUnavailable)?;
                         Arc::new(ManagedRoute::new(devices, platform.monitor_output()))
                     }
                 };
@@ -296,8 +296,8 @@ impl Voice {
         options.enabled = false;
         let servers = weak.clone();
         options.resolve_server = Some(Arc::new(move |role: &str| {
-            let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new("speech_server_not_ready")))?;
-            core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new("speech_server_not_ready")))
+            let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))?;
+            core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))
         }));
         let monitor_platform = platform.clone();
         options.monitor_factory = Some(Arc::new(move |request: MonitorRequest| -> Result<Arc<dyn Monitor>, TtsError> {
@@ -1137,11 +1137,12 @@ impl Voice {
         let runtime = [direct["rvc_runtime"].as_str().unwrap_or_default().to_owned(), installed]
             .into_iter()
             .find(|path| !path.trim().is_empty() && astarot_voice_conversion::worker::runtime_complete(Path::new(path)))
-            .ok_or("vc_runtime_missing")?;
+            .ok_or(VcCode::VcRuntimeMissing.as_str())?;
         let options = with_block(&audition::rvc_start_options(request, &runtime, &model, &index, &direct), Some(core.config().read_json(keys::RVC_BLOCK_MS)));
         let env = core.config().environment();
         let directml = astarot_voice_conversion::runtime::directml_libraries(&env.state_dir.join("vc_runtimes")).map(|found| found.lib);
-        astarot_voice_conversion::process::prepare_rvc(&options, &self.platform.rvc_worker(&env.app_dir), directml.as_deref())
+        // The audition's refusals are its own codes; the worker's are the voice changer's.
+        astarot_voice_conversion::process::prepare_rvc(&options, &self.platform.rvc_worker(&env.app_dir), directml.as_deref()).map_err(|error| error.code().to_owned())
     }
 
     fn stop_audition(&self) -> Reply {
@@ -1195,14 +1196,14 @@ impl Voice {
     fn set_direct_settings(&self, core: &Core, data: &Value) -> Reply {
         if data.get("engine").and_then(Value::as_str) == Some(crate::voice_settings::RETIRED_ENGINE) {
             // Seed-VC ran on Python and ended with it (decision 10): nothing is saved.
-            return Reply::status(400, json!({ "error_code": "vc_engine_unavailable", "settings": core.config().read_json(DIRECT_KEY) }));
+            return Reply::status(400, json!({ "error_code": VcCode::VcEngineUnavailable.as_str(), "settings": core.config().read_json(DIRECT_KEY) }));
         }
-        let Some(settings) = crate::voice_settings::normalize_direct(data) else { return refused(400, "vc_settings_invalid") };
+        let Some(settings) = crate::voice_settings::normalize_direct(data) else { return refused(400, VcCode::VcSettingsInvalid.as_str()) };
         {
             let _settings = self.settings_lock.lock().unwrap();
             let state = self.direct.health();
             if self.direct_closed.load(Ordering::SeqCst) || state.requested || state.pending {
-                return refused(409, "vc_stop_required");
+                return refused(409, VcCode::VcStopRequired.as_str());
             }
             // Saving new intent invalidates any start queued before the change.
             self.direct.stop();
@@ -1228,9 +1229,9 @@ impl Voice {
             Err(()) => return invalid(),
         };
         let _settings = self.settings_lock.lock().unwrap();
-        let outcome = (|| -> Result<(), String> {
+        let outcome = (|| -> astarot_voice_conversion::Result<()> {
             if self.direct_closed.load(Ordering::SeqCst) {
-                return Err("source_bridge_closed".into());
+                return Err(VcCode::SourceBridgeClosed.into());
             }
             let output = self.direct_output()?;
             if mode == "converted" {
@@ -1245,24 +1246,24 @@ impl Voice {
         })();
         match outcome {
             Ok(()) => ok(self.direct_state()),
-            Err(code) => refused(409, &code),
+            Err(error) => refused(409, error.code()),
         }
     }
 
     /// The device of a Windows start; `None` on Linux, where the managed route decides.
-    fn direct_output(&self) -> Result<Option<String>, String> {
+    fn direct_output(&self) -> astarot_voice_conversion::Result<Option<String>> {
         let settings = self.bus.settings();
         if !self.windows {
             if !self.linux {
-                return Err("source_bridge_linux_only".into());
+                return Err(astarot_audio_routing::Code::SourceBridgeLinuxOnly.into());
             }
             if settings.routing != "managed" {
-                return Err("source_bridge_managed_required".into());
+                return Err(VcCode::SourceBridgeManagedRequired.into());
             }
             return Ok(None);
         }
         if settings.output_device.is_empty() {
-            return Err("source_bridge_output_required".into());
+            return Err(VcCode::SourceBridgeOutputRequired.into());
         }
         Ok(Some(settings.output_device.clone()))
     }
@@ -1807,7 +1808,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/start_vc_runtime_setup", OPEN, |core, data| {
         with_voice(core, |voice| match voice.runtimes.start(data) {
             Ok(state) => ok(state),
-            Err(code) => refused(runtime_status(code), code),
+            Err(code) => runtime_refused(code),
         })
     });
     b.with("/run/cancel_vc_runtime_setup", OPEN, |core, data| {
@@ -1816,15 +1817,16 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             let Some((id, job)) = shaped else { return refused(400, "download_request_invalid") };
             match voice.runtimes.cancel(id, job) {
                 Ok(state) => ok(state),
-                Err(code) => refused(runtime_status(code), code),
+                Err(code) => runtime_refused(code),
             }
         })
     });
 }
 
-/// 409 for a conflict, 400 for the rest (`_vcRuntimeFailure`).
-fn runtime_status(code: &str) -> u16 {
-    if ["vc_runtime_busy", "vc_runtime_closed", "stale_job"].contains(&code) { 409 } else { 400 }
+/// A refused setup of a runtime (`_vcRuntimeFailure`): 409 for a refusal the table of codes holds
+/// (another setup runs, the app closes, a stale job), 400 for the rest.
+fn runtime_refused(code: VcCode) -> Reply {
+    refused(crate::errors::refusal_status(code.as_str()), code.as_str())
 }
 
 #[cfg(test)]
@@ -1869,7 +1871,7 @@ mod tests {
         owners.heard(&registry, Profile::Japanese, None);
         for token in &tokens {
             assert!(token.wait(Duration::from_secs(2)), "the server's end did not reach the request");
-            assert_eq!(token.reason(), "server_unavailable");
+            assert_eq!(token.reason().code(), "server_unavailable");
         }
         assert!(owner.join(Duration::from_secs(2)), "the run's waiter is left behind");
         assert!(registry.owned(&address).is_none() && registry.external_count() == 0);
