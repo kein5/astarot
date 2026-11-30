@@ -448,6 +448,29 @@ impl Core {
         self.realtime().state().requested[index(source)]
     }
 
+    /// Whether a source listens, or waits for Settings to close to listen again: proxy
+    /// conversation keeps its session meanwhile (#1563).
+    pub(crate) fn realtime_listening(&self, source: Source) -> bool {
+        let state = self.realtime().state();
+        state.requested[index(source)] || state.paused[index(source)]
+    }
+
+    /// The endpoint a source's realtime recognition records, by name: the pinned one, or the
+    /// system's default while it follows it. `None` while it is not requested.
+    pub(crate) fn realtime_endpoint(&self, source: Source) -> Option<String> {
+        let pinned = {
+            let state = self.realtime().state();
+            if !state.requested[index(source)] {
+                return None;
+            }
+            pinned_endpoint(&state.settings, source).ok()?
+        };
+        match pinned {
+            Some(endpoint) => Some(endpoint.name),
+            None => (self.services().transcription.capture)(self.config().environment()).default_endpoint(source).ok().map(|e| e.name),
+        }
+    }
+
     /// Whether a source listens on the bundled server (a download may not replace its model).
     pub(crate) fn realtime_uses_bundled_server(&self) -> bool {
         let state = self.realtime().state();
@@ -1337,6 +1360,10 @@ impl Core {
         session: &Session,
         snapshot: &Snapshot,
     ) -> bool {
+        // Speech on the microphone is the user stepping in on proxy conversation (#1563).
+        if source == Source::Mic && payload["state"] == "partial" {
+            self.proxy_user_spoke();
+        }
         let mut shown_payload = payload.clone();
         shown_payload["generation"] = json!(generation);
         if payload["state"] == "outcome" {

@@ -124,6 +124,8 @@ const textOf = (value: unknown): string => {
     if (typeof value === "string" || typeof value === "number") return String(value);
     if (Array.isArray(value)) return value.map(textOf).join("");
     const node = treeNode(value);
+    // A path shown as text (PathText, #1535) shows its path.
+    if (node?.type === "path-text") return String(node.props.path);
     return node ? textOf(node.props.children) : "";
 };
 // type: an element's tag, or a part of the kit (kitStandIns).
@@ -695,7 +697,8 @@ test("the review shows what the download is, where it goes and what it needs, an
     assert.deepEqual(lines.slice(3), texts(fold, "p"), "nothing else follows the breakdown");
     assert.deepEqual(texts(fold, "li"), [`model.gguf · model_downloads.exact_bytes {"bytes":"1,073,741,824"} (1.00 GiB)`,
         `vocab.json · model_downloads.exact_bytes {"bytes":"2,048"} (2.0 KiB)`]);
-    assert.deepEqual(ofType(dialog, "code").map(node => [textOf(node), node.props.style]), [["models/asr", { overflowWrap: "anywhere" }]]);
+    // Where it goes is a path, which breaks only after a separator (#1535).
+    assert.deepEqual(ofType(dialog, "path-text").map(node => node.props.path), ["models/asr"]);
     // Each restriction is a note, and a box of its own that points to it.
     const notes = named(dialog, "RestrictionNote").map(node => node.props);
     assert.deepEqual(notes.map(note => [note.kind, note.license]), [["non_commercial", "CC-BY-NC-4.0"], ["gemma_terms", "CC-BY-NC-4.0"]]);

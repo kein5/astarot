@@ -1,24 +1,19 @@
 import { useStore_InitProgress } from "@store";
-import { useTranslation } from "@logics_configs";
-import { startupDownloads } from "./startupPhase.ts";
-import type { StartupDownload } from "./startupPhase.ts";
 
 // The engine reports four startup steps (/run/initialization_progress).
 export const STARTUP_STEPS = 4;
 
 export interface StartupProgress {
     step: number;
-    downloads: StartupDownload[];
 }
 
-// How far the engine's start has come: its step (0 until the first report)
-// and the models it is fetching before it is ready.
+// How far the engine's start has come: its step (0 until the first report). The engine fetches no
+// model before it is ready: the core has no download at startup (retired in 0.5.0), and the list of
+// such downloads here went with #1052.
 export const useStartupProgress = (): StartupProgress => {
     const { currentInitProgress } = useStore_InitProgress();
-    const { currentCTranslate2WeightTypeStatus } = useTranslation();
     const reported = Number(currentInitProgress.data);
     return {
         step: Number.isFinite(reported) ? Math.max(0, Math.min(STARTUP_STEPS, Math.floor(reported))) : 0,
-        downloads: startupDownloads({ translationWeights: currentCTranslate2WeightTypeStatus.data }),
     };
 };

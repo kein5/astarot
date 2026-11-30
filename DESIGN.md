@@ -156,7 +156,7 @@ Contrast (WCAG 2.x, measured on the canvas, the surface and the rail): text, sec
 
 ## Typography
 
-Keep the user's configured UI font, scaling and log-font preferences. Local Noto/system fallbacks support Japanese without remote font requests. Section headings give long forms a readable hierarchy; technical paths wrap inside their containers.
+Keep the user's configured UI font, scaling and log-font preferences. Local Noto/system fallbacks support Japanese without remote font requests. Section headings give long forms a readable hierarchy; technical paths wrap inside their containers. A path shown as text (`PathText`) and a field for a path are in the monospace face, whose backslash stays a backslash where a Japanese UI face draws it as ¥, and a path breaks onto the next line after a `\` or `/` or between words, never inside a word of a folder's name (#1535).
 
 Text in the app window takes the sizes in the front matter's `typography` (#568): 1.2, 1.3, 1.4, 1.5, 1.6, 1.8, 2 and 2.4rem (the last only for the empty conversation's greeting). A size in between is moved to the nearest step, not added; small marks and tooltips use 1.2rem. Sizes relative to their parent (em, %) follow the parent, such as the log, whose base size the log font size setting replaces. The desktop caption overlay draws its captions at the size its user picks; its one fixed text, the size shown while the overlay is moved, takes a step in px (1.4rem is 14px), because that window does not follow the UI size. The tray companion's hexagram has steps of its own (below). `src-ui/views/app/fontSteps.test.ts` checks the app window and the caption overlay, in stylesheets and in vanilla-extract files (ADR-010) alike, sizes inside a `font` shorthand included.
 
@@ -390,7 +390,7 @@ The guide is a reading surface in the same Dark Studio, chosen on 2026-11-15 aft
 
 ## 文字
 
-利用者が設定したUIのフォント、拡大率、ログのフォントの設定を保ちます。ローカルのNotoとシステムのフォントへの代替で、リモートのフォントを読み込まずに日本語を表示します。長いフォームは区切りの見出しで階層を読み取りやすくし、技術的なパスは入れ物の中で折り返します。
+利用者が設定したUIのフォント、拡大率、ログのフォントの設定を保ちます。ローカルのNotoとシステムのフォントへの代替で、リモートのフォントを読み込まずに日本語を表示します。長いフォームは区切りの見出しで階層を読み取りやすくし、技術的なパスは入れ物の中で折り返します。文字で示すパス（`PathText`）とパスの入力欄は等幅の書体で表示します。日本語のUIの書体ではバックスラッシュが¥に見えますが、この書体ではバックスラッシュのままです。パスは「\」か「/」のあとか語と語の間で次の行へ折り返し、フォルダーの名前の語の途中では折り返しません（#1535）。
 
 アプリのウィンドウの文字はfront matterの`typography`にある大きさを使います（#568）。1.2、1.3、1.4、1.5、1.6、1.8、2、2.4remです（最後の2.4remは会話が空のときのあいさつだけに使います）。間の大きさは足さずにいちばん近い段へ移します。小さな印と吹き出しは1.2remを使います。親に対する大きさ（em、%）は親に従います。たとえばログでは、ログの文字の大きさの設定が基準の大きさを置き換えます。デスクトップの字幕オーバーレイは、利用者が選んだ大きさで字幕を描きます。そこで大きさが決まっている文字は、オーバーレイを動かしている間に出す大きさの表示だけです。このウィンドウはUIの大きさに従わないので、この文字はpxの段を使います（1.4remは14px）。トレイのコンパニオンの六芒星は独自の段を持ちます（下を参照）。`src-ui/views/app/fontSteps.test.ts`がアプリのウィンドウと字幕オーバーレイを確かめます。スタイルシートもvanilla-extractのファイル（ADR-010）も同じように読み、`font`の一括指定の中の大きさも含めます。
 
