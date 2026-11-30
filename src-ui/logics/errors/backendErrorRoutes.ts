@@ -137,6 +137,36 @@ const UI_OWNED_SETTINGS = new Set(["main_window_geometry", "settings_window_geom
 // The WebSocket server and the OBS source: a failed change may have turned either off.
 const SERVER_READS = ["/get/data/websocket_server", "/get/data/obs_browser_source"];
 
+// The field a refused API key or translation model goes back to, by the code that refused it. The
+// codes are also the cases of planBackendError that read this table, so a case without a field does
+// not type-check.
+const REFUSED_FIELDS = {
+    AUTH_DEEPL_LENGTH: "DeepLAuthKey",
+    AUTH_DEEPL_FAILED: "DeepLAuthKey",
+    AUTH_GOOGLE_CLOUD_INVALID: "GoogleCloudAuthKey",
+    AUTH_GOOGLE_CLOUD_FAILED: "GoogleCloudAuthKey",
+    AUTH_PLAMO_LENGTH: "PlamoAuthKey",
+    AUTH_PLAMO_FAILED: "PlamoAuthKey",
+    AUTH_GEMINI_LENGTH: "GeminiAuthKey",
+    AUTH_GEMINI_FAILED: "GeminiAuthKey",
+    AUTH_OPENAI_INVALID: "OpenAIAuthKey",
+    AUTH_OPENAI_FAILED: "OpenAIAuthKey",
+    AUTH_GROQ_INVALID: "GroqAuthKey",
+    AUTH_GROQ_FAILED: "GroqAuthKey",
+    AUTH_OPENROUTER_INVALID: "OpenRouterAuthKey",
+    AUTH_OPENROUTER_FAILED: "OpenRouterAuthKey",
+    AUTH_OPENAI_COMPATIBLE_INVALID: "OpenAICompatibleAuthKey",
+    AUTH_OPENAI_COMPATIBLE_FAILED: "OpenAICompatibleAuthKey",
+    MODEL_PLAMO_INVALID: "SelectedPlamoModel",
+    MODEL_GEMINI_INVALID: "SelectedGeminiModel",
+    MODEL_OPENAI_INVALID: "SelectedOpenAIModel",
+    MODEL_GROQ_INVALID: "SelectedGroqModel",
+    MODEL_OPENROUTER_INVALID: "SelectedOpenRouterModel",
+    MODEL_LMSTUDIO_INVALID: "SelectedLMStudioModel",
+    MODEL_OPENAI_COMPATIBLE_INVALID: "SelectedOpenAICompatibleModel",
+    MODEL_OLLAMA_INVALID: "SelectedOllamaModel",
+} as const satisfies Readonly<Record<string, ShownValue>>;
+
 const planOf = (parts: Partial<ErrorPlan>): ErrorPlan => ({ notice: null, restore: null, reads: [], fix: null, log: null, ...parts });
 const put = (shown: ShownValue, value: unknown): Restore => ({ shown, value });
 const notice = (level: NoticeLevel, words: Words, category_id: string | undefined,
@@ -348,35 +378,37 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
         case "VALIDATION_OSC_PORT_INVALID":
             return planOf({ restore: put("OscPort", data), notice: said() });
 
-        // API keys.
+        // API keys, and the models a translation engine refused: the field the code names goes back
+        // (REFUSED_FIELDS).
         case "AUTH_DEEPL_LENGTH":
         case "AUTH_DEEPL_FAILED":
-            return planOf({ restore: put("DeepLAuthKey", data), notice: said() });
         case "AUTH_GOOGLE_CLOUD_INVALID":
         case "AUTH_GOOGLE_CLOUD_FAILED":
-            return planOf({ restore: put("GoogleCloudAuthKey", data), notice: said() });
+        case "AUTH_PLAMO_LENGTH":
+        case "AUTH_PLAMO_FAILED":
+        case "AUTH_GEMINI_LENGTH":
+        case "AUTH_GEMINI_FAILED":
+        case "AUTH_OPENAI_INVALID":
+        case "AUTH_OPENAI_FAILED":
+        case "AUTH_GROQ_INVALID":
+        case "AUTH_GROQ_FAILED":
+        case "AUTH_OPENROUTER_INVALID":
+        case "AUTH_OPENROUTER_FAILED":
+        case "AUTH_OPENAI_COMPATIBLE_INVALID":
+        case "AUTH_OPENAI_COMPATIBLE_FAILED":
+        case "MODEL_PLAMO_INVALID":
+        case "MODEL_GEMINI_INVALID":
+        case "MODEL_OPENAI_INVALID":
+        case "MODEL_GROQ_INVALID":
+        case "MODEL_OPENROUTER_INVALID":
+        case "MODEL_LMSTUDIO_INVALID":
+        case "MODEL_OPENAI_COMPATIBLE_INVALID":
+        case "MODEL_OLLAMA_INVALID":
+            return planOf({ restore: put(REFUSED_FIELDS[code], data), notice: said() });
         case "AUTH_PAPAGO_INVALID":
         case "AUTH_PAPAGO_FAILED":
             // The Client ID and the secret share the codes; the endpoint says which field goes back.
             return planOf({ restore: endpoint === "/set/data/papago_client_id" ? put("PapagoClientID", data ?? "") : put("PapagoAuthKey", data), notice: said() });
-        case "AUTH_PLAMO_LENGTH":
-        case "AUTH_PLAMO_FAILED":
-            return planOf({ restore: put("PlamoAuthKey", data), notice: said() });
-        case "AUTH_GEMINI_LENGTH":
-        case "AUTH_GEMINI_FAILED":
-            return planOf({ restore: put("GeminiAuthKey", data), notice: said() });
-        case "AUTH_OPENAI_INVALID":
-        case "AUTH_OPENAI_FAILED":
-            return planOf({ restore: put("OpenAIAuthKey", data), notice: said() });
-        case "AUTH_GROQ_INVALID":
-        case "AUTH_GROQ_FAILED":
-            return planOf({ restore: put("GroqAuthKey", data), notice: said() });
-        case "AUTH_OPENROUTER_INVALID":
-        case "AUTH_OPENROUTER_FAILED":
-            return planOf({ restore: put("OpenRouterAuthKey", data), notice: said() });
-        case "AUTH_OPENAI_COMPATIBLE_INVALID":
-        case "AUTH_OPENAI_COMPATIBLE_FAILED":
-            return planOf({ restore: put("OpenAICompatibleAuthKey", data), notice: said() });
         // Cloud speech recognition: the endpoint names the engine, e.g.
         // /set/data/groq_whisper_auth_key -> GroqWhisper. A key the core no longer holds comes back empty.
         case "TRANSCRIPTION_API_AUTH_FAILED": {
@@ -387,24 +419,6 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
             const engine = context.cloudTranscriptionBase(endpoint.match(/^\/set\/data\/selected_(\w+?)_model$/)?.[1]);
             return planOf({ restore: engine ? { engine, field: "Model", value: data } : null, notice: said() });
         }
-
-        // Models a translation engine refused.
-        case "MODEL_PLAMO_INVALID":
-            return planOf({ restore: put("SelectedPlamoModel", data), notice: said() });
-        case "MODEL_GEMINI_INVALID":
-            return planOf({ restore: put("SelectedGeminiModel", data), notice: said() });
-        case "MODEL_OPENAI_INVALID":
-            return planOf({ restore: put("SelectedOpenAIModel", data), notice: said() });
-        case "MODEL_GROQ_INVALID":
-            return planOf({ restore: put("SelectedGroqModel", data), notice: said() });
-        case "MODEL_OPENROUTER_INVALID":
-            return planOf({ restore: put("SelectedOpenRouterModel", data), notice: said() });
-        case "MODEL_LMSTUDIO_INVALID":
-            return planOf({ restore: put("SelectedLMStudioModel", data), notice: said() });
-        case "MODEL_OPENAI_COMPATIBLE_INVALID":
-            return planOf({ restore: put("SelectedOpenAICompatibleModel", data), notice: said() });
-        case "MODEL_OLLAMA_INVALID":
-            return planOf({ restore: put("SelectedOllamaModel", data), notice: said() });
 
         // Connections and the addresses of the servers. The URL codes also come at start-up, when
         // the core repaired a saved address (on its /set/data/ endpoint, with no request).
