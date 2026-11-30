@@ -15,6 +15,12 @@
 import type { TalkAiState } from "../companion/status.ts";
 
 export type TalkPhase = "idle" | "connecting" | "ready" | "failed";
+// Which talk AI session the status is of (#1563): a conversation with the AI, or the proxy
+// conversation that answers the people around the user for them (talkAiProxy.ts).
+export type TalkMode = "direct" | "proxy";
+// What an open proxy session is doing, by the core's fixed codes.
+export const PROXY_STATES = ["listening", "thinking", "answering", "yielded", "muted", "rate_limited"] as const;
+export type ProxyState = typeof PROXY_STATES[number];
 
 // /get/data/talk_ai_status, the answers of the start and stop requests, and /run/talk_ai_status.
 // Whom the conversation is with (provider_id, provider_name) and whether the answer goes into the
@@ -32,11 +38,15 @@ export interface TalkStatus {
     share_output: boolean;
     // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
     manual_turns: boolean;
+    // null before a session started, and from a core that does not say.
+    mode: TalkMode | null;
+    // A proxy session's state while it is open; null otherwise.
+    proxy_state: ProxyState | null;
 }
 
 export const IDLE_STATUS: TalkStatus = Object.freeze({
     session_id: null, provider_id: null, provider_name: null, phase: "idle", error: null, sending_audio: false, sending_screen: false,
-    screen_source: null, share_output: false, manual_turns: false,
+    screen_source: null, share_output: false, manual_turns: false, mode: null, proxy_state: null,
 });
 
 const PHASES: readonly TalkPhase[] = ["idle", "connecting", "ready", "failed"];
@@ -60,8 +70,13 @@ export const readStatus = (value: unknown): TalkStatus => {
         screen_source: text(value.screen_source),
         share_output: value.share_output === true,
         manual_turns: value.manual_turns === true,
+        mode: value.mode === "direct" || value.mode === "proxy" ? value.mode : null,
+        proxy_state: PROXY_STATES.find(each => each === value.proxy_state) ?? null,
     };
 };
+
+// An open session is a proxy session (#1563): the conversation's controls wait for it to end.
+export const isProxy = (status: TalkStatus): boolean => status.mode === "proxy" && isActive(status);
 
 // A conversation is open (connecting or connected). Only then is anything sent, and only then
 // does the indicator stay above the pages.

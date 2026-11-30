@@ -50,6 +50,7 @@ test("the end of initialization starts each feature afresh, asks for its state a
         call("useGpuCheck.reset"),
         call("useFirstRunSetup.reset"),
         call("useTalkAiSession.reset"),
+        call("useTalkAiProxy.reset"),
         call("useVoice.ready"),
         call("useSpeechServers.ready"),
         call("useRealtimeASR.ready"),
@@ -527,7 +528,7 @@ test("a stopped backend settles every request still waiting", async () => {
         call("useModelDownloads.backendStopped"), call("useTranslationCatalog.backendStopped"), call("useTranscriptionCatalog.backendStopped"),
         call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
         call("useVoiceAudition.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
-        call("useTalkAiSession.backendStopped"), call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"),
+        call("useTalkAiSession.backendStopped"), call("useTalkAiProxy.backendStopped"), call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"),
         call("useRealtimeASR.backendStopped"), call("useSwitchBlocks.backendStopped")]);
 });
 

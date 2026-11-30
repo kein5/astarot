@@ -52,3 +52,26 @@ export const check = style({
     fontSize: "1.3rem",
     lineHeight: 1.5,
 });
+
+// The proxy conversation's transcript (#1564): one line a turn, who said it before what was said,
+// and what became of an answer after it.
+export const transcript = style({ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: ".8rem", minWidth: 0 });
+
+export const line = style({
+    display: "grid",
+    gridTemplateColumns: "auto auto minmax(0, 1fr)",
+    alignItems: "baseline",
+    gap: ".4rem 1rem",
+    fontSize: "1.3rem",
+    lineHeight: 1.5,
+    overflowWrap: "anywhere",
+});
+
+export const time = style({ color: fallbackVar(vars.vox_description_text, "#adbed6"), fontVariantNumeric: "tabular-nums" });
+
+export const who = style({ fontWeight: 500 });
+
+// The reasons a start waits for, each with the page it is set on.
+export const missing = style({ margin: 0, paddingInlineStart: "1.8rem", display: "flex", flexDirection: "column", gap: ".6rem", fontSize: "1.3rem", lineHeight: 1.5 });
+
+export const missingItem = style({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".4rem 1rem" });

@@ -227,7 +227,7 @@ test("the features' descriptions are left to become hints; the saved phrases kee
     const rows = children(inside(draw(real.runtime.render(real.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
     assert.deepEqual(rows.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
         [["experimental_features.saved_phrases", `${phrases}.lead`, `${phrases}.desc`, undefined],
-            ["experimental_features.talk_ai_proxy", undefined, `${proxy}.desc`, undefined]]);
+            ["experimental_features.talk_ai_proxy", `${proxy}.lead`, `${proxy}.desc`, undefined]]);
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))
         .filter(item => item.type === "switch");

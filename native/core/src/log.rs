@@ -54,10 +54,12 @@ pub const UNLOGGED_ENDPOINTS: [&str; 4] = ["/run/vr_panel_pointer", "/run/realti
 
 /// States the UI asks for every 0.5 to 2 s (the flow panel's route map and GPU memory only
 /// while it is shown).
-pub const POLLED_ENDPOINTS: [&str; 14] = [
+pub const POLLED_ENDPOINTS: [&str; 15] = [
     "/get/data/ocr_capture_status",
     // Every second while a Talk AI conversation is open (#388): whether the voice and screen go.
     "/get/data/talk_ai_status",
+    // Every two seconds while the proxy conversation's section is shown (#1564): what a start needs.
+    "/get/data/talk_ai_proxy_readiness",
     // Every second while a GPU check runs (#288); it carries the report once it ends.
     "/get/data/gpu_check_state",
     "/get/data/voice_status",

@@ -29,6 +29,8 @@ test("K-02: settings turn a setting on or off with the kit's switch; a checkbox 
         "translation/Translation.tsx",
         // Talk AI's consent that the people around hear the answer in the virtual microphone (#388).
         "talk_ai/TalkAiDialogs.tsx",
+        // The proxy conversation's first-run checks before its consent (#1564).
+        "talk_ai/TalkAiProxyDialog.tsx",
         // The speech server forms' on/off checkboxes (HintCheck in SpeechServers.tsx, and
         // RealtimeASRSettings.tsx): an open pull request (#1154) changes those forms, so they follow it.
         "_components/hint/HintCheck.tsx",

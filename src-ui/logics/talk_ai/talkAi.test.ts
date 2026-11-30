@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readKey,
+    IDLE_STATUS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readKey,
     readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
 } from "./talkAi.ts";
 import { AUDIO, INITIAL_VIEW, SCREEN, START, answered, refused, withStatus } from "./talkView.ts";
@@ -21,7 +21,13 @@ test("a status the core did not send in its shape is no session, and nothing sho
     const ready = readStatus({ session_id: 3, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", error: null,
         sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false });
     assert.deepEqual(ready, { session_id: 3, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", error: null,
-        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false });
+        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false, mode: null, proxy_state: null });
+    // #1563: which session, and what an open proxy session does.
+    const proxy = readStatus({ session_id: 4, phase: "ready", mode: "proxy", proxy_state: "yielded" });
+    assert.deepEqual([proxy.mode, proxy.proxy_state, isProxy(proxy)], ["proxy", "yielded", true]);
+    const odd = readStatus({ session_id: 4, phase: "ready", mode: "other", proxy_state: "dancing" });
+    assert.deepEqual([odd.mode, odd.proxy_state, isProxy(odd)], [null, null, false]);
+    assert.equal(isProxy(readStatus({ session_id: 4, phase: "idle", mode: "proxy" })), false, "an ended proxy session is not open");
     // A status from before the core named its partner: no name, and the answer is not shared.
     const older = readStatus({ session_id: 3, phase: "ready", provider_name: 5, share_output: "yes", manual_turns: 1 });
     assert.deepEqual([older.provider_id, older.provider_name, older.share_output, older.manual_turns], [null, null, false, false]);

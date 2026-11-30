@@ -1364,6 +1364,7 @@ config_page:
                     desc: "The page added under \"Voice and reading\" in the menu, where you write the phrases and their keys."
             talk_ai_proxy:
                 label: "Talk AI proxy conversation"
+                lead: "The Talk AI page gains a \"Proxy conversation\" section. Turning this on does not listen or speak by itself."
                 desc: "While you are away or busy, the talk AI answers people who speak to you in VRChat, in your own voice. Each start asks for your consent. This feature is still being tested."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
@@ -3489,6 +3490,125 @@ talk_ai:
         virtual_mic: "Playing to the virtual mic: others hear it"
         # From the main window, the Talk AI page in the settings.
         settings: "Talk AI settings"
+    # The proxy conversation (#980, #1563, #1564): the experimental feature talk_ai_proxy.
+    proxy:
+        title: "Proxy conversation"
+        intro: "While you are away or busy, the talk AI answers people who call you by name in VRChat, in your own voice. It says that an AI answers for you, makes no promises for you, and stays quiet when it is not sure."
+        lead: "What people around you say, as the listening recognition writes it, goes to the service you choose. The answers play into the virtual microphone without asking you each time."
+        lead_details: "Each start asks for your consent. Speaking into your microphone, sending text or pressing \"Stop the answer\" hands the conversation back to you at once. ASTAROT keeps what was heard and answered in memory only, and writes none of it to its logs."
+        locked: "During a proxy conversation, its settings cannot be changed. End it to change them."
+        other_open: "A Talk AI conversation is on. End it to start the proxy conversation."
+        # The conversation's own section while a proxy conversation is on.
+        direct_blocked: "A proxy conversation is on. End it to start a conversation here."
+        state:
+            idle: "No proxy conversation."
+            connecting: "Starting the proxy conversation…"
+            listening: "Listening. It answers when someone calls you by name."
+            thinking: "Deciding whether and how to answer…"
+            answering: "Answering for you through the virtual microphone."
+            yielded: "Holding back while you take over. It listens again after a quiet pause."
+            muted: "Muted. It does not answer until the voice is unmuted."
+            rate_limited: "Paused: it answered as often as its limit allows. It listens again shortly, or press Resume."
+            failed: "The proxy conversation stopped. {{reason}}"
+        start: "Start proxy conversation"
+        stop: "End proxy conversation"
+        stop_answer: "Stop the answer"
+        resume: "Resume"
+        needs: "Before it can start:"
+        missing:
+            talk_proxy_names_required: "Enter at least one call name."
+            talk_proxy_model_required: "Enter the model that decides the answers."
+            talk_key_required: "Enter the OpenAI API key under \"Who you talk with\"."
+            talk_proxy_speech_required: "Turn on text to speech."
+            talk_proxy_virtual_mic_required: "Set the output of text to speech to the virtual microphone."
+            talk_proxy_listening_required: "Turn on listening to the people around you (speech recognition of the game audio)."
+            talk_proxy_feedback: "The listening device is the virtual cable the answers play into. Choose another listening device."
+        names:
+            label: "Call names"
+            desc: "The names people call you by in VRChat, separated by commas: your display name, nicknames and how they are read. Up to five. The proxy answers only after one of them is said."
+            more: "Only the first five names were kept."
+        instructions:
+            label: "Your situation"
+            desc: "A short note on your situation and how to speak, such as \"Away for 10 minutes. Speak casually in Japanese.\" The proxy states only what is written here. Up to 1,000 characters."
+        engine:
+            title: "Who decides the answers"
+            desc: "The service that decides from what was heard whether to answer, and what to say."
+            status: "{{service}} · {{model}}"
+        backend:
+            label: "Service"
+            desc: "OpenAI uses the OpenAI API key under \"Who you talk with\" and is billed to its account. A local server is an OpenAI-compatible server you run on your PC or in your LAN, such as Ollama or LM Studio."
+            openai: "OpenAI (cloud)"
+            local: "Local server"
+        model:
+            label: "Model"
+            desc: "The model's name as the service lists it, such as \"gpt-4.1-mini\" or \"qwen3:8b\". The proxy conversation cannot start until one is entered."
+            none: "No model entered"
+        local_url:
+            label: "Local server address"
+            desc: "The OpenAI-compatible address of your server, ending in /v1, on your PC or in your LAN. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+        # The values in use, on the line of the limits' "More settings" fold.
+        summary: "Listen again after {{resume}} s · Up to {{per_minute}} a minute · Ends by itself: {{auto_stop}}"
+        count_value: "{{count}}"
+        resume_seconds:
+            label: "Listen again after"
+            desc: "How long after you last spoke or typed the proxy waits before it listens again."
+            value: "{{seconds}} s"
+        per_minute:
+            label: "Answers in a minute"
+            desc: "The most answers in one minute. Past it, the proxy pauses until the minute has passed."
+        per_ten_minutes:
+            label: "Answers in 10 minutes"
+            desc: "The most answers in 10 minutes."
+        auto_stop:
+            label: "End by itself after"
+            desc: "Ends the proxy conversation when you have not stepped in for this long, so that it does not run all night. Off keeps it on until you end it."
+            off: "Off"
+            value: "{{minutes}} min"
+        quiet_greeting:
+            label: "Answer greetings in a quiet room"
+            desc: "When the room has been quiet for 10 seconds and one person speaks, the proxy may answer a greeting that does not say your name."
+        chatbox:
+            label: "Also send answers to the chatbox"
+            desc: "Each answer also goes to the VRChat chatbox, after \"[AI Proxy]\"."
+        transcript:
+            title: "Proxy transcript"
+            desc: "What the proxy heard and answered. It is kept in memory only, and is erased when you clear it or close ASTAROT."
+            status: "{{count}} lines · stayed quiet {{silent}} times"
+            empty: "Nothing yet."
+            heard: "Heard"
+            heard_speaker: "Heard ({{speaker}})"
+            proxy: "Proxy"
+            outcome:
+                spoken: "spoken"
+                interrupted: "cut short"
+                yielded: "you took over"
+                muted: "muted"
+                blocked: "not spoken: it did not pass the checks"
+            silent: "Stayed quiet {{count}} times. What was said then is not kept."
+            copy: "Copy"
+            clear: "Clear"
+        consent:
+            title: "Start the proxy conversation?"
+            what: "The talk AI answers people who call you by name in VRChat. {{name}} decides the answers."
+            heard: "What gets sent"
+            heard_value: "What the people around you say, as the listening recognition writes it, when it is said to you. No audio and nothing from your microphone is sent."
+            destination: "Destination"
+            answer: "The answer"
+            answer_value: "Spoken by your text to speech into the virtual microphone, and through voice conversion when it is on. People around you hear it in your voice."
+            disclosure: "Telling people"
+            disclosure_value: "The first answer of a conversation starts by saying that an AI answers for you."
+            disclosure_chatbox: "The first answer of a conversation starts by saying that an AI answers for you. Each answer also goes to the chatbox after \"[AI Proxy]\"."
+            records: "Records"
+            records_value: "What was heard and answered stays in memory for this session. No audio is kept, and nothing goes to the logs."
+            stop: "How to stop"
+            stop_value: "Speak into your microphone, send text or press \"Stop the answer\" to take over. Press \"End proxy conversation\" to end it. Mute silences it."
+            cloud: "The cost is billed to the account of your OpenAI API key."
+            first_title: "Before the first start, check each of these."
+            check_automatic: "Answers are spoken without asking me each time, and they can be wrong."
+            check_heard: "What people near me say goes to the chosen service, and the answers play into the virtual microphone."
+            check_limits: "I will not rely on it for promises, money, personal information or plans."
+            cancel: "Cancel"
+            agree: "Agree and start"
     ended_with_error: "The Talk AI conversation stopped. {{reason}}"
     errors:
         other: "It did not work ({{code}})."
@@ -3537,6 +3657,20 @@ talk_ai:
         talk_event_not_json: "The service sent an answer that could not be read."
         talk_event_without_type: "The service sent an answer that could not be read."
         talk_event_bad_audio: "The service sent audio that could not be read."
+        # The proxy conversation (#1563).
+        talk_proxy_disabled: "The proxy conversation is off. Turn it on under Experimental features."
+        talk_proxy_consent_required: "The consent could not be confirmed. Start again."
+        talk_proxy_notice_required: "Read and check the first-run notice, then start again."
+        talk_proxy_worker: "The proxy conversation could not be started."
+        talk_proxy_names_required: "Enter at least one call name."
+        talk_proxy_model_required: "Enter the model that decides the answers."
+        talk_proxy_speech_required: "Turn on text to speech."
+        talk_proxy_virtual_mic_required: "Set the output of text to speech to the virtual microphone."
+        talk_proxy_listening_required: "Turn on listening to the people around you."
+        talk_proxy_feedback: "The answers came back on the listening device, so the proxy conversation stopped. Choose another listening device."
+        talk_proxy_listening_failed: "Listening to the people around you stopped, so the proxy conversation stopped."
+        talk_proxy_backend_failed: "The service that decides the answers failed three times in a row, so the proxy conversation stopped. Check the service and the model."
+        talk_proxy_unattended: "The proxy conversation ended by itself after the time you set."
     # For a server of the user's own (#1524): an address that does not answer is more often a server
     # that is not running than a network that is down.
     errors_local:

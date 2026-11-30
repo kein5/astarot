@@ -314,7 +314,7 @@ test("a saved phrase pressed on the panel is sent as typed text", async context 
 test("an open Talk AI conversation reaches the tray, which can end it, stop the answer and end the turn", async context => {
     const s = await setup(context);
     s.state.talk = { session_id: 3, provider_id: "vllm_omni", provider_name: "vLLM-Omni", phase: "ready", sending_audio: true,
-        sending_screen: false, share_output: true, manual_turns: true, error: null, screen_source: null };
+        sending_screen: false, share_output: true, manual_turns: true, error: null, screen_source: null, mode: "direct", proxy_state: null };
     await s.render();
     assert.deepEqual(s.published().talk_ai, { active: true, ready: true, sending_audio: true, sending_screen: false, share_output: true,
         manual_turns: true, provider_name: "vLLM-Omni" });

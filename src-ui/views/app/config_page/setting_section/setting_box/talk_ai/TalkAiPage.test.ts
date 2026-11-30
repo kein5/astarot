@@ -29,6 +29,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@useI18n": { useI18n: () => ({ t }) },
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) },
         "@logics_configs": {
+            useExperimentalFeature: (id: string) => saved.proxy === true && id === "talk_ai_proxy",
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: async () => {}, currentTalkAiLocalUrl: setting("ws://127.0.0.1:8091/v1/realtime"),
                 setTalkAiLocalUrl: async () => {}, currentTalkAiScreenIntervalMs: setting(1000), setTalkAiScreenIntervalMs: async () => {},
                 currentTalkAiScreenLongEdge: setting(1024), setTalkAiScreenLongEdge: async () => {}, currentTalkAiScreenDetail: setting("auto"), setTalkAiScreenDetail: async () => {},
@@ -54,6 +55,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "ul", CatalogState: "catalog-state",
             useCatalogLayout: () => "list" },
         "./TalkAiDialogs": { TalkAiConsentDialog: "consent-dialog", TalkAiScreenDialog: "screen-dialog" },
+        "./TalkAiProxy": { TalkAiProxy: "proxy-section" },
     });
     // The page's own parts, drawn as React would, level by level.
     const drawAll = (node: unknown): TreeNode[] => nodesIn(node).flatMap(part => typeof part.type === "function" ? [part, ...drawAll(drawWith(runtime, part))] : [part]);
@@ -250,4 +252,14 @@ test("Gemini Live has its own key and a named model, and the voice and instructi
     // Chosen without its model, Start says what it waits for.
     const waiting = (await talkPage(context, { catalog: withGemini(""), geminiKey: { configured: true, stored: true } }, "gemini")).tree();
     assert.ok(waiting.some(node => node.props?.children === "talk_ai.start_needs_model"));
+});
+
+// #1564: the proxy conversation's section is there only while its experimental feature is on.
+test("the proxy conversation's section shows only while its experimental feature is on", async context => {
+    const off = await talkPage(context);
+    assert.equal(off.tree().some(node => node.type === "proxy-section"), false);
+    const on = await talkPage(context, {}, "openai", { proxy: true });
+    const nodes = on.tree();
+    const sections = nodes.filter(node => node.props?.["data-setting-id"] === "talk_ai_conversation" || node.type === "proxy-section" || node.props?.["data-setting-id"] === "talk_ai_screen");
+    assert.deepEqual(sections.map(node => node.type === "proxy-section" ? "proxy" : node.props["data-setting-id"]), ["talk_ai_conversation", "proxy", "talk_ai_screen"]);
 });
