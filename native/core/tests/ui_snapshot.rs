@@ -2,6 +2,7 @@
 
 mod common;
 
+use astarot_core::protocol::request_line;
 use astarot_core::ui_snapshot::{Changed, UiChange};
 use common::{Setup, Ui};
 use serde_json::{Value, json};
@@ -122,4 +123,46 @@ fn the_settings_windows_answers_say_it_asked() {
     let line: Value = serde_json::from_str(&change.line.unwrap().text).unwrap();
     assert_eq!((line["endpoint"].clone(), line["request_id"].clone()), (json!("/get/data/ui_language"), json!("r-1")));
     ui.stop();
+}
+
+// #1520: the UI language chosen in the settings window while the main window was in the tray did not
+// stick. The steps, on the core: the settings window writes the language (its requests name it,
+// origin "settings"); the change is one every window sees, the slice of the appearance, with the line
+// that answers the settings window; a window that opens now (the main window shown from the tray)
+// reads it in its snapshot; the app quits before the 2 s save, as it stops the run, and the next run
+// on the same folder starts with it.
+#[test]
+fn a_ui_language_the_settings_window_chose_is_the_core_s_the_windows_and_the_next_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let keep = Arc::clone(&heard);
+    let ui = Ui::with(Setup {
+        dir: Some(dir.path().to_path_buf()),
+        ui_observer: Some(Arc::new(move |change: &UiChange| keep.lock().unwrap().push(change.clone()))),
+        ..Setup::default()
+    });
+    ui.ready();
+    wait_for(&heard, "the start-up's end", |change| change.line.is_none());
+    // The line the settings window writes: the request, named as its own.
+    let mut request: Value = serde_json::from_str(&request_line("/set/data/ui_language", Some(&json!("ja")))).unwrap();
+    request["origin"] = json!("settings");
+    request["request_id"] = json!("s-1");
+    ui.send_raw(&request.to_string());
+    let change = wait_for(&heard, "the settings window's change", |change| {
+        change.line.as_ref().is_some_and(|line| line.origin.as_deref() == Some("settings") && line.endpoint.as_deref() == Some("/set/data/ui_language"))
+    });
+    let line = change.line.as_ref().unwrap();
+    assert_eq!(line.status, 200, "{}", line.text);
+    assert!(change.changed.contains(Changed::APPEARANCE | Changed::SETTINGS), "{:?}", change.changed);
+    assert_eq!(change.slices.appearance.language, "ja", "the tray, the panel and each window's first paint");
+    // The main window shown from the tray reads the language the core holds now.
+    let snapshot = ui.backend.ui_snapshot(true);
+    assert_eq!(snapshot.settings.expect("ready")["/get/data/ui_language"], "ja");
+    // Quit at once, as the app stops the run when it ends: the change is written then.
+    ui.stop();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(saved["UI_LANGUAGE"], "ja", "written when the run stopped, without the 2 s delay");
+    let again = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
+    assert_eq!(again.ready()["/get/data/ui_language"], "ja");
+    again.stop();
 }

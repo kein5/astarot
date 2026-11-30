@@ -25,7 +25,10 @@ use astarot_ops::downloads::staging::RootLease;
 use astarot_ops::downloads::transport::{Aborter, Transport};
 use astarot_ops::process::{Keep, Output, OwnedChild, RunError, Running};
 
+use astarot_error_codes::DiagnosticCause;
+
 use crate::archive::{unpack_members, ArchiveError};
+use crate::code::Code;
 
 const CHUNK: usize = 1024 * 1024;
 const ACTIVE: [&str; 5] = ["queued", "libraries", "assets", "verifying", "cancelling"];
@@ -712,11 +715,49 @@ pub struct SetupOptions {
 }
 
 #[derive(Debug)]
+/// Why a step stopped. Only [`Shared::install`] reads it: a failed setup shows a code of the
+/// table, and its reason goes to the diagnostic log.
 enum StepError {
     Cancelled,
-    Code(&'static str),
+    /// Another setup holds the folder (`download_busy` of the root's lease).
+    Busy,
+    /// Too little room on the disk for the runtime.
+    Space,
+    /// The libraries in place are in use, and stay usable (#880).
+    InUse,
+    /// A download or an archive was refused, for a fixed reason (`hash_mismatch`).
+    Refused(&'static str),
     Io(std::io::Error),
     Failed,
+}
+
+impl StepError {
+    /// The code a failed setup shows, by what stopped it and in which step.
+    fn code(&self, step: &str) -> Code {
+        match self {
+            StepError::Busy => Code::VcRuntimeBusy,
+            StepError::Space => Code::VcRuntimeSpace,
+            StepError::InUse => Code::VcRuntimeInUse,
+            StepError::Io(error) if is_disk_full(error) => Code::VcRuntimeSpace,
+            _ if step == "libraries" => Code::VcRuntimeLibrariesFailed,
+            _ if step == "assets" => Code::VcRuntimeAssetsFailed,
+            _ => Code::VcRuntimeCheckFailed,
+        }
+    }
+
+    /// Why, for the diagnostic log: the reason's fixed name, or an I/O error's number or kind.
+    fn cause(&self) -> DiagnosticCause {
+        const ORIGIN: &str = "voice_conversion.runtime";
+        match self {
+            StepError::Cancelled => DiagnosticCause::new(ORIGIN, "cancelled"),
+            StepError::Busy => DiagnosticCause::new(ORIGIN, "download_busy"),
+            StepError::Space => DiagnosticCause::new(ORIGIN, "space"),
+            StepError::InUse => DiagnosticCause::new(ORIGIN, "in_use"),
+            StepError::Refused(reason) => DiagnosticCause::new(ORIGIN, reason),
+            StepError::Io(error) => DiagnosticCause::io(ORIGIN, "io", error),
+            StepError::Failed => DiagnosticCause::new(ORIGIN, "failed"),
+        }
+    }
 }
 
 impl From<std::io::Error> for StepError {
@@ -728,7 +769,7 @@ impl From<std::io::Error> for StepError {
 impl From<ArchiveError> for StepError {
     fn from(error: ArchiveError) -> Self {
         match error {
-            ArchiveError::Refused(code) => StepError::Code(code),
+            ArchiveError::Refused(reason) => StepError::Refused(reason),
             ArchiveError::Io(error) => StepError::Io(error),
         }
     }
@@ -799,22 +840,22 @@ impl RuntimeSetup {
     }
 
     /// `{"id", "consent": true, "version"}`: start (or continue) a setup.
-    pub fn start(&self, request: &Value) -> Result<Value, &'static str> {
+    pub fn start(&self, request: &Value) -> Result<Value, Code> {
         let shared = &self.shared;
-        let object = request.as_object().filter(|o| o.len() == 3 && ["id", "consent", "version"].iter().all(|k| o.contains_key(*k))).ok_or("vc_runtime_request_invalid")?;
+        let object = request.as_object().filter(|o| o.len() == 3 && ["id", "consent", "version"].iter().all(|k| o.contains_key(*k))).ok_or(Code::VcRuntimeRequestInvalid)?;
         if object["consent"] != Value::Bool(true) {
-            return Err("consent_required");
+            return Err(Code::ConsentRequired);
         }
-        let runtime = object["id"].as_str().and_then(|id| shared.entries().iter().find(|r| r.id == id)).cloned().ok_or("vc_runtime_changed")?;
+        let runtime = object["id"].as_str().and_then(|id| shared.entries().iter().find(|r| r.id == id)).cloned().ok_or(Code::VcRuntimeChanged)?;
         if object["version"].as_str() != Some(version_of(&runtime).as_str()) {
-            return Err("vc_runtime_changed");
+            return Err(Code::VcRuntimeChanged);
         }
         let mut inner = locked(&shared.inner);
         if inner.closed || shared.closing.load(Ordering::SeqCst) {
-            return Err("vc_runtime_closed");
+            return Err(Code::VcRuntimeClosed);
         }
         if inner.jobs.iter().any(|(_, job)| ACTIVE.contains(&job["phase"].as_str().unwrap_or(""))) {
-            return Err("vc_runtime_busy");
+            return Err(Code::VcRuntimeBusy);
         }
         let job = json!({
             "job_id": uuid::Uuid::new_v4().simple().to_string(), "phase": "queued", "step": 0, "steps": STEPS.len(),
@@ -836,17 +877,17 @@ impl RuntimeSetup {
                     }
                     worker.install(&runtime, &cancel);
                 })
-                .map_err(|_| "vc_runtime_failed")?,
+                .map_err(|_| Code::VcRuntimeFailed)?,
         );
         drop(inner);
         Ok(shared.state())
     }
 
-    pub fn cancel(&self, id: &str, job_id: &str) -> Result<Value, &'static str> {
+    pub fn cancel(&self, id: &str, job_id: &str) -> Result<Value, Code> {
         let shared = &self.shared;
         {
             let mut inner = locked(&shared.inner);
-            let job = inner.jobs.iter_mut().find(|(key, _)| key == id).map(|(_, job)| job).filter(|job| job["job_id"] == job_id).ok_or("stale_job")?;
+            let job = inner.jobs.iter_mut().find(|(key, _)| key == id).map(|(_, job)| job).filter(|job| job["job_id"] == job_id).ok_or(Code::StaleJob)?;
             if ACTIVE.contains(&job["phase"].as_str().unwrap_or("")) {
                 job.insert("phase".into(), json!("cancelling"));
                 if let Some(cancel) = &inner.cancel {
@@ -1013,7 +1054,7 @@ impl Shared {
                 self.checkpoint(cancel)?;
                 received += count as u64;
                 if received > size {
-                    return Err(StepError::Code("size_mismatch"));
+                    return Err(StepError::Refused("size_mismatch"));
                 }
                 output.write_all(&buffer[..count])?;
                 digest.update(&buffer[..count]);
@@ -1026,7 +1067,7 @@ impl Shared {
             let hex: String = digest.finalize().iter().map(|b| format!("{b:02x}")).collect();
             if received != size || hex != sha256 {
                 let _ = fs::remove_file(&part);
-                return Err(StepError::Code("hash_mismatch"));
+                return Err(StepError::Refused("hash_mismatch"));
             }
             fs::rename(&part, target)?;
             Ok(())
@@ -1092,7 +1133,7 @@ impl Shared {
             return Ok(Libraries::AtNextStart);
         }
         swap_in(&staging, &target).map_err(|error| match error {
-            SwapError::InUse => StepError::Code("in_use"),
+            SwapError::InUse => StepError::InUse,
             SwapError::Io(error) => StepError::Io(error),
         })?;
         // The record of the unpacked archives stays until the new libraries are in place, so a
@@ -1155,12 +1196,12 @@ impl Shared {
                 // ONNX Runtime with CUDA or DirectML for the app: the translation (and with
                 // DirectML, RVC on it) then runs on the CPU.
                 let warning = match runtime.id {
-                    ONNX_CUDA => "onnx_runtime_gpu_unusable",
-                    ONNX_DIRECTML => "onnx_runtime_directml_unusable",
-                    _ => "vc_runtime_gpu_unusable_cpu",
+                    ONNX_CUDA => Code::OnnxRuntimeGpuUnusable,
+                    ONNX_DIRECTML => Code::OnnxRuntimeDirectmlUnusable,
+                    _ => Code::VcRuntimeGpuUnusableCpu,
                 };
                 self.update(runtime.id, |job| {
-                    job.insert("warning_code".into(), json!(warning));
+                    job.insert("warning_code".into(), json!(warning.as_str()));
                 });
                 Ok(())
             }
@@ -1190,7 +1231,7 @@ impl Shared {
         let printed = [output.stdout.bytes, output.stderr.bytes].concat();
         if runtime.device == "vulkan" && !String::from_utf8_lossy(&printed).lines().any(|line| line.trim_start().starts_with("Vulkan")) {
             self.update(runtime.id, |job| {
-                job.insert("warning_code".into(), json!("llamacpp_no_gpu"));
+                job.insert("warning_code".into(), json!(Code::LlamacppNoGpu.as_str()));
             });
         }
         Ok(())
@@ -1204,7 +1245,7 @@ impl Shared {
         let mut step = STEPS[0];
         let result = (|| -> Result<Libraries, StepError> {
             fs::create_dir_all(&self.options.root)?;
-            lease.acquire().map_err(|error| if error.code() == Some("download_busy") { StepError::Code("download_busy") } else { StepError::Failed })?;
+            lease.acquire().map_err(|error| if error.code() == Some("download_busy") { StepError::Busy } else { StepError::Failed })?;
             fs::create_dir_all(&folder)?;
             let mut finished: Value = fs::read_to_string(&marker).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
             if finished.get("version").and_then(Value::as_str) != Some(version.as_str()) || !finished["steps"].is_array() {
@@ -1212,7 +1253,7 @@ impl Shared {
             }
             let fresh = finished["steps"].as_array().is_some_and(Vec::is_empty);
             if fresh && (self.options.free_space)(&self.options.root).is_some_and(|free| free < runtime.disk_bytes) {
-                return Err(StepError::Code("space"));
+                return Err(StepError::Space);
             }
             let mut libraries = Libraries::InPlace;
             for (number, name) in STEPS.iter().enumerate() {
@@ -1269,17 +1310,9 @@ impl Shared {
             Err(StepError::Cancelled) => json!({ "phase": "cancelled" }),
             Err(_) if cancelled => json!({ "phase": "cancelled" }),
             Err(error) => {
-                let code = match &error {
-                    StepError::Code("download_busy") => "vc_runtime_busy",
-                    StepError::Code("space") => "vc_runtime_space",
-                    // The earlier libraries are still in place and usable (#880).
-                    StepError::Code("in_use") => "vc_runtime_in_use",
-                    StepError::Io(error) if is_disk_full(error) => "vc_runtime_space",
-                    _ if step == "libraries" => "vc_runtime_libraries_failed",
-                    _ if step == "assets" => "vc_runtime_assets_failed",
-                    _ => "vc_runtime_check_failed",
-                };
-                json!({ "phase": "failed", "error_code": code })
+                let code = error.code(step);
+                astarot_audio_routing::report::reporter().diagnostic(code.as_str(), &error.cause());
+                json!({ "phase": "failed", "error_code": code.as_str() })
             }
         };
         let mut inner = locked(&self.inner);
@@ -1545,6 +1578,30 @@ pub fn remove_earlier_rvc(folder: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_setup_shows_the_code_of_what_stopped_it_and_logs_why() {
+        #[cfg(unix)]
+        let disk_full = libc::ENOSPC;
+        #[cfg(windows)]
+        let disk_full = 112;
+        for step in ["libraries", "assets", "verifying"] {
+            assert_eq!(StepError::Busy.code(step), Code::VcRuntimeBusy, "{step}");
+            assert_eq!(StepError::Space.code(step), Code::VcRuntimeSpace, "{step}");
+            assert_eq!(StepError::InUse.code(step), Code::VcRuntimeInUse, "{step}");
+            assert_eq!(StepError::Io(std::io::Error::from_raw_os_error(disk_full)).code(step), Code::VcRuntimeSpace, "{step}");
+        }
+        let others = || [StepError::Failed, StepError::Refused("hash_mismatch"), StepError::Io(std::io::Error::from(std::io::ErrorKind::NotFound)), StepError::Cancelled];
+        for (step, code) in [("libraries", Code::VcRuntimeLibrariesFailed), ("assets", Code::VcRuntimeAssetsFailed), ("verifying", Code::VcRuntimeCheckFailed)] {
+            assert!(others().iter().all(|error| error.code(step) == code), "{step}");
+        }
+        let cause = |error: StepError| error.cause().to_string();
+        assert_eq!(cause(StepError::Refused("hash_mismatch")), "voice_conversion.runtime: hash_mismatch");
+        assert_eq!(cause(StepError::Io(std::io::Error::from_raw_os_error(5))), "voice_conversion.runtime: io (os error 5)");
+        assert_eq!(cause(StepError::Io(std::io::Error::from(std::io::ErrorKind::NotFound))), "voice_conversion.runtime: io (io NotFound)");
+        let reasons = [StepError::Cancelled, StepError::Busy, StepError::Space, StepError::InUse, StepError::Failed].map(|error| error.cause().reason());
+        assert_eq!(reasons, ["cancelled", "download_busy", "space", "in_use", "failed"]);
+    }
 
     #[test]
     fn a_runtime_set_up_from_github_keeps_the_version_its_receipt_names() {

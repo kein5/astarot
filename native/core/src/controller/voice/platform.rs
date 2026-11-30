@@ -12,7 +12,7 @@ use astarot_audio_routing::router::Output;
 use astarot_audio_routing::voice_route::{Gate, GatePair};
 use astarot_audio_routing::managed_vc::ManagedVcDevices;
 use astarot_audio_routing::windows_route::RouteDevices;
-use astarot_audio_routing::{Error, Result};
+use astarot_audio_routing::{Code, Error, Result};
 use astarot_ops::downloads::transport::Transport;
 use astarot_voice_conversion::DirectBackend;
 use astarot_voice_conversion::runtime::Target;
@@ -30,7 +30,7 @@ pub trait VoicePlatform: Send + Sync {
     fn gate(&self, app_dir: &Path) -> Arc<dyn Gate>;
     /// The microphone forwarded without conversion: to `output` (Windows) or into the managed
     /// route (Linux).
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> std::result::Result<Box<dyn DirectBackend>, String>;
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn DirectBackend>>;
     /// The capture and output devices of a conversion on a device route (Windows).
     fn route_devices(&self) -> Option<Arc<dyn RouteDevices>>;
     /// The capture of a conversion on the managed route and the managed VC input it plays into
@@ -127,10 +127,10 @@ impl VoicePlatform for NativeVoice {
         }
     }
 
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> std::result::Result<Box<dyn DirectBackend>, String> {
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn DirectBackend>> {
         match output {
             Some(output) => {
-                let devices = self.route_devices().ok_or("source_bridge_linux_only")?;
+                let devices = self.route_devices().ok_or(Error::new(Code::SourceBridgeLinuxOnly))?;
                 Ok(Box::new(astarot_audio_routing::windows_route::WindowsBridge::new(output, devices, astarot_audio_routing::report::reporter())))
             }
             None => {
@@ -143,7 +143,7 @@ impl VoicePlatform for NativeVoice {
                 #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
                 {
                     let _ = app_dir;
-                    Err("source_bridge_linux_only".into())
+                    Err(Code::SourceBridgeLinuxOnly.into())
                 }
             }
         }
@@ -202,8 +202,8 @@ struct SourceBridgeBackend(astarot_audio_routing::pipewire::bridge::SourceBridge
 
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 impl DirectBackend for SourceBridgeBackend {
-    fn start(&self, source: astarot_audio_routing::graph::Endpoint) -> std::result::Result<(), String> {
-        self.0.start(Some(source), None).map_err(|e| e.code().to_owned())
+    fn start(&self, source: astarot_audio_routing::graph::Endpoint) -> astarot_voice_conversion::Result<()> {
+        Ok(self.0.start(Some(source), None)?)
     }
     fn stop(&self) {
         self.0.stop()

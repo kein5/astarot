@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use astarot_ops::process::OwnedChild;
 
-use crate::protocol::{read_packet, Info, ProtocolError};
+use crate::code::Code;
+use crate::error::Error;
+use crate::protocol::{read_packet, Info};
 
 /// What the worker reads from the runtime folder besides `lib/`.
 pub const ASSETS: [&str; 3] = ["hubert_base/config.json", "hubert_base/pytorch_model.bin", "rmvpe/rmvpe.onnx"];
@@ -149,7 +151,7 @@ pub fn arguments(options: &RvcOptions, rate_text: &str, session: &str) -> Vec<St
     args
 }
 
-type Packet = Result<(Info, Vec<u8>), ProtocolError>;
+type Packet = Result<(Info, Vec<u8>), Error>;
 
 /// A started worker with its pipes.
 pub struct WorkerPipe {
@@ -195,34 +197,35 @@ impl WorkerPipe {
         Ok(Self { owned, packets, writes: Some(writes), write_failed })
     }
 
-    /// The next packet within `timeout`, calling `check` about every 20 ms.
-    pub fn read(&self, timeout: Duration, check: &mut dyn FnMut() -> Result<(), ProtocolError>) -> Result<(Info, Vec<u8>), ProtocolError> {
+    /// The next packet within `timeout`, calling `check` about every 20 ms. `check`'s failure is
+    /// the caller's own and comes back as it is; the pipe's are the caller's from [`Error`].
+    pub fn read<E: From<Error>>(&self, timeout: Duration, check: &mut dyn FnMut() -> Result<(), E>) -> Result<(Info, Vec<u8>), E> {
         let deadline = Instant::now() + timeout;
         loop {
             check()?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(ProtocolError::new("vc_worker_stalled"));
+                return Err(Error::new(Code::VcWorkerStalled).into());
             }
             match self.packets.recv_timeout(remaining.min(Duration::from_millis(20))) {
                 Ok(packet) => {
                     check()?;
-                    return packet;
+                    return packet.map_err(E::from);
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return Err(ProtocolError::new("vc_worker_eof")),
+                Err(RecvTimeoutError::Disconnected) => return Err(Error::new(Code::VcWorkerEof).into()),
             }
         }
     }
 
     /// Queue bytes for the worker. Never waits for the pipe.
-    pub fn send(&self, bytes: Vec<u8>) -> Result<(), ProtocolError> {
+    pub fn send(&self, bytes: Vec<u8>) -> Result<(), Error> {
         if self.write_failed.load(Ordering::SeqCst) {
-            return Err(ProtocolError::new("vc_worker_eof"));
+            return Err(Code::VcWorkerEof.into());
         }
         match &self.writes {
             Some(writes) if writes.send(bytes).is_ok() => Ok(()),
-            _ => Err(ProtocolError::new("vc_worker_eof")),
+            _ => Err(Code::VcWorkerEof.into()),
         }
     }
 
@@ -277,7 +280,7 @@ mod tests {
         assert!(!arguments(&options, &rate, "s").contains(&"--block-cache".to_string()));
         let mut sneaky = base();
         sneaky["block_cache"] = json!("/elsewhere");
-        assert_eq!(rvc_options(&sneaky).unwrap_err(), "vc_options_invalid");
+        assert_eq!(rvc_options(&sneaky).unwrap_err(), crate::Code::VcOptionsInvalid);
     }
 
     #[test]
@@ -317,7 +320,7 @@ mod tests {
         // A start cannot sneak the folder in.
         let mut sneaky = base();
         sneaky["directml"] = json!("/elsewhere");
-        assert_eq!(rvc_options(&sneaky).unwrap_err(), "vc_options_invalid");
+        assert_eq!(rvc_options(&sneaky).unwrap_err(), crate::Code::VcOptionsInvalid);
     }
 
     #[test]
@@ -328,7 +331,7 @@ mod tests {
         {
             let mut value = base();
             value[key] = bad.clone();
-            assert_eq!(rvc_options(&value).unwrap_err(), "vc_options_invalid", "{key}={bad}");
+            assert_eq!(rvc_options(&value).unwrap_err(), crate::Code::VcOptionsInvalid, "{key}={bad}");
         }
         let mut missing = base();
         missing.as_object_mut().unwrap().remove("pitch");
