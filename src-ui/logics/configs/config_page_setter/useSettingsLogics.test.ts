@@ -200,18 +200,21 @@ test("text acknowledgement preserves an edit back to the old value in a batched 
 // useSettingsLogics with a store of the test's own: each named setting's store hook gives what the
 // test put there, and a setting that is not named has no store hook.
 async function loadTemplates(stores: Record<string, Record<string, unknown>>) {
-    const runtime = hooks(), sent: SentRequest[] = [];
+    const runtime = hooks(), sent: SentRequest[] = [], requested: unknown[][] = [];
     const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": { getStoreHook: (name: string) => name in stores ? () => stores[name] : undefined },
         "@utils": utils, "@logics_common": { useNotificationStatus: () => ({ showNotification_SaveSuccess: () => {} }) },
-        // What the settings send, a command or a request alike; no core answers a request.
+        // The commands the settings send, and the requests, which the core takes with the value sent.
         "../../common/ipcClient.ts": {
             sendCommand: async (...request: SentRequest) => { sent.push(request); return true; },
-            requestCommand: async (...request: SentRequest) => { sent.push(request); return { ok: false, reason: "unconfirmed" }; },
+            requestCommand: async (endpoint: string, data: unknown, options: unknown) => {
+                requested.push([endpoint, data, options]);
+                return { ok: true, endpoint, status: 200, result: data };
+            },
         },
     });
     const settings = (list: readonly SettingLogicsEntry[], category = "Test") => runtime.render(() => logics.useSettingsLogics(list, category)).settings;
-    return { sent, settings, logics, runtime };
+    return { sent, requested, settings, logics, runtime };
 }
 // A store hook's fields for a setting named name: its value, and the updates and waits it records.
 const storeOf = (name: string, data: unknown = null) => {
@@ -260,6 +263,21 @@ test("only the settings of the category asked for are made, and one without a st
         { Category: "Elsewhere", Base_Name: "Other", logics_template_id: "get_set", base_endpoint_name: "other" },
     ]);
     assert.deepEqual(Object.keys(settings).sort(), ["currentKept", "getKept", "setKept", "setSuccessKept", "updateFromBackendKept", "updateKept"]);
+});
+
+// #1327: a setting's set and delete only send without a write option. With one (AWAIT_ANSWER, or the
+// error policy of a field that says its own refusal) they request, and give the core's line.
+test("a setting's set and delete send without a write option, and request with one", async () => {
+    const kept = storeOf("Kept", "a");
+    const t = await loadTemplates({ Kept: kept.fields });
+    const settings = t.settings([{ Category: "Test", Base_Name: "Kept", logics_template_id: "get_set_delete", base_endpoint_name: "kept" }]);
+    assert.equal(await run(settings, "setKept", "b"), true);
+    assert.deepEqual(await run(settings, "setKept", "c", { errorPolicy: "inline" }), { endpoint: "/set/data/kept", status: 200, result: "c" });
+    assert.deepEqual(await run(settings, "deleteKept", undefined, {}), { endpoint: "/delete/data/kept", status: 200, result: undefined });
+    assert.equal(await run(settings, "deleteKept"), true);
+    assert.deepEqual(t.sent, [["/set/data/kept", "b"], ["/delete/data/kept", undefined]]);
+    assert.deepEqual(t.requested, [["/set/data/kept", "c", { errorPolicy: "inline" }], ["/delete/data/kept", undefined, {}]]);
+    assert.deepEqual(kept.waits, ["Kept", "Kept", "Kept", "Kept"]);
 });
 
 test("a store without update or pending functions takes no answers, and the weights' changes stop there", async () => {

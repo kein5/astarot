@@ -167,6 +167,7 @@ test("Alt+F4 and the close button share one shutdown before the window is destro
 
     let prevented = false;
     requested({ preventDefault: () => { prevented = true; } }); // Alt+F4
+    assert.deepEqual(sent, ["/run/shutdown"]);
     useWindow().asyncCloseApp(); // and the title bar button while it waits
     assert.equal(prevented, true);
     assert.deepEqual(sent, ["/run/shutdown"]);
