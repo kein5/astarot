@@ -47,7 +47,7 @@ Errors reach the UI by 4 paths.
 | Text fields (Settings) | On Enter, or when focus leaves the field, once the field's check accepts the value | The OSC port, API keys, URLs |
 | Groups of fields (the TLS certificate and key, an address and its key, the TTS, RVC, speech server, audio route, realtime caption and message format forms) | A choice, a switch or a list edit in it at once, a slider when let go; typed text on Enter or when focus leaves the group and every field in it is accepted | The voice name, the model path |
 
-Every setting saves by itself; there is no save button (#1111). The top bar of every settings page but About says that its changes apply at once (`DESIGN.md`).
+Every setting saves by itself; there is no save button (#1111). The top bar of every settings page but About says that its changes apply at once (`DESIGN.md`). A few changes apply only once the app starts again: a translation processing device whose ONNX Runtime was set up during this run, and a voice changer runtime fetched while the current one was in use. While one waits, the top bar says so on every page, and the setting changed carries a "Restart needed" badge and a "Restart now" button, which starts the app again through `app_restart` (#1533). The app never restarts by itself.
 
 - Escape in a text field puts the saved value back (in a group, the group's saved values).
 - An API key or another credential left empty keeps the saved value; only Enter on the empty field deletes it.
@@ -331,7 +331,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 | 文字の入力欄（設定画面） | Enterを押すか欄からフォーカスが外れたとき、欄の検査で受け付けた値を保存する | OSCのポート、APIキー、URL |
 | 組の欄（TLSの証明書と秘密鍵、アドレスとそのキー、TTS、RVC、音声サーバー、音声経路、リアルタイム字幕、メッセージ書式のフォーム） | 選択、スイッチ、一覧の変更はすぐ、スライダーは離したとき。打った文字はEnterか、フォーカスが組の外に出て組の全部の欄を受け付けられるとき | 声の名前、モデルのパス |
 
-どの設定も自分で保存し、保存のボタンはない（#1111）。About以外の設定のページは、上のバーで変更がすぐに反映されることを伝える（`DESIGN.md`）。
+どの設定も自分で保存し、保存のボタンはない（#1111）。About以外の設定のページは、上のバーで変更がすぐに反映されることを伝える（`DESIGN.md`）。いくつかの変更は、アプリを起動し直してから反映される。この起動中にONNX Runtimeを用意した翻訳の処理デバイスと、使用中に取得したボイスチェンジャーの実行環境である。それが待っている間は、上のバーがどのページでもそう伝え、変えた設定に「再起動が必要」の印と「今すぐ再起動」のボタンを出す。ボタンは`app_restart`でアプリを起動し直す（#1533）。アプリが勝手に再起動することはない。
 
 - 文字の欄でEscを押すと、保存してある値に戻す（組では組の保存してある値）。
 - APIキーなどの認証情報は、空のまま欄を離れても保存してある値を残す。消すのは空の欄でEnterを押したときだけ。
