@@ -869,6 +869,7 @@ impl Config {
         // Written for 0.5 and earlier, which migrate a file without it (`LOCAL_ASR_MIGRATION_LATEST`).
         self.put_loading("LOCAL_ASR_MIGRATION", json!(LOCAL_ASR_MIGRATION_LATEST));
         self.migrate_usage_presets(&saved);
+        self.migrate_first_run_setup_auto_open(&saved);
         self.migrate_speech_servers(&saved);
         self.migrate_realtime_server(&saved);
         self.migrate_tray_companion(&saved);
@@ -925,6 +926,15 @@ impl Config {
         // preset this version knew keeps the default.
         if !mapped.is_empty() {
             self.set_loading("USAGE_PRESETS", json!(mapped));
+        }
+    }
+
+    /// The first-run setup opens by itself once on a new install (#1572). Someone who updates has
+    /// used the app already: a saved file without the key keeps it off, as it was (#935). A file
+    /// that could not be read loads as nothing saved, so it counts as a new install.
+    fn migrate_first_run_setup_auto_open(&self, saved: &Map<String, Value>) {
+        if !saved.is_empty() && !saved.contains_key("FIRST_RUN_SETUP_AUTO_OPEN") {
+            self.set_loading("FIRST_RUN_SETUP_AUTO_OPEN", json!(false));
         }
     }
 

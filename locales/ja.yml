@@ -3169,6 +3169,31 @@ virtual_mic:
 # 初期設定（#557）。起動時に一度だけ開き、最初の画面からも開ける。
 first_run_setup:
     title: "初期設定"
+    # The first step (#1572): the UI language, where the app is used and what for. They are the
+    # same choices as "Used for" at the top of Settings.
+    uses:
+        heading: "言語と使い方"
+        lead: "ASTAROTの使い方を選んでください。あとから、設定の上の「用途」で変えられます。"
+        environment: "どこでASTAROTを使いますか"
+        purposes: "何に使いますか。いくつ選んでもかまいません。"
+        everything: "すべて表示"
+        # Display settings the place and the uses suggest, offered behind one checkbox (★1 (a)).
+        display_defaults: "あわせてオンにする：{{items}}。何も送信せず、マイクもオンになりません。"
+        display_default:
+            desktop_captions: "デスクトップの字幕"
+            vr_captions: "VRの1行の字幕"
+            larger_text: "大きな文字（デスクトップの字幕を36px・不透明度80%、ウィンドウを120%）"
+        list_separator: "、"
+        next: "次へ"
+    # Set up on their own pages (#1572): the voice changer and chat reading.
+    rvc:
+        heading: "ボイスチェンジャー（RVC）"
+        what: "ボイスチェンジャーには、実行環境と声のモデルが要ります。そのページで準備してください。ここでは何もダウンロードしません。"
+        action: "準備"
+    ocr:
+        heading: "チャット読み取り"
+        what: "チャット読み取りには、そのモデルが要ります。そのページでダウンロードしてください。"
+        action: "モデルをダウンロード"
     # The model each section prepares (#955): one file per model, the recommended one marked, or none.
     choice:
         label: "モデル"

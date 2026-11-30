@@ -911,6 +911,10 @@ pub fn keys() -> Vec<Key> {
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
         key("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
         key("FIRST_RUN_SETUP_PENDING", b()),
+        // The first-run setup opens by itself once, on a new install, after the usage data notice
+        // (#1572, decision ★6 (a)): true until then. An update keeps it off
+        // (Config::migrate_first_run_setup_auto_open).
+        key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -1182,6 +1186,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("VIRTUAL_MIC_NOTICE_PENDING", json!(true)),
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),
+        ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),
