@@ -5,11 +5,11 @@ import { hooks, loadModule, windowState } from "../test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
 import type { BackendErrorReport } from "../_useBackendErrorHandling.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
+import { switchStoreStandIn } from "../test/mainSwitches.ts";
 
 const noop = () => {};
 const api = <T extends object>(values: T) => new Proxy(values, { get: (object, name) => Reflect.get(object, name) ?? noop });
-// A function given to an atom's update in place of its value.
-const isUpdate = (value: unknown): value is (previous: unknown) => unknown => typeof value === "function";
 
 interface SwitchState {
     data: unknown;
@@ -30,21 +30,14 @@ const applies = (calls: Call[]) => calls.filter(([path]) => path === "/run/apply
 async function fixture(context: TestContext) {
     const runtime = hooks(), calls: Call[] = [], notices: [string, unknown][] = [];
     const setup = await loadModule<typeof import("./useTranslationSetup.ts")>(new URL("./useTranslationSetup.ts", import.meta.url), runtime);
-    const states: Record<string, SwitchState> = {};
-    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
-    for (const name of ["Translation", "TranscriptionSend", "TranscriptionReceive", "OcrCapture", "Foreground"]) {
-        states[name] = { data: false, state: "ok" };
-        mainStore[`useStore_${name}Status`] = () => ({
-            [`current${name}Status`]: states[name],
-            [`pending${name}Status`]: () => { states[name].state = "pending"; },
-            [`update${name}Status`]: (value: unknown, options?: { set_state?: string }) => {
-                const data = isUpdate(value) ? value(states[name]) : value;
-                states[name] = { data, state: options?.set_state ?? "ok" };
-            },
-        });
-    }
+    // The main switches by the catalog's id (#1580), all off, and the window kept on top.
+    const states: Record<string, SwitchState> = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { data: false, state: "ok" }]));
+    const switchStore = switchStoreStandIn(states, runtime.jotai);
+    const foreground: SwitchState = { data: false, state: "ok" };
+    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }), ...switchStore.store,
+        useStore_ForegroundStatus: () => ({ currentForegroundStatus: foreground, pendingForegroundStatus: () => {}, updateForegroundStatus: () => {} }) };
     const main = await loadModule<typeof import("../main/useMainFunction.ts")>(new URL("../main/useMainFunction.ts", import.meta.url), runtime, {
-        "@store": mainStore,
+        "@store": mainStore, jotai: switchStore.jotai,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: Call) => { calls.push(args); return true; } }) },
     });
     const weightRows: WeightRow[] = [{ id: "small", is_downloaded: false }];
@@ -111,7 +104,7 @@ async function fixture(context: TestContext) {
     };
     // The review a press opens; none fails here, as reading its props would.
     const press = () => {
-        main.useMainFunction().toggleTranslation();
+        main.useMainFunction().switches.translation.toggle();
         error({ error_code: "TRANSLATION_MODEL_MISSING", endpoint: "/set/enable/translation", data: false });
         const review = render();
         assert.ok(review);
@@ -136,7 +129,7 @@ test("turning Translation on without its model opens the review instead of a not
     assert.equal(review.props.weightType, "small");
     assert.equal(review.props.note, "studio.setup_translation_resume", "the review says the switch will be turned on");
     assert.deepEqual(s.notices, []);
-    assert.deepEqual(s.states.Translation, { data: false, state: "ok" }, "the switch settles off");
+    assert.deepEqual(s.states.translation, { data: false, state: "ok" }, "the switch settles off");
     assert.ok(!s.calls.some(([path]) => path.startsWith("/run/download")), "opening the review does not download");
 });
 
@@ -166,7 +159,7 @@ test("going back, or choosing another translator, downloads nothing and leaves T
     assert.deepEqual(s.expanded, [true], "the icon rail has no translator list; the full rail opens to show it");
     assert.equal(review.props.extraAction.label, "studio.setup_other_translator");
     assert.ok(!s.calls.some(([path]) => path.startsWith("/run/download")));
-    assert.equal(s.states.Translation.data, false);
+    assert.equal(s.states.translation.data, false);
 });
 
 test("asking for another translator opens the list once, and drawing the page again does not reopen it", async context => {

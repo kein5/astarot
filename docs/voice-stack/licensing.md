@@ -745,6 +745,22 @@ The policy is now to bring the design, appearance and structure of components cl
 
 The core uses the JPEG feature of `image` 0.25.10 (MIT or Apache-2.0) to convert the screen to JPEG. `tools/rust_licenses.py` collects the license texts of `image` and the crates it depends on for the Windows and Linux packages.
 
+## In-app VOICEVOX (2026-11-30, ADR-019)
+
+VOICEVOX CORE runs in the app's own worker, `astarot-voicevox-worker` (`native/voicevox`, MIT), which goes into the Windows and Linux release packages. `tools/rust_licenses.py` collects the license texts of its Rust dependencies with the app's (8 crates on Linux; all of them are in the app's list too). The rest is downloaded only after consent: the runtime through the runtime setup into `vc_runtimes/voicevox/lib/`, and the voice models through the model catalog. The versions, sizes and SHA-256 are in the table in [model downloads](model-downloads.md#アプリ内のvoicevoxの取得adr-019).
+
+| Item | Details |
+|---|---|
+| Source | GitHub releases: `VOICEVOX/voicevox_core` 0.17.1 (2026-10-22), `VOICEVOX/onnxruntime-builder` `voicevox_onnxruntime-1.17.3` (2025-03-29, the latest stable release), `r9y9/open_jtalk` v1.11.1, `VOICEVOX/voicevox_vvm` 0.17.1 (2026-10-31). Each is more than 14 days old. Redirected from `github.com` to `release-assets.githubusercontent.com` |
+| C API of `voicevox_core` | MIT (from 0.16; the prebuilt libraries before 0.16 had other terms). Its `LICENSE` is extracted as `voicevox_core-LICENSE`. The 295 crates built into it are all under permissive licenses, none GPL, LGPL or MPL (`cargo metadata --locked` of `crates/voicevox_core_c_api`, Linux x64, read on 2026-11-29) |
+| `voicevox_onnxruntime` | "VOICEVOX ONNX Runtime 利用規約" (`TERMS.txt` in the archive, extracted as `voicevox_onnxruntime-TERMS.txt`, with `third-party-notices.html`). Use and redistribution inside an app are allowed. A credit that shows VOICEVOX was used is required. The audio follows each voice library's terms, and anyone the user licenses the audio to is held to items 3 and 4. Decompiling and reverse engineering are forbidden. The build scripts in the repository are MIT |
+| Open JTalk dictionary | BSD-3-Clause (NAIST-jdic and the MeCab copy of Open JTalk). Its `COPYING` is extracted as `open_jtalk_dic-COPYING` |
+| Voice models (VVM) | "VOICEVOX 音声モデル 利用規約" (`TERMS.txt` of the release) and each character's own terms. `TERMS.txt` of 0.16.1 to 0.17.1 has no entry for 雨晴はう; the character's own terms forbid R18 use and audio that VOICEVOX did not generate directly. The app keeps that character's speech out of the voice conversion (the catalog restriction `no_voice_conversion`) |
+| Credit | The exact credit of the chosen character below the voice choice, the terms and credits on the consent screens, the attribution in "About ASTAROT" (`AboutVrct.tsx`), and `NOTICE.md`. Near the voice choice, a hint to put the credit in the VRChat profile or a similar place (decision ★4 (a) of 2026-11-29) |
+| Not used | VOICEVOX ENGINE and the VOICEVOX editor (LGPL v3 or a separate license): no LGPL obligation arises. The CUDA build of `voicevox_onnxruntime` and NVIDIA's libraries. `DirectML.dll` is the operating system's and is not downloaded |
+| Handling | Not in the app's release packages: `voicevox_onnxruntime` and the VVMs are proprietary, and the SignPath Foundation's conditions do not allow proprietary components in a signed package. The distribution check refuses `.vvm` files and VOICEVOX CORE's libraries (`tools/distribution_policy.py`). The Microsoft Store version leaves out in-app VOICEVOX until its handling is decided |
+| Updates | When a version changes, check the size, the SHA-256 and the diff of `TERMS.txt` and of the characters' terms, then update the catalog, `NOTICE.md` and this register together (ADR-019, Decision, item 8). The characters' terms pages were read on 2026-11-29 |
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -1490,3 +1506,19 @@ PipeWireのないシステムでも起動するように、AppImageにPipeWire�
 ## おしゃべりAIの画面のJPEG変換（#388）
 
 中核は画面をJPEGに変換するため、`image` 0.25.10（MITまたはApache-2.0）のJPEG機能を使う。`tools/rust_licenses.py` が、WindowsとLinuxの配布物用に `image` とその依存クレートのライセンス文を集める。
+
+## アプリ内のVOICEVOX（2026-11-30、ADR-019）
+
+VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/voicevox`、MIT）で動かし、ワーカーはWindowsとLinuxの配布物に入る。そのRustの依存のライセンスの文は、`tools/rust_licenses.py`がアプリのものと一緒に集める（Linuxで8クレート。どれもアプリの一覧にもある）。残りは同意を得てからだけ取得する。実行環境は実行環境の準備で`vc_runtimes/voicevox/lib/`に、声のモデルはモデルのカタログで取る。版、大きさ、SHA-256は[モデルの取得](model-downloads.md#アプリ内のvoicevoxの取得adr-019)の表にある。
+
+| 項目 | 内容 |
+|---|---|
+| 取得元 | GitHubのリリース。`VOICEVOX/voicevox_core` 0.17.1（2026-10-22）、`VOICEVOX/onnxruntime-builder`の`voicevox_onnxruntime-1.17.3`（2025-03-29、最新の正式版）、`r9y9/open_jtalk` v1.11.1、`VOICEVOX/voicevox_vvm` 0.17.1（2026-10-31）。どれも公開から14日を過ぎている。`github.com`から`release-assets.githubusercontent.com`へ転送される |
+| `voicevox_core`のC API | MIT（0.16から。0.16より前のビルド済みのライブラリは別の規約）。`LICENSE`を`voicevox_core-LICENSE`として取り出す。中に組み込まれる295クレートはどれも寛容なライセンスで、GPL、LGPL、MPLはない（`crates/voicevox_core_c_api`の`cargo metadata --locked`、Linux x64、2026-11-29に読んだ） |
+| `voicevox_onnxruntime` | 「VOICEVOX ONNX Runtime 利用規約」（アーカイブの`TERMS.txt`。`third-party-notices.html`と一緒に`voicevox_onnxruntime-TERMS.txt`として取り出す）。アプリに組み込んで使うことと再配布はできる。VOICEVOXを使ったことが分かるクレジットが要る。音声は各音声ライブラリの規約に従い、利用者が音声の利用を許諾した相手にも3と4を守らせる。逆コンパイルとリバースエンジニアリングは禁止。リポジトリのビルドの手順はMIT |
+| Open JTalkの辞書 | BSD-3-Clause（NAIST-jdicと、Open JTalkの中のMeCab）。`COPYING`を`open_jtalk_dic-COPYING`として取り出す |
+| 声のモデル（VVM） | 「VOICEVOX 音声モデル 利用規約」（リリースの`TERMS.txt`）と、人物ごとの規約。0.16.1〜0.17.1の`TERMS.txt`には雨晴はうの項目がなく、本人の規約がR18の利用と、VOICEVOXで直接生成していない音声を禁じている。アプリはこの人物の読み上げを声質変換に通さない（カタログの制限`no_voice_conversion`） |
+| クレジット | 声の選択のすぐ下に選んだ人物の正確なクレジット、取得の同意の画面に規約とクレジット、「ASTAROTについて」（`AboutVrct.tsx`）に帰属の文、`NOTICE.md`。声の選択の近くに、VRChatのプロフィールなどにクレジットを書く案内（2026-11-29の判断★4 (a)） |
+| 使わないもの | VOICEVOX ENGINEとVOICEVOXのエディター（LGPL v3か別のライセンス）。LGPLの義務は生じない。`voicevox_onnxruntime`のCUDA版とNVIDIAのライブラリ。`DirectML.dll`はOSのものを使い、取得しない |
+| 扱い | アプリの配布物には入らない。`voicevox_onnxruntime`とVVMは独自の部品で、SignPath Foundationの条件は、署名するパッケージに独自の部品を入れることを認めない。配布物の検査は`.vvm`とVOICEVOX COREのライブラリを止める（`tools/distribution_policy.py`）。Microsoft Store版は、扱いが決まるまでアプリ内のVOICEVOXを外す |
+| 更新 | 版が変わったら、大きさ、SHA-256、`TERMS.txt`と人物の規約の差分を確かめ、カタログ、`NOTICE.md`、この台帳を一緒に直す（ADR-019、Decision、項目8）。人物の規約のページは2026-11-29に読んだ |

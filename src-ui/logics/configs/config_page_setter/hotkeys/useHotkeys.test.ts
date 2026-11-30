@@ -168,8 +168,8 @@ async function setup() {
         "@logics_common": { useNotificationStatus: () => ({
             showNotification_SaveSuccess: () => { state.events.push("saved"); }, closeNotification: () => { state.events.push("notification closed"); },
             showNotification_Error: (...args: unknown[]) => state.notices.push(args), showNotification_Warning: (...args: unknown[]) => state.warnings.push(args) }) },
-        "@logics_main": { useMainFunction: () => ({ toggleTranslation: () => state.actions.push("translation"),
-            toggleTranscriptionSend: () => state.actions.push("send"), toggleTranscriptionReceive: () => state.actions.push("receive") }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { translation: { toggle: () => state.actions.push("translation") },
+            transcription_send: { toggle: () => state.actions.push("send") }, transcription_receive: { toggle: () => state.actions.push("receive") } } }) },
         "@tauri-apps/plugin-global-shortcut": {
             register: async (key: string, callback: (event: { state: string }) => unknown) => {
                 state.plugin.push(`register ${key}`);
