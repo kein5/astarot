@@ -288,8 +288,9 @@ test("the forms' primary action is Lilac: the plain class name primary is matche
     // would be given a generated name and never match.
     assert.doesNotMatch(css, /export const primary\b/);
     assert.match(css, /inForm\("button\.primary"\), \{ background: "var\(--primary_600_color/);
-    // Agreeing to a download stays the primary action, now the kit's (D-23).
-    const downloads = read(box + "advanced_settings/ModelDownloads.tsx");
+    // Agreeing to a download stays the primary action, now the kit's (D-23), in the review the model
+    // catalogs share (#1332).
+    const downloads = read(box + "advanced_settings/catalogCard.tsx");
     assert.match(downloads, /<Button tone="primary" disabled=\{!agreed \|\| busy\}/, "agreeing to a download is the primary action");
 });
 
@@ -416,10 +417,14 @@ test("the kit's select in a settings row keeps the forms' compact width, set on 
         /globalStyle\(`\$\{control\} > select, \$\{control\} > \[data-slot="native-select-wrapper"\]`, \{ width: "fit-content", minWidth: "min\(20rem, 100%\)", maxWidth: "min\(32rem, 100%\)" \}\);/);
 });
 test("download dialogs write byte counts in the display language", () => {
+    // The voice and chat reading pages share their review (catalogCard.tsx, #1332).
+    const review = read(`${box}advanced_settings/catalogCard.tsx`);
+    assert.doesNotMatch(review, /\} bytes/);
+    assert.match(review, /t\("model_downloads\.exact_bytes"/);
     for (const page of ["advanced_settings/ModelDownloads.tsx", "ocr/OcrModels.tsx"]) {
         const source = read(box + page);
         assert.doesNotMatch(source, /\} bytes/, page);
-        assert.match(source, /t\("model_downloads\.exact_bytes"/, page);
+        assert.match(source, /modelReview\(\{ t, dialog, onClose: close, selected/, page);
     }
 });
 test("a modal dialog dims the window with shadcn/ui's 50% black, written as a colour", () => {

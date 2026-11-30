@@ -130,6 +130,30 @@ fn listening_takes_mic_inputs_model_until_it_has_its_own() {
     assert_eq!((own.model.as_str(), own.listening_model(), own.listening_apart()), ("/m/ja.gguf", "/m/qwen3-asr.gguf", true));
 }
 
+// A downloaded model replaces one file of a profile's own row (#1477); Listening's model is the asr
+// row's `listening_model`, and a field that holds no file is not one to replace.
+#[test]
+fn a_file_of_a_profiles_own_row_can_be_replaced() {
+    let mut settings = normalize_settings(&json!({"profiles": {"asr": {"model": "/m/ja.gguf", "vad_model": "/m/vad.gguf"}}})).unwrap();
+    let vad = settings.file_mut(Profile::Asr, "vad_model").unwrap();
+    assert_eq!(vad, "/m/vad.gguf");
+    *vad = "/d/vad.gguf".into();
+    for (field, path) in [("model", "/d/asr.gguf"), ("diarization_model", "/d/who.gguf"), ("listening_model", "/d/qwen3.gguf")] {
+        *settings.file_mut(Profile::Asr, field).unwrap() = path.into();
+    }
+    *settings.file_mut(Profile::Multilingual, "voice_file").unwrap() = "/d/voice.gguf".into();
+    let asr = settings.profile(Profile::Asr);
+    assert_eq!(
+        [&asr.model, &asr.vad_model, &asr.diarization_model, &asr.listening_model, &asr.voice_file],
+        ["/d/asr.gguf", "/d/vad.gguf", "/d/who.gguf", "/d/qwen3.gguf", ""]
+    );
+    assert_eq!(settings.profile(Profile::Multilingual).voice_file, "/d/voice.gguf");
+    assert_eq!(normalize_settings(&settings.to_json()).unwrap(), settings, "the change is what the file holds");
+    for (profile, field) in [(Profile::AsrListening, "model"), (Profile::Asr, "device"), (Profile::Japanese, "low_latency"), (Profile::Japanese, "engine")] {
+        assert!(settings.file_mut(profile, field).is_none(), "{profile:?} {field}");
+    }
+}
+
 #[test]
 fn invalid_settings_are_rejected() {
     let cases = [

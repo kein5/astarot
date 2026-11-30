@@ -487,6 +487,7 @@ test("every string it uses is in both languages", () => {
     }
     for (const step of ["server", "engine", "model_on_pc", "listening_model_on_pc"]) keys.add(`first_run_setup.recognition.step_${step}`);
     for (const sources of ["mic", "speaker"]) keys.add(`first_run_setup.next.switch_recognition_${sources}`);
+    for (const option of ["option", "option_recommended", "option_on_pc", "option_on_pc_recommended"]) keys.add(`first_run_setup.choice.${option}`);
     for (const language of ["en", "ja"]) {
         const messages = readLocale(language);
         for (const key of keys) assert.equal(typeof localeAt(messages, key), "string", `${language}: ${key}`);
@@ -1023,4 +1024,38 @@ test("the button that ends the suggestion names the first screen's button it sto
         assert.equal(typeof open, "string");
         assert.ok(typeof dontShow === "string" && dontShow.includes(String(open)), `${language}: ${String(dontShow)}`);
     }
+});
+
+// #1513: a model on the PC is never said to be missing or to be downloaded. The row of what was found
+// says it is on the PC and only selected, its choice names no size, and its step, once started, says
+// it is under way, not that it waits for a download.
+test("a model on the PC is said to be on the PC: no size, no missing model, no download waited for", async context => {
+    const w = world({ onPc: { "reazonspeech-v2-q8": { model: "/r.gguf" }, "silero-vad-v62": { model: "/s.gguf" } } });
+    const s = await setup(context, w), local = hooks();
+    context.onTestFinished(() => local.unmount());
+    const recognitionRow = () => nodesIn(draw(s.part(s.render(), "Findings"))).filter(isFinding).find(node => node.props.id === "recognition");
+    assert.equal(recognitionRow()?.props.children, "first_run_setup.found.recognition_on_pc");
+    // Its choice: the model on the PC says so in place of its size; one to download keeps its size.
+    const options = nodesIn(drawWith(local, choiceIn(s.render())[0])).filter(node => node.type === kitStandIns.SelectOption);
+    const words = Object.fromEntries(options.map(node => [node.props.value, [node.props.children].flat().join("")]));
+    assert.deepEqual([words["reazonspeech-v2-q8"], words["qwen3-asr-06b-q8"]],
+        ["first_run_setup.choice.option_on_pc_recommended", "first_run_setup.choice.option"]);
+    // Another model, to download: the row says what is missing again.
+    choiceIn(s.render())[0].props.onChange("qwen3-asr-06b-q8");
+    assert.equal(recognitionRow()?.props.children, "first_run_setup.found.recognition_missing_mic_speaker");
+    choiceIn(s.render())[0].props.onChange("reazonspeech-v2-q8");
+    // Started: the check of the files on the PC is under way, never "waiting to download".
+    s.begin();
+    s.render(); s.render();
+    assert.deepEqual(w.sent.at(-1), ["/run/check_model_download", { id: "reazonspeech-v2-q8", catalog_version: "2026-11-16.3" }]);
+    w.jobs = { "reazonspeech-v2-q8": { job_id: "j1", phase: "queued" } };
+    const state = () => {
+        const steps = nodesIn(drawWith(local, s.part(s.render(), "RecognitionSetup"))).filter(node => node.type === "li");
+        return [steps[0]?.props["data-state"], [findIn(steps[0], node => node.props?.className === "stepState").props.children].flat().join("")];
+    };
+    assert.deepEqual(state(), ["working", "first_run_setup.recognition.state_working"]);
+    w.jobs = { "reazonspeech-v2-q8": { job_id: "j1", phase: "verifying" } };
+    assert.deepEqual(state(), ["working", "model_downloads.phase_verifying"]);
+    // While it runs, the row of what was found no longer speaks of the choice.
+    assert.notEqual(recognitionRow()?.props.children, "first_run_setup.found.recognition_on_pc");
 });

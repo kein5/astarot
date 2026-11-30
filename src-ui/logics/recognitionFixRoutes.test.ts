@@ -12,7 +12,7 @@ test("a refusal the main screen can fix opens the fix; the switch settles off an
     assert.deepEqual(s.recognitionFix().request, { endpoint: "/set/enable/transcription_receive", source: "speaker", kind: "language",
         reason: "realtime_language_auto_unsupported", languages: ["ja"], auto: true });
     assert.deepEqual(s.notices, []);
-    assert.equal(s.runtime.store.get(s.stores.Atom_TranscriptionReceiveStatus).data, false);
+    assert.equal(s.runtime.store.get(s.stores.SWITCH_STATES.transcription_receive.atomInstance).data, false);
     // The routes read the speech state again, as for any refusal; nothing is downloaded.
     assert.deepEqual(s.reads.filter(endpoint => endpoint.includes("model_download")), []);
 
@@ -20,7 +20,7 @@ test("a refusal the main screen can fix opens the fix; the switch settles off an
         result: { error_code: "TRANSCRIPTION_SEND_NOT_READY", data: false, details: { reason: "realtime_asr_model_missing" } } });
     assert.equal(s.recognitionFix().request?.kind, "models");
     assert.equal(s.recognitionFix().request?.source, "mic");
-    assert.equal(s.runtime.store.get(s.stores.Atom_TranscriptionSendStatus).data, false);
+    assert.equal(s.runtime.store.get(s.stores.SWITCH_STATES.transcription_send.atomInstance).data, false);
     assert.deepEqual(s.notices, []);
 });
 

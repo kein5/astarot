@@ -14,6 +14,8 @@ export type CloudTranscriptionEngine = {
     // The user's own connection rather than a service the app provides (#414): a Whisper
     // server they run or rent, at the URL they enter. The page marks it as theirs.
     own?: boolean;
+    // A Whisper engine, whose segments carry the scores the Whisper result filter reads (#1532).
+    whisper?: boolean;
 };
 
 // The API speech recognition engines (#414): the services the app provides, then the user's own
@@ -21,8 +23,13 @@ export type CloudTranscriptionEngine = {
 // the generated settings (e.g. GroqWhisperAuthKey), `key` the locale keys under
 // config_page.transcription.
 export const CLOUD_TRANSCRIPTION_ENGINES: CloudTranscriptionEngine[] = [
-    { id: "Groq_Whisper", base: "GroqWhisper", key: "groq_whisper", webpage_url: groq_auth_key_url },
-    { id: "OpenAI_Whisper", base: "OpenAIWhisper", key: "openai_whisper", webpage_url: openai_auth_key_url },
+    { id: "Groq_Whisper", base: "GroqWhisper", key: "groq_whisper", webpage_url: groq_auth_key_url, whisper: true },
+    { id: "OpenAI_Whisper", base: "OpenAIWhisper", key: "openai_whisper", webpage_url: openai_auth_key_url, whisper: true },
     { id: "Deepgram", base: "Deepgram", key: "deepgram", webpage_url: deepgram_auth_key_url },
-    { id: "Custom_Whisper", base: "CustomWhisper", key: "custom_whisper", has_url: true, own: true },
+    { id: "Custom_Whisper", base: "CustomWhisper", key: "custom_whisper", has_url: true, own: true, whisper: true },
 ];
+
+// The API engine the backend names, if it is one (#1532): the page shows the settings of the engine
+// in use only.
+export const cloudTranscriptionEngine = (id: unknown): CloudTranscriptionEngine | null =>
+    CLOUD_TRANSCRIPTION_ENGINES.find(engine => engine.id === id) ?? null;

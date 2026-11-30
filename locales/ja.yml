@@ -1007,6 +1007,9 @@ config_page:
         select_transcription_engine:
             label: "音声認識で使用するエンジン"
             desc: "APIのエンジンは下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。「ローカル（speech.cpp）」はお使いのPCのspeech.cppサーバーで音声を認識します。サーバーは下の「ASRサーバー」で、入力ごとのモデルは「マイク入力のモデル」と「聞き取りのモデル」で選び、モデルは「モデルとサーバー」で取得します。"
+            # Why an API engine cannot be chosen, its option's hint (#1532).
+            needs_key: "下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。"
+            needs_url: "下の「API（クラウドや自分のサーバー）」でサーバーのURLを入れると選べます。"
             # The mark on the own Whisper server's fold: the user's connection, not a service the app provides (#414).
             badge_own: "自分のサーバー"
             engines:
@@ -1015,6 +1018,8 @@ config_page:
                 openai_whisper: "OpenAI Whisper"
                 custom_whisper: "カスタムWhisperサーバー"
                 deepgram: "Deepgram"
+        # The line of speech.cpp's fold while an API engine is in use (#1532).
+        engine_not_in_use: "APIのエンジンを選んでいる間は使いません"
         # The engines' two systems (#414), in the order the page shows them.
         speechcpp_section:
             label: "お使いのPCで動かす（speech.cpp）"
@@ -3183,6 +3188,9 @@ first_run_setup:
         label: "モデル"
         option: "{{name}} · {{size}}"
         option_recommended: "{{name}} · {{size}}（推奨）"
+        # A model on the PC is used, not downloaded: no size (#1513).
+        option_on_pc: "{{name}} · お使いのPCにあります"
+        option_on_pc_recommended: "{{name}} · お使いのPCにあります（推奨）"
         skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3235,6 +3243,8 @@ first_run_setup:
         recognition_missing_mic: "マイク入力の音声認識モデルが、まだありません。"
         recognition_missing_speaker: "聞き取りの音声認識モデルが、まだありません。"
         recognition_missing_vad: "発話区間の検出（VAD）のモデルが、まだ設定されていません。"
+        # Every model it lacks is on the PC: nothing is downloaded (#1513).
+        recognition_on_pc: "モデルはお使いのPCにあります。初期設定は選ぶだけです。"
         recognition_unknown: "確かめています…"
     translation:
         heading: "翻訳を準備する"
@@ -3564,6 +3574,8 @@ talk_ai:
         talk_output_failed: "応答の声を流せませんでした。再生先の装置を確かめてください。"
         talk_microphone_in_use: "おしゃべりAIと話している間は、マイクの文字起こしを使えません。対話を終えてからオンにしてください。"
         talk_microphone_missing: "マイクが見つかりません。設定の「デバイス」でマイクを選んでください。"
+        # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
+        talk_microphone_feedback: "マイクが、応答の声を流す先の仮想マイクです。おしゃべりAIが自分の答えを聞いてしまうので、設定の「デバイス」で実際のマイクを選ぶか、「応答の声の出し先」を「自分のイヤホン」にしてください。"
         talk_microphone_failed: "マイクから声を取り込めませんでした。設定の「デバイス」でマイクを確かめてください。"
         talk_playback_overrun: "応答の声の再生が追いつかず、対話を止めました。"
         talk_audio_worker: "マイクの処理を始められませんでした。"
