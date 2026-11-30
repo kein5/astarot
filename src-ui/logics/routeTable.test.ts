@@ -237,11 +237,11 @@ test("the main page's answers become its state", async () => {
     const s = await loadBridgeRoutes();
     const languages = { 1: { 1: { language: "Japanese", country: "Japan", enable: true } } };
     const cases: [string, unknown, Atom<{ data: unknown }>, unknown][] = [
-        ["/set/enable/translation", true, s.stores.Atom_TranslationStatus, true],
-        ["/set/disable/translation", false, s.stores.Atom_TranslationStatus, false],
-        ["/set/enable/transcription_send", true, s.stores.Atom_TranscriptionSendStatus, true],
-        ["/set/enable/transcription_receive", true, s.stores.Atom_TranscriptionReceiveStatus, true],
-        ["/set/enable/ocr_capture", true, s.stores.Atom_OcrCaptureStatus, true],
+        ["/set/enable/translation", true, s.stores.SWITCH_STATES.translation.atomInstance, true],
+        ["/set/disable/translation", false, s.stores.SWITCH_STATES.translation.atomInstance, false],
+        ["/set/enable/transcription_send", true, s.stores.SWITCH_STATES.transcription_send.atomInstance, true],
+        ["/set/enable/transcription_receive", true, s.stores.SWITCH_STATES.transcription_receive.atomInstance, true],
+        ["/set/enable/ocr_capture", true, s.stores.SWITCH_STATES.ocr.atomInstance, true],
         ["/set/enable/foreground", true, s.stores.Atom_ForegroundStatus, true],
         ["/set/disable/main_window_sidebar_compact_mode", false, s.stores.Atom_IsMainPageCompactMode, false],
         ["/get/data/main_window_sidebar_compact_mode", true, s.stores.Atom_IsMainPageCompactMode, true],

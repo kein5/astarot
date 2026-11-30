@@ -166,6 +166,17 @@ fn without_models_the_steps_say_why_they_did_not_run() {
     assert_eq!(state["report"]["tts"], json!({ "skipped": "model_unreadable" }));
     assert_eq!(state["report"]["asr"], json!({ "skipped": "no_model" }));
     ui.stop();
+
+    // A model the settings name that is not on the PC is no model either.
+    let mut absent = models.settings("", "");
+    for profile in ["japanese", "asr"] {
+        absent["profiles"][profile]["model"] = json!(models.dir.path().join(format!("absent-{profile}.gguf")).to_str().unwrap());
+    }
+    let ui = start(&bundle, absent);
+    ui.ok("/run/start_gpu_check", None);
+    let state = finished(&ui);
+    assert_eq!((state["report"]["tts"].clone(), state["report"]["asr"].clone()), (json!({ "skipped": "no_model" }), json!({ "skipped": "no_model" })));
+    ui.stop();
 }
 
 #[test]
