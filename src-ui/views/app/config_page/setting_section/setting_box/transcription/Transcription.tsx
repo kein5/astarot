@@ -9,6 +9,8 @@ import { RealtimeASRSettings } from "./RealtimeASRSettings";
 import { AsrApiEntries } from "./AsrApiEntries";
 import { AsrServer } from "./AsrServer";
 import { SourceModels } from "./SourceModels";
+import { RecommendedBadge } from "../_components/recommended/Recommended";
+import { RECOMMENDED_ENGINE } from "../../../../../../logics/voice/recommendedModels";
 import { genNumObjArray } from "@utils";
 import { useEffect, useId } from "react";
 import type { ReactNode } from "react";
@@ -309,15 +311,20 @@ const TranscriptionEngine_Container = () => {
     );
 };
 
+// An engine of the choice, by its id, in the screen's words.
+type EngineOption = { id: string; label: string; disabled?: boolean; mark?: ReactNode };
+
 export const TranscriptionEngine_Box = () => {
     const { t } = useI18n();
     const { currentSelectedTranscriptionEngine, setSelectedTranscriptionEngine, currentSelectableTranscriptionEngines } = useTranscription();
     const available = currentSelectableTranscriptionEngines.data || [];
     const engineLabel = (key: string) => t(`config_page.transcription.select_transcription_engine.engines.${key}`);
 
-    const local = { id: "SpeechCpp", label: engineLabel("speechcpp") };
+    // speech.cpp, which the setup prepares, is marked as recommended (#1514).
+    const local: EngineOption = { id: "SpeechCpp", label: engineLabel("speechcpp"),
+        mark: <RecommendedBadge reason={RECOMMENDED_ENGINE.reason} /> };
     // An API engine can be chosen once the backend has accepted its key.
-    const api_options = CLOUD_TRANSCRIPTION_ENGINES.map(engine => {
+    const api_options = CLOUD_TRANSCRIPTION_ENGINES.map((engine): EngineOption => {
         const usable = available.includes(engine.id) || currentSelectedTranscriptionEngine.data === engine.id;
         return { id: engine.id, label: engineLabel(engine.key), disabled: !usable };
     });

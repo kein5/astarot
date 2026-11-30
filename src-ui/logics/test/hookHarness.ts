@@ -14,12 +14,14 @@ import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
+import * as vrchatDeliveryModule from "../common/vrchatDelivery.ts";
 import * as polledStateModule from "../common/polledState.ts";
 import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
 import * as domainPollsModule from "../state/domainPolls.ts";
 import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
 import * as presetSurfacesModule from "../configs/presetSurfaces.ts";
+import * as recommendedModelsModule from "../voice/recommendedModels.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -355,6 +357,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
     // publishes (savedPhraseActions), which a test sets itself.
     if (named(name, "savedPhrases")) return savedPhrasesModule;
+    // Whether a message of the user's own left while VRChat was not found (#1515): pure, so every
+    // module a test loads uses the real one.
+    if (named(name, "vrchatDelivery")) return vrchatDeliveryModule;
     // The checks of polled snapshots (polledState.ts) and the domains' lifecycles: pure, and kept per
     // store, so every module a test loads uses the real ones.
     if (named(name, "polledState")) return polledStateModule;
@@ -366,6 +371,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "settingAnswers")) return settingAnswersModule;
     if (named(name, "presetSurfaces")) return presetSurfacesModule;
     if (named(name, "PresetScope")) return presetScopeStandIns;
+    // Which choice the app recommends, and why (#1514): pure, so every module a test loads uses the
+    // real one.
+    if (named(name, "recommendedModels")) return recommendedModelsModule;
     const state = WINDOW_STATE.find(module => named(name, module));
     if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
     if (named(name, "createDomainStore")) {
@@ -441,6 +449,11 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
         // what the bubble says without a page to draw it on.
         if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
+        // The mark of the option recommended (#1514), unless the test hands in its own: elements
+        // named "recommended-badge" and "recommended-status" that keep what they were given (the
+        // reason, the name, whether it is the one set), so a test reads what the mark says.
+        if (/(^|\/)_components\/recommended\/Recommended(\.tsx)?$/.test(name))
+            return { RecommendedBadge: "recommended-badge", RecommendedStatus: "recommended-status" };
         // The kit, by its index (views/kit/index.ts): the stand-ins above.
         if (/^(\.\.\/)+(views\/)?kit\/index\.ts$/.test(name)) return kitStandIns;
         // While modules move from .js to .ts (ADR-010), a test may still name a dependency

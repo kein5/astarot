@@ -12,7 +12,7 @@ const row = (id: string, languages: string[] = ["ja"]) => ({ id, target: "asr", 
 const catalog = { catalog_version: "v7", models: [row("reazon"), row("qwen"), { id: "vad", target: "vad", name: "vad" }] };
 const downloaded = { reazon: { model: "/m/reazon.gguf" }, qwen: { model: "/m/qwen.gguf" }, vad: { model: "/m/vad.gguf" } };
 
-async function fixture(context: TestContext) {
+async function fixture(context: TestContext, models: { catalog: unknown; language?: string; presets?: string[] } = { catalog }) {
     const runtime = hooks(), sent: unknown[][] = [], engines: unknown[] = [];
     const state = {
         server: "bundled",
@@ -22,13 +22,15 @@ async function fixture(context: TestContext) {
         engine: { state: "ok", data: null as string | null },
     };
     const { SourceModels } = await loadModule<typeof import("./SourceModels.tsx")>(new URL("./SourceModels.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key }) },
+        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key,
+            i18n: { language: models.language ?? "en" } }) },
         "@logics_configs": { useTranscription: () => ({ currentSelectedTranscriptionEngine: state.engine,
-            setSelectedTranscriptionEngine: (engine: unknown) => engines.push(engine) }) },
+            setSelectedTranscriptionEngine: (engine: unknown) => engines.push(engine) }),
+            useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: models.presets ?? null } }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ settings: { server: state.server } }) },
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: { version: 1, profiles: { asr: state.asr } },
             state: state.servers, send: (...args: unknown[]) => sent.push(["speech", ...args]) }) },
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog, state: { jobs: state.jobs, downloaded },
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: models.catalog, state: { jobs: state.jobs, downloaded },
             send: (...args: unknown[]) => sent.push(args) }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { speech?: { label?: string } }) => entry.speech?.label },
@@ -135,4 +137,33 @@ test("a check that fails applies nothing, and the fields can be chosen again", a
     assert.deepEqual(s.sent.map(([endpoint]) => endpoint).filter(endpoint => String(endpoint).startsWith("/run/")),
         ["/run/check_model_download"], "nothing applied");
     assert.equal(s.select(s.draw(), MIC).props.disabled, false);
+});
+
+// #1514: the model the setup recommends for each input is marked in its list, and the row says under
+// its label whether its input uses it, with why as the mark's reason. With both inputs in a Japanese
+// screen, speech.cpp's model for Japanese for Mic input, and Listening's own one that tells the
+// language; with Mic input alone, that one for Mic input and nothing for Listening.
+test("each input's list marks the model the setup recommends, and its row says whether it is the one set", async context => {
+    const profiled = (id: string, recommended: string[], detects: boolean) => ({ ...row(id), name: `${id} name`,
+        speech: { name: id, label: id, type: "q8_0", default: true, languages: ["ja", "en"], detects },
+        profile: { recommended_for: recommended, languages: ["ja", "en"] } });
+    const recommending = { catalog_version: "v7", models: [profiled("reazon", ["ja"], false), profiled("qwen", ["en"], true), { id: "vad", target: "vad", name: "vad" }] };
+    const s = await fixture(context, { catalog: recommending, language: "ja" });
+    let tree = s.draw();
+    assert.deepEqual(s.options(s.select(tree, MIC)), [["reazon", `recommended.option {"name":"reazon name"}`], ["qwen", "qwen name"]]);
+    assert.deepEqual(s.options(s.select(tree, LISTENING)).at(-1), ["qwen", `recommended.option {"name":"qwen name"}`]);
+    const status = (label: string) => findIn(tree, node => node.type === "form-row" && node.props.label === label).props.status;
+    assert.deepEqual([status(MIC).type, status(MIC).props], ["recommended-status",
+        { reason: { kind: "language", language: "ja", screen: true }, name: "reazon name", current: true }]);
+    assert.deepEqual(status(LISTENING).props, { reason: { kind: "detects", count: 2 }, name: "qwen name", current: false }, "Listening shares Mic input's");
+    s.state.asr = { ...s.state.asr, listening_model: "/m/qwen.gguf" };
+    tree = s.draw();
+    assert.equal(status(LISTENING).props.current, true, "Listening's own is the one recommended");
+    // Mic input alone: the model that tells the language, and no recommendation for Listening.
+    const alone = await fixture(context, { catalog: recommending, language: "ja", presets: ["voice_changer"] });
+    tree = alone.draw();
+    assert.deepEqual([status(MIC).props.name, status(MIC).props.current, status(LISTENING)], ["qwen name", false, null]);
+    // A catalog without recommendations marks nothing.
+    tree = (await fixture(context)).draw();
+    assert.deepEqual([status(MIC), status(LISTENING)], [null, null]);
 });

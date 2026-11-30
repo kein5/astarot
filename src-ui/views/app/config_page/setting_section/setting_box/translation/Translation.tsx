@@ -11,6 +11,7 @@ import { useConsentDialog } from "../../../../../../logics/common/useConsentDial
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
 import { translationDownloadable } from "../../../../../../logics/main/setupNeeds";
 import { computeDeviceLabel, needsRestart } from "../_components/compute_device/computeDeviceOptions";
+import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 import { useTranslationCatalog } from "../../../../../../logics/translation/useTranslationCatalog";
 import { ENGINE_FORM_SETTING_ID, isUsersWeight, weightLabel } from "../../../../../../logics/translation/translationCatalog";
 import { revealSetting } from "../../../../../../logics/configs/revealSetting.ts";
@@ -53,6 +54,8 @@ import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.
 import { configuredProviders } from "../../../../../../logics/configs/presetSurfaces.ts";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { LegacyModelDownloadDialog } from "../_components/download_models/LegacyModelDownloadDialog";
+import { RecommendedBadge } from "../_components/recommended/Recommended";
+import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
 import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
 
 import {
@@ -538,10 +541,12 @@ const CTranslate2WeightType_Box = () => {
                 keep_desc: true,
             };
         }
-        // A built-in model by the download catalog's name of it (#565), not by the weight's id.
+        // A built-in model by the download catalog's name of it (#565), not by the weight's id. The
+        // built-in default is marked as recommended (#1514).
         return {
             ...item,
             label: weightLabel(item.id, translationCatalog),
+            mark: item.id === RECOMMENDED_TRANSLATION.id && <RecommendedBadge reason={RECOMMENDED_TRANSLATION.reason} />,
             desc: t(
                 non_commercial
                     ? "config_page.translation.ctranslate2_weight_type.license_non_commercial"
@@ -642,9 +647,10 @@ const TranslationComputeDevice_Box = () => {
                 currentSelectedComputeType={currentSelectedTranslationComputeType}
                 setSelectedComputeType={setSelectedTranslationComputeType}
             />
-            {/* A GPU whose ONNX Runtime was set up during this run is used from the next start. */}
+            {/* A GPU whose ONNX Runtime was set up during this run is used from the next start: the
+                row says so with the tag of a change that waits for a restart, and offers it (#1533). */}
             {needsRestart(currentSelectedTranslationComputeDevice.data) &&
-                <p role="status">{t("config_page.translation.translation_compute_device.restart_note")}</p>}
+                <RestartOffer text={t("config_page.translation.translation_compute_device.restart_note")} />}
         </>
     );
 };
