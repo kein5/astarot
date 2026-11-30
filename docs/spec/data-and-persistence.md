@@ -96,6 +96,10 @@ The sensitivity for picking up speech is `REALTIME_ASR_SETTINGS.vad_threshold`, 
 
 Audio quieter than about -56 dBFS (an RMS of 50 over each 20 ms block, a sixth of the default microphone threshold of 300) is sent to the realtime session as silence, so the server's VAD does not open an utterance on a quiet room and the model is not given one (#1508). Louder audio, speech included, is sent as it was heard. This floor is fixed and does not follow `vad_threshold` or the microphone threshold.
 
+A microphone utterance whose sound did not last 0.3 s as loud as the microphone threshold (`MIC_THRESHOLD`, the "Mic sensitivity" slider, 300 by default) is not sent (#1516). The sound lasts from the first 20 ms block as loud as the threshold to the last, pauses included, as the energy listener counts a phrase's sound before it drops one shorter than 0.3 s (`phrase_threshold`). Its final is shown, and settled as `not_delivered` with the reason `quiet` ("Not sent: too quiet") without being translated or output. Only an utterance that the server placed in the audio (`audio_start_ms` of `input_audio_buffer.speech_started`, `audio_end_ms` of `speech_stopped`, which the bundled speech.cpp sends) can be judged this way; one without them is processed as before. Listening is not judged.
+
+While a session runs, each source of `/get/data/realtime_asr_state` also carries `level`: the RMS of the loudest block sent in the last 500 ms, on the scale of the threshold meter (after the silence floor above), and `null` while the session is not running (#1516). The screens read the state every 500 ms while a source runs, and Mic input draws the level as a small meter under its name.
+
 ### Term dictionary
 
 The term dictionary is `{"builtin": boolean, "terms": [string], "removed": [string]}` in `REALTIME_ASR_SETTINGS.vocabulary`. `removed` holds the written forms of built-in terms that the user took out, and is not saved when there are none (see "Dictionary list and editing built-in terms" below). Each entry has speech.cpp's keyword form, written `written=reading,reading` (the readings can be left out). The user's entries are limited to 100, a written form to 48 characters, and the readings to 8 per entry of up to 32 characters each. Duplicate written forms are removed without regard to case. When `builtin` is `true`, the built-in VRChat terms are added after the user's entries, for a total of up to 150 entries. For the same written form, the user's entry wins.
@@ -253,7 +257,7 @@ Each non-empty `final` that was shown gets one outcome notification. Its `revisi
 |---|---|---|
 | `delivered` | `null` | `status: "ok"`. The applicable output processing finished, or the result was delivered to at least one output before an interruption. "Sent" for the microphone ("VRChat not found" when VRChat was not found, see above), "Received" for the speaker. It does not mean delivery to every output, confirmation of receipt in VRChat, or the end of TTS playback |
 | `delivered` | `vrchat_off` | `status: "ok"`. Microphone rows only. Not sent to the chatbox because "Send message to VRChat" is off. The other outputs happened. Shows "Not sent to VRChat (off in settings)" without the warning color |
-| `not_delivered` | `expired`, `revoked`, `superseded`, `filtered` | `status: "not_sent"`. Before any output success was recorded, delivery was skipped because of the 2-second deadline, the invalidation of the delivery generation or session, the ordering control of the chatbox, or the word filter. Kept apart from processing failures |
+| `not_delivered` | `expired`, `revoked`, `superseded`, `filtered`, `quiet` | `status: "not_sent"`. Before any output success was recorded, delivery was skipped because of the 2-second deadline, the invalidation of the delivery generation or session, the ordering control of the chatbox, the word filter, or a microphone utterance too quiet to be speech (`quiet`, below). Kept apart from processing failures |
 | `failed` | `processing_failed`, `queue_full` | `status: "failed"`. An exception or a VRAM shortage in the processing itself, or the queue of final results was full. The text stays |
 
 An exception in an output alone keeps `delivered` and uses the existing `MESSAGE_OUTPUT_FAILED` warning. No warning is stacked on the row. When OSC, WebSocket, the clipboard, the message log or the acceptance by TTS succeeds, the success is recorded before waiting on the next output. If a deadline, an invalidation or a processing failure happens after that, the row is still `delivered`. A row whose OSC was skipped by the ordering control but that was delivered to another output is treated the same way. Outputs already done are not undone, and nothing is resent automatically.
@@ -664,6 +668,10 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 
 約-56 dBFS より小さい音（20ミリ秒ごとの区切りの RMS が50未満。マイクのしきい値の既定300の6分の1）は、無音としてリアルタイムのセッションに送る。サーバーの VAD が静かな部屋の音で発話を始めることはなく、モデルにも渡らない（#1508）。話し声を含め、それより大きい音は聞こえたとおりに送る。この下限は固定で、`vad_threshold`にもマイクのしきい値にも従わない。
 
+マイクの発話のうち、マイクのしきい値（`MIC_THRESHOLD`。「マイクの感度」のスライダーで、既定は300）以上の音が0.3秒続かなかったものは送らない（#1516）。音の長さは、しきい値以上の最初の20ミリ秒の区切りから最後の区切りまでで、間の小さな部分も含める。エネルギーの聞き取りが句の音を数え、0.3秒より短い句を捨てる（`phrase_threshold`）のと同じ数え方である。その確定した文は表示し、翻訳も出力もせずに、理由`quiet`（「声が小さかったため送信しませんでした」）の`not_delivered`として決着させる。こう判断できるのは、サーバーが発話の位置を音声の中で示したもの（`input_audio_buffer.speech_started`の`audio_start_ms`と`speech_stopped`の`audio_end_ms`。同梱の speech.cpp は送る）だけで、示さないものはこれまでどおり処理する。聞き取りは判断しない。
+
+セッションが動いている間、`/get/data/realtime_asr_state`の音源ごとに`level`も付ける。直近500ミリ秒に送った区切りのうち最も大きいものの RMS で、しきい値のメーターと同じ尺度（上の無音の下限を当てたあと）である。セッションが動いていない間は`null`にする（#1516）。画面は音源が動いている間、状態を500ミリ秒ごとに読み、マイク入力のスイッチの名前の下に小さなメーターとして描く。
+
 ### 用語辞書
 
 用語辞書は`REALTIME_ASR_SETTINGS.vocabulary`の`{"builtin": 真偽値, "terms": [文字列], "removed": [文字列]}`である。`removed`は利用者が外した内蔵の用語の表記で、ないときは保存しない（下の「辞書の一覧と内蔵の用語の編集」）。1項目は speech.cpp のキーワードの形で、`表記=読み,読み`と書く（読みは省ける）。利用者の項目は100個まで、表記は48字まで、読みは1項目に8個まで、それぞれ32字までである。表記は大文字と小文字を区別せずに重複を除く。`builtin`が`true`なら内蔵のVRChat用語を利用者の項目の後ろに足し、全体を150項目までにする。同じ表記なら利用者の項目が勝つ。
@@ -821,7 +829,7 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 |---|---|---|
 | `delivered` | `null` | `status: "ok"`。適用対象の出力処理を終えた、または中断前に少なくとも1つの出力先へ配送した。マイクは「送信」（VRChatが見つからなかったときは「VRChatが見つかりません」。上を参照）、スピーカーは「受信」。全出力先への配送、VRChatでの受信確認、TTSの再生完了は意味しない |
 | `delivered` | `vrchat_off` | `status: "ok"`。マイクの行だけ。「VRChatにメッセージを送信する」がオフのため、チャットボックスへは送らなかった。ほかの出力は行った。「VRChatには未送信（設定でオフ）」と表示し、警告の色は使わない |
-| `not_delivered` | `expired`・`revoked`・`superseded`・`filtered` | `status: "not_sent"`。出力の成功を記録する前に、2秒の期限切れ、配送世代やセッションの失効、チャットボックスの順序制御、ワードフィルターで配送を省略した。処理失敗とは区別する |
+| `not_delivered` | `expired`・`revoked`・`superseded`・`filtered`・`quiet` | `status: "not_sent"`。出力の成功を記録する前に、2秒の期限切れ、配送世代やセッションの失効、チャットボックスの順序制御、ワードフィルター、声と言えないほど小さいマイクの発話（`quiet`、下記）で配送を省略した。処理失敗とは区別する |
 | `failed` | `processing_failed`・`queue_full` | `status: "failed"`。処理自体の例外・VRAM不足、または確定結果の待ち行列が満杯。本文を残す |
 
 出力先だけの例外では`delivered`を維持し、既存の`MESSAGE_OUTPUT_FAILED`警告を使う。行に警告を重ねない。OSC、WebSocket、クリップボード、会話ログ、読み上げの受付が成功したら、次の出力先で待つ前に記録する。以後に期限切れ・失効・処理失敗が起きても、その行は`delivered`にする。OSCが順序制御で省略されても、他の出力先への配送に成功した行は同じ扱いにする。既に終えた出力は取り消さず、自動で再送しない。

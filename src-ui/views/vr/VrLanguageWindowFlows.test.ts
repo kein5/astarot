@@ -609,6 +609,27 @@ test("with three recipients, a language that is not one of them cannot be added"
     assert.equal(view.status(), c("settings_updated", {}));
 });
 
+// A refused change keeps the list open (the backend's state is taken as it comes back): a third
+// recipient added elsewhere in the meantime leaves no room for a fourth.
+test("after a refused addition the list stays open, and with three recipients arrived by then, nothing more is added", async context => {
+    const view = await languageWindow(context, presets({ targets: { 1: [EN, KO] } }));
+    openAdd(view);
+    view.choice(DE).props.onClick();
+    view.render();
+    assert.equal(view.calls.length, 1);
+    // The backend refuses it: a third recipient was added on the PC first.
+    view.model.isResyncing = true;
+    view.model.targets = { 1: [EN, KO, FR] };
+    view.answer("error");
+    view.model.isResyncing = false;
+    const picker = view.settle();
+    assert.ok(view.picker(picker), "the list is still open");
+    assert.equal(view.status(picker), c("error"));
+    view.choice(DE, picker).props.onClick();
+    view.render();
+    assert.equal(view.calls.length, 1, "a fourth recipient is not sent");
+});
+
 test("removing a recipient keeps the order and focuses the recipient now in its place; the last one cannot be removed", async context => {
     const view = await languageWindow(context, presets({ targets: { 1: [EN, KO, FR] } }));
     const removes = view.removeButtons();

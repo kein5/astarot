@@ -1,4 +1,4 @@
-import { keyframes, style } from "@vanilla-extract/css";
+import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 import { vars } from "../../../../theme/vars.css.ts";
 import { loader as loaderRule } from "../../../../common_css/mixins.ts";
 import { focusRing } from "../../../../kit/shared.css.ts";
@@ -194,6 +194,36 @@ export const switch_status = style({
     selectors: {
         [`&.${is_compact_mode}`]: hiddenFromSight,
     },
+});
+
+// Mic input's small meter while its captions listen (#1516), at the end of the line of its state,
+// the last of the words. Its room is kept in every state, so the words wrap the same and the rows do
+// not move when the meter comes or goes.
+const LEVEL_WIDTH = "3rem";
+export const has_level = style({
+    position: "relative",
+});
+globalStyle(`${has_level} > ${switch_status}`, { paddingInlineEnd: `calc(${LEVEL_WIDTH} + 0.6rem)` });
+
+export const switch_level = style({
+    position: "absolute",
+    insetInlineEnd: 0,
+    // Level with the middle of the state's line (1.2rem at a line height of 1.3).
+    insetBlockEnd: "calc(0.78rem - 0.2rem)",
+    inlineSize: LEVEL_WIDTH,
+    blockSize: "0.4rem",
+    borderRadius: "0.2rem",
+    background: vars.dark_800_color,
+    overflow: "hidden",
+});
+
+export const switch_level_fill = style({
+    display: "block",
+    blockSize: "100%",
+    inlineSize: "calc(var(--level, 0) * 100%)",
+    background: vars.primary_400_color,
+    transition: "inline-size 0.3s ease",
+    "@media": { "(prefers-reduced-motion: reduce)": { transition: "none" } },
 });
 
 export const switch_svg = style({

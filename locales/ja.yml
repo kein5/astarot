@@ -454,6 +454,8 @@ main_page:
         not_sent_revoked: "送信を取り消しました"
         not_sent_superseded: "新しいメッセージを先に送ったため送信しませんでした"
         not_sent_filtered: "ワードフィルターにより送信しませんでした"
+        # #1516: a microphone final whose sound did not last 0.3 s as loud as the mic threshold.
+        not_sent_quiet: "声が小さかったため送信しませんでした"
         processing: "処理中…"
         processing_stopped: "処理を中止しました"
         processing_failed: "処理に失敗しました"
@@ -1725,7 +1727,7 @@ vr_panel:
 
 realtime:
   title: "リアルタイム字幕"
-  scope: "字幕ログと、有効にした大きいオーバーレイに表示します。再起動後は停止した状態になります。メイン画面のマイクと聞き取りのスイッチでこの字幕を開始・停止します。Windowsでは、音声認識のエンジンに「ローカル（speech.cpp）」を選んでいるときだけスイッチがこの字幕を使います。ほかのエンジンでは、スイッチは従来の録音を使い、外部サーバーのときはこの字幕を下の開始ボタンで動かします。字幕を開始すると同じ入力のレベルメーターを停止します。"
+  scope: "字幕ログと、有効にした大きいオーバーレイに表示します。再起動後は停止した状態になります。メイン画面のマイクと聞き取りのスイッチでこの字幕を開始・停止します。Windowsでは、音声認識のエンジンに「ローカル（speech.cpp）」を選んでいるときだけスイッチがこの字幕を使います。ほかのエンジンでは、スイッチは従来の録音を使い、外部サーバーのときはこの字幕を下の開始ボタンで動かします。字幕を開始すると同じ入力のレベルメーターを停止します。マイクの字幕が動いている間は、代わりにマイク入力のスイッチの名前の下に小さなレベルメーターを出します。"
   server_help: "ASRモデルとSilero VADを読み込んだローカルのspeech.cppサーバーに接続します。"
   url: "ASRサーバーURL"
   model: "ASRモデル"
@@ -1761,6 +1763,8 @@ realtime:
   state_failed: "エラーにより字幕を停止しました"
   # #1314 (M-5): under the caption switch's name, which has room for one short line.
   switch_failed: "エラーで止まりました"
+  # #1516: under Mic input's name while its captions run, beside a small level meter.
+  state_hearing: "マイクの音を聞いています"
   # #1300: Mic input's microphone has taken 3 s to open, as when Windows asks on the desktop.
   # #1314 (M-4): only Windows asks there. On Linux the device, or another app holding it, keeps it closed.
   mic_wait:

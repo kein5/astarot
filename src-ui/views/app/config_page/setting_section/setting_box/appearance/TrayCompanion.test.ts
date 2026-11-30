@@ -320,3 +320,49 @@ test("where the hexagram cannot come out, a warning under its switch says so", a
         assert.ok(!flat(s.render(s.props({ state: "ok", data: false }, { supported }))).some(item => item.type === "readout"), String(supported));
     }
 });
+
+// The app's answer to whether the hexagram can come out here (#1503): a refusal (a browser has no
+// shell to ask) says nothing, and an answer after the page went changes nothing.
+test("a refused or late answer to whether the hexagram can come out says nothing", async context => {
+    const load = async (supported: () => Promise<boolean>) => {
+        const runtime = hooks();
+        context.onTestFinished(() => runtime.unmount());
+        const module = await loadModule<typeof import("./TrayCompanion.tsx")>(new URL("./TrayCompanion.tsx", import.meta.url), runtime, {
+            "@tauri-apps/api/core": { invoke: (command: string) => command === "companion_hexagram_supported" ? supported() : Promise.resolve([]) },
+            "@logics_configs": { useTrayCompanion: () => ({}) },
+            "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", ActionButtonContainer: "action" },
+            "../_components": { SectionLabelComponent: "heading" },
+            "../_components/lead/Lead": { Lead: "lead" },
+            "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+            "../../../../../../logics/companion/hexagram.ts": hexagram,
+        });
+        const supportedNow = () => (runtime.render(module.TrayCompanion, {}).props as Props).supported;
+        return { runtime, supportedNow };
+    };
+    const refused = await load(() => Promise.reject(new Error("not in the app")));
+    refused.supportedNow();
+    await flush();
+    assert.equal(refused.supportedNow(), null);
+    let answer: (value: boolean) => void = () => {};
+    const late = await load(() => new Promise<boolean>(resolve => { answer = resolve; }));
+    late.supportedNow();
+    late.runtime.unmount();
+    answer(false);
+    await flush();
+    // Drawn again from what it kept: the answer did not reach it.
+    assert.equal(late.supportedNow(), null);
+});
+
+test("a monitor list that fails after the chooser is gone is not said", async context => {
+    const s = await load(context);
+    let fail: (error: Error) => void = () => {};
+    const monitor = { current: { state: "ok", data: "\\\\.\\DISPLAY2" }, set: () => {},
+        list: () => new Promise<Monitor[]>((_resolve, reject) => { fail = reject; }) };
+    const item = choosers(s.render(s.props({ state: "ok", data: true }, { monitor })))[2];
+    assert.ok(item);
+    drawWith(s.runtime, item);
+    s.runtime.unmount();
+    fail(new Error("read_failed"));
+    await flush();
+    assert.equal(drawWith(s.runtime, item).props.list["\\\\.\\DISPLAY2"], "common.loading");
+});

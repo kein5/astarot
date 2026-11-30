@@ -868,6 +868,25 @@ test("a recognition model takes the VAD with it: one review, one consent, then t
     assert.ok(texts(cardNamed(p.draw(), "ASR"), "p").some(line => line.startsWith("VAD · F32: model_downloads.phase_downloading")));
 });
 
+// #1266: the VAD taken with a recognition model is followed on that model's card until it ends:
+// ready for its Apply, or failed with why; once applied, or before its job starts, the card shows none.
+test("the VAD taken with a recognition model shows on its card while it runs, waits for Apply or failed, and goes once applied", async context => {
+    const p = await catalogPage(context, withVad());
+    const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
+    p.workflow.paired.asr = "vad";
+    const vadLines = () => texts(cardNamed(p.draw(props), "ASR"), "p").filter(line => line.startsWith("VAD · F32: "));
+    assert.deepEqual(vadLines(), [], "no job yet");
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    assert.deepEqual(vadLines(), ["VAD · F32: model_downloads.phase_ready"]);
+    buttonNamed(cardNamed(p.draw(props), "ASR"), "model_downloads.apply").props.onClick();
+    assert.deepEqual(runsOf(p.sent).at(-1), ["/run/apply_model_download", { id: "vad", job_id: "v1", expected: { model: "" } }]);
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "failed", error_code: "disk_full" } } };
+    assert.deepEqual(vadLines(), ["VAD · F32: model_downloads.phase_failed"]);
+    assert.ok(texts(cardNamed(p.draw(props), "ASR"), "p").includes("model_downloads.errors.disk_full"));
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "applied", paths: { model: "/vad.gguf" } } } };
+    assert.deepEqual(vadLines(), []);
+});
+
 test("a VAD on the PC is checked after the recognition model, and a set one is left alone", async context => {
     const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
     const review = async (given: object, drawn: object = props) => {

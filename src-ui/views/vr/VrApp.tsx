@@ -5,7 +5,7 @@ import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 
 import { dynamicStoreRegistry } from "@store";
-import type { AtomState, RegisteredStoreHook } from "@store";
+import type { AtomState } from "@store";
 import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useSettingsOpen } from "@logics_common";
 
@@ -172,8 +172,7 @@ const VrPointerHover = ({ atlasRef }: { atlasRef: RefObject<HTMLDivElement | nul
 // windows take it apart, so this window's atom takes it. This guard is the one place that says so.
 // It checks only that the registry has an atom there, as the receiver always did.
 type MirroredAtom = WritableAtom<AtomState<unknown>, [(previous: AtomState<unknown>) => unknown], void>;
-const isMirroredAtom = (target: RegisteredStoreHook | Atom<unknown> | undefined): target is MirroredAtom =>
-    Boolean(target) && typeof target !== "function";
+const isMirroredAtom = (target: Atom<unknown> | undefined): target is MirroredAtom => target !== undefined;
 
 // メインウィンドウから送られてくるatomの値を、このウィンドウのatomへそのまま反映する。
 // 会話ログは差分で届くので、前に受け取ったログに当てる。差分の元を受け取っていなければ、全件を頼み直す。

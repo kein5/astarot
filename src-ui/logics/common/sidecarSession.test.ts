@@ -317,6 +317,84 @@ test("lines held before a failed spawn are dropped", async () => {
     detach();
 });
 
+test("a line the routes cannot handle is logged, and the next line still reaches them", async () => {
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const s = setup(), seen: unknown[] = [];
+    s.handlers.receiveRoutes = (message: unknown) => {
+        if (fieldOf(message, "endpoint") === "/run/broken") throw new TypeError("route failed");
+        return seen.push(fieldOf(message, "endpoint"));
+    };
+    const detach = s.mount();
+    await flush();
+    const a = s.attempts[0];
+    a.spawn.resolve(a.child);
+    await completionOf(s.store);
+    a.stdout.data(JSON.stringify({ endpoint: "/run/broken", status: 200 }));
+    a.stdout.data(JSON.stringify({ endpoint: "/run/next", status: 200 }));
+    assert.deepEqual(seen, ["/run/next"]);
+    assert.deepEqual(logged.mock.calls.map(([error, message]) => [String(error), message]), [["TypeError: route failed", { endpoint: "/run/broken", status: 200 }]]);
+    assert.deepEqual([s.states.at(-1), s.store.backend_subprocess], ["running", a.child]);
+    detach();
+});
+
+test("an empty line or one that is not JSON is passed over, and the run goes on", async () => {
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const s = setup(), detach = s.mount();
+    await flush();
+    const a = s.attempts[0];
+    a.spawn.resolve(a.child);
+    await completionOf(s.store);
+    a.stdout.data("");
+    a.stdout.data("\r");
+    assert.equal(logged.mock.calls.length, 0, "an empty line is not an error");
+    a.stdout.data("{not json");
+    assert.deepEqual(logged.mock.calls.map(([, line]) => line), ["{not json"]);
+    a.stdout.data(JSON.stringify({ endpoint: "/run/after", status: 200 }));
+    assert.deepEqual(s.messages, [{ endpoint: "/run/after", status: 200 }]);
+    assert.equal(s.states.at(-1), "running");
+    detach();
+});
+
+test("a retry whose window went away before it could start starts nothing and stays failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = setup(), detach = s.mount();
+    await flush();
+    s.attempts[0].spawn.reject("backend_start_failed");
+    await completionOf(s.store);
+    const retry = s.owner.retry();
+    assert.equal(s.states.at(-1), "starting");
+    detach();
+    assert.equal(await retry, false);
+    assert.equal(s.attempts.length, 1);
+    assert.deepEqual([s.states.at(-1), sessionOf(s.store).retrying], ["failed", false]);
+    // A window that mounts again can retry once more.
+    const detachAgain = s.mount();
+    const again = s.owner.retry();
+    await flush();
+    s.attempts[1].spawn.resolve(s.attempts[1].child);
+    assert.equal(await again, true);
+    detachAgain();
+});
+
+test("a window that mounts while a retry runs shows it starting, and shares the new run", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = setup(), detach = s.mount();
+    await flush();
+    s.attempts[0].spawn.reject("backend_start_failed");
+    await completionOf(s.store);
+    const retry = s.owner.retry();
+    const seen: string[] = [];
+    const detachSecond = s.owner.attach(() => ({ ...s.handlers, setStartupState: (phase: string) => seen.push(phase) }));
+    assert.deepEqual(seen, ["starting"], "not the failed run it would read");
+    await flush();
+    s.attempts[1].spawn.resolve(s.attempts[1].child);
+    assert.equal(await retry, true);
+    assert.equal(s.attempts.length, 2);
+    assert.equal(seen.at(-1), "running");
+    detachSecond();
+    detach();
+});
+
 test("production controller publishes startup failure and the failure dialog says why and offers a working retry", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const s = setup(), b = await loadBridgeStore();

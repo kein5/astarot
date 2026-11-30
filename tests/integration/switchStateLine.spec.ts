@@ -95,10 +95,14 @@ test.describe("a main switch's state line", () => {
           - status: "Listening: Stopped on an error"
           - switch "Listening"
         `);
-        // Running: nothing to say, and nothing left of the starting words.
-        await expect(mic).not.toHaveAttribute("aria-describedby");
-        expect(await line(mic).ariaSnapshot()).toBe("- status");
-        await inBlink({ "Mic input": "", Listening: "Stopped on an error" });
+        // Running: Mic input says that it hears the microphone (#1516), and nothing is left of the
+        // starting words.
+        await expect(mic).toHaveAccessibleDescription("Hearing the microphone");
+        await expect(row(mic)).toMatchAriaSnapshot(`
+          - status: "Mic input: Hearing the microphone"
+          - switch "Mic input"
+        `);
+        await inBlink({ "Mic input": "Hearing the microphone", Listening: "Stopped on an error" });
         // The tree holds each state once: only Listening says it stopped.
         expect((await page.locator("body").ariaSnapshot()).match(/Stopped on an error/g)).toHaveLength(1);
     });

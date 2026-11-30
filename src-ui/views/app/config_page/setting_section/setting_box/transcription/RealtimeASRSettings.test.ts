@@ -217,12 +217,13 @@ test("leaving the page with an edit asks nothing first, and Escape puts the save
     assert.deepEqual(s.writes(), []);
 });
 
-for (const method of ["Enter", "leaving"]) {
+for (const method of ["Enter", "leaving", "submitting"]) {
     test(`${method} saves the address once and waits for its answer without starting audio`, async context => {
         const s = await fixture(context, { part: "server" });
         s.changeURL();
         const save = () => {
             if (method === "Enter") s.field("realtime.url").onKeyDown({ key: "Enter", preventDefault() {} });
+            else if (method === "submitting") s.form().onSubmit({ preventDefault() {} });
             else s.leave();
             s.render();
         };
@@ -240,6 +241,20 @@ for (const method of ["Enter", "leaving"]) {
         assert.ok(!s.calls.some(([endpoint]) => endpoint.startsWith("/run/")));
     });
 }
+
+test("keys that type in the address save nothing, and submitting the form keeps the page where it is", async context => {
+    const s = await fixture(context, { part: "server" });
+    s.changeURL();
+    let prevented = 0;
+    for (const key of ["a", "Tab", "ArrowLeft"]) s.field("realtime.url").onKeyDown({ key, preventDefault: () => { prevented++; } });
+    s.render();
+    assert.deepEqual([s.writes(), prevented], [[], 0]);
+    assert.equal(s.field("realtime.url").value, "http://localhost:9090");
+    s.form().onSubmit({ preventDefault: () => { prevented++; } });
+    s.render();
+    assert.equal(prevented, 1, "the browser does not send the form away");
+    assert.deepEqual(s.writes().map(([, value]) => value.base_url), ["http://localhost:9090"]);
+});
 
 test("canonical vocabulary acknowledgement enables realtime Start", async context => {
     const s = await fixture(context);
@@ -297,6 +312,27 @@ test("the silence that ends an utterance is saved when chosen and left out for t
     await s.acknowledge(s.writes()[1][1]);
     assert.equal(select().value, "");
     assert.equal(s.writes().length, 2);
+});
+
+// #1111: the captions' form says a refusal of its own save under it, in the setting's words, and
+// keeps the choice to be put right; the form's error is not said again below it.
+test("a refused choice in the captions' form is said under it once, and goes with the next save that is taken", async context => {
+    const s = await fixture(context);
+    silenceSelect(s.render()).props.onChange({ target: { value: "300" } });
+    s.render();
+    await s.refuse("invalid_settings");
+    const problem = findIn(s.render(), node => node.type === "field-problem", "the refusal").props;
+    assert.deepEqual([problem.id, problem.text], ["realtime_asr_problem", ["backend_errors.invalid_settings", "config_page.auto_save.save_failed"]]);
+    assert.equal(find(s.render(), node => componentName(node) === "Failure"), null, "not said again below the form");
+    assert.equal(silenceSelect(s.render()).props.value, 300, "the choice stays");
+    silenceSelect(s.render()).props.onChange({ target: { value: "500" } });
+    s.render();
+    const last = s.writes().at(-1);
+    assert.ok(last);
+    assert.equal(last[1].silence_duration_ms, 500);
+    await s.acknowledge(last[1]);
+    assert.equal(find(s.render(), node => node.type === "field-problem"), null);
+    assert.equal(find(s.render(), node => componentName(node) === "Failure"), null);
 });
 
 const thresholdSelect = (tree: unknown) => findIn(tree, node => node.type === "select" && node.props["aria-label"] === "realtime.vad_threshold");
