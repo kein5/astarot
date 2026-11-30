@@ -1,6 +1,6 @@
 # astarot-llama-server
 
-翻訳の LLM を動かす llama.cpp の `llama-server` のプロセスを所有する Rust クレートです。起動、停止、死活監視を受け持ちます。#1349 で `native/speech-server` から分けました。speech.cpp のサーバーとそのプロファイルは `native/speech-server` にあり、このクレートはそこのループバックの通信、起動の環境、サーバーの状態、機器の決まりを使います。
+翻訳の LLM を動かす llama.cpp の `llama-server` のプロセスを所有する Rust クレートです。起動、停止、死活監視を受け持ちます。#1349 で `native/speech-server` から分けました。speech.cpp のサーバーとそのプロファイルは `native/speech-server` にあります。ループバックの通信、起動の環境、サーバーの状態、機器の決まりは、speech.cpp のサーバーと同じものを `native/server-runner`（`astarot-server-runner`）から使います（#1478）。
 
 ## llama.cpp のサーバー（翻訳の LLM）
 

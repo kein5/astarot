@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test, vi } from "vitest";
-import { hooks, loadModule, windowState } from "../../../test/hookHarness.ts";
+import { hooks, loadModule, unchecked, windowState } from "../../../test/hookHarness.ts";
 import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
 import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
+import type { IpcReply } from "../../../common/inFlightRequests.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
 type Handler = (event: { payload: unknown }) => void;
@@ -42,6 +43,8 @@ interface StubState {
     registerGate?: unknown;
     unregisterGate?: unknown;
     listenGate?: Promise<unknown> | null;
+    // The core's answer to a key write: true (or none) for one it took, false for one that could not
+    // be sent, or how the request ended (IpcReply).
     writeGate?: unknown;
     bind?: (args: unknown) => unknown;
     minimized?: boolean;
@@ -159,12 +162,16 @@ async function setup() {
             useStore_Hotkeys: () => ({ currentHotkeys: { data: state.hotkeys },
                 updateHotkeys: (value: Record<string, string[] | null>) => { state.hotkeys = value; },
                 pendingHotkeys: () => { state.events.push("pending"); } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, hotkeys: Record<string, string[] | null>) => {
-            state.events.push(endpoint);
-            if (hotkeys === undefined) return true;
-            state.writes.push([endpoint, hotkeys]);
-            return state.writeGate ?? true;
-        } }) },
+        "../../../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string) => { state.events.push(endpoint); return true; },
+            requestCommand: async (endpoint: string, hotkeys: Record<string, string[] | null>): Promise<IpcReply> => {
+                state.events.push(endpoint);
+                state.writes.push([endpoint, hotkeys]);
+                const answer = await state.writeGate;
+                if (answer === undefined || answer === true) return { ok: true, endpoint, status: 200, result: hotkeys };
+                return answer === false ? { ok: false, reason: "not_sent" } : unchecked<IpcReply>(answer);
+            },
+        },
         "@logics_common": { useNotificationStatus: () => ({
             showNotification_SaveSuccess: () => { state.events.push("saved"); }, closeNotification: () => { state.events.push("notification closed"); },
             showNotification_Error: (...args: unknown[]) => state.notices.push(args), showNotification_Warning: (...args: unknown[]) => state.warnings.push(args) }) },
@@ -1397,11 +1404,11 @@ test("a key is written after the hotkeys are marked pending and the last notice 
 });
 
 for (const [write, answer, saved] of [
-    ["sent with no reply of its own", true, true],
-    ["that could not be sent", false, false],
-    ["answered with status 200", { endpoint: "/set/data/hotkeys", status: 200, result: { toggle_translation: ["Ctrl", "T"] } }, true],
-    ["answered with status 400", { endpoint: "/set/data/hotkeys", status: 400, result: "invalid" }, false],
-] satisfies [string, unknown, boolean][]) {
+    ["that could not be sent", { ok: false, reason: "not_sent" }, false],
+    ["whose answer did not come in time", { ok: false, reason: "unconfirmed" }, false],
+    ["answered with status 200", { ok: true, endpoint: "/set/data/hotkeys", status: 200, result: { toggle_translation: ["Ctrl", "T"] } }, true],
+    ["answered with status 400", { ok: false, reason: "refused", endpoint: "/set/data/hotkeys", status: 400, result: "invalid" }, false],
+] satisfies [string, IpcReply, boolean][]) {
     test(`a key write ${write} is ${saved ? "" : "not "}taken as saved`, async () => {
         const subject = await setup(), { state } = subject;
         state.hotkeys = { toggle_translation: null };

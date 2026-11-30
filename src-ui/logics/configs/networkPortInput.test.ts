@@ -42,7 +42,7 @@ interface HarnessOptions {
     // The core's answer to making a new connection key.
     tokenAnswer?: unknown;
 }
-async function settingsHarness({ host = "127.0.0.1", realDraft = false, tlsState = "ok", tlsAnswer, tokenAnswer = { status: 200, result: "new-token" } }: HarnessOptions = {}) {
+async function settingsHarness({ host = "127.0.0.1", realDraft = false, tlsState = "ok", tlsAnswer, tokenAnswer = { ok: true, endpoint: "/run/regenerate_websocket_auth_token", status: 200, result: "new-token" } }: HarnessOptions = {}) {
     const runtime = hooks(), drafts: unknown[] = [], sent: [string, unknown, unknown?][] = [], copied: string[] = [],
         ipc: [string, unknown][] = [], notices: string[] = [], dialogs: boolean[] = [], tlsWrites: unknown[] = [];
     let saveOptions: SaveButtonLogicOptions | undefined, draftOptions: SettingsDraftOptions<unknown> | undefined;
@@ -95,10 +95,10 @@ async function settingsHarness({ host = "127.0.0.1", realDraft = false, tlsState
             dialogs.push(open);
             return { dialog: { current: null }, close: () => {} };
         } },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => {
+        "../../../../../../logics/common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => {
             ipc.push([endpoint, data]);
             return tokenAnswer;
-        } }) },
+        } },
         "@logics_common": {
             useCopyToClipboard: () => ({ copyToClipboard: (url: string) => copied.push(url) }),
             useNotificationStatus: () => ({ showNotification_Success: (text: string) => notices.push(text) }),
@@ -353,7 +353,7 @@ test("the certificate and key wait while the setting itself is being saved", asy
 
 test("a new connection key the core did not make is not said as made", async () => {
     // Refused (the receive routes say why), or no answer at all.
-    for (const tokenAnswer of [{ status: 500, result: {} }, false]) {
+    for (const tokenAnswer of [{ ok: false, reason: "refused", endpoint: "/run/regenerate_websocket_auth_token", status: 500, result: {} }, { ok: false, reason: "not_sent" }]) {
         const s = await settingsHarness({ tokenAnswer });
         s.runtime.render(s.tokenComponent).props.children[0].props.onclickFunction();
         const dialog = find(s.runtime.render(s.tokenComponent), node => node.type === kitStandIns.Dialog);

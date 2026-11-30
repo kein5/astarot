@@ -28,7 +28,7 @@ test("the window is not put back on top without its handle, and the switch puts 
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     stores.windowContext.appWindow = undefined;
     receiverOf(runtime.store, "/get/data/foreground")?.receive(true, "/get/data/foreground");

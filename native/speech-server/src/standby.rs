@@ -8,7 +8,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::http::{request, Body, Cancel};
+use astarot_server_runner::http::{request, Body, Cancel};
+
 use crate::warmup::speech_request;
 use crate::{codes, Code};
 
