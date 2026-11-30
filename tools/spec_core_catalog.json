@@ -537,6 +537,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/usage_environment",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/usage_environment",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/catalog_layout",
       "wait_for_init": false,
       "immediate": false
@@ -1793,6 +1803,11 @@
     },
     {
       "endpoint": "/get/data/talk_ai_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/check_talk_ai_local_server",
       "wait_for_init": false,
       "immediate": false
     },
@@ -3292,13 +3307,6 @@
       "user_action_required": false
     },
     {
-      "code": "WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
-      "category": "weight",
-      "message": "Review the model license and size in Settings and consent to this exact model manifest before downloading",
-      "severity": "warning",
-      "user_action_required": true
-    },
-    {
       "code": "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED",
       "category": "weight",
       "message": "This translation model has a non-commercial license (CC-BY-NC-4.0) and must be confirmed explicitly",
@@ -4438,8 +4446,13 @@
       "key": "USAGE_PRESETS",
       "kind": "immediate",
       "default": [
-        "basic"
+        "translation"
       ]
+    },
+    {
+      "key": "USAGE_ENVIRONMENT",
+      "kind": "immediate",
+      "default": "both"
     },
     {
       "key": "CATALOG_LAYOUT",

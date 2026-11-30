@@ -9,7 +9,7 @@ publish = false
 name = "astarot_vr_overlay"
 
 [dependencies]
-# The names the app goes by outside its code (ADR-014): the OpenVR library variable, the panel frame.
+# The names the app goes by outside its code (ADR-014): SteamVR's manifest and the executable.
 astarot-app-identity = { path = "../app-identity" }
 ab_glyph = "=0.2.32"
 serde_json = { workspace = true }

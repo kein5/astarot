@@ -36,6 +36,9 @@ import type { CaptionSource } from "../../../../../../logics/transcription/realt
 import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
 import { SPEECH_KINDS } from "../../../../../../logics/catalog/index.ts";
+import { useUsagePresets } from "@logics_configs";
+import { catalogRecommendations } from "../../../../../../logics/voice/recommendedModels";
+import { RecommendedBadge } from "../_components/recommended/Recommended";
 
 // Why the Apply of a ready download waits: the page is busy, or the field it writes was edited.
 export type DownloadBlock = false | "busy" | "edited";
@@ -330,6 +333,11 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const advice = Object.fromEntries(targets.map(target => [target, target === "translation" ? NO_ADVICE
         : modelAdvice(matching.filter(entry => entry.target === target), hardware, { now: Date.now(), deviceMode, reserveBytes: reserveBytes(reserve) })]));
     const memory = (value: number | null) => isNumber(value) ? `${(value / 1024 ** 3).toFixed(2)} GiB` : t('model_downloads.hardware_unknown');
+    // The models the app recommends (#1514): the setup's for the screen's language and the uses
+    // chosen, and the built-in translation model. Their cards carry the mark first in their line of
+    // badges, and their file in the list of files says it.
+    const { currentUsagePresets } = useUsagePresets();
+    const recommendations = catalogRecommendations(catalog, i18n?.language, currentUsagePresets?.data);
     // A model chosen for each input is in use by the inputs whose saved file it is (#1308 ★1).
     const chosenElsewhere = (target: string) => !!chooseIn?.includes(target);
     const sourcesOf = (entry: ModelCatalogRow): readonly CaptionSource[] => {
@@ -419,6 +427,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         const label = familyLabel(current);
         const warning = warningOf(current);
         const fits = !!hint.recommended && family.rows.some(entry => entry.id === hint.recommended);
+        const recommendation = family.rows.map(entry => recommendations.get(entry.id)).find(item => item !== undefined);
         const jobView = (entry: ModelCatalogRow, own: boolean) => {
             const job = state.jobs[entry.id], active = activePhases.includes(job?.phase);
             if (!job) return null;
@@ -478,6 +487,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                     onChange={event => setChoices(previous => ({ ...previous, [family.key]: event.target.value }))}>
                     {family.rows.map(entry => <SelectOption key={entry.id} value={entry.id}>
                         {[variantLabel(entry), gib(entry.total_bytes), entry.speech?.default && t("model_downloads.asr_type_default"),
+                            recommendations.has(entry.id) && t("recommended.file"),
                             ["downloaded", "in_use"].includes(status(entry)) && t(`model_catalog.status.${status(entry)}`),
                             warningOf(entry) && t("model_catalog.hardware_warning.option")].filter(Boolean).join(" · ")}
                     </SelectOption>)}
@@ -560,7 +570,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                     <CardTitle>{label}</CardTitle>
                     <StatusBadge status={shownStatus} sources={sourcesOf(current)} />
                 </div>
-                {(suggested.length > 0 || fits || warning) && <div className={styles.card_badges}>
+                {(recommendation || suggested.length > 0 || fits || warning) && <div className={styles.card_badges}>
+                    {recommendation && <RecommendedBadge reason={recommendation.reason} />}
                     {suggested.length > 0 && <Badge tone="accent">{recommended}</Badge>}
                     {fits && <Badge tone="accent">{t("model_catalog.fits_memory")}</Badge>}
                     {warning && <WarningBadge />}

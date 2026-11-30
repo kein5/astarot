@@ -5,11 +5,12 @@ use super::{Core, ok};
 use crate::config::Kept;
 use crate::protocol::Reply;
 use astarot_talk_ai::{
-    Closed, Event, Key, Network, Options, Service, SessionSettings, Talk, Turns, Update, gemini, openai,
+    Closed, Event, Key, Network, OpenError, Options, Service, SessionSettings, Talk, Turns, Update, connection, gemini, openai,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use crate::config::{Setting, keys};
 
 mod audio;
@@ -25,6 +26,9 @@ const SECRET: &str = "TALK_AI/openai";
 const GEMINI_SECRET: &str = "TALK_AI/gemini";
 pub(super) const OPENAI_URL: &str = "wss://api.openai.com/v1/realtime";
 const OPENAI_MODEL: &str = "gpt-realtime";
+/// How long the check of the local server waits for each step (#1524): connecting and the
+/// WebSocket handshake. A server on the PC or in the LAN answers well within it.
+const CHECK_WAIT: Duration = Duration::from_secs(3);
 
 /// A destination of the catalog: the id the settings and the consent name it by, and the name the
 /// windows show. The status carries both, so every window says whom the open conversation is with
@@ -114,6 +118,11 @@ struct State {
 }
 
 impl Session {
+    /// A conversation is open or being opened.
+    fn open(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
+    }
+
     pub(super) fn stop(&mut self) {
         if let Some(talk) = self.talk.take() {
             talk.cancel();
@@ -178,11 +187,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if core.shutdown_requested() {
         return Reply::conflict("talk_disabled");
     }
-    if session
-        .state
-        .as_ref()
-        .is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
-    {
+    if session.open() {
         return Reply::conflict("talk_already_running");
     }
 
@@ -303,6 +308,20 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     ok(session.status())
 }
 
+/// Whether the user's own server answers at the saved address (#1524). It opens the WebSocket as a
+/// conversation does and closes it at once: nothing is sent, and no conversation starts. It runs
+/// only when the user asks for it (the local card's "Check connection"); nothing checks by itself.
+/// The answer names the address it checked, so the page shows it for that address only.
+fn check_local(core: &Core) -> Reply {
+    if core.talk_ai.lock().unwrap().open() {
+        return Reply::conflict("talk_already_running");
+    }
+    let url = core.config().read(keys::TALK_AI_LOCAL_URL);
+    let local = Service { url: url.clone(), model: None, key: None };
+    let checked = connection::answers(&local, Network::Direct, CHECK_WAIT);
+    ok(json!({ "destination": url, "answered": checked.is_ok(), "error": checked.err().map(OpenError::code) }))
+}
+
 fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
     match core.config().write_json(key, data.clone()) {
@@ -383,6 +402,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_status", OPEN, |core, _| {
         ok(core.talk_ai.lock().unwrap().status())
     });
+    b.with("/run/check_talk_ai_local_server", OPEN, |core, _| check_local(core));
     screen::add(b);
     b.with("/set/enable/talk_ai_audio", OPEN, audio::start);
     b.with("/set/data/talk_ai_interrupt", OPEN, |core, data| {

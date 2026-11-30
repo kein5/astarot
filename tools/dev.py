@@ -60,8 +60,8 @@ LINT_PATHS = [
     "tools/check_voice_distribution.py", "tools/release_candidate.py", "tools/native_acceptance.py",
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
     "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/app_resources.py",
-    "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/rvc_worker_bench.py",
-    "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
+    "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
+    "tools/rvc_worker_bench.py", "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
 ]
 
 
@@ -228,6 +228,9 @@ def checks_plan(args, root):
             if not args.dry_run and not (root / PLAYWRIGHT_CLI).is_file():
                 raise DevError("Playwright is not installed. Run: python tools/dev.py setup --scope ui, then --scope integration")
             steps.append(Step("core host for the browser", ["cargo", "build", "--locked", "--offline",
+                "--manifest-path", f"{INTEGRATION_HOST}/Cargo.toml"]))
+            # The host's own tests (how it holds a page's connection, #1419), on the same builds.
+            steps.append(Step("core host's tests", ["cargo", "test", "--locked", "--offline",
                 "--manifest-path", f"{INTEGRATION_HOST}/Cargo.toml"]))
             steps.append(Step("integration page", ["node", "node_modules/vite/bin/vite.js", "build",
                 "--config", "tests/integration/vite.config.ts", "--logLevel", "warn"]))

@@ -17,6 +17,7 @@ use crate::listener::{listener_missing, listener_monitors, Address, ListenerMoni
 use crate::model_options::{parse_options, ModelOptions, SynthesisOptions, SAFE_SEED_MAX};
 use crate::settings::{has_unsafe_control, is_blank, local_url, SettingsError};
 use crate::sync::Event;
+use crate::code::Code;
 
 /// What [`SpeechCppTts::warm_up`] asks to speak, cut to six frames of Qwen3-TTS (80 ms each).
 /// One frame was too little to raise the GPU's clocks: with the GPU at a middle power state
@@ -105,9 +106,9 @@ impl SpeechCppTts {
 
     /// Bounded, local-only readiness probe; never loads or synthesizes a model.
     pub fn check_health(&self) -> Result<(), SpeechError> {
-        let document = self.get_json("/health", 4096, &CancelToken::new(), "speech_server_not_ready")?;
+        let document = self.get_json("/health", 4096, &CancelToken::new(), Code::SpeechServerNotReady)?;
         if document != serde_json::json!({"status": "ok"}) {
-            return Err(SpeechError::new("speech_server_not_ready"));
+            return Err(SpeechError::new(Code::SpeechServerNotReady));
         }
         Ok(())
     }
@@ -115,13 +116,13 @@ impl SpeechCppTts {
     /// The one synthesis model's options, from `/v1/models` (at most 64 KiB).
     pub fn get_model_options(&self, token: Option<&CancelToken>) -> Result<ModelOptions, SpeechError> {
         let fallback = CancelToken::new();
-        let document = self.get_json("/v1/models", 65536, token.unwrap_or(&fallback), "tts_model_options_unavailable")?;
-        parse_options(&document).map_err(|_| SpeechError::new("tts_model_options_unavailable"))
+        let document = self.get_json("/v1/models", 65536, token.unwrap_or(&fallback), Code::TtsModelOptionsUnavailable)?;
+        parse_options(&document).map_err(|_| SpeechError::new(Code::TtsModelOptionsUnavailable))
     }
 
     /// A GET whose whole exchange ends within the timeout. Any failure is
     /// `error_code`, unless the token was cancelled first.
-    fn get_json(&self, path: &str, limit: usize, token: &CancelToken, error_code: &'static str) -> Result<Value, SpeechError> {
+    fn get_json(&self, path: &str, limit: usize, token: &CancelToken, error_code: Code) -> Result<Value, SpeechError> {
         let deadline = Instant::now() + self.timeout;
         let fail = |token: &CancelToken| -> SpeechError {
             match token.check() {
@@ -227,25 +228,25 @@ impl PcmStream {
         let token = &self.token;
         let client = &self.client;
         if is_blank(&text) || text.chars().count() > 4000 {
-            return Err(SpeechError::new("invalid_text"));
+            return Err(SpeechError::new(Code::InvalidText));
         }
         if options.seed.is_some_and(|seed| seed > SAFE_SEED_MAX) {
-            return Err(SpeechError::new("invalid_seed"));
+            return Err(SpeechError::new(Code::InvalidSeed));
         }
         if options.instructions.chars().count() > 4000 || has_unsafe_control(&options.instructions) {
-            return Err(SpeechError::new("invalid_instructions"));
+            return Err(SpeechError::new(Code::InvalidInstructions));
         }
         let instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
         if options.seed.is_some() || instructions.is_some() {
             let capability = client.get_model_options(Some(token))?;
             if let Some(seed) = options.seed {
-                let limits = capability.seed.ok_or(SpeechError::new("tts_seed_unsupported"))?;
+                let limits = capability.seed.ok_or(SpeechError::new(Code::TtsSeedUnsupported))?;
                 if !(limits.minimum..=limits.maximum).contains(&seed) {
-                    return Err(SpeechError::new("tts_seed_out_of_range"));
+                    return Err(SpeechError::new(Code::TtsSeedOutOfRange));
                 }
             }
             if instructions.is_some() && !capability.instructions {
-                return Err(SpeechError::new("tts_instructions_unsupported"));
+                return Err(SpeechError::new(Code::TtsInstructionsUnsupported));
             }
         }
         let transport = |error: HttpError, waiting: bool| -> SpeechError {
@@ -253,7 +254,7 @@ impl PcmStream {
                 return cancelled;
             }
             match error {
-                HttpError::Timeout if waiting => SpeechError::new("first_audio_timeout"),
+                HttpError::Timeout if waiting => SpeechError::new(Code::FirstAudioTimeout),
                 error => transport_error(error),
             }
         };
@@ -281,13 +282,13 @@ impl PcmStream {
         }
         let content_type = response.header("Content-Type").unwrap_or("");
         if !content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("audio/pcm") {
-            return Err(SpeechError::new("expected_pcm"));
+            return Err(SpeechError::new(Code::ExpectedPcm));
         }
         let rate = response
             .header("X-Sample-Rate")
             .and_then(|rate| rate.trim().strip_prefix('+').unwrap_or(rate.trim()).parse::<u32>().ok())
             .filter(|rate| valid_rate(*rate))
-            .ok_or(SpeechError::new("invalid_sample_rate"))?;
+            .ok_or(SpeechError::new(Code::InvalidSampleRate))?;
         Ok(Streaming { response, rate, pending: Vec::new(), samples: 0, waiting_for_audio: true, first_audio_deadline, owner, watch_stopped: Event::new(), watch: None })
     }
 
@@ -298,26 +299,26 @@ impl PcmStream {
                 return cancelled;
             }
             match error {
-                HttpError::Timeout if waiting => SpeechError::new("first_audio_timeout"),
+                HttpError::Timeout if waiting => SpeechError::new(Code::FirstAudioTimeout),
                 error => transport_error(error),
             }
         };
         loop {
             token.check()?;
             if streaming.waiting_for_audio && Instant::now() >= streaming.first_audio_deadline {
-                return Err(SpeechError::new("first_audio_timeout"));
+                return Err(SpeechError::new(Code::FirstAudioTimeout));
             }
             let chunk = streaming.response.read_some(4096).map_err(|e| transport(e, streaming.waiting_for_audio))?;
             token.check()?;
             if chunk.is_empty() {
                 if !streaming.pending.is_empty() {
-                    return Err(SpeechError::new("truncated_pcm"));
+                    return Err(SpeechError::new(Code::TruncatedPcm));
                 }
                 if streaming.samples == 0 {
-                    return Err(SpeechError::new("empty_pcm"));
+                    return Err(SpeechError::new(Code::EmptyPcm));
                 }
                 if streaming.response.length_remaining().is_some_and(|remaining| remaining != 0) {
-                    return Err(SpeechError::new("truncated_http"));
+                    return Err(SpeechError::new(Code::TruncatedHttp));
                 }
                 return Ok(None);
             }
@@ -338,7 +339,7 @@ impl PcmStream {
             }
             streaming.samples += complete as u64 / 2;
             if streaming.samples > streaming.rate as u64 * 60 {
-                return Err(SpeechError::new("audio_duration_limit"));
+                return Err(SpeechError::new(Code::AudioDurationLimit));
             }
             let rest = streaming.pending.split_off(complete);
             let pcm = std::mem::replace(&mut streaming.pending, rest);

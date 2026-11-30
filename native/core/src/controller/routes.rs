@@ -5,7 +5,7 @@
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    compute_device, get, integer, integer_or_message, store, store_text, switch, threshold, transcription_model,
+    compute_device, get, integer, integer_or_message, store, store_object, store_text, switch, threshold, transcription_model,
     vad_switch, vr_panel_font_size,
 };
 use super::{Core, languages, ok, ok_true};
@@ -13,7 +13,7 @@ use crate::config::Setting;
 use crate::errors::UiErrorCode;
 use crate::dispatch::Routes;
 use crate::protocol::Reply;
-use crate::protocol::input::{FromRequest, Int, Text};
+use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, Int, IoFlowOverlay, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use crate::config::keys;
@@ -295,6 +295,10 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
+    // Where the app is used (#1569): the usage presets' other axis.
+    b.get("/get/data/usage_environment", OPEN, keys::USAGE_ENVIRONMENT);
+    let environment = store(core, keys::USAGE_ENVIRONMENT, UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/usage_environment", OPEN, environment);
     b.get("/get/data/catalog_layout", OPEN, keys::CATALOG_LAYOUT);
     let layout = store(core, keys::CATALOG_LAYOUT, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/catalog_layout", OPEN, layout);
@@ -415,14 +419,18 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Captions over the desktop (drawn by the UI in its own window)
     b.switch("overlay_desktop", keys::OVERLAY_DESKTOP, true);
     b.get("/get/data/overlay_desktop_settings", OPEN, keys::OVERLAY_DESKTOP_SETTINGS);
-    let desktop = store(core, keys::OVERLAY_DESKTOP_SETTINGS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/overlay_desktop_settings", OPEN, desktop);
+    // Each of these objects has one writer, its endpoint, whose requests run one at a time.
+    b.command("/set/data/overlay_desktop_settings", OPEN, |core, settings: Option<DesktopCaptions>| {
+        store_object(core, keys::OVERLAY_DESKTOP_SETTINGS, settings)
+    });
     b.get("/get/data/overlay_desktop_placement", OPEN, keys::OVERLAY_DESKTOP_PLACEMENT);
-    let placement = store(core, keys::OVERLAY_DESKTOP_PLACEMENT, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/overlay_desktop_placement", OPEN, placement);
+    b.command("/set/data/overlay_desktop_placement", OPEN, |core, placement: Option<DesktopPlacement>| {
+        store_object(core, keys::OVERLAY_DESKTOP_PLACEMENT, placement)
+    });
     b.get("/get/data/io_flow_overlay_settings", OPEN, keys::IO_FLOW_OVERLAY_SETTINGS);
-    let io_flow = store(core, keys::IO_FLOW_OVERLAY_SETTINGS, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/io_flow_overlay_settings", OPEN, io_flow);
+    b.command("/set/data/io_flow_overlay_settings", OPEN, |core, flow: Option<IoFlowOverlay>| {
+        store_object(core, keys::IO_FLOW_OVERLAY_SETTINGS, flow)
+    });
     b.switch("overlay_show_only_translated_messages", keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES, true);
 
     // Others

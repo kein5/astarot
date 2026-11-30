@@ -19,6 +19,12 @@ native/, plus the members that any of them lists under [workspace], so a crate t
 a member is found too. Code that is not a Cargo package, such as the UI or the C helper
 programs in native/, is not found this way.
 
+Every package of the workspace, with or without a code name, is on the crate dependency page
+(docs/spec/reference/crate-dependencies.md, made by tools/spec_diagrams.py), so the warning here
+is about code names only. It stays for every package without an entry until the naming record
+decides the crates that wait for a name (decision 4 of #1391): a list of the crates that have no
+code name can then take its place.
+
 Only the standard library is used (tomllib needs Python 3.11). Messages are ASCII apart from
 quoted values, and stdout replaces what a Windows console cannot print.
 """
@@ -82,7 +88,8 @@ WORDS = {
             "regenerate this page with `mise run component-map` (`python tools/component_map.py --write`). "
             "`check` fails while the page is out of date (`tests/devtools/test_component_map.py`). The tool also "
             "prints a warning for each Cargo package in the repository that no entry names, so that a new crate "
-            "does not go missing from the map."
+            "does not go missing from the map. Every package of the Cargo workspace, with or without a code name, "
+            "is on the [crate dependency page](crate-dependencies.md)."
         ),
     },
     "ja": {
@@ -111,6 +118,7 @@ WORDS = {
             "直したら、`mise run component-map`（`python tools/component_map.py --write`）でこのページを作り直します。"
             "ページが古いままだと`check`が失敗します（`tests/devtools/test_component_map.py`）。"
             "リポジトリの中のCargoのパッケージのうち、どの項目にもないものは、新しいクレートが構成図から漏れないように警告として表示します。"
+            "コードネームの有無にかかわらず、Cargoのワークスペースのパッケージはすべて[クレートの依存](crate-dependencies.md)のページにあります。"
         ),
     },
 }

@@ -369,7 +369,7 @@ impl VoicePlatform for Voice {
     fn gate(&self, app_dir: &Path) -> Arc<dyn astarot_audio_routing::voice_route::Gate> {
         self.native.gate(app_dir)
     }
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> Result<Box<dyn astarot_voice_conversion::DirectBackend>, String> {
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn astarot_voice_conversion::DirectBackend>> {
         self.native.passthrough(app_dir, output)
     }
     fn route_devices(&self) -> Option<Arc<dyn astarot_audio_routing::windows_route::RouteDevices>> {

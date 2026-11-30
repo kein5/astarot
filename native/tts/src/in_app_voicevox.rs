@@ -34,6 +34,7 @@ use serde_json::{json, Value};
 
 use crate::cancel::CancelToken;
 use crate::engines::{put, split_text, EngineFrames, Item, MAX_TEXT};
+use crate::code::Code;
 use crate::error::{SpeechError, TtsError};
 use crate::model_options::SynthesisOptions;
 use crate::playback::Frames;
@@ -140,7 +141,7 @@ struct Worker {
 impl Worker {
     fn send(&self, request: &Request) -> Result<(), SpeechError> {
         let mut input = self.input.lock().unwrap_or_else(|p| p.into_inner());
-        request.write(&mut *input).map_err(|_| SpeechError::new("voicevox_worker_exited"))
+        request.write(&mut *input).map_err(|_| SpeechError::new(Code::VoicevoxWorkerExited))
     }
 
     fn end(&self) {
@@ -183,19 +184,19 @@ fn first_event(output: Box<dyn Read + Send>, timeout: Duration, cancelled: &dyn 
             let event = Event::read(&mut output);
             let _ = sender.send((event, output));
         })
-        .map_err(|_| SpeechError::new("voicevox_worker_failed"))?;
+        .map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
     let deadline = Instant::now() + timeout;
     loop {
         if cancelled() {
-            return Err(SpeechError::new("cancelled"));
+            return Err(SpeechError::new(Code::Cancelled));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return Err(SpeechError::new("voicevox_worker_stalled"));
+            return Err(SpeechError::new(Code::VoicevoxWorkerStalled));
         }
         match received.recv_timeout(remaining.min(Duration::from_millis(20))) {
             Ok((Ok(event), output)) => return Ok((event, output)),
-            Ok((Err(_), _)) | Err(RecvTimeoutError::Disconnected) => return Err(SpeechError::new("voicevox_worker_exited")),
+            Ok((Err(_), _)) | Err(RecvTimeoutError::Disconnected) => return Err(SpeechError::new(Code::VoicevoxWorkerExited)),
             Err(RecvTimeoutError::Timeout) => continue,
         }
     }
@@ -239,7 +240,7 @@ impl InAppVoicevox {
 
     fn worker(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<Arc<Worker>, SpeechError> {
         let shared = &self.shared;
-        let files = (shared.locate)(style).map_err(SpeechError::new)?;
+        let files = (shared.locate)(style).map_err(SpeechError::from_code)?;
         let _one = locked(&shared.starting);
         if let Some(worker) = locked(&shared.worker).as_ref()
             && worker.alive.load(Ordering::SeqCst)
@@ -274,30 +275,30 @@ impl InAppVoicevox {
         let mut args = vec![OsString::from("--measure")];
         args.extend(arguments(files, device));
         args.extend(["--style".into(), style.to_string().into()]);
-        let measuring = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new("voicevox_worker_failed"))?;
+        let measuring = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
         drop(measuring.input);
         let measured = first_event(measuring.output, MEASURE_TIMEOUT, cancelled);
         (measuring.stop)();
         let speed = match measured?.0 {
             Event::Measured(measured) => measured.speed(),
-            Event::Failed { code } => return Err(SpeechError::new(code)),
-            _ => return Err(SpeechError::new("voicevox_worker_failed")),
+            Event::Failed { code } => return Err(SpeechError::from_code(code)),
+            _ => return Err(SpeechError::new(Code::VoicevoxWorkerFailed)),
         };
         let synthesis = if speed >= PARTS_MIN_SPEED { Synthesis::Parts } else { Synthesis::Whole };
 
         let mut args = arguments(files, device);
         args.extend(["--synthesis".into(), synthesis.name().into()]);
-        let pipes = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new("voicevox_worker_failed"))?;
+        let pipes = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
         let stop = pipes.stop;
         let (ready, output) = match first_event(pipes.output, READY_TIMEOUT, cancelled) {
             Ok((Event::Ready(ready), output)) if ready.synthesis == synthesis => (ready, output),
             Ok((Event::Failed { code }, _)) => {
                 stop();
-                return Err(SpeechError::new(code));
+                return Err(SpeechError::from_code(code));
             }
             Ok(_) => {
                 stop();
-                return Err(SpeechError::new("voicevox_worker_failed"));
+                return Err(SpeechError::new(Code::VoicevoxWorkerFailed));
             }
             Err(error) => {
                 stop();
@@ -318,7 +319,7 @@ impl InAppVoicevox {
         });
         if reader.is_err() {
             stop();
-            return Err(SpeechError::new("voicevox_worker_failed"));
+            return Err(SpeechError::new(Code::VoicevoxWorkerFailed));
         }
         let worker = Worker { device, model: files.model.clone(), input: Mutex::new(pipes.input), events: Mutex::new(events), stop, alive, next_id: AtomicU64::new(1) };
         Ok((Arc::new(worker), ready, speed))
@@ -327,19 +328,19 @@ impl InAppVoicevox {
     /// One message, sentence by sentence: the frames as they arrive.
     pub fn synthesize(&self, request: &SpeechRequest, token: &CancelToken) -> Result<Frames, SpeechError> {
         if request.language != "ja" {
-            return Err(SpeechError::new("tts_engine_language"));
+            return Err(SpeechError::new(Code::TtsEngineLanguage));
         }
         if request.text.trim().is_empty() || request.text.chars().count() > MAX_TEXT {
-            return Err(SpeechError::new("invalid_text"));
+            return Err(SpeechError::new(Code::InvalidText));
         }
-        let style: u32 = request.voice.parse().map_err(|_| SpeechError::new("tts_engine_voice_missing"))?;
+        let style: u32 = request.voice.parse().map_err(|_| SpeechError::new(Code::TtsEngineVoiceMissing))?;
         let scales = scales_of(&request.audio_query.unwrap_or_default());
         if !scales.valid() {
-            return Err(SpeechError::new("invalid_text"));
+            return Err(SpeechError::new(Code::InvalidText));
         }
         let pieces = split_text(&request.text);
         if pieces.is_empty() {
-            return Err(SpeechError::new("invalid_text"));
+            return Err(SpeechError::new(Code::InvalidText));
         }
         let device = request.voicevox_device.unwrap_or(Device::Cpu);
         let starting = token.clone();
@@ -355,7 +356,7 @@ impl InAppVoicevox {
         thread::Builder::new()
             .name("astarot-voicevox-speak".into())
             .spawn(move || produce(&shared, &worker, pieces, style, scales, &sender, &producer))
-            .map_err(|_| SpeechError::new("voicevox_worker_failed"))?;
+            .map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
         Ok(Box::new(EngineFrames::new(receiver, token.clone(), inner)))
     }
 }
@@ -382,7 +383,7 @@ fn produce(shared: &Shared, worker: &Worker, pieces: Vec<String>, style: u32, sc
     for piece in pieces {
         let id = worker.next_id.fetch_add(1, Ordering::SeqCst);
         if let Err(error) = worker.send(&Request::Speak(Speak { id, style, text: piece, scales })) {
-            failed("voicevox_worker_exited");
+            failed(Code::VoicevoxWorkerExited.as_str());
             put(sender, Item::Error(error), token);
             return;
         }
@@ -402,14 +403,14 @@ fn produce(shared: &Shared, worker: &Worker, pieces: Vec<String>, style: u32, sc
                 }
                 Ok(Event::End { id: of, .. }) if of == id => break,
                 Ok(Event::Error { id: of, code }) if of == id => {
-                    put(sender, Item::Error(SpeechError::new(code)), token);
+                    put(sender, Item::Error(SpeechError::from_code(code)), token);
                     return;
                 }
                 // Another message's, cancelled before this one.
                 Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
-                    failed("voicevox_worker_exited");
-                    put(sender, Item::Error(SpeechError::new("voicevox_worker_exited")), token);
+                    failed(Code::VoicevoxWorkerExited.as_str());
+                    put(sender, Item::Error(SpeechError::new(Code::VoicevoxWorkerExited)), token);
                     return;
                 }
             }
