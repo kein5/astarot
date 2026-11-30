@@ -32,7 +32,8 @@ const showMain = () => invoke("companion_show_main").catch(error => console.erro
 // review). While the hexagram is on it also runs what it asks for. The hexagram itself follows its
 // setting as the core holds it: the shell turns it on and off (src-tauri/src/companion.rs, #1352).
 // While a Talk AI conversation is open it reports that too, so the panel, the tray menu and the
-// sending pill can show it and end it (#1501).
+// sending pill can show it and end it (#1501). It reports the top bar's Stop speech and Mute and
+// presses them for the panel and the tray menu, as the hotkeys do (#1521).
 export const CompanionController = () => {
     const { t, i18n } = useI18n();
     // The hexagram's edge, monitor and hint, which the tray, the panel and the hexagram save here. The
@@ -51,9 +52,9 @@ export const CompanionController = () => {
     const { showNotification_Error } = useNotificationStatus();
     const talkAi = companionTalkAi(useTalkAiSession().view.status);
     const talkAiKey = JSON.stringify(talkAi);
-    // The TTS and voice changer switches, as the logic works them out for the main page too
-    // (useVoiceControls.ts, #1329). Each stays the same object while it reads the same.
-    const { tts, rvc } = useVoiceControls();
+    // The TTS and voice changer switches, the stop and the mute, as the logic works them out for the
+    // main page too (useVoiceControls.ts, #1329). Each stays the same object while it reads the same.
+    const { tts, rvc, stop, mute } = useVoiceControls();
     const voiceStates = { tts, rvc };
 
     // The block a feature's main switch shows now (logics/main/switchBlocks.ts), if any.
@@ -137,7 +138,8 @@ export const CompanionController = () => {
                     setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), setTurns: turns => latest.current.setTrayCompanionRotation(turns),
                     refuse: latest.current.refuse,
                     sendSavedPhrase: id => savedPhraseActions.send?.(id) === true,
-                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn } });
+                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn },
+                    voice: { stop_speech: voiceControls.pressStop, mute: voiceControls.pressMute, unmute: voiceControls.pressUnmute } });
                 if (ran && feature) asked.current = { at: Date.now(), feature, was };
             }
         } catch (error) { console.error("Companion request could not be taken", error); }
@@ -150,10 +152,10 @@ export const CompanionController = () => {
         currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;
     useEffect(() => {
         invoke("companion_publish", { report: companionReport({
-            mic, translation, listening, ocr, tts, rvc, blocked, talkAi, t,
+            mic, translation, listening, ocr, tts, rvc, blocked, talkAi, stop, mute, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, tts, rvc, blockedKey, talkAiKey, i18n.language, t]);
+        ocr?.data, ocr?.state, tts, rvc, stop, mute, blockedKey, talkAiKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

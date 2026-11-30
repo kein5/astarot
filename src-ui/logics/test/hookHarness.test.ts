@@ -109,7 +109,7 @@ test("the kit's stand-in keeps the kit's defaults", () => {
     }
     // The select: a native <select> named data-slot="native-select", aria-invalid only while the
     // value is wrong; its options and groups are plain <option> and <optgroup> that name themselves.
-    assert.match(kit("Select.tsx"), /\{ invalid = false, className, children, \.\.\.rest \}/);
+    assert.match(kit("Select.tsx"), /\{ invalid = false, className, children, [^}]*\.\.\.rest \}/);
     assert.match(kit("Select.tsx"), /<select\s+data-slot="native-select"\s+aria-invalid=\{invalid \|\| undefined\}/);
     assert.match(kit("Select.tsx"), /<option data-slot="native-select-option" \{\.\.\.props\} \/>/);
     assert.match(kit("Select.tsx"), /<optgroup data-slot="native-select-optgroup" \{\.\.\.props\} \/>/);
