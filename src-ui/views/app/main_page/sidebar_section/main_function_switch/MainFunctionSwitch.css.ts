@@ -16,7 +16,8 @@ const PENDING_LABEL_COLOR = vars.dark_500_color;
 
 // The first-run setup leads to a switch by the part to press (#955): a ring of a Lilac gradient
 // round its toggle, which blinks three times in 4.8 seconds, so it stops by itself within five
-// (WCAG 2.2.2), then stays until the switch is turned on. Under reduced motion it stays without
+// (WCAG 2.2.2), then stays until one of the switches led to is turned on or a short while has
+// passed (#1526). Under reduced motion it stays without
 // blinking. Only the ring is painted (a mask): the kit's switch inside keeps its own look, so it
 // still reads as off.
 const leadBlink = keyframes({ "50%": { opacity: .3 } });
