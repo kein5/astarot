@@ -1077,6 +1077,57 @@ impl Voice {
         self.route.status().requested_muted || self.bus.status().muted
     }
 
+    /// Whether speech is on: proxy conversation answers through it (#1563).
+    pub(crate) fn speech_on(&self) -> bool {
+        let status = self.bus.status();
+        status.tts_enabled && !status.closed && status.mode != "off"
+    }
+
+    /// The output speech plays into: the device on Windows, empty for the managed route.
+    pub(crate) fn speech_output(&self) -> String {
+        if self.windows { self.bus.settings().output_device.clone() } else { String::new() }
+    }
+
+    /// Whether speech goes into the virtual microphone, where others hear it: a virtual cable on
+    /// Windows, the managed route elsewhere.
+    pub(crate) fn speaks_into_virtual_mic(&self) -> bool {
+        if self.windows {
+            let output = self.bus.settings().output_device.clone();
+            astarot_audio_routing::naming::is_virtual_cable(&output) || astarot_audio_routing::graph::is_virtual_name(&output)
+        } else {
+            self.route.status().managed
+        }
+    }
+
+    /// Speaks a proxy answer as typed chat is spoken, in either speech mode: the answer is the
+    /// text to say whether speech says the original or the translation. Whether it was queued.
+    pub(crate) fn speak_proxy_answer(&self, id: String, text: &str, japanese: bool) -> bool {
+        let language = if japanese { "ja" } else { "en" };
+        let event = astarot_tts::SpeechMessageEvent {
+            translated_text: Some(text.to_owned()),
+            source_language: Some(language.into()),
+            target_language: Some(language.into()),
+            ..astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, text)
+        };
+        self.bus.publish(event, None, None)
+    }
+
+    /// What speech has done so far, for proxy conversation to tell when its answer ended.
+    pub(crate) fn speech_counts(&self) -> SpeechCounts {
+        let status = self.bus.status();
+        SpeechCounts {
+            completed: status.completed,
+            others: status.cancelled + status.errors + status.dropped,
+            active: status.active,
+            queued: status.queued,
+        }
+    }
+
+    /// Stops typed chat's speech, where proxy answers play.
+    pub(crate) fn cancel_chat_speech(&self) {
+        self.bus.cancel_source(&astarot_tts::Source::Chat);
+    }
+
     fn mute(&self, core: &Core) -> Reply {
         // Before the route: a mute that fails to reach the OS still silences the audition.
         self.audition.stop();
@@ -1384,6 +1435,23 @@ fn targets_of(destinations: &Value) -> Vec<TranslationTarget> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Speech's counts, as [`Voice::speech_counts`] reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpeechCounts {
+    pub(crate) completed: u64,
+    /// Cancelled, failed and dropped.
+    pub(crate) others: u64,
+    pub(crate) active: bool,
+    pub(crate) queued: usize,
+}
+
+impl SpeechCounts {
+    /// Messages that ended one way or another.
+    pub(crate) fn settled(&self) -> u64 {
+        self.completed + self.others
+    }
 }
 
 /// What a microphone final carries for speech from its arrival (`update.voice_snapshot`).

@@ -27,7 +27,8 @@ GROUPS = {"quick": ("tooling", "node", "lint"),
           "all": ("tooling", "node", "ui", "voice", "lint", "rust", "integration", "workflows", "crates", "links", "hooks")}
 # The native crates with tests of their own, tested one by one (each with its own package selected,
 # so that Cargo turns on only the features it asks for).
-NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/speech-server", "native/ops", "native/audio-routing", "native/adapters", "native/translation",
+NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-runner", "native/speech-server",
+                 "native/ops", "native/audio-routing", "native/adapters", "native/translation",
                  "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/model-catalog",
@@ -536,13 +537,16 @@ def setup(args, root):
                 (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
     # The export is a complete transitive set. Owned environments are synced
     # to it exactly; an explicit existing environment only gains packages.
+    # --no-build takes wheels only, as CI does: building a source distribution
+    # would run the package's own scripts. A Python or system that the lock's
+    # wheels do not cover stops here instead of building one.
     method = "install" if args.python else "sync"
     return execute([
         Step("verify Python lock", [sys.executable, str(root / "tools/check_python_lock.py"), str(root / "uv.lock")]),
         Step("locked requirements", [*uv, "export", "--quiet", "--frozen", "--no-header",
             "--no-annotate", "--format", "requirements-txt", "--no-emit-project", *groups,
             "--output-file", requirement]),
-        Step("Python dependencies", [*uv, "pip", method, "--python", python,
+        Step("Python dependencies", [*uv, "pip", method, "--no-build", "--python", python,
             *([] if method == "sync" else ["-r"]), requirement]),
     ], root, dry_run=args.dry_run)
 

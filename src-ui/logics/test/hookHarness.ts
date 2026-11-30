@@ -431,6 +431,9 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
         // what the bubble says without a page to draw it on.
         if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
+        // A path shown as text (PathText.tsx, #1535), unless the test hands in its own: an element
+        // named "path-text" that keeps its path, so a test reads which path is shown without its parts.
+        if (/^(\.\.?\/)+(_components\/)?path_text\/PathText(\.tsx)?$/.test(name)) return { PathText: "path-text" };
         // The mark of the option recommended (#1514), unless the test hands in its own: elements
         // named "recommended-badge" and "recommended-status" that keep what they were given (the
         // reason, the name, whether it is the one set), so a test reads what the mark says.

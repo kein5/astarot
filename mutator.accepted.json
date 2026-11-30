@@ -15,10 +15,6 @@
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:23:9 !text || !query -> false"
   },
-  "112xv3769bj": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1562:17 typeof settings[downloadKey] === \"function\" -> true"
-  },
   "11ex70orvhl": {
     "reason": "open() clears the search flag before any list is drawn, so its first value is never read.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:65:54 false -> true"
@@ -175,6 +171,10 @@
     "reason": "weightLabel gives back a weight that names no model as it is, so a value that is no string (null before the first answer) shows the same.",
     "where": "src-ui/views/vr/VrSettingsWindow.tsx:386:49 typeof selected_weight.data === \"string\" -> true"
   },
+  "1dc0f0ftf4o": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> false"
+  },
   "1ddc8odmey": {
     "reason": "A region is an object, null or undefined (its type), and for null or undefined every side falls back to the full region's either way.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:18:30 typeof region === \"object\" -> true"
@@ -232,7 +232,7 @@
     "where": "src-ui/logics/useReceiveRoutes.ts:901:21 { mergedList.push(merged); mergedMap.delete(ep); } -> {}"
   },
   "1hkosx5p7ms": {
-    "reason": "Only a weight list has download functions in the fields; for any other setting the keys read undefined and nothing is copied.",
+    "reason": "Only a weight list has these answers in the fields; for any other setting the keys read undefined and nothing is copied.",
     "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1551:13 s.logics_template_id === \"weight_download_status\" -> true"
   },
   "1i09obj2d3m": {
@@ -242,10 +242,6 @@
   "1i3dg6djepx": {
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:66:54 [\"appearance\"] -> []"
-  },
-  "1igbz1bxo63": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> true"
   },
   "1k9y12ngw01": {
     "reason": "The jump buttons are drawn only on the list of all languages, so groups worked out for another list are never shown.",
@@ -258,10 +254,6 @@
   "1l3qtflgmel": {
     "reason": "The effect's dependencies are a constant list either way, so it runs once, when the zone is first drawn.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/file_drop_zone/FileDropZone.tsx:57:8 [] -> [\"Stryker was here!\"]"
-  },
-  "1ll84fwbeth": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> typeof settings[updateFromBackendKey] !== \"function\""
   },
   "1lpzrhchutd": {
     "reason": "Every static route is an object with an endpoint, so the check never skips one.",
@@ -347,10 +339,6 @@
     "reason": "A model registered after the name was sent has a new id, which neither the same-name models nor all models had before.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/UserModels.tsx:127:42 (userModels?.models ?? []).filter(model => sameName(model, … -> (userModels?.models ?? [])"
   },
-  "1pouqqozbmh": {
-    "reason": "Download items always have a string id, so an undefined id matches none of them.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:28:22 id !== undefined -> true"
-  },
   "1q3xy722ncc": {
     "reason": "The list of all languages is drawn only while the selectable list is an array, so the fallback is never shown.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:254:70 [] -> [\"Stryker was here!\"]"
@@ -390,6 +378,10 @@
   "1sgheu6hzfg": {
     "reason": "Only the order of the route table changes (the static routes come after the generated ones, each still once with its receiver), and the routes are looked up by endpoint.",
     "where": "src-ui/logics/useReceiveRoutes.ts:889:48 { if (!item?.endpoint) continue; const merged = mergedMap.g… -> {}"
+  },
+  "1sjajjp0oa9": {
+    "reason": "useSettingsLogics always makes both of these functions for a weight list, so the check is always true there.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1783:17 typeof settings[updateDownloadedKey] === \"function\" -> true"
   },
   "1skl2ef3rqc": {
     "reason": "A timer started for no target or for the dismissed target does nothing: show returns at once for a missing or dismissed target.",
@@ -466,6 +458,10 @@
   "1xwihe5liar": {
     "reason": "totals is a fresh array made in this render and read nowhere else, and median sorts its own filtered copy, so reversing it in place gives History and the median the same values.",
     "where": "src-ui/views/app/io_flow/IoFlowView.tsx:123:60 totals.slice() -> totals"
+  },
+  "1xzzgohgfmh": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> typeof settings[updateFromBackendKey] !== \"function\""
   },
   "1y6nn9jg4dj": {
     "reason": "isUsersWeight is false for both the empty string and the placeholder, so a model not chosen yet reads the same.",
@@ -571,6 +567,10 @@
     "reason": "The review button sets the consent to false before it opens the dialog, the only place the consent is read.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:227:108 false -> true"
   },
+  "2a58nlhf4ki": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1786:42 `updateFromBackend${base}` -> ``"
+  },
   "2a5p3kvm66o": {
     "reason": "The review button empties the acknowledged restrictions before it opens the dialog, the only place they are read.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:229:64 [] -> [\"Stryker was here!\"]"
@@ -655,14 +655,6 @@
     "reason": "collectStrings of a missing text is empty.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:182:21 curVal -> true"
   },
-  "2gcjhlzh0zd": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1559:17 typeof settings[updateDownloadedKey] === \"function\" -> true"
-  },
-  "2gd9d5cqzg2": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1564:42 `updateFromBackend${base}` -> ``"
-  },
   "30x9yrqy0z": {
     "reason": "portalLostHandler is set only together with portalPaused = false for the current listener and clears itself when called, so a stale listener that calls it makes the one call the current listener would have made.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:122:21 portalListener === listener && !portalPaused -> true"
@@ -714,10 +706,6 @@
   "5za6bbt3n3": {
     "reason": "outputArrivals lists chatbox before speech, already in sorted order.",
     "where": "src-ui/logics/flow/flowGraph.ts:133:44 Object.keys(arrivals[newest.input]).sort() -> Object.keys(arrivals[newest.input])"
-  },
-  "64k3eefbq7": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1561:17 typeof settings[downloadedKey] === \"function\" -> true"
   },
   "6gehj58ug3": {
     "reason": "With the index at -1 there is no result at -1, so the field names no result either way.",
@@ -820,8 +808,8 @@
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:25:9 !q -> false"
   },
   "dj2eqjhf9h": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1558:17 typeof settings[updateDownloadProgressKey] === \"function\" -> true"
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> true"
   },
   "dk76y4e5pj": {
     "reason": "An empty, null or undefined value parses to NaN, and the branch for NaN does exactly what the empty value's branch does: it puts back the last value saved.",
@@ -842,10 +830,6 @@
   "f8viecl4jn": {
     "reason": "A key with no text in either language is not labelled either, so the next check skips it the same way.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:154:21 !curVal && !enVal -> false"
-  },
-  "fgke2j7b33": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1560:17 typeof settings[pendingKey] === \"function\" -> true"
   },
   "fm3beqnr2a": {
     "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",
@@ -930,10 +914,6 @@
   "kwokrdxw5a": {
     "reason": "logDirectoryErrorKey takes any code it does not know, the empty one too, as log_directory_invalid, so the fallback code and an empty one give the same words.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/AdvancedSettings.tsx:253:97 \"log_directory_invalid\" -> \"\""
-  },
-  "l62kc16xjp": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> false"
   },
   "la2qvp1xc8": {
     "reason": "No setting uses the get_list template or an empty template id, so this check never leaves a setting's set route out.",
@@ -1090,6 +1070,10 @@
   "tsn1jh1yn3": {
     "reason": "portalLost runs only through portalLostHandler, which a bind sets after registerShortcuts paused and so cleared any reconnect timer, and the timer is set only after the handler is cleared, so none is pending here.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:193:9 clearTimeout(portalReconnectTimer); -> ;"
+  },
+  "uk5ol2ormk": {
+    "reason": "useSettingsLogics always makes both of these functions for a weight list, so the check is always true there.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1784:17 typeof settings[downloadedKey] === \"function\" -> true"
   },
   "usaqw9aqbx": {
     "reason": "normalizeRegion right after clamps the width to 1 - x and the height to 1 - y, the same bound this shrink sets, so the region comes out the same.",

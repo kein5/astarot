@@ -14,6 +14,6 @@ paths:
   - path: CHANGELOG.md
     reason: generated from commit summaries (tools/changelog.py)
   - path: docs/spec/reference/
-    reason: generated (python tools/spec_catalog.py --write)
+    reason: generated (tools/spec_catalog.py, tools/component_map.py and tools/spec_diagrams.py)
   - path: licenses/
     reason: license texts taken from elsewhere
