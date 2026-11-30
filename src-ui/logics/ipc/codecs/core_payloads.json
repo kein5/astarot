@@ -4513,6 +4513,32 @@
         }
       ]
     },
+    "/get/data/vc_runtime_catalog": {
+      "runtimes": [
+        {
+          "id": "llamacpp-vulkan",
+          "name": "llama.cpp · Vulkan",
+          "version": "3c04d34039c52017",
+          "license": "MIT, Apache-2.0 WITH LLVM-exception",
+          "licenses": [
+            "https://github.com/ggml-org/llama.cpp/blob/b12125/LICENSE",
+            "https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/openmp/LICENSE.TXT"
+          ],
+          "notice": "llamacpp_vulkan",
+          "download_bytes": 37683656,
+          "disk_bytes": 140000000,
+          "destination": "<state>/vc_runtimes/llamacpp-vulkan",
+          "gpu_ready": false,
+          "requires_gpu": false,
+          "device": "vulkan"
+        }
+      ],
+      "roles": {
+        "onnx_cuda": "onnxruntime-cuda",
+        "onnx_directml": "onnxruntime-directml",
+        "translation_llm": "llamacpp-vulkan"
+      }
+    },
     "/get/data/voice_settings": {
       "mode": "off",
       "mic_mode": "off",
@@ -4597,7 +4623,12 @@
           "device": "auto",
           "low_latency": false
         }
-      }
+      },
+      "profile_order": [
+        "japanese",
+        "multilingual",
+        "asr"
+      ]
     },
     "/get/data/direct_voice_state": {
       "requested": false,

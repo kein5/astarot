@@ -27,7 +27,7 @@ import { canStart, restrictionsOf } from "../../../logics/voice/modelRestriction
 import { familyLabel } from "../../../logics/voice/modelCatalog";
 import { hardwareWarning, translationDeviceMode } from "../../../logics/voice/modelHardwareWarning";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
-import { isSpeechServerProfile } from "../../../logics/catalog/index.ts";
+
 import type { SpeechServerProfile } from "../../../logics/catalog/index.ts";
 import { ACTIVE, UNDER_WAY } from "../../../logics/setup/setupRuns.ts";
 import type { ModelRun, SetupRun } from "../../../logics/setup/setupRuns.ts";
@@ -166,7 +166,8 @@ export const FirstRunSetupController = () => {
     // The voices the core sent with the catalog (#1579), each the speech server profile of its name.
     const voices = speechTargets(downloads.catalog);
     const speechReadyBefore = voices.some(target => {
-        const model = isSpeechServerProfile(target) ? speechServers?.profiles?.[target]?.model : undefined;
+        const profile = speechServers?.profile_order?.find(profile => profile === target);
+        const model = profile && speechServers?.profiles?.[profile]?.model;
         return typeof model === "string" && model.trim() !== "";
     });
     const recommendedVoice = recommendedSpeech(downloads.catalog, language);

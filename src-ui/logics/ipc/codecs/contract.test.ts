@@ -40,8 +40,10 @@ for (const [endpoint, broken, error] of [
         "answer.models[0].guidance.validation.state is not a string"],
     ["/get/data/realtime_asr_settings", realtimeWith({ vocabulary: { terms: "a=b" } }), "answer.vocabulary.terms is not a list"],
     ["/get/data/model_download_catalog", { catalog_version: "1", models: [{ id: "a" }] }, "answer.models[0].target is not a string"],
+    ["/get/data/vc_runtime_catalog", { runtimes: [], roles: {} }, "answer.roles.onnx_cuda is not a string"],
     ["/get/data/voice_settings", { routing: 1 }, "answer.routing is not a string"],
     ["/get/data/speech_server_settings", { profiles: { japanese: {}, multilingual: {}, asr: {} } }, "answer.profiles.japanese.model is not a string"],
+    ["/get/data/speech_server_settings", { profiles: {}, profile_order: ["asr"] }, "answer.profile_order does not match the profiles"],
     ["/get/data/direct_voice_state", { settings: { rvc_pitch: "12" } }, "answer.settings.rvc_pitch is not a number"],
     ["/get/data/realtime_asr_settings", { mic: { language: "ja", endpoint: "default" } }, "answer.mic.endpoint is not an endpoint"],
 ] as const) {
@@ -50,3 +52,10 @@ for (const [endpoint, broken, error] of [
         assert.equal(decodeAnswer(endpoint, null).ok, false);
     });
 }
+
+test("runtime roles identify builds even when the catalog does not offer them", () => {
+    const catalog = coreAnswerOf("/get/data/vc_runtime_catalog") as import("../../voice/useVcRuntimes.ts").VcRuntimeCatalog;
+    assert.deepEqual(catalog.runtimes.map(row => row.id), [catalog.roles.translation_llm]);
+    assert.equal(catalog.roles.onnx_cuda, "onnxruntime-cuda");
+    assert.equal(catalog.roles.onnx_directml, "onnxruntime-directml");
+});

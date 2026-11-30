@@ -133,6 +133,8 @@ A request that sets only the URL for OpenAI-compatible or Custom Whisper (`/set/
 - A 409 from the voice features may return only `{"error_code": "..."}`.
 - An error built from an exception has `details.exception_type`.
 
+The speech server settings answer includes `profile_order`, the ordered keys of the configurable servers in `profiles`. The core derives this field on read and ignores it on write. The runtime catalog (`/get/data/vc_runtime_catalog`) maps the roles `onnx_cuda`, `onnx_directml` and `translation_llm` to runtime IDs in `roles`. Its `runtimes` rows say which builds this machine offers.
+
 ## Endpoint names
 
 | Form | Meaning | Example |
@@ -411,6 +413,8 @@ OpenAI互換とCustom WhisperのURL単独の設定要求（`/set/data/openai_com
 - `data`は「元に戻すべき値」である。設定の検証エラーでは保存前の値が入り、UIはその値で画面を巻き戻す。
 - 音声系の409は`{"error_code": "..."}`だけを返すことがある。
 - 例外から作ったエラーは`details.exception_type`を持つ。
+
+音声サーバー設定の応答は、設定できるサーバーのキーを表示順に `profile_order` で返します。中核は読み出し時にこの一覧を作り、書き込み時は無視します。`/get/data/vc_runtime_catalog` の `roles` には `onnx_cuda`、`onnx_directml`、`translation_llm` に対応するランタイム ID が入ります。その PC で取得できるものは `runtimes` に並びます。
 
 ## エンドポイントの名前
 

@@ -1,3 +1,4 @@
+import { CORE_RUNTIME_ROLES } from "../../../../../../logics/test/coreAnswers.ts";
 import * as routeState from "../../../../../../logics/voice/routeState.ts";
 import * as rvcStartOptions from "../../../../../../logics/voice/rvcStartOptions.ts";
 import * as directVoiceDraft from "../../../../../../logics/voice/directVoiceDraft.ts";
@@ -55,7 +56,7 @@ async function render(catalog: unknown, device = "auto", variant: "rvc" | "all" 
 }
 
 test("where the DirectML runtime is offered, the RVC page lists DirectML and offers its runtime", async () => {
-    const page = await render({ runtimes: [{ id: "rvc" }, { id: "onnxruntime-directml" }] });
+    const page = await render({ roles: CORE_RUNTIME_ROLES, runtimes: [{ id: "rvc" }, { id: "onnxruntime-directml" }] });
     assert.deepEqual(page.devices, ["auto", "cuda", "directml", "cpu"]);
     assert.deepEqual(page.setups, ["rvc", "onnxruntime-directml"]);
     assert.equal(page.hint, true);
