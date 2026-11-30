@@ -22,10 +22,10 @@ test("K-02: settings turn a setting on or off with the kit's switch; a checkbox 
         if (/type="checkbox"/.test(text)) checkboxes.push(relative(settingBox, path).split(sep).join("/"));
     }
     assert.deepEqual(checkboxes.sort(), [
-        // Consent before a download, and to the license of a translation model.
-        "advanced_settings/ModelDownloads.tsx",
+        // Consent before a download (the review the model catalogs share, #1332), and to the license
+        // of a translation model.
+        "advanced_settings/catalogCard.tsx",
         "advanced_settings/VcRuntimeSetup.tsx",
-        "ocr/OcrModels.tsx",
         "translation/Translation.tsx",
         // Talk AI's consent that the people around hear the answer in the virtual microphone (#388).
         "talk_ai/TalkAiDialogs.tsx",
