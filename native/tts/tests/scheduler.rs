@@ -287,7 +287,7 @@ fn real_timeout_still_cancels_its_own_utterance() {
     });
     assert!(bus.publish(chat("one"), None, None));
     until2(|| bus.status().errors == 1);
-    assert_eq!(tokens.lock().unwrap()[0].reason(), "request_timeout");
+    assert_eq!(tokens.lock().unwrap()[0].reason().code(), "request_timeout");
     assert_eq!(bus.status().last_error.as_deref(), Some("request_timeout"));
     assert!(sink.data.lock().unwrap().is_empty());
     close(&bus);
