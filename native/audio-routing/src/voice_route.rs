@@ -100,6 +100,20 @@ pub enum RoutePhase {
     Closed,
 }
 
+impl RoutePhase {
+    /// Its name in the core's answers (`phase` of `/get/data/voice_route`), in lower case.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoutePhase::Muted => "muted",
+            RoutePhase::Open => "open",
+            RoutePhase::Confirming => "confirming",
+            RoutePhase::Faulted => "faulted",
+            RoutePhase::Unavailable => "unavailable",
+            RoutePhase::Closed => "closed",
+        }
+    }
+}
+
 impl RouteStatus {
     /// The phase these fields make. Closing comes first, then an error on a pending request, then
     /// any pending request; a route that is not ready with nothing pending has an unreadable saved
