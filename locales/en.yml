@@ -3180,7 +3180,7 @@ first_run_setup:
     stop: "Stop"
     retry: "Try again"
     choose_other: "Choose another model"
-    dont_show: "Stop highlighting"
+    dont_show: "Stop highlighting \"Open setup\" on the first screen"
     dont_show_hint: "You can open the setup at any time from \"Open setup\" on the first screen."
     found:
         heading: "What was found"
