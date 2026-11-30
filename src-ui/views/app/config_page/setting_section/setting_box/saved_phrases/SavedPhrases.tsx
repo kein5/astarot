@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useI18n } from "@useI18n";
-import type { WriteOptions } from "@useStdoutToPython";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { useHotkeys, useSavedPhrases, useSaveButtonLogic } from "@logics_configs";
 import * as styles from "./SavedPhrases.css.ts";
 import { SectionLabelComponent } from "../_components";

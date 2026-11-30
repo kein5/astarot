@@ -19,7 +19,7 @@ import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
 import { gib, jobProgress, modelCard, modelReview, useLanguageList } from "./catalogCard";
-import { Badge, Select, SelectOption } from "../../../../../kit/index.ts";
+import { Badge, Button, Select, SelectOption } from "../../../../../kit/index.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
@@ -334,12 +334,13 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {jobProgress(t, job, own ? undefined : entry.name)}
                 {job.phase === "ready" && <p>{t(!chosenElsewhere(entry.target) ? "model_downloads.apply_hint"
                     : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>}
+                {/* The kit's buttons, as chat reading's cards have (#1636 ★2): Cancel plain, Apply primary. */}
                 {(active || job.phase === "ready") && <div className={styles.actions}>
-                    {active && <button type="button" disabled={job.phase === "cancelling" || !!pending?.some(request =>
+                    {active && <Button disabled={job.phase === "cancelling" || !!pending?.some(request =>
                         request.endpoint !== "/run/apply_model_download" || request.id !== entry.id || request.job_id !== job.job_id)}
-                        onClick={() => request("/run/cancel_model_download", entry, job)}>{t("model_downloads.cancel")}</button>}
-                    {job.phase === "ready" && !chosenElsewhere(entry.target) && <button type="button" className="primary" disabled={busy || !!blocked || !savedPaths}
-                        onClick={() => send("/run/apply_model_download", { id: entry.id, job_id: job.job_id, expected: savedPaths })}>{t("model_downloads.apply")}</button>}
+                        onClick={() => request("/run/cancel_model_download", entry, job)}>{t("model_downloads.cancel")}</Button>}
+                    {job.phase === "ready" && !chosenElsewhere(entry.target) && <Button tone="primary" disabled={busy || !!blocked || !savedPaths}
+                        onClick={() => send("/run/apply_model_download", { id: entry.id, job_id: job.job_id, expected: savedPaths })}>{t("model_downloads.apply")}</Button>}
                 </div>}
                 {job.phase === "ready" && blocked && <p>{t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked")}</p>}
             </div>;
@@ -429,16 +430,17 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                     className={press} onChoose={source => assign(current, version, source)} />
                 : !prepared && !(choosesAbove && downloaded && !changed) && (downloaded && !changed
                     // On the PC: used at once, with its files checked (#1263). Its Apply needs the
-                    // saved paths and an unchanged field, as a download's does.
-                    ? <button type="button" className={press ? `primary ${press}` : "primary"} data-use-model={current.id}
+                    // saved paths and an unchanged field, as a download's does. Both are the kit's
+                    // buttons, as chat reading's cards have (#1636 ★2): Use primary, the review plain.
+                    ? <Button tone="primary" className={press} data-use-model={current.id}
                         aria-label={t("model_catalog.use_named", { name: label })}
                         disabled={busy || (!onStart && (!!blocked || !expected?.[current.target]))}
-                        onClick={() => use(current, version)}>{t("model_catalog.use")}</button>
-                    : <button type="button" className={press} aria-label={t("model_catalog.review_named", { name: label })} disabled={busy} onClick={() => {
+                        onClick={() => use(current, version)}>{t("model_catalog.use")}</Button>
+                    : <Button className={press} aria-label={t("model_catalog.review_named", { name: label })} disabled={busy} onClick={() => {
                         setConsent(false);
                         setAcknowledged([]);
                         setSelected({ ...current, catalog_version: version });
-                    }}>{t("model_downloads.review")}</button>)}
+                    }}>{t("model_downloads.review")}</Button>)}
                 {/* The TTS models: a short sentence on the monitor output only; the RVC models: that sentence converted (#415). */}
                 <AuditionButton target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />
             </div>

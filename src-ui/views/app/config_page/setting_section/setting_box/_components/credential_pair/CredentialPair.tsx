@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { lineOf, requestCommand } from "../../../../../../../logics/common/ipcClient.ts";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { DraftState, DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
@@ -38,7 +38,6 @@ const isCredential = (value: DraftWriteValue<Credential>): value is Credential =
 export const CredentialPair = <B extends string>({ settings, base, provider, section, keepUrlDescription = false }: CredentialPairProps<B>) => {
     const { t } = useI18n();
     const hints = useHintDescriptions() && !keepUrlDescription;
-    const { asyncStdoutToPython } = useStdoutToPython();
     const [error, updateError] = useState<unknown>(null);
     // Explicit input may equal the saved key; equality alone cannot prove reentry.
     const enteredKey = useRef<object | null>(null);
@@ -67,7 +66,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             data = value.auth_key || undefined;
         }
         // The refusal of this save is said under the pair, not as a notice too (#1328).
-        const response = await asyncStdoutToPython(endpoint, data, undefined, undefined, INLINE);
+        const response = lineOf(await requestCommand(endpoint, data, INLINE));
         const reply = typeof response === "object" ? response : null;
         // A refusal is the form's failed save (saveMachine.ts), said under the pair below.
         if (reply?.status !== 200) return response;

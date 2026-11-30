@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getStoreHook } from "@store";
 import type { AtomState, UpdateOptions } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import { lineOf, requestCommand, sendCommand } from "../../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../../common/ipcClient.ts";
 import { useI18n } from "@useI18n";
 
 import { INLINE } from "../../errors/inlineSave.ts";
@@ -33,9 +33,12 @@ type WeightList = AtomState<readonly WeightTypeStatus[]>;
 const isUpdate = (value: unknown): value is Update => typeof value === "function";
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 
-export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], Category: string): { settings: SettingFields } => {
-    const { asyncStdoutToPython } = useStdoutToPython();
+// A setter's write: with `write`, what a write whose caller reads its answer says of itself
+// (#1328), a request that gives the answer; without, a command that says whether it was sent.
+const writeSetting = async (endpoint: string, value: unknown, write: WriteOptions | undefined): Promise<boolean | Answer> =>
+    write ? lineOf(await requestCommand(endpoint, value, write)) : sendCommand(endpoint, value);
 
+export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], Category: string): { settings: SettingFields } => {
     const filtered = settingsArray.filter((s) => s.Category === Category);
     const result: SettingFields = {};
 
@@ -76,32 +79,30 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
 
         // To use by UI------------------------------------
         const buildGet = () => {
-            return (): Promise<StdoutResult> => {
+            return (): Promise<boolean> => {
                 pending();
-                return asyncStdoutToPython(`/get/data/${s.base_endpoint_name}`);
+                return sendCommand(`/get/data/${s.base_endpoint_name}`);
             };
         };
 
         // `write`: what the write says of itself, which a field that says its own refusal passes on (#1328).
         const buildSet = () => {
-            return (value?: unknown, write?: WriteOptions): Promise<StdoutResult> => {
+            return (value?: unknown, write?: WriteOptions): Promise<boolean | Answer> => {
                 pending();
-                const endpoint = `/set/data/${s.base_endpoint_name}`;
-                return write ? asyncStdoutToPython(endpoint, value, undefined, undefined, write) : asyncStdoutToPython(endpoint, value);
+                return writeSetting(`/set/data/${s.base_endpoint_name}`, value, write);
             };
         };
 
         const buildDelete = () => {
-            return (value?: unknown, write?: WriteOptions): Promise<StdoutResult> => {
+            return (value?: unknown, write?: WriteOptions): Promise<boolean | Answer> => {
                 pending();
-                const endpoint = `/delete/data/${s.base_endpoint_name}`;
-                return write ? asyncStdoutToPython(endpoint, value, undefined, undefined, write) : asyncStdoutToPython(endpoint, value);
+                return writeSetting(`/delete/data/${s.base_endpoint_name}`, value, write);
             };
         };
 
         const buildRun = () => {
             return () => {
-                asyncStdoutToPython(`/run/${s.base_endpoint_name}`);
+                void sendCommand(`/run/${s.base_endpoint_name}`);
             };
         };
 
@@ -152,9 +153,9 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
                 const data = isRecord(current) ? current.data : undefined;
                 const isOn = isRecord(data) ? data.enabled === true : data;
                 if (isOn) {
-                    asyncStdoutToPython(`/set/disable/${s.base_endpoint_name}`);
+                    void sendCommand(`/set/disable/${s.base_endpoint_name}`);
                 } else {
-                    asyncStdoutToPython(`/set/enable/${s.base_endpoint_name}`);
+                    void sendCommand(`/set/enable/${s.base_endpoint_name}`);
                 }
             };
             continue;
@@ -166,13 +167,11 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
 
 
 export const useConfigFunctions = (Category: string): ConfigFunctions => {
-    const { asyncStdoutToPython } = useStdoutToPython();
-
     switch (Category) {
         case "Vr":
             return {
                 sendTextToOverlay: (text: string) => {
-                    asyncStdoutToPython("/run/send_text_overlay", text);
+                    void sendCommand("/run/send_text_overlay", text);
                 },
             };
         default:
@@ -337,9 +336,9 @@ export interface SaveButtonLogicOptions<V = unknown> {
     // The write, given INLINE: the field says a refusal of its save under it, so the receive routes
     // raise no notice for it as well (#1111, #1328). A function of its own passes `write` on to
     // the setting's setter.
-    setFunction: (value: V | string, write: WriteOptions) => Promise<StdoutResult> | StdoutResult;
+    setFunction: (value: V | string, write: WriteOptions) => Promise<Answer> | Answer;
     // Saves an empty field by deleting the value (credentials).
-    deleteFunction?: (value: undefined, write: WriteOptions) => Promise<StdoutResult> | StdoutResult;
+    deleteFunction?: (value: undefined, write: WriteOptions) => Promise<Answer> | Answer;
     // What is wrong with a value and what kind of value would do, said beside the field; null when
     // the value may be saved. A value it refuses is never sent.
     validate?: (value: string) => string | null;
@@ -379,7 +378,7 @@ export const useSaveButtonLogic = <V>({
         setInvalid(null);
     };
     // Sent by commit, which checks first that no save waits.
-    const saveFunction = async (): Promise<StdoutResult | undefined> => {
+    const saveFunction = async (): Promise<Answer | undefined> => {
         const value = input_value;
         const id = tracker.sent(value);
         // Whether this save's answer is still taken: an older save's, or one put back, is not.
@@ -407,7 +406,7 @@ export const useSaveButtonLogic = <V>({
     };
     // Enter, or focus leaving the field: a changed value is checked and then saved; an unchanged
     // one has nothing to save.
-    const commit = async (): Promise<StdoutResult | undefined> => {
+    const commit = async (): Promise<Answer | undefined> => {
         if (tracker.get().request || state === "pending") return;
         if (same(input_value, variable)) {
             tracker.unchanged();
@@ -420,7 +419,7 @@ export const useSaveButtonLogic = <V>({
         return saveFunction();
     };
     // Focus leaving the field: as Enter, except that an emptied credential is put back, not deleted.
-    const leave = async (): Promise<StdoutResult | undefined> => {
+    const leave = async (): Promise<Answer | undefined> => {
         if (credential && String(input_value ?? "") === "") {
             discard();
             return;

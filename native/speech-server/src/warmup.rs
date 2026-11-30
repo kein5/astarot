@@ -9,9 +9,9 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_server_runner::http::{request, Body, Cancel};
 use serde_json::{json, Value};
 
-use crate::http::{request, Body, Cancel};
 use crate::profiles::WarmUp;
 use crate::settings::Profile;
 

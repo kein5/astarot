@@ -3,7 +3,7 @@ import { useI18n } from "@useI18n";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { usesOutputDevice } from "../../../../../../logics/voice/routeState";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
-import type { WriteOptions } from "@useStdoutToPython";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
@@ -64,7 +64,7 @@ export const VoiceRouteSettings = ({ subheading = false }: { subheading?: boolea
     const { settings, directState, directPending, error, updateError, send } = useVoice();
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping || !directState.observation_id;
     // With patch, a write sends the changed fields, never an empty draft.
-    const write = (value: DraftWriteValue<VoiceSettings>, answer?: WriteOptions) => send("/set/data/voice_settings", value, answer);
+    const write = (value: DraftWriteValue<VoiceSettings>, answer: WriteOptions) => send("/set/data/voice_settings", value, answer);
     // The route is a choice: it saves at once (#1111, decided 3).
     const form = useSettingsDraft(settings, error, updateError, {
         write, canSave: !busy, patch: true });

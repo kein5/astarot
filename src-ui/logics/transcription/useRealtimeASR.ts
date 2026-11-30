@@ -1,7 +1,7 @@
 import { getDefaultStore } from "jotai";
 import { Atom_MessageLogs } from "@store";
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { mergeRealtimeState, pruneRealtimeCaptions } from "./realtimeCaptionState";
 import type { CaptionSource, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
@@ -170,13 +170,16 @@ const updateEndpoints = (value: RealtimeAsrEndpoint | null | undefined) => {
 };
 // Identity and ordering always read the atom store, including within one
 // response batch before React rerenders. Hook closures are not authority.
-// `write`: what a write that waits for its answer says of itself (who says its refusal).
-export const send = async (endpoint: string, data?: unknown, write?: WriteOptions): Promise<SentLine> => {
+// `write`: what a write that waits for its answer says of itself (who says its refusal); it then
+// gets the answer (requestCommand), and a command without it only whether it was sent.
+export function send(endpoint: string, data?: unknown): Promise<boolean>;
+export function send(endpoint: string, data: unknown, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: unknown, write?: WriteOptions): Promise<boolean | Answer> {
     if (endpoint !== "/get/data/realtime_asr_state") updateError(null);
-    const response = await sendOrRequest(endpoint, data, write);
+    const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
     if (response === false) updateError("backend_unavailable");
     return response;
-};
+}
 // The core has started: the settings, the sessions, the models and each source's endpoints are
 // asked for again.
 const ready = () => {

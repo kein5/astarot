@@ -52,13 +52,12 @@ import { fail as failTranscriptionCatalog } from "./transcription/useTranscripti
 import { updateError as updateRuntimeError } from "./voice/useVcRuntimes";
 import { _useBackendErrorHandling } from "./_useBackendErrorHandling";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
-import { useStdoutToPython } from "@useStdoutToPython";
 import { pendingRequestRecovery, featureResyncReads } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
 import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
-import { receiveReply } from "./common/ipcClient.ts";
+import { receiveReply, sendCommand } from "./common/ipcClient.ts";
 import { voiceErrorText } from "./voice/voiceErrorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
@@ -206,10 +205,9 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const { errorHandling_Backend } = _useBackendErrorHandling({ view });
     const { updateIsBackendReady } = common.useIsBackendReady();
     const { updateIsSoftwareUpdating } = common.useIsSoftwareUpdating();
-    const { asyncStdoutToPython } = useStdoutToPython();
     // What a line makes the UI ask again: the main window's alone. It hears every line, the settings
     // window's answers too, so the settings window asks nothing again (#1325).
-    const readAgain = view ? quiet : asyncStdoutToPython;
+    const readAgain = view ? quiet : sendCommand;
     const voiceRead: (endpoint: string) => unknown = view ? quiet : sendVoice;
     const speechRead: (endpoint: string) => unknown = view ? quiet : sendSpeech;
     const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
