@@ -302,7 +302,7 @@ test("settings keep the selected engine in sight under the radio row's label and
         "../_templates/Templates": { RadioButtonContainer: "radio-options" }, "../_components": {},
         "../_components/description/Description": {}, "../_components/custom_model_link/CustomModelLink": {},
         "../_components/setup_section/SetupSection": {}, "../_components/advanced_section/AdvancedSection": {},
-        "../_components/hint/Hint": {},
+        "../_components/hint/Hint": {}, "../_components/fold/Fold": {},
     });
     s.transcription.currentSelectedTranscriptionEngine = { data: "SpeechCpp", state: "ok" };
     const tree = boxRuntime.render(TranscriptionEngine_Box);
