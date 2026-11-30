@@ -37,12 +37,17 @@ const languageAtom = <T>(target: PrimitiveAtom<AtomState<T>>): LanguageAtom => (
 });
 const tabAtom = languageAtom(Atom_SelectedPresetTabNumber), yourAtom = languageAtom(Atom_SelectedYourLanguages),
     targetAtom = languageAtom(Atom_SelectedTargetLanguages), selectedEnginesAtom = languageAtom(Atom_SelectedTranslationEngines);
-const getAtoms: Readonly<Partial<Record<string, LanguageAtom>>> = { "/get/data/selected_tab_no": tabAtom,
+// The reads of the language settings, each with its atom: every one of them, to go through.
+type LanguageRead = "/get/data/selected_tab_no" | "/get/data/selected_your_languages" | "/get/data/selected_target_languages"
+    | "/get/data/selected_translation_engines" | "/get/data/selectable_translation_engines";
+const readAtoms: Readonly<Record<LanguageRead, LanguageAtom>> = { "/get/data/selected_tab_no": tabAtom,
     "/get/data/selected_your_languages": yourAtom,
     "/get/data/selected_target_languages": targetAtom,
     "/get/data/selected_translation_engines": selectedEnginesAtom,
     "/get/data/selectable_translation_engines": languageAtom(Atom_TranslationEngines) };
-const allAtoms = (): LanguageAtom[] => Object.values(getAtoms).filter(atom => atom !== undefined);
+// The same, looked up by the endpoint an answer or a failure names, which may be any.
+const getAtoms: Readonly<Partial<Record<string, LanguageAtom>>> = readAtoms;
+const allAtoms = (): LanguageAtom[] => Object.values(readAtoms);
 const affectedAtoms = (endpoint: string) => endpoint.endsWith("selected_tab_no") ? [tabAtom]
     : endpoint.endsWith("selected_your_languages") ? [yourAtom]
         : endpoint.endsWith("selected_target_languages") ? [targetAtom]
@@ -73,11 +78,10 @@ export const canChangeLanguageSettings = () => !jotai.get(Atom_LanguageMutation)
     && allAtoms().every(atom => atom.status() === "ok");
 
 export function resyncLanguageSettings(send: LanguageSend) {
-    Object.keys(getAtoms).forEach(endpoint => { resyncPending.add(endpoint); });
+    Object.keys(readAtoms).forEach(endpoint => { resyncPending.add(endpoint); });
     publish(coordinator.getState());
     setState(allAtoms(), "pending");
-    for (const [endpoint, atom] of Object.entries(getAtoms)) {
-        if (!atom) continue;
+    for (const [endpoint, atom] of Object.entries(readAtoms)) {
         const failed = () => { setState([atom], "error"); finishResync(endpoint); };
         send(endpoint).then(sent => { if (sent === false) failed(); }).catch(failed);
     }

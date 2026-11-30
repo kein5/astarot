@@ -100,11 +100,12 @@ export function noticeText(notice: Notice | undefined): string {
     return typeof notice.key === "string" ? notice.key : "";
 }
 
-// A setting's atom in the store's registry, under its Atom_ name. The settings list makes each one
-// a primitive atom of the setting's state, which the setting's hook writes; the registry keeps them
-// as unknown. This overload is the one place that says so.
-export function settingAtom<T = unknown>(registry: Readonly<Record<string, unknown>>, name: string): PrimitiveAtom<AtomState<T>>;
-export function settingAtom(registry: Readonly<Record<string, unknown>>, name: string): unknown {
+// A setting's atom in the store's registry of atoms (dynamicStoreRegistry), under its Atom_ name.
+// The settings list makes each one a primitive atom of the setting's state, which the setting's hook
+// writes; the registry keeps them as atoms of unknown values. This overload is the one place that
+// says so.
+export function settingAtom<T = unknown>(registry: Readonly<Record<string, Atom<unknown>>>, name: string): PrimitiveAtom<AtomState<T>>;
+export function settingAtom(registry: Readonly<Record<string, Atom<unknown>>>, name: string): unknown {
     const target = registry[name];
     if (typeof target !== "object" || target === null) throw new TypeError(`the registry has no ${name}`);
     return target;

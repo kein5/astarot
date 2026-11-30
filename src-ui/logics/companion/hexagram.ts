@@ -80,6 +80,11 @@ export const nearestTurns = (current: number, kept: number): number => {
 export const placeFrom = (index: number, rotation: number, edge: Edge): number =>
     ((Math.round((angleOf(index, rotation) - INWARD[edge]) / TURN) % 6) + 6) % 6;
 
+// The index of the point at `place` (placeFrom's inverse). The points keep their order round the
+// hexagram, so each place has one point: the place counted back from the place of the first point.
+export const indexAt = (place: number, rotation: number, edge: Edge): number =>
+    (((place - placeFrom(0, rotation, edge)) % 6) + 6) % 6;
+
 // The two ends of the shown half of the outer ring, where the hexagram is turned by a press
 // (#1502, decision 8): `side` +1 is clockwise of the screen's direction, -1 the other way. A press
 // on the +1 end turns the hexagram back a point (-1 turns), bringing the switch turned away on that

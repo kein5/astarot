@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationNext, translationOffer, weightOfEntry } from "./translationSetup.ts";
+import { DEFAULT_TRANSLATION_WEIGHT, offerNext, translationEntry, translationNext, translationOffer, weightOfEntry } from "./translationSetup.ts";
+import type { DownloadOffer, SwitchOffer } from "./translationSetup.ts";
 
 const M2M = { id: "m2m100-418m-onnx-int8", target: "translation", name: "M2M100 418M · int8", total_bytes: 500 };
 const catalog = { catalog_version: "v1", models: [{ id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech", total_bytes: 1 }, M2M] };
@@ -92,4 +93,30 @@ test("a chosen model that no built-in translation model has is not offered", () 
     assert.equal(weightOfEntry(NLLB_3_3B.id), null);
     assert.equal(translationOffer({ ...catalog, models: [...catalog.models, NLLB_3_3B] }, "m2m100_418M-ct2-int8", [], NLLB_3_3B), null);
     assert.equal(translationOffer(catalog, "m2m100_418M-ct2-int8", ["m2m100_418M-ct2-int8"], NLLB_3_3B), null);
+});
+
+// The runner sends a download's start and apply for the model they carry (useSetupRuns.ts).
+test("a run of a model to download starts and applies it with the model, and passes the rest on", () => {
+    const offer: DownloadOffer = { weight: "m2m100_418M-ct2-int8", name: M2M.name, entry: M2M, switches: true, restrictions: [] };
+    const view = { job: undefined, started: undefined, applied: [] as string[], ready: false, modelReady: false, switched: false };
+    assert.deepEqual(offerNext(offer, view), { kind: "start", entry: M2M });
+    assert.deepEqual(offerNext(offer, { ...view, started: null, job: { job_id: "j1", phase: "ready" } }), { kind: "apply", jobId: "j1", entry: M2M });
+    assert.deepEqual(offerNext(offer, { ...view, started: null, job: { job_id: "j1", phase: "downloading" } }), { kind: "wait" });
+    assert.deepEqual(offerNext(offer, { ...view, started: null, job: { job_id: "j1", phase: "cancelled" } }), { kind: "failed", code: "cancelled" });
+    // It switches as the offer says, once the model is on the PC.
+    assert.deepEqual(offerNext(offer, { ...view, modelReady: true }), { kind: "switch" });
+    assert.deepEqual(offerNext({ ...offer, switches: false }, { ...view, modelReady: true }), { kind: "wait" });
+    assert.deepEqual(offerNext(offer, { ...view, ready: true }), { kind: "done" });
+});
+
+// The setup offers a model on the PC only to select it (translationOffer): its run downloads nothing.
+test("a run of a model on the PC already only selects it, and waits while the model is not seen there", () => {
+    const offer: SwitchOffer = { weight: "nllb-200-distilled-600M-ct2-int8", name: "NLLB", entry: null, switches: true, restrictions: [] };
+    const view = { job: undefined, started: undefined, applied: [] as string[], ready: false, modelReady: true, switched: false };
+    assert.deepEqual(offerNext(offer, view), { kind: "switch" });
+    assert.deepEqual(offerNext(offer, { ...view, switched: true }), { kind: "wait" });
+    assert.deepEqual(offerNext(offer, { ...view, switched: true, ready: true }), { kind: "done" });
+    // Gone from the PC during the run: where a download would start, there is none to start.
+    assert.deepEqual(offerNext(offer, { ...view, modelReady: false }), { kind: "wait" });
+    assert.deepEqual(offerNext(offer, { ...view, modelReady: false, started: null }), { kind: "wait" });
 });
