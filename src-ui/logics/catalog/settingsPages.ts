@@ -39,13 +39,16 @@ export const SETTINGS_PAGES = Object.freeze([
     // the conversation's group: in "Voice and reading" it was alone there whenever the presets hid
     // the pages that speak, change the voice and read the chatbox (#1539, U-26).
     { id: "talk_ai", group: "conversation", always: true },
-    // The features that speak, change the voice or read the chatbox, and the phrases saved to send
-    // with one key (#445).
+    // The phrases saved to send with one key (#445), a page the user added by turning its
+    // experimental feature on: shown whatever the presets. They follow Talk AI at the end of the
+    // conversation's group, as they are sent into it: in "Voice and reading" they were alone there
+    // whenever the presets hid the pages that speak, change the voice and read the chatbox (#1539,
+    // decided on 2026-11-30, ★2 (b)).
+    { id: "saved_phrases", group: "conversation", always: true, feature: "saved_phrases" },
+    // The features that speak, change the voice or read the chatbox.
     { id: "tts", group: "voice_and_reading", always: false },
     { id: "rvc", group: "voice_and_reading", always: false },
     { id: "ocr", group: "voice_and_reading", always: false },
-    // A page the user added by turning its experimental feature on: shown whatever the presets.
-    { id: "saved_phrases", group: "voice_and_reading", always: true, feature: "saved_phrases" },
     // Set once and seldom changed. The devices are chosen at the first start (#557); the design and
     // the hotkeys are shown whatever the presets.
     { id: "device", group: "comfort", always: false },

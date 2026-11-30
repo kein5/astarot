@@ -1378,7 +1378,7 @@ config_page:
                 desc: "よく使う文を、キー1つか六芒星のオーバーレイのパネルから送ります。入力した文と同じように、翻訳し、チャットボックスへ送り、読み上げます。試験中の機能です。"
                 page:
                     label: "定型文のページ"
-                    desc: "メニューの「声と読み取り」に加わるページです。文とそのホットキーを書きます。"
+                    desc: "メニューの「会話の基本」のおしゃべりAIの後ろに加わるページです。文とそのホットキーを書きます。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"

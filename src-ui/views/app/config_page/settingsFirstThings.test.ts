@@ -112,11 +112,13 @@ test("the side menu groups its pages in the order a conversation uses them, each
     ]);
     const tabs = menuTabs(runtime, tree).map(node => node.props.tab_id);
     assert.deepEqual(tabs, groups.flatMap(group => group.tabs));
-    // The saved phrases (#445) join the voice and reading group while their feature is on.
+    // The saved phrases (#445) join the conversation's group, after Talk AI, while their feature is
+    // on (#1539, ★2 (b)).
     menuFeatures = { saved_phrases: true };
     const withPhrases = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
-    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "saved_phrases"]);
+    assert.deepEqual(withPhrases.find(group => group.id === "conversation")?.tabs, ["translation", "transcription", "vrchat", "vr", "talk_ai", "saved_phrases"]);
+    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr"]);
     tabs.push("saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
