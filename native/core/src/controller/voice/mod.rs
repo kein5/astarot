@@ -98,7 +98,8 @@ struct TtsOwner {
     released: HashMap<&'static str, u64>,
     ended: HashMap<&'static str, u64>,
     attempts: Vec<Arc<AtomicBool>>,
-    waiting: usize,
+    /// The roles whose bundled servers an ON waits for, once for each ON that waits.
+    waiting: Vec<&'static str>,
 }
 
 /// The speech bus as the route's software mute. A mute also ends a voice audition.
@@ -435,14 +436,21 @@ impl Voice {
 
     // ------------------------------------------------------------ status
 
-    fn waiting(&self) -> bool {
-        self.owner.lock().unwrap().waiting > 0
+    /// The servers an ON waits for, if one waits.
+    fn waiting(&self) -> Vec<Profile> {
+        let mut roles = self.owner.lock().unwrap().waiting.clone();
+        roles.sort_unstable();
+        roles.dedup();
+        roles.into_iter().map(profile).collect()
     }
 
     fn status(&self) -> Value {
         let mut status = serde_json::to_value(self.bus.status()).expect("the status serializes");
-        // An ON request is waiting for a bundled server to load.
-        status["tts_server_starting"] = json!(self.waiting());
+        // An ON request is waiting for a bundled server to load, and how far it has come (#1393).
+        let waiting = self.waiting();
+        let stage = self.core().filter(|_| !waiting.is_empty()).map(|core| core.speech_servers().wait_stage(&waiting));
+        status["tts_server_starting"] = json!(!waiting.is_empty());
+        status["tts_server_stage"] = json!(stage);
         status
     }
 
@@ -677,7 +685,7 @@ impl Voice {
             started.insert(role, current.generation + 1);
             owner.owned.insert(role, current.generation + 1);
         }
-        self.owner.lock().unwrap().waiting += 1;
+        self.owner.lock().unwrap().waiting.extend_from_slice(roles);
         let result = (|| {
             let deadline = Instant::now() + TTS_SERVER_WAIT;
             while !attempt.load(Ordering::SeqCst) {
@@ -705,7 +713,13 @@ impl Voice {
             }
             Err("tts_enable_cancelled")
         })();
-        self.owner.lock().unwrap().waiting -= 1;
+        let mut owner = self.owner.lock().unwrap();
+        for role in roles {
+            if let Some(at) = owner.waiting.iter().position(|waits| waits == role) {
+                owner.waiting.swap_remove(at);
+            }
+        }
+        drop(owner);
         result
     }
 

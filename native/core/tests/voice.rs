@@ -526,6 +526,43 @@ fn the_launch_starts_the_tts_server_and_the_switch_takes_it_over() {
     run.ui.stop();
 }
 
+// #1393: while ON waits for the bundled server it started, the status says how far the start has
+// come (`tts_server_stage`), and nothing once the wait ends. OFF during the wait cancels the ON,
+// which is answered as cancelled and leaves no stage behind; the next ON waits again and turns TTS
+// on once the server is ready.
+#[test]
+fn an_on_that_waits_for_its_server_says_how_far_it_has_come_and_off_cancels_it() {
+    let models = tempfile::tempdir().unwrap();
+    // `gate`: the stand-in loads until `MODEL.go` exists.
+    let model = models.path().join("tts_gate.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let model = model.canonicalize().unwrap();
+    let row = |model: &str| json!({ "model": model, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    let speech = json!({ "version": 1, "profiles": { "japanese": row(model.to_str().unwrap()), "multilingual": row(""), "asr": row("") } });
+    let saved = json!({ "SPEECH_SERVER_SETTINGS": speech, "VOICE_SETTINGS": { "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled" } });
+    let run = start_with(saved, Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+    let waits = |run: &Run| (run.status()["tts_server_starting"].clone(), run.status()["tts_server_stage"].clone());
+    assert_eq!(waits(&run), (json!(false), Value::Null));
+    let on = |run: &Run| run.ui.send("/run/enable_tts", Some(json!({ "generation": run.generation() })));
+    let mark = on(&run);
+    eventually("the wait says the model loads", || waits(&run) == (json!(true), json!("loading")));
+    run.ui.ok("/run/disable_tts", None);
+    let cancelled = run.ui.wait_from(mark, "the ON's answer", |line| line["endpoint"] == "/run/enable_tts");
+    assert_eq!((cancelled["status"].clone(), error_code(&cancelled)), (json!(409), "tts_enable_cancelled"), "{cancelled}");
+    assert_eq!(waits(&run), (json!(false), Value::Null));
+    eventually("the cancelled ON's server stops", || run.ui.ok("/get/data/speech_server_state", None)["japanese"]["state"] == "stopped");
+    let mark = on(&run);
+    eventually("the next ON waits again", || waits(&run) == (json!(true), json!("loading")));
+    let mut go = model.into_os_string();
+    go.push(".go");
+    std::fs::write(go, b"").unwrap();
+    let answer = run.ui.wait_from(mark, "the ON's answer", |line| line["endpoint"] == "/run/enable_tts");
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!((answer["result"]["tts_enabled"].clone(), answer["result"]["tts_server_stage"].clone()), (json!(true), Value::Null));
+    assert_eq!(waits(&run), (json!(false), Value::Null));
+    run.ui.stop();
+}
+
 const MONITOR: &str = "Windows WASAPI: Headphones (Realtek Audio)";
 
 /// A run whose Japanese bundled server serves `stem.gguf` (see the fixture), with `voice` saved.

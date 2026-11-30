@@ -77,6 +77,9 @@ struct State {
     /// The bundled server each source's session uses, and its run, with the source's
     /// generation: Mic input's, or Listening's own (#1242).
     server_runs: [Option<(u64, Profile, u64)>; 2],
+    /// The bundled server a source's switch waits for, with the generation of its start, from
+    /// the wait until the start ends: the switch says how far the server has come (#1393).
+    awaiting: [Option<(u64, Profile)>; 2],
     errors: [Option<String>; 2],
     closed: bool,
     /// Stopped while Settings is open (`_realtime_settings_paused`).
@@ -174,6 +177,7 @@ impl Realtime {
                 requested: [false; 2],
                 owners: [None, None],
                 server_runs: [None; 2],
+                awaiting: [None; 2],
                 errors: [None, None],
                 closed: false,
                 paused: [false; 2],
@@ -469,8 +473,9 @@ impl Core {
 
     /// `getRealtimeASRState`.
     fn realtime_state(&self) -> Value {
-        let state = self.realtime().state();
         let mut result = serde_json::Map::new();
+        let mut awaiting = Vec::new();
+        let state = self.realtime().state();
         for source in [Source::Mic, Source::Speaker] {
             let i = index(source);
             let mut health = match &state.owners[i] {
@@ -486,7 +491,17 @@ impl Core {
             health["requested"] = json!(state.requested[i] && !terminal);
             let error = state.errors[i].clone().map(Value::String).unwrap_or_else(|| health["error_code"].clone());
             health["error_code"] = error;
+            // A switch that waits for its server, until its session takes over (#1393).
+            health["server_stage"] = Value::Null;
+            if let Some((_, profile)) = state.awaiting[i].filter(|(generation, _)| state.owners[i].is_none() && *generation == state.generation[i]) {
+                awaiting.push((source, profile));
+            }
             result.insert(source.as_str().into(), health);
+        }
+        drop(state);
+        // Read without the state's lock: the servers have their own.
+        for (source, profile) in awaiting {
+            result[source.as_str()]["server_stage"] = json!(self.speech_servers().wait_stage(&[profile]));
         }
         Value::Object(result)
     }
@@ -758,6 +773,8 @@ impl Core {
     /// `_awaitAsrServer`: starts the bundled server of the source's switch (`profile`) and waits
     /// until it is ready.
     fn await_asr_server(&self, source: Source, profile: Profile, expected: u64) -> Option<String> {
+        // Said on the switch until its start ends ([`Core::enable_realtime_toggle`], #1393).
+        self.realtime().state().awaiting[index(source)] = Some((expected, profile));
         self.ensure_asr_server(profile, &|| self.realtime_start_current(source, expected))
     }
 
@@ -1020,6 +1037,12 @@ impl Core {
                 Err(refusal) => Some(refusal),
             };
             self.realtime().toggle().starting -= 1;
+            {
+                let mut state = self.realtime().state();
+                if state.awaiting[i].is_some_and(|(generation, _)| generation == expected) {
+                    state.awaiting[i] = None;
+                }
+            }
             self.release_asr_server();
             if let Some(refusal) = refused {
                 self.publish_realtime_toggle(source, None);

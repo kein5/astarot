@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
+use astarot_speech_server::server::{Hooks, Launch, SpeechServer, Stage, State};
 use astarot_speech_server::settings::{normalize_settings, start_options, Profile, StartOptions};
 use astarot_speech_server::{codes, SpeechServers};
 
@@ -264,6 +264,27 @@ fn a_server_becomes_ready_then_stops_and_reaps_its_child() {
         assert_eq!(*listeners.lock().unwrap(), expected);
         assert_eq!(server.start().err(), Some(codes::SINGLE_USE));
     }
+}
+
+// #1393: a switch that waits for a server says how far its start has come. The stage is there
+// only while the server prepares: launching until its process runs, then loading.
+#[test]
+fn a_preparing_server_says_how_far_its_start_has_come() {
+    let folder = Folder::new();
+    let loading = server(Profile::Japanese, options(&folder, "wait", Profile::Japanese, None));
+    assert_eq!(loading.health().stage, None);
+    loading.start().unwrap();
+    assert!(loading.health().stage.is_some(), "{:?}", loading.health());
+    wait_for(|| loading.pid().is_some());
+    assert_eq!((loading.health().state, loading.health().stage), (State::Preparing, Some(Stage::Loading)));
+    loading.stop();
+    assert_eq!(loading.health().stage, None);
+    assert!(loading.close(SECOND));
+    let ready = server(Profile::Japanese, options(&folder, "tts", Profile::Japanese, None));
+    ready.start().unwrap();
+    assert_eq!(settled(&ready), State::Ready);
+    assert_eq!(ready.health().stage, None);
+    assert!(ready.close(SECOND));
 }
 
 #[test]
