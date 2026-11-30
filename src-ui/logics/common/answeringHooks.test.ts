@@ -12,7 +12,7 @@ test("the LLM servers' hook asks for a check and waits for its answer", async ()
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useLLMConnection.ts")>(new URL("./useLLMConnection.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     const hook = runtime.render(subject.useLLMConnection);
     hook.checkConnection_LMStudio();
@@ -60,7 +60,7 @@ test("the folders' hook sends the buttons' requests and gives the registered not
     const { runtime } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useOpenFolder.ts")>(new URL("./useOpenFolder.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
         i18next: { t: (key: string) => key }, "./useNotificationStatus.ts": { notices: {} },
     });
     const hook = runtime.render(subject.useOpenFolder);
@@ -76,7 +76,7 @@ test("the version's hook asks for the version and waits for it, and gives the re
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useSoftwareVersion.ts")>(new URL("./useSoftwareVersion.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     const hook = runtime.render(subject.useSoftwareVersion);
     hook.getSoftwareVersion();

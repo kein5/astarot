@@ -9,8 +9,7 @@ import type { SentRequest, SettingsList } from "../../test/settingsHarness.ts";
 import * as utils from "../../utils.ts";
 import { ctranslate2_weight_type_status } from "../../ui_configs.ts";
 import type { SaveButtonLogicOptions, SettingLogicsEntry, SliderLogicOptions } from "./useSettingsLogics.ts";
-import type { StdoutResult } from "../../common/useStdoutToPython.ts";
-import { INLINE } from "../../errors/inlineSave.ts";
+import type { Answer } from "../../common/ipcClient.ts";
 
 // A save the test answers later, with the value it was asked to save.
 interface PendingSave {
@@ -29,7 +28,7 @@ async function setup(context: TestContext) {
     });
     const props: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: (value, write) => new Promise<StdoutResult>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })) };
+        setFunction: (value, write) => new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) })) };
     let last: ReturnType<typeof useSaveButtonLogic> | undefined;
     const render = () => {
         runtime.render(useSaveButtonLogic, props);
@@ -109,7 +108,7 @@ test("a field that saves by itself says a failed save under it and keeps the val
 test("a key left empty is put back, and only Enter on the empty field deletes it", async context => {
     const s = await setup(context);
     let deletes = 0;
-    s.props.deleteFunction = async () => { deletes += 1; return unchecked<StdoutResult>({ status: 200, result: "" }); };
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
     s.render();
     s.render().onChangeFunction("");
     await s.render().leaveFunction?.();
@@ -130,7 +129,7 @@ test("leaving a field saves a changed value as Enter does, and a key typed in a 
     s.requests[0].resolve({ status: 200, result: "new" }); await leaving;
     let deletes = 0;
     s.props.variable = "new";
-    s.props.deleteFunction = async () => { deletes += 1; return unchecked<StdoutResult>({ status: 200, result: "" }); };
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
     s.render().onChangeFunction("sk-typed");
     void s.render().leaveFunction?.();
     assert.deepEqual([s.requests.map(request => request.value), deletes], [["new", "sk-typed"], 0]);
@@ -167,7 +166,7 @@ test("a field that saves by itself says a coded refusal in that code's words, an
 test("batched transport failure and thrown saves preserve text until explicit discard", async context => {
     const s = await setup(context);
     s.render().onChangeFunction("draft");
-    s.props.setFunction = async () => false;
+    s.props.setFunction = async () => false as const;
     await s.render().saveFunction();
     assert.equal(s.render().variable, "draft");
     assert.equal(s.entry?.saveState, "save_failed");
@@ -227,15 +226,21 @@ test("text acknowledgement preserves an edit back to the old value in a batched 
 // useSettingsLogics with a store of the test's own: each named setting's store hook gives what the
 // test put there, and a setting that is not named has no store hook.
 async function loadTemplates(stores: Record<string, Record<string, unknown>>) {
-    const runtime = hooks(), sent: SentRequest[] = [];
+    const runtime = hooks(), sent: SentRequest[] = [], requested: unknown[][] = [];
     const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": { getStoreHook: (name: string) => name in stores ? () => stores[name] : undefined },
         "@utils": utils, "@logics_common": { useNotificationStatus: () => ({ showNotification_SaveSuccess: () => {} }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...request: SentRequest) => { sent.push(request); return true; } }) },
-        
+        // The commands the settings send, and the requests, which the core takes with the value sent.
+        "../../common/ipcClient.ts": {
+            sendCommand: async (...request: SentRequest) => { sent.push(request); return true; },
+            requestCommand: async (endpoint: string, data: unknown, options: unknown) => {
+                requested.push([endpoint, data, options]);
+                return { ok: true, endpoint, status: 200, result: data };
+            },
+        },
     });
     const settings = (list: readonly SettingLogicsEntry[], category = "Test") => runtime.render(() => logics.useSettingsLogics(list, category)).settings;
-    return { sent, settings, logics, runtime };
+    return { sent, requested, settings, logics, runtime };
 }
 // A store hook's fields for a setting named name: its value, and the updates and waits it records.
 const storeOf = (name: string, data: unknown = null) => {
@@ -248,19 +253,6 @@ const run = (settings: Record<string, unknown>, name: string, ...args: unknown[]
     assert.equal(typeof fn, "function", name);
     return typeof fn === "function" ? fn(...args) : undefined;
 };
-
-test("a save and a delete that say their own refusal (#1328) pass that on with the request", async () => {
-    const key = storeOf("Key", "old");
-    const t = await loadTemplates({ Key: key.fields });
-    const settings = t.settings([{ Category: "Test", Base_Name: "Key", logics_template_id: "get_set_delete", base_endpoint_name: "key" }]);
-    await run(settings, "setKey", "new", INLINE);
-    await run(settings, "deleteKey", undefined, INLINE);
-    await run(settings, "setKey", "plain");
-    await run(settings, "deleteKey");
-    assert.deepEqual(t.sent, [["/set/data/key", "new", undefined, undefined, INLINE], ["/delete/data/key", undefined, undefined, undefined, INLINE],
-        ["/set/data/key", "plain"], ["/delete/data/key", undefined]]);
-    assert.deepEqual(key.waits, ["Key", "Key", "Key", "Key"]);
-});
 
 test("a listed setting (get_list) can be read and not written", async () => {
     const things = storeOf("Things", []);
@@ -297,6 +289,21 @@ test("only the settings of the category asked for are made, and one without a st
         { Category: "Elsewhere", Base_Name: "Other", logics_template_id: "get_set", base_endpoint_name: "other" },
     ]);
     assert.deepEqual(Object.keys(settings).sort(), ["currentKept", "getKept", "setKept", "setSuccessKept", "updateFromBackendKept", "updateKept"]);
+});
+
+// #1327: a setting's set and delete only send without a write option. With one (AWAIT_ANSWER, or the
+// error policy of a field that says its own refusal) they request, and give the core's line.
+test("a setting's set and delete send without a write option, and request with one", async () => {
+    const kept = storeOf("Kept", "a");
+    const t = await loadTemplates({ Kept: kept.fields });
+    const settings = t.settings([{ Category: "Test", Base_Name: "Kept", logics_template_id: "get_set_delete", base_endpoint_name: "kept" }]);
+    assert.equal(await run(settings, "setKept", "b"), true);
+    assert.deepEqual(await run(settings, "setKept", "c", { errorPolicy: "inline" }), { endpoint: "/set/data/kept", status: 200, result: "c" });
+    assert.deepEqual(await run(settings, "deleteKept", undefined, {}), { endpoint: "/delete/data/kept", status: 200, result: undefined });
+    assert.equal(await run(settings, "deleteKept"), true);
+    assert.deepEqual(t.sent, [["/set/data/kept", "b"], ["/delete/data/kept", undefined]]);
+    assert.deepEqual(t.requested, [["/set/data/kept", "c", { errorPolicy: "inline" }], ["/delete/data/kept", undefined, {}]]);
+    assert.deepEqual(kept.waits, ["Kept", "Kept", "Kept", "Kept"]);
 });
 
 test("a store without update or pending functions takes no answers, and the weights' changes stop there", async () => {
@@ -591,7 +598,7 @@ async function field(context: TestContext, props: Partial<SaveButtonLogicOptions
     });
     const options: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: (value, write) => new Promise<StdoutResult>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })),
+        setFunction: (value, write) => new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) })),
         ...props };
     const render = () => runtime.render(useSaveButtonLogic, options);
     // The field's state as the tests read it, from a render (the save bar that listed it is gone):
@@ -631,7 +638,7 @@ test("a second save while one is on its way sends nothing", async context => {
 
 test("an emptied field deletes the value where it can, and saves it empty where it cannot", async context => {
     for (const empty of ["", null]) {
-        const f = await field(context, { deleteFunction: async () => { f.deletes.push(1); return unchecked<StdoutResult>({ status: 200, result: "" }); } });
+        const f = await field(context, { deleteFunction: async () => { f.deletes.push(1); return unchecked<Answer>({ status: 200, result: "" }); } });
         f.render().onChangeFunction(empty);
         await f.render().saveFunction();
         assert.deepEqual([f.deletes, f.requests.length], [[1], 0], JSON.stringify(empty));
@@ -640,7 +647,7 @@ test("an emptied field deletes the value where it can, and saves it empty where 
         void plain.render().saveFunction();
         assert.deepEqual(plain.requests.map(request => request.value), [""], JSON.stringify(empty));
     }
-    const typed = await field(context, { deleteFunction: async () => false });
+    const typed = await field(context, { deleteFunction: async () => false as const });
     typed.render().onChangeFunction(" ");
     void typed.render().saveFunction();
     assert.deepEqual(typed.requests.map(request => request.value), [" "], "a field with text is saved, not deleted");
@@ -712,11 +719,11 @@ test("a save that fails after a newer save began leaves the newer one alone", as
     const f = await field(context);
     f.render().onChangeFunction("first");
     let fail: (reason: Error) => void = () => {};
-    f.options.setFunction = () => new Promise<StdoutResult>((_, reject) => { fail = reject; });
+    f.options.setFunction = () => new Promise<Answer>((_, reject) => { fail = reject; });
     const first = f.render().saveFunction();
     f.render();
     vi.advanceTimersByTime(5000); f.render();
-    f.options.setFunction = (value, write) => new Promise<StdoutResult>(resolve => f.requests.push({ value, write, resolve: answer => resolve(unchecked<StdoutResult>(answer)) }));
+    f.options.setFunction = (value, write) => new Promise<Answer>(resolve => f.requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) }));
     const second = f.render().saveFunction();
     f.render();
     fail(new Error("late"));

@@ -22,11 +22,11 @@ export interface VoiceControlsWorld {
 }
 
 export const loadVoiceControls = async (runtime: HookRuntime, world: VoiceControlsWorld) => {
-    const sendOrRequest = async (endpoint: string, data?: unknown) => {
+    const sendCommand = async (endpoint: string, data?: unknown) => {
         const sent = data === undefined ? world.send?.(endpoint) : world.send?.(endpoint, data);
         return sent !== false;
     };
-    const ipc = { sendOrRequest, sendCommand: sendOrRequest };
+    const ipc = { sendCommand };
     const voice = await loadModule<typeof import("../voice/useVoice.ts")>(new URL("../voice/useVoice.ts", import.meta.url), runtime, {
         "../common/ipcClient.ts": ipc, "./pendingVoiceRequest.ts": pendingVoiceRequest, "./routeState": routeState,
     });

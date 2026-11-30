@@ -76,7 +76,7 @@ async function setup(context: TestContext, { enabled = true, hasAtlas = true }: 
         cancelAnimationFrame: (id: number) => { cancelled.push(id); frames.delete(id); },
     });
     const { VrTooltip } = await loadModule<typeof import("./VrTooltip.tsx")>(new URL("./VrTooltip.tsx", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (path: string, payload: unknown) => { sent.push([path, payload]); return true; } }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: async (path: string, payload: unknown) => { sent.push([path, payload]); return true; } },
         "@logics_configs": { useVr: () => ({ currentOverlayVrTooltip: { data: tooltips } }) },
         "../../logics/common/vrPanelTooltip": vrPanelTooltip,
     });

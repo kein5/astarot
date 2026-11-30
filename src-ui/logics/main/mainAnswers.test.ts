@@ -28,7 +28,7 @@ test("the window is not put back on top without its handle, and the switch puts 
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     stores.windowContext.appWindow = undefined;
     receiverOf(runtime.store, "/get/data/foreground")?.receive(true, "/get/data/foreground");
@@ -48,7 +48,7 @@ test("a refresh asks again for the five language settings and marks each one as 
     const subject = await loadModule<typeof import("./useLanguageSettings.ts")>(new URL("./useLanguageSettings.ts", import.meta.url), runtime, {
         "@store": stores, "@ui_configs": { translator_status: [] },
         "./languageMutations": { canChangeLanguageSettings: () => true, createLanguageRequestId: () => "test" },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
     });
     // The state of each of the five settings, in the order they are asked for.
     const states = () => [runtime.store.get(stores.Atom_SelectedPresetTabNumber).state, runtime.store.get(stores.Atom_SelectedYourLanguages).state,
@@ -74,7 +74,7 @@ const loadForeground = async () => {
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
     });
     const onTop: boolean[] = [];
     const setWindow = (setAlwaysOnTop: (on: boolean) => Promise<void>) => {
@@ -116,7 +116,7 @@ test("the composer's share is saved rounded and within 1 to 99, but not without 
     const sent: [string, unknown][] = [];
     const subject = await loadModule<typeof import("./useMessageInputBoxRatio.ts")>(new URL("./useMessageInputBoxRatio.ts", import.meta.url), runtime, {
         "@store": stores, "@utils": utils,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, value: unknown) => { sent.push([endpoint, value]); } }) },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, value: unknown) => { sent.push([endpoint, value]); return true; } },
     });
     receiverOf(runtime.store, "/get/data/message_box_ratio")?.receive(40, "/get/data/message_box_ratio");
     assert.equal(runtime.render(subject.useMessageInputBoxRatio).currentMessageInputBoxRatio.data, 40);

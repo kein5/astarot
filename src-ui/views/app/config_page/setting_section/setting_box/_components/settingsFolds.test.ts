@@ -99,7 +99,8 @@ async function messageFormat(format_id: "send" | "received", shown: "Simplified"
         "../_atoms/_entry/_Entry": { _Entry: "entry" },
         "../fold/Fold": { Fold: "fold" },
     });
-    const props = { variable: { state: "ok", data }, setFunction: async () => true, format_id, label: "Format" };
+    // The form's writes go unanswered: the tests draw the page, and no core runs.
+    const props = { variable: { state: "ok", data }, setFunction: () => new Promise<never>(() => {}), format_id, label: "Format" };
     // ExampleComponent and InputComponent are private to MessageFormat: drawn with the props its parent gives them.
     const examples = () => draw(findIn(runtime.render(MessageFormat, props), node => componentName(node) === "ExampleComponent"));
     const input = () => draw(findIn(runtime.render(MessageFormat, props), node => componentName(node) === "InputComponent"));

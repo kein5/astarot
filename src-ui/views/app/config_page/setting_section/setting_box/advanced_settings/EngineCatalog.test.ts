@@ -119,7 +119,7 @@ test("checking an engine again asks it at its address, and the button waits whil
     const { runtime, sent, render, card } = await loadCatalog({ settings: { japanese_engine: "voicevox" },
         engineChecks: { voicevox: { request_id: "a", pending: true }, coeiroink: { request_id: "b", pending: false, connected: false } } });
     const tree = render();
-    const recheck = (id: string) => findIn(card(tree, id), node => node.type === "button" && node.props["aria-label"] === "model_catalog.engine.recheck_of");
+    const recheck = (id: string) => findIn(card(tree, id), node => node.type === kitStandIns.Button && node.props["aria-label"] === "model_catalog.engine.recheck_of");
     assert.deepEqual([recheck("voicevox").props.disabled, recheck("coeiroink").props.disabled], [true, false]);
     recheck("coeiroink").props.onClick();
     assert.deepEqual(sent, [["/get/data/tts_engine_voices", { engine: "coeiroink", url: "http://127.0.0.1:50032", catalog: true }]]);

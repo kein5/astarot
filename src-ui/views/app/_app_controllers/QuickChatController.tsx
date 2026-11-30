@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { useMessage } from '../../../logics/common/useMessage';
 import { useIsBackendReady, useIsOpenedConfigPage, useIsSoftwareUpdating } from '@logics_common';
 import type { QuickChatRequest } from '../../../logics/quickChat/bridge';
-import type { StdoutResult } from '@useStdoutToPython';
 import { useTauriListener } from '../../../logics/common/useTauriListener.ts';
 
 // Sends what Quick Chat hands over, as the main window's own send does. What the Quick Chat page
@@ -24,7 +23,7 @@ export const QuickChatController = () => {
             // Notification payloads are ignored. Only native, label-validated requests can be taken.
             const request = await invoke<QuickChatRequest | null>('quick_chat_take');
             if (!request) return;
-            let accepted: StdoutResult = false;
+            let accepted = false;
             try { if (current.current.ready) accepted = await current.current.sendMessage(request.message, request.id); }
             finally { await invoke('quick_chat_finish', { id: request.id, accepted: accepted === true }); }
         } catch (error) { console.error('Quick chat handoff failed', error); }

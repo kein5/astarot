@@ -14,11 +14,11 @@ type DownloadsModule = typeof import("./useModelDownloads.ts");
 type ServersModule = typeof import("./useSpeechServers.ts");
 
 // Loads a hook's module with the polled state it shares, and draws the hook that name picks.
-// sendOrRequest: what a request answers (sent, unless a test says it could not be).
-async function setup<M, R>(file: string, name: (module: M) => () => R, sendOrRequest: () => Promise<unknown> = async () => true) {
+// sent: whether a command is sent (it is, unless a test says it could not be).
+async function setup<M, R>(file: string, name: (module: M) => () => R, sent: () => Promise<boolean> = async () => true) {
     const runtime = hooks();
     const dependencies = { "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-        "../common/ipcClient.ts": { sendCommand: async () => true, sendOrRequest } };
+        "../common/ipcClient.ts": { sendCommand: sent } };
     // The speech servers read the voice's status: one voice domain on the test's store.
     const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
     const module = file === "./useVoice.ts" ? loaded<M>(voice)
