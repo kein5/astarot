@@ -23,8 +23,8 @@ const ioFlow = {
         const atoms = getDefaultStore();
         const previous = atoms.get(Atom_IoTraces);
         const next = mergeTrace(previous.data, trace);
-        // mergeTrace gives back the list it was given (never null here) when the trace is not one.
-        if (next && next !== previous.data) atoms.set(Atom_IoTraces, { state: "ok", data: next });
+        // mergeTrace gives back the list it was given when the trace is not one.
+        if (next !== previous.data) atoms.set(Atom_IoTraces, { state: "ok", data: next });
     },
 };
 registerReceivers(getDefaultStore(), "ioFlow", { "/get/data/io_flow": ioFlow.updateIoFlow, "/run/io_trace": ioFlow.addIoTrace });

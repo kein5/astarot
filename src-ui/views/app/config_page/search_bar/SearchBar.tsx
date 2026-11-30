@@ -24,26 +24,23 @@ const HighlightText = ({ text, query }: HighlightTextProps) => {
     const q = query.trim();
     if (!q) return text;
 
-    try {
-        const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const regex = new RegExp(`(${escaped})`, "gi");
-        const parts = text.split(regex);
-        if (parts.length === 1) return text;
+    // Every special character of a pattern is escaped, so the pattern is always valid.
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(${escaped})`, "gi");
+    const parts = text.split(regex);
+    if (parts.length === 1) return text;
 
-        return (
-            <>
-                {parts.map((part, i) =>
-                    part.toLowerCase() === q.toLowerCase() ? (
-                        <span key={i} className={styles.match_highlight}>{part}</span>
-                    ) : (
-                        part
-                    )
-                )}
-            </>
-        );
-    } catch {
-        return text;
-    }
+    return (
+        <>
+            {parts.map((part, i) =>
+                part.toLowerCase() === q.toLowerCase() ? (
+                    <span key={i} className={styles.match_highlight}>{part}</span>
+                ) : (
+                    part
+                )
+            )}
+        </>
+    );
 };
 
 export const SearchBar = () => {

@@ -76,7 +76,8 @@ export const recommendedListening = (catalog: SetupCatalog, asr: SetupEntry | nu
 
 // The inputs whose speech the setup prepares recognition for (#1308 ★2, decided on 2026-11-28): Mic
 // input's and Listening's, as the main screen shows their switches for the chosen uses
-// (usagePresets.ts). Neither shown, or the uses not known yet, counts as both.
+// (usagePresets.ts). The uses not known yet show both, and every use shows one of them
+// (firstRunSetup.test.ts checks it).
 export interface SetupSources {
     readonly mic: boolean;
     readonly speaker: boolean;
@@ -84,8 +85,7 @@ export interface SetupSources {
 export const BOTH_SOURCES: SetupSources = Object.freeze({ mic: true, speaker: true });
 export const setupSources = (presets: unknown): SetupSources => {
     const picked = pickedPresets(presets);
-    const mic = isSwitchShown(picked, "transcription_send"), speaker = isSwitchShown(picked, "transcription_receive");
-    return mic || speaker ? { mic, speaker } : BOTH_SOURCES;
+    return { mic: isSwitchShown(picked, "transcription_send"), speaker: isSwitchShown(picked, "transcription_receive") };
 };
 
 // The recognition model the setup recommends for the inputs in use (#1308 ★2). Both: speech.cpp's
@@ -134,9 +134,11 @@ export const planModels = (plan: SetupStep[] | null | undefined): SetupEntry[] =
 export const onPcModels = (plan: SetupStep[] | null | undefined): SetupEntry[] =>
     (plan ?? []).flatMap(step => step.kind === "model" && step.onPc ? [step.entry] : []);
 export const planBytes = (plan: SetupStep[] | null | undefined): number =>
-    planModels(plan).reduce((total, entry) => total + (Number.isFinite(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    planModels(plan).reduce((total, entry) => total + entry.total_bytes, 0);
 
-export type DownloadJob = { job_id?: string; phase?: string; error_code?: string | null; received_bytes?: number; total_bytes?: number };
+// A download as the state shows it (ModelDownloadJob in voice/useModelDownloads.ts): the core gives
+// every job its phase.
+export type DownloadJob = { job_id?: string; phase: string; error_code?: string | null; received_bytes?: number; total_bytes?: number };
 
 export type RunView = {
     engine: unknown;
@@ -189,14 +191,14 @@ export const nextAction = (plan: SetupStep[], view: RunView): NextAction => {
     const asked = Object.hasOwn(view.started, entry.id);
     // The job this run started: a new job id since the start was asked for.
     const ours = asked && !!job?.job_id && job.job_id !== view.started[entry.id];
-    if (job && ACTIVE.includes(job.phase ?? "")) return { kind: "wait" };
+    if (job && ACTIVE.includes(job.phase)) return { kind: "wait" };
     if (job?.phase === "ready" && job.job_id) {
         return view.applied.includes(job.job_id) ? { kind: "wait" }
             : { kind: "apply", entry, jobId: job.job_id, expected: { model: savedPath(step.target, view.paths) },
                 ...(step.target === "listening" && { source: "speaker" as const }) };
     }
-    if (ours && ["failed", "cancelled"].includes(job?.phase ?? "")) {
-        return { kind: "failed", step: index, code: job?.error_code || (job?.phase === "cancelled" ? "cancelled" : "download_failed") };
+    if (ours && ["failed", "cancelled"].includes(job.phase)) {
+        return { kind: "failed", step: index, code: job.error_code || (job.phase === "cancelled" ? "cancelled" : "download_failed") };
     }
     // Asked and not answered yet, or applied and waiting for the saved path to come back.
     if (asked) return { kind: "wait" };

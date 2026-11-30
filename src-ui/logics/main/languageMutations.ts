@@ -5,7 +5,7 @@ import { Atom_LanguageMutation, Atom_NotificationStatus, Atom_SelectedPresetTabN
     Atom_SelectedTargetLanguages, Atom_SelectedTranslationEngines, Atom_TranslationEngines } from "@store";
 import type { AtomState, AtomStatus } from "@store";
 import { answersLanguageWrite, createLanguageMutationCoordinator, isLanguageMutation } from "./languageMutationCoordinator";
-import type { LanguageMutationRequest, LanguageMutationResponse, LanguageMutationState } from "./languageMutationCoordinator";
+import type { LanguageMutationRequest, LanguageMutationResponse, LanguageMutationState, LanguageMutationWrite } from "./languageMutationCoordinator";
 import type { LanguageSelections } from "../common/initializationFields.ts";
 import { REQUEST_REPLY_WAIT_MS } from "../common/inFlightRequests.ts";
 
@@ -99,7 +99,7 @@ export function failLanguageRead(endpoint: string) {
     finishResync(endpoint);
 }
 
-export function beginLanguageMutation(request: LanguageMutationRequest) {
+export function beginLanguageMutation(request: LanguageMutationWrite) {
     if (resyncPending.size > 0 || allAtoms().some(atom => atom.status() !== "ok")) {
         coordinator.reject(request, "syncing");
         return false;

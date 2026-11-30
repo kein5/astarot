@@ -259,9 +259,9 @@ test("only the settings of the category asked for are made, and one without a st
     assert.deepEqual(Object.keys(settings).sort(), ["currentKept", "getKept", "setKept", "setSuccessKept", "updateFromBackendKept", "updateKept"]);
 });
 
-test("a store without update or pending functions takes no answers, and the weights' changes stop there", async () => {
-    // Fields that are not functions, given on purpose.
-    const t = await loadTemplates({ Bare: { currentBare: { state: "ok", data: 1 }, updateBare: "update", pendingBare: true },
+test("a store without an update function takes no answers, and the weights' changes stop there", async () => {
+    // An update that is not a function, given on purpose.
+    const t = await loadTemplates({ Bare: { currentBare: { state: "ok", data: 1 }, updateBare: "update", pendingBare: () => {} },
         Weights: { currentWeights: { state: "ok", data: [] }, updateWeights: {} } });
     const settings = t.settings([
         { Category: "Test", Base_Name: "Bare", logics_template_id: "get_set", base_endpoint_name: "bare" },
@@ -295,7 +295,7 @@ test("a list answer becomes id and label pairs, and a transform the logic does n
 test("a switch whose value is not a record of the store reads as off", async () => {
     // A value of the wrong shape, given on purpose: a function that has a data field.
     const odd = Object.assign(() => {}, { data: true });
-    const t = await loadTemplates({ Flag: { currentFlag: odd, updateFlag: () => {} } });
+    const t = await loadTemplates({ Flag: { currentFlag: odd, updateFlag: () => {}, pendingFlag: () => {} } });
     const settings = t.settings([{ Category: "Test", Base_Name: "Flag", logics_template_id: "toggle_enable_disable", base_endpoint_name: "flag" }]);
     run(settings, "toggleFlag");
     assert.deepEqual(t.sent, [["/set/enable/flag"]]);
@@ -308,7 +308,8 @@ test("a switch whose answer is an object is on by its enabled field", async () =
         [{ available: true, enabled: false }, "/set/enable/steamvr_auto_launch"],
         [{ available: false, reason: "steamvr_not_running", enabled: null }, "/set/enable/steamvr_auto_launch"],
     ] as const) {
-        const t = await loadTemplates({ SteamVrAutoLaunch: { currentSteamVrAutoLaunch: { state: "ok", data }, updateSteamVrAutoLaunch: () => {} } });
+        const t = await loadTemplates({ SteamVrAutoLaunch: { currentSteamVrAutoLaunch: { state: "ok", data }, updateSteamVrAutoLaunch: () => {},
+            pendingSteamVrAutoLaunch: () => {} } });
         const settings = t.settings([{ Category: "Test", Base_Name: "SteamVrAutoLaunch", logics_template_id: "toggle_enable_disable", base_endpoint_name: "steamvr_auto_launch" }]);
         run(settings, "toggleSteamVrAutoLaunch");
         assert.deepEqual(t.sent, [[sent]], JSON.stringify(data));

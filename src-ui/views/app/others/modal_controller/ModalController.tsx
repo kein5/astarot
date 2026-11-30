@@ -38,13 +38,5 @@ export const ModalController = ({ fallback }: { fallback?: RefObject<HTMLElement
     );
 };
 
-const QuickSettingsController = () => {
-    const { currentOpenedQuickSetting } = useStore_OpenedQuickSetting();
-
-    switch (currentOpenedQuickSetting.data) {
-        case "update_software":
-            return <Updater />;
-        default:
-            return null;
-    }
-};
+// The one quick setting is the update page: the dialog is drawn only while it is open.
+const QuickSettingsController = () => <Updater />;

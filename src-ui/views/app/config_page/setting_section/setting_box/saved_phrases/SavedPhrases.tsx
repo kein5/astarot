@@ -41,8 +41,6 @@ export const SavedPhrases = () => {
     );
 };
 
-const entryValue = (value: unknown) => typeof value === "string" ? value : "";
-
 // One slot: its phrase, saved by itself (#1111), and its hotkey. Both rows are named by the slot's
 // number, so every field of the page has a name of its own.
 const SavedPhraseSlot = ({ id }: { id: SavedPhraseId }) => {
@@ -72,7 +70,7 @@ const SavedPhraseSlot = ({ id }: { id: SavedPhraseId }) => {
                 setting_id={id}
                 label={t("config_page.saved_phrases.slot.label", { number })}
                 width="100%"
-                variable={entryValue(variable)}
+                variable={variable}
                 onChangeFunction={onChangeFunction}
                 saveFunction={saveFunction}
                 leaveFunction={leaveFunction}

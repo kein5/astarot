@@ -73,7 +73,7 @@ const useLanguageList = () => {
     catch { list = null; }
     return (codes: readonly string[], limit = Infinity) => {
         // A code is its own fallback, so every label is a string.
-        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code) ?? code);
+        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code));
         const more = codes.length - labels.length;
         const text = list ? list.format(labels) : labels.join(", ");
         return more > 0 ? t("model_catalog.languages_more", { languages: text, count: more }) : text;
@@ -621,7 +621,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {/* The models of one's own sit in the same list, after the reviewed ones (#403). */}
                 <CatalogList layout={layout}>
                     {families.map(family => card(target, family, catalog.catalog_version))}
-                    {own && <UserModelCards target={target} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
+                    {own && <UserModelCards target={target} roles={USER_MODEL_FILES[target]} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
                 </CatalogList>
                 {own && <UserModelRegistration target={target} busy={busy} />}
             </CatalogSection>;

@@ -304,8 +304,8 @@ test("each use is a part of its own with what it is for, how many models it has 
 
     const vad = findIn(tree, node => node.type === "catalog-section" && node.props.id === "model-catalog-vad");
     const ownCards = findIn(vad, node => node.type === "user-model-cards").props;
-    assert.deepEqual([ownCards.target, ownCards.expected, ownCards.blocked, ownCards.busy, ownCards.layout, ownCards.audition],
-        ["vad", { vad: { model: "/mine.gguf" } }, "edited", false, "list", null]);
+    assert.deepEqual([ownCards.target, ownCards.roles, ownCards.expected, ownCards.blocked, ownCards.busy, ownCards.layout, ownCards.audition],
+        ["vad", modelCatalog.USER_MODEL_FILES.vad, { vad: { model: "/mine.gguf" } }, "edited", false, "list", null]);
     assert.deepEqual(findIn(vad, node => node.type === "user-model-registration").props, { target: "vad", busy: false });
     assert.equal(findIn(vad, node => node.type === "catalog-list").props.layout, "list");
     // The translation review asks about one model: the part is not folded.

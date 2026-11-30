@@ -45,14 +45,11 @@ export interface WindowGeometry {
 // Every way of closing the main window (the title bar button, Alt+F4, the
 // taskbar) asks the backend to shut down once, waits, then destroys the window.
 // Closing without it lost the settings changed in the last two seconds.
-const closeAfterShutdown = (appWindow: AppWindow | undefined, sendToPython: (path: string) => unknown): Promise<void> => {
+const closeAfterShutdown = (appWindow: AppWindow | undefined, sendToPython: (path: string) => Promise<unknown>): Promise<void> => {
     if (closing) return closing;
     closing = (async () => {
-        try {
-            sendToPython("/run/shutdown");
-        } catch (error) {
-            console.error("Could not ask the backend to shut down:", error);
-        }
+        // A line that cannot be sent answers false; the send neither throws nor rejects (ipcClient.ts).
+        sendToPython("/run/shutdown");
         await new Promise(resolve => setTimeout(resolve, SHUTDOWN_WAIT_MS));
         try {
             await mainWindow(appWindow).destroy();
@@ -127,7 +124,7 @@ export const useWindow = () => {
         // innerSize is in physical pixels; the breakpoint, like the CSS
         // (max-width: 800px) queries, is in CSS pixels. At 150% display
         // scaling an 800px-wide window is 1200 physical pixels.
-        measuredWidth = size.width / (globalThis.devicePixelRatio || 1);
+        measuredWidth = size.width / globalThis.devicePixelRatio;
         applyBreakPoint(measuredWidth);
     };
 
@@ -243,9 +240,10 @@ export const WindowCloseController = () => {
             else closeAfterShutdown(appWindow, (...args: Parameters<AsyncStdoutToPython>) => latest.current(...args));
         })], { onError: error => console.error("Closing the window cannot be handled", error) });
         releaseCloseRequest = release;
+        // One controller is mounted at a time (MainRuntimeControllers), so the one set is this one's.
         return () => {
             release();
-            if (releaseCloseRequest === release) releaseCloseRequest = null;
+            releaseCloseRequest = null;
         };
     }, []);
 

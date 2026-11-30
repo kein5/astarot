@@ -138,7 +138,7 @@ export const FirstRunSetupController = () => {
     // chosen here (the default unless another is), and selects it (#936, #955).
     const { currentSelectedCTranslate2WeightType, currentCTranslate2WeightTypeStatus, setSelectedCTranslate2WeightType,
         currentSelectedTranslationComputeDevice } = useTranslation();
-    const downloadedWeights = (currentCTranslate2WeightTypeStatus.data ?? []).filter(item => item.is_downloaded).map(item => item.id);
+    const downloadedWeights = currentCTranslate2WeightTypeStatus.data.filter(item => item.is_downloaded).map(item => item.id);
     const defaultTranslation = translationEntry(downloads.catalog, DEFAULT_TRANSLATION_WEIGHT);
     const translationChoices = modelChoices(downloads.catalog, ["translation"], defaultTranslation?.id);
     const [translationChoice, setTranslationChoice] = useState<string | null>(null);

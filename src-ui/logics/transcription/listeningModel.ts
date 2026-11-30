@@ -31,10 +31,7 @@ export interface ListeningChoice {
 
 // Whether Listening has a model of its own, another file than Mic input's, which a second server
 // (`asr_listening`) runs (#1242). As the core's `listening_apart` reads the saved settings.
-export const listeningApart = (asr: AsrProfile): boolean => {
-    const path = asr?.listening_model ?? "";
-    return path !== "" && path !== (asr?.model ?? "");
-};
+export const listeningApart = (asr: AsrProfile): boolean => !!asr?.listening_model && asr.listening_model !== asr.model;
 
 export const listeningChoice = (catalog: ModelDownloadCatalog | null | undefined, downloaded: Downloaded, asr: AsrProfile): ListeningChoice => {
     const pathOf = (row: ModelCatalogRow) => downloaded?.[row.id]?.model ?? "";

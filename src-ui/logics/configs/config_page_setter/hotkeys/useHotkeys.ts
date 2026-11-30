@@ -343,7 +343,7 @@ export const useHotkeys = () => {
         if (!isCurrent()) return;
         portalHandler = runAction;
         const shortcuts: Record<string, string[]> = {};
-        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
+        for (const [actionKey, keys] of Object.entries(currentHotkeys.data)) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
         if (Object.keys(shortcuts).length || portalBound) await bindPortalShortcuts(shortcuts, isCurrent);
         // Whatever the bind came to, the keys the desktop has now work. After a failed bind, they
         // are the ones in force before it, which Rust binds again (Restore::Restored in
@@ -388,25 +388,25 @@ export const useHotkeys = () => {
         const edit: PendingEdit = { keys: targetHotkey };
         const isCurrent = () => !disposed && owner.mounted && pendingEdits.get(targetActionKey) === edit &&
             sessionRegistry.backend_session === session && JSON.stringify(acknowledged()[targetActionKey]) === initial;
-        const conflict = () => {
-            if (!targetHotkey) return false;
+        // Whether another action has these keys; clearing a hotkey (null) takes none.
+        const conflict = (hotkey: string[]) => {
             const latest = [...Object.entries(acknowledged()), ...[...pendingEdits].map(([key, value]): [string, string[] | null] => [key, value.keys])];
-            return latest.some(([key, keys]) => key !== targetActionKey && keys && parseHotkey(keys) === parseHotkey(targetHotkey));
+            return latest.some(([key, keys]) => key !== targetActionKey && keys && parseHotkey(keys) === parseHotkey(hotkey));
         };
-        const reportConflict = () => {
+        const reportConflict = (hotkey: string[]) => {
             showNotification_Error(t("config_page.hotkeys.error_in_use", {
-                action_name: getHotkeyActionLabel(targetActionKey, t), hotkey: (targetHotkey ?? []).join(" + "),
+                action_name: getHotkeyActionLabel(targetActionKey, t), hotkey: hotkey.join(" + "),
             }));
             return false;
         };
-        if (conflict()) return reportConflict();
+        if (targetHotkey && conflict(targetHotkey)) return reportConflict(targetHotkey);
         // Reserve the proposed content before the first await, across hook instances.
         pendingEdits.set(targetActionKey, edit);
         try {
             if (targetHotkey) {
                 const platform = await currentPlatform();
                 if (!isCurrent() || (targetActionKey === "open_quick_chat" && !platform)) return false;
-                if (conflict()) return reportConflict();
+                if (conflict(targetHotkey)) return reportConflict(targetHotkey);
                 if (platform !== "wayland") {
                     try {
                         await reconcileNative(async () => {
@@ -418,12 +418,12 @@ export const useHotkeys = () => {
                     } catch (error) {
                         if (!isCurrent()) return false;
                         console.warn("Hotkey registration test failed:", error);
-                        return reportConflict();
+                        return reportConflict(targetHotkey);
                     }
                 }
             }
             if (!isCurrent()) return false;
-            if (conflict()) return reportConflict();
+            if (targetHotkey && conflict(targetHotkey)) return reportConflict(targetHotkey);
             pendingHotkeys();
             closeNotification();
             edit.sent = true;

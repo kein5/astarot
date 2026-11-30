@@ -14,8 +14,7 @@ type Translate = (key: string, options?: Record<string, unknown>) => string;
 // first one's color, as the caption overlay's line does. The label's words always stay, so a
 // voice is never told by color alone.
 const SPEAKER_INK = [vars.vox_speaker_a, vars.vox_speaker_b, vars.vox_speaker_c, vars.vox_speaker_d];
-export const speakerInk = (labels: readonly string[] | undefined): string | undefined =>
-    labels?.length ? SPEAKER_INK[speakerColorIndex(labels[0])] : undefined;
+export const speakerInk = (first: string): string => SPEAKER_INK[speakerColorIndex(first)];
 
 // Who spoke, as the log writes it (#447). Without names it stays "話者A・B"; once a voice has a
 // name, each voice is written on its own: its name, or "話者B".

@@ -65,7 +65,7 @@ export const ConfigPageCloseTriggerController = () => {
             if (currentTranslationStatus.data === true) setTranslation(false);
             if (currentTranscriptionSendStatus.data === true) setTranscriptionSend(false, { reason: "settings_pause" });
             if (currentTranscriptionReceiveStatus.data === true) setTranscriptionReceive(false, { reason: "settings_pause" });
-        } else if (currentIsOpenedConfigPage.data === false) { // When config page is closed.
+        } else { // When config page is closed.
             if (currentMicThresholdCheckStatus.data === true) volumeCheckStop_Mic();
             if (currentSpeakerThresholdCheckStatus.data === true) volumeCheckStop_Speaker();
             restoreMainFunctionState();

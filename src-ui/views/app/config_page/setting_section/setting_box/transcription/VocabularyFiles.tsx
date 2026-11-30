@@ -61,20 +61,20 @@ export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, s
     const [outcome, setOutcome] = useState<Outcome | null>(null);
     const [exporting, setExporting] = useState(false);
 
-    const read = async (file: PickedFile) => {
+    const read = async (file: PickedFile, terms: readonly string[]) => {
         if (file.size > MAX_IMPORT_BYTES) { setOutcome({ kind: "too_large" }); return; }
         let text: string;
         try { text = await file.text(); } catch { setOutcome({ kind: "unreadable" }); return; }
-        if (!builtin) return;
-        const result = importVocabulary(vocabulary, builtin, text);
+        const result = importVocabulary(vocabulary, terms, text);
         setOutcome({ kind: "imported", result });
         if (!result.empty && !result.unchanged) onVocabulary(result.vocabulary);
     };
-    const picked = (event: ChangeEvent<HTMLInputElement>) => {
+    // A file is picked only with the built-in terms: the button that opens the picker waits for them.
+    const picked = (terms: readonly string[]) => (event: ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         // The same file can be picked again.
         event.target.value = "";
-        if (file) void read(file);
+        if (file) void read(file, terms);
     };
     const exportFile = async () => {
         setExporting(true);
@@ -95,7 +95,7 @@ export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, s
             <div className={styles.actions}>
                 <Button disabled={disabled || !builtin} onClick={() => input.current?.click()}>{t("realtime.vocabulary_import")}</Button>
                 {/* The browser's own file picker, behind the button: text files only. */}
-                <input ref={input} type="file" accept=".txt,text/plain" hidden tabIndex={-1} aria-hidden="true" onChange={picked} />
+                <input ref={input} type="file" accept=".txt,text/plain" hidden tabIndex={-1} aria-hidden="true" onChange={builtin ? picked(builtin) : undefined} />
                 <Button disabled={disabled || exporting} onClick={() => void exportFile()}>{t("realtime.vocabulary_export")}</Button>
                 {outcome?.kind === "exported" && <Button tone="quiet"
                     onClick={() => void send("/run/open_filepath_vocabulary_exports")}>{t("realtime.vocabulary_export_open")}</Button>}

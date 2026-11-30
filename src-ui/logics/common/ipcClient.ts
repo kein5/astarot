@@ -9,7 +9,7 @@ import { createInFlightRequests, type ErrorPolicy, type InFlightRequests, type I
 import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
     failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed } from "../main/languageMutations";
-import type { LanguageMutationRequest } from "../main/languageMutationCoordinator.ts";
+import type { LanguageMutationRequest, LanguageMutationWrite } from "../main/languageMutationCoordinator.ts";
 import type { BackendResponse } from "./pendingRequestRecovery.ts";
 
 export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
@@ -67,7 +67,7 @@ export interface IpcClientDependencies {
 // failure that leaves it unknown whether it reached the core.
 type Transmitted = "sent" | "relayed" | "not_sent" | "unconfirmed";
 
-const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequest> | undefined): LanguageMutationRequest | undefined =>
+const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequest> | undefined): LanguageMutationWrite | undefined =>
     isLanguageMutation(endpoint) ? { ...known, endpoint,
         requestId: known?.requestId ?? createLanguageRequestId(),
         source: known?.source ?? (windowContext.is_vr_panel ? "vr" : "pc"),
@@ -75,7 +75,7 @@ const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequ
 
 export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcClientDependencies): IpcClient {
     const transmit = async (endpoint: string, value: unknown, origin: string | undefined,
-        language: LanguageMutationRequest | undefined, requestId: string | undefined): Promise<Transmitted> => {
+        language: LanguageMutationWrite | undefined, requestId: string | undefined): Promise<Transmitted> => {
         const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
         let writeAttempted = false, languageRejected = false, relayed = false;
         const session = sessionRegistry.backend_session;

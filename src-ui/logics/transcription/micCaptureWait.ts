@@ -11,7 +11,7 @@ export const micCaptureWaiting = (mic: RealtimeSession | undefined): boolean => 
 // "X11; Linux"), as pathExample.ts reads it. On Linux the open waits on the device or on another app
 // holding it, so that wording does not mention a question on the desktop.
 export type MicWaitSystem = "windows" | "linux";
-export const micWaitSystem = (agent: string = globalThis.navigator?.userAgent ?? ""): MicWaitSystem =>
+export const micWaitSystem = (agent: string = globalThis.navigator.userAgent): MicWaitSystem =>
     /Windows/.test(agent) ? "windows" : "linux";
 
 // The notice's id: shown once for a wait, and taken away when the wait ends.

@@ -30,6 +30,8 @@ const auditionStatus = (status: UserModelStatus) => status === "registered" ? "d
 // registration only; the files and the settings that name them stay.
 export interface UserModelCardsProps {
     target: string;
+    // The files a model of the target is made of (USER_MODEL_FILES), for a target that has them.
+    roles: readonly (readonly [string, string])[];
     expected?: ExpectedPaths;
     blocked?: DownloadBlock;
     busy: boolean;
@@ -39,14 +41,13 @@ export interface UserModelCardsProps {
     audition?: RvcAudition | null;
 }
 
-export const UserModelCards = ({ target, expected, blocked, busy, layout = "list", audition }: UserModelCardsProps) => {
+export const UserModelCards = ({ target, roles, expected, blocked, busy, layout = "list", audition }: UserModelCardsProps) => {
     const { t } = useI18n();
     const { userModels, send } = useModelDownloads();
     const [removing, setRemoving] = useState<string | null>(null);
     const rows = userModels?.models?.filter(model => model.target === target) ?? [];
     return rows.map(model => {
         const status = userModelStatus(model, expected?.[target]);
-        const roles = USER_MODEL_FILES[target] ?? [];
         const savedPaths = expected?.[target];
         // A registered model that is not in use is pressed anywhere on its card to use it, as a
         // downloaded one is (#1254); its audition and Remove stay pressed on their own.

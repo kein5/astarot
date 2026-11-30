@@ -36,7 +36,7 @@ async function userModels(context: TestContext, models: unknown[] | null, option
         "./InputChoice": { InputChoice: "input-choice" },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
     });
-    const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", busy: false, ...props });
+    const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", roles: modelCatalog.USER_MODEL_FILES.rvc, busy: false, ...props });
     const form = (props: Record<string, unknown> = {}) => runtime.render(module.UserModelRegistration, { target: "rvc", busy: false, ...props });
     return { state, sent, cards, form };
 }

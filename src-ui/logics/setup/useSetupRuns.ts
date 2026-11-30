@@ -25,8 +25,7 @@ export const useSetupRuns = () => {
     // The runs go one after another, as the downloads do (runToStart).
     useEffect(() => {
         const next = runToStart({ recognition: run, translation: translationRun, speech: speechRun });
-        if (next === "recognition") setRun(promoted);
-        else if (next === "translation") setTranslationRun(promoted);
+        if (next === "translation") setTranslationRun(promoted);
         else if (next === "speech") setSpeechRun(promoted);
     }, [run?.phase, translationRun?.phase, speechRun?.phase]);
 
@@ -50,9 +49,8 @@ export const useSetupRuns = () => {
         else if (speechRun?.phase === "failed") setSpeechRun(retried);
     };
     // A download under way is cancelled, and its run ends with it; without one, the run stops at once.
-    const stopRecognition = (downloads: Downloads, view: RunView) => {
-        if (!run) return;
-        const step = run.plan.find((item): item is ModelStep => item.kind === "model" && ACTIVE.includes(downloads.state.jobs[item.entry.id]?.phase));
+    const stopRecognition = (recognition: SetupRun, downloads: Downloads, view: RunView) => {
+        const step = recognition.plan.find((item): item is ModelStep => item.kind === "model" && ACTIVE.includes(downloads.state.jobs[item.entry.id]?.phase));
         const job = step && downloads.state.jobs[step.entry.id];
         if (step && job && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: step.entry.id, job_id: job.job_id });
         else setRun(previous => failedAt(previous, view, "stopped"));
@@ -65,7 +63,7 @@ export const useSetupRuns = () => {
     };
     // Stop holds the runs still queued: "Try again" continues with them.
     const stop = (downloads: Downloads, view: RunView) => {
-        if (run?.phase === "running") stopRecognition(downloads, view);
+        if (run?.phase === "running") stopRecognition(run, downloads, view);
         else if (translationRun?.phase === "running") stopModel(downloads, translationRun, setTranslationRun);
         else if (speechRun?.phase === "running") stopModel(downloads, speechRun, setSpeechRun);
     };
