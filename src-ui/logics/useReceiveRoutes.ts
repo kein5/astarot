@@ -58,7 +58,7 @@ import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply, sendCommand } from "./common/ipcClient.ts";
-import { voiceErrorText } from "./voice/voiceErrorText.ts";
+import { voiceErrorText } from "./errors/errorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
 import type { BackendResponse } from "./common/pendingRequestRecovery.ts";

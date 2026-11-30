@@ -17,7 +17,7 @@ import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton, PagePointer } from "../_components/page_pointer/PagePointer";
 import { Fold } from "../_components/fold/Fold";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { CustomModelLink } from "../_components/custom_model_link/CustomModelLink";
 import { FileDropZone } from "../_components/file_drop_zone/FileDropZone";
 import { PathField } from "../_components/path_field/PathField";

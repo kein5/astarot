@@ -30,7 +30,7 @@ import { USER_MODEL_FILES, userModelStatus } from "../../../../../../logics/voic
 import type { CatalogFamily, DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
-import type { Translate } from "../../../../../../logics/voice/voiceErrorText.ts";
+import type { Translate } from "../../../../../../logics/errors/errorText.ts";
 import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";

@@ -20,7 +20,6 @@ import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
-import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as routeStateModule from "../voice/routeState.ts";
@@ -275,7 +274,6 @@ export const loadBridgeRoutes = async (
     const requests = createInFlightRequests();
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@useI18n": { useI18n },
-        "./voice/voiceErrorText.ts": voiceErrorTextModule,
         "@store": stores, "@logics_common": common,
         "./transcription/useRealtimeASR": realtime, "./voice/useVirtualMic": virtualMic, "./voice/useVoice": voice,
         "./setup/useFirstRunSetup": firstRunSetup, "./voice/useVoiceAudition": voiceAudition, "./support/useGpuCheck": gpuCheck,

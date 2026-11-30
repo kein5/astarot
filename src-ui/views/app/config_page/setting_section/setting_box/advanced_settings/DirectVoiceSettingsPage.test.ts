@@ -7,7 +7,6 @@ import * as routeState from "../../../../../../logics/voice/routeState.ts";
 import * as rvcStartOptions from "../../../../../../logics/voice/rvcStartOptions.ts";
 import * as directVoiceDraft from "../../../../../../logics/voice/directVoiceDraft.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as voiceErrorText from "../../../../../../logics/voice/voiceErrorText.ts";
 import * as voiceAudition from "../../../../../../logics/voice/voiceAudition.ts";
 import * as conversionLatency from "../../../../../../logics/voice/conversionLatency.ts";
 import * as fileDrop from "../../../../../../logics/common/fileDrop.ts";
@@ -111,7 +110,6 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
         "../../../../../../logics/voice/rvcStartOptions": rvcStartOptions,
         "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: options.directml ? { runtimes: [{ id: rvcStartOptions.DIRECTML_RUNTIME }] } : { runtimes: [] } }) },
         "../../../../../../logics/voice/voiceAudition": voiceAudition,
-        "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
     });
     let props: DirectVoiceSettingsProps = { variant: "all" };
     const draw = (next: Partial<DirectVoiceSettingsProps> = {}) => {
