@@ -6,6 +6,7 @@ import { decodeLogUpdate, decodeOrdered, diffLogRows, encodeLogUpdate, encodeOrd
 import type { ReceivedLog, SentLog } from "./vrPanelWire.ts";
 import { scanVrPanelState, settingsByCategory } from "../test/vrPanelStateScan.ts";
 import { fieldOf, isRecord } from "../test/hookHarness.ts";
+import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
 
 // Tauri の emit を通ったときの変化を模す: キーを辞書順にし、undefined を落とし、NaN を null にする
 const sortKeysDeep = (value: unknown): unknown => Array.isArray(value) ? value.map(sortKeysDeep)
@@ -96,8 +97,6 @@ test("everything the VR windows send is relayed", () => {
         .matchAll(/\{[^{}]*?Base_Name:\s*"(\w+)"[^{}]*?logics_template_id:\s*"(\w+)"[^{}]*?base_endpoint_name:\s*"(\w+)"[^{}]*?\}/gs)]
         .map(([, base, template, endpoint]) => [base, { template, endpoint }]));
     const handWritten: Record<string, string | string[]> = {
-        toggleTranslation: ["translation"], toggleTranscriptionSend: ["transcription_send"],
-        toggleTranscriptionReceive: ["transcription_receive"], toggleOcrCapture: ["ocr_capture"],
         setSelectedPresetTabNumber: "/set/data/selected_tab_no", setSelectedYourLanguages: "/set/data/selected_your_languages",
         setTargetLanguagesInOrder: "/set/data/selected_target_languages",
         setSelectedTranslationEngines: "/set/data/selected_translation_engines",
@@ -123,6 +122,11 @@ test("everything the VR windows send is relayed", () => {
         assert.doesNotMatch(source, /`(?:set|toggle|current)[A-Za-z]*\$\{/, `${file} builds a setter's name; write it out in full`);
         for (const [path] of source.matchAll(/"\/(?:get|set|run)\/[a-z0-9_/]+"/g)) sent.add(JSON.parse(path));
         for (const [name] of source.matchAll(/\b(?:set|toggle)[A-Z]\w*|\bvolumeCheck\w+|\brefreshLanguageSettings\b|\bswapSelectedLanguages\b/g)) names.add(name);
+        // The launcher presses the main switches the catalog gives a button (#1580): each one the
+        // core turns sends its enable and disable.
+        if (/\bswitches\[feature\.id\]\.toggle\b/.test(source)) {
+            for (const feature of TOGGLED_SWITCHES.filter(item => item.launcher !== null)) for (const path of toggleEndpoints(feature.toggle)) sent.add(path);
+        }
     }
     for (const name of names) for (const path of endpointsOf(name)) sent.add(path);
     assert.ok(sent.size > 40, `found ${sent.size} paths: the source scan no longer matches the VR windows`);

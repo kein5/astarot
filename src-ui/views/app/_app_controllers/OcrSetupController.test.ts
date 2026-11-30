@@ -26,7 +26,7 @@ async function fixture(context: TestContext, readiness: FixtureState["readiness"
         "@logics_common": { useNotificationStatus: () => ({ showNotification_Success: (message: unknown) => events.push(["success", message]) }) },
         "@logics_configs": { useOcr: () => ({ currentOcrModelReadiness: { data: state.readiness },
             getOcrModelReadiness: () => events.push(["readiness"]) }) },
-        "@logics_main": { useMainFunction: () => ({ setOcrCapture: (on: unknown) => events.push(["chat reading", on]) }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { ocr: { set: (on: unknown) => events.push(["chat reading", on]) } } }) },
         "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs: state.jobs } }) },
         "../config_page/setting_section/setting_box/ocr/OcrModels": { OcrModels: "ocr-models" },
         "../../../logics/ocr/useOcrSetup": { ...setup, focusOcrModels: () => events.push(["focus_models"]) },

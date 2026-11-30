@@ -58,6 +58,8 @@ astarot-translation = { path = "../translation", features = ["sudachi"] }
 astarot-tts = { path = "../tts" }
 # Direct voice, the RVC worker's owner and its runtime setup.
 astarot-voice-conversion = { path = "../voice-conversion" }
+# In-app VOICEVOX (ADR-019): the worker's file name and its pipe contract.
+astarot-voicevox = { path = "../voicevox" }
 astarot-vr-overlay = { path = "../vr-overlay" }
 
 [target.'cfg(unix)'.dependencies]
