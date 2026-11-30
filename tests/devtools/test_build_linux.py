@@ -194,6 +194,8 @@ class LinuxStagingTests(unittest.TestCase):
                 (output / name).write_bytes(b'helper')
         elif names[1].endswith('build_rvc_worker.py'):
             (output / 'astarot-rvc-worker').write_bytes(b'worker')
+        elif names[1].endswith('build_voicevox_worker.py'):
+            (output / 'astarot-voicevox-worker').write_bytes(b'worker')
         elif names[1].endswith('rust_licenses.py'):
             licenses = Path(names[names.index('--output') + 1])
             licenses.mkdir(parents=True)

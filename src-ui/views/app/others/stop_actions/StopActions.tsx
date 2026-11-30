@@ -10,8 +10,8 @@ import { Button, Toggle } from "../../../kit/index.ts";
 // every settings page. Stop sends the TTS page's stop (it also clears the
 // queue). Mute is the route's mute: TTS on the external route, and the whole
 // virtual microphone (TTS and converted voice) on the managed route. It has one
-// name everywhere (voice_ui.mute_row: this button, the voice route row and the
-// hotkey); its tooltip says what it silences. Both tooltips open below the bar, on the pointer
+// name everywhere (voice_ui.mute_row: this button, the voice route row, the
+// hotkey, and the tray's control panel and menu, #1521); its tooltip says what it silences. Both tooltips open below the bar, on the pointer
 // and on keyboard focus, and their words are the buttons' accessible descriptions (kept in the
 // page while the tooltips are closed).
 // Both read their state and press through the logic (useVoiceControls.ts, #1329), as the hotkeys

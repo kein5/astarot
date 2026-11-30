@@ -16,7 +16,12 @@
 //     from a version without presets gets "all", so nothing it showed goes away (Q-15), and one
 //     with the presets of #554 gets purposes that show at least as much (★5).
 //   - Where the app is used (VR, the desktop or both) is the other axis, USAGE_ENVIRONMENT (★2).
-//   - The texts are config_page.usage_presets.items.<id>.label and .desc in en.yml and ja.yml.
+//     It chooses sections inside the pages (#1571), not the switches or the pages of the menu.
+//   - Under specific purposes, Advanced and Experimental are behind 「ほかのページ」 at the menu's
+//     foot (★4); a page that holds a setting the user turned on or changed stays in the menu
+//     (presetSurfaces.ts, ★1).
+//   - The texts are config_page.usage_presets.items.<id>.label and .desc, and
+//     config_page.usage_presets.environments.<id>.label and .desc, in en.yml and ja.yml.
 //
 // No hooks here: the settings menu, the main switches and their tests read the same helpers.
 
@@ -87,11 +92,28 @@ export const isSwitchShown = (picked: readonly string[] | null, id: string, acti
     return active || presets === null || presets.some(preset => preset.switches.includes(id));
 };
 
-// Whether a settings page is in the menu. `selected`: the page open now; it stays in the menu so
-// the user sees where they are, also when the search or a main page button opened it.
-export const isTabShown = (picked: readonly string[] | null, tab: string, selected = false): boolean => {
+// Pages behind 「ほかのページ」 at the menu's foot while specific purposes are picked (#1570, ★4):
+// Advanced and Experimental. "all" shows them in the menu, as before (the catalog marks them,
+// `tucked`, logics/catalog/settingsPages.ts).
+export const TUCKED_TABS: readonly string[] = Object.freeze(SETTINGS_PAGES.filter(page => "tucked" in page && page.tucked).map(page => page.id));
+
+// Whether specific purposes are picked: not "all", and known.
+export const isSpecificPick = (picked: readonly string[] | null): picked is readonly string[] =>
+    picked !== null && !picked.includes(ALL_PRESET_ID);
+
+// Whether a page is behind 「ほかのページ」 for the presets picked.
+export const isTabTucked = (picked: readonly string[] | null, tab: string): boolean =>
+    isSpecificPick(picked) && TUCKED_TABS.includes(tab);
+
+// Whether a settings page is in the menu. `keep`: the page stays in the menu whatever the presets:
+// the page open now (the user sees where they are, also when the search or a main page button
+// opened it), a tucked page that holds a setting the user turned on or changed (presetSurfaces.ts),
+// or one 「ほかのページ」 shows.
+export const isTabShown = (picked: readonly string[] | null, tab: string, keep = false): boolean => {
     const presets = presetsOf(picked);
-    return selected || presets === null || ALWAYS_SHOWN_TABS.includes(tab) || presets.some(preset => preset.tabs.includes(tab));
+    if (keep || presets === null) return true;
+    if (isTabTucked(picked, tab)) return false;
+    return ALWAYS_SHOWN_TABS.includes(tab) || presets.some(preset => preset.tabs.includes(tab));
 };
 
 // Picking or unpicking one preset. "all" and specific presets are mutually exclusive (#1107):
@@ -108,3 +130,5 @@ export const togglePreset = (picked: readonly string[] | null, id: string): stri
 
 export const usagePresetLabelKey = (id: string): string => `config_page.usage_presets.items.${id}.label`;
 export const usagePresetDescKey = (id: string): string => `config_page.usage_presets.items.${id}.desc`;
+export const usageEnvironmentLabelKey = (id: string): string => `config_page.usage_presets.environments.${id}.label`;
+export const usageEnvironmentDescKey = (id: string): string => `config_page.usage_presets.environments.${id}.desc`;
