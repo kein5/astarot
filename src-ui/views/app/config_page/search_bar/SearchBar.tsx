@@ -124,6 +124,8 @@ export const SearchBar = () => {
     const handleClear = () => {
         clearQuery();
         setSelectedIndex(-1);
+        /* v8 ignore else -- the clear button is drawn only with the field, so the field's ref is attached
+           when it is pressed; the ref's type allows null. */
         if (inputRef.current) {
             inputRef.current.focus();
         }
