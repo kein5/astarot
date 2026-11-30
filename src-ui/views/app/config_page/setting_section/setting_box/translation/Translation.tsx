@@ -51,6 +51,8 @@ import { CustomModelLink } from "../_components/custom_model_link/CustomModelLin
 import { SetupSection } from "../_components/setup_section/SetupSection";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { LegacyModelDownloadDialog } from "../_components/download_models/LegacyModelDownloadDialog";
+import { RecommendedBadge } from "../_components/recommended/Recommended";
+import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
 import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
 
 import {
@@ -490,10 +492,12 @@ const CTranslate2WeightType_Box = () => {
                 keep_desc: true,
             };
         }
-        // A built-in model by the download catalog's name of it (#565), not by the weight's id.
+        // A built-in model by the download catalog's name of it (#565), not by the weight's id. The
+        // built-in default is marked as recommended (#1514).
         return {
             ...item,
             label: weightLabel(item.id, translationCatalog),
+            mark: item.id === RECOMMENDED_TRANSLATION.id && <RecommendedBadge reason={RECOMMENDED_TRANSLATION.reason} />,
             desc: t(
                 non_commercial
                     ? "config_page.translation.ctranslate2_weight_type.license_non_commercial"

@@ -353,6 +353,9 @@ test("the model list names each model and shows its license, and a model the use
         ["user:mine", "My model", "config_page.translation.ctranslate2_weight_type.custom_model", undefined, true],
     ]);
     assert.ok(!("desc_tone" in list.options[2]), "a model of one's own has no warning tone");
+    // The built-in default carries the mark of the option recommended, with why (#1514); no other does.
+    assert.deepEqual(list.options.map((option: { mark?: { type: string; props: object } | false }) => option.mark ? [option.mark.type, option.mark.props] : null),
+        [["recommended-badge", { reason: { kind: "built_in" } }], null, null]);
     assert.equal(list.options[1].is_downloaded, true, "the row keeps what the backend said");
 });
 

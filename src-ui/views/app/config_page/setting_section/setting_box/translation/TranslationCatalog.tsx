@@ -17,6 +17,8 @@ import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PathField } from "../_components/path_field/PathField";
+import { RecommendedBadge } from "../_components/recommended/Recommended";
+import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
 import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { ApiForm as ApiFields, ApiItem, EngineForm as EngineFields, EngineItem, TranslationCatalog }
     from "../../../../../../logics/translation/translationCatalog";
@@ -120,15 +122,18 @@ const ShippedCard = ({ item, layout, chooseWeight, reviewWeight }: { item: Engin
     // A license that bars commercial use is a caution: amber. What the app provides carries no mark
     // of its own (DESIGN.md "Roles in settings"): the fold's title says the entries are the app's
     // (#1266 T-6).
+    // The built-in default is marked as recommended, as in the model list (#1514).
     const kind = item.non_commercial ? <Badge tone="warning">{t("translation_catalog.badge.non_commercial")}</Badge> : null;
+    const marks = weight === RECOMMENDED_TRANSLATION.id || kind ? <>
+        {weight === RECOMMENDED_TRANSLATION.id && <RecommendedBadge reason={RECOMMENDED_TRANSLATION.reason} />}{kind}</> : null;
     return <Card as="li" data-catalog-item={item.id} active={state === "in_use"} data-status={state} className={press ? cardPress.pressable : undefined}>
         <div className={styles.card_head}>
             {/* A built-in model by the download catalog's name of it (#565), not by the weight's id. */}
             <CardTitle>{name}</CardTitle>
-            {layout === "list" && kind}
+            {layout === "list" && marks}
             <CatalogState state={state}>{t(`translation_catalog.state.${state}`)}</CatalogState>
         </div>
-        {layout === "grid" && kind && <div className={styles.card_badges}>{kind}</div>}
+        {layout === "grid" && marks && <div className={styles.card_badges}>{marks}</div>}
         {press && <div className={styles.actions}>
             <Button tone={press.tone} className={cardPress.press} aria-label={press.named} onClick={press.run}>{press.label}</Button>
         </div>}
