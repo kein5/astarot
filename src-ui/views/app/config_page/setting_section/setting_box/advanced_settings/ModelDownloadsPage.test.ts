@@ -138,8 +138,9 @@ const accentBadges = (tree: unknown) => ofType(tree, kitStandIns.Badge).filter(n
 const named = (tree: unknown, name: string) => nodesIn(tree).filter(node => componentName(node) === name);
 const cards = (tree: unknown) => nodesIn(tree).filter(node => node.props?.["data-model-download"] === true);
 const cardNamed = (tree: unknown, label: string) => findIn(tree, node => node.props?.["data-model-download"] === true && node.props["aria-label"] === label, `the card ${label}`);
-// The page's own buttons, or the kit's Button of its review dialog (the kit's Dialog, D-23).
-const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => (node.type === "button" || node.type === kitStandIns.Button) && textOf(node) === words, `the button ${words}`);
+// A button by its words: every button of the page is the kit's Button, on a card (#1636 ★2), in the
+// page's form (#1667 ★1) and in its review dialog (the kit's Dialog, D-23).
+const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => node.type === kitStandIns.Button && textOf(node) === words, `the button ${words}`);
 const isDialog = (node: TreeNode) => node.type === kitStandIns.Dialog;
 const ofPart = (tree: unknown, part: unknown) => nodesIn(tree).filter(node => node.type === part);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
@@ -164,7 +165,14 @@ test("while the catalog is on its way the page says so and offers to ask again; 
     assert.equal(heading[5].type, "catalog-layout-switch");
     assert.deepEqual(texts(tree, "p"), ["model_downloads.loading"]);
     assert.equal(findIn(tree, node => node.type === "p").props["aria-busy"], "true");
-    buttonNamed(tree, "voice.retry").props.onClick();
+    // The retry is the kit's plain Button, as the form's other buttons (#1667 ★1).
+    const retry = buttonNamed(tree, "voice.retry");
+    assert.deepEqual([retry.type, retry.props.tone, retry.props.type], [kitStandIns.Button, undefined, undefined]);
+    // In a row of actions, so it keeps its own width in the section's grid.
+    const row = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button
+        && textOf(child) === "voice.retry"));
+    assert.equal(classesOf(row).length, 1, "the retry's row");
+    retry.props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/get/data/model_download_catalog"]);
 
     p.sent.length = 0;
@@ -177,7 +185,7 @@ test("while the catalog is on its way the page says so and offers to ask again; 
     p.downloads.catalog = catalogOf([]);
     tree = p.draw();
     assert.deepEqual(texts(tree, "p"), [], "the catalog is there: no loading line");
-    assert.deepEqual(texts(tree, "button"), [], "and no retry");
+    assert.deepEqual([texts(tree, kitStandIns.Button), texts(tree, "button")], [[], []], "and no retry");
     // One model asked about (the translation review): no layout buttons on the heading's line.
     assert.equal(findIn(p.draw({ only: ["x"] }), node => node.type === "catalog-heading").props.args[5], false);
 });
@@ -243,10 +251,10 @@ test("a speech output catalog asks how much memory to keep for VR, and its advic
 
     // The refresh and the memory boundary are the page's own while it reads the GPU itself.
     const refresh = buttonNamed(tree, "model_downloads.hardware_refresh");
-    assert.equal(refresh.props.disabled, false);
+    assert.deepEqual([refresh.type, refresh.props.tone, refresh.props.disabled], [kitStandIns.Button, undefined, false], "the kit's plain Button (#1667 ★1)");
     refresh.props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/run/refresh_model_download_hardware", {}]);
-    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === "button"
+    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button
         && textOf(child) === "model_downloads.hardware_refresh"));
     assert.equal(classesOf(column).length, 1, "the refresh sits in its column");
     const fold = findIn(tree, node => node.type === "fold" && node.props.summary === "model_downloads.memory_boundary_summary");
@@ -1121,10 +1129,10 @@ test("the shared GPU reading names the device, its free and total memory and whe
     assert.deepEqual(texts(shown, "p"), ["GPU0: Card · model_downloads.hardware_free: 3.00 GiB / model_downloads.hardware_total: 8.00 GiB",
         `model_downloads.hardware_measured: ${new Date(measuredAt).toLocaleTimeString("ja")}`, "model_downloads.multiple_gpus"]);
     const refresh = buttonNamed(tree, "model_downloads.hardware_refresh");
-    assert.equal(refresh.props.disabled, false);
+    assert.deepEqual([refresh.type, refresh.props.tone, refresh.props.disabled], [kitStandIns.Button, undefined, false], "the kit's plain Button (#1667 ★1)");
     refresh.props.onClick();
     assert.deepEqual(p.sent, [["/run/refresh_model_download_hardware", {}]]);
-    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === "button"));
+    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button));
     assert.equal(classesOf(column).length, 1);
     assert.equal(find(tree, node => node.props?.["aria-busy"] === "true"), null);
     const fold = findIn(tree, node => node.type === "fold");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, nodesIn } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, kitStandIns, nodesIn } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
@@ -39,8 +39,8 @@ async function form(context: TestContext, models: UserModel[], hintsOn = true) {
         render();
     };
     const submit = () => {
-        const button = find(render(), node => node.type === "button");
-        // The form's button: one that is not there fails here, as pressing it did.
+        // The form's button, the kit's Button (#1667 ★1): one that is not there fails here, as pressing it did.
+        const button = find(render(), node => node.type === kitStandIns.Button);
         assert.ok(button);
         button.props.onClick();
         render();
@@ -57,7 +57,7 @@ test("a form's problem is said under its button, in a line kept for it, so nothi
     s.submit();
     const tree = s.render();
     const nodes = nodesIn(tree);
-    const button = nodes.findIndex(node => node.type === "button"), alert = nodes.findIndex(node => node.props?.role === "alert");
+    const button = nodes.findIndex(node => node.type === kitStandIns.Button), alert = nodes.findIndex(node => node.props?.role === "alert");
     assert.ok(button >= 0 && alert > button, `the problem (${alert}) after the button (${button})`);
     assert.ok(find(slot(tree), node => node.props?.role === "alert"), "the problem in that line");
     assert.deepEqual(s.sent, [], "nothing sent without a name");
