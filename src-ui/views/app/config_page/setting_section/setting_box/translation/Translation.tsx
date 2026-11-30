@@ -51,7 +51,7 @@ import { Lead } from "../_components/lead/Lead";
 import { CustomModelLink } from "../_components/custom_model_link/CustomModelLink";
 import { SetupSection } from "../_components/setup_section/SetupSection";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
-import { LegacyModelDownloadDialog } from "../_components/download_models/LegacyModelDownloadDialog";
+import { TranslationModelReviewDialog } from "../_components/download_models/TranslationModelReviewDialog";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
 import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
 import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
@@ -438,7 +438,7 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
     };
 
     const dialogs = <>
-        {downloadReview && <LegacyModelDownloadDialog weightType={downloadReview}
+        {downloadReview && <TranslationModelReviewDialog weightType={downloadReview}
             computeDevice={currentSelectedTranslationComputeDevice?.data}
             onCancel={() => setDownloadReview(null)} />}
         {confirming && (
