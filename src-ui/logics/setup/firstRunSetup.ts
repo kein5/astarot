@@ -43,6 +43,12 @@ export const recognitionState = ({ engine, server, paths }: { engine: unknown; s
     return "needs_setup";
 };
 
+// What the recognition would need with Local (speech.cpp) chosen, while no engine is: the screen
+// that asks for an engine (TranscriptionConsentController) offers this setup in place of Local when
+// it is "needs_setup", the bundled server without its models (#1365).
+export const localRecognitionState = ({ server, paths }: { server: unknown; paths: AsrPaths }): RecognitionState =>
+    recognitionState({ engine: LOCAL_ENGINE, server, paths });
+
 // The UI language's primary subtag ("ja-JP" → "ja").
 const primary = (language: unknown): string => typeof language === "string" ? language.split(/[-_]/)[0].toLowerCase() : "";
 
