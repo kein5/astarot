@@ -136,16 +136,20 @@ test("an answer of an auth key and its URL that is not a record leaves both with
     }
 });
 
-// The downloadable weight's template makes its get and set routes twice; the one route left of each
-// reaches the weight's settings hook.
-test("the weight's get and set answers reach its settings hook", async () => {
+// The weight list takes the core's answers on its two routes only: the list of the weights on the
+// PC, and one weight that came (#1052). Its old download's routes are gone.
+test("the weight list's answers reach its settings hook, and only those", async () => {
     const s = await loadBridgeRoutes();
     const weights = settingAtom(s.stores.dynamicStoreRegistry, "Atom_CTranslate2WeightTypeStatus");
-    for (const endpoint of ["/get/data/ctranslate2_weight", "/set/data/ctranslate2_weight"]) {
+    for (const [endpoint, result] of [["/get/data/selectable_ctranslate2_weight_type_dict", { "m2m100_418M-ct2-int8": true }],
+        ["/run/downloaded_ctranslate2_weight", { weight_type: "m2m100_1.2B-ct2-int8", downloaded: true }]] as const) {
         const before = s.runtime.store.get(weights);
-        s.receiveRoutes({ endpoint, status: 200, result: [] });
+        s.receiveRoutes({ endpoint, status: 200, result });
         assert.notStrictEqual(s.runtime.store.get(weights), before, endpoint);
     }
+    const routes = new Set(s.routeTable.map(route => route.endpoint));
+    for (const endpoint of ["/get/data/ctranslate2_weight", "/set/data/ctranslate2_weight", "/run/download_ctranslate2_weight",
+        "/run/download_progress_ctranslate2_weight", "/run/pending_ctranslate2_weight"]) assert.equal(routes.has(endpoint), false, endpoint);
 });
 
 // The routes only the UI has, through their real hooks: the flow panel's traces and the realtime

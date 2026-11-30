@@ -7,43 +7,14 @@ export interface PendingValue<T = unknown> {
     data: T;
 }
 
-// One entry of a weight download list (selectable_*_type_dict).
-export interface PendingDownloadItem {
-    id: string;
-    is_pending?: boolean;
-    progress?: number | null;
-}
-
-// A download request names the weight directly or as { weight_type }.
-export type PendingDownloadRequest = string | { weight_type?: string } | null | undefined;
-
 // Recovery never invokes a success handler: pending atoms already retain the
 // last confirmed data. Only a terminal failure or process exit releases them.
 export const restorePendingValue = <V extends PendingValue>(value: V): V => value.state === "pending" ? { ...value, state: "ok" } : value;
-
-// No optimistic completion: downloaded flags stay exactly as last confirmed.
-export function restoreDownloadPending<V extends PendingValue<PendingDownloadItem[]>>(value: V, request: PendingDownloadRequest, all = false): V {
-    const id = typeof request === "object" && request !== null ? request.weight_type : request;
-    let changed = false;
-    const data = value.data.map(item => {
-        if ((all || (id !== undefined && item.id === id)) && (item.is_pending || item.progress != null)) {
-            changed = true;
-            return { ...item, is_pending: false, progress: null };
-        }
-        return item;
-    });
-    const restored = restorePendingValue(value);
-    return changed ? { ...restored, data } : restored;
-}
 
 // Which requests release which atom, and the GET that reads it again.
 export interface PendingControlSpec {
     endpoints: readonly string[];
     read?: string;
-    // Weight downloads: failures release only the refused item.
-    download?: boolean;
-    // Requests that may run side by side; a failure is not tied to the latest send.
-    parallel?: boolean;
 }
 
 // Releases the pending atom: (request, all, publish). Returns whether the atom changed or was published.
@@ -67,10 +38,10 @@ export const staticPendingControls: Readonly<Record<string, PendingControlSpec>>
 
 export function settingPendingControl(setting: SettingDefinition): PendingControlSpec {
     const name = setting.base_endpoint_name;
-    // Keep per-item progress/completion; failures identify just the refused item.
+    // A weight list is only read: which weights are on the PC.
     if (setting.logics_template_id === "weight_download_status") {
         const read = `/get/data/selectable_${name}_type_dict`;
-        return { endpoints: [`/run/download_${name}`, read], read, download: true, parallel: true };
+        return { endpoints: [read], read };
     }
     const read = `/get/data/${name}`;
     const endpoints = [read];
@@ -141,7 +112,6 @@ interface PendingControl {
     read: string | undefined;
     restore: PendingRestore;
     version: number;
-    parallel: boolean;
 }
 
 interface PendingRead {
@@ -152,12 +122,12 @@ interface PendingRead {
 
 export function createPendingRequestRecovery(): PendingRequestRecovery {
     const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>(), reads = new Map<string | undefined, PendingRead>();
-    const register: RegisterPendingControl = ({ endpoints = [], read, restore, stop = restore, parallel = false }: PendingControlRegistration) => {
+    const register: RegisterPendingControl = ({ endpoints = [], read, restore, stop = restore }: PendingControlRegistration) => {
         // RegisterPendingControl requires restore or stop, and stop falls back to restore.
         if (stop) restorers.add(stop);
         // Only a registration with restore has endpoints, so a control without it is never stored.
         if (!restore) return;
-        const control: PendingControl = { read, restore, version: 0, parallel };
+        const control: PendingControl = { read, restore, version: 0 };
         for (const endpoint of endpoints) controls.set(endpoint, control);
     };
     const beginSend = (endpoint: string) => {
@@ -167,7 +137,7 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     };
     const failSend = (endpoint: string, value: unknown, version: number | undefined) => {
         const control = controls.get(endpoint);
-        if (!control || (!control.parallel && version !== undefined && control.version !== version)) return false;
+        if (!control || (version !== undefined && control.version !== version)) return false;
         return control.restore(value, false, !endpoint.startsWith("/get/"));
     };
     const resync = (control: PendingControl, send: BackendSend) => {

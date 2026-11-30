@@ -1400,6 +1400,9 @@ config_page:
                 page:
                     label: "Saved phrases page"
                     desc: "The page added under \"Voice and reading\" in the menu, where you write the phrases and their keys."
+            talk_ai_proxy:
+                label: "Talk AI proxy conversation"
+                desc: "While you are away or busy, the talk AI answers people who speak to you in VRChat, in your own voice. Each start asks for your consent. This feature is still being tested."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
@@ -2900,8 +2903,6 @@ studio:
     setup_translation_unavailable: "The selected translation model cannot be downloaded yet."
     setup_transcription: "Local speech recognition (speech.cpp) needs a speech recognition model and a VAD model."
     setup_open_settings: "Open Speech recognition (ASR) settings"
-    setup_preparing: "Preparing the download"
-    setup_downloading: "Downloading {{progress}}%"
     setup_first_run: "Speech recognition is not ready yet. The setup can prepare it in one go."
     setup_first_run_translation: "Translation is not ready yet. The setup can prepare it."
     setup_first_run_both: "Speech recognition and translation are not ready yet. The setup can prepare them in one go."
@@ -2909,7 +2910,6 @@ studio:
     startup_label: "Starting up"
     startup_status: "Starting ASTAROT. You can use it once it is ready."
     startup_step: "Step {{step}} of {{total}}"
-    startup_download_translation: "Downloading the translation model ({{id}})"
     setup_translation_ready: "The translation model is here. Turning Translation on."
     setup_translation_resume: "When the download finishes, Translation turns on. The selected model and the microphone do not change."
     setup_other_translator: "Choose another translator"
@@ -2930,13 +2930,8 @@ studio:
     # The settings window while the main window's run of the engine has ended (#1236).
     settings_disconnected: "Engine disconnected. The settings connect again when the main window starts the engine, and cannot be changed until then."
 
-legacy_model_downloads:
-    progress_name: "{{model}} download"
-    progress_pending: "Preparing to download {{model}}."
-    progress_downloading: "Downloading {{model}}: {{progress}}%."
-    progress_finalizing: "Finishing the download of {{model}}."
-    progress_complete: "{{model}} download complete."
-    progress_stopped: "{{model}} download stopped."
+# The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
+translation_model_review:
     review_unavailable: "Model details could not be loaded. Close this dialog and try again."
     translation_not_published: "No translation model can be downloaded yet. The models for the new translation engine have not been published."
     translation_own_model: "To use a model of your own, add it with \"Add a model of your own\" in the translation catalog under Settings > Translation. The model's folder can be anywhere. You are responsible for that model's license."

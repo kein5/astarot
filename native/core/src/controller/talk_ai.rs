@@ -14,10 +14,15 @@ use std::time::Duration;
 use crate::config::{Setting, keys};
 
 mod audio;
+mod proxy;
+mod proxy_engine;
 mod screen;
 #[cfg(target_os = "linux")]
 pub use astarot_ocr_runtime::capture::portal::SharedWindowCapture;
 pub use astarot_ocr_runtime::image::BgrImage;
+pub(crate) use proxy::{OPENAI_BASE as PROXY_OPENAI_BASE, ProxySlot};
+pub(crate) use proxy::{options as proxy_options, options_default as proxy_options_default};
+pub(crate) use proxy::{valid_local_url as valid_proxy_local_url, valid_model as valid_proxy_model, valid_names as valid_proxy_names, valid_note as valid_proxy_note};
 pub use screen::{Reader as ScreenReader, ScreenFactory, open_native_screen};
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -100,6 +105,8 @@ pub(crate) fn valid_local_url(url: &str) -> bool {
 pub(super) struct Session {
     talk: Option<Arc<Talk>>,
     state: Option<Arc<Mutex<State>>>,
+    /// The last session that started was a proxy session ([`proxy`]): the status is its own.
+    proxy_last: bool,
 }
 
 struct State {
@@ -133,10 +140,21 @@ impl Session {
     }
 
     fn status(&self) -> Value {
-        self.state.as_ref().map_or_else(
-            || json!({ "session_id": null, "provider_id": null, "provider_name": null, "phase": "idle", "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null, "share_output": false, "manual_turns": false }),
-            |state| state.lock().unwrap().status(),
-        )
+        self.state.as_ref().map_or_else(|| self.idle_status(), |state| state.lock().unwrap().status())
+    }
+
+    /// The status while no talk AI session has started.
+    fn idle_status(&self) -> Value {
+        json!({ "session_id": null, "mode": null, "provider_id": null, "provider_name": null, "phase": "idle", "proxy_state": null, "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null, "share_output": false, "manual_turns": false })
+    }
+
+    /// Whether a conversation with the talk AI is open: a proxy session cannot start meanwhile.
+    fn direct_open(&self) -> bool {
+        self.talk.is_some() && self.state.as_ref().is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
+    }
+
+    fn set_proxy_last(&mut self, proxy: bool) {
+        self.proxy_last = proxy;
     }
 }
 
@@ -144,6 +162,9 @@ impl State {
     fn status(&self) -> Value {
         json!({
             "session_id": self.id,
+            // A conversation with the talk AI; a proxy session says "proxy" (#1563).
+            "mode": "direct",
+            "proxy_state": null,
             "provider_id": self.provider.id,
             "provider_name": self.provider.name,
             "phase": self.phase,
@@ -170,8 +191,19 @@ impl State {
 }
 
 impl Core {
+    /// Ends the talk AI's session, a conversation or a proxy session.
     pub(super) fn stop_talk_ai(&self) {
         self.talk_ai.lock().unwrap().stop();
+        self.stop_talk_proxy();
+    }
+
+    /// What `/get/data/talk_ai_status` answers: the session that started last.
+    fn talk_ai_status(&self) -> Value {
+        let session = self.talk_ai.lock().unwrap();
+        match self.talk_proxy_status().filter(|_| session.proxy_last) {
+            Some(status) => status,
+            None => session.status(),
+        }
     }
 }
 
@@ -187,7 +219,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if core.shutdown_requested() {
         return Reply::conflict("talk_disabled");
     }
-    if session.open() {
+    if session.open() || core.talk_proxy_open() {
         return Reply::conflict("talk_already_running");
     }
 
@@ -305,6 +337,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     };
     session.talk = Some(Arc::new(talk));
     session.state = Some(state);
+    session.set_proxy_last(false);
     ok(session.status())
 }
 
@@ -335,6 +368,10 @@ fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
 
 fn set_key(core: &Core, slot: &str, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
+    // The proxy's cloud engine uses the OpenAI key too: a new key ends its session.
+    if slot == SECRET {
+        core.stop_talk_proxy();
+    }
     if data.is_null() {
         session.stop();
         core.config().forget_secret(slot);
@@ -399,9 +436,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/talk_ai_auth_key", OPEN, |core, data| {
         set_key(core, SECRET, data)
     });
-    b.with("/get/data/talk_ai_status", OPEN, |core, _| {
-        ok(core.talk_ai.lock().unwrap().status())
-    });
+    b.with("/get/data/talk_ai_status", OPEN, |core, _| ok(core.talk_ai_status()));
     b.with("/run/check_talk_ai_local_server", OPEN, |core, _| check_local(core));
     screen::add(b);
     b.with("/set/enable/talk_ai_audio", OPEN, audio::start);
@@ -414,6 +449,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/talk_ai", OPEN, |core, data| start(core, data));
     b.with("/set/disable/talk_ai", OPEN, |core, _| {
         core.stop_talk_ai();
-        ok(core.talk_ai.lock().unwrap().status())
+        ok(core.talk_ai_status())
     });
+    proxy::add(b);
 }
