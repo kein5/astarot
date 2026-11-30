@@ -1,54 +1,34 @@
 {
-  "updated_at": "2026-11-30T11:44:11Z",
-  "commit": "7d53c501f181dc67591b2d3ff1429514745cc7fc",
-  "workflow_run_id": 46370064595,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46370064595",
-  "ui": {
-    "lines": {
-      "covered": 16772,
-      "total": 17553,
-      "pct": 95.55
-    },
-    "unit": {
-      "passed": true,
-      "files": 180,
-      "tests": 1731,
-      "failed": 0
-    },
-    "integration": {
-      "passed": true,
-      "files": 206,
-      "tests": 1565,
-      "failed": 0
-    },
-    "other": {
-      "passed": true,
-      "files": 2,
-      "tests": 32,
-      "failed": 0
-    }
-  },
+  "updated_at": "2026-11-30T13:39:54Z",
+  "commit": "d451bfdec964a68b035d1524747a93426bdec602",
+  "workflow_run_id": 46405159800,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46405159800",
+  "ui": null,
   "rust_coverage": {
-    "covered": 55954,
-    "count": 68741,
-    "pct": 81.4,
-    "measured_crates": 21
+    "covered": 57504,
+    "count": 70078,
+    "pct": 82.06,
+    "measured_crates": 22
   },
   "status": {
-    "unit_passed": true,
-    "integration_passed": true,
+    "unit_passed": false,
+    "integration_passed": false,
     "jobs": {
-      "headless (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
       "core-integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
+      "headless (windows-latest)": "failure",
+      "headless (ubuntu-latest)": "failure",
+      "integration (ubuntu-latest)": "success",
       "rust-coverage": "success",
-      "integration (ubuntu-latest)": "success"
+      "crates (ubuntu-latest)": "success",
+      "integration (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "crates (windows-latest)": "success"
     },
     "src_tauri_passed": null,
-    "reasons": []
+    "reasons": [
+      "missing UI metrics",
+      "headless (ubuntu-latest): failure",
+      "headless (windows-latest): failure"
+    ]
   }
 }
