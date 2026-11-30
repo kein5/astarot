@@ -4,7 +4,7 @@ import { test } from "vitest";
 import { createElement } from "react";
 import type { ReactNode } from "react";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, setRef, stubGlobals } from "../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, eventTarget, setRef, stubGlobals } from "../../../logics/test/hookHarness.ts";
 import * as placement from "./tooltipPlacement.ts";
 import type { TooltipProps } from "./Tooltip.tsx";
 import { styleOf } from "../../../logics/test/styleSource.ts";
@@ -214,4 +214,71 @@ test("on a page the bubble is drawn at the end of the body, where nothing around
     assert.ok(portal);
     assert.equal(portal.props.target, body);
     assert.equal(find(portal, node => node.props?.["data-slot"] === "tooltip-content")?.props.children, "words");
+});
+
+// The tooltip on a page: an icon button (no words of its own) at `own`, in a row at `row`, in a
+// window of 1200 by 800 whose text is `rem` px; its bubble measures 200 by 40.
+async function measured(context: TestContext, props: TooltipProps, { rem = "10px", own = box(500, 300, 100, 30), row = box(10, 90, 220, 60) } = {}) {
+    const runtime = hooks(), window = { ...eventTarget(), innerWidth: 1200, innerHeight: 800 }, asked: string[] = [];
+    stubGlobals(context, { window, document: { documentElement: {} }, getComputedStyle: () => ({ fontSize: rem }) });
+    const { Tooltip } = await loadModule<typeof import("./Tooltip.tsx")>(new URL("./Tooltip.tsx", import.meta.url), runtime, {
+        "react-dom": { createPortal: (node: unknown) => node }, "./tooltipPlacement.ts": placement,
+    });
+    const button = { textContent: "", childElementCount: 0, parentElement: null, querySelectorAll: () => [],
+        getBoundingClientRect: () => own, closest: (selector: string) => { asked.push(selector); return { getBoundingClientRect: () => row }; } };
+    const wrapper = { firstElementChild: button }, bubble = { getBoundingClientRect: () => ({ width: 200, height: 40 }) };
+    const content = (tree: unknown) => find(tree, node => node.props?.["data-slot"] === "tooltip-content");
+    const draw = () => runtime.render(Tooltip, props, tree => {
+        setRef(tree, wrapper);
+        const shown = content(tree);
+        if (shown) setRef(shown, bubble);
+    });
+    // Unmounted by each test while the window it listens on is still the fake one.
+    return { draw, window, asked, content: () => content(draw()), unmount: () => runtime.unmount() };
+}
+
+test("an open bubble is placed from its control's box, hidden until then, and closes when anything scrolls or the window is resized", async context => {
+    const s = await measured(context, { title: "Open settings", children: "button" });
+    s.draw().props.onMouseEnter();
+    // Drawn once to be measured, out of sight, then placed above the control a gap away.
+    assert.deepEqual(s.content()?.props.style, { left: 0, top: 0, visibility: "hidden" });
+    assert.deepEqual(s.content()?.props.style, { left: 450, top: 252 });
+    assert.deepEqual(s.window.added.map(([type]) => type), ["scroll", "resize"]);
+    for (const event of ["scroll", "resize"]) {
+        s.draw().props.onMouseEnter();
+        assert.ok(s.content());
+        // The bubble does not follow a control that moves.
+        s.window.dispatch(event);
+        assert.equal(s.content(), null, event);
+    }
+    assert.deepEqual(s.window.removed.map(([type]) => type), ["scroll", "resize", "scroll", "resize"]);
+    assert.deepEqual(s.asked, [], "no row is looked for without beside");
+    s.unmount();
+});
+
+test("the gap to the control follows the text size, and the resend button's margin brings the bubble closer", async context => {
+    const larger = await measured(context, { title: "Open settings", children: "button" }, { rem: "16px" });
+    larger.draw().props.onMouseEnter();
+    larger.draw();
+    assert.deepEqual(larger.content()?.props.style, { left: 450, top: 247.2 });
+    larger.unmount();
+    for (const [sx, top] of [[{ marginBottom: "0.2em" }, 257.6], [{ marginTop: "1em" }, 252]] as const) {
+        const s = await measured(context, { title: "Press and hold to send", children: "button", slotProps: { popper: { sx } } });
+        s.draw().props.onMouseEnter();
+        s.draw();
+        assert.deepEqual(s.content()?.props.style, { left: 450, top }, JSON.stringify(sx));
+        s.unmount();
+    }
+});
+
+test("beside a row, the bubble opens beside the row, level with its control", async context => {
+    const s = await measured(context, { title: "Open the translator list", children: "button", placement: "right", beside: ".switch_row" },
+        { own: box(20, 100, 30, 40) });
+    s.draw().props.onFocus({ target: {} });
+    s.draw();
+    // Right of the row (10 + 220 + the gap), level with the control's middle.
+    assert.deepEqual(s.content()?.props.style, { left: 238, top: 100 });
+    assert.deepEqual(s.asked, [".switch_row"]);
+    s.unmount();
+    assert.deepEqual(s.window.removed.map(([type]) => type), ["scroll", "resize"]);
 });

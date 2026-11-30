@@ -26,7 +26,7 @@ async function fixture(context: TestContext, language = "en", name = "ctranslate
     const props: DownloadButtonProps & { name: string } = { option, name, downloadStartFunction: () => assert.fail("no automatic download") };
     const render = () => { runtime.render(_DownloadButton, props); return runtime.render(_DownloadButton, props); };
     context.onTestFinished(() => runtime.unmount());
-    return { option, render, runtime, messages,
+    return { option, props, render, runtime, messages,
         progress: (tree: TreeNode) => {
             const node = find(tree, node => node.type === CircularProgress);
             return node && CircularProgress(node.props).props;
@@ -94,6 +94,39 @@ test("percent announcements are bucketed and throttled, with a trailing update a
     assert.equal(s.status(s.render()).children, finishing, "stale percentage is cancelled on phase change");
     s.option.progress = null; s.option.is_pending = false;
     assert.equal(s.status(s.render()).children, "base download stopped.");
+});
+
+// What the row offers for each model when nothing is downloading: a word that nothing is published
+// yet, the button to review the download, the default's mark, or nothing.
+test("a model's row says it cannot be downloaded yet, offers the review for its own id, and marks the default", async context => {
+    const s = await fixture(context);
+    const reviewed: string[] = [];
+    s.props.downloadStartFunction = id => { reviewed.push(id); };
+    const content = (tree: TreeNode) => tree.props.children[0];
+    s.option.download_unavailable = true;
+    let shown = content(s.render());
+    assert.deepEqual([shown.type, shown.props.className, shown.props.children], ["span", "unavailable", "Not available yet"]);
+    assert.ok(!find(s.render(), node => node.type === "button"), "no button that only opens a dead end");
+    s.option.download_unavailable = false;
+    shown = content(s.render());
+    assert.equal(shown.type, "button");
+    shown.props.onClick();
+    assert.deepEqual(reviewed, ["base"]);
+    s.option.is_downloaded = true;
+    // A downloaded model that once had nothing published is not marked unavailable.
+    s.option.download_unavailable = true;
+    assert.equal(content(s.render()), null);
+    s.option.is_default = true;
+    shown = content(s.render());
+    assert.deepEqual([shown.props.className, shown.props.children], ["default_badge", "Default"]);
+});
+
+test("a model without a label is named by its id while it downloads", async context => {
+    const s = await fixture(context);
+    s.option.label = undefined;
+    s.option.id = "small";
+    s.option.progress = 10;
+    assert.equal(s.progress(s.render())?.["aria-label"], "small download");
 });
 
 test("an already installed model stays quiet; unmount cancels pending announcements", async context => {

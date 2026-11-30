@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { readFile } from "node:fs/promises";
-import { hooks, loadModule, find, unchecked, findIn, windowState, nodesIn, treeNode, setRef, draw } from "../../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, findIn, windowState, nodesIn, treeNode, setRef, draw, componentName } from "../../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../../logics/test/hookHarness.ts";
 import { applyRealtimeCaption } from "../../../../../../../logics/transcription/realtimeCaptionState.ts";
 import { encodeLogUpdate, decodeLogUpdate } from "../../../../../../../logics/common/vrPanelWire.ts";
@@ -377,4 +377,31 @@ test("closing the naming form gives the focus back to the speakers' button", asy
     assert.equal(find(tree, node => node.type === speakerNames.SpeakerNamesEditor), null);
     assert.equal(findIn(tree, node => node.type === "button").props["aria-expanded"], false);
     assert.deepEqual(focused, ["who"]);
+});
+
+test("a system row, a chat read from the screen and a translated row each say what they are and draw their words their own way", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const original = { original: { message: "こんにちは", transliteration: [] }, translations: [] };
+    const translated = { ...original, translations: [{ message: "Hello", transliteration: [] }] };
+    const draw = (props: object): TreeNode => runtime.render(MessageContainer.type, rowProps({ id: "row", status: "ok", created_at: "12:00",
+        messages: original, ...props }));
+    const label = (tree: TreeNode) => findIn(tree, node => typeof node.props?.children === "string" && node.props.children.startsWith("main_page.message_log."));
+    const body = (tree: TreeNode): TreeNode => findIn(tree, node => typeof node.props?.className === "string" && node.props.className.startsWith("message_box")).props.children;
+
+    // A message from the app itself: its words as they are, in the system row's look.
+    const system = draw({ category: "system", messages: translated });
+    assert.equal(system.props.className, "container system_message");
+    assert.equal(label(system).props.children, "main_page.message_log.system");
+    assert.deepEqual([body(system).type, body(system).props], ["p", { className: "message_main_system", children: "こんにちは" }]);
+    // A chat read from the screen (OCR) says where it came from, in a label of its own look.
+    const ocr = draw({ category: "received", source: "ocr" });
+    assert.equal(ocr.props.className, "container received_message");
+    assert.deepEqual([label(ocr).props.children, /ocr_category/.test(label(ocr).props.className)], ["main_page.message_log.received_ocr", true]);
+    assert.deepEqual([componentName(body(ocr)), body(ocr).props.messages], ["OriginalMessage", original]);
+    const heardRow = draw({ category: "received" });
+    assert.deepEqual([label(heardRow).props.children, /ocr_category/.test(label(heardRow).props.className)], ["main_page.message_log.received", false]);
+    // A row with a translation shows the original as the second line and the translations under it.
+    const withTranslation = draw({ category: "received", messages: translated });
+    assert.deepEqual([componentName(body(withTranslation)), body(withTranslation).props.messages], ["WithTranslatedMessages", translated]);
 });

@@ -22,12 +22,12 @@ const sources = readdirSync(settingBox, { recursive: true, encoding: "utf8" })
     .filter(path => /\.(jsx|tsx)$/.test(path) && !/\.test\./.test(path))
     .map(path => ({ path: path.replaceAll("\\", "/"), text: readFileSync(new URL(path.replaceAll("\\", "/"), settingBox), "utf8") }));
 
-const load = (runtime: HookRuntime, language: Language, opened: string[] = []) =>
+const load = (runtime: HookRuntime, language: Language, opened: string[] = [], revealed: unknown[] = []) =>
     loadModule<typeof import("./PagePointer.tsx")>(new URL("./PagePointer.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: translator(language) }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (id: string) => opened.push(id) }) },
         "../form_row/FormRow": { FormRow: (props: unknown) => ({ type: "row", props }) },
-        "../../../../../../../logics/configs/revealSetting.ts": { revealSetting() {} },
+        "../../../../../../../logics/configs/revealSetting.ts": { revealSetting: (request: unknown) => { revealed.push(request); } },
         "../../../../sidebar_section/SidebarSection.tsx": { TabIcon: (props: unknown) => ({ type: "tab-icon", props }) },
     });
 
@@ -88,6 +88,20 @@ test("the button leads with the page's menu icon, hidden from screen readers, an
     assert.equal(words.props.children, "Choose the output on the Text to speech (TTS) page");
     button.props.onClick();
     assert.deepEqual(opened, ["tts"]);
+});
+
+test("a button with a target opens its page on that setting, and keeps the default look beside a class it is given", async () => {
+    const runtime = hooks(), opened: string[] = [], revealed: unknown[] = [];
+    const { PageLinkButton, PagePointer } = await load(runtime, "en", opened, revealed);
+    const button = runtime.render(PageLinkButton, { tab: "device", target: "mic_device", className: "wide" });
+    assert.equal(button.props.className, "open_page wide");
+    button.props.onClick();
+    assert.deepEqual([opened, revealed], [["device"], [{ setting_id: "mic_device" }]]);
+    assert.equal(runtime.render(PageLinkButton, { tab: "device" }).props.className, "open_page");
+    // The row: a group FormRow whose description stays open, holding the button for that page.
+    const row = PagePointer({ label: "Microphone", description: "Set on the Device page.", tab: "device", action: "Change the microphone" });
+    assert.deepEqual([row.props.group, row.props.fold, row.props.label, row.props.description], [true, false, "Microphone", "Set on the Device page."]);
+    assert.deepEqual([row.props.children.type, row.props.children.props], [PageLinkButton, { tab: "device", action: "Change the microphone", target: null }]);
 });
 
 test("no settings page opens another page except through the button that names it", () => {
