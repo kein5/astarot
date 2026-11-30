@@ -1,14 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useI18n } from "@useI18n";
 import { companionBridge, type CompanionBridge } from "../../logics/companion/bridge.ts";
-import { actionFor, MAIN_SCREEN_ORDER, onCount, panelState, switchLabelKey, type CompanionStatus, type PhraseButton, type Switch as SwitchState } from "../../logics/companion/status.ts";
+import {
+    actionFor, MAIN_SCREEN_ORDER, NO_VOICE, onCount, panelState, switchLabelKey, type CompanionStatus, type PhraseButton, type Switch as SwitchState,
+    type VoiceAction, type VoiceState,
+} from "../../logics/companion/status.ts";
 import { savedPhraseNumber } from "../../logics/savedPhrases/savedPhrases.ts";
 import { applyThemeTokens, themeSetting, themeTokens } from "../../logics/theme/themes.ts";
 import { startupTheme } from "../../logics/theme/startupTheme.ts";
 import { on, useTauriListeners } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
-import { Button, Switch } from "../kit/index.ts";
+import { Button, Switch, Toggle } from "../kit/index.ts";
 import { TalkAiStrip } from "./TalkAiStrip.tsx";
 
 // The tray companion's control panel (Issue #355), there in every run: the main
@@ -16,7 +19,10 @@ import { TalkAiStrip } from "./TalkAiStrip.tsx";
 // the handle beside the captions, and under them the saved phrases with words in them (#445). The
 // hidden main window owns the state; this page only shows it and asks. A switch the main window
 // cannot turn on brings it forward to say why or to set it up (CompanionController), as the
-// hexagram's labels do. A phrase goes out as text typed in the main window does.
+// hexagram's labels do. A phrase goes out as text typed in the main window does. At its top are the
+// top bar's Stop speech and Mute, so that the voice can be silenced from the tray at once (#1521).
+// At its foot, a row that opens the main window or the settings, and a row that leaves: closing
+// only the panel, or quitting the app as the tray menu's Quit does (#1538).
 export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: CompanionBridge }) => {
     const { t, i18n } = useI18n();
     const [status, setStatus] = useState<CompanionStatus | null>(null);
@@ -63,6 +69,7 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                     {t(`companion.state_${state}`, { count: onCount(status) })}
                 </p>
             </header>
+            <VoiceActions voice={status?.voice ?? NO_VOICE} ready={ready} ask={ask} />
             {/* While a Talk AI conversation is open: what it sends, and how to end it (#1501). */}
             <TalkAiStrip talk={status?.talk_ai} ask={ask} />
             <div className={styles.body}>
@@ -84,8 +91,40 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                 <Button size="compact" onClick={() => ask("open_main")}>{t("companion.open_main")}</Button>
                 <Button size="compact" onClick={() => ask("open_settings")}>{t("companion.open_settings")}</Button>
                 <Button size="compact" onClick={() => bridge.hide().catch(() => {})}>{t("companion.close")}</Button>
+                <Button size="compact" onClick={() => ask("quit")}>{t("companion.quit")}</Button>
             </footer>
         </main>
+    );
+};
+
+// The top bar's Stop speech and Mute (#1521; StopActions.tsx), under the same names, pressing the
+// main window's own presses. Stop speech is offered while there is speech to stop, and says what a
+// press is doing; otherwise it stays in place, aria-disabled, and says when it can be pressed. Mute
+// shows the route's mute as the core reports it, pressed and with "Muted" while muted; pressed
+// again it asks to unmute, which waits for the route to be ready.
+const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean; ask: (action: VoiceAction) => unknown }) => {
+    const { t } = useI18n();
+    const idleId = useId();
+    const canStop = ready && voice.stop_offered && voice.stop_phase === "idle";
+    const stop = voice.stop_phase === "stopping" ? t("voice_ui.topbar_stopping")
+        : voice.stop_phase === "stopped" ? t("voice_ui.topbar_stopped") : t("voice_ui.topbar_stop");
+    const mute = t("voice_ui.mute_row");
+    return (
+        <div className={styles.voice} role="group" aria-label={t("voice_ui.stop_actions")} data-companion-voice>
+            <Button tone="danger" size="compact" className={styles.voiceButton} aria-disabled={!canStop || undefined}
+                aria-busy={voice.stop_phase === "stopping" || undefined} aria-describedby={voice.stop_offered ? undefined : idleId}
+                onClick={() => { if (canStop) ask("stop_speech"); }}>
+                {stop}
+                <span id={idleId} hidden>{t("voice_ui.topbar_stop_idle")}</span>
+            </Button>
+            {/* The press is the reported state's: the kit's Toggle draws it and keeps none of its own. */}
+            <Toggle tone="warning" size="compact" className={styles.voiceButton} pressed={voice.muted}
+                aria-pressed={voice.mute_known ? voice.muted : undefined} aria-label={mute}
+                disabled={!ready || (voice.muted && voice.resume_blocked)} onClick={() => ask(voice.muted ? "unmute" : "mute")}>
+                <span aria-hidden="true">{mute}</span>
+                {voice.muted && <span className={styles.mutedBadge} aria-hidden="true">{t("voice_ui.topbar_muted")}</span>}
+            </Toggle>
+        </div>
     );
 };
 

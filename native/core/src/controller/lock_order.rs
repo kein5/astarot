@@ -32,7 +32,7 @@ pub(crate) enum Level {
     Credentials,
     /// The language and engine settings change together (`Core::language_lock`).
     Language,
-    /// The VR windows' saved positions (`Core::vr_window_lock`).
+    /// The VR windows' saved settings (`Core::vr_window_lock`).
     VrWindows,
 }
 
