@@ -217,6 +217,7 @@ The shape shared by sent messages, microphone and speaker recognition results, a
 - On a communication failure, a 400, 404, 423 or 500 response, or a stop of the backend, the matching sending rows become `status: "failed"`, keep their text and show "Send unconfirmed". They are not resent automatically. If the error response has no ID, all sending rows are affected. If a 200 with the ID arrives after that, that row's state, its original text with readings, and its translations are updated.
 - Each output failure is also reported in a separate 400 notification, `/run/message_output_error`. `result.data` is `{id, source, output, error_code}`, with `id` set to `null` for input without one. `source` is one of `chat`, `mic`, `speaker` and `ocr`, and `output` is one of `osc`, `overlay_small`, `overlay_large`, `clipboard`, `ui`, `websocket`, `logger`, `history` and `tts`. The message text and exception details are not included. Some outputs fail after the ordinary notification to the UI, so failure notices from every input source go through this path. The sent row is not marked as failed; a warning is shown for each output.
 - The microphone arrives on `/run/transcription_send_mic_message`, the speaker on `/run/transcription_receive_speaker_message`, and OCR on `/run/transcription_ocr_message`.
+- "Sent" only means that a message left: VRChat does not answer. The main window notes on each of your own rows, when it first sees it settled as `ok` (and not kept back by `vrchat_off`), the VRChat presence it knows then (`/get/data/vrchat_osc_presence`, asked every 5 seconds while the log has rows; the row's `vrchat_presence`, a field of the UI alone). A row noted `not_found` shows "VRChat not found" in the warning color instead of "Sent", typed and from the microphone alike; a later answer does not change it. While the presence is `not_found` and the log has rows, the step that turns OSC on in VRChat stands above the log (#1515). The VR UI shows the rows it mirrors in the same way and does not ask itself.
 
 ### Realtime captions and delivery outcomes
 
@@ -248,7 +249,7 @@ Each non-empty `final` that was shown gets one outcome notification. Its `revisi
 
 | `outcome` | `reason` | Row state and meaning |
 |---|---|---|
-| `delivered` | `null` | `status: "ok"`. The applicable output processing finished, or the result was delivered to at least one output before an interruption. "Sent" for the microphone, "Received" for the speaker. It does not mean delivery to every output, confirmation of receipt in VRChat, or the end of TTS playback |
+| `delivered` | `null` | `status: "ok"`. The applicable output processing finished, or the result was delivered to at least one output before an interruption. "Sent" for the microphone ("VRChat not found" when VRChat was not found, see above), "Received" for the speaker. It does not mean delivery to every output, confirmation of receipt in VRChat, or the end of TTS playback |
 | `delivered` | `vrchat_off` | `status: "ok"`. Microphone rows only. Not sent to the chatbox because "Send message to VRChat" is off. The other outputs happened. Shows "Not sent to VRChat (off in settings)" without the warning color |
 | `not_delivered` | `expired`, `revoked`, `superseded`, `filtered` | `status: "not_sent"`. Before any output success was recorded, delivery was skipped because of the 2-second deadline, the invalidation of the delivery generation or session, the ordering control of the chatbox, or the word filter. Kept apart from processing failures |
 | `failed` | `processing_failed`, `queue_full` | `status: "failed"`. An exception or a VRAM shortage in the processing itself, or the queue of final results was full. The text stays |
@@ -374,7 +375,7 @@ From 0.7.0, the Windows installer moves the default install folder of 0.5.0 and 
 
 - The previous install folder is read from `HKCU\Software\kein5\ASTAROT`, or if that is absent, from `HKCU\Software\kein5\VRCT-VOX` of 0.6.x and earlier. For the entry in the apps list too, `Uninstall\VRCT-VOX` is read when `Uninstall\ASTAROT` is absent. `Installer Language` in the old key is copied when the new key does not have it.
 - The folder is moved only when the previous install folder is `%LOCALAPPDATA%\VRCT-VOX`. Differences in case, a trailing `\` and 8.3 short names count as the same folder. Other locations the user chose are not moved, even if they are named `VRCT-VOX`. Installs made new from 0.5.1 on are already in `%LOCALAPPDATA%\ASTAROT`, so only the keys move. The installer shows the destination of the move on its install folder page. If another folder is chosen there, or a folder is given with `/D=`, nothing is moved and the app is installed into that folder.
-- The update itself happens in the original location, as before. Before it, the installer stops the main executable and helper programs running from the install folder (`vrct-vox.exe`, `astarot.exe`, `vrct-rvc-worker.exe`, `astarot-rvc-worker.exe`, the sidecar up to 0.4) and cleans up the working folder of the previous update (`.upd`). The speech.cpp servers (`speech.exe`, `llama-server.exe`) are not stopped by name, because other programs use the same names. The app puts them in a job object, so they end when the app ends.
+- The update itself happens in the original location, as before. Before it, the installer stops the main executable and helper programs running from the install folder (`vrct-vox.exe`, `astarot.exe`, `vrct-rvc-worker.exe`, `astarot-rvc-worker.exe`, `astarot-voicevox-worker.exe`, the sidecar up to 0.4) and cleans up the working folder of the previous update (`.upd`). The speech.cpp servers (`speech.exe`, `llama-server.exe`) are not stopped by name, because other programs use the same names. The app puts them in a job object, so they end when the app ends.
 - Once all the new files are in place, the folder is moved by renaming it. This is only a rename within the same drive; nothing is copied and then deleted. If a folder that is not empty exists at the destination, or the rename fails (such as when another program has a file open; the installer tries 10 times, every 0.5 seconds), the installer finishes in the original location without moving. The next update tries again. An empty folder at the destination is replaced.
 - Before the rename, `installer_moved_from.txt` is placed in the folder being moved. It contains the old folder's path, written in UTF-16 with a byte order mark. The file moves with the folder. If the rename fails, it is deleted.
 - After the move, the installer repoints the desktop and Start menu shortcuts that remain to the new location. Shortcuts the user deleted are not created again. Items pinned to the taskbar or Start are not changed (a program cannot pin them again).
@@ -781,6 +782,7 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 - 通信失敗、400・404・423・500の応答、バックエンドの停止では、該当する送信中の行を`status: "failed"`にし、本文を残して「送信を確認できません」と表示する。自動では再送しない。エラー応答にIDがない場合は送信中の全行を対象にする。その後にID付きの200が届けば、その行の状態、読みを含む原文と訳を更新する。
 - 各出力の失敗は、別の400通知`/run/message_output_error`でも知らせる。`result.data`は`{id, source, output, error_code}`で、`id`がない入力では`null`。`source`は`chat`・`mic`・`speaker`・`ocr`、`output`は`osc`・`overlay_small`・`overlay_large`・`clipboard`・`ui`・`websocket`・`logger`・`history`・`tts`のいずれか。本文や例外の詳細は入れない。UIへの通常通知の後に失敗する出力もあるため、全入力元の失敗通知をこの経路で扱う。送信行を失敗扱いにせず、出力先ごとに警告を表示する。
 - マイクは`/run/transcription_send_mic_message`、スピーカーは`/run/transcription_receive_speaker_message`、OCRは`/run/transcription_ocr_message`で届く。
+- 「送信」はメッセージが出たことだけを意味し、VRChatは応答しない。メインのウィンドウは、自分の行が`ok`に決まった（`vrchat_off`で止めたものを除く）のを最初に見たときに、そのとき分かっているVRChatの有無（`/get/data/vrchat_osc_presence`。ログに行がある間は5秒ごとに尋ねる）を行に記録する（UIだけの項目`vrchat_presence`）。`not_found`と記録した行は、入力欄でもマイクでも、「送信」の代わりに「VRChatが見つかりません」を警告の色で出す。あとの応答では変えない。有無が`not_found`でログに行がある間は、VRChatでOSCを有効にする手順をログの上に出す（#1515）。VR UIは映した行を同じように出し、自分では尋ねない。
 
 ### リアルタイム字幕と配送結果
 
@@ -812,7 +814,7 @@ HTTPでプライベートLANやリンクローカルのアドレスへ接続す�
 
 | `outcome` | `reason` | 行の状態と意味 |
 |---|---|---|
-| `delivered` | `null` | `status: "ok"`。適用対象の出力処理を終えた、または中断前に少なくとも1つの出力先へ配送した。マイクは「送信」、スピーカーは「受信」。全出力先への配送、VRChatでの受信確認、TTSの再生完了は意味しない |
+| `delivered` | `null` | `status: "ok"`。適用対象の出力処理を終えた、または中断前に少なくとも1つの出力先へ配送した。マイクは「送信」（VRChatが見つからなかったときは「VRChatが見つかりません」。上を参照）、スピーカーは「受信」。全出力先への配送、VRChatでの受信確認、TTSの再生完了は意味しない |
 | `delivered` | `vrchat_off` | `status: "ok"`。マイクの行だけ。「VRChatにメッセージを送信する」がオフのため、チャットボックスへは送らなかった。ほかの出力は行った。「VRChatには未送信（設定でオフ）」と表示し、警告の色は使わない |
 | `not_delivered` | `expired`・`revoked`・`superseded`・`filtered` | `status: "not_sent"`。出力の成功を記録する前に、2秒の期限切れ、配送世代やセッションの失効、チャットボックスの順序制御、ワードフィルターで配送を省略した。処理失敗とは区別する |
 | `failed` | `processing_failed`・`queue_full` | `status: "failed"`。処理自体の例外・VRAM不足、または確定結果の待ち行列が満杯。本文を残す |
@@ -938,7 +940,7 @@ WindowsとLinuxの開発ビルドは、これまでどおり実行ファイル�
 
 - 前のインストール先は`HKCU\Software\kein5\ASTAROT`から読み、なければ0.6.xまでの`HKCU\Software\kein5\VRCT-VOX`から読む。アプリの一覧の項目も、`Uninstall\ASTAROT`がなければ`Uninstall\VRCT-VOX`を読む。旧のキーにある`Installer Language`は、新しいキーになければ写す。
 - 移すのは、前のインストール先が`%LOCALAPPDATA%\VRCT-VOX`のときだけである。大文字と小文字の違い、末尾の`\`、8.3形式の短い名前は同じフォルダーとして扱う。利用者が選んだほかの場所は、名前が`VRCT-VOX`でも動かさない。0.5.1以降に新しく入れた環境はすでに`%LOCALAPPDATA%\ASTAROT`にあるので、キーだけを移す。インストーラーの画面では、インストール先のページに移す先を出す。そこで別のフォルダーを選んだときと、`/D=`でフォルダーを指定したときは移さず、そのフォルダーに入れる。
-- 更新は元の場所でこれまでどおりに行う。その前に、インストール先から動いている本体と補助プログラム（`vrct-vox.exe`、`astarot.exe`、`vrct-rvc-worker.exe`、`astarot-rvc-worker.exe`、0.4までのサイドカー）を止め、前の更新の作業フォルダー（`.upd`）を片付ける。speech.cppのサーバー（`speech.exe`、`llama-server.exe`）はほかのプログラムも使う名前なので名前では止めない。アプリがジョブオブジェクトに入れているので、アプリが終わると一緒に終わる。
+- 更新は元の場所でこれまでどおりに行う。その前に、インストール先から動いている本体と補助プログラム（`vrct-vox.exe`、`astarot.exe`、`vrct-rvc-worker.exe`、`astarot-rvc-worker.exe`、`astarot-voicevox-worker.exe`、0.4までのサイドカー）を止め、前の更新の作業フォルダー（`.upd`）を片付ける。speech.cppのサーバー（`speech.exe`、`llama-server.exe`）はほかのプログラムも使う名前なので名前では止めない。アプリがジョブオブジェクトに入れているので、アプリが終わると一緒に終わる。
 - 新しいファイルがそろってから、フォルダーの名前を変えて移す。同じドライブの中で名前を変えるだけで、写してから消すことはしない。移す先にフォルダーがあって空でないとき、名前を変えられないとき（ほかのプログラムがファイルを開いているなど。0.5秒おきに10回試す）は、移さずに元の場所で終える。次の更新でまた試す。空のフォルダーは置き換える。
 - 名前を変える前に、移すフォルダーへ`installer_moved_from.txt`を置く。中身は旧のフォルダーのパスで、バイト順マークの付いたUTF-16で書く。ファイルはフォルダーと一緒に移る。名前を変えられなかったときは消す。
 - 移したあと、インストーラーはデスクトップとスタートメニューのショートカットのうち残っているものを新しい場所に付け替える。利用者が消したショートカットは作り直さない。タスクバーやスタートにピン留めした項目は変えない（プログラムからはピン留めし直せない）。

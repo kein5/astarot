@@ -6,7 +6,7 @@ route: transcription
 
 Turns your voice and other players' voices into text. The settings are under Settings → "Speech recognition (ASR)".
 
-What you and others say appears as text in the conversation log on the main screen, and in the VR subtitle overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
+What you and others say appears as text in the conversation log on the main screen, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
 
 ## What you need
 
@@ -43,7 +43,7 @@ With the bundled server, microphone captions and game audio captions can use dif
    ![The "ASR + VAD" section of "Models and servers" in Settings → Speech recognition (ASR)](/screenshots/en/asr-models.webp)
 
 2. Under "Realtime captions" in "More settings" on the same page, choose which sound to turn into text. Your choice is saved at once.
-   - "Microphone captions" transcribe the microphone chosen under "Microphone input". At first it follows the system's default input.
+   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it follows the system's default input.
    - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too.
 
    ![Settings → Speech recognition (ASR)](/screenshots/en/transcription.webp)
@@ -80,7 +80,7 @@ To use it, download and apply the diarization model under "Models and servers" �
 - Each time you turn on "Listening", the letters are handed out again, so "Speaker A" may not be the same person as last time.
 - Each caption takes about 0.3 seconds longer to be finalized (measured on an RTX 3060 Ti).
 - A GPU is needed. A CPU alone cannot keep up, so while the server runs on the CPU, speakers are not told apart even with the model.
-- Microphone captions do not tell speakers apart.
+- Mic input captions do not tell speakers apart.
 
 #### Name the speakers
 
