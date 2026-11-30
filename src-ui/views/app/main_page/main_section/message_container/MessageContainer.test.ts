@@ -50,6 +50,7 @@ async function column(context: TestContext) {
         "@logics_main": { useMessageInputBoxRatio: () => ({ currentMessageInputBoxRatio: ratio,
             asyncSetMessageInputBoxRatio: (value: number) => { saved.push(value); } }) },
         "@logics_common": { MessageActionsProvider: "provider" },
+        "../../../others/vrchat_presence/VrchatLogLine": { VrchatLogLine: "vrchat-line" },
     });
     const byClass = (name: string) => (node: TreeNode) => node.props?.className === name;
     const render = () => runtime.render(MessageContainer.type, {}, tree => {
