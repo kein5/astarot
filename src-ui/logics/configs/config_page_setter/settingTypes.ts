@@ -16,7 +16,7 @@ import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "UsageEnvironment" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -241,6 +241,8 @@ export interface SettingValues {
     // Others
     EnableAutoClearMessageInputBox: boolean;
     EnableCheckSoftwareUpdates: boolean;
+    // The update channel (#466): "stable" or "beta".
+    ReleaseChannel: string;
     EnableSendOnlyTranslatedMessages: boolean;
     EnableAutoExportMessageLogs: boolean;
     // "found", "not_found" or "unknown"; null until asked.
@@ -287,7 +289,6 @@ export interface SettingValues {
 
     // ExperimentalFeatures
     ExperimentalFeatures: ExperimentalFeatureValues;
-    ReleaseChannel: string;
 
     // TalkAi (#388): the service to talk with, the local server's address, and how the screen is sent.
     TalkAiProvider: string;
@@ -302,6 +303,9 @@ export interface SettingValues {
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;
+    // UsageEnvironment (#1569): where the app is used, "vr", "desktop" or "both"; null until the
+    // backend answers.
+    UsageEnvironment: string | null;
 
     // SavedPhrases (#445): every slot's phrase, "" for a slot without one.
     SavedPhrases: SavedPhrases;
