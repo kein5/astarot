@@ -17,8 +17,9 @@ import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMen
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
 import { logDirectoryErrorKey, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
-import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
+import { useSaveMachine } from "../../../../../../logics/configs/useSaveMachine.ts";
+import { saveFailureText } from "../../../../../../logics/configs/saveMachine.ts";
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
@@ -224,7 +225,9 @@ const OscQueryContainer = () => {
 // Conversation log folder (#1096, #1115, #1118): editable path, native folder picker, reset to
 // default, and open-folder action. Auto-saves on Enter, blur, folder pick, and reset (#1111);
 // invalid paths are never saved and show an inline validation message explaining what is wrong
-// and what value is acceptable.
+// and what value is acceptable. Its save is the forms' save machine (saveMachine.ts, #1332): one
+// save at a time, an answer to an older one changes nothing, and a save not answered in time says
+// so and leaves the row free to be edited and saved again. A refusal is said under the row only.
 export const LogDestinationContainer = () => {
     const { t } = useI18n();
     const { currentPathLogs, setPathLogs } = useAdvancedSettings();
@@ -235,24 +238,42 @@ export const LogDestinationContainer = () => {
     const savedPath = typeof currentPathLogs.data?.path === "string" ? currentPathLogs.data.path : "";
     const backendError = typeof currentPathLogs.data?.error_code === "string" ? currentPathLogs.data.error_code : null;
     const [edited, setEdited] = useState<string | null>(null);
+    // A path the check refused before sending it, or the folder picker's failure, by its code.
     const [localError, setLocalError] = useState<string | null>(null);
     const [picking, setPicking] = useState(false);
+    const { machine, tracker } = useSaveMachine<string | null>();
 
-    const busy = currentPathLogs.state === "pending" || picking;
+    const busy = currentPathLogs.state === "pending" || picking || machine.request !== null;
     const shownPath = edited ?? savedPath;
-    const activeError = localError ?? (edited === null ? backendError : null);
     const label = t("config_page.others.auto_export_message_logs.destination_label");
+    // What the row says under it: the check's or the core's code in the row's words, a save not
+    // sent or not answered in time as every field says it, or the saved folder's own problem.
+    const failure = machine.failure;
+    const activeError = localError ? t(logDirectoryErrorKey(localError))
+        : failure?.reason === "refused" ? t(logDirectoryErrorKey(errorCodeOf(failure.result) ?? "log_directory_invalid"))
+        : failure ? saveFailureText(t, failure)
+        : edited === null && backendError ? t(logDirectoryErrorKey(backendError)) : null;
 
-    const submitPath = async (nextPath: string) => {
-        const response = await setPathLogs(nextPath, AWAIT_ANSWER);
-        const reply = answerOf(response);
-        if (reply?.status === 200) {
-            setEdited(null);
-            setLocalError(null);
-            return;
+    // A refused path stays in the field to be fixed (a typed or picked one; null, the default, does not).
+    const save = async (path: string | null) => {
+        if (tracker.get().request) return;
+        setLocalError(null);
+        const id = tracker.sent(path);
+        const answering = () => tracker.get().request?.id === id || tracker.get().late?.id === id;
+        try {
+            const response = await setPathLogs(path, INLINE);
+            if (!answering()) return;
+            const reply = answerOf(response);
+            if (reply?.status === 200) {
+                setEdited(null);
+                tracker.answered(id, true);
+                return;
+            }
+            if (path !== null) setEdited(path);
+            tracker.answered(id, false, reply?.result);
+        } catch {
+            tracker.unsent(id);
         }
-        setEdited(nextPath);
-        setLocalError(errorCodeOf(reply?.result) ?? "log_directory_invalid");
     };
 
     const commitEdited = async (draft: string | null) => {
@@ -268,7 +289,7 @@ export const LogDestinationContainer = () => {
             setLocalError(checked.error_code);
             return;
         }
-        await submitPath(checked.path);
+        await save(checked.path);
     };
 
     const chooseFolder = async () => {
@@ -285,7 +306,7 @@ export const LogDestinationContainer = () => {
                 return;
             }
             if (picked.path !== null) {
-                await submitPath(picked.path);
+                await save(picked.path);
             }
         } finally {
             setPicking(false);
@@ -294,20 +315,14 @@ export const LogDestinationContainer = () => {
 
     const resetFolder = async () => {
         if (busy) return;
-        const response = await setPathLogs(null, AWAIT_ANSWER);
-        const reply = answerOf(response);
-        if (reply?.status === 200) {
-            setEdited(null);
-            setLocalError(null);
-            return;
-        }
-        setLocalError(errorCodeOf(reply?.result) ?? "log_directory_invalid");
+        await save(null);
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
         if (event.key === "Escape") {
             setEdited(null);
             setLocalError(null);
+            tracker.reset();
         }
     };
 
@@ -338,6 +353,7 @@ export const LogDestinationContainer = () => {
                     onChange={event => {
                         setEdited(event.target.value);
                         if (localError) setLocalError(null);
+                        tracker.edited();
                     }}
                     onEnterPressed={() => commitEdited(edited)}
                     onKeyDown={handleKeyDown}
@@ -369,7 +385,7 @@ export const LogDestinationContainer = () => {
                 </div>
                 {activeError && (
                     <p id={errorId} role="alert" className={styles.log_destination_error}>
-                        {t(logDirectoryErrorKey(activeError))}
+                        {activeError}
                     </p>
                 )}
             </div>
@@ -518,23 +534,15 @@ const WebsocketTlsContainer = () => {
     const { t } = useI18n();
     const { currentWebsocketTls, setWebsocketTls } = useAdvancedSettings();
     const [error, updateError] = useState<string | null>(null);
-    // What is wrong with the pair, said under it (#1111): a refused check, or the core's refusal.
+    // What is wrong with the pair before it is sent, said under it (#1111): a refused check, or the
+    // file picker's failure. The core's refusal is the form's failed save (saveMachine.ts).
     const [problem, setProblem] = useState<string | null>(null);
     const saved = useMemo<TlsPaths>(() => ({
         cert_file: currentWebsocketTls.data?.cert_file ?? "", key_file: currentWebsocketTls.data?.key_file ?? "",
     }), [currentWebsocketTls.data]);
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
-    const write = async (value: DraftWriteValue<TlsPaths>) => {
-        // The refusal of this save is said under the pair, not as a notice too (#1328).
-        const response = await setWebsocketTls(value, INLINE);
-        const answer = answerOf(response);
-        if (answer?.status !== 200) {
-            const code = errorCodeOf(answer?.result);
-            updateError(code || "save_unconfirmed");
-            setProblem(resolveErrorText(t, code, "setting"));
-        }
-        return response;
-    };
+    // The refusal of this save is said under the pair, not as a notice too (#1328).
+    const write = (value: DraftWriteValue<TlsPaths>) => setWebsocketTls(value, INLINE);
     // Saves by itself as a pair (#1111, decided 3): when focus leaves the pair (both fields and
     // their pickers, #1231), or on Enter, once both paths are given or both are empty. The core
     // takes the two only together.
@@ -578,7 +586,7 @@ const WebsocketTlsContainer = () => {
     return <div className={styles.field_group} ref={element => { group.current = element; }} onBlur={leave}>
         <EntryWithSaveButtonContainer {...field("cert_file")} remove_border_bottom={true} />
         {/* The pair's problem is said once, under the pair. */}
-        <EntryWithSaveButtonContainer {...field("key_file")} error={problem} />
+        <EntryWithSaveButtonContainer {...field("key_file")} error={problem ?? saveFailureText(t, form.failure)} />
     </div>;
 };
 

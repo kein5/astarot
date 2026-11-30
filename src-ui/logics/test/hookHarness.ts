@@ -11,6 +11,7 @@ import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as polledStateModule from "../common/polledState.ts";
@@ -312,12 +313,13 @@ type Built = Awaited<ReturnType<typeof buildModule>>;
 // What a window shares outside the atoms (state/sessionRegistry.ts, windowContext.ts, uiRefs.ts) is
 // built again for each module that imports it, as store.ts does: each test's store module has its own.
 const WINDOW_STATE = ["sessionRegistry", "windowContext", "uiRefs"] as const;
-let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built;
+let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built; useSaveMachine: Built;
     windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
 const windowHooks = () => windowHooksBuilt ??= (async () => ({
     useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
     useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
     createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
+    useSaveMachine: await buildModule(new URL("../configs/useSaveMachine.ts", import.meta.url)),
     windowState: {
         sessionRegistry: await buildModule(new URL("../state/sessionRegistry.ts", import.meta.url)),
         windowContext: await buildModule(new URL("../state/windowContext.ts", import.meta.url)),
@@ -337,6 +339,14 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
+    // test's React, so every form a test loads saves as the app's do.
+    if (named(name, "saveMachine")) return saveMachineModule;
+    if (named(name, "useSaveMachine")) return run(hooksOfWindows.useSaveMachine, dependency => {
+        if (dependency === "react") return dependencies.react;
+        if (named(dependency, "saveMachine")) return saveMachineModule;
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
