@@ -3179,7 +3179,7 @@ first_run_setup:
     stop: "中止"
     retry: "やり直す"
     choose_other: "ほかのモデルを選ぶ"
-    dont_show: "次からは目立たせない"
+    dont_show: "最初の画面の「初期設定を開く」を目立たせない"
     dont_show_hint: "初期設定は、最初の画面の「初期設定を開く」からいつでも開けます。"
     found:
         heading: "いまの状態"
