@@ -1266,6 +1266,17 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "check_software_updates",
     },
     {
+        // The update channel (#466): "stable" or "beta", chosen on the Updater page (#1537). The
+        // backend keeps the one set there; until then it is the running build's, set again at every
+        // start.
+        Category: "Others",
+        Base_Name: "ReleaseChannel",
+        default_value: "stable",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "release_channel",
+    },
+    {
         Category: "Others",
         Base_Name: "EnableSendOnlyTranslatedMessages",
         default_value: false,
@@ -1592,16 +1603,6 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "experimental_features",
     },
-    {
-        // The update channel (#466): "stable" or "beta". The backend keeps the one set here; until
-        // then it is the running build's, set again at every start.
-        Category: "ExperimentalFeatures",
-        Base_Name: "ReleaseChannel",
-        default_value: "stable",
-        ui_template_id: "select",
-        logics_template_id: "get_set",
-        base_endpoint_name: "release_channel",
-    },
 
     // Talk AI (#388). Changing one of these ends a conversation in progress (the core stops it), so
     // the page offers them only while none runs.
@@ -1697,6 +1698,16 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "list",
         logics_template_id: "get_set",
         base_endpoint_name: "usage_presets",
+    },
+    // Where the app is used (usagePresets.ts, #1569): "vr", "desktop" or "both". null until the
+    // engine answers: nothing is hidden while it is not known.
+    {
+        Category: "UsageEnvironment",
+        Base_Name: "UsageEnvironment",
+        default_value: null,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "usage_environment",
     },
 
 ] satisfies readonly AnySettingDefinition[];

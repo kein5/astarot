@@ -915,11 +915,11 @@ mod tests {
     #[test]
     fn the_settings_take_only_what_the_proxy_can_use() {
         assert!(valid_names(&json!([])));
-        assert!(valid_names(&json!(["Kei", "けい", "Kei-chan", "けいちゃん", "K"])));
+        assert!(valid_names(&json!(["Mio", "みお", "Mio-chan", "みおちゃん", "K"])));
         assert!(!valid_names(&json!(["a", "b", "c", "d", "e", "f"])), "six names");
         assert!(!valid_names(&json!([""])));
         assert!(!valid_names(&json!(["ok", 3])));
-        assert!(!valid_names(&json!("Kei")));
+        assert!(!valid_names(&json!("Mio")));
         for model in ["", "gpt-4.1-mini", "qwen3:8b", "lmstudio-community/gemma-3-12b"] {
             assert!(valid_model(model), "{model}");
         }

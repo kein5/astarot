@@ -93,7 +93,7 @@ fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
     ] {
         assert_eq!(error_code(&ui.request(endpoint, Some(value.clone()))), "talk_settings_invalid", "{endpoint} {value}");
     }
-    ui.ok("/set/data/talk_ai_proxy_names", Some(json!(["けい", "Kei"])));
+    ui.ok("/set/data/talk_ai_proxy_names", Some(json!(["みお", "Mio"])));
     ui.ok("/set/data/talk_ai_proxy_instructions", Some(json!("十分ほど席を外しています。")));
     let options = ui.ok("/set/data/talk_ai_proxy_options", Some(json!({ "auto_stop_minutes": 0 })));
     assert_eq!((options["auto_stop_minutes"].clone(), options["resume_seconds"].clone()), (json!(0), json!(20)));
@@ -102,11 +102,11 @@ fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
 
     ui.ok("/run/shutdown", None);
     let saved = ui.saved();
-    assert_eq!(saved["TALK_AI_PROXY_NAMES"], json!(["けい", "Kei"]));
+    assert_eq!(saved["TALK_AI_PROXY_NAMES"], json!(["みお", "Mio"]));
     assert_eq!(saved["TALK_AI_PROXY_NOTICE_ACK"], 1);
     // The names and the note never reach the log.
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
-    assert!(!log.contains("けい") && !log.contains("席を外して"), "the proxy's settings reached the log");
+    assert!(!log.contains("みお") && !log.contains("席を外して"), "the proxy's settings reached the log");
     ui.stop();
 }
 
@@ -159,11 +159,11 @@ impl Engine {
 
 #[test]
 fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
-    let engine = Engine::start(r#"{"action":"reply","text":"けいは今、席を外しています。"}"#);
+    let engine = Engine::start(r#"{"action":"reply","text":"みおは今、席を外しています。"}"#);
     let asr = FakeAsr::start();
     // One utterance when the test says so, not one every few blocks.
     asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
-    *asr.behaviour.text.lock().unwrap() = "けい、いる？".into();
+    *asr.behaviour.text.lock().unwrap() = "みお、いる？".into();
     let capture = FakeCapture::new();
     capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
     capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
@@ -179,7 +179,7 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
             "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
             "vocabulary": { "builtin": true, "terms": [] },
         },
-        "TALK_AI_PROXY_NAMES": ["けい"],
+        "TALK_AI_PROXY_NAMES": ["みお"],
         "TALK_AI_PROXY_BACKEND": "local",
         "TALK_AI_PROXY_LOCAL_URL": engine.base,
         "TALK_AI_PROXY_MODEL": "stand-in",
@@ -224,18 +224,18 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     eventually("the engine is asked", || !engine.bodies.lock().unwrap().is_empty());
     let body = engine.bodies.lock().unwrap()[0].clone();
     assert_eq!(body["model"], "stand-in");
-    assert!(body["messages"][2]["content"].as_str().unwrap().contains("けい、いる？"));
+    assert!(body["messages"][2]["content"].as_str().unwrap().contains("みお、いる？"));
     assert!(body["messages"][1]["content"].as_str().unwrap().contains("十分ほど席を外しています。"));
     // The answer is spoken in the user's voice into the virtual cable, after the notice.
     eventually("the answer is spoken", || tts.requests().iter().any(|r| r["input"].as_str().is_some_and(|text| text.contains("席を外しています"))));
     let spoken = tts.requests().into_iter().find(|r| r["input"].as_str().is_some_and(|text| text.contains("席を外しています"))).unwrap();
-    assert_eq!(spoken["input"], "けいの代理のAIです。けいは今、席を外しています。");
+    assert_eq!(spoken["input"], "みおの代理のAIです。みおは今、席を外しています。");
     eventually("it plays on the virtual cable", || voice.played().iter().any(|p| p.device == OUTPUT));
     let transcript = || ui.ok("/get/data/talk_ai_proxy_transcript", None);
     eventually("the transcript says it was spoken", || transcript()["entries"][1]["outcome"] == "spoken");
     let entries = transcript()["entries"].clone();
-    assert_eq!((entries[0]["role"].clone(), entries[0]["text"].clone()), (json!("heard"), json!("けい、いる？")));
-    assert_eq!((entries[1]["role"].clone(), entries[1]["text"].clone()), (json!("proxy"), json!("けいは今、席を外しています。")));
+    assert_eq!((entries[0]["role"].clone(), entries[0]["text"].clone()), (json!("heard"), json!("みお、いる？")));
+    assert_eq!((entries[1]["role"].clone(), entries[1]["text"].clone()), (json!("proxy"), json!("みおは今、席を外しています。")));
 
     // Typed text is the user stepping in; Resume listens again.
     ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "ただいま" })));
@@ -260,7 +260,7 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
 
     // Nothing that was heard or said reaches the log.
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
-    assert!(!log.contains("席を外して") && !log.contains("けい、いる"), "the conversation reached the log");
+    assert!(!log.contains("席を外して") && !log.contains("みお、いる"), "the conversation reached the log");
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
     ui.stop();
 }
@@ -282,7 +282,7 @@ fn turning_the_feature_off_ends_the_open_session() {
             "mic": { "language": "ja", "endpoint": null, "follow_default": true },
             "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
         },
-        "TALK_AI_PROXY_NAMES": ["けい"],
+        "TALK_AI_PROXY_NAMES": ["みお"],
         "TALK_AI_PROXY_BACKEND": "local",
         "TALK_AI_PROXY_LOCAL_URL": engine.base,
         "TALK_AI_PROXY_MODEL": "stand-in",

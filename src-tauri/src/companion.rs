@@ -42,10 +42,14 @@ pub const PANEL: &str = "companion_panel";
 pub const HANDLE: &str = "companion_handle";
 const PANEL_TITLE: &str = "ASTAROT Control Panel";
 const HANDLE_TITLE: &str = "ASTAROT Hexagram";
-/// The panel, in logical px: the main screen's six switches one under another (#1235). At 340 each
-/// name stays on one line beside its longest state words, in English and Japanese; the panel's
-/// content then measured 403 px high in Chromium, and the list scrolls should a font need more.
-const PANEL_SIZE: (f64, f64) = (340.0, 420.0);
+/// The panel, in logical px: the main screen's six switches one under another (#1235), under the top
+/// bar's Stop speech and Mute (#1521). At 340 each name stays on one line beside its longest state
+/// words, in English and Japanese; the panel's content then measured 403 px high in Chromium before
+/// Stop speech and Mute, whose row adds [`VOICE_ROW`]. The list scrolls should a font need more.
+const PANEL_SIZE: (f64, f64) = (340.0, 420.0 + VOICE_ROW);
+/// What Stop speech and Mute add at the top of the panel (#1521), in logical px: the row of two
+/// compact buttons (32 px) and the gap under it (12 px).
+const VOICE_ROW: f64 = 44.0;
 /// What the saved phrases under the switches add to the panel's height (#445), in logical px: their
 /// heading, and each phrase's row. Taller than the work area, the panel stops there and scrolls.
 const PHRASES_HEADING: f64 = 34.0;
@@ -85,11 +89,13 @@ const LANGUAGES: [&str; 5] = ["en", "ja", "ko", "zh-Hans", "zh-Hant"];
 /// What the panel, the hexagram and the tray may ask the main window to do: a switch to toggle,
 /// (from the hexagram's common settings) the edge it hides at, (from the hexagram, the first
 /// time it comes out) to keep that it has told the wheel turns it (#536), (from the hexagram) to
-/// keep how far it was turned (#1502), or (from the panel) to send a saved phrase (#445).
-const ACTIONS: [&str; 17] = [
+/// keep how far it was turned (#1502), (from the panel) to send a saved phrase (#445), or (from the
+/// panel and the tray menu) the top bar's Stop speech, Mute and Unmute (#1521).
+const ACTIONS: [&str; 20] = [
     "toggle_mic", "toggle_translation", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc",
     "edge_right", "edge_left", "edge_top", "edge_bottom", "wheel_hint_seen",
     "turn_0", "turn_1", "turn_2", "turn_3", "turn_4", "turn_5",
+    "stop_speech", "mute", "unmute",
 ];
 // Talk AI's actions on an open conversation ([`talk_ai::ACTIONS`], #1501) are taken too.
 /// How long the hexagram comes out on its own when it is turned on, or its edge, its monitor or
@@ -152,6 +158,11 @@ pub struct MenuLabels {
     /// Ends an open Talk AI conversation; the item is there only while one is open (#1501).
     #[serde(default = "default_talk_ai_stop_label")]
     talk_ai_stop: String,
+    /// The top bar's Stop speech and Mute, at the top of the menu (#1521), under the top bar's names.
+    #[serde(default = "default_stop_speech_label")]
+    stop_speech: String,
+    #[serde(default = "default_mute_label")]
+    mute: String,
 }
 
 fn default_monitor_label() -> String {
@@ -168,6 +179,52 @@ fn default_missing_label() -> String {
 }
 fn default_talk_ai_stop_label() -> String {
     "End Talk AI".into()
+}
+fn default_stop_speech_label() -> String {
+    "Stop speech".into()
+}
+fn default_mute_label() -> String {
+    "Mute".into()
+}
+
+/// How a press of Stop speech is answered, as the top bar's stop says it (stopVoice.ts).
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StopPhase {
+    #[default]
+    Idle,
+    Stopping,
+    Stopped,
+}
+
+/// The top bar's Stop speech and Mute as the main window has them (#1521): whether there is speech
+/// to stop and how a press is answered, and the route's mute as the core reports it. The panel and
+/// the tray menu offer both at their top.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default)]
+pub struct Voice {
+    stop_offered: bool,
+    stop_phase: StopPhase,
+    /// The core reported the route's mute: only then is Mute a toggle.
+    mute_known: bool,
+    muted: bool,
+    /// Muted, and unmuting waits for the route to be ready.
+    resume_blocked: bool,
+}
+
+impl Voice {
+    /// Stop speech can be pressed: there is speech to stop, and no press waits for its answer.
+    fn can_stop(&self) -> bool {
+        self.stop_offered && self.stop_phase == StopPhase::Idle
+    }
+    /// Mute can be pressed: muting never waits, unmuting waits for the route.
+    fn can_toggle_mute(&self) -> bool {
+        !(self.muted && self.resume_blocked)
+    }
+    /// What a press of Mute asks: to unmute while muted, else to mute.
+    fn mute_action(&self) -> &'static str {
+        if self.muted { "unmute" } else { "mute" }
+    }
 }
 
 /// A saved phrase the panel offers (#445): its slot and its words on one line, as the user wrote
@@ -193,6 +250,9 @@ pub struct Report {
     /// Talk AI's open conversation (#1501). A main window of an earlier build says none.
     #[serde(default)]
     talk_ai: talk_ai::TalkAi,
+    /// Stop speech and Mute (#1521). A main window of an earlier build says none.
+    #[serde(default)]
+    voice: Voice,
 }
 
 /// What the panel and the hexagram read ([`status_now`]): the main window's [`Report`], with the
@@ -225,6 +285,8 @@ pub struct Status {
     phrases: Vec<PhraseButton>,
     /// Talk AI's open conversation (#1501): fixed flags and the service's name.
     talk_ai: talk_ai::TalkAi,
+    /// Stop speech and Mute (#1521).
+    voice: Voice,
 }
 
 impl Default for MenuLabels {
@@ -241,6 +303,8 @@ impl Default for MenuLabels {
             display: default_display_label(),
             missing: default_missing_label(),
             talk_ai_stop: default_talk_ai_stop_label(),
+            stop_speech: default_stop_speech_label(),
+            mute: default_mute_label(),
         }
     }
 }
@@ -256,7 +320,10 @@ fn valid_label(value: &str) -> bool {
 /// A report whose menu has a word that is empty, too long or more than one line is refused.
 fn validate(report: &Report) -> Result<(), String> {
     let menu = &report.menu;
-    let labels = [&menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display, &menu.missing, &menu.talk_ai_stop];
+    let labels = [
+        &menu.start, &menu.stop, &menu.panel, &menu.main, &menu.settings, &menu.quit, &menu.monitor, &menu.primary, &menu.display,
+        &menu.missing, &menu.talk_ai_stop, &menu.stop_speech, &menu.mute,
+    ];
     if labels.iter().all(|label| valid_label(label)) && talk_ai::valid(&report.talk_ai) { Ok(()) } else { Err("companion_invalid".into()) }
 }
 
@@ -331,7 +398,7 @@ impl Companion {
 /// words, with the settings and the readiness of the core's snapshot (`ui_state`, #1352).
 fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Status {
     let language = slices.appearance.language.as_str();
-    let Report { mic, translation, listening, ocr, tts, rvc, menu, talk_ai } = report.clone();
+    let Report { mic, translation, listening, ocr, tts, rvc, menu, talk_ai, voice } = report.clone();
     Status {
         ready: slices.status.ready,
         mic,
@@ -349,6 +416,7 @@ fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Sta
         theme: slices.appearance.theme.clone(),
         phrases: slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect(),
         talk_ai,
+        voice,
     }
 }
 
@@ -1305,6 +1373,10 @@ mod tray {
     /// The menu items are handles: a clone changes the same item in the menu.
     #[derive(Clone)]
     pub struct Items {
+        /// The top bar's Stop speech and Mute, at the top of the menu (#1521). Mute is checked while
+        /// the route is muted.
+        stop_speech: MenuItem<Wry>,
+        mute: CheckMenuItem<Wry>,
         toggle: MenuItem<Wry>,
         panel: MenuItem<Wry>,
         main: MenuItem<Wry>,
@@ -1330,7 +1402,9 @@ mod tray {
     pub fn install(app: &AppHandle) -> tauri::Result<Items> {
         // The main window sends the words in the UI language once it has the settings.
         let labels = app.state::<Companion>().lock().map(|inner| inner.report.menu.clone()).unwrap_or_default();
-        // Until the backend is ready there is nothing to start.
+        // Until the backend is ready there is nothing to start, stop or mute.
+        let stop_speech = MenuItem::with_id(app, "stop_speech", &labels.stop_speech, false, None::<&str>)?;
+        let mute = CheckMenuItem::with_id(app, "mute", &labels.mute, false, false, None::<&str>)?;
         let toggle = MenuItem::with_id(app, "toggle", &labels.start, false, None::<&str>)?;
         // The panel opens in every run; the monitor item is the hexagram's, usable while it is on.
         let panel = MenuItem::with_id(app, "panel", &labels.panel, true, None::<&str>)?;
@@ -1341,10 +1415,11 @@ mod tray {
         let monitors = Submenu::with_id(app, "monitors", &labels.monitor, hexagram_on(app))?;
         let talk_ai = MenuItem::with_id(app, "talk_ai_stop", &labels.talk_ai_stop, true, None::<&str>)?;
         let talk_ai_line = PredefinedMenuItem::separator(app)?;
+        // Stop speech and Mute first, so that the voice is silenced at once from the tray (#1521).
         let menu = Menu::with_items(
             app,
-            &[&main, &settings, &toggle, &PredefinedMenuItem::separator(app)?, &panel, &monitors,
-              &PredefinedMenuItem::separator(app)?, &quit],
+            &[&stop_speech, &mute, &PredefinedMenuItem::separator(app)?, &main, &settings, &toggle,
+              &PredefinedMenuItem::separator(app)?, &panel, &monitors, &PredefinedMenuItem::separator(app)?, &quit],
         )?;
         let mut builder = TrayIconBuilder::with_id(TRAY)
             // The display name (ADR-011); the tray's id (`TRAY`) keeps the internal name.
@@ -1355,6 +1430,8 @@ mod tray {
             .show_menu_on_left_click(false)
             .on_menu_event(|app, event| match event.id().as_ref() {
                 "toggle" => log(request(app, "toggle_mic"), "toggle"),
+                "stop_speech" => log(request(app, "stop_speech"), "stop speech"),
+                "mute" => press_mute(app),
                 "talk_ai_stop" => log(request(app, "talk_ai_stop"), "Talk AI"),
                 "panel" => open_panel_near_cursor(app),
                 "main" => log(show_main(app), "main window"),
@@ -1382,7 +1459,20 @@ mod tray {
             builder = builder.icon(icon.clone());
         }
         builder.build(app)?;
-        Ok(Items { toggle, panel, main, settings, quit, monitors, names: Vec::new(), menu, talk_ai, talk_ai_line })
+        Ok(Items { stop_speech, mute, toggle, panel, main, settings, quit, monitors, names: Vec::new(), menu, talk_ai, talk_ai_line })
+    }
+
+    /// Mute pressed in the menu: the main window mutes, or unmutes while muted, as the top bar's
+    /// Mute does. The item keeps the mark the core's state gives it, not the one the click toggled;
+    /// the main window's next report moves it once the route has changed.
+    fn press_mute(app: &AppHandle) {
+        let voice = app.state::<Companion>().lock().map(|inner| inner.report.voice.clone()).unwrap_or_default();
+        if voice.can_toggle_mute() {
+            log(request(app, voice.mute_action()), "mute");
+        }
+        if let Some(items) = items(app) {
+            let _ = items.mute.set_checked(voice.muted);
+        }
     }
 
     /// A monitor chosen in the submenu: the main window saves it as TRAY_COMPANION_MONITOR.
@@ -1488,6 +1578,11 @@ mod tray {
             let menu = &status.menu;
             let _ = items.toggle.set_text(if status.mic.on { &menu.stop } else { &menu.start });
             let _ = items.toggle.set_enabled(status.ready && !status.mic.pending);
+            let _ = items.stop_speech.set_text(&menu.stop_speech);
+            let _ = items.stop_speech.set_enabled(status.ready && status.voice.can_stop());
+            let _ = items.mute.set_text(&menu.mute);
+            let _ = items.mute.set_checked(status.voice.muted);
+            let _ = items.mute.set_enabled(status.ready && status.voice.can_toggle_mute());
             let _ = items.panel.set_text(&menu.panel);
             let _ = items.main.set_text(&menu.main);
             let _ = items.settings.set_text(&menu.settings);
@@ -1876,6 +1971,7 @@ mod tests {
             Box::new(|r| r.menu.panel = "あ".repeat(MAX_LABEL + 1)),
             Box::new(|r| r.menu.missing = String::new()),
             Box::new(|r| r.menu.talk_ai_stop = "a\tb".into()),
+            Box::new(|r| r.menu.stop_speech = " ".into()),
         ];
         for change in cases {
             let mut report = Report::default();
@@ -2038,6 +2134,39 @@ mod tests {
         assert_eq!(talk_ai::ACTIONS, ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]);
         assert!(talk_ai::ACTIONS.iter().all(|action| !ACTIONS.contains(action) && !PHRASES.contains(action)));
         report.talk_ai = serde_json::from_value(serde_json::json!({ "active": true, "provider_name": "a\nb" })).unwrap();
+        assert_eq!(validate(&report), Err("companion_invalid".into()));
+    }
+
+    #[test]
+    fn stop_speech_and_mute_reach_the_panel_and_the_tray_and_their_actions_are_taken() {
+        // #1521: the main window reports them with the switches; one that says nothing of them
+        // reports nothing to stop and the route not muted.
+        let mut report: Report = serde_json::from_value(serde_json::json!({
+            "mic": { "on": false }, "translation": { "on": false }, "listening": { "on": false }, "ocr": { "on": false },
+            "tts": { "on": false }, "rvc": { "on": false }, "menu": { "start": "s", "stop": "s", "panel": "p", "main": "m", "quit": "q" },
+        })).unwrap();
+        assert_eq!(report.voice, Voice::default());
+        assert_eq!((report.menu.stop_speech.as_str(), report.menu.mute.as_str()), ("Stop speech", "Mute"), "an earlier main window sends no such words");
+        assert!(!report.voice.can_stop());
+        assert_eq!(report.voice.mute_action(), "mute");
+        report.voice = serde_json::from_value(serde_json::json!({ "stop_offered": true, "stop_phase": "stopping", "mute_known": true,
+            "muted": true, "resume_blocked": true })).unwrap();
+        assert!(!report.voice.can_stop(), "a press waits for its answer");
+        assert!(!report.voice.can_toggle_mute(), "unmuting waits for the route");
+        assert_eq!(report.voice.mute_action(), "unmute");
+        report.voice.stop_phase = StopPhase::Idle;
+        report.voice.resume_blocked = false;
+        assert!(report.voice.can_stop() && report.voice.can_toggle_mute());
+        let status = serde_json::to_value(status_of(&report, &astarot_core::ui_snapshot::Slices::default())).unwrap();
+        assert_eq!(status["voice"], serde_json::json!({ "stop_offered": true, "stop_phase": "idle", "mute_known": true, "muted": true,
+            "resume_blocked": false }));
+        // A phase the top bar does not have is refused with the report.
+        assert!(serde_json::from_value::<Voice>(serde_json::json!({ "stop_phase": "paused" })).is_err());
+        // The panel and the tray ask for them as for the switches.
+        for action in ["stop_speech", "mute", "unmute"] {
+            assert!(ACTIONS.contains(&action), "{action}");
+        }
+        report.menu.mute = "a\nb".into();
         assert_eq!(validate(&report), Err("companion_invalid".into()));
     }
 

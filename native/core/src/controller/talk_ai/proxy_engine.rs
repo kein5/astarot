@@ -77,7 +77,7 @@ mod tests {
         TurnContext {
             cue: Cue::Named,
             closing: false,
-            turn: Line { role: Role::Heard, speaker: Some("A".into()), text: "Kei, are you there?".into(), ago_ms: 0 },
+            turn: Line { role: Role::Heard, speaker: Some("A".into()), text: "Mio, are you there?".into(), ago_ms: 0 },
             history: Vec::new(),
         }
     }
@@ -122,7 +122,7 @@ mod tests {
             base,
             model: "qwen3:8b".into(),
             key: key.map(str::to_owned),
-            names: vec!["Kei".into()],
+            names: vec!["Mio".into()],
             note: "Away for ten minutes.".into(),
             transport: astarot_translation::http::loopback_only(),
         }
@@ -130,9 +130,9 @@ mod tests {
 
     #[test]
     fn a_turn_goes_as_three_messages_and_the_decision_comes_back() {
-        let (base, seen) = service(200, r#"{"choices":[{"message":{"role":"assistant","content":"{\"action\":\"reply\",\"text\":\"Kei is away.\"}"}}]}"#);
+        let (base, seen) = service(200, r#"{"choices":[{"message":{"role":"assistant","content":"{\"action\":\"reply\",\"text\":\"Mio is away.\"}"}}]}"#);
         let decision = engine(base, Some("test-key")).decide(&context(), &Cancel::new());
-        assert_eq!(decision, Ok(ProxyDecision::Reply { text: "Kei is away.".into() }));
+        assert_eq!(decision, Ok(ProxyDecision::Reply { text: "Mio is away.".into() }));
         let request = seen.recv().unwrap();
         assert!(request.starts_with("POST /v1/chat/completions "), "{request}");
         assert!(request.contains("Authorization: Bearer test-key"));
@@ -140,8 +140,8 @@ mod tests {
         assert_eq!(body["model"], "qwen3:8b");
         let roles: Vec<_> = body["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
         assert_eq!(roles, ["system", "system", "user"]);
-        assert!(body["messages"][2]["content"].as_str().unwrap().contains("Kei, are you there?"));
-        assert!(!body["messages"][0]["content"].as_str().unwrap().contains("Kei, are you there?"));
+        assert!(body["messages"][2]["content"].as_str().unwrap().contains("Mio, are you there?"));
+        assert!(!body["messages"][0]["content"].as_str().unwrap().contains("Mio, are you there?"));
     }
 
     #[test]

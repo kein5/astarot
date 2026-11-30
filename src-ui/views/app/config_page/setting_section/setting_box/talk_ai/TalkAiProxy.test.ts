@@ -24,7 +24,7 @@ async function section(context: TestContext, status: Record<string, unknown>, pr
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_configs": {
             useTalkAi: () => ({
-                currentTalkAiProxyNames: setting(["けい"]), setTalkAiProxyNames: async () => {},
+                currentTalkAiProxyNames: setting(["みお"]), setTalkAiProxyNames: async () => {},
                 currentTalkAiProxyInstructions: setting(""), setTalkAiProxyInstructions: async () => {},
                 currentTalkAiProxyBackend: setting("local"), setTalkAiProxyBackend: async () => {},
                 currentTalkAiProxyModel: setting("qwen3:8b"), setTalkAiProxyModel: async () => {},
@@ -106,7 +106,7 @@ test("a conversation with the talk AI keeps the proxy from starting", async cont
 
 test("the transcript shows who said what and what became of an answer, with Copy and Clear", async context => {
     const transcript = talkAiProxy.readTranscript({ session_id: 7, silent: 2, entries: [
-        { id: 1, at_ms: 0, role: "heard", speaker: "A", text: "けい、いる？", outcome: null },
+        { id: 1, at_ms: 0, role: "heard", speaker: "A", text: "みお、いる？", outcome: null },
         { id: 2, at_ms: 1000, role: "proxy", text: "席を外しています。", outcome: "yielded" },
     ] });
     const page = await section(context, {}, { readiness: READY, transcript });
