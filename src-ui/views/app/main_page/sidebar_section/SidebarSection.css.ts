@@ -66,3 +66,26 @@ export const closeOverlay = style({
 });
 
 export const closeOverlaySvg = style({ width: "1.2rem", height: "2rem" });
+
+// Stop and mute on the opened rail (#1523): it lies over the top bar's, so it carries its own, the
+// kit's compact buttons as the top bar draws them, in a row under the logo row and above the
+// switches. The short words, as the top bar's at the default window size; the row wraps, mute
+// under stop, before a word is cut.
+export const stop_actions = style({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: ".6rem .8rem",
+    flexShrink: 0,
+    padding: "0 1.2rem 1.2rem",
+});
+export const stop = style({ flexShrink: 0 });
+export const muted_badge = style({
+    padding: ".1rem .6rem",
+    borderRadius: ".4rem",
+    fontSize: "1.2rem",
+    color: vars.dark_1000_color,
+    background: vars.vox_state_warning,
+});
+export const long = style({ display: "none" });
+export const short = style({ fontVariantNumeric: "tabular-nums" });

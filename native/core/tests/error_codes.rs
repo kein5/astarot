@@ -101,6 +101,30 @@ fn voice_failures_are_reported_only_by_listed_codes() {
     assert_eq!(reported(Area::VoiceConversion, "AUTH_DEEPL_FAILED"), Some("voice_conversion_failed_other"));
 }
 
+#[test]
+fn the_voice_changers_and_the_speechs_reported_failures_are_codes_their_crates_raise() {
+    // Each code the core reports under these areas is in the table of the crate that raises it
+    // (#1350): the voice changer's or text to speech's, or the audio route's for an output or the
+    // source bridge. A typo in either table leaves a failure reported as another.
+    let raised = |area: Area, wire: &str| {
+        let route = astarot_audio_routing::Code::from_wire(wire).is_some();
+        match area {
+            Area::VoiceConversion => route || astarot_voice_conversion::Code::from_wire(wire).is_some(),
+            Area::Tts => route || astarot_tts::Code::from_wire(wire).is_some(),
+            Area::SpeechServer | Area::Realtime => unreachable!("not checked here"),
+        }
+    };
+    // Reported as the voice changer's, but raised by no code since its Python worker.
+    const UNRAISED: [&str; 1] = ["vc_capture_invalid"];
+    for area in [Area::VoiceConversion, Area::Tts] {
+        let own: Vec<UiErrorCode> = UiErrorCode::ALL.iter().copied().filter(|code| code.area() == Some(area) && Some(*code) != area.other()).collect();
+        assert!(!own.is_empty(), "{area:?}");
+        for code in own {
+            assert!(raised(area, code.as_str()) != UNRAISED.contains(&code.as_str()), "{area:?}: {code}");
+        }
+    }
+}
+
 /// The lists the core held by hand until #1350 (Python's `REPORTED_FAILURES`), kept here to show
 /// that the table reports every failure as they did.
 fn listed_before(area: &str, code: &str) -> Option<&'static str> {

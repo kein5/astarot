@@ -426,6 +426,7 @@ version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-ops",
  "crc32fast",
  "flate2",
@@ -436,6 +437,16 @@ dependencies = [
  "tempfile",
  "uuid",
  "windows",
+]
+
+[[package]]
+name = "astarot-voicevox"
+version = "0.1.0"
+dependencies = [
+ "libloading 0.9.1",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

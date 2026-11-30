@@ -139,7 +139,7 @@ test("the word filter and the realtime captions save by themselves", async ({ ap
     await app.openSettings("Speech recognition (ASR)");
 
     // A word added to the filter is saved at once.
-    const word = page.locator('input[aria-label="Mic word filter"]');
+    const word = page.locator('input[aria-label="Mic input word filter"]');
     await app.unfold(word);
     await word.fill("VRChat");
     await word.press("Enter");
