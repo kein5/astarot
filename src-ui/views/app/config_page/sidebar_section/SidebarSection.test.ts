@@ -6,6 +6,7 @@ import * as featureLabel from "../../../../logics/common/featureLabel.ts";
 import * as settingsMenu from "../../../../logics/configs/settingsMenu.ts";
 import * as usagePresets from "../../../../logics/configs/usagePresets.ts";
 import * as experimentalFeatures from "../../../../logics/configs/experimentalFeatures.ts";
+import * as presetSurfaces from "../../../../logics/configs/presetSurfaces.ts";
 import { SETTINGS_PAGE_IDS } from "../../../../logics/catalog/index.ts";
 
 // The settings menu on a narrow window is a rail of icons. It opens over the page for the pointer
@@ -26,12 +27,15 @@ async function menu(context: TestContext, narrow = true) {
     const sidebar = await loadModule<typeof import("./SidebarSection.tsx")>(new URL("./SidebarSection.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { state: "ok", data: "device" }, updateSelectedConfigTabId() {} }),
             useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { state: "ok", data: narrow } }) },
-        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: {} }) },
+        // No experimental feature on, and none of the settings the menu reads (presetSurfaces.ts) set up.
+        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: ["all"] } }),
+            useSettingValue: (name: string) => ({ state: "ok", data: name === "ExperimentalFeatures" ? {} : undefined }) },
         "@images/brand/icon-small.svg": "brand.svg",
         "../version_label/VersionLabel": { VersionLabel: "version" },
         "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures,
+        "../../../../logics/configs/presetSurfaces.ts": presetSurfaces,
     });
     const draw = () => {
         const rail = treeNode(runtime.render(sidebar.SidebarSection));

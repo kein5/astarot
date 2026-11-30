@@ -1045,7 +1045,7 @@ test("models on the PC are checked, not downloaded, and are not in the consent",
 });
 
 test("a setup that ends says which switch to turn on for the inputs in use", async context => {
-    for (const [presets, key] of [[null, "both"], [["voice_changer"], "mic"], [["nonverbal"], "speaker"]] as const) {
+    for (const [presets, key] of [[null, "both"], [["translation"], "both"], [["accessibility"], "speaker"], [["nonverbal"], "speaker"]] as const) {
         const w = world({ presets: presets === null ? null : [...presets], engine: "SpeechCpp", server: "bundled", paths: { model: "/m.gguf", vad_model: "/v.gguf" } });
         const s = await setup(context, w);
         const finished = nodesIn(s.render()).find(node => [node.props?.children].flat().includes("first_run_setup.recognition.finished"));
@@ -1133,8 +1133,9 @@ test("a second recognition model for Listening says why it comes along, and its 
     onPc.consent();
     onPc.begin();
     assert.equal(stepLabels(drawWith(local, onPc.part(onPc.render(), "RecognitionSetup")))[1], "first_run_setup.recognition.step_listening_model_on_pc");
-    // One model that tells the language for Mic input alone: no word of a second one.
-    const one = await setup(context, world({ catalog: telling, presets: ["voice_changer"] }));
+    // One model that tells the language for one input alone: no word of a second one. Since #1569 no
+    // purpose has Mic input alone; captions and reading support listen only.
+    const one = await setup(context, world({ catalog: telling, presets: ["accessibility"] }));
     assert.equal(find(drawWith(local, one.part(one.render(), "RecognitionSetup")), node => node.props?.children === "first_run_setup.recognition.listening_why"), null);
 });
 
