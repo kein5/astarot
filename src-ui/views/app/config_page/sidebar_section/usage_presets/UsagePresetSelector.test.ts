@@ -28,32 +28,32 @@ const setup = async (data: unknown, state = "ok") => {
 };
 
 test("the button names the uses picked and opens the list of uses under it", async () => {
-    const s = await setup(["basic", "voice_changer"]);
+    const s = await setup(["translation", "voice_changer"]);
     let tree = s.render();
     const button = findIn(tree, node => node.type === "button");
     assert.equal(button.props["aria-expanded"], false);
     assert.equal(button.props.disabled, false, "the uses are known");
     assert.match(button.props["aria-label"], /button_label/);
-    assert.match(button.props["aria-label"], /basic\.label.*voice_changer\.label/);
+    assert.match(button.props["aria-label"], /translation\.label.*voice_changer\.label/);
     assert.equal(find(tree, node => node.type === "fieldset"), null, "closed until pressed");
     button.props.onClick();
     tree = s.render();
     assert.equal(findIn(tree, node => node.type === "button").props["aria-expanded"], true);
     const boxes = all(tree, node => node.type === "input");
     assert.deepEqual(boxes.map(box => [box.props["data-usage-preset"], box.props.checked]),
-        [["basic", true], ["nonverbal", false], ["multilingual", false], ["voice_changer", true], ["all", false]]);
+        [["translation", true], ["nonverbal", false], ["voice_changer", true], ["accessibility", false], ["all", false]]);
     // Picking one adds it; the value keeps the table's order.
     boxes[1].props.onChange();
-    assert.deepEqual(s.writes, [["basic", "nonverbal", "voice_changer"]]);
+    assert.deepEqual(s.writes, [["translation", "nonverbal", "voice_changer"]]);
     boxes[0].props.onChange();
     assert.deepEqual(s.writes.at(-1), ["voice_changer"]);
 });
 
 test("the last use picked cannot be unpicked, and nothing is offered before the uses are known", async () => {
-    const s = await setup(["basic"]);
+    const s = await setup(["translation"]);
     findIn(s.render(), node => node.type === "button").props.onClick();
     const boxes = all(s.render(), node => node.type === "input");
-    assert.equal(box(boxes, "basic").props.disabled, true);
+    assert.equal(box(boxes, "translation").props.disabled, true);
     assert.equal(box(boxes, "all").props.disabled, false);
 
     const unknown = await setup(null);
@@ -63,7 +63,7 @@ test("the last use picked cannot be unpicked, and nothing is offered before the 
 });
 
 test("while a pick is saved the boxes wait, and the icon rail closes the list", async () => {
-    const s = await setup(["basic", "voice_changer"], "pending");
+    const s = await setup(["translation", "voice_changer"], "pending");
     findIn(s.render(), node => node.type === "button").props.onClick();
     assert.ok(all(s.render(), node => node.type === "input").every(box => box.props.disabled));
     const compact = s.render({ isCompact: true });
@@ -75,37 +75,37 @@ test("show-all and specific use cases are mutually exclusive in checks, writes, 
     const allMode = await setup(["all"]);
     const allButton = findIn(allMode.render(), node => node.type === "button");
     assert.match(allButton.props["aria-label"], /all\.label/);
-    assert.doesNotMatch(allButton.props["aria-label"], /basic\.label/);
+    assert.doesNotMatch(allButton.props["aria-label"], /translation\.label/);
     allButton.props.onClick();
     const allBoxes = all(allMode.render(), node => node.type === "input");
     assert.deepEqual(allBoxes.map(item => [item.props["data-usage-preset"], item.props.checked]),
-        [["basic", false], ["nonverbal", false], ["multilingual", false], ["voice_changer", false], ["all", true]]);
+        [["translation", false], ["nonverbal", false], ["voice_changer", false], ["accessibility", false], ["all", true]]);
     assert.equal(box(allBoxes, "all").props.disabled, true);
     // Picking a specific use leaves show-all mode instead of checking both.
-    box(allBoxes, "basic").props.onChange();
-    assert.deepEqual(allMode.writes, [["basic"]]);
+    box(allBoxes, "translation").props.onChange();
+    assert.deepEqual(allMode.writes, [["translation"]]);
 
     // Picking show-all from specific uses clears every specific use.
-    const specificMode = await setup(["basic", "voice_changer"]);
+    const specificMode = await setup(["translation", "voice_changer"]);
     findIn(specificMode.render(), node => node.type === "button").props.onClick();
     box(all(specificMode.render(), node => node.type === "input"), "all").props.onChange();
     assert.deepEqual(specificMode.writes, [["all"]]);
 
     // A previously saved mixed value shows only show-all checked and in the header summary.
-    const mixed = await setup(["basic", "all"]);
+    const mixed = await setup(["translation", "all"]);
     const mixedButton = findIn(mixed.render(), node => node.type === "button");
     assert.match(mixedButton.props["aria-label"], /all\.label/);
-    assert.doesNotMatch(mixedButton.props["aria-label"], /basic\.label/);
+    assert.doesNotMatch(mixedButton.props["aria-label"], /translation\.label/);
     mixedButton.props.onClick();
     const mixedBoxes = all(mixed.render(), node => node.type === "input");
     assert.deepEqual(mixedBoxes.map(item => [item.props["data-usage-preset"], item.props.checked]),
-        [["basic", false], ["nonverbal", false], ["multilingual", false], ["voice_changer", false], ["all", true]]);
-    box(mixedBoxes, "basic").props.onChange();
-    assert.deepEqual(mixed.writes, [["basic"]]);
+        [["translation", false], ["nonverbal", false], ["voice_changer", false], ["accessibility", false], ["all", true]]);
+    box(mixedBoxes, "translation").props.onChange();
+    assert.deepEqual(mixed.writes, [["translation"]]);
 });
 
 test("explanations move to right-side tooltips and remain accessible descriptions without always-visible copy (#1106)", async () => {
-    const s = await setup(["basic"]);
+    const s = await setup(["translation"]);
     findIn(s.render(), node => node.type === "button").props.onClick();
     const tree = s.render();
     // No always-visible introductory paragraph inside the list.

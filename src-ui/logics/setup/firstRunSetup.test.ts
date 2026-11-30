@@ -194,10 +194,14 @@ test("Listening's own model is applied for Listening, into its own field", () =>
 // #1308 ★2 (decided on 2026-11-28): the setup recommends what the chosen uses need. Both inputs:
 // as before. One input alone: one model that tells the language, so one model is enough.
 test("the inputs in use come from the uses chosen; none known counts as both", () => {
-    assert.deepEqual(setupSources(["basic"]), { mic: true, speaker: true });
+    assert.deepEqual(setupSources(["translation"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["nonverbal"]), { mic: false, speaker: true }, "the silent use listens only");
-    assert.deepEqual(setupSources(["voice_changer"]), { mic: true, speaker: false });
-    assert.deepEqual(setupSources(["nonverbal", "voice_changer"]), { mic: true, speaker: true });
+    assert.deepEqual(setupSources(["accessibility"]), { mic: false, speaker: true }, "captions and reading support listen only");
+    // The voice changer recognizes no speech of its own (#1569): neither input, so both, as before
+    // the uses are known.
+    assert.deepEqual(setupSources(["voice_changer"]), BOTH_SOURCES);
+    assert.deepEqual(setupSources(["nonverbal", "voice_changer"]), { mic: false, speaker: true });
+    assert.deepEqual(setupSources(["translation", "accessibility"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["all"]), BOTH_SOURCES);
     assert.deepEqual(setupSources(null), BOTH_SOURCES);
 });
