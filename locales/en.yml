@@ -3147,6 +3147,31 @@ virtual_mic:
 # The first-run setup (#557). It opens once at start-up and from the first screen at any time.
 first_run_setup:
     title: "Setup"
+    # The first step (#1572): the UI language, where the app is used and what for. They are the
+    # same choices as "Used for" at the top of Settings.
+    uses:
+        heading: "Language and uses"
+        lead: "Choose how you use ASTAROT. You can change this later under Used for at the top of Settings."
+        environment: "Where do you use ASTAROT?"
+        purposes: "What will you use it for? Pick as many as you like."
+        everything: "Show everything"
+        # Display settings the place and the uses suggest, offered behind one checkbox (★1 (a)).
+        display_defaults: "Also turn on: {{items}}. Nothing is sent, and the microphone stays off."
+        display_default:
+            desktop_captions: "captions on the desktop"
+            vr_captions: "the one-line captions in VR"
+            larger_text: "larger text (desktop captions at 36 px and 80% opacity, the window at 120%)"
+        list_separator: ", "
+        next: "Next"
+    # Set up on their own pages (#1572): the voice changer and chat reading.
+    rvc:
+        heading: "Voice changer (RVC)"
+        what: "The voice changer needs its runtime and a voice model. Set them up on its page; nothing is downloaded here."
+        action: "Set up"
+    ocr:
+        heading: "Chat reading"
+        what: "Chat reading needs its models. Download them on its page."
+        action: "Download the models"
     # The model each section prepares (#955): one file per model, the recommended one marked, or none.
     choice:
         label: "Model"

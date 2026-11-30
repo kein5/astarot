@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（539件: 削除 13、取得 240、実行 53、有効化 48、無効化 50、設定 135）
+## 要求（541件: 削除 13、取得 241、実行 53、有効化 48、無効化 51、設定 135）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -178,6 +178,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/virtual_mic_notice` | 無効化 | 可 | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | 取得 | 可 | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | 無効化 | 可 | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | 取得 | 可 | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | 無効化 | 可 | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelLocked |  |
