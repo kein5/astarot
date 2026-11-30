@@ -29,10 +29,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SUPPLEMENTS = ROOT / 'licenses/rust'
 TARGETS = {'win32': 'x86_64-pc-windows-msvc', 'linux': 'x86_64-unknown-linux-gnu'}
 # (executable, manifest, the features its build uses). The Tauri app is built with its
-# default features; the worker as tools/build_rvc_worker.py builds it.
+# default features; the workers as tools/build_rvc_worker.py and tools/build_voicevox_worker.py
+# build them.
 SHIPPED = (
     ('astarot', 'src-tauri/Cargo.toml', ()),
     ('astarot-rvc-worker', 'native/rvc-runtime/Cargo.toml', ('--no-default-features', '--features', 'worker')),
+    ('astarot-voicevox-worker', 'native/voicevox/Cargo.toml', ('--features', 'worker')),
 )
 PREFIXES = ('LICENSE', 'LICENCE', 'COPYING', 'COPYRIGHT', 'NOTICE', 'UNLICENSE', 'AUTHORS')
 MARKER = 'crates.json'
