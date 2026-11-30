@@ -1674,6 +1674,16 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "usage_presets",
     },
+    // Where the app is used (usagePresets.ts, #1569): "vr", "desktop" or "both". null until the
+    // engine answers: nothing is hidden while it is not known.
+    {
+        Category: "UsageEnvironment",
+        Base_Name: "UsageEnvironment",
+        default_value: null,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "usage_environment",
+    },
 
 ] satisfies readonly AnySettingDefinition[];
 
