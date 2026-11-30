@@ -357,7 +357,7 @@ struct FakeBridge {
 }
 
 impl DirectBackend for FakeBridge {
-    fn start(&self, _: Endpoint) -> std::result::Result<(), String> {
+    fn start(&self, _: Endpoint) -> astarot_voice_conversion::Result<()> {
         self.requested.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -420,7 +420,7 @@ impl VoicePlatform for FakeVoice {
     fn gate(&self, _: &Path) -> Arc<dyn Gate> {
         self.0.gate.clone()
     }
-    fn passthrough(&self, _: &Path, output: Option<&str>) -> std::result::Result<Box<dyn DirectBackend>, String> {
+    fn passthrough(&self, _: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn DirectBackend>> {
         self.0.passthrough.lock().unwrap().push(output.map(str::to_owned));
         match output {
             Some(output) => Ok(Box::new(astarot_audio_routing::windows_route::WindowsBridge::new(output, Arc::new(self.clone()), astarot_audio_routing::report::reporter()))),
