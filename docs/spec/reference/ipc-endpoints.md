@@ -677,15 +677,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/vad_unavailable`
 
 
-## UIだけにあるルート（65件）
+## UIだけにあるルート（60件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -695,7 +691,6 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
 - `/set/data/mic_vad_filter`

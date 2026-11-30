@@ -2864,12 +2864,6 @@ studio:
     settings_disconnected: "Engine disconnected. The settings connect again when the main window starts the engine, and cannot be changed until then."
 
 legacy_model_downloads:
-    progress_name: "{{model}} download"
-    progress_pending: "Preparing to download {{model}}."
-    progress_downloading: "Downloading {{model}}: {{progress}}%."
-    progress_finalizing: "Finishing the download of {{model}}."
-    progress_complete: "{{model}} download complete."
-    progress_stopped: "{{model}} download stopped."
     review_unavailable: "Model details could not be loaded. Close this dialog and try again."
     translation_not_published: "No translation model can be downloaded yet. The models for the new translation engine have not been published."
     translation_own_model: "To use a model of your own, add it with \"Add a model of your own\" in the translation catalog under Settings > Translation. The model's folder can be anywhere. You are responsible for that model's license."

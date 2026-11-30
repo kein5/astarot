@@ -13,10 +13,7 @@ import * as setupNeeds from "../main/setupNeeds.ts";
 // A row of a weight list, as the bridge keeps it in the setting's atom.
 interface WeightRow {
     id: string;
-    job_id?: string;
-    is_pending: boolean;
     is_downloaded: boolean;
-    progress: number | null;
 }
 // The registry keeps each setting's atom, which the setting's hook writes.
 const weightsAtom = (subject: Awaited<ReturnType<typeof loadBridgeRoutes>>, name: string) =>
@@ -172,21 +169,19 @@ for (const language of ["en", "ja"]) {
 
 // A translation model of the catalog that the core applied arrives as its weight
 // (/run/downloaded_ctranslate2_weight, translation_model_downloaded in the core).
-test("a weight the core has verified is marked downloaded, and late progress is ignored", async () => {
+test("a weight the core has verified is marked downloaded, and nothing else in the list changes", async () => {
     const subject = await loadBridgeRoutes();
     const atom = weightsAtom(subject, "Atom_CTranslate2WeightTypeStatus");
     subject.runtime.store.set(atom, { state: "ok", data: [
-        { id: "requested", is_pending: true, is_downloaded: false, progress: 12 },
-        { id: "other", is_pending: true, is_downloaded: false, progress: 50 },
+        { id: "requested", is_downloaded: false },
+        { id: "other", is_downloaded: false },
     ] });
     const endpoint = "/run/downloaded_ctranslate2_weight";
     subject.receiveRoutes({ status: 200, endpoint, result: { weight_type: "requested", job_id: "job", downloaded: false } });
     assert.equal(subject.runtime.store.get(atom).data[0].is_downloaded, false);
     subject.receiveRoutes({ status: 200, endpoint, result: { weight_type: "requested", job_id: "job", downloaded: true } });
-    subject.receiveRoutes({ status: 200, endpoint: "/run/download_progress_ctranslate2_weight",
-        result: { weight_type: "requested", job_id: "job", progress: 0.9 } });
     assert.deepEqual(subject.runtime.store.get(atom).data, [
-        { id: "requested", is_pending: false, is_downloaded: true, progress: null },
-        { id: "other", is_pending: true, is_downloaded: false, progress: 50 },
+        { id: "requested", is_downloaded: true },
+        { id: "other", is_downloaded: false },
     ]);
 });
