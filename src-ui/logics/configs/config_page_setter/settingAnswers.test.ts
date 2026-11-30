@@ -27,9 +27,9 @@ test("each template takes its answers on its own endpoints", () => {
         "/set/enable/thing setSuccessThing", "/set/disable/thing setSuccessThing"];
     assert.deepEqual(routes(setting("toggle_enable_disable")), toggled);
     assert.deepEqual(routes(setting("get_set", { ui_template_id: "toggle" })), toggled);
-    assert.deepEqual(routes(setting("weight_download_status")), ["/get/data/thing updateFromBackendThing", "/set/data/thing setSuccessThing",
-        "/get/data/selectable_thing_type_dict updateDownloadedThing", "/run/download_progress_thing updateDownloadProgressThing",
-        "/run/downloaded_thing downloadedThing", "/run/pending_thing pendingThing", "/run/download_thing downloadedThing"]);
+    // A weight list takes only what the core sends: which weights are on the PC (#1052).
+    assert.deepEqual(routes(setting("weight_download_status")),
+        ["/get/data/selectable_thing_type_dict updateDownloadedThing", "/run/downloaded_thing downloadedThing"]);
 });
 
 test("each template has the functions its routes name, under those names", () => {
@@ -41,8 +41,7 @@ test("each template has the functions its routes name, under those names", () =>
     assert.deepEqual(names("get_only"), ["updateFromBackendThing"]);
     for (const template of ["get_set", "toggle_enable_disable"] as const) assert.deepEqual(names(template), ["updateFromBackendThing", "setSuccessThing"]);
     assert.deepEqual(names("get_set_delete"), ["updateFromBackendThing", "setSuccessThing", "deleteSuccessThing"]);
-    assert.deepEqual(names("weight_download_status"), ["updateFromBackendThing", "setSuccessThing",
-        "updateDownloadProgressThing", "updateDownloadedThing", "pendingThing", "downloadedThing"]);
+    assert.deepEqual(names("weight_download_status"), ["updateFromBackendThing", "updateDownloadedThing", "downloadedThing"]);
 });
 
 // The settings are made from their templates: a route whose function the template does not give
