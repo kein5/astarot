@@ -10,6 +10,7 @@ import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
 import * as styles from "./Ocr.css.ts";
 import * as cardPress from "../advanced_settings/catalogLayout.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { Fold } from "../_components/fold/Fold";
 import { CatalogFacts, CatalogLayoutSwitch, CatalogList, CatalogSection, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
@@ -159,7 +160,7 @@ export const OcrModels = ({ ids, missing, onChanged, title, desc, note, settingI
                         <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer">{url.replace("https://huggingface.co/", "").replace(/\/tree\/.*/, "")}</a> </span>)}</p>
                     <p>{t("model_downloads.license_links")}: {selected.licenses.map((url, i) =>
                         <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer">{new URL(url).hostname === "www.apache.org" || url.endsWith("/LICENSE") ? selected.license : `${t("model_downloads.model_card")} (${i + 1})`}</a> </span>)}</p>
-                    <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{selected.destination}</code></p>
+                    <p>{t("model_downloads.destination")}: <PathText path={selected.destination} /></p>
                     <ul className={voiceStyles.dialog_files}>{selected.artifacts.map(file => <li key={file.filename}>{file.filename} · {t("model_downloads.exact_bytes", { bytes: Number(file.size).toLocaleString("en-US") })}</li>)}</ul>
                 </Fold>
                 {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}

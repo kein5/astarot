@@ -6,6 +6,7 @@ import { extensionOf } from "../../../../../../logics/common/fileDrop";
 import { FileDropZone } from "../_components/file_drop_zone/FileDropZone";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PathField } from "../_components/path_field/PathField";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
 import { Badge, Card, CardFooter, CardHeader, CardTitle } from "../../../../../kit/index.ts";
@@ -70,7 +71,7 @@ export const UserModelCards = ({ target, expected, blocked, busy, layout = "list
             <CatalogFacts layout={layout}><dl className={styles.facts}>
                 {roles.filter(([role]) => model.paths[role]).map(([role]) => <div key={role}>
                     <dt>{t(`user_models.file.${role}`)}</dt>
-                    <dd><code style={{ overflowWrap: "anywhere" }}>{model.paths[role]}</code></dd>
+                    <dd><PathText path={model.paths[role]} /></dd>
                 </div>)}
                 {layout === "list" && <div><dt>{t("user_models.size")}</dt><dd>{gib(model.total_bytes)}</dd></div>}
             </dl></CatalogFacts>

@@ -145,11 +145,11 @@ test("the review is the kit's Dialog, with Back and the primary Start in its foo
     const fold = findIn(header, node => node.type === "fold");
     assert.equal(fold.props.summary, "model_downloads.breakdown");
     assert.equal(findIn(fold, node => node.type === "p").props.children, 'model_downloads.provider:{"provider":"PaddlePaddle"}');
-    // Where it goes, in a line that breaks anywhere, and each file with its exact size, keyed by its
-    // name (the harness reads the keys as React.Children gives them).
-    const destination = findIn(fold, node => node.type === "code");
-    assert.deepEqual([destination.props.children, destination.props.style], ["/models/ocr", { overflowWrap: "anywhere" }]);
-    assert.equal(findIn(fold, node => node.type === "p" && [node.props.children].flat().some(child => child?.type === "code")).props.children[0], "model_downloads.destination");
+    // Where it goes, as a path that breaks only after a separator (#1535), and each file with its
+    // exact size, keyed by its name (the harness reads the keys as React.Children gives them).
+    const destination = findIn(fold, node => node.type === "path-text");
+    assert.equal(destination.props.path, "/models/ocr");
+    assert.equal(findIn(fold, node => node.type === "p" && [node.props.children].flat().some(child => child?.type === "path-text")).props.children[0], "model_downloads.destination");
     const list = findIn(fold, node => node.type === "ul");
     assert.equal(list.props.className, "dialog_files");
     assert.deepEqual(nodesIn(list).filter(node => node.type === "li").map(item => [item.key, [item.props.children].flat().join("")]), [

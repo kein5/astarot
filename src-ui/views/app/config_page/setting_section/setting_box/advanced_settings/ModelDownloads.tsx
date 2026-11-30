@@ -14,6 +14,7 @@ import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyL
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
@@ -653,7 +654,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                         {model.provider && <p>{t("model_downloads.provider", { provider: model.provider })}</p>}
                         <p>{t("model_downloads.source")}: <a href={model.source} onClick={event => openLink(event, model.source)} target="_blank" rel="noreferrer">{model.repo}</a></p>
                         <p>{t("model_downloads.license_links")}: {model.licenses.map((url, i) => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer">{linkLabel(model, url, i)}</a> </span>)}</p>
-                        <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{model.destination}</code></p>
+                        <p>{t("model_downloads.destination")}: <PathText path={model.destination} /></p>
                         <ul className={styles.dialog_files}>{model.artifacts.map(file => <li key={file.filename}>{file.filename} · {bytes(file.size, t)}</li>)}</ul>
                     </div>)}
                     <p>{t("model_downloads.no_start")}</p>

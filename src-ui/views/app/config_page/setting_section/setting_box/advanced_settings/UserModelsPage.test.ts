@@ -46,6 +46,8 @@ const textOf = (value: unknown): string => {
     if (typeof value === "string" || typeof value === "number") return String(value);
     if (Array.isArray(value)) return value.map(textOf).join("");
     const node = treeNode(value);
+    // A path shown as text (PathText, #1535) shows its path.
+    if (node?.type === "path-text") return String(node.props.path);
     return node ? textOf(node.props.children) : "";
 };
 // type: an element's tag, or a part of the kit (kitStandIns).
@@ -76,7 +78,8 @@ test("a registered model's card says it is the user's, its state, its files and 
     assert.deepEqual([used.props["data-status"], used.props.active], ["in_use", true]);
     assert.equal(findIn(card, node => node.type === "catalog-facts").props.layout, "list");
     assert.deepEqual(facts(card), [[["user_models.file.model", "/m/a.pth"], ["user_models.file.index", "/m/a.index"], ["user_models.size", "2.00 GiB"]]]);
-    assert.deepEqual(ofType(card, "code").map(code => code.props.style), [{ overflowWrap: "anywhere" }, { overflowWrap: "anywhere" }]);
+    // The files are paths, which break only after a separator (#1535).
+    assert.deepEqual(ofType(card, "path-text").map(path => path.props.path), ["/m/a.pth", "/m/a.index"]);
     // A model without an index lists its model file only.
     const [single] = cardsIn((await userModels(context, [own("d", { paths: { model: "/d.pth" } })])).cards({}));
     assert.deepEqual(facts(single), [[["user_models.file.model", "/d.pth"], ["user_models.size", "2.00 GiB"]]]);

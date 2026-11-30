@@ -50,6 +50,7 @@ import {
 } from "../_components";
 import { _Entry } from "../_components/_atoms/_entry/_Entry";
 import { PathPickButton } from "../_components/path_field/PathField";
+import { PathText } from "../_components/path_text/PathText.tsx";
 
 import OpenFolderSvg from "@images/open_folder.svg?react";
 import CopyThinSvg from "@images/copy_thin.svg?react";
@@ -342,6 +343,7 @@ export const LogDestinationContainer = () => {
             <LabelComponent label={label} label_id={labelId} />
             <div className={styles.log_destination_control} data-invalid={activeError ? "true" : undefined}>
                 <_Entry
+                    mono
                     label={label}
                     aria-labelledby={labelId}
                     aria-invalid={activeError ? true : undefined}
@@ -393,7 +395,8 @@ export const LogDestinationContainer = () => {
     );
 };
 
-// Read-only config file path (#1096, #1115, #1118) with open-folder action.
+// Read-only config file path (#1096, #1115, #1118) with open-folder action. The path is shown as
+// a path, in a face whose backslash is a backslash, broken only after a separator (#1535).
 export const OpenConfigFolderContainer = () => {
     const { t } = useI18n();
     const { currentPathConfig } = useAdvancedSettings();
@@ -404,7 +407,7 @@ export const OpenConfigFolderContainer = () => {
         <ActionButtonContainer
             setting_id="config_file_destination"
             label={t("config_page.advanced_settings.open_config_filepath.label")}
-            desc={configPath}
+            desc={configPath ? <PathText path={configPath} /> : undefined}
             keep_desc={Boolean(configPath)}
             action_label={t("config_page.advanced_settings.open_config_filepath.open_folder")}
             IconComponent={OpenFolderSvg}
