@@ -3188,6 +3188,9 @@ first_run_setup:
         label: "モデル"
         option: "{{name}} · {{size}}"
         option_recommended: "{{name}} · {{size}}（推奨）"
+        # A model on the PC is used, not downloaded: no size (#1513).
+        option_on_pc: "{{name}} · お使いのPCにあります"
+        option_on_pc_recommended: "{{name}} · お使いのPCにあります（推奨）"
         skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3240,6 +3243,8 @@ first_run_setup:
         recognition_missing_mic: "マイク入力の音声認識モデルが、まだありません。"
         recognition_missing_speaker: "聞き取りの音声認識モデルが、まだありません。"
         recognition_missing_vad: "発話区間の検出（VAD）のモデルが、まだ設定されていません。"
+        # Every model it lacks is on the PC: nothing is downloaded (#1513).
+        recognition_on_pc: "モデルはお使いのPCにあります。初期設定は選ぶだけです。"
         recognition_unknown: "確かめています…"
     translation:
         heading: "翻訳を準備する"
