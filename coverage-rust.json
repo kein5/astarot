@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "rust coverage",
-  "message": "76.6%",
-  "color": "green"
+  "message": "81.1%",
+  "color": "brightgreen"
 }
