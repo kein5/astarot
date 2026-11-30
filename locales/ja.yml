@@ -549,6 +549,11 @@ config_page:
             type_template_low: "{{type_name}}（精度が悪く、処理は早い）"
             type_template_high: "{{type_name}}（精度が良く、処理は遅い）"
             after_restart: "{{device}}（再起動後に使えます）"
+        # A change that applies once ASTAROT starts again (#1533): its tag, the offer, and a refusal.
+        restart_offer:
+            badge: "再起動が必要"
+            restart_now: "今すぐ再起動"
+            failed: "ASTAROTを再起動できませんでした。トレイのアイコンから終了し、起動し直してください。"
         warning_labels:
             unable_to_use_osc_query: "OSC受信またはOSCQueryの公開を開始できていません。ローカルのOSC設定を確認してください。"
             unable_to_use_osc_query_remote: "送信先が別のマシンのときは使えません。VRChatのミュート状態を確認できるのは、VRChatが同じPCで動いているときだけです。"
@@ -2119,6 +2124,8 @@ voice_ui:
     rvc_running_gpu: "GPUで変換しています。声の遅れは約{{seconds}}秒です。"
     rvc_running_cpu: "CPUで変換しています。声の遅れは約{{seconds}}秒です。NVIDIAのGPUを使える実行環境にすると、遅れが小さくなります。"
     applies_now: "このページの変更はすぐに反映されます"
+    # The same place while a change waits for ASTAROT to start again (#1533).
+    applies_after_restart: "再起動を待つ変更があります。ほかの変更はすぐに反映されます"
     leave_title: "未保存の音声設定"
     leave_hint: "未保存の変更を破棄してこのページを離れますか？"
     keep_editing: "編集を続ける"
