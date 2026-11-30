@@ -608,6 +608,93 @@ class StateMachineDefinitionFixtureTests(unittest.TestCase):
         self.assertEqual(self.read(), ([], ["tools/state_machines/ holds no state machine"]))
 
 
+class StateMachinePageTests(unittest.TestCase):
+    """docs/spec/reference/state-machines.md, drawn from the definitions."""
+
+    def test_every_machine_state_and_transition_is_on_both_versions_of_the_page(self):
+        page = (ROOT / TOOL.STATES_PAGE).read_text(encoding="utf-8")
+        english, japanese = page.split("\n---\n\n# ", 1)
+        for machine in TOOL.read_machines(ROOT, TOOL.Report()):
+            with self.subTest(machine.name):
+                self.assertIn(f"\n## {machine.title.en}\n", english)
+                self.assertIn(f"\n## {machine.title.ja}\n", japanese)
+                for version in (english, japanese):
+                    for state in machine.states:
+                        self.assertIn(f"| `{state.id}` |", version)
+                    for transition in machine.transitions:
+                        for source in transition.sources:
+                            # The labels inside the diagrams are English in both versions.
+                            self.assertIn(f"  {source} --> {transition.target}: {transition.event.en}\n", version)
+
+    def test_relative_links_on_the_page_lead_to_files(self):
+        page = (ROOT / TOOL.STATES_PAGE).read_text(encoding="utf-8")
+        targets = re.findall(r"\]\((?!https?:|#)([^)#]+)", page)
+        self.assertTrue(targets)
+        for target in targets:
+            with self.subTest(target):
+                self.assertTrue((ROOT / TOOL.STATES_PAGE).parent.joinpath(target).is_file())
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        for path, text in (("src/lamp.rs", ""), ("tests/lamp.rs", "// tools/state_machines/lamp.toml\n")):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text, encoding="utf-8")
+        (self.root / TOOL.MACHINES).mkdir(parents=True)
+        self.define(DEFINITION.replace('test = "tests/lamp.rs"\n', 'test = "tests/lamp.rs"\n'
+                                       'generation = "Each change counts."\ngeneration_ja = "変わるたびに数えます。"\n'))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def define(self, text):
+        (self.root / TOOL.MACHINES / "lamp.toml").write_text(text, encoding="utf-8")
+
+    def run_tool(self, mode):
+        return run([mode], self.root, (TOOL.STATE_MACHINES,))
+
+    def test_a_definition_becomes_a_diagram_and_tables_in_both_languages(self):
+        self.assertEqual(self.run_tool("--write"), (0, "wrote docs/spec/reference/state-machines.md\n"))
+        page = (self.root / TOOL.STATES_PAGE).read_text(encoding="utf-8")
+        english, japanese = page.split("\n---\n\n# 状態機械（日本語版）\n", 1)
+        self.assertIn("- [Lamp](#lamp)\n", english)
+        self.assertIn("- [ランプ](#ランプ)\n", japanese)
+        self.assertIn("```mermaid\nstateDiagram-v2\n  accTitle: Lamp\n  accDescr: Lamp: its states and the transitions "
+                      "between them, labelled with what causes each.\n  [*] --> Off: new\n  Off --> On: on()\n"
+                      "  On --> Off: off()\n```", english)
+        self.assertIn("  accTitle: ランプ\n  accDescr: ランプの状態と、きっかけを書いたその間の遷移。\n  [*] --> Off: new\n",
+                      japanese)
+        self.assertIn("The code is in [`src/lamp.rs`](../../../src/lamp.rs). [`tests/lamp.rs`](../../../tests/lamp.rs) "
+                      "checks [`tools/state_machines/lamp.toml`](../../../tools/state_machines/lamp.toml) against it.",
+                      english)
+        self.assertIn("\nEach change counts.\n", english)
+        self.assertIn("\n変わるたびに数えます。\n", japanese)
+        self.assertIn("| `Off` | Dark. |", english)
+        self.assertIn("| (made) | new |  | `Off` |  |\n| `Off` | on() | Power. | `On` |  |\n"
+                      "| `On` | off() |  | `Off` | Darkens. |", english)
+        self.assertIn("| （作る） | 作る |  | `Off` |  |\n| `Off` | on() | 電源があるとき。 | `On` |  |", japanese)
+        errors = []
+        TOOL.bilingual_docs.check_file(self.root, TOOL.STATES_PAGE.as_posix(), errors)
+        self.assertEqual(errors, [])
+        self.assertEqual(self.run_tool("--check"), (0, ""))
+
+    def test_a_changed_definition_makes_the_page_stale(self):
+        self.assertEqual(self.run_tool("--write")[0], 0)
+        self.define(DEFINITION.replace('event = "on()"', 'event = "turn on"'))
+        code, printed = self.run_tool("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/spec/reference/state-machines.md is out of date", printed)
+
+    def test_an_event_the_diagram_cannot_show_is_refused(self):
+        for event in ("Lamp::new", "on; off", "#1", "a & b", "<on>", 'say "on"', "`on()`"):
+            with self.subTest(event):
+                self.define(DEFINITION.replace('event = "on()"', f"event = '{event}'"))
+                code, printed = self.run_tool("--write")
+                self.assertEqual(code, 1)
+                self.assertIn("the English event is the label in the diagram, which cannot show", printed)
+                self.assertFalse((self.root / TOOL.STATES_PAGE).exists())
+
+
 class MermaidHelperTests(unittest.TestCase):
     def report(self):
         return TOOL.Report()
