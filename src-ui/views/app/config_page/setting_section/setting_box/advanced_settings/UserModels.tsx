@@ -177,7 +177,7 @@ export const UserModelRegistration = ({ target, busy }: UserModelRegistrationPro
                     onChange={value => setPaths(current => ({ ...current, [role]: value }))} />
             </FormRow>)}
             <div className={`${styles.actions} ${styles.control_column}`}>
-                <button type="button" disabled={busy} onClick={submit}>{t("user_models.register")}</button>
+                <Button disabled={busy} onClick={submit}>{t("user_models.register")}</Button>
             </div>
             {/* The problem is said under the button, in a line kept for it, so nothing moves when it appears (#912). */}
             <div className={styles.problem_slot}>

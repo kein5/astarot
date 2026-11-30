@@ -86,8 +86,8 @@ export const HardwareReadout = ({ reserve, setReserve }: HardwareReadoutProps) =
             <SelectOption value="alone">{t('model_downloads.headroom_alone')}</SelectOption>
         </Select></label>
         <div className={` ${styles.control_column}`}>
-            <button type="button" disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
-                {t('model_downloads.hardware_refresh')}</button>
+            <Button disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
+                {t('model_downloads.hardware_refresh')}</Button>
             {hardware.phase === 'probing' && <span aria-busy="true">{t('model_downloads.hardware_probing')}</span>}
         </div>
         {(reading.device || hardware.measured_at_ms) && <EnvReadout live={false}>
@@ -475,8 +475,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 <SelectOption value="alone">{t('model_downloads.headroom_alone')}</SelectOption>
             </Select></label>
             <div className={` ${styles.control_column}`}>
-                <button type="button" disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
-                    {t('model_downloads.hardware_refresh')}</button>
+                <Button disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
+                    {t('model_downloads.hardware_refresh')}</Button>
                 {hardware.phase === 'probing' && <span aria-busy="true">{t('model_downloads.hardware_probing')}</span>}
             </div>
         </>}
@@ -541,6 +541,9 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 close();
             } })}
         {error && <p role="alert">{resolveErrorText(t, error, "user_model")}</p>}
-        {!catalog && <button type="button" onClick={() => send("/get/data/model_download_catalog")}>{t("voice.retry")}</button>}
+        {/* In a row of its own, so the kit's Button keeps its width in the section's grid. */}
+        {!catalog && <div className={styles.actions}>
+            <Button onClick={() => send("/get/data/model_download_catalog")}>{t("voice.retry")}</Button>
+        </div>}
     </section>;
 };
