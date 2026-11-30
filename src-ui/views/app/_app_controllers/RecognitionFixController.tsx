@@ -45,7 +45,7 @@ export const RecognitionFixController = () => {
     const { settings: realtime, send: sendRealtime } = useRealtimeASR();
     const { settings: speech, send: sendSpeech } = useSpeechServers();
     const { catalog, state: downloads, error: downloadError, send: sendDownload } = useModelDownloads();
-    const { setTranscriptionSend, setTranscriptionReceive } = useMainFunction();
+    const { switches } = useMainFunction();
     const { showNotification_Success, showNotification_Error } = useNotificationStatus();
     const { openSetup } = useFirstRunSetup();
     const openSettings = useOpenSettings();
@@ -56,7 +56,7 @@ export const RecognitionFixController = () => {
     const [linkFailed, setLinkFailed] = useState(false);
     // The language chosen here, until the saved settings come back with it.
     const chosen = useRef<{ fix: RecognitionFix; language: string } | null>(null);
-    const turnOn = (fix: RecognitionFix) => (fix.source === "mic" ? setTranscriptionSend : setTranscriptionReceive)(true);
+    const turnOn = (fix: RecognitionFix) => switches[fix.source === "mic" ? "transcription_send" : "transcription_receive"].set(true);
 
     useEffect(() => () => { setRequest(null); }, [setRequest]);
     // A new refusal offers its own first language.

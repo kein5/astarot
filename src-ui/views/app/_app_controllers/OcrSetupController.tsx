@@ -30,7 +30,7 @@ export const OcrSetupController = () => {
     const { open, setOpen, waiting, setWaiting } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
-    const { setOcrCapture } = useMainFunction();
+    const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
     const { showNotification_Success } = useNotificationStatus();
     // The settings: their window in the app (#1236), the page in a browser.
     const openSettingsAt = useOpenSettings();
