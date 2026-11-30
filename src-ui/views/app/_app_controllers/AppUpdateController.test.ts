@@ -26,8 +26,7 @@ async function setup(context: TestContext) {
             }),
         },
         "@logics_configs": {
-            useOthers: () => ({ currentEnableCheckSoftwareUpdates: { data: false } }),
-            useExperimentalFeatures: () => ({ currentReleaseChannel: { data: null } }),
+            useOthers: () => ({ currentEnableCheckSoftwareUpdates: { data: false }, currentReleaseChannel: { data: null } }),
         },
         "../../../logics/common/useAppUpdate": { useAppUpdate: () => ({ loadAppUpdateInfo: () => {}, checkAppUpdate: () => {} }) },
     });

@@ -12,6 +12,8 @@ export interface DownloadModelOption extends DownloadOption {
     desc_tone?: string;
     keep_desc?: boolean;
     capacity?: ReactNode;
+    // The badge of the model recommended (#1514).
+    mark?: ReactNode;
 }
 
 export interface DownloadModelsProps {
