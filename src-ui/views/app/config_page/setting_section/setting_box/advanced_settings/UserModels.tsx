@@ -6,9 +6,10 @@ import { extensionOf } from "../../../../../../logics/common/fileDrop";
 import { FileDropZone } from "../_components/file_drop_zone/FileDropZone";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PathField } from "../_components/path_field/PathField";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
-import { Badge, Card, CardFooter, CardHeader, CardTitle } from "astarot-segal";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle } from "astarot-segal";
 import { Fold } from "../_components/fold/Fold";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { CatalogFacts, CatalogState } from "./catalogLayout";
@@ -70,7 +71,7 @@ export const UserModelCards = ({ target, expected, blocked, busy, layout = "list
             <CatalogFacts layout={layout}><dl className={styles.facts}>
                 {roles.filter(([role]) => model.paths[role]).map(([role]) => <div key={role}>
                     <dt>{t(`user_models.file.${role}`)}</dt>
-                    <dd><code style={{ overflowWrap: "anywhere" }}>{model.paths[role]}</code></dd>
+                    <dd><PathText path={model.paths[role]} /></dd>
                 </div>)}
                 {layout === "list" && <div><dt>{t("user_models.size")}</dt><dd>{gib(model.total_bytes)}</dd></div>}
             </dl></CatalogFacts>
@@ -86,10 +87,11 @@ export const UserModelCards = ({ target, expected, blocked, busy, layout = "list
                             setRemoving(null); send("/run/remove_user_model", { id: model.id });
                         }}>{t("user_models.remove_do")}</InlineConfirmAction>
                     </InlineConfirmContent> : <div className={styles.actions}>
-                        {status !== "in_use" && <button type="button" className={pressable ? `primary ${cardPress.press}` : "primary"}
+                        {/* The kit's primary Button, as the catalog cards' Use (#1636 ★2). */}
+                        {status !== "in_use" && <Button tone="primary" className={pressable ? cardPress.press : undefined}
                             aria-label={t("model_catalog.use_named", { name: model.name })}
                             disabled={busy || !!blocked || status !== "registered" || !savedPaths}
-                            onClick={() => send("/run/apply_user_model", { id: model.id, expected: savedPaths })}>{t("user_models.use")}</button>}
+                            onClick={() => send("/run/apply_user_model", { id: model.id, expected: savedPaths })}>{t("user_models.use")}</Button>}
                         {/* A TTS model in use, or any RVC model whose files are there, can be heard on the monitor output (#415). */}
                         <AuditionButton target={target} status={auditionStatus(status)} entry={model.id} values={audition?.values} input={audition?.input} />
                         {/* The kit's danger Button, as the catalogs' Remove: it removes something. */}

@@ -11,7 +11,7 @@ import { StableWords } from "../../../../../common_components/stable_words/Stabl
 import { CatalogFacts, CatalogList, CatalogSection, CatalogState } from "./catalogLayout";
 import type { CatalogLayout } from "./catalogLayout";
 import * as styles from "./VoiceSettings.css.ts";
-import { Badge, Card, CardDescription, CardFooter, CardHeader, CardTitle } from "astarot-segal";
+import { Badge, Button, Card, CardDescription, CardFooter, CardHeader, CardTitle } from "astarot-segal";
 
 // The speech engines a user installs and runs themselves (ADR-008), listed beside the models.
 // The app never downloads, installs or starts them: each card sends the user to the official
@@ -87,8 +87,8 @@ export const EngineCatalog = ({ layout = "list" }: { layout?: CatalogLayout }) =
                         </EnvReadout>
                         {/* The button leads, so it is in the same place on every card; the links follow (#478). */}
                         <div className={styles.actions}>
-                            <button type="button" disabled={state === "checking"} onClick={() => check(id, spec)}
-                                aria-label={t("model_catalog.engine.recheck_of", { engine: spec.name })}>{t("voice_ui.engine.recheck")}</button>
+                            <Button disabled={state === "checking"} onClick={() => check(id, spec)}
+                                aria-label={t("model_catalog.engine.recheck_of", { engine: spec.name })}>{t("voice_ui.engine.recheck")}</Button>
                             <a className={styles.link_button} href={spec.site} target="_blank" rel="noreferrer" onClick={event => open(event, spec.site)}>
                                 {t("voice_ui.engine.site", { engine: spec.name })}</a>
                             {terms && <a href={terms} target="_blank" rel="noreferrer" onClick={event => open(event, terms)}>{t("voice_ui.engine.terms")}</a>}

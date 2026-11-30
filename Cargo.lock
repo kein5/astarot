@@ -263,7 +263,7 @@ name = "astarot-llama-server"
 version = "0.0.0"
 dependencies = [
  "astarot-ops",
- "astarot-speech-server",
+ "astarot-server-runner",
  "serde_json",
 ]
 
@@ -353,12 +353,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "astarot-speech-server"
+name = "astarot-server-runner"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-net-transport",
+ "serde_json",
+]
+
+[[package]]
+name = "astarot-speech-server"
+version = "0.0.0"
+dependencies = [
  "astarot-ops",
+ "astarot-server-runner",
  "serde_json",
  "sha2 0.11.1",
  "toml 1.2.1+spec-1.1.0",
