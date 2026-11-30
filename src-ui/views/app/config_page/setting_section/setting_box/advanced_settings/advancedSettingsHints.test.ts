@@ -41,6 +41,7 @@ async function rows(values: Record<string, unknown> = {}) {
         "../_components": { ActionButton: "action-button", LabelComponent: "label-component", SectionLabelComponent: "section-label" },
         "../_components/_atoms/_entry/_Entry": { _Entry: "entry" },
         "../_components/path_field/PathField": { PathPickButton: "path-pick" },
+        "../_components/path_text/PathText.tsx": { PathText: "path-text" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
     });
     // The page's containers are its own components: each is drawn from scratch, then those inside it.
@@ -59,7 +60,9 @@ test("the page shows descriptions as hints, and keeps the addresses, config path
     assert.equal(page.type, "hints", "the whole page is inside HintDescriptions");
     const kept = all.filter(row => row.props.keep_desc === true).map(row => row.props.label);
     assert.deepEqual(kept, [key("open_config_filepath.label"), key("websocket_url.label"), key("obs_browser_source_url.label")]);
-    assert.equal(all.find(row => row.props.label === key("open_config_filepath.label"))?.props.desc, "/home/user/.config/astarot/config.json");
+    // The config file's place is shown as a path, which breaks only after a separator (#1535).
+    const configPath = all.find(row => row.props.label === key("open_config_filepath.label"))?.props.desc;
+    assert.deepEqual([configPath?.type, configPath?.props.path], ["path-text", "/home/user/.config/astarot/config.json"]);
     // What the usage data sends: one sentence on screen (the row's lead), the rest as the hint.
     const telemetry = all.find(row => row.props.label === key("telemetry.label"))?.props;
     assert.deepEqual([telemetry?.lead, telemetry?.desc, telemetry?.keep_desc], [key("telemetry.lead"), key("telemetry.desc"), undefined]);
