@@ -434,6 +434,7 @@ version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-audio-routing",
+ "astarot-error-codes",
  "astarot-ops",
  "crc32fast",
  "flate2",

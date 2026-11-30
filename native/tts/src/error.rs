@@ -1,54 +1,93 @@
 //! Fixed failure codes. Never server bodies, text, voice data or OS messages.
 
-use std::borrow::Cow;
 use std::fmt;
 
+use crate::code::Code;
+
 /// A safe speech failure code, such as `transport_error` or `http_503`.
+///
+/// The code is one of this crate's ([`Code`]), the HTTP status a server answered with, or a fixed
+/// code another crate reported through the speech (an output device's, the voice changer's, a
+/// caller's reason for a cancellation), carried as it is.
 ///
 /// A `transport_error` also carries how the server's answer failed to arrive, as one fixed word
 /// ([`SpeechError::detail`]; #861). Two errors are the same when their codes are: the detail only
 /// tells failures of one code apart in the speech's status.
 #[derive(Debug, Clone)]
 pub struct SpeechError {
-    code: Cow<'static, str>,
+    failure: Failure,
     detail: Option<&'static str>,
+}
+
+#[derive(Debug, Clone)]
+enum Failure {
+    Own(Code),
+    /// `http_<status>`, kept as the status and its wire string.
+    Http { status: u16, wire: Box<str> },
+    Reported(Box<str>),
 }
 
 impl PartialEq for SpeechError {
     fn eq(&self, other: &Self) -> bool {
-        self.code == other.code
+        self.code() == other.code()
     }
 }
 
 impl Eq for SpeechError {}
 
+impl PartialEq<Code> for SpeechError {
+    fn eq(&self, code: &Code) -> bool {
+        self.own() == Some(*code)
+    }
+}
+
 impl SpeechError {
-    pub const fn new(code: &'static str) -> Self {
-        Self { code: Cow::Borrowed(code), detail: None }
+    pub const fn new(code: Code) -> Self {
+        Self { failure: Failure::Own(code), detail: None }
     }
 
     /// `transport_error`, and how the answer failed: `socket`, `ended_early`, `malformed`,
     /// `stalled` (a send or a receive passed its time limit) or `interrupted`.
     pub const fn transport(detail: &'static str) -> Self {
-        Self { code: Cow::Borrowed("transport_error"), detail: Some(detail) }
+        Self { failure: Failure::Own(Code::TransportError), detail: Some(detail) }
     }
 
     /// `http_<status>`. The status is a number the server chose, never its body.
     pub fn http_status(status: u16) -> Self {
-        Self { code: Cow::Owned(format!("http_{status}")), detail: None }
+        Self { failure: Failure::Http { status, wire: format!("http_{status}").into() }, detail: None }
     }
 
-    pub(crate) fn from_reason(reason: &str) -> Self {
-        Self { code: Cow::Owned(reason.to_owned()), detail: None }
-    }
-
-    /// A fixed code another crate reported (an output device's, the conversion's).
+    /// A fixed code another crate reported (an output device's, the conversion's, a caller's
+    /// reason for a cancellation). One of this crate's codes, handed back, is read as such.
     pub fn from_code(code: &str) -> Self {
-        Self::from_reason(code)
+        match Code::from_wire(code) {
+            Some(own) => Self::new(own),
+            None => Self { failure: Failure::Reported(code.into()), detail: None },
+        }
     }
 
     pub fn code(&self) -> &str {
-        &self.code
+        match &self.failure {
+            Failure::Own(code) => code.as_str(),
+            Failure::Http { wire, .. } => wire,
+            Failure::Reported(code) => code,
+        }
+    }
+
+    /// The code, when it is one of this crate's.
+    pub fn own(&self) -> Option<Code> {
+        match self.failure {
+            Failure::Own(code) => Some(code),
+            Failure::Http { .. } | Failure::Reported(_) => None,
+        }
+    }
+
+    /// The status a server answered with, for an `http_<status>`.
+    pub fn http(&self) -> Option<u16> {
+        match self.failure {
+            Failure::Http { status, .. } => Some(status),
+            Failure::Own(_) | Failure::Reported(_) => None,
+        }
     }
 
     /// One fixed word that says more about the code, when there is one (only `transport_error`
@@ -58,9 +97,15 @@ impl SpeechError {
     }
 }
 
+impl From<Code> for SpeechError {
+    fn from(code: Code) -> Self {
+        Self::new(code)
+    }
+}
+
 impl fmt::Display for SpeechError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.code)
+        f.write_str(self.code())
     }
 }
 
@@ -87,8 +132,8 @@ impl TtsError {
     pub fn failure_code(&self) -> &str {
         match self {
             TtsError::Speech(error) => error.code(),
-            TtsError::Unavailable(_) => "language_or_text_unavailable",
-            TtsError::Output => "audio_output_error",
+            TtsError::Unavailable(_) => Code::LanguageOrTextUnavailable.as_str(),
+            TtsError::Output => Code::AudioOutputError.as_str(),
         }
     }
 
@@ -114,3 +159,35 @@ impl fmt::Display for TtsError {
 }
 
 impl std::error::Error for TtsError {}
+
+#[cfg(test)]
+mod tests {
+    use super::{Code, SpeechError, TtsError};
+
+    #[test]
+    fn a_speech_error_is_a_code_of_the_table_a_status_or_another_crates_code() {
+        let own = SpeechError::new(Code::EmptyPcm);
+        assert_eq!((own.code(), own.own(), own.http(), own.detail()), ("empty_pcm", Some(Code::EmptyPcm), None, None));
+        assert_eq!(own, Code::EmptyPcm);
+        let status = SpeechError::http_status(503);
+        assert_eq!((status.code(), status.own(), status.http()), ("http_503", None, Some(503)));
+        assert_eq!(status.to_string(), "http_503");
+        let transport = SpeechError::transport("stalled");
+        assert_eq!((transport.code(), transport.detail()), ("transport_error", Some("stalled")));
+        // The detail does not make it another failure.
+        assert_eq!(transport, SpeechError::transport("socket"));
+        // Another crate's code is carried as it is; one of this crate's, handed back, is its own.
+        let output = SpeechError::from_code("output_disconnected");
+        assert_eq!((output.code(), output.own()), ("output_disconnected", None));
+        assert_eq!(SpeechError::from_code("cancelled").own(), Some(Code::Cancelled));
+        assert_ne!(output, own);
+    }
+
+    #[test]
+    fn the_status_names_the_classes_of_failure_by_their_codes() {
+        assert_eq!(TtsError::Speech(SpeechError::http_status(500)).failure_code(), "http_500");
+        assert_eq!(TtsError::Unavailable("no language").failure_code(), "language_or_text_unavailable");
+        assert_eq!(TtsError::Output.failure_code(), "audio_output_error");
+        assert_eq!(TtsError::Speech(SpeechError::transport("socket")).failure_detail(), Some("socket"));
+    }
+}
