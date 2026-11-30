@@ -130,6 +130,13 @@ test.describe("the main window's rail", () => {
                 await coreLine(page, "/get/data/realtime_asr_state", { mic: session("ready"), speaker: session("failed") });
                 await expect(shown("Stopped on an error")).toHaveCount(1);
                 await expect(shown("Starting captions")).toHaveCount(0);
+                // #1516: Mic input says that its captions listen.
+                await expect(shown("Listening to the mic")).toHaveCount(1);
+            }],
+            // #1516: the meter at the end of that line comes where the line kept room for it.
+            ["the mic's level coming", async () => {
+                await coreLine(page, "/get/data/realtime_asr_state", { mic: { ...session("ready"), level: 800 } });
+                await expect(page.locator("[data-level]")).toHaveCount(1);
             }],
             ["Listening turned off", async () => {
                 await coreLine(page, "/set/disable/transcription_receive", false);

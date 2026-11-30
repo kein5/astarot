@@ -432,9 +432,12 @@ test("the caption switches say when their captions start and when they stopped o
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };
     assert.deepEqual(status(), { transcription_send: "realtime.state_starting", transcription_receive: "realtime.switch_failed" });
+    // #1516: Mic input says that its captions listen; Listening is named for it.
     realtimeState.mic = { generation: 1, state: "ready" };
+    realtimeState.speaker = { generation: 2, state: "ready" };
+    assert.deepEqual(status(), { transcription_send: "realtime.state_listening", transcription_receive: null });
     realtimeState.speaker = { generation: 2, state: "idle" };
-    assert.deepEqual(status(), { transcription_send: null, transcription_receive: null });
+    assert.deepEqual(status(), { transcription_send: "realtime.state_listening", transcription_receive: null });
     delete realtimeState.mic;
     delete realtimeState.speaker;
 });
@@ -453,18 +456,53 @@ test("the caption switches keep the room for their state while it is empty", asy
         return Object.fromEntries(rows.map(node => [node.props.switch_id, stateLine(inTooltip(s.SwitchContainer({ ...node.props, inRow: true })))]));
     };
     const none = { translation: null, ocr: null, tts: null, rvc: null };
-    // Every state the caption switches may say, in the order captionSwitchStatus names them.
+    // Every state the caption switches may say, in the order captionSwitchStatus names them; Mic
+    // input also says that its captions listen (#1516).
     const kept = ["realtime.state_starting", "realtime.switch_failed"];
-    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept }, transcription_receive: { shown: "", kept } });
+    const micKept = [...kept, "realtime.state_listening"];
+    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept: micKept }, transcription_receive: { shown: "", kept } });
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };
-    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "realtime.state_starting", kept },
+    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "realtime.state_starting", kept: micKept },
         transcription_receive: { shown: "realtime.switch_failed", kept } });
     delete realtimeState.mic;
     delete realtimeState.speaker;
     const css = readFileSync(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.css.ts", import.meta.url), "utf8");
     assert.match(styleOf(css, "switch_status"), /lineHeight: 1\.3,/);
     assert.match(styleOf(css, "label_wrapper"), /columnGap: "0\.8rem",\n\s+rowGap: 0,/);
+});
+
+// #1516: while Mic input's captions listen, a small meter beside its words shows how loud the
+// microphone is, on the threshold meter's scale. Its room at the line's end is kept while it is not
+// there, so the words wrap the same; it is a picture only, the words say that the captions listen.
+test("Mic input shows how loud the microphone is while its captions listen", async () => {
+    const b = await loadBridgeStore();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
+    b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
+    const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {} });
+    const words = (id: string) => {
+        const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+        const row = rows.find(node => node.props.switch_id === id) as TreeNode;
+        return find(inTooltip(s.SwitchContainer({ ...row.props, inRow: true })), node => node.props["aria-hidden"] === "true") as TreeNode;
+    };
+    const meter = (id: string) => find(words(id), node => node.props["data-level"] === true);
+    const kept = (id: string) => String(words(id).props.className).includes("has_level");
+    assert.equal(meter("transcription_send"), null);
+    assert.ok(kept("transcription_send"), "the meter's room is kept while it is not there");
+    assert.ok(!kept("transcription_receive"), "Listening has no meter");
+    realtimeState.mic = { generation: 1, state: "ready", level: 1000 };
+    assert.equal(meter("transcription_send"), null, "not while the switch is off");
+    b.runtime.store.set(b.stores.Atom_TranscriptionSendStatus, { data: true, state: "ok" });
+    const shown = meter("transcription_send") as TreeNode;
+    assert.equal(shown.props["aria-hidden"], "true");
+    assert.deepEqual(shown.props.children.props.style, { "--level": 0.5 });
+    realtimeState.mic = { generation: 1, state: "ready", level: 5000 };
+    assert.deepEqual((meter("transcription_send") as TreeNode).props.children.props.style, { "--level": 1 });
+    realtimeState.mic = { generation: 1, state: "starting", level: 1000 };
+    assert.equal(meter("transcription_send"), null, "only while the captions listen");
+    delete realtimeState.mic;
+    const css = readFileSync(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.css.ts", import.meta.url), "utf8");
+    assert.match(styleOf(css, "switch_level_fill"), /"\(prefers-reduced-motion: reduce\)": \{ transition: "none" \}/);
 });
 
 test("a switch that is on stays usable when its setup goes missing, so it can be turned off", async () => {

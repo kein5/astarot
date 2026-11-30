@@ -5,7 +5,7 @@ import type { AtomStatus } from "@store";
 import type { SwitchBlockAction, SwitchBlockId } from "../../../../../logics/main/switchBlocks";
 import { useVoiceControls } from "../../../../../logics/voice/useVoiceControls.ts";
 import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeASR";
-import { CAPTION_SWITCH_STATUSES, captionSwitchStatus } from "../../../../../logics/transcription/realtimeCaptionState";
+import { CAPTION_SWITCH_STATUSES, MIC_SWITCH_STATUSES, captionSwitchStatus, listeningLevel } from "../../../../../logics/transcription/realtimeCaptionState";
 import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts";
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
@@ -55,6 +55,8 @@ interface SwitchItem {
     // Every state the switch may say under its name (the caption switches): its row keeps the room
     // of the longest of them (#1364).
     statusWords?: readonly string[];
+    // Mic input's meter while its captions listen, 0 to 1, null while they do not (#1516).
+    level?: number | null;
 }
 
 export const MainFunctionSwitch = () => {
@@ -76,8 +78,10 @@ export const MainFunctionSwitch = () => {
     const voice = useVoiceControls();
     // Starting and failure of the caption switches, said under each (#1314, M-5).
     const { state: realtime } = useRealtimeASR();
-    const captionStatus = (source: "mic" | "speaker") => { const key = captionSwitchStatus(realtime[source]); return key ? t(key) : null; };
+    const captionStatus = (source: "mic" | "speaker") => { const key = captionSwitchStatus(realtime[source], source); return key ? t(key) : null; };
     const captionStatusWords = CAPTION_SWITCH_STATUSES.map(key => t(key));
+    // Mic input also says that its captions listen, with how loud the microphone is (#1516).
+    const micStatusWords = MIC_SWITCH_STATUSES.map(key => t(key));
     const { blocks, prepare } = useSwitchBlocks();
     const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
     const switch_items: SwitchItem[] = [
@@ -95,7 +99,8 @@ export const MainFunctionSwitch = () => {
             currentState: currentTranscriptionSendStatus,
             toggleFunction: toggleTranscriptionSend,
             statusText: captionStatus("mic"),
-            statusWords: captionStatusWords,
+            statusWords: micStatusWords,
+            level: listeningLevel(realtime.mic),
         },
         {
             switch_id: "transcription_receive",
@@ -162,6 +167,7 @@ export const MainFunctionSwitch = () => {
                     currentState={item.currentState}
                     statusText={ready ? item.statusText : null}
                     statusWords={item.statusWords}
+                    level={item.level === undefined ? undefined : ready && item.currentState.data === true ? item.level : null}
                     unavailableText={ready || starting ? null : t("main_page.backend_disconnected")}
                     toggleFunction={item.toggleFunction}
                     SvgComponent={item.SvgComponent}
@@ -279,6 +285,9 @@ type SwitchContainerProps = {
     // empty while there is none, so that neither the row nor the rows under it move when the state
     // comes or goes (#1364), also where the longest takes two lines.
     statusWords?: readonly string[];
+    // Mic input's meter (#1516): how loud the microphone is while its captions listen, 0 to 1; null
+    // keeps its room empty; undefined for a switch without one.
+    level?: number | null;
     unavailableText?: string | null;
     blockedReason?: string | null;
     inRow?: boolean;
@@ -294,7 +303,7 @@ type SwitchContainerProps = {
 // the row's words are read only as that name, not once more beside it: they are aria-hidden, as
 // they were inside the row that was the switch. The icon rail has no room for the switch: there it
 // is visually hidden, still focused and pressed through the row, whose ring shows its focus.
-export const SwitchContainer = ({ switchLabel, switch_id, children, currentState, toggleFunction, SvgComponent, cancellable = false, disabled = false, unavailable = false, starting = false, statusText = null, statusWords, unavailableText = null, blockedReason = null, inRow = false, lead = false, onBlockedPress }: SwitchContainerProps) => {
+export const SwitchContainer = ({ switchLabel, switch_id, children, currentState, toggleFunction, SvgComponent, cancellable = false, disabled = false, unavailable = false, starting = false, statusText = null, statusWords, level, unavailableText = null, blockedReason = null, inRow = false, lead = false, onBlockedPress }: SwitchContainerProps) => {
     const { currentIsMainPageCompactMode } = useIsMainPageCompactMode();
     const switchId = `main_switch_${switch_id}`;
     const reasonId = `${switchId}_reason`;
@@ -327,7 +336,7 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
     return (
         <Tooltip bare placement="right" title={tooltip}>
             <label htmlFor={switchId} className={getClassNames(styles.switch_container)} data-lead={(lead && currentIsMainPageCompactMode.data) || undefined}>
-                <div className={styles.label_wrapper} aria-hidden="true">
+                <div className={clsx(styles.label_wrapper, { [styles.has_level]: level !== undefined })} aria-hidden="true">
                     {!inRow && <SvgComponent className={getClassNames(styles.switch_svg)} />}
                     <p className={getClassNames(styles.switch_label)}>
                         {label.name}
@@ -336,6 +345,10 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
                     </p>
                     {(statusText || statusWords) && <span className={getClassNames(styles.switch_status)} role="status">
                         {statusWords ? <StableWords align="start" words={statusWords} current={statusText ?? ""} /> : statusText}
+                    </span>}
+                    {/* A picture of the level at the end of the words' line, which say that the captions listen. */}
+                    {typeof level === "number" && <span className={styles.switch_level} data-level aria-hidden="true">
+                        <span className={styles.switch_level_fill} style={{ "--level": level }} />
                     </span>}
                     {blockedReason && <span id={reasonId} className={styles.visually_hidden}>{blockedReason}</span>}
                     {children}
