@@ -207,3 +207,136 @@ fn speech_server_settings_only_a_newer_version_reads_stay_as_they_were_and_an_ol
     run(dir.path(), Some(&older.to_string()), |_| {});
     assert_eq!(entry(dir.path(), "SPEECH_SERVER_SETTINGS"), SPEECH_SERVERS_DEFAULT);
 }
+
+/// The speech settings of a new install. The reading values 0.6 added are left out while they
+/// hold their defaults, so that 0.5 can still read the file (`voice_settings::file_voice`).
+const VOICE_DEFAULT: &str = r#"    "VOICE_SETTINGS": {
+        "mode": "off",
+        "mic_mode": "off",
+        "direct_policy": "suppress",
+        "target_slot": "1",
+        "japanese_server": "bundled",
+        "japanese_url": "http://127.0.0.1:8080",
+        "japanese_voice": "none",
+        "multilingual_url": "",
+        "multilingual_voice": "ryan",
+        "multilingual_server": "bundled",
+        "japanese_seed": "",
+        "multilingual_seed": "",
+        "japanese_instructions": "",
+        "multilingual_instructions": "",
+        "output_device": "",
+        "routing": "external",
+        "monitor": "off",
+        "monitor_device": "",
+        "monitor_volume": "100",
+        "conversion": "off",
+        "japanese_engine": "speechcpp",
+        "voicevox_url": "http://127.0.0.1:50021",
+        "coeiroink_url": "http://127.0.0.1:50032",
+        "aivis_url": "http://127.0.0.1:10101",
+        "sharevox_url": "http://127.0.0.1:50025",
+        "engine_voice_id": "",
+        "engine_voice_speaker": "",
+        "engine_voice_style": "",
+        "coeiroink_speed": "1.0",
+        "coeiroink_volume": "1.0",
+        "coeiroink_pitch": "0.0",
+        "coeiroink_intonation": "1.0",
+        "coeiroink_pre_phoneme": "0.1",
+        "coeiroink_post_phoneme": "0.1",
+        "coeiroink_sampling_rate": "24000"
+    },"#;
+
+/// [`VOICE_DEFAULT`] with the text of these fields changed, each on its own line.
+fn voice_with(values: &[(&str, &str)]) -> String {
+    let mut entry = VOICE_DEFAULT.to_owned();
+    for (field, value) in values {
+        let line = |text: &str| format!("\n        \"{field}\": \"{text}\"");
+        let old = VOICE_DEFAULT.lines().find_map(|text| text.strip_prefix(&format!("        \"{field}\": \""))).unwrap_or_else(|| panic!("{field}"));
+        let old = old.trim_end_matches(',').trim_end_matches('"');
+        assert_eq!(entry.matches(&line(old)).count(), 1, "{field}");
+        entry = entry.replace(&line(old), &line(value));
+    }
+    entry
+}
+
+#[test]
+fn a_new_install_saves_the_default_speech_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), None, |_| {});
+    assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), VOICE_DEFAULT);
+}
+
+#[test]
+fn saved_speech_settings_are_written_back_whole_and_a_change_keeps_that_form() {
+    let dir = tempfile::tempdir().unwrap();
+    // Saved by an earlier version that named no server: it keeps the external ones (#566).
+    let saved = json!({ "VOICE_SETTINGS": { "output_device": "Speakers", "japanese_voice": "ono_anna", "mode": "translated" } });
+    run(dir.path(), Some(&saved.to_string()), |_| {});
+    let restored = voice_with(&[
+        ("mode", "translated"),
+        ("japanese_server", "external"),
+        ("japanese_voice", "ono_anna"),
+        ("multilingual_server", "external"),
+        ("output_device", "Speakers"),
+    ]);
+    assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), restored);
+
+    // The page sends the fields it changed. A reading value 0.6 added is saved once it differs
+    // from its default, after the others.
+    run(dir.path(), None, |ui| {
+        let sent = json!({ "aivis_speed": "1.25", "mode": "original", "monitor": "on", "monitor_volume": "40" });
+        let answer = ui.ok("/set/data/voice_settings", Some(sent));
+        assert_eq!((answer["mode"].as_str(), answer["voicevox_speed"].as_str()), (Some("original"), Some("1.0")), "the answer holds every field");
+    });
+    let changed = voice_with(&[
+        ("mode", "original"),
+        ("japanese_server", "external"),
+        ("japanese_voice", "ono_anna"),
+        ("multilingual_server", "external"),
+        ("output_device", "Speakers"),
+        ("monitor", "on"),
+        ("monitor_volume", "40"),
+    ])
+    .replace("\"coeiroink_sampling_rate\": \"24000\"\n", "\"coeiroink_sampling_rate\": \"24000\",\n        \"aivis_speed\": \"1.25\"\n");
+    assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), changed);
+}
+
+#[test]
+fn a_managed_route_carried_over_to_windows_is_saved_as_the_external_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = json!({ "VOICE_SETTINGS": {
+        "mode": "original", "mic_mode": "original", "routing": "managed", "japanese_voice": "ono_anna",
+        "japanese_server": "bundled", "multilingual_server": "bundled",
+    } });
+    let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), raw: Some(saved.to_string()), platform: astarot_core::config::Platform::Windows, ..Setup::default() });
+    ui.ready();
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    ui.stop();
+    // No such route on Windows: the speech is off until an output is chosen.
+    assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), voice_with(&[("japanese_voice", "ono_anna")]));
+}
+
+#[test]
+fn speech_settings_only_a_newer_version_reads_stay_as_they_were_and_an_older_ones_are_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    let value = json!({ "mode": "sing", "japanese_server": "bundled", "multilingual_server": "external" });
+    let newer = json!({ mark: "99.0.0", "VOICE_SETTINGS": value });
+    run(dir.path(), Some(&newer.to_string()), |ui| {
+        assert_eq!(ui.ok("/get/data/voice_settings", None)["mode"], "off", "this version uses its default");
+    });
+    assert_eq!(
+        entry(dir.path(), "VOICE_SETTINGS"),
+        r#"    "VOICE_SETTINGS": {
+        "mode": "sing",
+        "japanese_server": "bundled",
+        "multilingual_server": "external"
+    },"#
+    );
+
+    let older = json!({ "VOICE_SETTINGS": value });
+    run(dir.path(), Some(&older.to_string()), |_| {});
+    assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), VOICE_DEFAULT);
+}
