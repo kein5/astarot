@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { hooks, loadModule, find, drawWith } from "../../../logics/test/hookHarness.ts";
 import { readLocale, localeAt, textAt } from "../../../logics/test/locales.ts";
 import type { LocaleBranch } from "../../../logics/test/locales.ts";
-import type { HookRuntime, TreeNode } from "../../../logics/test/hookHarness.ts";
-import * as searchTargets from "../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
+import type { TreeNode } from "../../../logics/test/hookHarness.ts";
+import { DECLARED_SETTINGS } from "../../../logics/catalog/index.ts";
 import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 
 // Where each setting lives after the information architecture review (#554,
@@ -14,11 +14,6 @@ import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 const box = (path: string) => new URL(`./setting_section/setting_box/${path}`, import.meta.url);
 const read = (path: string) => readFileSync(box(path), "utf8");
 const locales: Record<string, LocaleBranch> = Object.fromEntries(["en", "ja"].map(language => [language, readLocale(language)]));
-const loadSearch = (runtime: HookRuntime) => loadModule<typeof import("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts")>(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), runtime, {
-    "@store": {}, "@logics_configs": {}, "@ui_configs": {}, "@root/locales/config.ts": {},
-    "../../../transcription/useRealtimeASR": {}, "../../../common/languageNames.ts": {}, 
-    "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
-});
 
 test("Q-06: the OSC address and port are under Advanced; the VRChat page leads there", async () => {
     const advanced = read("advanced_settings/AdvancedSettings.tsx");
@@ -52,9 +47,9 @@ test("Q-06: the OSC address and port are under Advanced; the VRChat page leads t
     assert.deepEqual(revealed, [{ setting_id: "vrc_mic_mute_sync" }], "a setting in a fold is opened and shown");
     assert.match(vrchat, /<PagePointer [^>]*tab="advanced_settings"/);
 
-    const search = await loadSearch(hooks());
-    // The OSCQuery switch (#559) sits with them.
-    for (const key of ["section_label_osc", "osc_ip_address", "osc_port", "osc_query"]) assert.deepEqual(search.settingTabs("advanced_settings", key), ["advanced_settings"]);
+    // The OSCQuery switch (#559) sits with them, and the search finds them there.
+    for (const key of ["section_label_osc", "osc_ip_address", "osc_port", "osc_query"])
+        assert.deepEqual(DECLARED_SETTINGS.filter(setting => setting.id === key).map(setting => setting.page), ["advanced_settings"], key);
     for (const language of ["en", "ja"]) {
         assert.equal(typeof localeAt(locales[language], "config_page.vrchat.osc_pointer.label"), "string");
         assert.equal(typeof localeAt(locales[language], "config_page.vrchat.osc_pointer.action"), "string");
@@ -93,8 +88,8 @@ test("Q-07: input forwarding is in the RVC page's 「詳細設定」, no longer 
     assert.equal(runtime.render(rvc.Rvc).props.children[1].props.status, "voice.passthrough_stopped");
 
     // The settings search still finds it, on the RVC page.
-    const source = readFileSync(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), "utf8");
-    assert.match(source, /tab: "rvc", setting_id: "direct_voice_settings", label: t\("voice\.input_title"\)/);
+    assert.deepEqual(DECLARED_SETTINGS.filter(setting => setting.id === "direct_voice_settings").map(setting => [setting.page, setting.label]),
+        [["rvc", "voice.input_title"]]);
     assert.match(read("advanced_settings/DirectVoiceSettings.tsx"), /data-setting-id=\{variant === "rvc" \? "rvc_settings" : "direct_voice_settings"\}/);
 });
 
@@ -144,7 +139,7 @@ const searchOver = async (language: string) => {
         "../../../common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (name: string) => name, searchText: () => "", uiOptions: () => [] }) },
         
         "@ui_configs": { ui_configs: { selectable_ui_languages: [] } },
-        "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
+        "../../revealSetting.ts": revealSettingModule,
         "@root/locales/config.ts": { getResource: (lng: string) => resources[lng] },
     });
     return (query: string) => {

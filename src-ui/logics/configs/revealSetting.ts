@@ -3,8 +3,9 @@
 //
 // Native <details> folds keep their children mounted, so the setting is found also inside a
 // closed 「詳細設定」 or 「モデルとサーバー」; the folds around it are opened. Its first field
-// takes focus, it scrolls to the middle and is marked for a moment. The page may still be
-// drawing after a page change, so it is looked for again for about a second.
+// takes focus, it scrolls to the middle and is marked for a moment. The page may still be drawing
+// after a page change: a setting not there yet is shown as soon as an element with its id or label
+// is added (a MutationObserver on the document, #1336), for about a second.
 
 export type SettingTarget = {
     setting_id: string;
@@ -56,15 +57,29 @@ const reveal = (target: HTMLElement): void => {
     setTimeout(() => { target.classList.remove(HIGHLIGHT); }, 2500);
 };
 
+// The first look waits for the page that was asked for to be drawn; after it, the page is watched
+// this long for the setting.
+const FIRST_LOOK_MS = 60;
+const WATCH_MS = 1000;
+
 export const revealSetting = (target: SettingTarget): void => {
-    let attempts = 0;
-    const look = () => {
+    setTimeout(() => {
         const found = findTarget(target);
-        if (found) reveal(found);
-        else if (attempts < 25) {
-            attempts++;
-            setTimeout(look, 40);
+        if (found) {
+            reveal(found);
+            return;
         }
-    };
-    setTimeout(look, 60);
+        const observer = new MutationObserver(() => {
+            const drawn = findTarget(target);
+            if (!drawn) return;
+            stop();
+            reveal(drawn);
+        });
+        const timer = setTimeout(() => { stop(); }, WATCH_MS);
+        const stop = () => {
+            observer.disconnect();
+            clearTimeout(timer);
+        };
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-setting-id", "data-setting-label"] });
+    }, FIRST_LOOK_MS);
 };

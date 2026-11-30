@@ -272,7 +272,7 @@ test("the page's parts follow the speech recognition page's order", async contex
     const heading = (name: string) => findIn(part(name), node => node.type === "heading").props;
     assert.deepEqual([heading("local").label, heading("local").sub, heading("external").label],
         ["config_page.tts.local_section.label", true, "config_page.tts.external_section.label"]);
-    // The search leads to each heading by its key (configSearchTargets.ts).
+    // The search leads to each heading by its id (logics/catalog/settings.ts).
     assert.ok(find(part("local"), node => node.props?.["data-setting-id"] === "local_section"));
     assert.ok(find(part("external"), node => node.props?.["data-setting-id"] === "external_section"));
     assert.ok(find(part("external"), node => node.type === "engine-catalog"), "the engines' list is with the external ones");
