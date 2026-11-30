@@ -3,7 +3,10 @@ Mermaid that renders the same in Mermaid 11 and 12, and are kept current by its 
 import contextlib
 import importlib.util
 import io
+import json
 from pathlib import Path, PurePosixPath
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -206,6 +209,268 @@ class SpecDiagramsCommandLineTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("docs/spec/reference/other.md would not pass tools/bilingual_docs.py:", printed)
         self.assertEqual(self.page(OTHER), before)
+
+
+class CrateDependencyRepositoryTests(unittest.TestCase):
+    """docs/spec/reference/crate-dependencies.md, from the workspace's manifests."""
+
+    def setUp(self):
+        self.report = TOOL.Report()
+        self.workspace = TOOL.read_workspace(ROOT, self.report)
+        TOOL.read_parts(ROOT, self.workspace, self.report)
+        self.page = (ROOT / TOOL.CRATES_PAGE).read_text(encoding="utf-8")
+
+    def test_the_workspace_reads_without_a_problem(self):
+        self.assertEqual(self.report.errors, [])
+        self.assertIn("astarot-core", self.workspace.folders)
+
+    def test_every_package_and_part_is_on_both_versions_of_the_page(self):
+        english, japanese = self.page.split("\n---\n\n# ", 1)
+        for name, folder in self.workspace.folders.items():
+            with self.subTest(name):
+                for version in (english, japanese):
+                    self.assertIn(f"| `{name}` | `{folder}` |", version)
+                    self.assertIn(f'{TOOL.crate_node(name)}["<b>{name}</b><br/>{folder}"]', version)
+        for part in self.workspace.parts:
+            with self.subTest(part.id):
+                self.assertIn(f"| `{part.path}` | {TOOL.CRATE_WORDS['kinds'][part.kind].en} | {part.role.en} |", english)
+                self.assertIn(f"| `{part.path}` | {TOOL.CRATE_WORDS['kinds'][part.kind].ja} | {part.role.ja} |", japanese)
+
+    def test_relative_links_on_the_page_lead_to_files(self):
+        targets = re.findall(r"\]\((?!https?:|#)([^)#]+)", self.page)
+        self.assertTrue(targets)
+        for target in targets:
+            with self.subTest(target):
+                self.assertTrue((ROOT / TOOL.CRATES_PAGE).parent.joinpath(target).is_file())
+
+    @unittest.skipUnless(shutil.which("cargo"), "Cargo is not installed (the Windows headless job has no Rust)")
+    def test_the_manifests_are_read_as_cargo_metadata_reads_them(self):
+        # Inherited workspace dependencies, renamed ones and target tables are where a reader of the
+        # manifests could go wrong; Cargo's own reading is the reference.
+        result = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline",
+                                 "--manifest-path", str(ROOT / "Cargo.toml")],
+                                capture_output=True, text=True, encoding="utf-8", timeout=300)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        metadata = json.loads(result.stdout)
+        root = Path(metadata["workspace_root"])
+        folders = {package["name"]: Path(package["manifest_path"]).parent.relative_to(root).as_posix()
+                   for package in metadata["packages"]}
+        self.assertEqual(self.workspace.folders, folders)
+        expected = {(package["name"], dependency["name"], dependency["kind"] or "normal", dependency["target"] or "",
+                     dependency["optional"])
+                    for package in metadata["packages"] for dependency in package["dependencies"]
+                    if dependency["name"] in folders and dependency.get("path")}
+        actual = {(d.source, d.target, d.kind, d.platform, d.optional) for d in self.workspace.dependencies}
+        self.assertEqual(actual, expected)
+
+
+MEMBER = """[package]
+name = "{name}"
+version = "0.1.0"
+{extra}
+"""
+
+
+class CrateDependencyFixtureTests(unittest.TestCase):
+    """A small workspace: app -> core -> a, b -> leaf, with each kind of dependency."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "tools").mkdir()
+        self.write("Cargo.toml", '[workspace]\nmembers = ["app", "crates/*"]\n\n[workspace.dependencies]\n'
+                                 'demo-leaf = { path = "crates/leaf" }\nserde = "1"\n')
+        self.member("app", "demo-app", '[dependencies]\ndemo-core = { path = "../crates/core" }\n')
+        self.member("crates/core", "demo-core",
+                    '[features]\ndefault = []\nextra = ["dep:demo-b"]\n\n'
+                    '[dependencies]\nalias = { package = "demo-a", path = "../a" }\n'
+                    'demo-b = { path = "../b", optional = true }\ndemo-leaf = { workspace = true }\nserde = "1"\n\n'
+                    "[target.'cfg(target_os = \"linux\")'.dependencies]\ndemo-b = { path = \"../b\" }\n\n"
+                    '[dev-dependencies]\ndemo-core = { path = ".", features = ["extra"] }\n\n'
+                    '[build-dependencies]\ndemo-leaf = { workspace = true }\n')
+        self.member("crates/a", "demo-a", '[dependencies]\ndemo-leaf = { workspace = true }\n')
+        self.member("crates/b", "demo-b", '[dependencies]\ndemo-leaf = { workspace = true }\n')
+        self.member("crates/leaf", "demo-leaf", "")
+        (self.root / "native/gate").mkdir(parents=True)
+        (self.root / "ui").mkdir()
+        self.data(PARTS)
+        code, printed = self.run_tool("--write")
+        self.assertEqual(code, 0, printed)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, path, text):
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text, encoding="utf-8")
+
+    def member(self, folder, name, extra):
+        self.write(f"{folder}/Cargo.toml", MEMBER.format(name=name, extra=extra))
+
+    def data(self, text):
+        self.write(TOOL.CRATES_DATA, text)
+
+    def edit(self, path, old, new):
+        text = (self.root / path).read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        self.write(path, text.replace(old, new, 1))
+
+    def page(self):
+        return (self.root / TOOL.CRATES_PAGE).read_text(encoding="utf-8")
+
+    def run_tool(self, mode):
+        return run([mode], self.root, (TOOL.CRATES,))
+
+    def assertFails(self, fragment):
+        code, printed = self.run_tool("--check")
+        self.assertEqual(code, 1, printed)
+        self.assertIn(fragment, printed)
+
+    def test_the_manifests_give_each_kind_of_dependency(self):
+        report = TOOL.Report()
+        workspace = TOOL.read_workspace(self.root, report)
+        self.assertEqual(report.errors, [])
+        self.assertEqual(workspace.folders, {"demo-app": "app", "demo-a": "crates/a", "demo-b": "crates/b",
+                                             "demo-core": "crates/core", "demo-leaf": "crates/leaf"})
+        self.assertEqual(workspace.dependencies, [
+            TOOL.Dependency("demo-a", "demo-leaf", "normal"),
+            TOOL.Dependency("demo-app", "demo-core", "normal"),
+            TOOL.Dependency("demo-b", "demo-leaf", "normal"),
+            TOOL.Dependency("demo-core", "demo-a", "normal"),
+            TOOL.Dependency("demo-core", "demo-b", "normal", optional=True, features=("extra",)),
+            TOOL.Dependency("demo-core", "demo-b", "normal", 'cfg(target_os = "linux")'),
+            TOOL.Dependency("demo-core", "demo-core", "dev"),
+            TOOL.Dependency("demo-core", "demo-leaf", "build"),
+            TOOL.Dependency("demo-core", "demo-leaf", "normal"),
+        ])
+
+    def test_layers_follow_the_dependencies_of_the_builds(self):
+        report = TOOL.Report()
+        self.assertEqual(TOOL.layers(TOOL.read_workspace(self.root, report)),
+                         {"demo-app": "entry", "demo-core": "hub", "demo-a": "domain", "demo-b": "domain",
+                          "demo-leaf": "foundation"})
+        page = self.page()
+        self.assertIn('  subgraph entry["Entrypoints and workers"]\n    demo_app["<b>demo-app</b><br/>app"]\n  end\n'
+                      '  subgraph hub["Core"]\n    demo_core["<b>demo-core</b><br/>crates/core"]\n  end\n', page)
+        self.assertIn('  subgraph foundation["Foundation crates"]\n    demo_leaf["<b>demo-leaf</b><br/>crates/leaf"]\n', page)
+
+    def test_the_diagram_leaves_out_a_line_another_path_implies_and_the_table_keeps_it(self):
+        page = self.page()
+        english, japanese = page.split("\n---\n\n# ", 1)
+        # core -> leaf is implied by core -> a -> leaf; the conditional line to b is drawn dashed.
+        self.assertNotIn("demo_core --> demo_leaf", page)
+        self.assertIn("  demo_core --> demo_a\n", english)
+        self.assertIn('  demo_core -.->|"linux; optional, feature extra"| demo_b\n', english)
+        self.assertIn("lineHops: false", english)
+        self.assertIn("| `demo-core` | `crates/core` | Core | `demo-a`, `demo-b` (linux; optional, feature `extra`), "
+                      "`demo-leaf` | `demo-app` | `demo-core` (itself), `demo-leaf` (build) |", english)
+        self.assertIn("| `demo-core` | `crates/core` | 中核 | `demo-a`、`demo-b`（linux；任意、機能`extra`）、"
+                      "`demo-leaf` | `demo-app` | `demo-core`（自身）、`demo-leaf`（ビルド） |", japanese)
+        self.assertIn("The workspace has 5 packages, with 6 dependencies between them in the builds: 1 applies only on "
+                      "some systems and 1 is optional. The diagram draws 5 of them. The manifests also name 2 "
+                      "dev-dependencies or build-dependencies", english)
+        self.assertIn("ワークスペースのパッケージは5個で、ビルドで使うその間の依存は6本です。", japanese)
+
+    def test_a_dependency_every_build_has_is_solid_even_where_a_target_table_names_it_too(self):
+        self.edit("crates/core/Cargo.toml", "alias = { package", 'demo-b = { path = "../b" }\nalias = { package')
+        self.edit("crates/core/Cargo.toml", 'demo-b = { path = "../b", optional = true }\n', "")
+        self.assertEqual(self.run_tool("--write")[0], 0)
+        self.assertIn("  demo_core --> demo_b\n", self.page())
+
+    def test_the_parts_outside_cargo_have_a_diagram_and_a_table_of_their_own(self):
+        english, japanese = self.page().split("\n---\n\n# ", 1)
+        self.assertIn('  demo_core -->|"starts"| gate\n', english)
+        self.assertIn('  gate["<b>native/gate</b><br/>C helper program"]\n', japanese)
+        self.assertIn("| `native/gate` | C helper program | Mutes it | `demo-core` (starts) |", english)
+        self.assertIn("| `ui` | 画面 | 画面 | `demo-app`（表示する） |", japanese)
+        self.assertEqual(english.count("```mermaid"), 2)
+        errors = []
+        TOOL.bilingual_docs.check_file(self.root, TOOL.CRATES_PAGE.as_posix(), errors)
+        self.assertEqual(errors, [])
+
+    def test_a_changed_manifest_makes_the_page_stale(self):
+        self.member("crates/new", "demo-new", '[dependencies]\ndemo-leaf = { workspace = true }\n')
+        self.assertFails("docs/spec/reference/crate-dependencies.md is out of date")
+        self.assertEqual(self.run_tool("--write")[0], 0)
+        self.assertIn("| `demo-new` | `crates/new` | Entrypoints and workers |", self.page())
+
+    def test_problems_in_the_manifests_are_reported(self):
+        cases = [
+            ("Cargo.toml", '"crates/*"]', '"crates/*", "missing"]', "the workspace member 'missing' has no Cargo.toml"),
+            ("Cargo.toml", "[workspace]\nmembers", "[workspace]\nmember", "no [workspace] with a list of members"),
+            ("Cargo.toml", "[workspace]", "[workspace", "Cargo.toml: cannot be read as TOML"),
+            ("crates/a/Cargo.toml", 'name = "demo-a"', 'name = "demo-b"', "the package name demo-b is used twice"),
+            ("crates/a/Cargo.toml", "[package]", "[lib]", "the workspace member has no [package] name"),
+            ("crates/core/Cargo.toml", 'path = "../a"', 'path = "../../outside"',
+             "the dependency alias is at outside, which is not a member of the workspace"),
+            ("crates/core/Cargo.toml", 'package = "demo-a"', 'package = "demo-x"',
+             "the dependency alias names the package demo-x, but crates/a holds demo-a"),
+        ]
+        for path, old, new, fragment in cases:
+            with self.subTest(fragment):
+                before = (self.root / path).read_text(encoding="utf-8")
+                self.edit(path, old, new)
+                self.assertFails(fragment)
+                self.write(path, before)
+        self.assertEqual(self.run_tool("--check"), (0, ""))
+
+    def test_problems_in_the_data_file_are_reported(self):
+        cases = [
+            ('kind = "helper"', 'kind = "script"', "kind must be one of helper, ui"),
+            ('id = "gate"', 'id = "end"', "is a Mermaid keyword"),
+            ('id = "gate"', 'id = "demo_core"', "id 'demo_core' is used twice"),
+            ('path = "native/gate"', 'path = "native/none"', "path native/none is not a folder"),
+            ('path = "native/gate"', 'path = "../gate"', "path must be a plain folder path"),
+            ('path = "native/gate"', 'path = "crates/a"', "crates/a is a Cargo package; the manifests give it"),
+            ('role_ja = "ミュートする"\n', "", "part 1: missing 'role_ja'"),
+            ('role = "Mutes it"', 'role = "Mutes it"\ncolour = "red"', "unknown field 'colour'"),
+            ('from = "demo-core"', 'from = "demo-x"', "'from' names demo-x, which is not a package"),
+            ('to = "gate"', 'to = "door"', "'to' names door, which is not a part"),
+            ('to = "gate"', 'to = "screen"', "no link goes to the part gate"),
+            ("[[part]]", "[extra]\n[[part]]", "unknown table 'extra'"),
+        ]
+        for old, new, fragment in cases:
+            with self.subTest(fragment):
+                self.data(PARTS)
+                self.edit(TOOL.CRATES_DATA, old, new)
+                self.assertFails(fragment)
+        self.data(PARTS)
+        (self.root / "native/other").mkdir()
+        self.assertFails("native/other is neither a member of the Cargo workspace nor a part in tools/crate_dependencies.toml")
+
+    def test_a_target_table_is_named_by_its_system(self):
+        self.assertEqual(TOOL.platform_name('cfg(target_os = "linux")'), "linux")
+        self.assertEqual(TOOL.platform_name("cfg(windows)"), "windows")
+        self.assertEqual(TOOL.platform_name("x86_64-pc-windows-msvc"), "x86_64-pc-windows-msvc")
+        self.assertEqual(TOOL.platform_name('cfg(not(target_os = "android"))'), 'not(target_os = "android")')
+
+
+PARTS = """[[part]]
+id = "gate"
+path = "native/gate"
+kind = "helper"
+role = "Mutes it"
+role_ja = "ミュートする"
+
+[[part]]
+id = "screen"
+path = "ui"
+kind = "ui"
+role = "Screens"
+role_ja = "画面"
+
+[[link]]
+from = "demo-core"
+to = "gate"
+label = "starts"
+label_ja = "起動する"
+
+[[link]]
+from = "demo-app"
+to = "screen"
+label = "shows"
+label_ja = "表示する"
+"""
 
 
 class MermaidHelperTests(unittest.TestCase):

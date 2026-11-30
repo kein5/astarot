@@ -28,9 +28,11 @@ replaces what a Windows console cannot print.
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import sys
 import tempfile
+import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -94,11 +96,6 @@ class Diagram:
     # The page's text from the repository at the root given, or None when the sources have a problem
     # (each one reported).
     build: Callable[[Path, Report], str | None]
-
-
-# The pages this tool makes, in the order it makes them. Each diagram is added by its own module of
-# code below.
-DIAGRAMS: tuple[Diagram, ...] = ()
 
 
 # --- text for Mermaid and for Markdown ----------------------------------------------------------------
@@ -200,6 +197,557 @@ def bilingual_problems(path: PurePosixPath, text: str) -> list[str]:
         errors: list[str] = []
         bilingual_docs.check_file(Path(folder), path.as_posix(), errors)
     return errors
+
+
+# --- reading TOML -------------------------------------------------------------------------------------
+
+def read_toml(root: Path, path: PurePosixPath | str, report: Report) -> dict | None:
+    """The TOML file at `path` (from the root), or None when it is missing or not valid TOML."""
+    try:
+        return tomllib.loads((root / path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        report.error(f"{path} does not exist")
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        report.error(f"{path}: cannot be read as TOML ({exc})")
+    return None
+
+
+def field_text(table: dict, key: str, where: str, report: Report) -> str:
+    """A field holding one line of text; '' when it is absent or not valid."""
+    value = table.get(key)
+    if value is None:
+        report.error(f"{where}: missing '{key}'")
+        return ""
+    if not isinstance(value, str):
+        report.error(f"{where}: '{key}' must be one line of text")
+        return ""
+    return one_line(value, f"{where}: '{key}'", report)
+
+
+def tables(data: dict, key: str, where: PurePosixPath | str, report: Report) -> list[dict]:
+    entries = data.get(key, [])
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        report.error(f"{where}: write each {key} as a [[{key}]] table")
+        return []
+    return entries
+
+
+def known_fields(table: dict, allowed: tuple[str, ...], where: str, report: Report) -> None:
+    for key in table:
+        if key not in allowed:
+            report.error(f"{where}: unknown field '{key}'")
+
+
+# --- the crate dependencies (docs/spec/reference/crate-dependencies.md) --------------------------------
+#
+# The packages of the root Cargo workspace (Cargo.toml, #1353) and the dependencies between them, as
+# their manifests give them, with the parts outside Cargo from tools/crate_dependencies.toml
+# (decision 6 of the design). The manifests are read here with tomllib, so that the check needs no
+# Rust; tests/devtools/test_spec_diagrams.py compares what is read with `cargo metadata` where Cargo
+# is installed.
+
+CRATES_DATA = PurePosixPath("tools/crate_dependencies.toml")
+CRATES_PAGE = PurePosixPath("docs/spec/reference/crate-dependencies.md")
+# The tables of a manifest that name dependencies, and their kind as `cargo metadata` gives it.
+DEPENDENCY_TABLES = {"dependencies": "normal", "dev-dependencies": "dev", "build-dependencies": "build"}
+LAYERS = ("entry", "hub", "domain", "foundation")
+PART_KINDS = ("helper", "ui")
+PART_FIELDS = ("id", "path", "kind", "role", "role_ja")
+LINK_FIELDS = ("from", "to", "label", "label_ja")
+
+CRATE_WORDS = {
+    "title": Text("Crate dependencies", "クレートの依存"),
+    "intro": Text(
+        "This page shows the packages of the Cargo workspace (`Cargo.toml`, "
+        "[#1353](https://github.com/kein5/astarot/issues/1353)) and the dependencies between them, as their "
+        "manifests give them, with the parts of ASTAROT that are not Cargo packages. The code names of the "
+        "components and the repositories kept outside ASTAROT are on the [component map](component-map.md).",
+        "Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）の"
+        "パッケージと、その間の依存を、マニフェストに書いてあるとおりに示します。"
+        "Cargoのパッケージでない、ASTAROTの部品も載せます。コンポーネントのコードネームと、"
+        "ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にあります。"),
+    "diagram": Text("Diagram", "図"),
+    "diagram_title": Text("Crate dependencies of ASTAROT", "ASTAROTのクレートの依存"),
+    "description": Text(
+        "The packages of the Cargo workspace by layer and the dependencies between them.",
+        "Cargoのワークスペースのパッケージを層ごとに並べ、その間の依存を示した図。"),
+    "lines": Text(
+        "A solid line is a dependency of every build, and a dashed line with a label is one that only some "
+        "systems or a feature turn on. The diagram leaves out a solid line that a path of other solid lines "
+        "already implies; the tables below list every dependency.",
+        "実線は、どのビルドでも使う依存です。ラベルの付いた破線は、一部のOSか機能を選んだときだけ使う依存です。"
+        "ほかの実線をたどって届く実線は図から省きます。下の表には、すべての依存を載せます。"),
+    "layers": Text("Layers", "層"),
+    "layer_columns": (Text("Layer", "層"), Text("Packages", "パッケージ"), Text("Rule", "決め方")),
+    "packages": Text("Packages", "パッケージ"),
+    "package_columns": (Text("Package", "パッケージ"), Text("Folder", "フォルダー"), Text("Layer", "層"),
+                        Text("Depends on", "依存先"), Text("Used by", "依存元"),
+                        Text("Dev and build dependencies", "試験とビルドの依存")),
+    "outside": Text("Outside Cargo", "Cargoの外"),
+    "outside_columns": (Text("Part", "部品"), Text("Kind", "種類"), Text("Role", "役割"), Text("Used by", "使うパッケージ")),
+    "updating": Text("Updating this page", "このページの更新"),
+    "updating_text": Text(
+        "The packages and their dependencies come from the Cargo manifests: `Cargo.toml` at the root and the "
+        "manifest of each member. The parts outside Cargo and the lines to them are edited only in "
+        f"`{CRATES_DATA}`. After changing either, regenerate this page with `{COMMAND}`. `check` fails while the "
+        "page is out of date, and while a folder in `native/` is neither a member of the workspace nor a part in "
+        f"`{CRATES_DATA}` (`tests/devtools/test_spec_diagrams.py`). Where Cargo is installed, the same test "
+        "compares the dependencies this page reads with those of `cargo metadata`.",
+        "パッケージとその依存は、Cargoのマニフェスト（ルートの`Cargo.toml`と各メンバーのマニフェスト）から読みます。"
+        f"Cargoの外の部品と、そこへの線は、`{CRATES_DATA}`だけで直します。"
+        f"どちらかを変えたら、`{COMMAND}`でこのページを作り直します。"
+        "ページが古いままのときと、`native/`のフォルダーがワークスペースのメンバーでも"
+        f"`{CRATES_DATA}`の部品でもないときは、`check`が失敗します（`tests/devtools/test_spec_diagrams.py`）。"
+        "Cargoが入っている環境では、同じ試験が、このページが読む依存を`cargo metadata`の依存と比べます。"),
+    "layer_names": {
+        "entry": Text("Entrypoints and workers", "入口とワーカー"),
+        "hub": Text("Core", "中核"),
+        "domain": Text("Domain crates", "機能のクレート"),
+        "foundation": Text("Foundation crates", "土台のクレート"),
+    },
+    "layer_rules": {
+        "entry": Text("No package of the workspace depends on it", "ワークスペースのどのパッケージも依存しない"),
+        "hub": Text("Only entrypoints depend on it, and it depends on packages of the workspace",
+                    "入口だけが依存し、ワークスペースのパッケージに依存する"),
+        "domain": Text("Other packages depend on it, and it depends on packages of the workspace",
+                       "ほかのパッケージが依存し、ワークスペースのパッケージに依存する"),
+        "foundation": Text("It depends on no package of the workspace", "ワークスペースのパッケージに依存しない"),
+    },
+    "outside_text": Text(
+        "The C helper programs in `native/` are built apart from Cargo (`tools/build_voice_gate.py`), and the UI in "
+        "`src-ui/` is built by Vite. The packages below start or show them.",
+        "`native/`のCの補助プログラムはCargoとは別にビルドし（`tools/build_voice_gate.py`）、`src-ui/`の画面は"
+        "Viteでビルドします。下の図のパッケージが、それらを起動するか表示します。"),
+    "outside_diagram_title": Text("Parts of ASTAROT outside Cargo", "Cargoの外のASTAROTの部品"),
+    "outside_description": Text(
+        "The C helper programs and the UI, and the packages of the workspace that start or show them.",
+        "Cの補助プログラムと画面、それを起動するか表示するワークスペースのパッケージ。"),
+    "kinds": {"helper": Text("C helper program", "Cの補助プログラム"), "ui": Text("UI", "画面")},
+    "optional": Text("optional", "任意"),
+    "feature": Text("feature", "機能"),
+    "build": Text("build", "ビルド"),
+    "itself": Text("itself", "自身"),
+}
+
+
+@dataclass(frozen=True)
+class Dependency:
+    """One dependency between packages of the workspace, as one manifest table names it."""
+
+    source: str
+    target: str
+    # "normal", "dev" or "build", as `cargo metadata` names them.
+    kind: str
+    # The target table it is under (`cfg(...)` or a target triple); '' for every system.
+    platform: str = ""
+    optional: bool = False
+    # The source's features that turn an optional dependency on.
+    features: tuple[str, ...] = ()
+
+
+@dataclass
+class Part:
+    id: str
+    path: str
+    kind: str
+    role: Text
+
+
+@dataclass
+class Link:
+    source: str
+    target: str
+    label: Text
+
+
+@dataclass
+class Workspace:
+    # Package name -> its folder from the root.
+    folders: dict[str, str]
+    dependencies: list[Dependency]
+    parts: list[Part] = field(default_factory=list)
+    links: list[Link] = field(default_factory=list)
+
+
+def workspace_members(root: Path, report: Report) -> tuple[list[str], dict]:
+    """The member folders of the root workspace and its shared [workspace.dependencies]."""
+    data = read_toml(root, "Cargo.toml", report)
+    if data is None:
+        return [], {}
+    workspace = data.get("workspace")
+    if not isinstance(workspace, dict) or not isinstance(workspace.get("members"), list):
+        report.error("Cargo.toml: no [workspace] with a list of members")
+        return [], {}
+    excluded = {posixpath.normpath(path) for path in workspace.get("exclude", []) if isinstance(path, str)}
+    folders: list[str] = []
+    for pattern in workspace["members"]:
+        if not isinstance(pattern, str):
+            report.error("Cargo.toml: each workspace member is a folder or a glob pattern")
+            continue
+        found = sorted(path.relative_to(root).as_posix() for path in root.glob(pattern) if (path / "Cargo.toml").is_file())
+        if not found:
+            report.error(f"Cargo.toml: the workspace member {pattern!r} has no Cargo.toml")
+        folders += [folder for folder in found if folder not in excluded and folder not in folders]
+    shared = workspace.get("dependencies", {})
+    return folders, shared if isinstance(shared, dict) else {}
+
+
+def manifest_tables(manifest: dict) -> list[tuple[str, str, dict]]:
+    """(kind, platform, table) of each dependency table in a manifest, the target tables included."""
+    found = [(kind, "", manifest[name]) for name, kind in DEPENDENCY_TABLES.items() if isinstance(manifest.get(name), dict)]
+    targets = manifest.get("target", {})
+    for platform, target in sorted(targets.items() if isinstance(targets, dict) else []):
+        if isinstance(target, dict):
+            found += [(kind, platform, target[name]) for name, kind in DEPENDENCY_TABLES.items()
+                      if isinstance(target.get(name), dict)]
+    return found
+
+
+def enabling_features(manifest: dict, key: str) -> tuple[str, ...]:
+    """The features of a manifest that turn on its optional dependency `key`."""
+    features = manifest.get("features", {})
+    names = []
+    for feature, enables in sorted(features.items() if isinstance(features, dict) else []):
+        if isinstance(enables, list) and any(isinstance(item, str) and
+                                             (item == f"dep:{key}" or item.split("/")[0].rstrip("?") == key)
+                                             for item in enables):
+            names.append(feature)
+    return tuple(names)
+
+
+def read_workspace(root: Path, report: Report) -> Workspace | None:
+    """The packages of the workspace and the dependencies between them, or None when Cargo.toml has a problem."""
+    folders, shared = workspace_members(root, report)
+    if not folders:
+        return None
+    manifests: dict[str, dict] = {}
+    names: dict[str, str] = {}
+    for folder in folders:
+        manifest = read_toml(root, f"{folder}/Cargo.toml", report)
+        package = manifest.get("package") if manifest else None
+        name = package.get("name") if isinstance(package, dict) else None
+        if manifest is None:
+            continue
+        if not isinstance(name, str):
+            report.error(f"{folder}/Cargo.toml: the workspace member has no [package] name")
+            continue
+        if name in names.values():
+            report.error(f"{folder}/Cargo.toml: the package name {name} is used twice")
+            continue
+        manifests[folder], names[folder] = manifest, name
+
+    dependencies: list[Dependency] = []
+    for folder, manifest in manifests.items():
+        for kind, platform, table in manifest_tables(manifest):
+            for key, spec in sorted(table.items()):
+                if not isinstance(spec, dict):
+                    continue  # a version: from a registry
+                base: dict = {}
+                if spec.get("workspace") is True:
+                    base = shared.get(key, {}) if isinstance(shared.get(key), dict) else {}
+                    path = base.get("path")
+                    target = posixpath.normpath(path) if isinstance(path, str) else None
+                else:
+                    path = spec.get("path")
+                    target = posixpath.normpath(posixpath.join(folder, path)) if isinstance(path, str) else None
+                if target is None:
+                    continue  # from a registry or a Git repository
+                where = f"{folder}/Cargo.toml: the dependency {key}"
+                if target not in names:
+                    report.error(f"{where} is at {target}, which is not a member of the workspace")
+                    continue
+                package = spec.get("package", base.get("package", key))
+                if package != names[target]:
+                    report.error(f"{where} names the package {package}, but {target} holds {names[target]}")
+                    continue
+                optional = spec.get("optional") is True
+                dependencies.append(Dependency(names[folder], names[target], kind, platform, optional,
+                                               enabling_features(manifest, key) if optional else ()))
+    return Workspace({name: folder for folder, name in names.items()},
+                     sorted(set(dependencies), key=lambda d: (d.source, d.target, d.kind, d.platform)))
+
+
+def read_parts(root: Path, workspace: Workspace, report: Report) -> None:
+    """The parts outside Cargo and the lines to them, from the data file, into `workspace`."""
+    data = read_toml(root, CRATES_DATA, report)
+    if data is None:
+        return
+    for key in data:
+        if key not in ("part", "link"):
+            report.error(f"{CRATES_DATA}: unknown table '{key}'")
+    member_folders = set(workspace.folders.values())
+    for number, table in enumerate(tables(data, "part", CRATES_DATA, report), 1):
+        where = f"{CRATES_DATA}: part {number}"
+        known_fields(table, PART_FIELDS, where, report)
+        part = Part(id=field_text(table, "id", where, report), path=field_text(table, "path", where, report),
+                    kind=field_text(table, "kind", where, report),
+                    role=Text(field_text(table, "role", where, report), field_text(table, "role_ja", where, report)))
+        if part.id:
+            node_id(part.id, where, report)
+        if part.kind and part.kind not in PART_KINDS:
+            report.error(f"{where}: kind must be one of {', '.join(PART_KINDS)}")
+        if part.path:
+            if part.path != posixpath.normpath(part.path) or part.path.startswith(("/", "..")):
+                report.error(f"{where}: path must be a plain folder path in the repository")
+            elif not (root / part.path).is_dir():
+                report.error(f"{where}: path {part.path} is not a folder in the repository")
+            elif part.path in member_folders or (root / part.path / "Cargo.toml").is_file():
+                report.error(f"{where}: {part.path} is a Cargo package; the manifests give it")
+        workspace.parts.append(part)
+    ids = [part.id for part in workspace.parts]
+    taken = {crate_node(name) for name in workspace.folders}
+    for part_id in sorted({i for i in ids if ids.count(i) > 1 or i in taken}):
+        report.error(f"{CRATES_DATA}: id '{part_id}' is used twice")
+    paths = [part.path for part in workspace.parts]
+    for path in sorted({p for p in paths if paths.count(p) > 1}):
+        report.error(f"{CRATES_DATA}: path {path} is given twice")
+
+    for number, table in enumerate(tables(data, "link", CRATES_DATA, report), 1):
+        where = f"{CRATES_DATA}: link {number}"
+        known_fields(table, LINK_FIELDS, where, report)
+        link = Link(source=field_text(table, "from", where, report), target=field_text(table, "to", where, report),
+                    label=Text(field_text(table, "label", where, report), field_text(table, "label_ja", where, report)))
+        if link.source and link.source not in workspace.folders:
+            report.error(f"{where}: 'from' names {link.source}, which is not a package of the workspace")
+        if link.target and link.target not in ids:
+            report.error(f"{where}: 'to' names {link.target}, which is not a part")
+        workspace.links.append(link)
+    linked = {link.target for link in workspace.links}
+    for part in workspace.parts:
+        if part.id and part.id not in linked:
+            report.error(f"{CRATES_DATA}: no link goes to the part {part.id}")
+
+    # Every folder in native/ is a member of the workspace or a part, so that none goes missing.
+    listed = member_folders | set(paths)
+    for folder in sorted(path.relative_to(root).as_posix() for path in (root / "native").glob("*") if path.is_dir()):
+        if folder not in listed:
+            report.error(f"{folder} is neither a member of the Cargo workspace nor a part in {CRATES_DATA}")
+
+
+def crate_node(name: str) -> str:
+    return name.replace("-", "_")
+
+
+def build_dependencies(workspace: Workspace) -> dict[tuple[str, str], list[Dependency]]:
+    """The dependencies of the builds, by (source, target), without a package's own."""
+    pairs: dict[tuple[str, str], list[Dependency]] = {}
+    for dependency in workspace.dependencies:
+        if dependency.kind == "normal" and dependency.source != dependency.target:
+            pairs.setdefault((dependency.source, dependency.target), []).append(dependency)
+    return pairs
+
+
+def unconditional(dependencies: list[Dependency]) -> bool:
+    return any(not d.platform and not d.optional for d in dependencies)
+
+
+def layers(workspace: Workspace) -> dict[str, str]:
+    """Each package's layer, from the dependencies of the builds alone."""
+    pairs = build_dependencies(workspace)
+    uses = {name: {target for source, target in pairs if source == name} for name in workspace.folders}
+    used_by = {name: {source for source, target in pairs if target == name} for name in workspace.folders}
+    entries = {name for name in workspace.folders if not used_by[name]}
+    layer = {}
+    for name in workspace.folders:
+        if name in entries:
+            layer[name] = "entry"
+        elif not uses[name]:
+            layer[name] = "foundation"
+        elif used_by[name] <= entries:
+            layer[name] = "hub"
+        else:
+            layer[name] = "domain"
+    return layer
+
+
+def drawn_dependencies(workspace: Workspace) -> list[tuple[str, str, list[Dependency]]]:
+    """The dependencies the diagram draws: every conditional one, and each unconditional one that no
+    path of other unconditional ones implies (a transitive reduction)."""
+    pairs = build_dependencies(workspace)
+    solid = {pair for pair, dependencies in pairs.items() if unconditional(dependencies)}
+    after: dict[str, set[str]] = {}
+    for source, target in solid:
+        after.setdefault(source, set()).add(target)
+
+    def reaches(start: str, goal: str) -> bool:
+        seen, queue = set(), [start]
+        while queue:
+            name = queue.pop()
+            if name == goal:
+                return True
+            if name not in seen:
+                seen.add(name)
+                queue += after.get(name, ())
+        return False
+
+    drawn = []
+    for (source, target), dependencies in sorted(pairs.items()):
+        if (source, target) in solid and any(reaches(other, target) for other in after[source] if other != target):
+            continue
+        drawn.append((source, target, dependencies))
+    return drawn
+
+
+def platform_name(platform: str) -> str:
+    """A target table's name as a label: `cfg(target_os = "linux")` is linux, `cfg(windows)` is windows."""
+    inner = platform[4:-1].strip() if platform.startswith("cfg(") and platform.endswith(")") else platform
+    found = re.fullmatch(r'target_os\s*=\s*"([^"]+)"', inner)
+    return found[1] if found else inner
+
+
+def condition(dependencies: list[Dependency], lang: str) -> str:
+    """When a conditional dependency applies, as a short text: its systems, or 'optional'."""
+    if unconditional(dependencies):
+        return ""
+    words = []
+    platforms = sorted({platform_name(d.platform) for d in dependencies if d.platform})
+    if platforms:
+        words.append(" / ".join(platforms))
+    if any(d.optional for d in dependencies):
+        features = sorted({feature for d in dependencies for feature in d.features})
+        word = CRATE_WORDS["optional"](lang)
+        if features:
+            word += (", " if lang == "en" else "、") + CRATE_WORDS["feature"](lang) + (" " if lang == "en" else "") \
+                + listed((code(feature) for feature in features), lang)
+        words.append(word)
+    return ("; " if lang == "en" else "；").join(words)
+
+
+def crate_diagram(workspace: Workspace, lang: str, report: Report) -> list[str]:
+    words = CRATE_WORDS
+    layer = layers(workspace)
+    body = []
+    for name in LAYERS:
+        members = sorted(package for package in workspace.folders if layer[package] == name)
+        if not members:
+            continue
+        body.append(f"  {subgraph(name, words['layer_names'][name].en, CRATES_PAGE.as_posix(), report)}")
+        for package in members:
+            label = f"<b>{mermaid_text(package)}</b><br/>{mermaid_text(workspace.folders[package])}"
+            body.append(f'    {node_id(crate_node(package), CRATES_PAGE.as_posix(), report)}["{label}"]')
+        body.append("  end")
+    for source, target, dependencies in drawn_dependencies(workspace):
+        when = condition(dependencies, "en").replace("`", "")
+        line = f'-.->|"{mermaid_text(when)}"|' if when else "-->"
+        body.append(f"  {crate_node(source)} {line} {crate_node(target)}")
+    return mermaid("flowchart TB", words["diagram_title"](lang), words["description"](lang), body, report)
+
+
+def outside_diagram(workspace: Workspace, lang: str, report: Report) -> list[str]:
+    """The parts outside Cargo and the packages that start or show them, apart from the crates' diagram
+    so that its lines do not cross the whole of it."""
+    words = CRATE_WORDS
+    body = []
+    for package in sorted({link.source for link in workspace.links}):
+        label = f"<b>{mermaid_text(package)}</b><br/>{mermaid_text(workspace.folders[package])}"
+        body.append(f'  {crate_node(package)}["{label}"]')
+    for part in sorted(workspace.parts, key=lambda p: p.path):
+        label = f"<b>{mermaid_text(part.path)}</b><br/>{mermaid_text(words['kinds'][part.kind].en)}"
+        body.append(f'  {part.id}["{label}"]')
+    for link in sorted(workspace.links, key=lambda link: (link.source, link.target)):
+        body.append(f'  {crate_node(link.source)} -->|"{mermaid_text(link.label.en)}"| {link.target}')
+    return mermaid("flowchart LR", words["outside_diagram_title"](lang), words["outside_description"](lang), body,
+                   report)
+
+
+def aside(text: str, lang: str) -> str:
+    """`text` in brackets after a word, as each language writes them; '' for no text."""
+    if not text:
+        return ""
+    return f" ({text})" if lang == "en" else f"（{text}）"
+
+
+def listed(items: Iterable[str], lang: str) -> str:
+    """Items one after another, as each language writes a list."""
+    return (", " if lang == "en" else "、").join(items)
+
+
+def package_list(names: Iterable[str], lang: str, note: Callable[[str], str] = lambda name: "") -> str:
+    return listed((f"{code(name)}{note(name)}" for name in sorted(names)), lang)
+
+
+def counts(workspace: Workspace, lang: str) -> str:
+    pairs = build_dependencies(workspace)
+    packages, total = len(workspace.folders), len(pairs)
+    platform = sum(1 for deps in pairs.values() if not unconditional(deps) and any(d.platform for d in deps))
+    optional = sum(1 for deps in pairs.values() if not unconditional(deps) and any(d.optional for d in deps))
+    drawn = len(drawn_dependencies(workspace))
+    tests = len({(d.source, d.target) for d in workspace.dependencies if d.kind != "normal"})
+    if lang == "en":
+        def number(n, one, many):
+            return f"{n} {one if n == 1 else many}"
+        return (f"The workspace has {number(packages, 'package', 'packages')}, with "
+                f"{number(total, 'dependency', 'dependencies')} between them in the builds: "
+                f"{number(platform, 'applies', 'apply')} only on some systems and {number(optional, 'is', 'are')} "
+                f"optional. The diagram draws {drawn} of them. The manifests also name "
+                f"{number(tests, 'dev-dependency or build-dependency', 'dev-dependencies or build-dependencies')} "
+                "between packages of the workspace, which only the table lists.")
+    return (f"ワークスペースのパッケージは{packages}個で、ビルドで使うその間の依存は{total}本です。"
+            f"そのうち{platform}本は一部のOSだけ、{optional}本は任意です。図には{drawn}本を描きます。"
+            f"マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesと"
+            f"build-dependencies）も{tests}本あり、表だけに載せます。")
+
+
+def crate_version(workspace: Workspace, report: Report) -> Callable[[str], list[str]]:
+    words = CRATE_WORDS
+    layer = layers(workspace)
+    pairs = build_dependencies(workspace)
+
+    def version(lang: str) -> list[str]:
+        lines = [words["intro"](lang), "", counts(workspace, lang), "", f"## {words['diagram'](lang)}", "",
+                 words["lines"](lang), "", *crate_diagram(workspace, lang, report), ""]
+
+        rows = [[words["layer_names"][name](lang), str(sum(1 for p in layer.values() if p == name)),
+                 words["layer_rules"][name](lang)] for name in LAYERS]
+        lines += [f"## {words['layers'](lang)}", "", *table((c(lang) for c in words["layer_columns"]), rows), ""]
+
+        rows = []
+        for package in sorted(workspace.folders):
+            def when(target, package=package):
+                return aside(condition(pairs[(package, target)], lang), lang)
+
+            uses = [target for source, target in pairs if source == package]
+            used_by = [source for source, target in pairs if target == package]
+            others = sorted({(d.target, d.kind) for d in workspace.dependencies if d.source == package and d.kind != "normal"})
+            other = listed((code(target) + aside(listed((
+                word for word, applies in ((words["itself"](lang), target == package),
+                                           (words["build"](lang), kind == "build")) if applies), lang), lang)
+                for target, kind in others), lang)
+            rows.append([code(package), code(workspace.folders[package]), words["layer_names"][layer[package]](lang),
+                         package_list(uses, lang, when), package_list(used_by, lang), other])
+        lines += [f"## {words['packages'](lang)}", "",
+                  *table((c(lang) for c in words["package_columns"]), rows), ""]
+
+        rows = []
+        for part in sorted(workspace.parts, key=lambda p: p.path):
+            users = [code(link.source) + aside(cell(link.label(lang)), lang)
+                     for link in sorted(workspace.links, key=lambda link: link.source) if link.target == part.id]
+            rows.append([code(part.path), words["kinds"][part.kind](lang), cell(part.role(lang)), listed(users, lang)])
+        lines += [f"## {words['outside'](lang)}", "", words["outside_text"](lang), "",
+                  *outside_diagram(workspace, lang, report), "",
+                  *table((c(lang) for c in words["outside_columns"]), rows), ""]
+        lines += [f"## {words['updating'](lang)}", "", words["updating_text"](lang), ""]
+        return lines
+
+    return version
+
+
+def build_crates(root: Path, report: Report) -> str | None:
+    workspace = read_workspace(root, report)
+    if workspace is None:
+        return None
+    read_parts(root, workspace, report)
+    if report.errors:
+        return None
+    return page(CRATES, CRATE_WORDS["title"], crate_version(workspace, report), report)
+
+
+CRATES = Diagram(name="crate-dependencies", page=CRATES_PAGE,
+                 sources=f"the Cargo manifests and {CRATES_DATA}", build=build_crates)
+
+
+# The pages this tool makes, in the order it makes them.
+DIAGRAMS: tuple[Diagram, ...] = (CRATES,)
 
 
 # --- command line -----------------------------------------------------------------------------------
