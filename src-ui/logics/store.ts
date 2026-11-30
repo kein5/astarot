@@ -101,7 +101,12 @@ const staticPendingControl = (base_name: string): Partial<PendingControlSpec> | 
     return controls[base_name];
 };
 
-export const dynamicStoreRegistry: Record<string, RegisteredStoreHook | Atom<unknown>> = {};
+// Each atom made with createAtomWithHook under its Atom_ name, for the settings and the windows that
+// know an atom only by its name (the VR panel's mirror, the saved restore token and theme).
+export const dynamicStoreRegistry: Record<string, Atom<unknown>> = {};
+// Each atom's hook under its useStore_ name, for the settings whose names are known only at run time
+// (getStoreHook).
+export const dynamicStoreHooks: Record<string, RegisteredStoreHook> = {};
 
 export const createAtomWithHook = <T, N extends string>(initialValue: T, base_name: N, options?: AtomOptions): AtomWithHook<T, N> => {
     const atomInstance = atom<AtomState<T>>({
@@ -177,7 +182,7 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
     try {
         const hookName = `useStore_${base_name}`;
         const atomName = `Atom_${base_name}`;
-        dynamicStoreRegistry[hookName] = useHook;
+        dynamicStoreHooks[hookName] = useHook;
         dynamicStoreRegistry[atomName] = atomInstance;
     } catch (e) {
         console.warn("dynamic registration failed for", base_name, e);
@@ -187,11 +192,8 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
 };
 
 
-export const getStoreHook = (baseName: string): RegisteredStoreHook | undefined => {
-    const hookName = `useStore_${baseName}`;
-    const hook = dynamicStoreRegistry[hookName];
-    return typeof hook === "function" ? hook : undefined;
-};
+// undefined for a name no atom was made under.
+export const getStoreHook = (baseName: string): RegisteredStoreHook | undefined => dynamicStoreHooks[`useStore_${baseName}`];
 
 // The notice the snackbar shows (SnackbarController). message is text or an element.
 export interface NotificationOptions {

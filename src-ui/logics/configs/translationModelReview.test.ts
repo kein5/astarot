@@ -24,7 +24,10 @@ const componentURL = new URL("../../views/app/config_page/setting_section/settin
 const weightType = "nllb-200-distilled-600M-ct2-int8";
 
 async function dialogFixture(context: TestContext, language: string, catalog: unknown,
-    extra: { note?: string | null; onCatalogStart?: (id: string) => void; extraAction?: { label: string; onClick: () => void } } = {}) {
+    extra: { note?: string | null; onCatalogStart?: (id: string) => void; extraAction?: { label: string; onClick: () => void };
+        // The weights the core reports (CTranslate2WeightTypeStatus); none unless given.
+        weights?: { id: string; is_downloaded: boolean }[] } = {}) {
+    const { weights = [], ...given } = extra;
     const translations = i18next.createInstance();
     const resource = readLocale(language);
     await translations.init({ lng: language, resources: { [language]: { translation: resource } } });
@@ -37,13 +40,13 @@ async function dialogFixture(context: TestContext, language: string, catalog: un
     const { TranslationModelReviewDialog } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog.tsx")>(componentURL, runtime, {
         "@useI18n": { useI18n: () => ({ t: translations.t.bind(translations) }) },
         "../../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
-        "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: [] } }) },
+        "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: weights } }) },
         "../../../../../../../logics/main/setupNeeds": setupNeeds,
         "../../../../../../../logics/common/useConsentDialog": dialogHooks,
         "../../advanced_settings/ModelDownloads": { ModelDownloads: function ModelDownloads() { return null; } },
         "../custom_model_link/CustomModelLink": { CustomModelLink: function CustomModelLink() { return null; } },
     });
-    const props = { weightType, onCancel: () => events.closed++, ...extra };
+    const props = { weightType, onCancel: () => events.closed++, ...given };
     const modal = { open: false, showModal() { this.open = true; events.opened++; }, close() { this.open = false; } };
     const render = () => runtime.render(TranslationModelReviewDialog, props, tree => {
         // The fake modal goes where React would put the dialog: into the kit's Dialog's ref (D-23).
@@ -166,6 +169,22 @@ for (const language of ["en", "ja"]) {
         assert.equal(findIn(every.render(), node => componentName(node) === "ModelDownloads").props.reviewAtOnce, false);
     });
 }
+
+test("a catalog without a models list says none is published", async context => {
+    const s = await dialogFixture(context, "en", {});
+    const tree = s.render();
+    assert.notEqual(find(tree, node => node.props?.role === "status" && node.props.children === s.t("translation_model_review.translation_not_published")), null);
+    assert.equal(find(tree, node => componentName(node) === "ModelDownloads"), null);
+});
+
+// #947: a translation model whose weight the core counts as downloaded is ready; its card offers
+// no check or preparation again. A weight not downloaded yet is not.
+test("the cards know which translation models are ready from the weights the core has", async context => {
+    const s = await dialogFixture(context, "en", published("m2m100-418m-onnx-int8", "nllb-200-distilled-600m-onnx-int8"), {
+        weights: [{ id: "m2m100_418M-ct2-int8", is_downloaded: true }, { id: weightType, is_downloaded: false }] });
+    const card = findIn(s.render(), node => componentName(node) === "ModelDownloads");
+    assert.deepEqual(card.props.usable, ["m2m100-418m-onnx-float32", "m2m100-418m-onnx-float16", "m2m100-418m-onnx-int8", "m2m100-418m-onnx-int4"]);
+});
 
 // A translation model of the catalog that the core applied arrives as its weight
 // (/run/downloaded_ctranslate2_weight, translation_model_downloaded in the core).

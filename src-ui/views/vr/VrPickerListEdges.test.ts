@@ -184,6 +184,29 @@ test("a short list scrolls its own box to a choice, under the header when it has
     assert.equal(sticky.scroll.scrollTop, 300 - 150);
 });
 
+test("a short list whose box is not laid out is not scrolled", async context => {
+    const h = await picker(context);
+    await h.open({ options: optionsOf(4), initialIndex: -1 });
+    Object.assign(h.fake(2), { getBoundingClientRect: () => ({ top: 250 }) });
+    // The window hid the box: it has no height on the screen, and no place to scroll to.
+    h.scroll.height = 0;
+    navigation(h).scrollToIndex(2);
+    assert.equal(h.scroll.scrollTop, 0);
+    // Laid out again, the same choice is scrolled to.
+    h.scroll.height = 200;
+    navigation(h).scrollToIndex(2);
+    assert.equal(h.scroll.scrollTop, 300);
+});
+
+// VrSettingsRows' lists are moved by nothing but the pointer and Tab: they give no handle.
+test("a list given no navigation handle is drawn and goes without one", async context => {
+    const h = await picker(context);
+    await h.open({ options: optionsOf(4), navigationRef: undefined });
+    assert.equal(h.navigationRef.current, null);
+    h.runtime.unmount();
+    assert.equal(h.navigationRef.current, null);
+});
+
 test("a short list draws its rows in the given columns, the last row without the gap below it", async context => {
     const h = await picker(context);
     const tree = await h.open({ options: optionsOf(5), columns: 2 });

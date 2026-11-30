@@ -9,7 +9,7 @@ export { useOpenFolder } from "./useOpenFolder";
 export { useMessage } from "./useMessage";
 export { useSpeakerNaming } from "./useSpeakerNames.ts";
 export { speakerContinuations } from "./speakerNames.ts";
-export { MessageActionsProvider, useMessageActions } from "./MessageActions";
+export { MessageActionsProvider, useMessageActions, useProvidedMessageActions } from "./MessageActions";
 export { nextLogView, rowsBetween } from "./messageLogView";
 export { useUpdateSoftware } from "./useUpdateSoftware";
 export { useVolume } from "./useVolume";

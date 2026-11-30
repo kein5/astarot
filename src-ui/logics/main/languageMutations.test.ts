@@ -155,6 +155,29 @@ test("missing backend is a failure and requires current state before retry", asy
     } finally {adapter.resetLanguageMutations();}
 });
 
+// The coordinator sends a write and the backend restarts (resetLanguageMutations) before the send
+// reports its failure, or the failure names a write that is no longer the one in flight.
+test("a send failure for a write that is not in flight changes nothing", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const { adapter, values, history, request } = await setup();
+    try {
+        const write = request();
+        adapter.beginLanguageMutation(write);
+        const before = history.length;
+        adapter.failLanguageMutationBeforeSend("another");
+        assert.equal(history.length, before);
+        assert.equal(values.LanguageMutation.data.inFlight?.requestId, write.requestId);
+        assert.equal(values.SelectedTargetLanguages.state, "pending");
+        assert.equal(vi.getTimerCount(), 1); // the write's own timer still runs
+        adapter.resetLanguageMutations();
+        const afterReset = structuredClone(values);
+        adapter.failLanguageMutationBeforeSend(write.requestId);
+        assert.deepEqual(values, afterReset);
+        assert.equal(values.LanguageMutation.data.lastVrResult?.reason, "backend-restarted");
+    } finally {adapter.resetLanguageMutations();}
+});
+
 test("a PC rejection is visible without overwriting the VR request result", async () => {
     const {adapter,values,request} = await setup();
     try {

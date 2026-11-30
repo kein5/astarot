@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { Children } from "react";
-import { test } from "vitest";
-import { hooks, loadModule, find, findIn, nodesIn, kitStandIns, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { test, vi } from "vitest";
+import { hooks, loadModule, find, findIn, nodesIn, kitStandIns, treeNode, unchecked } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import type { SpeechProfile } from "../../../../../../logics/voice/useSpeechServers.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
@@ -334,4 +335,140 @@ test("the choice to start the servers at launch shows the saved value and saves 
     assert.deepEqual([busy.atLaunchCheck.checked, busy.atLaunchCheck.disabled], [true, false]);
     const saving = await server({ state: {}, atLaunch: { data: false, state: "pending" } });
     assert.deepEqual([saving.atLaunchCheck.disabled, saving.atLaunchCheck["aria-busy"]], [true, true]);
+});
+
+// The page with a settings draft of its own: what the form writes, its edits and commits, the
+// errors it reports, and the words the page has (a list of keys takes the first one that exists,
+// else its defaultValue, as i18next does).
+interface Form { profiles?: SpeechProfile[]; devices?: { kind: string; name: string; label: string }[]; device?: string;
+    draftAsr?: Record<string, unknown>; state?: Record<string, unknown>; pending?: Record<string, unknown>; error?: string | null; words?: string[] }
+async function form({ profiles = ["japanese", "asr"], devices = [], device = "auto", draftAsr = {}, state = {}, pending = {}, error = null, words = [] }: Form = {}) {
+    const runtime = hooks(), sent: unknown[][] = [], edits: unknown[] = [], commits: unknown[] = [], errors: unknown[] = [];
+    let options: { write?: (value: unknown, write?: unknown) => unknown } = {};
+    const profile = { model: "m.gguf", voice_file: "", vad_model: "v.gguf", diarization_model: "", listening_model: "", device, low_latency: false };
+    const settings = { profiles: { japanese: { ...profile }, asr: { ...profile } } };
+    const draft = { profiles: { japanese: { ...profile }, asr: { ...profile, ...draftAsr } } };
+    const voice = { state, pending };
+    const updateError = (code: unknown) => { errors.push(code); };
+    const t = (key: string | string[], values?: { defaultValue?: string }) => {
+        if (!Array.isArray(key)) return key;
+        return key.find(each => words.includes(each)) ?? values?.defaultValue ?? "";
+    };
+    const { SpeechServers } = await loadModule<typeof import("./SpeechServers.tsx")>(new URL("./SpeechServers.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t }) },
+        "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state: voice.state, devices,
+            builds: { cpu_build: "separate", gpu_build: "ready" }, pending: voice.pending, error,
+            send: (...args: unknown[]) => { sent.push(args); return "sent"; }, updateError }) },
+        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
+            options = given;
+            return { draft, setDraft: (next: unknown) => edits.push(next), saving: false, dirty: false,
+                commit: () => commits.push(true), groupProps: { onBlur() {} } };
+        } },
+        "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
+        "../../../../../../logics/voice/useModelDownloads": { useModelKinds: () => CORE_MODEL_KINDS },
+        "../../../../../../logics/voice/modelCatalog": modelCatalog,
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components/setup_section/SetupSection": { SetupSection: "setup" },
+        "../_components/form_row/FormRow": { FormRow: "form-row" },
+        "../_components/path_field/PathField": { PathField: "path-field" },
+        "../_components/hint/HintCheck": { HintCheck: "hint-check" },
+        "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model" },
+        "../_components/fold/Fold": { Fold: "fold" },
+        "../../../../../../logics/common/pathExample": { pathExample: (name: string) => name },
+        "@logics_configs": { useAdvancedSettings: () => ({ currentStartSpeechServersAtLaunch: { data: false, state: "ok" },
+            toggleStartSpeechServersAtLaunch() {} }) },
+    });
+    const render = () => runtime.render(SpeechServers, { profiles });
+    // An edit applied to the draft, as React would apply setDraft's update.
+    const applied = (index: number) => {
+        const edit = edits[index];
+        assert.equal(typeof edit, "function", "an edit is an update of the draft");
+        return unchecked<(previous: unknown) => unknown>(edit)(draft);
+    };
+    return { runtime, render, sent, edits, commits, errors, voice, applied, write: (value: unknown, write?: unknown) => options.write?.(value, write) };
+}
+
+// #1111: the form saves itself through the servers' settings write, and each field edits its own
+// profile's value only.
+test("each field edits its own profile in the draft, and the form saves through the servers' settings", async () => {
+    const s = await form({ state: { japanese: { state: "stopped", generation: 1 }, asr: { state: "stopped", generation: 2 } } });
+    const tree = s.render();
+    const paths = all(tree, node => node.type === "path-field");
+    paths.at(-1)?.props.onChange("/models/who.gguf");
+    const asrGroup = all(tree, node => node.type === "fieldset")[1];
+    findIn(asrGroup, node => node.type === "select").props.onChange({ target: { value: "cpu" } });
+    findIn(tree, node => node.type === "hint-check" && node.props.label === "speech_servers.low_latency").props.onChange({ target: { checked: true } });
+    // Test data: the draft the page edits, with only the fields it reads.
+    const [who, device, lowLatency] = unchecked<{ profiles: Record<string, Record<string, unknown>> }[]>([0, 1, 2].map(s.applied));
+    assert.deepEqual([who.profiles.asr.diarization_model, who.profiles.asr.model, who.profiles.japanese.diarization_model], ["/models/who.gguf", "m.gguf", ""]);
+    assert.deepEqual([device.profiles.asr.device, device.profiles.japanese.device], ["cpu", "auto"]);
+    assert.deepEqual([lowLatency.profiles.japanese.low_latency, lowLatency.profiles.asr.low_latency], [true, false]);
+    assert.equal(s.write({ profiles: {} }, { quiet: true }), "sent");
+    assert.deepEqual(s.sent.at(-1), ["/set/data/speech_server_settings", { profiles: {} }, { quiet: true }]);
+    // Enter in a field submits the form: it saves the draft, and the page does not reload.
+    const event = { prevented: false, preventDefault: () => { event.prevented = true; } };
+    findIn(tree, node => node.type === "form").props.onSubmit(event);
+    assert.deepEqual([event.prevented, s.commits.length], [true, 1]);
+});
+
+// A changed path the catalog would replace holds its downloads' Apply, as an edited model does.
+test("an edited diarization path holds the recognition catalog's Apply, and leaves the TTS catalog alone", async () => {
+    const s = await form({ draftAsr: { diarization_model: "/models/who.gguf" },
+        state: { japanese: { state: "stopped", generation: 1 }, asr: { state: "stopped", generation: 2 } } });
+    assert.deepEqual(all(s.render(), node => node.type === "downloads").map(node => node.props.blocked), [false, "edited"]);
+});
+
+// A saved GPU that is gone, or an integrated one an older version saved, stays the choice shown,
+// so saving never changes it silently; the integrated one cannot be picked again.
+test("a saved device not among the separate GPUs stays in the list: an integrated GPU kept but not offered, a missing one kept", async () => {
+    const devices = [{ kind: "gpu", name: "Vulkan0", label: "Radeon" }, { kind: "igpu", name: "Vulkan1", label: "Intel UHD" }];
+    const options = async (device: string) => all(findIn((await form({ devices, device, profiles: ["japanese"],
+        state: { japanese: { state: "stopped", generation: 1 } } })).render(), node => node.type === "select"), node => node.type === "option")
+        .map(node => [node.props.value, node.props.children, node.props.disabled]);
+    assert.deepEqual(await options("Vulkan1"), [["auto", "speech_servers.auto", undefined], ["cpu", "speech_servers.cpu", undefined],
+        ["gpu", "speech_servers.gpu", undefined], ["Vulkan0", "speech_servers.device_named", false], ["Vulkan1", "speech_servers.device_integrated", true]]);
+    assert.deepEqual((await options("Vulkan7")).slice(3), [["Vulkan0", "speech_servers.device_named", false], ["Vulkan7", "speech_servers.device_missing", false]]);
+    assert.deepEqual((await options("Vulkan0")).slice(3), [["Vulkan0", "speech_servers.device_named", false]]);
+});
+
+// The recognition page has no TTS server: no shared GPU reading, and the guide is the recognition one.
+test("a page without a TTS server reads no GPU for engines and guides to a recognition model of one's own", async () => {
+    const tree = (await form({ profiles: ["asr"], state: { asr: { state: "stopped", generation: 2 } } })).render();
+    assert.equal(find(tree, node => node.type === "hardware"), null);
+    assert.deepEqual(all(tree, node => node.type === "custom-model").map(node => node.props.section), ["asr"]);
+});
+
+// A request the core did not confirm in five seconds is said on the page; an answer in time says nothing.
+test("a start or stop not confirmed in five seconds is reported, and one answered in time is not", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const s = await form({ state: { japanese: { state: "stopped", generation: 1 }, asr: { state: "stopped", generation: 2 } } });
+    s.render();
+    vi.advanceTimersByTime(6000);
+    assert.deepEqual(s.errors, [], "nothing asked");
+    s.voice.pending = { japanese: { generation: 1 } };
+    s.render();
+    vi.advanceTimersByTime(4999);
+    s.voice.pending = {};
+    s.render();
+    vi.advanceTimersByTime(6000);
+    assert.deepEqual(s.errors, [], "answered in time");
+    s.voice.pending = { japanese: { generation: 2 } };
+    s.render();
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual(s.errors, ["speech_server_request_unconfirmed"]);
+    s.runtime.unmount();
+});
+
+// A server's failure and the page's error are said in the screen's words; a code with none says itself.
+test("a server's failure without words of its own says its code, and the page's error is said in its words", async () => {
+    const failed = { japanese: { state: "failed", generation: 1, error_code: "speech_server_new_code" }, asr: { state: "stopped", generation: 2 } };
+    const known = await form({ state: failed, error: "speech_server_settings_invalid", words: ["voice_ui.errors.speech_server_settings_invalid"] });
+    const tree = known.render();
+    const alerts = all(tree, node => node.props?.role === "alert").map(node => node.props.children);
+    assert.deepEqual(alerts, ["speech_server_new_code", "voice_ui.errors.speech_server_settings_invalid"]);
+    // A page error with no words names its code.
+    const unknown = await form({ state: { japanese: { state: "stopped", generation: 1 }, asr: { state: "stopped", generation: 2 } }, error: "brand_new" });
+    assert.deepEqual(all(unknown.render(), node => node.props?.role === "alert").map(node => node.props.children), ["brand_new"]);
 });

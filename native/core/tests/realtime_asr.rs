@@ -486,6 +486,33 @@ fn a_quiet_room_goes_to_the_server_as_silence_and_opens_no_utterance() {
 }
 
 #[test]
+fn a_microphone_final_too_quiet_to_be_speech_is_shown_and_not_sent() {
+    // #1516: a hum louder than silence but never 0.3 s as loud as the microphone threshold (300)
+    // is recognised as words now and then. Its final is shown as not sent, with the reason, as the
+    // energy listener drops such a phrase; speech after it goes out. The state reports the level.
+    let run = start(Platform::Linux, json!({}), true);
+    // The fake's tone is at half the device's rate: at 16 kHz the rate conversions keep about a
+    // quarter of it (a hum of 600 arrives at about 150, speech of 3000 at about 780).
+    run.capture.set_format(Source::Mic, 16000, 1);
+    run.asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["level"], Value::Null, "no level before a session");
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[Sound { level: 600, duration: Duration::from_millis(1500) }]);
+    eventually("the hum's level", || {
+        run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["level"].as_u64().is_some_and(|level| (100..300).contains(&level))
+    });
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("quiet")), "{outcome}");
+    assert_eq!(run.caption(mark, "final")["text"], "こんにちは", "the final is shown");
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None, "the hum's final reached the chatbox");
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech still goes out");
+    run.ui.stop();
+}
+
+#[test]
 fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
     // #556: a shorter silence gives the result sooner; left out, it is the default of 400 ms,
     // and a chosen one is kept, the former default of 500 ms too. The padding is at most half
