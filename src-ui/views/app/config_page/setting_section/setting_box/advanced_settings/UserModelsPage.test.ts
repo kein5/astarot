@@ -216,9 +216,9 @@ test("the registration form names its use, says whose files they are, and takes 
         ["", 4096, false, { kind: "file", extensions: ["index"] }, `user_models.file_field.index {"kind":".index"}`]]);
     const drop = findIn(tree, node => node.type === "drop-zone").props;
     assert.deepEqual([drop.accept, drop.disabled, drop.hint], [[".pth", ".index"], false, "user_models.drop_hint"]);
-    // The kit's plain Button (#1667 ★1), a button that never submits the speech servers' form around it.
+    // The kit's primary Button (#1667 ★1), a button that never submits the speech servers' form around it.
     const register = buttonNamed(tree, "user_models.register");
-    assert.deepEqual([register.type, register.props.tone, register.props.type, register.props.disabled], [kitStandIns.Button, undefined, undefined, false]);
+    assert.deepEqual([register.type, register.props.tone, register.props.type, register.props.disabled], [kitStandIns.Button, "primary", undefined, false]);
     const row = findIn(tree, node => node.type === "div" && find(node, inner => inner.type === kitStandIns.Button && textOf(inner) === "user_models.register") !== null
         && [node.props.children].flat().length === 1);
     assert.equal(classesOf(row).length, 2, "the button's row in the control column");
