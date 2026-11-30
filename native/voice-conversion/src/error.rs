@@ -151,9 +151,50 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The process-wide reporter, recording the diagnostic lines it is told, for the tests of the
+/// causes.
+#[cfg(test)]
+pub(crate) mod recorded {
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use astarot_audio_routing::report::Reporter;
+    use astarot_error_codes::DiagnosticCause;
+
+    #[derive(Default)]
+    struct Lines(Mutex<Vec<String>>);
+
+    impl Reporter for Lines {
+        fn log(&self, _: &str) {}
+        fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+            self.0.lock().unwrap().push(format!("{code}: {cause}"));
+        }
+    }
+
+    fn lines() -> &'static Arc<Lines> {
+        static LINES: OnceLock<Arc<Lines>> = OnceLock::new();
+        LINES.get_or_init(|| {
+            let lines = Arc::new(Lines::default());
+            astarot_audio_routing::report::set_reporter(lines.clone());
+            lines
+        })
+    }
+
+    /// Records from now on.
+    pub(crate) fn start() {
+        lines();
+    }
+
+    /// The lines recorded so far whose cause is from `origin`. The tests run at once, so each
+    /// names an origin of its own.
+    pub(crate) fn from(origin: &str) -> Vec<String> {
+        let marker = format!(": {origin}: ");
+        lines().0.lock().unwrap().iter().filter(|line| line.contains(&marker)).cloned().collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Code, Error};
+    use super::{Code, Error, recorded};
     use astarot_error_codes::{DiagnosticCause, Detail};
 
     #[test]
@@ -162,6 +203,7 @@ mod tests {
         assert_eq!((own.code(), own.own(), own.route().is_none()), ("vc_sink_changed", Some(Code::VcSinkChanged), true));
         assert!(own.is(Code::VcSinkChanged) && !own.is(Code::VcWorkerEof));
         assert_eq!(own, Code::VcSinkChanged);
+        assert!(own != Code::VcWorkerEof);
         assert_eq!(own.to_string(), "vc_sink_changed");
 
         let caused = astarot_audio_routing::Error::caused(astarot_audio_routing::Code::OutputFailed, DiagnosticCause::new("audio.wasapi", "write_failed").with(Detail::OsError(5)));
@@ -169,7 +211,7 @@ mod tests {
         assert_eq!((route.code(), route.own()), ("output_failed", None));
         assert_eq!(route.route().map(astarot_audio_routing::Error::code), Some("output_failed"));
         assert_eq!(route.cause().map(DiagnosticCause::reason), Some("write_failed"), "the route's own cause is kept");
-        assert!(!route.is(Code::VcOutputInvalid));
+        assert!(!route.is(Code::VcOutputInvalid) && route != Code::VcOutputInvalid, "a route's code is not one of the crate's");
         // The same code is the same failure, whatever the cause.
         assert_eq!(route, Error::from(astarot_audio_routing::Code::OutputFailed));
         assert_ne!(route, own);
@@ -182,6 +224,18 @@ mod tests {
         assert_eq!(Error::new(Code::VcEngineUnavailable).cause_as("voice_conversion.direct").to_string(), "voice_conversion.direct: vc_engine_unavailable");
         let route = Error::from(astarot_audio_routing::Error::caused(astarot_audio_routing::Code::WasapiUnavailable, DiagnosticCause::new("audio.wasapi", "init").with(Detail::OsError(-1))));
         assert_eq!(route.cause_as("voice_conversion.direct").to_string(), "voice_conversion.direct: wasapi_unavailable (os error -1)");
+    }
+
+    #[test]
+    fn a_cause_and_a_failure_shown_by_another_code_reach_the_diagnostic_log() {
+        recorded::start();
+        let spawn = DiagnosticCause::new("voice_conversion.test_logged", "spawn_failed").with(Detail::OsError(2));
+        super::log_cause(&Error::caused(Code::VcWorkerFailed, spawn));
+        // Without a cause, the code says all there is.
+        super::log_cause(&Error::new(Code::VcSinkChanged));
+        assert_eq!(recorded::from("voice_conversion.test_logged"), ["vc_worker_failed: voice_conversion.test_logged: spawn_failed (os error 2)"]);
+        super::shown_as("voice_conversion.test_shown", Code::VcStartFailed, &Error::new(Code::VcEngineUnavailable));
+        assert_eq!(recorded::from("voice_conversion.test_shown"), ["vc_start_failed: voice_conversion.test_shown: vc_engine_unavailable"]);
     }
 
     #[test]

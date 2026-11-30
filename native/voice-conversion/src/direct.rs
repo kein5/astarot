@@ -365,3 +365,62 @@ impl DirectVoice {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::recorded;
+
+    fn microphone() -> Endpoint {
+        Endpoint { cookie: 1, serial: 2, name: "mic".into(), media_class: "Audio/Source".into() }
+    }
+
+    /// A backend that starts, or one whose start fails with the source bridge's code.
+    struct Backend {
+        starts: bool,
+    }
+
+    impl DirectBackend for Backend {
+        fn start(&self, _: Endpoint) -> error::Result<()> {
+            if self.starts { Ok(()) } else { Err(astarot_audio_routing::Code::SourceBridgeLaunchFailed.into()) }
+        }
+        fn stop(&self) {}
+        fn close(&self, _: Duration) -> bool {
+            true
+        }
+        fn health(&self) -> Health {
+            Health::default()
+        }
+        fn set_monitor_muted(&self, _: bool) {}
+    }
+
+    fn passthrough(made: fn() -> error::Result<Box<dyn DirectBackend>>) -> DirectVoice {
+        DirectVoice::new(Arc::new(move |_: Option<&str>| made()), None)
+    }
+
+    #[test]
+    fn a_backend_that_cannot_be_made_or_started_is_vc_start_failed_and_its_code_is_logged() {
+        recorded::start();
+        let unmade = passthrough(|| Err(Code::VcEngineUnavailable.into()));
+        assert_eq!(unmade.start(microphone(), 0, "passthrough", Value::Null, None, None).unwrap_err(), Code::VcStartFailed);
+        assert_eq!(unmade.health().error.as_deref(), Some("vc_start_failed"));
+        let failing = passthrough(|| Ok(Box::new(Backend { starts: false })));
+        assert_eq!(failing.start(microphone(), 0, "passthrough", Value::Null, None, None).unwrap_err(), Code::VcStartFailed);
+        let logged = recorded::from("voice_conversion.direct");
+        for line in ["vc_start_failed: voice_conversion.direct: vc_engine_unavailable", "vc_start_failed: voice_conversion.direct: source_bridge_launch_failed"] {
+            assert!(logged.iter().any(|logged| logged == line), "{line} in {logged:?}");
+        }
+    }
+
+    #[test]
+    fn a_start_is_refused_by_the_state_of_direct_voice() {
+        let voice = passthrough(|| Ok(Box::new(Backend { starts: true })));
+        assert_eq!(voice.start(microphone(), 0, "converted", Value::Null, None, None).unwrap_err(), Code::VcEngineUnavailable, "no conversion");
+        assert_eq!(voice.start(microphone(), 7, "passthrough", Value::Null, None, None).unwrap_err().code(), "source_bridge_stale_start");
+        voice.start(microphone(), 0, "passthrough", Value::Null, None, None).unwrap();
+        assert!(voice.start(microphone(), 1, "passthrough", Value::Null, None, None).is_ok(), "the same start again");
+        assert_eq!(voice.start(microphone(), 1, "passthrough", serde_json::json!({ "other": 1 }), None, None).unwrap_err(), Code::VcStopRequired);
+        assert!(voice.close(Duration::ZERO));
+        assert_eq!(voice.start(microphone(), 2, "passthrough", Value::Null, None, None).unwrap_err(), Code::SourceBridgeClosed);
+    }
+}

@@ -1580,6 +1580,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_failed_setup_shows_the_code_of_what_stopped_it_and_logs_why() {
+        #[cfg(unix)]
+        let disk_full = libc::ENOSPC;
+        #[cfg(windows)]
+        let disk_full = 112;
+        for step in ["libraries", "assets", "verifying"] {
+            assert_eq!(StepError::Busy.code(step), Code::VcRuntimeBusy, "{step}");
+            assert_eq!(StepError::Space.code(step), Code::VcRuntimeSpace, "{step}");
+            assert_eq!(StepError::InUse.code(step), Code::VcRuntimeInUse, "{step}");
+            assert_eq!(StepError::Io(std::io::Error::from_raw_os_error(disk_full)).code(step), Code::VcRuntimeSpace, "{step}");
+        }
+        let others = || [StepError::Failed, StepError::Refused("hash_mismatch"), StepError::Io(std::io::Error::from(std::io::ErrorKind::NotFound)), StepError::Cancelled];
+        for (step, code) in [("libraries", Code::VcRuntimeLibrariesFailed), ("assets", Code::VcRuntimeAssetsFailed), ("verifying", Code::VcRuntimeCheckFailed)] {
+            assert!(others().iter().all(|error| error.code(step) == code), "{step}");
+        }
+        let cause = |error: StepError| error.cause().to_string();
+        assert_eq!(cause(StepError::Refused("hash_mismatch")), "voice_conversion.runtime: hash_mismatch");
+        assert_eq!(cause(StepError::Io(std::io::Error::from_raw_os_error(5))), "voice_conversion.runtime: io (os error 5)");
+        assert_eq!(cause(StepError::Io(std::io::Error::from(std::io::ErrorKind::NotFound))), "voice_conversion.runtime: io (io NotFound)");
+        let reasons = [StepError::Cancelled, StepError::Busy, StepError::Space, StepError::InUse, StepError::Failed].map(|error| error.cause().reason());
+        assert_eq!(reasons, ["cancelled", "download_busy", "space", "in_use", "failed"]);
+    }
+
+    #[test]
     fn a_runtime_set_up_from_github_keeps_the_version_its_receipt_names() {
         // Computed with `runtime_setup.version_of(rvc_runtime(gpu))` for each platform: the
         // Python setup of 0.4 and this one until 2026-11-18 wrote these into `receipt.json`.
