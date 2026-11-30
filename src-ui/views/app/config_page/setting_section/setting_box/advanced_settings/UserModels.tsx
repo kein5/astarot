@@ -1,14 +1,15 @@
 import { useEffect, useId, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
-import { USER_MODEL_FILES, USER_MODEL_NAME_LIMIT, registrationRequest, userModelStatus } from "../../../../../../logics/voice/modelCatalog";
+import { USER_MODEL_NAME_LIMIT, kindsOf, registrationRequest, userModelFiles, userModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import { extensionOf } from "../../../../../../logics/common/fileDrop";
 import { FileDropZone } from "../_components/file_drop_zone/FileDropZone";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PathField } from "../_components/path_field/PathField";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
-import { Badge, Card, CardFooter, CardHeader, CardTitle } from "../../../../../kit/index.ts";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle } from "../../../../../kit/index.ts";
 import { Fold } from "../_components/fold/Fold";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { CatalogFacts, CatalogState } from "./catalogLayout";
@@ -41,12 +42,12 @@ export interface UserModelCardsProps {
 
 export const UserModelCards = ({ target, expected, blocked, busy, layout = "list", audition }: UserModelCardsProps) => {
     const { t } = useI18n();
-    const { userModels, send } = useModelDownloads();
+    const { catalog, userModels, send } = useModelDownloads();
     const [removing, setRemoving] = useState<string | null>(null);
     const rows = userModels?.models?.filter(model => model.target === target) ?? [];
     return rows.map(model => {
         const status = userModelStatus(model, expected?.[target]);
-        const roles = USER_MODEL_FILES[target] ?? [];
+        const roles = userModelFiles(kindsOf(catalog), target);
         const savedPaths = expected?.[target];
         // A registered model that is not in use is pressed anywhere on its card to use it, as a
         // downloaded one is (#1254); its audition and Remove stay pressed on their own.
@@ -68,9 +69,9 @@ export const UserModelCards = ({ target, expected, blocked, busy, layout = "list
                 <div><dt>{t("user_models.size")}</dt><dd>{gib(model.total_bytes)}</dd></div>
             </dl>}
             <CatalogFacts layout={layout}><dl className={styles.facts}>
-                {roles.filter(([role]) => model.paths[role]).map(([role]) => <div key={role}>
+                {roles.filter(({ role }) => model.paths[role]).map(({ role }) => <div key={role}>
                     <dt>{t(`user_models.file.${role}`)}</dt>
-                    <dd><code style={{ overflowWrap: "anywhere" }}>{model.paths[role]}</code></dd>
+                    <dd><PathText path={model.paths[role]} /></dd>
                 </div>)}
                 {layout === "list" && <div><dt>{t("user_models.size")}</dt><dd>{gib(model.total_bytes)}</dd></div>}
             </dl></CatalogFacts>
@@ -86,10 +87,11 @@ export const UserModelCards = ({ target, expected, blocked, busy, layout = "list
                             setRemoving(null); send("/run/remove_user_model", { id: model.id });
                         }}>{t("user_models.remove_do")}</InlineConfirmAction>
                     </InlineConfirmContent> : <div className={styles.actions}>
-                        {status !== "in_use" && <button type="button" className={pressable ? `primary ${cardPress.press}` : "primary"}
+                        {/* The kit's primary Button, as the catalog cards' Use (#1636 ★2). */}
+                        {status !== "in_use" && <Button tone="primary" className={pressable ? cardPress.press : undefined}
                             aria-label={t("model_catalog.use_named", { name: model.name })}
                             disabled={busy || !!blocked || status !== "registered" || !savedPaths}
-                            onClick={() => send("/run/apply_user_model", { id: model.id, expected: savedPaths })}>{t("user_models.use")}</button>}
+                            onClick={() => send("/run/apply_user_model", { id: model.id, expected: savedPaths })}>{t("user_models.use")}</Button>}
                         {/* A TTS model in use, or any RVC model whose files are there, can be heard on the monitor output (#415). */}
                         <AuditionButton target={target} status={auditionStatus(status)} entry={model.id} values={audition?.values} input={audition?.input} />
                         {/* The kit's danger Button, as the catalogs' Remove: it removes something. */}
@@ -120,9 +122,9 @@ const tagOf = (target: EventTarget): string => "tagName" in target && typeof tar
 
 export const UserModelRegistration = ({ target, busy }: UserModelRegistrationProps) => {
     const { t } = useI18n();
-    const { send, userModels } = useModelDownloads();
+    const { catalog, send, userModels } = useModelDownloads();
     const id = useId();
-    const kinds = USER_MODEL_FILES[target] ?? [];
+    const kinds = kindsOf(catalog), files = userModelFiles(kinds, target);
     const [name, setName] = useState(""), [paths, setPaths] = useState<Readonly<Record<string, string>>>({});
     const [problem, setProblem] = useState<string | null>(null);
     // The name sent, and the registrations that already had it: a refused duplicate
@@ -136,7 +138,7 @@ export const UserModelRegistration = ({ target, busy }: UserModelRegistrationPro
         setSentFor(null); setName(""); setPaths({}); setProblem(null);
     }, [registered]);
     const submit = () => {
-        const checked = registrationRequest(target, name, paths);
+        const checked = registrationRequest(kinds, target, name, paths);
         if ("problem" in checked) { setProblem(checked.problem); return; }
         const sent = checked.request.name;
         setProblem(null);
@@ -158,17 +160,17 @@ export const UserModelRegistration = ({ target, busy }: UserModelRegistrationPro
                 <input type="text" value={name} maxLength={USER_MODEL_NAME_LIMIT} disabled={busy} spellCheck={false}
                     placeholder={t("user_models.name_placeholder")} onChange={event => setName(event.target.value)} />
             </label>
-            <FileDropZone accept={kinds.map(([, suffix]) => suffix)} disabled={busy}
+            <FileDropZone accept={files.map(({ suffix }) => suffix)} disabled={busy}
                 hint={t("user_models.drop_hint")}
                 onFiles={dropped => setPaths(current => ({
                     ...current,
-                    ...Object.fromEntries(kinds.flatMap(([role, suffix]) => {
+                    ...Object.fromEntries(files.flatMap(({ role, suffix }) => {
                         const path = dropped.find(item => extensionOf(item) === suffix);
                         return path ? [[role, path]] : [];
                     })),
                 }))} />
             {/* Each file is typed, pasted or picked; the picker shows only its kind (#1231). */}
-            {kinds.map(([role, suffix]) => <FormRow key={role} label={t(`user_models.file_field.${role}`, { kind: suffix })}>
+            {files.map(({ role, suffix }) => <FormRow key={role} label={t(`user_models.file_field.${role}`, { kind: suffix })}>
                 <PathField value={paths[role] ?? ""} maxLength={4096} disabled={busy}
                     pick={{ kind: "file", extensions: [suffix.replace(/^\./, "")] }} label={t(`user_models.file_field.${role}`, { kind: suffix })}
                     aria-describedby={problem ? `${id}-problem` : undefined}
@@ -179,7 +181,7 @@ export const UserModelRegistration = ({ target, busy }: UserModelRegistrationPro
             </div>
             {/* The problem is said under the button, in a line kept for it, so nothing moves when it appears (#912). */}
             <div className={styles.problem_slot}>
-                {problem && <p id={`${id}-problem`} role="alert">{t(`user_models.problem.${problem}`, { kind: kinds.find(([role]) => problem.startsWith(role))?.[1] ?? "" })}</p>}
+                {problem && <p id={`${id}-problem`} role="alert">{t(`user_models.problem.${problem}`, { kind: files.find(({ role }) => problem.startsWith(role))?.suffix ?? "" })}</p>}
             </div>
         </div>
     </Fold>;

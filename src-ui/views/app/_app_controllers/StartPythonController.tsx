@@ -1,7 +1,7 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
 
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../../logics/common/ipcClient.ts";
 import { useReceiveRoutes } from "@useReceiveRoutes";
 import { sessionRegistry, useStore_SelectableFontFamilyList, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_InitProgress } from "@store";
 import { arrayToObject } from "@utils";
@@ -21,11 +21,10 @@ export const StartPythonController = () => {
     const { updateBackendStartupFailure } = useStore_BackendStartupFailure();
     const { updateInitProgress } = useStore_InitProgress();
     const { asyncFetchFonts } = useAsyncFetchFonts();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const handlers: SidecarSessionHandlers = {
         receiveRoutes,
         backendStopped,
-        feedWatchdog: () => asyncStdoutToPython("/run/feed_watchdog"),
+        feedWatchdog: () => sendCommand("/run/feed_watchdog"),
         beginStartup: () => {
             updateIsBackendReady(false);
             updateInitProgress(0);

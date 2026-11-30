@@ -17,7 +17,7 @@ type ServersModule = typeof import("./useSpeechServers.ts");
 async function setup<M, R>(file: string, name: (module: M) => () => R) {
     const runtime = hooks();
     const dependencies = { "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-        "../common/ipcClient.ts": { sendCommand: async () => true, sendOrRequest: async () => true } };
+        "../common/ipcClient.ts": { sendCommand: async () => true } };
     // The speech servers read the voice's status: one voice domain on the test's store.
     const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
     const module = file === "./useVoice.ts" ? loaded<M>(voice)

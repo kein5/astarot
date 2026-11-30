@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
+import i18next from "i18next";
 import { findIn, hooks, kitStandIns, loadModule, nodesIn } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import { createInitializationValidators } from "../common/initializationFields.ts";
 import {
     isAbsolutePath,
     LOG_DIRECTORY_ERROR_CODES,
-    logDirectoryErrorKey,
     normalizeLogDirectoryState,
     validateLogDirectoryInput,
 } from "./logDestination.ts";
 import type { PickFolderResult } from "./logDestination.ts";
 import * as fieldChecks from "./fieldChecks.ts";
+import { resolveErrorText } from "../errors/errorText.ts";
+import type { TranslateKeys } from "../errors/errorText.ts";
 
 test("isAbsolutePath recognizes Unix, Windows drive, and UNC paths and rejects relative paths", () => {
     for (const valid of ["/tmp/logs", "/", "C:\\Users\\user\\logs", "D:/logs", "\\\\server\\share\\logs"]) {
@@ -29,16 +31,23 @@ test("validateLogDirectoryInput trims valid absolute paths and rejects empty or 
     assert.deepEqual(validateLogDirectoryInput("relative/logs"), { ok: false, error_code: "log_directory_not_absolute" });
 });
 
-test("every log directory error code has non-empty English and Japanese inline validation messages", () => {
+test("every log directory error code has non-empty English and Japanese inline validation messages", async () => {
+    const errors = "config_page.others.auto_export_message_logs.errors";
     for (const lang of ["en", "ja"] as const) {
         const strings = readLocale(lang);
+        const i18n = i18next.createInstance();
+        await i18n.init({ lng: lang, fallbackLng: false, resources: { [lang]: { translation: strings } } });
+        const t: TranslateKeys = (keys, params) => i18n.t(keys, params);
         for (const code of LOG_DIRECTORY_ERROR_CODES) {
-            const text = localeAt(strings, logDirectoryErrorKey(code));
-            assert.equal(typeof text, "string", `${lang}: ${code}`);
-            assert.ok(String(text).trim().length > 10, `${lang}: ${code} should state both problem and remedy`);
+            const text = resolveErrorText(t, code, "log_directory");
+            assert.equal(text, localeAt(strings, `${errors}.${code}`), `${lang}: ${code}`);
+            assert.ok(text.trim().length > 10, `${lang}: ${code} should state both problem and remedy`);
+        }
+        // A code the list does not have, no code, or text that is not one is said as an invalid path.
+        for (const code of ["unexpected_code", undefined, "C:/not a code"]) {
+            assert.equal(resolveErrorText(t, code, "log_directory"), localeAt(strings, `${errors}.log_directory_invalid`), `${lang}: ${code}`);
         }
     }
-    assert.equal(logDirectoryErrorKey("unexpected_code"), "config_page.others.auto_export_message_logs.errors.log_directory_invalid");
 });
 
 test("normalizeLogDirectoryState and initializationFields accept path_logs with null or string error_code", () => {
@@ -115,8 +124,9 @@ async function mountDestinationRows(options: {
             "../../../../../../logics/configs/networkPortInput": { parsePortInput: () => null, PORT_INPUT_LIMITS: {} },
             "../../../../../../logics/configs/rvcBlockChoices": { rvcBlockChoiceId: () => "0", rvcBlockChoices: () => ({}) },
             "../../../../../../logics/configs/obsBrowserSourceUrl": { buildObsBrowserSourceUrl: () => ({ url: "", shown: "" }), buildWebsocketUrl: () => ({ url: "", shown: "" }) },
+            // i18next's t says the first key of a list it has; here the locale has every key.
+            "@useI18n": { useI18n: () => ({ t: (keys: string | string[]) => typeof keys === "string" ? keys : keys[0] }) },
             "../../../../../../logics/configs/logDestination": {
-                logDirectoryErrorKey,
                 validateLogDirectoryInput,
                 pickLogDirectory: async () => options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null },
             },
@@ -153,7 +163,8 @@ test("OpenConfigFolderContainer shows the read-only config path and keeps the op
     const env = await mountDestinationRows({ pathConfig: "/home/tester/.config/astarot/config.json" });
     const tree = env.renderConfig();
     assert.equal(tree.type, "action-row");
-    assert.equal(tree.props.desc, "/home/tester/.config/astarot/config.json");
+    // Shown as a path: backslashes stay backslashes, and it breaks only after a separator (#1535).
+    assert.deepEqual([tree.props.desc.type, tree.props.desc.props.path], ["path-text", "/home/tester/.config/astarot/config.json"]);
     assert.equal(tree.props.keep_desc, true);
     tree.props.onclickFunction();
     assert.deepEqual(env.opened, ["config"]);
@@ -172,6 +183,8 @@ test("LogDestinationContainer auto-saves valid paths, blocks invalid syntax clie
     let tree = env.renderLog();
     assert.equal(env.fieldHookCalls.length, 0, "the row saves by itself, not through the field hook (#1111)");
     assert.equal(findIn(tree, node => node.type === "entry-input").props.ui_variable, "/state/logs");
+    // The folder is typed in the monospace face, whose backslash is a backslash (#1535).
+    assert.equal(findIn(tree, node => node.type === "entry-input").props.mono, true);
 
     // Relative path: blocked client-side without sending /set/data/path_logs.
     findIn(tree, node => node.type === "entry-input").props.onChange({ target: { value: "relative/logs" } });

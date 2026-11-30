@@ -18,7 +18,7 @@ import { Description } from "../_components/description/Description";
 import { FormRow } from "../_components/form_row/FormRow";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import { VirtualMicEntry } from "../tts/VirtualMicEntry";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { EngineCatalog } from "./EngineCatalog";
 import { useCatalogLayout } from "./catalogLayout";

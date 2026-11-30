@@ -6,7 +6,6 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice";
-import { RUNTIMES } from "../../../../../../logics/catalog/index.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { FormRow } from "../_components/form_row/FormRow";
 import { Description } from "../_components/description/Description";
@@ -157,7 +156,7 @@ export const InAppVoicevoxSetup = () => {
     return <section aria-label={t("voice_ui.voicevox.title")} data-setting-id="voicevox_setup">
         <h3>{t("voice_ui.voicevox.title")}</h3>
         <Description text={t("voice_ui.voicevox.help")} />
-        <VcRuntimeSetup engine={RUNTIMES.voicevox} />
+        <VcRuntimeSetup engine="voicevox" />
         <ModelDownloads targets={[VOICEVOX_TARGET]} usable={usable} />
     </section>;
 };

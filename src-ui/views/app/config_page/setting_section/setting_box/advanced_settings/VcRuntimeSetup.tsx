@@ -7,6 +7,7 @@ import { activeSetupPhases, useVcRuntimes } from "../../../../../../logics/voice
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import * as styles from "./VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
 import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
@@ -87,7 +88,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {/* Installed, but its GPU check failed: it converts on the CPU. */}
         {job?.warning_code && <p role="status">{t(`vc_runtime.warnings.${job.warning_code}`)}</p>}
         {error && <p role="alert">{failure(error)}</p>}
-        {installed && <p>{t("vc_runtime.installed")}: <code style={{ overflowWrap: "anywhere" }}>{installed}</code></p>}
+        {installed && <p>{t("vc_runtime.installed")}: <PathText path={installed} /></p>}
         <div className={styles.actions}>
             {active && <Button disabled={job.phase === "cancelling" || !!pending}
                 onClick={() => send("/run/cancel_vc_runtime_setup", { id: engine, job_id: job.job_id })}>{t("vc_runtime.cancel")}</Button>}
@@ -109,7 +110,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
                 <p>{own("vc_runtime.no_start", t("vc_runtime.no_start"))}</p>
                 <p>{t("model_downloads.license_links")}: {entry.licenses.map(url => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{url}</a> </span>)}</p>
                 {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}
-                <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{entry.destination}</code></p>
+                <p>{t("model_downloads.destination")}: <PathText path={entry.destination} /></p>
             </DialogHeader>
             <label className={styles.checkLabel}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />{t("vc_runtime.consent")}</label>
             <DialogFooter>

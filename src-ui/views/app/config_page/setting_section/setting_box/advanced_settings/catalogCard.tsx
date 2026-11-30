@@ -12,6 +12,7 @@ import * as cardPress from "./catalogLayout.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Fold } from "../_components/fold/Fold";
 import { Hint } from "../_components/hint/Hint";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { CatalogFacts, CatalogState } from "./catalogLayout";
 import type { CatalogLayout } from "./catalogLayout";
 import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress }
@@ -281,7 +282,8 @@ export const modelReview = ({ t, dialog, onClose, selected, companion, withFiles
                     {model.provider && <p>{t("model_downloads.provider", { provider: model.provider })}</p>}
                     <p>{t("model_downloads.source")}: {(model.sources ?? [model.source]).map(url => <span key={url}> {link(url, sourceLabel(model, url))} </span>)}</p>
                     <p>{t("model_downloads.license_links")}: {model.licenses.map(url => <span key={url}> {link(url, licenseLabel(t, model, url))} </span>)}</p>
-                    <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{model.destination}</code></p>
+                    {/* Where it goes is a path, which breaks only after a separator (#1535). */}
+                    <p>{t("model_downloads.destination")}: <PathText path={model.destination} /></p>
                     <ul className={styles.dialog_files}>{model.artifacts.map(file => <li key={file.filename}>{file.filename} · {exactSize(t, file.size)}</li>)}</ul>
                 </div>)}
                 {breakdownEnd}

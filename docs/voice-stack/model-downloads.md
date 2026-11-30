@@ -131,7 +131,7 @@ A model that is unlikely to run on the user's PC gets a "!" mark and "May be too
 
 ##### Local translation models (#597)
 
-The confirmation dialog for translation downloads (the catalog's `translation`, opened from `LegacyModelDownloadDialog`) shows the same warning. This follows the decision of 2026-11-19.
+The confirmation dialog for translation downloads (the catalog's `translation`, opened from `TranslationModelReviewDialog`) shows the same warning. This follows the decision of 2026-11-19.
 
 - The guide values are returned per catalog ID by the core's `native/ops/src/downloads/guidance.rs`.
 - NLLB-200 distilled 600M int8 (`nllb-200-distilled-600m-onnx-int8`) is 1,490,300,928 bytes (about 1.39 GiB). This is the peak working set while translating 30 sentences each from English to Japanese and from Japanese to English with `astarot-translate`, the same runner as the app, measured on Windows 11, an Intel Core i7-1255U, 4 CPU threads and ONNX Runtime 1.32.0. It is the same value as the download note in PR #687 (about 1.4 GiB).
@@ -485,7 +485,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 - このため、音声認識やボイスチェンジャーのページでも、開いたときにハードウェアの検出（`/run/refresh_model_download_hardware`）を1回走らせる。検出はspeech.cppの`devices --json`を動かすだけで、モデルの取得や設定の変更はしない。
 ##### ローカル翻訳のモデル（#597）
 
-翻訳の取得の確認画面（`LegacyModelDownloadDialog`から開くカタログの`translation`）でも同じ警告を出す。2026-11-19の決定による。
+翻訳の取得の確認画面（`TranslationModelReviewDialog`から開くカタログの`translation`）でも同じ警告を出す。2026-11-19の決定による。
 
 - 目安の値は中核の`native/ops/src/downloads/guidance.rs`がカタログのIDごとに返す。
 - NLLB-200 distilled 600M int8（`nllb-200-distilled-600m-onnx-int8`）は1,490,300,928バイト（約1.39 GiB）。アプリと同じ実行部`astarot-translate`で英日と日英を各30文訳したときの作業集合の最大で、Windows 11、Intel Core i7-1255U、CPUの4スレッド、ONNX Runtime 1.32.0で測った。PR #687の取得の注記（約1.4 GiB）と同じ値である。

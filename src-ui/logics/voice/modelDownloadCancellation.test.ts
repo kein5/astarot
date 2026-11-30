@@ -11,13 +11,15 @@ import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import type { ModelDownloadCatalog, ModelDownloadState } from "./useModelDownloads.ts";
+import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 
 const apply = "/run/apply_model_download", cancel = "/run/cancel_model_download";
 const request = { id: "model", job_id: "job" };
 type Call = [string, ...unknown[]];
 // Test data: download states and catalogs with only the fields the code under test reads.
 const downloadState = (value: object) => unchecked<ModelDownloadState>(value);
-const catalog = (value: object) => unchecked<ModelDownloadCatalog>(value);
+// A catalog with the kinds the core sends (#1579).
+const catalog = (value: object) => unchecked<ModelDownloadCatalog>({ kinds: CORE_MODEL_KINDS, ...value });
 
 async function setup(t: TestContext, transport: (...args: Call) => Promise<boolean> = async () => true) {
     const runtime = hooks(), calls: Call[] = [];
@@ -200,7 +202,7 @@ test("the cards take the layout chosen on the heading's line, and one model aske
     assert.ok(find(details, node => node.type === kitStandIns.Select), "the choice of the file is in the fold");
     assert.equal(findIn(details, node => componentName(node) === "ModelFacts").props.part, "rest", "the languages and the terms in the fold");
     assert.equal(find(findIn(model, node => node.type === kitStandIns.CardHeader), node => node.type === kitStandIns.Select), null);
-    assert.ok(find(findIn(model, node => node.type === kitStandIns.CardFooter), node => node.type === "button"), "the actions stay on the card");
+    assert.ok(find(findIn(model, node => node.type === kitStandIns.CardFooter), node => node.type === kitStandIns.Button), "the actions stay on the card");
     // Whom it is suggested for is one short word: how many languages, or the one, in the accent badge.
     const badge = (card: TreeNode) => findIn(card, node => node.type === kitStandIns.Badge && node.props.tone === "accent").props.children;
     assert.equal(badge(model), "model_catalog.recommended_for_count");
@@ -222,7 +224,8 @@ test("the production model card enables matching Cancel during Apply verificatio
     s.render().updateCatalog(catalog({ models: [{ id: "model", target: "rvc", name: "Model", total_bytes: 10 }] }));
     s.render().updateState(downloadState({ observation_id: "1", jobs: { model: { job_id: "job", phase: "ready" } } }));
     const render = () => ui.render(ModelDownloads, { targets: ["rvc"], expected: { rvc: {} } });
-    const button = (name: string) => findIn(render(), node => node.type === "button" && node.props.children === `model_downloads.${name}`);
+    // The card's buttons are the kit's (#1636 ★2).
+    const button = (name: string) => findIn(render(), node => node.type === kitStandIns.Button && node.props.children === `model_downloads.${name}`);
     button("apply").props.onClick();
     s.render().updateState(downloadState({ observation_id: "2", jobs: { model: { job_id: "job", phase: "verifying" } } }));
     assert.equal(button("cancel").props.disabled, false);
@@ -280,8 +283,8 @@ test("a model downloaded before a restart says so, and in use only when its file
     const status = (card: TreeNode) => findIn(card, node => componentName(node) === "StatusBadge").props.status;
     const cards = nodesIn(render()).filter(node => node.props?.["data-model-download"] !== undefined);
     assert.deepEqual(cards.map(status), ["in_use", "downloaded", "not_downloaded"]);
-    const action = (card: TreeNode) => findIn(card, node => node.type === "button" && node.props.children?.startsWith?.("model_"));
-    const actionOf = (card: TreeNode) => nodesIn(card).find(node => node.type === "button" && node.props.children?.startsWith?.("model_"))?.props.children ?? null;
+    const action = (card: TreeNode) => findIn(card, node => node.type === kitStandIns.Button && node.props.children?.startsWith?.("model_"));
+    const actionOf = (card: TreeNode) => nodesIn(card).find(node => node.type === kitStandIns.Button && node.props.children?.startsWith?.("model_"))?.props.children ?? null;
     // In use, it is ready: nothing to check or prepare, so no button offers it (#947). On the PC but
     // not set, it is used from its card (#1263); not on the PC, its review.
     assert.deepEqual(cards.map(actionOf), [null, "model_catalog.use", "model_downloads.review"]);
@@ -295,7 +298,7 @@ test("a model downloaded before a restart says so, and in use only when its file
     // The audition (#415) follows the card's own action in its row, with the card's status and
     // model id; the RVC form's values and the chosen input reach it when the page has them.
     const row = findIn(cards[1], node => node.props?.className === "actions");
-    assert.deepEqual(row.props.children.map((child: TreeNode | null) => child?.type), ["button", "audition-button"]);
+    assert.deepEqual(row.props.children.map((child: TreeNode | null) => child?.type), [kitStandIns.Button, "audition-button"]);
     // In use, the audition is the row's only control.
     const used = findIn(cards[0], node => node.props?.className === "actions");
     assert.deepEqual(used.props.children.filter(Boolean).map((child: TreeNode) => child.type), ["audition-button"]);

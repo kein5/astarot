@@ -10,7 +10,7 @@ import { modelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice"
 import type { ModelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import { hardwareWarning, translationDeviceMode } from "../../../../../../logics/voice/modelHardwareWarning";
 import { restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
-import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, variantLabel } from "../../../../../../logics/voice/modelCatalog";
+import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, isSpeechKind, kindsOf, userModelFiles, variantLabel } from "../../../../../../logics/voice/modelCatalog";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
@@ -19,13 +19,13 @@ import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
 import { gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
-import { Badge, Select, SelectOption } from "../../../../../kit/index.ts";
+import { Badge, Button, Select, SelectOption } from "../../../../../kit/index.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
 import { AuditionButton, AuditionNote } from "./VoiceAudition";
 import { InputChoice } from "./InputChoice";
-import { USER_MODEL_FILES, userModelStatus } from "../../../../../../logics/voice/modelCatalog";
+import { userModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { CatalogFamily, DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
@@ -33,7 +33,6 @@ import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
-import { SPEECH_KINDS } from "../../../../../../logics/catalog/index.ts";
 import { useUsagePresets } from "@logics_configs";
 import { catalogRecommendations } from "../../../../../../logics/voice/recommendedModels";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
@@ -198,7 +197,9 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const [assigning, setAssigning] = useState<SourceAsk | null>(null);
     const shared = sharedReserve !== undefined, reserve = shared ? sharedReserve : ownReserve;
     const [, setNow] = useState(Date.now());
-    const ttsTargets = targets.filter(target => SPEECH_KINDS.some(kind => kind === target));
+    // What the core does with each target's models (#1579): the voices of text to speech among them.
+    const kinds = kindsOf(catalog);
+    const ttsTargets = targets.filter(target => isSpeechKind(kinds, target));
     const hasTTS = ttsTargets.length > 0;
     const section = useRef<HTMLElement>(null);
     const { dialog, close: closeDialog } = useConsentDialog(!!selected, section);
@@ -317,7 +318,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         const shownStatus = status(current);
         const downloaded = ["downloaded", "in_use"].includes(shownStatus);
         // Ready to use: nothing to check or prepare, so no button offers it (#947).
-        const prepared = isPrepared(current.target, shownStatus, !!usable?.includes(current.id));
+        const prepared = isPrepared(kinds, current.target, shownStatus, !!usable?.includes(current.id));
         // A download of another file of this model keeps its progress and actions in view.
         const others = family.rows.filter(entry => entry.id !== current.id &&
             (activePhases.includes(state.jobs[entry.id]?.phase) || state.jobs[entry.id]?.phase === "ready"));
@@ -334,12 +335,13 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {jobProgress(t, job, own ? undefined : entry.name)}
                 {job.phase === "ready" && <p>{t(!chosenElsewhere(entry.target) ? "model_downloads.apply_hint"
                     : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>}
+                {/* The kit's buttons, as chat reading's cards have (#1636 ★2): Cancel plain, Apply primary. */}
                 {(active || job.phase === "ready") && <div className={styles.actions}>
-                    {active && <button type="button" disabled={job.phase === "cancelling" || !!pending?.some(request =>
+                    {active && <Button disabled={job.phase === "cancelling" || !!pending?.some(request =>
                         request.endpoint !== "/run/apply_model_download" || request.id !== entry.id || request.job_id !== job.job_id)}
-                        onClick={() => request("/run/cancel_model_download", entry, job)}>{t("model_downloads.cancel")}</button>}
-                    {job.phase === "ready" && !chosenElsewhere(entry.target) && <button type="button" className="primary" disabled={busy || !!blocked || !savedPaths}
-                        onClick={() => send("/run/apply_model_download", { id: entry.id, job_id: job.job_id, expected: savedPaths })}>{t("model_downloads.apply")}</button>}
+                        onClick={() => request("/run/cancel_model_download", entry, job)}>{t("model_downloads.cancel")}</Button>}
+                    {job.phase === "ready" && !chosenElsewhere(entry.target) && <Button tone="primary" disabled={busy || !!blocked || !savedPaths}
+                        onClick={() => send("/run/apply_model_download", { id: entry.id, job_id: job.job_id, expected: savedPaths })}>{t("model_downloads.apply")}</Button>}
                 </div>}
                 {job.phase === "ready" && blocked && <p>{t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked")}</p>}
             </div>;
@@ -353,7 +355,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         // hardware's value (DESIGN.md "Components", #1266 A-6).
         const profileMemory = current.profile && isNumber(current.profile.memory_bytes) ? t("model_catalog.memory",
             { memory: gib(current.profile.memory_bytes), device: current.profile.memory_measured_on }) : null;
-        const checks = record && showsValidation(current) ? [
+        const checks = record && showsValidation(kinds, current) ? [
             // A tier's own wording where the speech models' (a GPU, a provider's figure) does not fit.
             measured !== null && `${t(`model_downloads.tier_${record.tier}`)} · ${t([`model_downloads.memory_reference_${record.tier}`, 'model_downloads.memory_reference'])}: ${memory(measured)}`,
             // A check that names no device (the voice changer's) says what it covered in its scope.
@@ -431,16 +433,17 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                     className={press} onChoose={source => assign(current, version, source)} />
                 : !prepared && !(choosesAbove && downloaded && !changed) && (downloaded && !changed
                     // On the PC: used at once, with its files checked (#1263). Its Apply needs the
-                    // saved paths and an unchanged field, as a download's does.
-                    ? <button type="button" className={press ? `primary ${press}` : "primary"} data-use-model={current.id}
+                    // saved paths and an unchanged field, as a download's does. Both are the kit's
+                    // buttons, as chat reading's cards have (#1636 ★2): Use primary, the review plain.
+                    ? <Button tone="primary" className={press} data-use-model={current.id}
                         aria-label={t("model_catalog.use_named", { name: label })}
                         disabled={busy || (!onStart && (!!blocked || !expected?.[current.target]))}
-                        onClick={() => use(current, version)}>{t("model_catalog.use")}</button>
-                    : <button type="button" className={press} aria-label={t("model_catalog.review_named", { name: label })} disabled={busy} onClick={() => {
+                        onClick={() => use(current, version)}>{t("model_catalog.use")}</Button>
+                    : <Button className={press} aria-label={t("model_catalog.review_named", { name: label })} disabled={busy} onClick={() => {
                         setConsent(false);
                         setAcknowledged([]);
                         setSelected({ ...current, catalog_version: version });
-                    }}>{t("model_downloads.review")}</button>)}
+                    }}>{t("model_downloads.review")}</Button>)}
                 {/* The TTS models: a short sentence on the monitor output only; the RVC models: that sentence converted (#415). */}
                 <AuditionButton target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />
             </div>
@@ -482,7 +485,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         </>}
         {catalog && targets.map(target => {
             const families = catalogFamilies(matching.filter(entry => entry.target === target));
-            const own = !!USER_MODEL_FILES[target];
+            const own = userModelFiles(kinds, target).length > 0;
             if (!families.length && !own) return null;
             const hint = advice[target], tts = ttsTargets.includes(target);
             const heading = `model-catalog-${target}`;

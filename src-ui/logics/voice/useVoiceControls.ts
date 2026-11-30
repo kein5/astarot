@@ -10,9 +10,9 @@ import { virtualMic } from "./useVirtualMic.ts";
 import { stopVoice, press } from "./useStopVoice.ts";
 import { somethingToStop } from "./stopVoice.ts";
 import type { StopPhase } from "./stopVoice.ts";
-import { directRouteReady, usesOutputDevice } from "./routeState.ts";
+import { directRouteReady, resumeAllowed, usesOutputDevice } from "./routeState.ts";
 import { rvcStartOptions } from "./rvcStartOptions.ts";
-import { voiceErrorText } from "./voiceErrorText.ts";
+import { voiceErrorText } from "../errors/errorText.ts";
 
 // The text to speech and voice changer switches, the stop and the mute (#1329): their state and
 // what a press of each does, worked out here from the voice domains and nowhere else. The main
@@ -67,7 +67,7 @@ export const voiceStopAtom = steady<VoiceStopState>(get => {
 export const voiceMuteAtom = steady<VoiceMuteState>(get => {
     const route = get(voice.atoms.route), requested = route.requested_muted;
     const known = typeof requested === "boolean", muted = known && requested;
-    return { known, muted, resumeBlocked: muted && (!route.ready || !!route.pending) };
+    return { known, muted, resumeBlocked: muted && !resumeAllowed(route) };
 });
 
 // What the launcher shows: the text to speech switch and the stop, as the main window has them.
@@ -83,7 +83,7 @@ const ttsName = () => t("main_page.tts");
 const rvcName = () => t("main_page.rvc");
 
 // A refusal or failure of a switch, said in the main screen's words: a known code gets its next
-// step, other text is shown with the page to check (voiceErrorText.ts).
+// step, other text is shown with the page to check (voiceErrorText, errors/errorText.ts).
 const notify = (code: string, page: string) => {
     // After the engine stops, its own notice already says so.
     if (code === "backend_unavailable" && !sessionRegistry.backend_subprocess) return;

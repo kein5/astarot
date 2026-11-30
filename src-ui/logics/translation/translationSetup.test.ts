@@ -38,7 +38,7 @@ async function fixture(context: TestContext) {
         useStore_ForegroundStatus: () => ({ currentForegroundStatus: foreground, pendingForegroundStatus: () => {}, updateForegroundStatus: () => {} }) };
     const main = await loadModule<typeof import("../main/useMainFunction.ts")>(new URL("../main/useMainFunction.ts", import.meta.url), runtime, {
         "@store": mainStore, jotai: switchStore.jotai,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: Call) => { calls.push(args); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (...args: Call) => { calls.push(args); return true; } },
     });
     const weightRows: WeightRow[] = [{ id: "small", is_downloaded: false }];
     const translationValues = {
@@ -87,7 +87,7 @@ async function fixture(context: TestContext) {
         "../../../logics/main/setupNeeds": { translationCatalogIds: catalogIds },
         "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs },
             send: async (...args: Call) => { calls.push(args); } }) },
-        "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog": { LegacyModelDownloadDialog: "review" },
+        "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog": { TranslationModelReviewDialog: "review" },
     });
     let { TranslationSetupController } = await controller(runtime);
     let owner = runtime;

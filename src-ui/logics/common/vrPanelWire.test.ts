@@ -69,7 +69,7 @@ test("only the main window may emit events; the VR panel only listens", () => {
         for (const window of capability.windows ?? []) assert.equal(window, "main", `${file}: ${window} may emit events`);
     }
     assert.deepEqual(granted.get("vr_panel")?.sort(), ["core:event:allow-listen", "core:event:allow-unlisten"]);
-    for (const file of ["../../views/vr/VrApp.tsx", "./useStdoutToPython.ts"]) {
+    for (const file of ["../../views/vr/VrApp.tsx", "./ipcClient.ts"]) {
         const source = readFileSync(new URL(file, import.meta.url), "utf8");
         assert.doesNotMatch(source, /\bemit\s*\(/, `${file} sends an event`);
     }
@@ -228,4 +228,26 @@ test("a log diff against a log the VR panel did not receive is refused", () => {
     const full = encodeLogUpdate(second.sent, { state: "ok", data: second.sent.rows }, true);
     assert.deepEqual(decodeLogUpdate(null, emitRoundTrip(full.message))?.rows, second.sent.rows);
     assert.equal(isLogUpdate(encodeOrdered({ state: "ok", data: [] })), false);
+});
+
+// #1334: a change of another shape cannot be applied; it is refused as one that does not follow,
+// so the whole log is asked again. Before, a change without a base threw on a log not received yet.
+test("a log change of another shape is refused, and the whole log is asked again", () => {
+    const full = encodeLogUpdate(null, { state: "ok", data: [row("a")] });
+    const received = decodeLogUpdate(null, emitRoundTrip(full.message));
+    assert.ok(received);
+    const change = encodeLogUpdate(full.sent, { state: "ok", data: [...full.sent.rows, row("b")] });
+    const payload = Object(change.message).__vr_log__;
+    for (const broken of [{ base: undefined }, { seq: "2" }, { drop: Number.NaN }, { keep: -1 }]) {
+        const message = { __vr_log__: { ...payload, ...broken } };
+        assert.equal(isLogUpdate(message), true);
+        assert.equal(decodeLogUpdate(received, message), null, JSON.stringify(broken));
+        assert.equal(decodeLogUpdate(null, message), null, JSON.stringify(broken));
+    }
+    // Rows that are not a list.
+    assert.equal(decodeLogUpdate(received, { __vr_log__: { ...payload, base: null, rows: { id: "a" } } }), null);
+});
+
+test("an encoded entry that is not a pair of a key and a value is left out", () => {
+    assert.deepEqual(decodeOrdered({ __vr_entries__: [["a", 1], null, ["b"], [2, "c"], "d", ["e", encodeOrdered({ f: 1 })]] }), { a: 1, e: { f: 1 } });
 });

@@ -2,6 +2,8 @@ import { VoiceRouteSettings } from "./VoiceRouteSettings";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { HintDescriptions } from "../_components/hint/Hint";
+import { OutOfScope } from "../_components/preset_scope/PresetScope";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
 import { useI18n } from "@useI18n";
 import * as styles from "./Device.css.ts";
 import clsx from "clsx";
@@ -9,7 +11,13 @@ import { useStore_IsBreakPoint } from "@store";
 import { ui_configs } from "@ui_configs";
 import {
     useDevice,
+    useTranscription,
 } from "@logics_configs";
+import { useEffect } from "react";
+import { useRealtimeASR } from "../../../../../../logics/transcription/useRealtimeASR";
+import { realtimeSourceInUse } from "../../../../../../logics/transcription/realtimeSourceInUse";
+import { CLOUD_TRANSCRIPTION_ENGINES } from "../../../../../../logics/configs/cloudTranscription";
+import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 
 import {
     MultiDropdownMenuContainer,
@@ -55,17 +63,22 @@ export const Device = () => {
         currentEnableAutomaticSpeakerThreshold, currentVadAvailable } = useDevice();
     const mode = (vad: AtomState<boolean>, automatic: AtomState<boolean>) => currentVadAvailable.data === true && vad.data === true ? "option_vad"
         : automatic.data === true ? "option_auto" : "option_manual";
+    // The uses picked (#1571): the microphone is folded when neither Mic input nor the voice changer
+    // is among them (and both are off), the speaker when Listening is not (and it is off); each
+    // keeps its place, closed behind its name. "Everything" shows the page whole.
+    const scope = usePresetScope();
+    const mic = t("config_page.device.section_label_mic"), speaker = t("config_page.device.section_label_speaker");
     // Reviewed against #614: the rows' descriptions are their labels' hints.
     return (
         <HintDescriptions>
         <div className={styles.container}>
-            <MicContainer part="device" />
-            <SpeakerContainer part="device" />
+            {scope.microphone ? <MicContainer part="device" /> : <OutOfScope name={mic}><MicContainer part="device" /></OutOfScope>}
+            {scope.listening ? <SpeakerContainer part="device" /> : <OutOfScope name={speaker}><SpeakerContainer part="device" /></OutOfScope>}
             <AdvancedSection status={t("config_page.advanced_status.device", {
                 mic: t(`config_page.device.mic_dynamic_energy_threshold.${mode(currentMicVadFilter, currentEnableAutomaticMicThreshold)}`),
                 speaker: t(`config_page.device.speaker_dynamic_energy_threshold.${mode(currentSpeakerVadFilter, currentEnableAutomaticSpeakerThreshold)}`) })}>
-                <MicContainer part="sensitivity" />
-                <SpeakerContainer part="sensitivity" />
+                {scope.microphone ? <MicContainer part="sensitivity" /> : <OutOfScope name={mic}><MicContainer part="sensitivity" /></OutOfScope>}
+                {scope.listening ? <SpeakerContainer part="sensitivity" /> : <OutOfScope name={speaker}><SpeakerContainer part="sensitivity" /></OutOfScope>}
                 <VoiceRouteSettings subheading />
                 {/* Mute sync lives on the VRChat page, which it is about (IA-03). */}
                 <PagePointer label={t("config_page.others.vrc_mic_mute_sync.label")} description={t("config_page.device.mute_sync_pointer")}
@@ -173,9 +186,9 @@ const MicContainer = ({ part }: { part: ContainerPart }) => {
             />
             {/* The speech recognition on this PC listens to the microphone of its realtime captions,
                 chosen on the speech recognition page: a row leads there (decided on 2026-11-27,
-                #1266 ★3; DESIGN.md "Roles in settings"). */}
-            <PagePointer label={t("config_page.device.realtime_mic_pointer.label")} description={t("config_page.device.realtime_mic_pointer.desc")}
-                tab="transcription" target="realtime_mic" action={t("config_page.device.realtime_mic_pointer.action")} />
+                #1266 ★3; DESIGN.md "Roles in settings") and says which one it is (#1510). */}
+            <RealtimeSourcePointer source="mic" label={t("config_page.device.realtime_mic_pointer.label")}
+                description={t("config_page.device.realtime_mic_pointer.desc")} action={t("config_page.device.realtime_mic_pointer.action")} />
         </div>
     );
 
@@ -299,9 +312,9 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
                     />
                 </div>
             </div>
-            {/* What the realtime captions hear of the game is chosen there too (#1266 ★3). */}
-            <PagePointer label={t("config_page.device.realtime_speaker_pointer.label")} description={t("config_page.device.realtime_speaker_pointer.desc")}
-                tab="transcription" target="realtime_speaker" action={t("config_page.device.realtime_speaker_pointer.action")} />
+            {/* What the realtime captions hear of the game is chosen there too (#1266 ★3, #1510). */}
+            <RealtimeSourcePointer source="speaker" label={t("config_page.device.realtime_speaker_pointer.label")}
+                description={t("config_page.device.realtime_speaker_pointer.desc")} action={t("config_page.device.realtime_speaker_pointer.action")} />
         </div>
     );
 
@@ -348,4 +361,27 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
             </div>
         </div>
     );
+};
+
+// The row that leads from this page's microphone or speaker to the input the speech recognition on
+// the PC (speech.cpp) listens to, chosen under "Realtime captions" on the speech recognition page
+// (#1266 ★3). It says which input that is now (#1510): the system's default, the one chosen, or that
+// the one chosen is not connected. With an API engine in use, recognition records this page's
+// choice, so the row is not shown.
+type RealtimeSourcePointerProps = { source: CaptionSource; label: string; description: string; action: string };
+export const RealtimeSourcePointer = ({ source, label, description, action }: RealtimeSourcePointerProps) => {
+    const { t } = useI18n();
+    const { currentSelectedTranscriptionEngine } = useTranscription();
+    const { settings, endpoints, send } = useRealtimeASR();
+    useEffect(() => {
+        // Asked once the page opens; the answers arrive through the realtime captions' store.
+        void send("/get/data/realtime_asr_settings");
+        void send("/get/data/realtime_asr_endpoints", { source });
+    }, [send, source]);
+    if (CLOUD_TRANSCRIPTION_ENGINES.some(engine => engine.id === currentSelectedTranscriptionEngine.data)) return null;
+    const key = `config_page.device.realtime_${source}_pointer`;
+    const inUse = realtimeSourceInUse(settings, endpoints, source);
+    const device = inUse === null ? null : inUse.kind === "device" ? inUse.label : t(`${key}.${inUse.kind}`);
+    return <PagePointer label={label} status={device === null ? null : t(`${key}.in_use`, { device })}
+        description={description} tab="transcription" target={`realtime_${source}`} action={action} />;
 };

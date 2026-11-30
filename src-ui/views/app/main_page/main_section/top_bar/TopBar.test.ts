@@ -297,7 +297,7 @@ test("the menu is the kit's popover, never modal: Escape, a press or focus outsi
 test("the main bar leads with stop and mute, drawn with its own short and shortest words", async () => {
     const runtime = hooks(), sent: string[] = [];
     const stops = await loadStopActions(runtime, sent), { actions } = stops;
-    seedVoice(stops.voice, { status: { queued: 2, active: true }, route: { requested_muted: true, ready: true, pending: false, managed: true } });
+    seedVoice(stops.voice, { status: { queued: 2, active: true }, route: { phase: "muted", requested_muted: true, ready: true, pending: false, managed: true } });
     const { TopBar } = await loadModule<typeof import("./TopBar.tsx")>(new URL("./TopBar.tsx", import.meta.url), runtime, {
         "./sidebar_compact_mode_button/SidebarCompactModeButton": { SidebarCompactModeButton: "compact" },
         "./right_side_components/RightSideComponents": { RightSideComponents: "right" },
@@ -342,12 +342,12 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
     assert.deepEqual([stop.props.onClick, mute.props.onClick], [pressStop, toggleMute]);
     pressStop(); toggleMute();
     assert.deepEqual(sent.slice(-3), ["/run/stop_voice", "/run/resume_voice", "/run/resume_voice"]);
-    stops.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    stops.voice.set("route", { phase: "open", requested_muted: false, ready: true, pending: false });
     runtime.render(second.type, second.props);
     toggleMute();
     assert.equal(sent.at(-1), "/run/mute_voice");
     // Resume is refused while the route is not ready, for the button and the hotkey alike.
-    stops.voice.set("route", { requested_muted: true, ready: false, pending: false });
+    stops.voice.set("route", { phase: "unavailable", requested_muted: true, ready: false, pending: false });
     const blocked = kitControls(runtime.render(second.type, second.props))[1];
     assert.equal(blocked.props.disabled, true);
     const before = sent.length;

@@ -110,7 +110,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 /// What the core saves that Python never had (#277): the Ollama URL, Papago's Client ID, the subtitles' font and the
 /// keys of the official machine translation APIs. They are left out before comparing.
 // USAGE_PRESETS (#554) and USAGE_ENVIRONMENT (#1569) are also ones: the Python backend has no
-// usage presets. RVC_BLOCK_MS
+// usage presets. FIRST_RUN_SETUP_AUTO_OPEN (#1572) too: the Python backend's first-run setup did
+// not open by itself. RVC_BLOCK_MS
 // (#531) too: Python's RVC always cut 80 ms blocks.
 // OSC_QUERY (#559) too: the Python backend could not turn OSCQuery off. CATALOG_LAYOUT too: the
 // Python backend's UI had no layouts of the model catalogs. The AI translation's temperature and
@@ -125,12 +126,13 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
 // edge and came out unturned.
-const CORE_ONLY_KEYS: [&str; 29] = [
+const CORE_ONLY_KEYS: [&str; 37] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
     "USAGE_PRESETS",
     "USAGE_ENVIRONMENT",
+    "FIRST_RUN_SETUP_AUTO_OPEN",
     "RVC_BLOCK_MS",
     "OSC_QUERY",
     "CATALOG_LAYOUT",
@@ -149,6 +151,13 @@ const CORE_ONLY_KEYS: [&str; 29] = [
     "TALK_AI_GEMINI_MODEL",
     "TALK_AI_VOICE",
     "TALK_AI_INSTRUCTIONS",
+    "TALK_AI_PROXY_NAMES",
+    "TALK_AI_PROXY_INSTRUCTIONS",
+    "TALK_AI_PROXY_BACKEND",
+    "TALK_AI_PROXY_MODEL",
+    "TALK_AI_PROXY_LOCAL_URL",
+    "TALK_AI_PROXY_OPTIONS",
+    "TALK_AI_PROXY_NOTICE_ACK",
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
@@ -169,8 +178,10 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
     let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        // The saved phrases (#445) are the core's own feature on trial; Talk AI graduated (#388).
+        // The saved phrases (#445) and the proxy conversation (#1563) are the core's own features
+        // on trial; Talk AI graduated (#388).
         features.shift_remove("saved_phrases");
+        features.shift_remove("talk_ai_proxy");
         if let Some(on) = tray_companion {
             features.insert("tray_companion".into(), on);
         }

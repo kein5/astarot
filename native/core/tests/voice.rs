@@ -257,13 +257,11 @@ fn a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused() {
     assert_eq!(run.ui.request("/run/virtual_mic_test", Some(json!({ "output": "x", "input": "y" })))["status"], 409);
     // The route takes a resume only once the mute is confirmed, which can come after it is saved
     // (voice_route_not_ready before).
-    eventually("the mute is confirmed", || {
-        let route = run.ui.ok("/get/data/voice_route", None);
-        route["requested_muted"] == true && route["pending"] == false && route["ready"] == true
-    });
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let resumed = run.ui.ok("/run/resume_voice", None);
     assert_eq!(resumed["requested_muted"], false);
     eventually("the bus is unmuted", || run.status()["muted"] == false);
+    eventually("the resume is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "open");
     // OFF.
     let off = run.ui.ok("/run/disable_tts", None);
     assert_eq!(off["tts_enabled"], false);
@@ -382,6 +380,7 @@ fn the_mute_survives_a_restart_and_a_broken_record_fails_closed() {
     let ui = Ui::with(setup);
     let route = ui.ready()["/get/data/voice_route"].clone();
     assert_eq!((route["requested_muted"].clone(), route["ready"].clone(), route["error"].clone()), (json!(true), json!(false), json!("mute_state_unavailable")));
+    assert_eq!(route["phase"], "unavailable");
     assert_eq!(error_code(&ui.request("/run/resume_voice", None)), "voice_route_not_ready");
     ui.stop();
 }
@@ -394,16 +393,19 @@ fn the_managed_route_follows_the_os_gate_on_linux() {
     // Choosing the managed route mutes until the gate confirms, and the gate is closed.
     let saved = run.settings(json!({ "routing": "managed" }));
     assert_eq!(saved["status"], 200, "{saved}");
-    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let route = run.ui.ok("/get/data/voice_route", None);
     assert_eq!((route["managed"].clone(), route["requested_muted"].clone(), route["covers_direct"].clone()), (json!(true), json!(true), json!(false)));
     assert!(*gate.source_muted.lock().unwrap());
     run.ui.ok("/run/resume_voice", None);
     eventually("the gate opens", || !*gate.source_muted.lock().unwrap() && run.ui.ok("/get/data/voice_route", None)["observed_muted"] == false);
+    assert_eq!(run.ui.ok("/get/data/voice_route", None)["phase"], "open");
     // An unknown OS state is not success: the route mutes and waits for another resume.
     gate.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     run.ui.ok("/run/mute_voice", None);
     eventually("the failure is reported", || run.ui.ok("/get/data/voice_route", None)["error"] == "managed_endpoint_missing_or_invalid");
+    // The worker keeps muting while the control fails: no resume is taken.
+    assert_eq!(run.ui.ok("/get/data/voice_route", None)["phase"], "faulted");
     assert_eq!(run.status()["muted"], true);
     gate.fail.store(false, std::sync::atomic::Ordering::SeqCst);
     // Linux direct voice goes into the managed route, never to a device; it needs the route.
@@ -428,7 +430,7 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
     let gate = voice.gate();
     gate.retires.store(true, Ordering::SeqCst);
     let run = start_with(json!({ "VOICE_SETTINGS": { "routing": "managed" } }), Platform::Linux, voice, FakeAudio::new(), false);
-    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let route = run.ui.ok("/get/data/voice_route", None);
     assert_eq!(route["notice"], "managed_route_renamed", "{route}");
     assert_eq!(route["requested_muted"], true);
@@ -447,7 +449,7 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
 #[test]
 fn a_new_install_or_a_route_without_old_units_has_no_notice() {
     let run = start_with(json!({ "VOICE_SETTINGS": { "routing": "managed" } }), Platform::Linux, FakeVoice::new(), FakeAudio::new(), false);
-    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     assert!(run.ui.ok("/get/data/voice_route", None).get("notice").is_none());
     run.ui.stop();
 }
@@ -649,10 +651,7 @@ fn stop_mute_and_a_new_press_end_a_voice_audition_and_a_mute_refuses_one() {
     assert_eq!(run.audition_outcome(&fourth["result"]["run"]), json!(["stopped", null]));
     assert_eq!(error_code(&run.audition()), "voice_audition_muted");
     // The route takes a resume only once the mute is confirmed and saved (voice_route_not_ready before).
-    eventually("the mute is confirmed", || {
-        let route = run.ui.ok("/get/data/voice_route", None);
-        route["requested_muted"] == true && route["pending"] == false && route["ready"] == true
-    });
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     run.ui.ok("/run/resume_voice", None);
     eventually("the bus is unmuted", || run.status()["muted"] == false);
     assert!(run.played_on(OUTPUT) == 0, "the audition reached the speech output");
@@ -910,12 +909,12 @@ fn the_output_list_comes_from_the_audio_devices() {
 }
 
 
-/// Waits until the route has confirmed what it was last asked (`ready`, nothing `pending`): a
-/// resume is refused before that (`voice_route_not_ready`).
+/// Waits until the route has confirmed what it was last asked (`phase` muted or open): a resume
+/// is refused before that (`voice_route_not_ready`).
 fn route_settled(run: &Run) {
     eventually("the route confirms", || {
-        let route = run.ui.ok("/get/data/voice_route", None);
-        route["ready"] == true && route["pending"] == false
+        let phase = run.ui.ok("/get/data/voice_route", None)["phase"].clone();
+        phase == "muted" || phase == "open"
     });
 }
 
@@ -1044,7 +1043,7 @@ fn a_linux_conversion_goes_into_the_managed_vc_input_and_leaves_mute_to_its_gate
     let gate = voice.gate();
     let run = start_with(json!({}), Platform::Linux, voice, FakeAudio::new(), false);
     assert_eq!(run.settings(json!({ "routing": "managed", "monitor": "off" }))["status"], 200);
-    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let mic = source("Mic").id.to_json();
     let (_files, options) = rvc_files("convert");
     let started = start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }));

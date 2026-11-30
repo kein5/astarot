@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (163)
+## Keys saved in config.json (171)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -39,7 +39,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `MIC_NO_SPEECH_PROB` | number (0.0 to 1.0) | `0.6` | batched after 2 seconds |
 | `HOTKEYS` | validated by `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | immediately |
 | `SAVED_PHRASES` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately |
-| `EXPERIMENTAL_FEATURES` | validated by `experimental_features` | `{"saved_phrases": false}` | immediately |
+| `EXPERIMENTAL_FEATURES` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false}` | immediately |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int (250 to 10_000) | `1000` | batched after 2 seconds |
 | `TALK_AI_SCREEN_LONG_EDGE` | int (256 to 2048) | `1024` | batched after 2 seconds |
 | `TALK_AI_SCREEN_DETAIL` | str, custom validation | `"auto"` | batched after 2 seconds |
@@ -48,6 +48,13 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_VOICE` | str, custom validation | `""` | batched after 2 seconds |
 | `TALK_AI_INSTRUCTIONS` | str, custom validation | `""` | batched after 2 seconds |
 | `TALK_AI_LOCAL_URL` | str, custom validation | `"ws://127.0.0.1:8000/v1/realtime"` | batched after 2 seconds |
+| `TALK_AI_PROXY_NAMES` | list, validated by `crate::controller::talk_ai::valid_proxy_names` | `[]` | batched after 2 seconds |
+| `TALK_AI_PROXY_INSTRUCTIONS` | str, custom validation | `""` | batched after 2 seconds |
+| `TALK_AI_PROXY_BACKEND` | str, custom validation | `"openai"` | batched after 2 seconds |
+| `TALK_AI_PROXY_MODEL` | str, custom validation | `""` | batched after 2 seconds |
+| `TALK_AI_PROXY_LOCAL_URL` | str, custom validation | `"http://127.0.0.1:11434/v1"` | batched after 2 seconds |
+| `TALK_AI_PROXY_OPTIONS` | validated by `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | batched after 2 seconds |
+| `TALK_AI_PROXY_NOTICE_ACK` | int (0 to 1_000) | `0` | batched after 2 seconds |
 | `USAGE_PRESETS` | validated by `usage_presets` | `["translation"]` | immediately |
 | `USAGE_ENVIRONMENT` | str, custom validation | `"both"` | immediately |
 | `CATALOG_LAYOUT` | str, custom validation | `"grid"` | batched after 2 seconds |
@@ -140,6 +147,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `VIRTUAL_MIC_NOTICE_PENDING` | bool | `true` | batched after 2 seconds |
 | `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | bool | `false` | batched after 2 seconds |
 | `FIRST_RUN_SETUP_PENDING` | bool | `true` | batched after 2 seconds |
+| `FIRST_RUN_SETUP_AUTO_OPEN` | bool | `true` | batched after 2 seconds |
 | `SELECTED_PLAMO_MODEL` | str or null (one of `SELECTABLE_PLAMO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
 | `SELECTED_GEMINI_MODEL` | str or null (one of `SELECTABLE_GEMINI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
 | `SELECTED_OPENAI_MODEL` | str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
@@ -244,7 +252,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（163件）
+## config.jsonに保存するキー（171件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -272,7 +280,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `MIC_NO_SPEECH_PROB` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |
 | `HOTKEYS` | 検証 `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 |
 | `SAVED_PHRASES` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 |
-| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false}` | 即時 |
+| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false}` | 即時 |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int（250〜10_000） | `1000` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_LONG_EDGE` | int（256〜2048） | `1024` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_DETAIL` | str、独自の検証 | `"auto"` | 2秒後にまとめて |
@@ -281,6 +289,13 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_VOICE` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_LOCAL_URL` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |
+| `TALK_AI_PROXY_NAMES` | list、検証 `crate::controller::talk_ai::valid_proxy_names` | `[]` | 2秒後にまとめて |
+| `TALK_AI_PROXY_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_PROXY_BACKEND` | str、独自の検証 | `"openai"` | 2秒後にまとめて |
+| `TALK_AI_PROXY_MODEL` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_PROXY_LOCAL_URL` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて |
+| `TALK_AI_PROXY_OPTIONS` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて |
+| `TALK_AI_PROXY_NOTICE_ACK` | int（0〜1_000） | `0` | 2秒後にまとめて |
 | `USAGE_PRESETS` | 検証 `usage_presets` | `["translation"]` | 即時 |
 | `USAGE_ENVIRONMENT` | str、独自の検証 | `"both"` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |
@@ -373,6 +388,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `VIRTUAL_MIC_NOTICE_PENDING` | bool | `true` | 2秒後にまとめて |
 | `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | bool | `false` | 2秒後にまとめて |
 | `FIRST_RUN_SETUP_PENDING` | bool | `true` | 2秒後にまとめて |
+| `FIRST_RUN_SETUP_AUTO_OPEN` | bool | `true` | 2秒後にまとめて |
 | `SELECTED_PLAMO_MODEL` | str か null（`SELECTABLE_PLAMO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |
 | `SELECTED_GEMINI_MODEL` | str か null（`SELECTABLE_GEMINI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |
 | `SELECTED_OPENAI_MODEL` | str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |

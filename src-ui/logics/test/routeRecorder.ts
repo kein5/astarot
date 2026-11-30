@@ -5,7 +5,6 @@ import { createPendingRequestRecovery, featureResyncReads } from "../common/pend
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
-import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
 import * as voiceAuditionShapes from "../voice/voiceAudition.ts";
 import * as stopVoiceShapes from "../voice/stopVoice.ts";
@@ -28,8 +27,8 @@ import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
 // routes did with an answer. The routes' own code, the route table and the settings it is made
 // from are the real ones.
 
-// A call the routes made to a hook's function, a backend send (useStdoutToPython.asyncStdoutToPython)
-// or a language mutation (languageMutations.receiveLanguageMutation).
+// A call the routes made to a hook's function, a backend send (ipcClient.sendCommand) or a language
+// mutation (languageMutations.receiveLanguageMutation).
 export interface Call {
     name: string;
     args: unknown[];
@@ -180,7 +179,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     for (const [module, file, dependencies] of DOMAINS) {
         const given = typeof dependencies === "function" ? await dependencies(runtime, domains) : dependencies;
         domains[module] = await loadModule(new URL(file, import.meta.url), runtime,
-            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand"), sendOrRequest: record("ipcClient.sendOrRequest") }, ...given });
+            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand"), requestCommand: record("ipcClient.requestCommand") }, ...given });
     }
     // The real settings list, on the routes' store: the settings register the answers they take
     // (ui_config_setter.ts), and are replaced by recorders below as the domains are.
@@ -202,7 +201,6 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     const module = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@store": windowState(store),
         "@useI18n": { useI18n: () => ({ t: translate, i18n: { exists, getFixedT: (language: string) => (key: string) => `${language}:${key}` } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => recorder("useStdoutToPython") },
         "@logics_common": namespace(),
         ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
         "./_useBackendErrorHandling": { _useBackendErrorHandling: () => recorder("_useBackendErrorHandling") },
@@ -210,8 +208,8 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./common/pendingRequestRecovery.ts": { pendingRequestRecovery: recovery, featureResyncReads },
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: requests.receive },
-        "./voice/voiceErrorText.ts": voiceErrorTextModule,
+        // The reads the routes ask again: recorded, unless the test gave what they give (values.ipcClient).
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: recorder("ipcClient").sendCommand },
         "./main/languageMutations": {
             receiveLanguageMutation: record("languageMutations.receiveLanguageMutation"),
             resetLanguageMutations: record("languageMutations.resetLanguageMutations"),

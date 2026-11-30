@@ -1,4 +1,4 @@
-import type { WriteOptions } from "../common/useStdoutToPython.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 import { errorCodeOf, errorTextKeys } from "./errorText.ts";
 
 // A write whose refusal its field says under it (#1111): the receive routes then raise no notice

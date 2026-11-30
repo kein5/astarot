@@ -10,6 +10,7 @@ import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
@@ -20,6 +21,8 @@ import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
 import * as domainPollsModule from "../state/domainPolls.ts";
 import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
+import * as presetSurfacesModule from "../configs/presetSurfaces.ts";
+import { lineOf } from "../common/inFlightRequests.ts";
 import * as recommendedModelsModule from "../voice/recommendedModels.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
@@ -323,15 +326,38 @@ const windowHooks = () => windowHooksBuilt ??= (async () => ({
 // as one that Tauri refused does.
 const noTauriEvents = { listen: async () => { throw new TypeError("The test gave no @tauri-apps/api/event"); } };
 const named = (name: string, module: string) => new RegExp(`(^|/)${module}(\\.[jt]sx?)?$`).test(name);
+// The parts of a page the usage presets change (PresetScope.tsx, #1571): elements that name what they
+// are, so a test sees what a page folds or brings into sight without their own dependencies.
+const presetScopeStandIns = {
+    OutOfScope: ({ name, children }: { name: string; children?: unknown }) => jsx.jsx("details", { "data-out-of-scope": name, children }),
+    OutOfScopeSection: ({ title, children }: { title: string; children?: unknown }) => jsx.jsx("details", { "data-out-of-scope": title, children }),
+    ScopeRevealRow: (props: Record<string, unknown>) => jsx.jsx("div", { "data-scope-reveal-row": true, ...props }),
+};
+
+// The client the UI sends through (ipcClient.ts, #1327), as a module has it whose test gives none
+// of it, or only some of its functions, wherever the test imported it from: a command is sent; a
+// request goes unanswered, since no core runs, and ends as one whose wait ran out. lineOf, which
+// reads the answer, is the real one.
+const ipcClientStandIn = {
+    sendCommand: async () => true,
+    requestCommand: async () => ({ ok: false, reason: "unconfirmed" }),
+    lineOf,
+    AWAIT_ANSWER: {},
+};
+const ipcClientOf = (name: string, dependencies: Record<string, unknown>) => {
+    const given = name in dependencies ? dependencies[name] : Object.entries(dependencies).find(([key]) => named(key, "ipcClient"))?.[1];
+    return { ...ipcClientStandIn, ...(typeof given === "object" && given !== null ? given : {}) };
+};
 const sharedModule = (name: string, dependencies: Record<string, unknown>,
     openers: Awaited<typeof settingsOpeners>, hooksOfWindows: Awaited<ReturnType<typeof windowHooks>>): unknown => {
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
-    // The words for error codes and the saves that say their own refusal (#1328): pure, so every
-    // module a test loads uses the real ones.
+    // The words for error codes, the saves that say their own refusal and the routes of the core's
+    // errors (#1328): pure, so every module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    if (/(^|\/)errors\/backendErrorRoutes(\.[jt]sx?)?$/.test(name)) return backendErrorRoutesModule;
     // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
     // test's React, so every form a test loads saves as the app's do.
     if (named(name, "saveMachine")) return saveMachineModule;
@@ -342,7 +368,7 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
-    // What the UI declares once (#1333): the switches, the settings pages, the kinds of model. Pure,
+    // What the UI declares once (#1333): the switches, the settings pages, the speech servers. Pure,
     // so every module a test loads uses the real ones.
     if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
@@ -360,6 +386,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The answers a setting takes, made from its template (#1326): pure, so every module a test
     // loads uses the real ones.
     if (named(name, "settingAnswers")) return settingAnswersModule;
+    if (named(name, "presetSurfaces")) return presetSurfacesModule;
+    if (named(name, "PresetScope")) return presetScopeStandIns;
     // Which choice the app recommends, and why (#1514): pure, so every module a test loads uses the
     // real one.
     if (named(name, "recommendedModels")) return recommendedModelsModule;
@@ -421,16 +449,27 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
     const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }), AWAIT_ANSWER: {} }, [HOT_DEPENDENCY]: undefined, ...imports };
+        [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
+        // What a page shows for the usage presets (#1571): the whole page, as with "Everything"
+        // picked, unless the test gives its own usePresetScope (a test that stands in an empty
+        // module for every import gets the whole page too).
+        if (named(name, "usePresetScope")) {
+            const given = Object.entries(dependencies).find(([key]) => named(key, "usePresetScope"))?.[1];
+            return { usePresetScope: () => presetSurfacesModule.EVERYTHING_SCOPE, ...(typeof given === "object" && given !== null ? given : {}) };
+        }
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
         if (name.endsWith(".svg?react")) return () => null;
+        if (/^\.\.?\//.test(name) && named(name, "ipcClient")) return ipcClientOf(name, dependencies);
         if (name in dependencies) return dependencies[name];
         // The common tooltip around a control, unless the test hands in its own: an element named
         // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
         // what the bubble says without a page to draw it on.
         if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
+        // A path shown as text (PathText.tsx, #1535), unless the test hands in its own: an element
+        // named "path-text" that keeps its path, so a test reads which path is shown without its parts.
+        if (/^(\.\.?\/)+(_components\/)?path_text\/PathText(\.tsx)?$/.test(name)) return { PathText: "path-text" };
         // The mark of the option recommended (#1514), unless the test hands in its own: elements
         // named "recommended-badge" and "recommended-status" that keep what they were given (the
         // reason, the name, whether it is the one set), so a test reads what the mark says.

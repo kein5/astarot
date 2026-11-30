@@ -14,7 +14,6 @@ async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null) {
         "@tauri-apps/plugin-opener": { openUrl: async () => {} },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices, send: (endpoint: string, data: unknown) => sent.push([endpoint, data]) }) },
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { catalog_version: "v", models: [{ id: "voicevox-vvm-0", target: "voicevox" }, { id: "irodori-v41-f16", target: "japanese" }] } }) },
-        "../../../../../../logics/catalog/index.ts": { RUNTIMES: { voicevox: "voicevox" } },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" },
