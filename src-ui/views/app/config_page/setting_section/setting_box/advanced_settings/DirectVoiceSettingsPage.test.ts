@@ -62,7 +62,7 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
     // leaving a page with edits through it.
     closeWithTest(context, runtime);
     stubGlobals(context, { window: eventTarget() });
-    const voice: Voice = { settings: { routing: "managed", monitor: "off" }, route: { ready: true }, error: null,
+    const voice: Voice = { settings: { routing: "managed", monitor: "off" }, route: { phase: "muted", ready: true }, error: null,
         directState: { observation_id: "1", settings: rvcSaved }, directOwner: null, directPending: null,
         directSources: { sources: [microphone] }, directError: null, selectedSource: "mic-1", ...given };
     const send = (endpoint: string, value?: unknown) => {
@@ -458,8 +458,8 @@ test("Start says the first thing it waits for: the route, the input, the setup, 
         assert.deepEqual(await reason({}, "rvc", saved), blocked("voice_ui.start_needs_setup"), JSON.stringify(saved));
     }
     assert.deepEqual(await reason({}, "rvc", { rvc_model: "VOICE.PTH", rvc_index: "v.INDEX", rvc_index_rate: 0.5 }), { disabled: false, reason: null }, "the file types in any case");
-    assert.deepEqual(await reason({ route: { ready: false } }), blocked("voice_ui.start_waiting_route"));
-    assert.deepEqual(await reason({ route: { ready: true, pending: true } }), blocked("voice_ui.start_waiting_route"));
+    assert.deepEqual(await reason({ route: { phase: "unavailable", ready: false } }), blocked("voice_ui.start_waiting_route"));
+    assert.deepEqual(await reason({ route: { phase: "confirming", ready: true, pending: true } }), blocked("voice_ui.start_waiting_route"));
     assert.deepEqual(await reason({ directSources: { sources: [microphone], error: "lost" } }), blocked("voice_ui.start_input_unavailable"));
     assert.deepEqual(await reason({ directState: { active: true, requested: true } }), blocked("hidden"), "running: no line under the button");
     assert.deepEqual(await reason({ directPending: { id: "x" } }), blocked("hidden"));

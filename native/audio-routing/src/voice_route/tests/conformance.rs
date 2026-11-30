@@ -31,9 +31,9 @@ fn name(phase: RoutePhase) -> &'static str {
     }
 }
 
-/// The name of every phase `RouteStatus::phase` gives, over each combination of the fields it reads.
-fn names() -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
+/// Every phase `RouteStatus::phase` gives, over each combination of the fields it reads.
+fn phases() -> Vec<RoutePhase> {
+    let mut found = Vec::new();
     for bits in 0..32u8 {
         let flag = |bit: u8| bits & (1 << bit) != 0;
         let status = RouteStatus {
@@ -50,9 +50,16 @@ fn names() -> BTreeSet<String> {
             observed_direct_suppressed: None,
             observation_id: String::new(),
         };
-        found.insert(name(status.phase()).to_owned());
+        if !found.contains(&status.phase()) {
+            found.push(status.phase());
+        }
     }
     found
+}
+
+/// The name of every phase `RouteStatus::phase` gives.
+fn names() -> BTreeSet<String> {
+    phases().into_iter().map(|phase| name(phase).to_owned()).collect()
 }
 
 /// The states, and (id, from, to) of each transition for each `from` it names.
@@ -325,6 +332,15 @@ const DRIVERS: [(&str, Driver); 11] = [
     ("recover", recover),
     ("close", close),
 ];
+
+/// The core sends each phase to the UI (`phase` of `/get/data/voice_route`) by the definition's
+/// name in lower case.
+#[test]
+fn the_core_names_each_phase_as_the_definition_does_in_lower_case() {
+    for phase in phases() {
+        assert_eq!(phase.name(), name(phase).to_lowercase(), "{phase:?}");
+    }
+}
 
 #[test]
 fn the_definition_names_every_state_of_the_code_and_no_other() {
