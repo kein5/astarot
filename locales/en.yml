@@ -1001,6 +1001,9 @@ config_page:
         select_transcription_engine:
             label: "Transcription engine used for speech recognition"
             desc: "An API engine can be chosen after you register its API key under \"API (cloud or your own server)\" below. \"Local (speech.cpp)\" recognizes speech with a speech.cpp server on your PC; its server is chosen under \"ASR server\" below, each input's model under \"Mic input's model\" and \"Listening's model\", and the models are downloaded under \"Models and servers\"."
+            # Why an API engine cannot be chosen, its option's hint (#1532).
+            needs_key: "Register its API key under \"API (cloud or your own server)\" below to choose it."
+            needs_url: "Enter your server's URL under \"API (cloud or your own server)\" below to choose it."
             # The mark on the own Whisper server's fold: the user's connection, not a service the app provides (#414).
             badge_own: "Your server"
             engines:
@@ -1009,6 +1012,8 @@ config_page:
                 openai_whisper: "OpenAI Whisper"
                 custom_whisper: "Custom Whisper server"
                 deepgram: "Deepgram"
+        # The line of speech.cpp's fold while an API engine is in use (#1532).
+        engine_not_in_use: "Not in use while an API engine is chosen"
         # The engines' two systems (#414), in the order the page shows them.
         speechcpp_section:
             label: "On your PC (speech.cpp)"
