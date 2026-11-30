@@ -28,7 +28,7 @@ interface PageOptions {
 async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chosen = "openai", saved: Record<string, unknown> = {}, options: PageOptions = {}) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
-    const keys: (string | null)[] = [];
+    const keys: (string | null)[] = [], reads: unknown[][] = [];
     // What reached the session, the saved settings and the opener, in order.
     const calls: unknown[][] = [];
     const record = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); };
@@ -47,7 +47,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@tauri-apps/api/core": { isTauri: () => options.tauri ?? false },
         "@tauri-apps/plugin-opener": { openUrl: options.openUrl ?? record("openUrl") },
         "@useI18n": { useI18n: () => ({ t }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) },
+        "../../../../../../logics/common/ipcClient.ts": { sendCommand: async (...args: unknown[]) => { reads.push(args); return true; } },
         "@logics_configs": {
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: record("setTalkAiProvider"),
                 currentTalkAiLocalUrl: setting("ws://127.0.0.1:8091/v1/realtime"), setTalkAiLocalUrl: record("setTalkAiLocalUrl"),
@@ -101,7 +101,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         drawing = runtime;
         return drawAll(runtime.render(module.TalkAi));
     };
-    return { tree, draw, keys, checks, calls, said, runtime };
+    return { tree, draw, keys, reads, checks, calls, said, runtime };
 }
 
 const partNamed = (nodes: TreeNode[], name: string) => {
@@ -109,6 +109,15 @@ const partNamed = (nodes: TreeNode[], name: string) => {
     assert.ok(part, name);
     return part;
 };
+
+// The page asks again for what it shows when it opens, and only then: the key may have been set and
+// the local address changed meanwhile.
+test("opening the page asks for the catalog, the key, the screen sources and the status once", async context => {
+    const page = await talkPage(context);
+    page.tree();
+    page.tree();
+    assert.deepEqual(page.reads, [["/get/data/talk_ai_catalog"], ["/get/data/talk_ai_auth_key"], ["/get/data/talk_ai_screen_sources"], ["/get/data/talk_ai_status"]]);
+});
 
 // #1266 ★17: whom to talk with, in the speech recognition page's order: the local group and its
 // server's address, then the API group and its key, each under its cards whichever is chosen.

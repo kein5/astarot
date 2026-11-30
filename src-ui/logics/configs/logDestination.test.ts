@@ -159,7 +159,8 @@ test("OpenConfigFolderContainer shows the read-only config path and keeps the op
     const env = await mountDestinationRows({ pathConfig: "/home/tester/.config/astarot/config.json" });
     const tree = env.renderConfig();
     assert.equal(tree.type, "action-row");
-    assert.equal(tree.props.desc, "/home/tester/.config/astarot/config.json");
+    // Shown as a path: backslashes stay backslashes, and it breaks only after a separator (#1535).
+    assert.deepEqual([tree.props.desc.type, tree.props.desc.props.path], ["path-text", "/home/tester/.config/astarot/config.json"]);
     assert.equal(tree.props.keep_desc, true);
     tree.props.onclickFunction();
     assert.deepEqual(env.opened, ["config"]);
@@ -178,6 +179,8 @@ test("LogDestinationContainer auto-saves valid paths, blocks invalid syntax clie
     let tree = env.renderLog();
     assert.equal(env.fieldHookCalls.length, 0, "the row saves by itself, not through the field hook (#1111)");
     assert.equal(findIn(tree, node => node.type === "entry-input").props.ui_variable, "/state/logs");
+    // The folder is typed in the monospace face, whose backslash is a backslash (#1535).
+    assert.equal(findIn(tree, node => node.type === "entry-input").props.mono, true);
 
     // Relative path: blocked client-side without sending /set/data/path_logs.
     findIn(tree, node => node.type === "entry-input").props.onChange({ target: { value: "relative/logs" } });
@@ -452,7 +455,7 @@ test("LogDestinationContainer stops saying a path is wrong as soon as it is type
     assert.deepEqual([alerts(), input().props["aria-invalid"], env.sent], [[], undefined, []], "typing clears it; nothing is sent until Enter");
 });
 
-// A settings write answers false when its answer never came (useStdoutToPython.ts).
+// A settings write answers false when its answer never came (lineOf, inFlightRequests.ts).
 test("LogDestinationContainer keeps a path whose save got no answer, and says so under the row", async () => {
     const env = await mountDestinationRows({ setPathLogs: async () => false });
     const input = () => findIn(env.renderLog(), node => node.type === "entry-input");

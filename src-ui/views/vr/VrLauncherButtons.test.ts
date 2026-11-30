@@ -72,7 +72,7 @@ async function launcher(context: TestContext, { windows = { log: false, popup: n
         "./VrLauncherIcons": { StopSvg: "stop-svg", WindowsSvg: "windows-svg" },
         "../../logics/main/switchBlocks": switchBlocks,
         "../../logics/transcription/micCaptureWait": { micWaitSystem: () => system },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: record("send") }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: record("send") },
         "@images/brand/icon-small.svg": "icon.svg",
         "@images/brand/logo.svg": "logo.svg",
         "./VrTooltip": { VrTooltipButton: "tip-button" },

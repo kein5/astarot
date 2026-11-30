@@ -6,7 +6,7 @@ import type { Atom, WritableAtom } from "jotai";
 
 import { dynamicStoreRegistry } from "@store";
 import type { AtomState } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useSettingsOpen } from "@logics_common";
 
 import {
@@ -80,14 +80,13 @@ export const VrApp = () => {
     const layout = currentVrPanelLayout.data;
     const [atlas_width, atlas_height] = layout.atlas;
     const [, , panel_width, panel_height] = layout.regions.panel;
-    const { asyncStdoutToPython } = useStdoutToPython();
     // 新しい並びで描き終えたら Python に知らせる (それまで撮ったフレームは表示に使われない)。
     // 並びはログの大きさで決まるので、ログの大きさを送る (全体の大きさはログを縮めても変わらないことがある)。
     // 描画が画面に反映されるのを待つため、2フレーム後に送る
     useEffect(() => {
         let second: number | null = null;
         const first = requestAnimationFrame(() => {
-            second = requestAnimationFrame(() => asyncStdoutToPython("/run/vr_panel_layout_rendered", [panel_width, panel_height]));
+            second = requestAnimationFrame(() => sendCommand("/run/vr_panel_layout_rendered", [panel_width, panel_height]));
         });
         return () => {
             cancelAnimationFrame(first);
@@ -99,7 +98,7 @@ export const VrApp = () => {
     // 起動時はランチャーだけを出す (ログは必要なときにランチャーから開く)
     const [windows, setWindows] = useState<VrWindows>({ log: false, popup: null });
     useEffect(() => {
-        asyncStdoutToPython("/run/vr_panel_windows", { log: windows.log, popup: windows.popup !== null });
+        void sendCommand("/run/vr_panel_windows", { log: windows.log, popup: windows.popup !== null });
     }, [windows.log, windows.popup]);
 
     // VR設定ウィンドウを開いている間は、デスクトップで設定を開いたのと同じ扱いにする

@@ -155,11 +155,8 @@ pub fn device_allowed(device: &str) -> bool {
     matches!(device, "auto" | "cpu" | "gpu") || is_named_gpu(device)
 }
 
-pub fn is_named_gpu(device: &str) -> bool {
-    device
-        .strip_prefix("Vulkan")
-        .is_some_and(|digits| (1..=2).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit()))
-}
+/// The names of a Vulkan device, the same for every server of the app (#1478).
+pub use astarot_server_runner::devices::is_named_gpu;
 
 const KEYS: [&str; 7] = ["model", "vad_model", "diarization_model", "listening_model", "voice_file", "device", "low_latency"];
 

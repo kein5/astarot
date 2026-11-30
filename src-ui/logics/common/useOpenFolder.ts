@@ -1,6 +1,6 @@
 import { getDefaultStore } from "jotai";
 import i18next from "i18next";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "./ipcClient.ts";
 import { notices } from "./useNotificationStatus.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
@@ -26,13 +26,12 @@ registerReceivers(getDefaultStore(), "openFolder", {
 });
 
 export const useOpenFolder = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
 
     const openFolder_MessageLogs = () => {
-        asyncStdoutToPython("/run/open_filepath_logs");
+        void sendCommand("/run/open_filepath_logs");
     };
     const openFolder_ConfigFile = () => {
-        asyncStdoutToPython("/run/open_filepath_config_file");
+        void sendCommand("/run/open_filepath_config_file");
     };
 
     return {

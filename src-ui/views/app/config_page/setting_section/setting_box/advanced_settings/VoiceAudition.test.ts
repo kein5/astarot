@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as shapes from "../../../../../../logics/voice/voiceAudition.ts";
 
@@ -69,10 +69,11 @@ test("the model in use with its server running plays on a press, and nothing pla
     const drawn = c.button();
     assert.ok(drawn);
     const { button } = drawn;
-    assert.equal(button.type, "button");
+    // The kit's Button, as the catalog cards' others (#1636 ★2).
+    assert.equal(button.type, kitStandIns.Button);
     assert.equal(drawn.words, "voice_audition.play");
     // Ready to play: the plain look, and nothing waits.
-    assert.deepEqual([button.props.className, button.props["aria-disabled"], button.props["aria-busy"]], [undefined, undefined, undefined]);
+    assert.deepEqual([button.props.tone, button.props["aria-disabled"], button.props["aria-busy"]], ["plain", undefined, undefined]);
     // What the sample does: the app's tooltip and the button's description, no longer a native title.
     assert.equal(drawn.tip, "voice_audition.tooltip");
     assert.equal(button.props["data-voice-audition"], "japanese");
@@ -115,8 +116,8 @@ test("a press waiting for the engine keeps its focus and ignores presses; one pl
     const stop = playing.button();
     assert.ok(stop);
     assert.deepEqual([stop.words, stop.tip], ["voice_audition.stop", "voice_audition.tooltip"]);
-    // The stop is the quiet look of the forms, and it does not wait.
-    assert.deepEqual([stop.button.props.className, stop.button.props["aria-disabled"], stop.button.props["aria-busy"]], ["quiet", undefined, undefined]);
+    // The stop is the kit's quiet look, and it does not wait.
+    assert.deepEqual([stop.button.props.tone, stop.button.props["aria-disabled"], stop.button.props["aria-busy"]], ["quiet", undefined, undefined]);
     stop.button.props.onClick();
     assert.deepEqual(playing.pressed, [["stop"]]);
     assert.equal(playing.note(), null);

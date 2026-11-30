@@ -24,8 +24,7 @@ const load = async (options: Options = {}) => {
     const windowAtom = atom({ state: "ok", data: window });
     const registry: Record<string, unknown> = {};
     if (token !== undefined) registry.Atom_OcrPortalRestoreToken = atom(token);
-    const invoked: [string, unknown][] = [], sent: [string, unknown][][] = [[]];
-    let sender = 0;
+    const invoked: [string, unknown][] = [], sent: [string, unknown][] = [];
     const module = await loadModule<typeof import("./useOcrSharedWindow.ts")>(new URL("./useOcrSharedWindow.ts", import.meta.url), runtime, {
         jotai: { getDefaultStore: () => store },
         "@tauri-apps/api/core": { invoke: async (command: string, args?: unknown) => {
@@ -34,17 +33,12 @@ const load = async (options: Options = {}) => {
         } },
         "@store": { Atom_OcrSharedWindow: windowAtom, dynamicStoreRegistry: registry,
             useStore_OcrSharedWindow: () => ({ currentOcrSharedWindow: store.get(windowAtom) }) },
-        // Each render gets the backend's sender of that moment; the test changes it between renders.
-        "@useStdoutToPython": { useStdoutToPython: () => {
-            const mine = sender;
-            return { asyncStdoutToPython: async (endpoint: string, value: unknown) => { sent[mine].push([endpoint, value]); return true; } };
-        } },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, value: unknown) => { sent.push([endpoint, value]); return true; } },
         "./ocrSharedWindow.ts": sharedWindow,
     });
     const windowState = (): unknown => store.get<{ state: string; data: unknown }>(windowAtom);
     return { module, store, windowAtom, invoked, sent, windowState,
-        hook: () => runtime.render(module.useOcrSharedWindow),
-        nextSender: () => { sender = sent.push([]) - 1; } };
+        hook: () => runtime.render(module.useOcrSharedWindow) };
 };
 
 test("a start error reads differently where a window can be shared", async () => {
@@ -72,20 +66,19 @@ test("sharing asks the desktop with the saved token, keeps the new one and shows
     await first.share();
     assert.deepEqual(s.invoked, [["screencast_start", { restoreToken: "saved-token" }]]);
     assert.deepEqual(s.windowState(), { state: "ok", data: { ...SHARED, active: true } });
-    assert.deepEqual(s.sent[0], [["/set/data/ocr_portal_restore_token", "new-token"]]);
+    assert.deepEqual(s.sent, [["/set/data/ocr_portal_restore_token", "new-token"]]);
     s.invoked.length = 0;
     await s.hook().share({ choose: true });
     assert.deepEqual(s.invoked, [["screencast_start", { restoreToken: null }]], "choosing another window does not restore the saved one");
 });
 
-test("the actions stay the same between renders and send with the backend's sender of the latest render", async () => {
+test("the actions stay the same between renders and save the new token through the client", async () => {
     const s = await load();
     const first = s.hook();
-    s.nextSender();
     const second = s.hook();
     assert.equal(second.share, first.share);
     await first.share();
-    assert.deepEqual(s.sent, [[], [["/set/data/ocr_portal_restore_token", "new-token"]]]);
+    assert.deepEqual(s.sent, [["/set/data/ocr_portal_restore_token", "new-token"]]);
 });
 
 test("without a saved token the desktop asks which window to share", async () => {
@@ -97,5 +90,5 @@ test("without a saved token the desktop asks which window to share", async () =>
 test("while the desktop is being asked, sharing again asks nothing", async () => {
     const s = await load({ window: { ...SHARED, busy: true } });
     await s.hook().share();
-    assert.deepEqual([s.invoked, s.sent[0]], [[], []]);
+    assert.deepEqual([s.invoked, s.sent], [[], []]);
 });

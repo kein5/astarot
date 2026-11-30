@@ -17,7 +17,7 @@ async function load(context: TestContext, sent: (endpoint: string) => boolean | 
     const requests: [string, unknown][] = [];
     const voice = await loadModule<typeof import("./useVoice.ts")>(new URL("./useVoice.ts", import.meta.url), runtime, {
         "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-        "../common/ipcClient.ts": { sendOrRequest: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return sent(endpoint); } },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return sent(endpoint); } },
     });
     const render = () => runtime.render(voice.useVoice);
     return { render, requests };

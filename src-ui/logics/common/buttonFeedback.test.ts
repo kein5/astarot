@@ -46,7 +46,7 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     stores.SWITCH_STATES = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { update: () => {} }]));
     const { useMainFunction } = await load<typeof import("../main/useMainFunction.ts")>("../logics/main/useMainFunction.ts", runtime, {
         "@store": stores,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => requests.push([endpoint, data]) }) },
+        "../common/ipcClient.ts": { sendCommand: (endpoint: string, data?: unknown) => requests.push([endpoint, data]) },
         // The module registers the switches' answers on the window's store as it loads (#1326); the
         // test reads none of them.
         jotai: { getDefaultStore: () => answers, useAtomValue: (target: unknown) => target === "switch-states" ? switches : undefined },
@@ -359,7 +359,7 @@ test("the window geometry controller keeps its listeners and only sends layout c
     t.onTestFinished(() => { Reflect.deleteProperty(globalThis, "document"); });
     const { WindowGeometryController } = await load<typeof import("./useWindow.ts")>("../logics/common/useWindow.ts", runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
+        "./ipcClient.ts": { sendCommand() {} },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },
     });
@@ -393,7 +393,7 @@ test("while the engine starts, resizing updates the layout but does not save the
     t.onTestFinished(() => { Reflect.deleteProperty(globalThis, "document"); });
     const { WindowGeometryController } = await load<typeof import("./useWindow.ts")>("../logics/common/useWindow.ts", runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) }) },
+        "./ipcClient.ts": { sendCommand: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });

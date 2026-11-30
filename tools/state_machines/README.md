@@ -25,7 +25,7 @@ Each `[[state]]` is one state.
 
 | Field | Meaning |
 |---|---|
-| `id` | The state's name, as the code names it (the enum's variant, or the name the test gives a combination of fields). Letters, digits and `_` |
+| `id` | The state's name, as the code names it: the variant of the enum that holds the state. Letters, digits and `_` |
 | `description`, `description_ja` | What holds in this state |
 
 Each `[[transition]]` is one transition, or the same transition from several states.

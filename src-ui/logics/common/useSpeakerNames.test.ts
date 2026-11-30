@@ -12,10 +12,10 @@ const setup = async () => {
     const module = await loadModule<typeof import("./useSpeakerNames.ts")>(new URL("./useSpeakerNames.ts", import.meta.url), runtime, {
         "@store": stores,
         "./speakerNames.ts": speakerNames,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data: unknown) => {
+        "./ipcClient.ts": { sendCommand: async (endpoint: string, data: unknown) => {
             sent.push([endpoint, data]);
             return true;
-        } }) },
+        } },
     });
     return { runtime, module, sent, naming: () => runtime.render(module.useSpeakerNaming) };
 };

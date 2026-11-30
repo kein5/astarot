@@ -50,7 +50,7 @@ async function panel(context: TestContext, { layout = LAYOUT, configOpen = false
         jotai: { getDefaultStore: () => ({ set: (atom: unknown, update: (previous: unknown) => unknown) => { atoms.set(atom, update(atoms.get(atom))); } }) },
         "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom" },
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: current.settingsWindowOpen } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => { sent.push(args); } }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: (...args: unknown[]) => { sent.push(args); } },
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: current.configOpen } }),
             useSettingsOpen: () => ({ settingsOpen: current.configOpen === true || current.settingsWindowOpen === true }) },
         "../app/_app_controllers": { UiLanguageController, FontFamilyController, ThemeController },

@@ -112,7 +112,7 @@ const loadSwitches = async (b: BridgeStore, voice: { send?: (endpoint: string, d
     seedVoice(voiceControls.voice, voice);
     const main = await loadModule<typeof import("../../../logics/main/useMainFunction.ts")>(new URL("../../../logics/main/useMainFunction.ts", import.meta.url), b.runtime, {
         "@store": b.stores,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => requests.push(endpoint) }) },
+        "../common/ipcClient.ts": { sendCommand: (endpoint: string) => requests.push(endpoint) },
     });
     const switches = await loadModule<SwitchModule>(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), b.runtime, {
         "@store": b.stores,

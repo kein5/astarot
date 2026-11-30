@@ -25,7 +25,7 @@ async function setup(context: TestContext, { fonts = async () => [] as string[] 
     const { StartPythonController } = await loadModule<typeof import("./StartPythonController.tsx")>(new URL("./StartPythonController.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { invoke, Channel },
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: object) => options ? `${key}:${JSON.stringify(options)}` : key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); return true; } }) },
+        "../../../logics/common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
         "@useReceiveRoutes": { useReceiveRoutes: () => ({ receiveRoutes: () => {}, backendStopped: () => {} }) },
         "@store": { ...windowState(registry),
             useStore_SelectableFontFamilyList: () => ({ updateSelectableFontFamilyList: (value: unknown) => fontLists.push(value) }),
