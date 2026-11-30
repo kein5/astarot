@@ -49,7 +49,7 @@ const closeAfterShutdown = (appWindow: AppWindow | undefined, sendToPython: (pat
     if (closing) return closing;
     closing = (async () => {
         // A line that cannot be sent answers false; the send neither throws nor rejects (ipcClient.ts).
-        sendToPython("/run/shutdown");
+        void sendToPython("/run/shutdown");
         await new Promise(resolve => setTimeout(resolve, SHUTDOWN_WAIT_MS));
         try {
             await mainWindow(appWindow).destroy();

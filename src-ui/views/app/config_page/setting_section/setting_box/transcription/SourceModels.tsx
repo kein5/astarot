@@ -67,7 +67,7 @@ export const SourceModels = () => {
     const busy = running || !!asked;
     const choose = (source: CaptionSource, value: string) => {
         if (source === "speaker" && value === SAME) {
-            sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...profile, listening_model: "" } } });
+            void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...profile, listening_model: "" } } });
             return;
         }
         if (!catalog || !choice.choices.some(row => row.id === value)) return;
