@@ -13,6 +13,7 @@ use crate::error::{SpeechError, TtsError};
 use crate::events::AudioFrame;
 use crate::playback::{FirstAudio, Frames, Monitor, SpeechRouter};
 use crate::resample::Resampler;
+use crate::code::Code;
 
 /// The conversion's input rate.
 pub const RATE: u32 = 48000;
@@ -96,7 +97,7 @@ impl Iterator for ConversionRate {
             let rate = *self.rate.get_or_insert(frame.sample_rate());
             if frame.sample_rate() != rate {
                 self.done = true;
-                return Some(Err(SpeechError::new("format_changed")));
+                return Some(Err(SpeechError::new(Code::FormatChanged)));
             }
             let samples = mono(&frame);
             let out = if rate == RATE { samples } else { self.resampler.get_or_insert_with(|| Resampler::new(rate, RATE)).process(&samples) };
@@ -129,7 +130,7 @@ impl SpeechRouter for ConvertedSpeechRouter {
         let mut chunks = to_conversion_rate(frames);
         match self.voice.speak(&mut chunks, token, &mut first) {
             Ok(()) => Ok(()),
-            Err(SpeakError::Unavailable) => Err(SpeechError::new("conversion_unavailable").into()),
+            Err(SpeakError::Unavailable) => Err(SpeechError::new(Code::ConversionUnavailable).into()),
             Err(SpeakError::Speech(error)) => Err(error.into()),
             Err(SpeakError::Failed) => Err(TtsError::Output),
         }
