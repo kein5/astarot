@@ -2,14 +2,8 @@
 // The UI already knows this from the model lists and the server settings, so the first
 // screen can say it with a way to act, instead of a startup warning that names a settings path.
 
-// The download state a model entry may carry while it is fetched.
-export interface DownloadState {
-    progress?: unknown;
-    is_pending?: unknown;
-}
-
 // One entry of a model list (for example the CTranslate2 weights).
-export interface ModelWeight extends DownloadState {
+export interface ModelWeight {
     id?: unknown;
     is_downloaded?: unknown;
 }
@@ -38,9 +32,6 @@ export type SetupNeed =
     | { id: "translation"; weight: ModelWeight; action: "review" | "choose" }
     | { id: "transcription"; weight: null; action: "settings" };
 
-// What downloadProgress returns.
-export type DownloadProgress = number | "pending" | null;
-
 const missingWeight = (engine: unknown, wanted: string, weights: readonly ModelWeight[] | null | undefined,
     selected: unknown): ModelWeight | null => {
     if (engine !== wanted) return null;
@@ -62,7 +53,7 @@ export const setupNeeds = ({ translationEngine, translationWeights, translationW
     const needs: SetupNeed[] = [];
     const translation = missingWeight(translationEngine, "CTranslate2", translationWeights, translationWeight);
     if (translation) needs.push({ id: "translation", weight: translation,
-        action: translationDownloadable === false && downloadProgress(translation) === null ? "choose" : "review" });
+        action: translationDownloadable === false ? "choose" : "review" });
     if (missingLocalModels(transcriptionEngine, realtimeServer, asrProfile)) needs.push({ id: "transcription", weight: null, action: "settings" });
     return needs;
 };
@@ -94,8 +85,3 @@ export const translationDownloadable = (catalog: TranslationCatalog | null | und
     const ids = translationCatalogIds(weightType);
     return (catalog.models ?? []).some(model => model.target === "translation" && typeof model.id === "string" && ids.includes(model.id));
 };
-
-// "pending" until the first byte, then a whole percentage; null when nothing is being fetched.
-export const downloadProgress = (weight: DownloadState | null | undefined): DownloadProgress =>
-    Number.isFinite(weight?.progress) ? Math.min(100, Math.floor((weight as DownloadState).progress as number))
-        : weight?.is_pending ? "pending" : null;
