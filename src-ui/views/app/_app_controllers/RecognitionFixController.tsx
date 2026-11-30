@@ -19,7 +19,7 @@ import { createLanguageNames } from "../../../logics/common/languageNames.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings";
 import { ModelDownloads } from "../config_page/setting_section/setting_box/advanced_settings/ModelDownloads";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as fixStyles from "./RecognitionFixController.css.ts";
 import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 

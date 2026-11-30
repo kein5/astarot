@@ -26,7 +26,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
         "main_page.backend_disconnected", "common_error.backend_startup_title", "common_error.backend_startup_reason_spawn",
         "common_error.backend_startup_reason_exit", "common_error.backend_startup_detail", "common_error.backend_startup_next",
         "common_error.backend_startup_retry", "common_error.backend_startup_quit", "studio.startup_label", "studio.startup_status",
-        "studio.startup_step", "studio.startup_download_translation"]) {
+        "studio.startup_step"]) {
         assert.equal(i18n.exists(key), true, key);
         assert.notEqual(t(key), key);
     }

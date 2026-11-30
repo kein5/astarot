@@ -275,13 +275,23 @@ type SwitchContainerProps = {
 
 // The row is the label of the kit's switch at its end (D-19, decided on 2026-11-25): pressing
 // anywhere on it presses the switch, once. The switch is named as the row was (aria-label), and
-// the row's words are read only as that name, not once more beside it: they are aria-hidden, as
-// they were inside the row that was the switch. The icon rail has no room for the switch: there it
-// is visually hidden, still focused and pressed through the row, whose ring shows its focus.
+// the row's name and icon are read only as that name, not once more beside it: they are
+// aria-hidden, as they were inside the row that was the switch. The icon rail has no room for the
+// switch: there it is visually hidden, still focused and pressed through the row, whose ring shows
+// its focus.
+// The state line under the name is read as it is shown (#1366): it is in the page for screen
+// readers, a status that is told when its words change, with the switch's name before them, since
+// the words alone do not say which switch they are about. The switch is described by the words
+// alone, as the tooltip that shows them in the icon rail requires (DESIGN.md, Tooltip). The line
+// is there for every switch whatever its words, so that the first words it gets are told too; with
+// no words and no room to keep, it takes no room.
 export const SwitchContainer = ({ switchLabel, switch_id, children, currentState, toggleFunction, SvgComponent, cancellable = false, disabled = false, unavailable = false, starting = false, statusText = null, statusWords, unavailableText = null, blockedReason = null, inRow = false, lead = false, onBlockedPress }: SwitchContainerProps) => {
     const { currentIsMainPageCompactMode } = useIsMainPageCompactMode();
     const switchId = `main_switch_${switch_id}`;
     const reasonId = `${switchId}_reason`;
+    const statusId = `${switchId}_status`;
+    // Why it is held off, then its state: each read after the switch's name and state.
+    const describedBy = [blockedReason ? reasonId : null, statusText ? statusId : null].filter(Boolean).join(" ") || undefined;
     // A long name breaks before its short name in brackets, never in the middle of a word.
     const label = splitFeatureLabel(switchLabel);
     const active = !unavailable && currentState.data === true;
@@ -311,17 +321,24 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
     return (
         <Tooltip bare placement="right" title={tooltip}>
             <label htmlFor={switchId} className={getClassNames(styles.switch_container)} data-lead={(lead && currentIsMainPageCompactMode.data) || undefined}>
-                <div className={styles.label_wrapper} aria-hidden="true">
-                    {!inRow && <SvgComponent className={getClassNames(styles.switch_svg)} />}
-                    <p className={getClassNames(styles.switch_label)}>
+                <div className={styles.label_wrapper}>
+                    {!inRow && <SvgComponent aria-hidden="true" className={getClassNames(styles.switch_svg)} />}
+                    <p className={getClassNames(styles.switch_label)} aria-hidden="true">
                         {label.name}
                         {label.abbr && <span className={getClassNames(styles.switch_label_abbr)}
                             data-bracket={label.abbr.startsWith("（") || undefined}>{label.abbr}</span>}
                     </p>
-                    {(statusText || statusWords) && <span className={getClassNames(styles.switch_status)} role="status">
-                        {statusWords ? <StableWords align="start" words={statusWords} current={statusText ?? ""} /> : statusText}
-                    </span>}
-                    {blockedReason && <span id={reasonId} className={styles.visually_hidden}>{blockedReason}</span>}
+                    <span role="status" aria-atomic="true"
+                        className={statusText || statusWords ? getClassNames(styles.switch_status) : styles.visually_hidden}>
+                        {/* A no-break space: a plain one at the end of the hidden name is dropped by the
+                            layout, which the browser reads the words from. */}
+                        {statusText && <span className={styles.visually_hidden}>{`${switchLabel}:\u00a0`}</span>}
+                        <span id={statusId}>
+                            {statusWords ? <StableWords align="start" words={statusWords} current={statusText ?? ""} /> : statusText}
+                        </span>
+                    </span>
+                    {/* Read only as the switch's description. */}
+                    {blockedReason && <span id={reasonId} className={styles.visually_hidden} aria-hidden="true">{blockedReason}</span>}
                     {children}
                 </div>
 
@@ -333,7 +350,7 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
                         aria-label={unavailable && unavailableText ? `${switchLabel}: ${unavailableText}` : switchLabel}
                         aria-busy={pending} aria-disabled={blocked && !explains}
                         aria-haspopup={explains ? "dialog" : undefined}
-                        aria-describedby={blockedReason ? reasonId : undefined}
+                        aria-describedby={describedBy}
                         // Greyed out as the kit draws a switch that cannot be used, still in the tab order.
                         data-disabled={greyed ? "" : undefined}
                         // While the engine starts, a flat block of the switch's size (MainPage.css.ts).

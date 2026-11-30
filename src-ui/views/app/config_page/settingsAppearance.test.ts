@@ -431,7 +431,7 @@ test("a modal dialog dims the window with shadcn/ui's 50% black, written as a co
     // The forms' and the app's dialogs are the kit's Dialog, which dims the window so (Dialog.test.ts):
     // none of their styles draws a frame or a backdrop of its own any more.
     for (const file of ["advanced_settings/VoiceSettings.css.ts", "translation/Translation.css.ts",
-        "_components/download_models/LegacyModelDownloadDialog.css.ts"]) {
+        "_components/app_dialog/AppDialog.css.ts"]) {
         assert.doesNotMatch(read(box + file), /backdrop|borderRadius: "1\.2rem"/, file);
     }
 });

@@ -1,9 +1,10 @@
 import { globalStyle, style } from "@vanilla-extract/css";
 
 // What the dialogs that open over the app share (the first-run setup, the consents, the virtual
-// microphone's guide, the legacy download, the connection key's confirmation): the form section they
-// sit in (host), which takes no room of its own, and the parts of their contents below. They are the
-// kit's Dialog, which draws their frame.
+// microphone's guide, the translation model's review, the connection key's confirmation): the form
+// section they sit in (host), which takes no room of its own, and the parts of their contents below.
+// They are the kit's Dialog, which draws their frame. The look was named after the old built-in
+// model download's dialog until #1052.
 export const host = style({ padding: 0, border: 0 });
 export const facts = style({});
 export const fact = style({});

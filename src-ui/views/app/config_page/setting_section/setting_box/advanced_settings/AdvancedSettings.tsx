@@ -4,7 +4,7 @@ import { useI18n } from "@useI18n";
 import { useStdoutToPython } from "@useStdoutToPython";
 import * as styles from "./AdvancedSettings.css.ts";
 import * as voiceStyles from "./VoiceSettings.css.ts";
-import * as dialogStyles from "../_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import { AutoExportMessageLogsContainer } from "../shared_items/SharedItems";
 import { Description } from "../_components/description/Description";
 import { HintDescriptions } from "../_components/hint/Hint";
