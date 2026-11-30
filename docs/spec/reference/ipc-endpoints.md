@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (539: get 240, set 135, delete 13, enable 48, disable 50, run 53)
+## Requests (540: get 240, set 135, delete 13, enable 48, disable 50, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -379,6 +379,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/talk_ai_auth_key` | get | accepted | useTalkAiSession.updateKey | masked in the log |
 | `/set/data/talk_ai_auth_key` | set | accepted | useTalkAiSession.answerKey | masked in the log |
 | `/get/data/talk_ai_status` | get | accepted | useTalkAiSession.updateStatus |  |
+| `/run/check_talk_ai_local_server` | run | accepted | useTalkAiSession.answerCheck |  |
 | `/get/data/talk_ai_screen_interval_ms` | get | accepted | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
 | `/set/data/talk_ai_screen_interval_ms` | set | accepted | useTalkAi.setSuccessTalkAiScreenIntervalMs |  |
 | `/get/data/talk_ai_screen_long_edge` | get | accepted | useTalkAi.updateFromBackendTalkAiScreenLongEdge |  |
@@ -760,7 +761,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（539件: 取得 240、設定 135、削除 13、有効化 48、無効化 50、実行 53）
+## 要求（540件: 取得 240、設定 135、削除 13、有効化 48、無効化 50、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1127,6 +1128,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
 | `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
+| `/run/check_talk_ai_local_server` | 実行 | 可 | useTalkAiSession.answerCheck |  |
 | `/get/data/talk_ai_screen_interval_ms` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
 | `/set/data/talk_ai_screen_interval_ms` | 設定 | 可 | useTalkAi.setSuccessTalkAiScreenIntervalMs |  |
 | `/get/data/talk_ai_screen_long_edge` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenLongEdge |  |

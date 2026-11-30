@@ -73,7 +73,8 @@ mod portal_shortcuts {
 // (webview_environment.rs。クラッシュダンプを Microsoft へ送らない設定とあわせて渡す)。
 pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-networking";
 
-// VRオーバーレイに映す画面。Python側 (models/overlay) が撮影・入力する (Windows はタイトルで見つける)。
+// VRオーバーレイに映す画面。中核 (native/vr-overlay) が撮影・入力する。ウィンドウ (Windows) か描いた絵 (Linux) を
+// 作ったときに VrPanelPage で中核に渡す (#1491。名前では探さない)。
 // VR UI が ON の間だけ作る (set_vr_panel_window)。OFF の間も動かしておくと、使わない人にも負荷がかかる
 fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<tauri::WebviewWindow<R>> {
     let window = webview_environment::window(manager, "vr_panel", WebviewUrl::App("vr.html".into()))
@@ -96,6 +97,12 @@ fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Resu
     }
     Ok(window)
 }
+
+/// The VR panel's page as the core sees it (#1491): the app hands it the page's window (Windows)
+/// or each picture of the page (Linux), and the core captures and points at the page through it.
+/// One for the app's whole life, so a core started again finds the page that is open.
+#[derive(Default)]
+pub(crate) struct VrPanelPage(pub(crate) std::sync::Arc<astarot_core::vr_overlay::surface::Native>);
 
 /// `logs/startup.log` in the settings folder the backend uses.
 fn startup_log_path(executable_path: &Path) -> PathBuf {
@@ -136,9 +143,9 @@ pub fn run() {
     if std::env::args_os().nth(1).is_some_and(|argument| argument == STEAMVR_UNREGISTER) {
         std::process::exit(astarot_core::controller::steamvr::unregister_this_install() as i32);
     }
-    // Before the backend starts: it learns from its environment where the VR page will be served.
+    // Before the backend starts: it learns from its environment where a shared window's frames are.
     #[cfg(target_os = "linux")]
-    let vr_panel = vr_panel_surface::prepare();
+    let private_directory = portal_screencast::prepare();
     // The folders, before anything reads them (the log below is in one of them) and after the
     // environment above is set: on Linux the folders of 0.5.x move to their new names here.
     let storage = std::env::current_exe().ok().and_then(|executable| backend_host::settle_folders(&executable));
@@ -148,8 +155,8 @@ pub fn run() {
         startup_log(&format!("Storage folders: {line}"));
     }
     #[cfg(target_os = "linux")]
-    if vr_panel.is_none() {
-        startup_log("VR panel surface unavailable: no runtime directory");
+    if private_directory.is_none() {
+        startup_log("Window sharing unavailable: no runtime directory");
     }
     let context = tauri::generate_context!();
     #[cfg(target_os = "linux")]
@@ -283,6 +290,7 @@ pub fn run() {
         .manage(portal_shortcuts::PortalShortcuts::default())
         .manage(portal_screencast::Screencast::default())
         .manage(vr_panel_state::VrPanelState::default())
+        .manage(VrPanelPage::default())
         .manage(backend_host::BackendHost::default())
         .manage(ui_state::UiState::from_saved(&saved))
         .manage(companion::Companion::default())
@@ -306,6 +314,7 @@ pub fn run() {
             vr_panel_state::vr_panel_state_subscribe, vr_panel_state::vr_panel_state_push,
             vr_panel_state::vr_panel_send,
             app_update::app_update_info, app_update::app_update_check, app_update::app_update_install,
+            app_restart,
             companion::companion_publish, companion::companion_take,
             companion::companion_show_main, companion::companion_hide_main, companion::companion_close_hides, companion::companion_status, companion::companion_request,
             companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout,
@@ -317,7 +326,7 @@ pub fn run() {
         Err(error) => {
             startup_log(&format!("ASTAROT startup failed: {error}"));
             #[cfg(target_os = "linux")]
-            vr_panel_surface::cleanup();
+            portal_screencast::cleanup();
             panic!("error while running tauri application: {error}");
         }
     };
@@ -328,14 +337,34 @@ pub fn run() {
             // A shared window must not stay shared after the app is gone.
             portal_screencast::shutdown(app);
             app.state::<backend_host::BackendHost>().shutdown();
-            // The VR panel's last frame (it can show the conversation) must not outlive the app.
+            // The shared window's last frame (it can show the conversation) must not outlive the app.
             #[cfg(target_os = "linux")]
-            vr_panel_surface::cleanup();
+            portal_screencast::cleanup();
             startup_log("ASTAROT event loop ended");
         }
     });
 }
 
+
+/// The windows that may start the app again: those that show the settings (#1533).
+fn restart_allowed(label: &str) -> bool {
+    label == "main" || label == settings_window::LABEL
+}
+
+/// Starts ASTAROT again, for a change that applies only from the next start (#1533): the
+/// settings' "Restart now". The run ends as a quit does: [`RunEvent::Exit`] stops the core, whose
+/// settings are written then if a save was still waiting (`Config::close`). Tauri releases the
+/// single-instance lock before the new process starts, so the new one is not taken for a second
+/// copy.
+#[tauri::command]
+fn app_restart(window: tauri::WebviewWindow) -> Result<(), String> {
+    if !restart_allowed(window.label()) {
+        return Err("app_restart_forbidden".into());
+    }
+    startup_log("ASTAROT restarts: a setting applies from the next start");
+    window.app_handle().request_restart();
+    Ok(())
+}
 
 /// Brings the minimized main window back for the "minimize or restore" hotkey.
 ///
@@ -378,13 +407,22 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
                 error.to_string()
             })?;
             #[cfg(target_os = "linux")]
-            if let Err(error) = vr_panel_surface::attach(&created).await {
+            if let Err(error) = vr_panel_surface::attach(&created, std::sync::Arc::clone(&app.state::<VrPanelPage>().0)).await {
                 startup_log(&format!("VR panel surface failed: {error}"));
                 vr_panel_surface::detach(&app).await;
                 let _ = created.destroy();
                 return Err(error);
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(windows)]
+            match created.hwnd() {
+                Ok(window) => app.state::<VrPanelPage>().0.attach(window.0 as usize as u64),
+                Err(error) => {
+                    startup_log(&format!("VR panel surface failed: {error}"));
+                    let _ = created.destroy();
+                    return Err(error.to_string());
+                }
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
             let _ = created;
             Ok(())
         }
@@ -393,6 +431,10 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
             app.state::<vr_panel_state::VrPanelState>().clear();
             #[cfg(target_os = "linux")]
             vr_panel_surface::detach(&app).await;
+            #[cfg(windows)]
+            if let Ok(handle) = window.hwnd() {
+                app.state::<VrPanelPage>().0.detach(handle.0 as usize as u64);
+            }
             window.destroy().map_err(|error| error.to_string())?;
             // 消えるのを待つ (最大2秒)。待たずに戻ると、次の ON がまだ残っているウィンドウを見てしまう
             for _ in 0..40 {
@@ -432,8 +474,17 @@ async fn get_font_list() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
+    use super::{restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
     use std::path::Path;
+
+    #[test]
+    fn only_the_windows_that_show_the_settings_restart_the_app() {
+        assert!(restart_allowed("main"));
+        assert!(restart_allowed(crate::settings_window::LABEL));
+        for label in ["vr_panel", "quick_chat", "caption_overlay", "companion_panel", ""] {
+            assert!(!restart_allowed(label), "{label}");
+        }
+    }
 
     #[test]
     fn every_window_starts_webview2_with_the_main_windows_arguments() {

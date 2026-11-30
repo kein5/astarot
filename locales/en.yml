@@ -207,7 +207,6 @@ common_error:
         caption_overlay_no_monitor: "No monitor was found to show the desktop captions on. Check that a display is connected, then turn desktop captions off and on again."
         caption_overlay_unsupported: "Desktop captions cannot be shown on this desktop."
         vr_panel_open_failed: "The VR panel window could not be opened. Turn the VR panel off and on again in Settings."
-        vr_panel_surface_unavailable: "The VR panel could not prepare its drawing area. Restart ASTAROT, then turn the VR panel on again."
     request_404: "This operation is not available. Restart ASTAROT and try again."
     request_423: "The operation could not run because another one was still in progress. Wait for it to finish, then try again."
     request_send_failed: "The request could not be sent. Check the displayed value and try again. If this continues, restart ASTAROT."
@@ -263,10 +262,10 @@ backend_errors:
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "The selected speech recognition engine could not start. Check the engine settings, then turn transcription on again."
     WEIGHT_DOWNLOAD_CONSENT_REQUIRED: "{{model}} was not downloaded. Review its license and size in Settings > Translation or Speech recognition (ASR) and agree before downloading. If the model version changed, review it again."
     OVERLAY_RUNTIME_FAILED: "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then turn the overlay on again."
-    OVERLAY_VR_PANEL_UNSUPPORTED: "The VR UI is not available in this environment. Subtitle overlays are not affected."
+    OVERLAY_VR_PANEL_UNSUPPORTED: "The VR UI is not available in this environment. Caption overlays are not affected."
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "Starting with SteamVR can be changed only while SteamVR is running."
     STEAMVR_AUTO_LAUNCH_FAILED: "SteamVR did not accept the change. The switch shows the setting SteamVR has now."
-    OVERLAY_FONT_NOT_FOUND: "That font is not installed on your PC. The subtitles keep the font they had."
+    OVERLAY_FONT_NOT_FOUND: "That font is not installed on your PC. The captions keep the font they had."
     MESSAGE_OUTPUT_FAILED: "The message could not be sent to {{output}}. It was sent to the other outputs. If you resend it, those outputs may receive it twice."
     TRANSLATION_VRAM_ENABLE: "Not enough GPU memory to start AI translation. Choose CPU as the device under Settings → Translation, or close other GPU apps."
     TRANSLATION_VRAM_CHAT: "Not enough GPU memory to translate your typed message. Choose CPU as the device under Settings → Translation, or close other GPU apps."
@@ -447,6 +446,8 @@ main_page:
         all: "All"
         sent: "Sent"
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
+        # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
+        sent_vrchat_not_found: "VRChat not found"
         sending: "Sending…"
         send_unconfirmed: "Send unconfirmed"
         not_sent: "Not sent"
@@ -548,6 +549,11 @@ config_page:
             type_template_low: "{{type_name}} (lower accuracy, faster processing)"
             type_template_high: "{{type_name}} (higher accuracy, slower processing)"
             after_restart: "{{device}} (after a restart)"
+        # A change that applies once ASTAROT starts again (#1533): its tag, the offer, and a refusal.
+        restart_offer:
+            badge: "Restart needed"
+            restart_now: "Restart now"
+            failed: "ASTAROT could not restart. Quit it from the tray icon and start it again."
         warning_labels:
             unable_to_use_osc_query: "OSC reception or OSCQuery advertisement is not ready. Check the local OSC settings."
             unable_to_use_osc_query_remote: "Not available while messages go to another machine. VRChat's mute state can be checked only when VRChat runs on the same PC."
@@ -657,7 +663,7 @@ config_page:
             label: "Voice changer (RVC)"
             desc: "The model, microphone, pitch and index that change your voice."
     device:
-        section_label_mic: "Mic"
+        section_label_mic: "Microphone"
         # What a device choice shows when the core found no audio system or device (its NoHost, NoDevice; #1266).
         none_found: "None found"
         section_label_speaker: "Speaker"
@@ -679,11 +685,11 @@ config_page:
         label_host: "Host/driver"
         label_device: "Device"
         mic_host_device:
-            label: "Mic device"
+            label: "Microphone device"
             desc: "The mic used for standard transcription. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch)."
             desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch)."
         mic_dynamic_energy_threshold:
-            label: "Mic sensitivity settings"
+            label: "Microphone sensitivity mode"
             desc_for_automatic: "Adjusts the mic input sensitivity automatically."
             desc_for_manual: "Input sensitivity can be manually adjusted using the slider. Click the mic icon to test your voice input and adjust the level while monitoring the volume."
             option_vad: "VAD (auto)"
@@ -693,7 +699,7 @@ config_page:
         speaker_device:
             label: "Speaker device"
         speaker_dynamic_energy_threshold:
-            label: "Speaker input sensitivity adjustment"
+            label: "Speaker sensitivity mode"
             desc_for_automatic: "Adjusts the speaker input sensitivity automatically."
             desc_for_manual: "Input sensitivity can be manually adjusted using the slider. Click the headphone icon to listen to the audio and adjust the level while checking the volume."
             option_vad: "VAD (auto)"
@@ -704,7 +710,7 @@ config_page:
 
     appearance:
         section_label_display_more: "Text and opacity"
-        section_label_display: "Display"
+        section_label_display: "Appearance"
         section_label_send_buttons: "Send buttons"
         transparency:
             label: "Opacity"
@@ -968,33 +974,33 @@ config_page:
                 transcription_catalog_model_invalid: "Check the model name."
                 transcription_catalog_protocol_unsupported: "This kind of API cannot be used in this version."
                 transcription_catalog_invalid: "Check what you entered."
-        section_label_mic: "Mic"
+        section_label_mic: "Mic input"
         section_label_speaker: "Listening"
-        section_label_transcription_engines: "Transcription engines"
+        section_label_transcription_engines: "Speech recognition engine"
         timing_title: "Segmenting and queue"
         timing_status: "recordings up to {{record}} s · a message ends after {{phrase}} s without speech · up to {{queue}} waiting"
         mic_record_timeout:
-            label: "Mic record timeout"
+            label: "Mic input record timeout"
             desc: "The longest single recording, in seconds. Longer speech is split at this length, and the pieces still become one message while you keep talking. 0 means no limit. It cannot be longer than the phrase timeout."
         mic_phrase_timeout:
-            label: "Mic phrase timeout"
+            label: "Mic input phrase timeout"
             desc: "How long to wait after your last speech before what was heard becomes one message, in seconds. A shorter time sends sooner. A longer time keeps short pauses inside one message. A message also ends after 15 seconds of speech."
         mic_max_phrase:
-            label: "Mic max queued messages"
+            label: "Mic input max queued messages"
             desc: "Maximum number of transcribed messages that can pile up before being sent. If more pile up, the oldest ones are discarded without being sent to VRChat."
         mic_word_filter:
             remove_word: "Remove {{word}}"
-            label: "Mic word filter"
+            label: "Mic input word filter"
             desc: "If a registered word is detected, the message will not be sent. To add multiple words at once, separate them with ',' (comma).\nDuplicate words will not be registered."
             add_button_label: "Add"
             list_one: "Registered words ({{count}})"
             list_other: "Registered words ({{count}})"
             list_empty: "No words are registered."
         speaker_record_timeout:
-            label: "Speaker record timeout"
+            label: "Listening record timeout"
             desc: "The longest single recording of the speaker audio, in seconds. Longer speech is split at this length, and the pieces still become one message while the speech goes on. 0 means no limit. It cannot be longer than the phrase timeout."
         speaker_phrase_timeout:
-            label: "Speaker phrase timeout"
+            label: "Listening phrase timeout"
             desc: "How long to wait after the last speech before what was heard becomes one message, in seconds. A shorter time shows it sooner. A longer time keeps short pauses inside one message. A message also ends after 15 seconds of speech."
         speaker_max_phrase:
             label: "Listening max queued messages"
@@ -1039,13 +1045,13 @@ config_page:
             label: "Deepgram model"
         whisper_filter:
             title: "Whisper result filtering"
-            status: "Mic {{mic_logprob}} / {{mic_no_speech}} · Listening {{speaker_logprob}} / {{speaker_no_speech}}"
+            status: "Mic input {{mic_logprob}} / {{mic_no_speech}} · Listening {{speaker_logprob}} / {{speaker_no_speech}}"
             desc: "Used by Groq Whisper, OpenAI Whisper (whisper-1) and a custom Whisper server. Each recognized segment is scored for confidence and for silence, and a segment outside the thresholds is dropped. Other engines ignore these settings."
             mic_avg_logprob:
-                label: "Mic minimum confidence"
+                label: "Mic input minimum confidence"
                 desc: "A segment whose average log probability is below this value is dropped. Closer to 0 is stricter. The default is -0.8."
             mic_no_speech_prob:
-                label: "Mic maximum silence"
+                label: "Mic input maximum silence"
                 desc: "A segment more likely than this to be silence is dropped. Lower is stricter. The default is 0.6."
             speaker_avg_logprob:
                 label: "Listening minimum confidence"
@@ -1056,8 +1062,8 @@ config_page:
     vr:
         single_line: "Single line"
         multi_lines: "Multiple lines"
-        overlay_enable_single: "Show subtitles (single line)"
-        overlay_enable_multi: "Show subtitles (multiple lines)"
+        overlay_enable_single: "Show captions (single line)"
+        overlay_enable_multi: "Show captions (multiple lines)"
         restore_default_settings: "Reset to default settings"
         position: "Position"
         rotation: "Rotation"
@@ -1069,21 +1075,21 @@ config_page:
         z_rotation: "Z-axis rotation"
         position_rotation:
             label: "Position and rotation"
-            desc: "Move the subtitles along each axis with its slider or the buttons beside it."
+            desc: "Move the captions along each axis with its slider or the buttons beside it."
         sample_text_button:
             label: "Check how it looks"
-            desc: "While you adjust, sample text is sent to the subtitle overlay every second. It stops when settings close."
-            start: "Send sample text to the subtitle overlay"
+            desc: "While you adjust, sample text is sent to the caption overlay every second. It stops when settings close."
+            start: "Send sample text to the caption overlay"
             stop: "Stop sending"
             sample_text: "Sample text."
-            needs_overlay: "Turn on the single-line or multi-line subtitle overlay above to send sample text."
+            needs_overlay: "Turn on the single-line or multi-line caption overlay above to send sample text."
         opacity: "Opacity"
         ui_scaling: "UI scaling"
         display_duration: "Display duration"
         fadeout_duration: "Fade-out duration"
         common_settings: "Common settings"
-        section_label_overlay: "Subtitle overlay"
-        section_label_overlay_look: "Subtitle overlay position and look"
+        section_label_overlay: "Caption overlay"
+        section_label_overlay_look: "Caption overlay position and look"
         tracker: "Tracker"
         hmd: "HMD"
         left_hand: "Left hand"
@@ -1124,11 +1130,11 @@ config_page:
             label: "Voice typing mode"
             desc: "Automatically pastes transcribed text into the active input field.\nUses the clipboard. On Linux it pastes into X11/XWayland windows (such as VRChat under Proton), and the desktop may ask once whether the app may control input devices."
         overlay_font_family:
-            label: "Subtitle font"
-            desc: "The font of the subtitle overlays, chosen from the fonts on your PC. Characters it does not have use the usual font for their language."
+            label: "Caption font"
+            desc: "The font of the caption overlays, chosen from the fonts on your PC. Characters it does not have use the usual font for their language."
             auto: "Automatic (the system's usual fonts)"
             not_installed: "{{name}} (not installed)"
-            missing: "No installed font can show {{languages}}. Those characters are left out of the subtitles. Install a font for them, such as Noto Sans CJK, then restart the app."
+            missing: "No installed font can show {{languages}}. Those characters are left out of the captions. Install a font for them, such as Noto Sans CJK, then restart the app."
 
     others:
         section_label_message_formats: "Message formats"
@@ -1383,7 +1389,7 @@ config_page:
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
-                desc: "Shows a wrist launcher and windows in VR for turning features on and off, reading the log, and changing languages and settings. Works independently of the subtitle overlays. This feature is still being tested."
+                desc: "Shows a wrist launcher and windows in VR for turning features on and off, reading the log, and changing languages and settings. Works independently of the caption overlays. This feature is still being tested."
                 reset_launcher:
                     label: "Reset the launcher position and size"
                     desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
@@ -1563,14 +1569,14 @@ vr_panel:
         windows: "Waiting for microphone permission. Allow it on the desktop."
         linux: "Waiting for the microphone to open. Check its connection and other apps."
     log_opacity: "Log opacity"
-    mic_threshold: "Mic sensitivity"
+    mic_threshold: "Microphone sensitivity"
     speaker_threshold: "Speaker sensitivity"
     automatic: "Auto"
     # #1371: shown in the VR settings window only where the settings are a page of the main window (a browser),
     # which pauses these. The app's settings window pauses nothing (#1236), so the window does not show it there.
     paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
-    overlay_small_log: "Subtitles (single line)"
-    overlay_large_log: "Subtitles (multiple lines)"
+    overlay_small_log: "Captions (single line)"
+    overlay_large_log: "Captions (multiple lines)"
     tooltip:
         translate: "Translate"
         microphone: "Mic input"
@@ -1629,7 +1635,7 @@ vr_panel:
         unavailable: "Unavailable. Check settings on your PC."
         speaker_values: "Record {{record}} s · Phrase {{phrase}} s · Queue {{max}}"
         ui_log: "VR UI log window"
-        subtitle_overlay: "Subtitle overlays (single / multiple lines)"
+        subtitle_overlay: "Caption overlays (single / multiple lines)"
         decrease: "Decrease {{label}}"
         increase: "Increase {{label}}"
         volume_check: "Check volume"
@@ -1686,11 +1692,11 @@ realtime:
   unavailable: "Unavailable"
   refresh_models: "Refresh ASR models"
   refresh_devices: "Refresh audio devices"
-  mic: "Microphone captions"
+  mic: "Mic input captions"
   speaker: "Listening captions"
-  mic_input: "Microphone input"
+  mic_input: "Microphone"
   speaker_input: "Listening output"
-  mic_language: "Microphone language"
+  mic_language: "Mic input language"
   speaker_language: "Listening language"
   # #1242: Listening's own model on the bundled server.
   listening_model: "Listening's model"
@@ -2119,6 +2125,8 @@ voice_ui:
     rvc_running_gpu: "Converting on the GPU. The voice is about {{seconds}} s behind."
     rvc_running_cpu: "Converting on the CPU. The voice is about {{seconds}} s behind. A runtime that can use an NVIDIA GPU makes the delay smaller."
     applies_now: "Changes on this page apply at once"
+    # The same place while a change waits for ASTAROT to start again (#1533).
+    applies_after_restart: "A change waits for a restart. Other changes apply at once"
     leave_title: "Unsaved voice settings"
     leave_hint: "Discard unsaved changes and leave this page?"
     keep_editing: "Keep editing"
@@ -2478,6 +2486,27 @@ model_downloads:
     validation_passed_translation: "Checked on:"
     scope_translation_onnx_cpu: "Checked on Windows 11 (ONNX Runtime 1.32, 4 CPU threads): it translates short English and Japanese sentences. GPUs, other languages and long text are not checked yet."
     scope_translation_onnx_cpu_linux: "Checked on Linux (ONNX Runtime 1.32, 4 CPU threads): it translates English and Japanese sentences. Windows, GPUs and other languages are not checked yet."
+
+# The mark of the option the app recommends (#1514), wherever a model, an engine, a server or a
+# file type is chosen. The names of the options stay as they are; why it is recommended is the
+# mark's hint (logics/voice/recommendedModels.ts says where each recommendation comes from).
+recommended:
+    badge: "Recommended"
+    # An option of a list, which cannot hold the badge: its name, then the mark.
+    option: "{{name}} (recommended)"
+    # A file type in a model's list of files.
+    file: "recommended"
+    # Under a list's label, while another option than the recommended one is set.
+    other: "Recommended: {{name}}"
+    reason:
+        language_screen: "speech.cpp recommends this model for {{language}}, the language of this screen."
+        language: "speech.cpp recommends this model for {{language}}."
+        detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
+        detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
+        setup: "What the setup prepares: it runs on your PC and needs no API key."
+    # After every reason.
+    advice: "This is a guide only. How well it runs depends on your PC."
 
 # The model catalog (where models are chosen): groups by use, one card per model.
 model_catalog:
@@ -2901,8 +2930,8 @@ legacy_model_downloads:
     startup_skipped: "{{model}} was not downloaded at startup because consent for this model version is missing. Review its license and size in Settings > Translation or Speech recognition (ASR) to download it."
 message_outputs:
     osc: "VRChat chatbox"
-    overlay_small: "Subtitles (single line)"
-    overlay_large: "Subtitles (multiple lines)"
+    overlay_small: "Captions (single line)"
+    overlay_large: "Captions (multiple lines)"
     clipboard: "Clipboard"
     ui: "Conversation view"
     websocket: "WebSocket and OBS"
@@ -2956,8 +2985,13 @@ telemetry_contents:
 transcription_consent:
     title: "Choose speech recognition"
     cloud_notice: "To use a cloud engine (Groq, OpenAI, Deepgram or your own Whisper server), open the engine settings, register its API key and choose it there. Audio is then sent to that service."
-    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. If the recognition model or the VAD model is missing, review and download them in Settings → Speech recognition (ASR) → Models and servers."
+    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC."
+    # #1365: Local on the bundled server without its models. The setup prepares them, as the
+    # switch's own refusal says (recognition_fix.models_body), and then chooses Local.
+    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. The setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
     speechcpp: "Start transcription with Local (speech.cpp)"
+    # The same words as the greyed switch's step (main_page.feature_settings.recognition_models).
+    get_models: "Get the recommended speech recognition models"
     cancel: "Cancel"
     settings: "Open engine settings"
     selected: "Selected engine: {{engine}}"
@@ -3180,7 +3214,7 @@ first_run_setup:
     stop: "Stop"
     retry: "Try again"
     choose_other: "Choose another model"
-    dont_show: "Stop highlighting"
+    dont_show: "Stop highlighting \"Open setup\" on the first screen"
     dont_show_hint: "You can open the setup at any time from \"Open setup\" on the first screen."
     found:
         heading: "What was found"
@@ -3292,7 +3326,10 @@ companion:
     open_main: "Open ASTAROT"
     # The settings window (#1236).
     open_settings: "Open settings"
-    close: "Close"
+    # It closes only the panel (#1538); the app goes on in the tray.
+    close: "Close panel"
+    # Ends the app, as the tray menu's Quit does (#1538).
+    quit: "Quit ASTAROT"
     handle: "Open the control panel"
     # The saved phrases (#445) under the switches: each button sends its phrase.
     saved_phrases: "Saved phrases"
@@ -3303,9 +3340,9 @@ companion:
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "Open the ASTAROT control panel"
     menu_main: "Open ASTAROT"
-    menu_settings: "Open ASTAROT settings"
+    menu_settings: "Open settings"
     menu_quit: "Quit"
-    # The same words as the setting on the experimental features page.
+    # The same words as the setting on the Appearance page.
     menu_monitor: "Monitor for the hexagram"
     menu_monitor_primary: "Primary monitor"
     menu_monitor_display: "Display"
@@ -3352,11 +3389,16 @@ talk_ai:
         local: "Local"
         vision: "Sees the screen"
         voice_only: "Voice only"
-    # A card's state (#1524): nothing is checked before a start, so no card says "Ready".
+    # A card's state (#1524): no card says "Ready". A local server's says whether it answered only
+    # after the user checked it.
     state:
         in_use: "In use"
         key_set: "API key set"
         address_set: "Address set (not checked)"
+        # After "Check connection" on the local card (#1524): only the user starts a check.
+        checking: "Checking…"
+        answered: "Server answered"
+        no_answer: "No answer"
         not_set: "No API key"
         no_model: "No model named"
     fact:
@@ -3375,6 +3417,8 @@ talk_ai:
         connection: "Connection"
         direct_client: "Straight from your PC with your key. Google intends this API for connections from a server."
     use: "Choose this partner"
+    # Under the local card's buttons, after "Check connection" found the server (#1524).
+    check_answered: "{{name}} answered at this address."
     key:
         label: "OpenAI API key"
         desc: "The key for OpenAI Realtime. It is kept apart from the OpenAI key for translation. A saved key is not shown on screen."

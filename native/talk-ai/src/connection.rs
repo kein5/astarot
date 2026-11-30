@@ -125,6 +125,17 @@ pub fn open(service: &Service, network: Network, wait: Duration, poll: Duration,
     open_socket(service, false, network, wait, poll, cancel)
 }
 
+/// Whether a service answers at its address (#1524): the WebSocket is opened as a conversation
+/// opens it, then closed at once. Nothing else is sent, so no session starts. Each step waits at
+/// most `wait`.
+pub fn answers(service: &Service, network: Network, wait: Duration) -> Result<(), OpenError> {
+    let mut socket = open(service, network, wait, wait, &Cancel::new())?;
+    // A polite close; the server's reply to it is not waited for.
+    let _ = socket.close(None);
+    let _ = socket.flush();
+    Ok(())
+}
+
 pub(crate) fn open_gemini(url: &str, key: Key, network: Network, wait: Duration, poll: Duration, cancel: &Cancel) -> Result<Socket, OpenError> {
     open_socket(&Service { url: url.into(), model: None, key: Some(key) }, true, network, wait, poll, cancel)
 }
@@ -203,6 +214,46 @@ mod tests {
         let wait = Duration::from_millis(200);
         let real = service("wss://api.openai.com/v1/realtime", Some("gpt-realtime"));
         assert_eq!(open(&real, Network::LoopbackOnly, wait, wait, &cancel).err(), Some(OpenError::Unreachable));
+    }
+
+    // #1524: a check opens the WebSocket and closes it, without a word of a session; an address
+    // where nothing listens, or where no realtime endpoint is, says why.
+    #[test]
+    fn a_check_opens_and_closes_the_websocket_and_says_why_it_failed() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let wait = Duration::from_secs(2);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (tcp, _) = listener.accept().unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut socket = tungstenite::accept(tcp).unwrap();
+            // The first thing the server hears is the close: nothing of a session was sent.
+            let message = socket.read().unwrap();
+            assert!(message.is_close(), "{message:?}");
+        });
+        let local = Service { url: address, model: None, key: None };
+        assert_eq!(answers(&local, Network::Direct, wait), Ok(()));
+        server.join().unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let nothing = format!("ws://{}/v1/realtime", listener.local_addr().unwrap());
+        drop(listener);
+        let gone = Service { url: nothing, model: None, key: None };
+        assert_eq!(answers(&gone, Network::Direct, wait), Err(OpenError::Unreachable));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("ws://{}/elsewhere", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = tcp.read(&mut request).unwrap();
+            tcp.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        let elsewhere = Service { url: address, model: None, key: None };
+        assert_eq!(answers(&elsewhere, Network::Direct, wait), Err(OpenError::NotFound));
+        server.join().unwrap();
     }
 
     #[test]

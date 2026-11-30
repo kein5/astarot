@@ -491,7 +491,7 @@ class NsisInstallFolderMoveTests(unittest.TestCase):
     def test_the_helpers_stop_under_both_names(self):
         macro = SOURCE.split("\n!macro CheckIfAppIsRunning\n", 1)[1].split("\n!macroend", 1)[0]
         after_app = macro.split("app_check_done:", 1)[1]
-        for name in ("${OTHERBINARYNAME}.exe", "vrct-rvc-worker.exe", "astarot-rvc-worker.exe"):
+        for name in ("${OTHERBINARYNAME}.exe", "vrct-rvc-worker.exe", "astarot-rvc-worker.exe", "astarot-voicevox-worker.exe"):
             self.assertIn(f'!insertmacro StopLeftoverProcess "{name}"', after_app)
 
 
