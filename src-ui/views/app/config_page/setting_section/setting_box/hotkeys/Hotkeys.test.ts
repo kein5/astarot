@@ -154,3 +154,52 @@ test("hotkeys the main window cannot pause or resume are logged, and the page is
     await Promise.resolve();
     assert.deepEqual(logged, ["The hotkeys could not be paused", "The hotkeys could not be resumed"]);
 });
+
+// Every row of the page sets its own key in the page's one list: stop and mute in sight, the toggles
+// and Talk AI's keys in 「詳細設定」, whose line counts the keys set there.
+test("the stop, toggle and Talk AI parts each list their keys in order, on the page's hotkeys and setter", async () => {
+    const runtime = hooks();
+    const hotkeys = { stop_voice: ["Ctrl", "Q"], toggle_tts: ["F1"], talk_ai_stop: ["F2"], toggle_rvc: [] };
+    const setHotkeys = async () => true;
+    const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key }) },
+        "@logics_configs": { useExperimentalFeature: () => false,
+            useHotkeys: () => ({ currentHotkeys: { data: hotkeys, state: "pending" }, setHotkeys, openQuickChat: () => {} }) },
+        "@tauri-apps/api/core": { invoke: async () => "native" },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage() {} }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components": { SectionLabelComponent: "heading" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+        "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
+        "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
+        "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => false, handOverQuickChat: async () => {}, showingHotkeysPage: async () => {} },
+    });
+    const page = runtime.render(Hotkeys);
+    // Stop and mute are not among the keys of 「詳細設定」; an empty key is not set.
+    assert.equal(findIn(page, node => node.type === "advanced").props.status, 'config_page.advanced_status.hotkeys {"count":2}');
+    assert.equal(find(page, node => node.type === "pointer"), null, "no way to the saved phrases while their feature is off");
+    const part = (name: string) => runtime.render(componentOf(findIn(page, (node: TreeNode) => componentName(node) === name, name)));
+    const rows = (tree: TreeNode) => {
+        const [heading, ...entries] = tree.props.children.flat();
+        for (const entry of entries) assert.deepEqual([entry.type, entry.props.value, entry.props.state, entry.props.setHotkeys], ["hotkey", hotkeys, "pending", setHotkeys]);
+        return { heading: [heading.props.label, heading.props.sub ?? false, heading.props.desc],
+            entries: entries.map((entry: TreeNode) => [entry.props.hotkey_id, entry.props.label]) };
+    };
+    assert.deepEqual(rows(part("StopHotkeysContainer")), { heading: ["config_page.hotkeys.section_label_stop", false, undefined], entries: [
+        ["stop_voice", "config_page.hotkeys.stop_voice.label"], ["toggle_voice_mute", "config_page.hotkeys.toggle_voice_mute.label"]] });
+    assert.deepEqual(rows(part("ToggleHotkeysContainer")), { heading: ["config_page.hotkeys.section_label_toggles", true, undefined], entries: [
+        ["toggle_vrct_visibility", "config_page.hotkeys.toggle_vrct_visibility.label"],
+        ["toggle_translation", 'config_page.hotkeys.toggle_translation.label {"translation":"main_page.translation"}'],
+        ["toggle_transcription_send", 'config_page.hotkeys.toggle_transcription_send.label {"transcription_send":"main_page.transcription_send"}'],
+        ["toggle_transcription_receive", 'config_page.hotkeys.toggle_transcription_receive.label {"transcription_receive":"main_page.transcription_receive"}'],
+        // The voice switches are named like the main page's.
+        ["toggle_tts", 'config_page.hotkeys.toggle_voice_switch.label {"name":"main_page.tts"}'],
+        ["toggle_rvc", 'config_page.hotkeys.toggle_voice_switch.label {"name":"main_page.rvc"}']] });
+    const talkAi = part("TalkAiHotkeysContainer");
+    assert.equal(talkAi.props["data-hotkeys-group"], "talk_ai");
+    assert.deepEqual(rows(talkAi), { heading: ["config_page.hotkeys.talk_ai_section_label", true, "config_page.hotkeys.talk_ai_section_desc"], entries: [
+        ["talk_ai_stop", "config_page.hotkeys.talk_ai_stop.label"], ["talk_ai_interrupt", "config_page.hotkeys.talk_ai_interrupt.label"],
+        ["talk_ai_end_turn", "config_page.hotkeys.talk_ai_end_turn.label"]] });
+    runtime.unmount();
+});

@@ -4,7 +4,7 @@ import { companionBridge, type CompanionBridge, type HandleLayout } from "../../
 import { actionFor, edgeAction, FEATURES, switchLabelKey, turnAction, WHEEL_HINT_SEEN, type CompanionStatus, type Feature } from "../../logics/companion/status.ts";
 import {
     angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, innerHexagon, insideConvex, inwardAngle, inwardSide,
-    isEdge, keptTurns, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, TURN_ENDS, turnOf,
+    indexAt, isEdge, keptTurns, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, TURN_ENDS, turnOf,
     type Edge, type Placement, type Point, type TurnEnd,
 } from "../../logics/companion/hexagram.ts";
 import { MOTION_FAST, prefersReducedMotion } from "../kit/motion.ts";
@@ -282,7 +282,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     const placeOf = (feature: Feature) => placeFrom(FEATURES.indexOf(feature), rotation, edge);
     const hiddenOn = FEATURES.filter(feature => !facesInward(angleOf(FEATURES.indexOf(feature), rotation), edge) && status?.[feature]?.on === true);
     const lit = (end: TurnEnd) => hiddenOn.some(feature => placesBeyond(end).includes(placeOf(feature)));
-    const nextOn = (end: TurnEnd) => FEATURES.find(feature => placeOf(feature) === nextBeyond(end)) ?? FEATURES[0];
+    const nextOn = (end: TurnEnd) => FEATURES[indexAt(nextBeyond(end), rotation, edge)];
     const groupLabel = hiddenOn.length > 0
         ? t("companion.hidden_on", { names: hiddenOn.map(feature => t(switchLabelKey(feature))).join(t("companion.list_separator")) })
         : "ASTAROT";

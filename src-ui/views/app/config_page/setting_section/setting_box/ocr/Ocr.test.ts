@@ -237,3 +237,57 @@ test("the chatbox detector's line says when it is reading", async context => {
     capture = { active: true, state: "waiting", detector: "vrct-vox-chatbox" };
     assert.deepEqual(line(), ["off", "config_page.ocr.detector.status_paused"]);
 });
+
+// The parts of 「詳細設定」 after detection: the window chat reading captures, and how often and how
+// surely it reads. Each slider saves through the page's own setter.
+test("the advanced settings name the capture window and set the interval, the confidence and the bubble length", async () => {
+    const runtime = hooks();
+    const setters = { setOcrPollIntervalMs: () => undefined, setOcrMinConfidence: () => undefined, setOcrBubbleMinTextLength: () => undefined };
+    const { Ocr, OcrWindowTitle_Box } = await loadModule<typeof import("./Ocr.tsx")>(new URL("./Ocr.tsx", import.meta.url), runtime, {
+        "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ language: (id: string) => id }) },
+        "@logics_configs": {
+            useOcr: () => ({ currentOcrPollIntervalMs: { state: "ok", data: 1000 }, currentOcrMinConfidence: { state: "pending", data: 0.5 },
+                currentOcrBubbleMinTextLength: { state: "ok", data: 4 }, ...setters }),
+            useSaveButtonLogic: () => ({}),
+        },
+        "../../../../../../logics/configs/ocrReadiness": {},
+        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", EntryWithSaveButtonContainer: "entry", SliderContainer: "slider" },
+        "../_components": { SectionLabelComponent: "label" },
+        "./OcrRegions": { OcrRegions: "regions" },
+        "./OcrModels": { OcrModels: "models" },
+        "../../../../../../logics/ocr/useOcrSetup": { OCR_MODELS_SETTING_ID: "ocr_models" },
+        "./OcrStatus": { OcrStatus: "status" },
+        "./OcrSharedWindow": { OcrSharedWindow: "shared-window" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+        "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
+    });
+    const named = (name: string) => (node: TreeNode) => typeof node.type === "function" && node.type.name === name;
+    const page = runtime.render(Ocr, {});
+    const capture = drawWith(runtime, findIn(page, named("CaptureTarget_Container")));
+    assert.deepEqual(capture.props.children.map((node: TreeNode) => [node.type, node.props.label, node.props.sub]),
+        [["label", "config_page.ocr.capture_target", true], [OcrWindowTitle_Box, undefined, undefined]]);
+    const performance = drawWith(runtime, findIn(page, named("Performance_Container")));
+    const [heading, ...boxes] = performance.props.children;
+    assert.deepEqual([heading.type, heading.props.label, heading.props.sub], ["label", "config_page.ocr.performance", true]);
+    const sliders: TreeNode[] = boxes.map((box: TreeNode) => drawWith(runtime, box));
+    assert.deepEqual(sliders.map(slider => slider.type), ["slider", "slider", "slider"]);
+    assert.deepEqual(sliders.map(slider => {
+        const { label, desc, state, variable, setterFunction, min, max, step, marks_step, show_label_values, remove_border_bottom } = slider.props;
+        return { label, desc, state, variable, setterFunction, min, max, step, marks_step, show_label_values, remove_border_bottom };
+    }), [
+        { label: "config_page.ocr.poll_interval_ms.label", desc: "config_page.ocr.poll_interval_ms.desc", state: "ok", variable: 1000,
+            setterFunction: setters.setOcrPollIntervalMs, min: 100, max: 5000, step: 50, marks_step: undefined,
+            show_label_values: [100, 1000, 2000, 3000, 4000, 5000], remove_border_bottom: undefined },
+        { label: "config_page.ocr.min_confidence.label", desc: "config_page.ocr.min_confidence.desc", state: "pending", variable: 0.5,
+            setterFunction: setters.setOcrMinConfidence, min: 0.1, max: 0.99, step: 0.01, marks_step: 0.1,
+            show_label_values: [0.1, 0.3, 0.5, 0.7, 0.9], remove_border_bottom: undefined },
+        { label: "config_page.ocr.bubble_min_text_length.label", desc: "config_page.ocr.bubble_min_text_length.desc", state: "ok", variable: 4,
+            setterFunction: setters.setOcrBubbleMinTextLength, min: 1, max: 50, step: 1, marks_step: undefined,
+            show_label_values: [1, 10, 20, 30, 40, 50], remove_border_bottom: true },
+    ]);
+    // The interval is read in milliseconds; the other two show their numbers as they are.
+    assert.equal(sliders[0].props.valueLabelFormat(250), "250 ms");
+    assert.deepEqual([sliders[1].props.valueLabelFormat, sliders[2].props.valueLabelFormat], [undefined, undefined]);
+    runtime.unmount();
+});

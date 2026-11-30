@@ -322,10 +322,10 @@ for (const [base, provider, section] of providers) {
         const s = await loadBridgeRoutes();
         s.receiveRoutes({ endpoint: `/set/data/${provider}_auth_key_and_url`, status: 200,
             result: { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" } });
-        // The settings' atoms, which the registry keeps beside their hooks.
+        // The settings' atoms, which the registry keeps by name.
         const atomAt = (name: string) => {
             const target = s.stores.dynamicStoreRegistry[name];
-            assert.ok(target && typeof target !== "function");
+            assert.ok(target, name);
             return target;
         };
         assert.deepEqual(s.runtime.store.get(atomAt(`Atom_${base}URL`)),

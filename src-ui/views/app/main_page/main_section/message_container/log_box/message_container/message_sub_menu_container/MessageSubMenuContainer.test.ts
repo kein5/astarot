@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, findIn, eventTarget, setRef, stubGlobals } from "../../../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, findIn, eventTarget, setRef, stubGlobals, draw } from "../../../../../../../../logics/test/hookHarness.ts";
+import { readLocale, textAt } from "../../../../../../../../logics/test/locales.ts";
 
 const setup = async (context: TestContext) => {
     const runtime = hooks(), window = eventTarget(), timers = new Map<number, () => void>(), sent: string[] = [], edited: string[] = [], hovered: boolean[] = [];
@@ -197,4 +198,24 @@ test("a pointer moving over the button leaves a key's hold alone", async context
     // With nothing held, a move does nothing either.
     s.render().props.onPointerMove({ pointerId: 1, clientX: 500, clientY: 500 });
     assert.deepEqual([s.sent, s.timers.size], [["resend"], 0]);
+});
+
+// The common tooltip, a stand-in that keeps its props.
+const Tooltip = () => null;
+
+test("the resend button's tooltip, above it, says that holding it sends the message", async context => {
+    const runtime = hooks(), english = readLocale("en");
+    stubGlobals(context, { window: eventTarget() });
+    const t = (key: string) => textAt(english, key);
+    const { MessageSubMenuContainer } = await loadModule<typeof import("./MessageSubMenuContainer.tsx")>(new URL("./MessageSubMenuContainer.tsx", import.meta.url), runtime, {
+        "@common_components": { Tooltip }, "@useI18n": { useI18n: () => ({ t }) },
+    });
+    const tree = runtime.render(MessageSubMenuContainer, { is_shown: true, resendFunction: () => {}, editFunction: () => {}, setIsHovered: () => {} });
+    const tooltip = find(tree, node => node.type === Tooltip);
+    assert.ok(tooltip);
+    assert.equal(tooltip.props.placement, "top");
+    assert.equal(find(tooltip, node => node.type === "button")?.props["aria-label"], t("main_page.message_log.resend_button_label"));
+    const words = draw(tooltip.props.title);
+    assert.deepEqual([words.type, words.props.children], ["p", "Press and hold to send"]);
+    runtime.unmount();
 });

@@ -105,3 +105,13 @@ test("a notice whose message is an element and has no category gets an id of its
     s.flush();
     assert.deepEqual(s.toasts.map(item => [item.message, item.options.toastId]), [[element, undefined], [element, "element_notice"]]);
 });
+
+test("each kind of notice shows its own mark beside its words, and a plain notice none", async context => {
+    const s = await setup(context);
+    const { icon } = s.render().props;
+    const kinds = ["info", "error", "success", "warning"];
+    const marks = kinds.map(type => icon({ type, theme: "dark" }));
+    assert.deepEqual(marks.map(mark => mark.props.className), ["megaphone_svg", "error_svg", "check_mark_svg", "warning_svg"]);
+    assert.equal(new Set(marks.map(mark => mark.type)).size, kinds.length, "a picture of its own for each kind");
+    assert.equal(icon({ type: "default", theme: "dark" }), null);
+});
