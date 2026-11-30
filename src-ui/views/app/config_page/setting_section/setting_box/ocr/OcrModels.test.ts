@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { find, findIn, hooks, loadModule, nodesIn, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
+import { componentName, drawWith, find, findIn, hooks, nodesIn, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import { loadCatalogPage } from "../../../../../../logics/test/catalogPages.ts";
+import * as modelRestrictions from "../../../../../../logics/voice/modelRestrictions.ts";
+import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 
 // Chat reading's models as a part of a catalog (#831): a bar with their readout, cards in the
 // layout chosen for every catalog, each with its name and state, its size, its terms and its
@@ -13,21 +16,26 @@ const t = (key: string, options?: object) => options ? `${key}:${JSON.stringify(
 async function ocrModels(layout: "grid" | "list", jobs: Record<string, object> = {}, pending: object | null = null, model: object = MODEL) {
     const runtime = hooks();
     const sent: unknown[] = [];
-    const { OcrModels } = await loadModule<typeof import("./OcrModels.tsx")>(new URL("./OcrModels.tsx", import.meta.url), runtime, {
+    // With the cards and the review the catalogs share (catalogCard.tsx), on the same stand-ins.
+    const { OcrModels } = await loadCatalogPage<typeof import("./OcrModels.tsx")>(new URL("./OcrModels.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": {},
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { catalog_version: "1", models: [model] },
-            state: { jobs }, error: null, pending, send: (...request: unknown[]) => sent.push(request) }) },
+            // The hook's send answers with a promise, as the app's does (useModelDownloads.ts).
+            state: { jobs }, error: null, pending, send: async (...request: unknown[]) => { sent.push(request); } }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../advanced_settings/catalogLayout": { useCatalogLayout: () => layout, CatalogList: "ul", CatalogFacts: "catalog-facts",
             CatalogLayoutSwitch: "catalog-layout-switch", CatalogSection: "catalog-section", CatalogState: "catalog-state" },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
+        "../../../../../../logics/voice/modelRestrictions": modelRestrictions,
+        "../../../../../../logics/common/languageNames": languageNames,
+        "../_components/hint/Hint": { Hint: "hint" },
     });
     const draw = (props: { missing: string[]; checking?: boolean; ids?: string[]; required?: boolean; inFix?: boolean; onStart?: (id: string) => void }) => runtime.render(OcrModels,
         { ids: ["ppocr"], onChanged: () => {}, title: "Recognition models", desc: "What they are", note: "Needed", ...props });
-    return { draw, sent };
+    return { draw, sent, runtime };
 }
 
 const part = (tree: TreeNode) => findIn(tree, node => node.type === "catalog-section").props;
@@ -37,8 +45,13 @@ const KIT_PARTS = new Map<unknown, string>([[kitStandIns.CardHeader, "CardHeader
     [kitStandIns.CardFooter, "CardFooter"]]);
 const parts = (node: TreeNode) => [node.props.children].flat(2).filter(Boolean)
     .map(child => child.type === "catalog-facts" ? "catalog-facts" : KIT_PARTS.get(child.type) ?? String(child.props.className));
-// The card's state: the catalogs' state badge (catalogLayout.tsx's CatalogState), which draws each state's look.
-const state = (node: TreeNode) => findIn(node, child => child.type === "catalog-state").props;
+// The card's state: the catalogs' state badge (catalogCard.tsx's StatusBadge, which draws catalogLayout.tsx's
+// CatalogState with each state's look), drawn.
+const state = (runtime: ReturnType<typeof hooks>, node: TreeNode) =>
+    findIn(drawWith(runtime, findIn(node, child => componentName(child) === "StatusBadge")), child => child.type === "catalog-state").props;
+// The words of a card's facts (catalogCard.tsx's ModelFacts, as the model downloads' cards), drawn.
+const factWords = (runtime: ReturnType<typeof hooks>, node: TreeNode) => nodesIn(node).filter(child => componentName(child) === "ModelFacts")
+    .flatMap(facts => nodesIn(drawWith(runtime, facts))).filter(child => child.type === "dd").map(child => [child.props.children].flat().join(""));
 
 test("the models are a part of a catalog, folded as every catalog's part, with their readout", async () => {
     const s = await ocrModels("list");
@@ -78,16 +91,19 @@ test("a model's card says its state by the catalogs' badges, why it is listed, i
         // The kit's Card, an item of the catalog's list.
         assert.deepEqual([missing.type, missing.props.as, missing.props["data-status"], missing.props.tabIndex, missing.props.role, missing.props["aria-label"]],
             [kitStandIns.Card, "li", "not_downloaded", -1, "group", "PP-OCR small"]);
-        assert.deepEqual([state(missing).state, state(missing).children], ["not_downloaded", "model_catalog.status.not_downloaded"]);
+        assert.deepEqual([state(s.runtime, missing).state, state(s.runtime, missing).children], ["not_downloaded", "model_catalog.status.not_downloaded"]);
         assert.ok(find(missing, node => node.type === kitStandIns.Badge && node.props.tone === undefined && node.props.children === "Needed"),
             "why the page lists it, in a plain badge");
         // In the list the size and the terms are one table beside what the model is; in the grid
-        // the size is on the card and the terms are in its fold.
+        // the size is on the card and the terms are in its fold, as the model downloads' cards.
         assert.deepEqual(parts(missing), layout === "list" ? ["CardHeader", "CardContent", "CardFooter"]
-            : ["CardHeader", "facts card_key", "catalog-facts", "CardFooter"]);
-        const words = nodesIn(missing).filter(node => node.type === "dd").map(node => node.props.children);
-        assert.ok(words.includes("30.0 MB"), layout);
-        assert.ok(nodesIn(missing).some(node => node.type === "dd" && [node.props.children].flat().join("").includes("PaddlePaddle")), layout);
+            : ["CardHeader", "card_key", "catalog-facts", "CardFooter"]);
+        if (layout === "grid") assert.deepEqual(nodesIn(missing).filter(node => componentName(node) === "ModelFacts").map(node => [node.props.part, node.props.className]),
+            [["key", "card_key"], ["rest", undefined]]);
+        const words = factWords(s.runtime, missing);
+        // Its size in MiB, as the model downloads' small files (catalogCard.tsx).
+        assert.ok(words.includes("30.0 MiB"), layout);
+        assert.ok(words.some(word => word.includes("PaddlePaddle")), layout);
         // Not on the PC: its review is pressed anywhere on the card, named with the model (#1254).
         const review = findIn(missing, node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review");
         assert.deepEqual([missing.props.className, review.props.className, review.props["aria-label"]],
@@ -95,7 +111,7 @@ test("a model's card says its state by the catalogs' badges, why it is listed, i
         review.props.onClick();
         // Downloaded: the filled badge, and nothing left to do or to press.
         const there = card(s.draw({ missing: [] }));
-        assert.equal(state(there).state, "downloaded");
+        assert.equal(state(s.runtime, there).state, "downloaded");
         assert.equal(find(there, node => node.type === kitStandIns.Button), null);
         assert.equal(there.props.className, undefined);
     }
@@ -104,7 +120,7 @@ test("a model's card says its state by the catalogs' badges, why it is listed, i
 test("a download in progress says so on its card, with its progress and a way to cancel it", async () => {
     const s = await ocrModels("grid", { ppocr: { job_id: "job", phase: "downloading", received_bytes: 10_485_760, total_bytes: 31_457_280 } });
     const running = card(s.draw({ missing: ["ppocr"] }));
-    assert.equal(state(running).state, "working");
+    assert.equal(state(s.runtime, running).state, "working");
     assert.equal(running.props.className, undefined, "its Cancel is pressed on its own, not the card");
     const bar = findIn(running, node => node.type === kitStandIns.Progress).props;
     assert.deepEqual([bar["aria-label"], bar.value, bar.max], ["model_downloads.progress", 10_485_760, 31_457_280]);
@@ -139,21 +155,23 @@ test("the review is the kit's Dialog, with Back and the primary Start in its foo
     assert.deepEqual([dialog.props.open, "aria-describedby" in dialog.props, dialog.props["aria-describedby"]], [true, true, undefined]);
     const header = findIn(dialog, node => node.type === kitStandIns.DialogHeader);
     assert.equal(findIn(header, node => node.type === kitStandIns.DialogTitle).props.children, "model_downloads.warning_title");
-    // One line: the model, its license and its size (#1266).
-    assert.equal(findIn(header, node => node.type === "p").props.children, "PP-OCR small · Apache-2.0 · 30.0 MB");
+    // One line: the model, its license and its size (#1266), in MiB as the model downloads' small files.
+    assert.equal(findIn(header, node => node.type === "p").props.children, "PP-OCR small · Apache-2.0 · 30.0 MiB");
     // The provider, the pages, where it goes and each file's size are in the breakdown (#1266).
     const fold = findIn(header, node => node.type === "fold");
     assert.equal(fold.props.summary, "model_downloads.breakdown");
     assert.equal(findIn(fold, node => node.type === "p").props.children, 'model_downloads.provider:{"provider":"PaddlePaddle"}');
-    // Where it goes, in a line that breaks anywhere, and each file with its exact size, keyed by its
-    // name (the harness reads the keys as React.Children gives them).
-    const destination = findIn(fold, node => node.type === "code");
-    assert.deepEqual([destination.props.children, destination.props.style], ["/models/ocr", { overflowWrap: "anywhere" }]);
-    assert.equal(findIn(fold, node => node.type === "p" && [node.props.children].flat().some(child => child?.type === "code")).props.children[0], "model_downloads.destination");
+    // Where it goes, as a path that breaks only after a separator (#1535), and each file with its
+    // exact size, keyed by its name (the harness reads the keys as React.Children gives them).
+    const destination = findIn(fold, node => node.type === "path-text");
+    assert.equal(destination.props.path, "/models/ocr");
+    assert.equal(findIn(fold, node => node.type === "p" && [node.props.children].flat().some(child => child?.type === "path-text")).props.children[0], "model_downloads.destination");
     const list = findIn(fold, node => node.type === "ul");
     assert.equal(list.props.className, "dialog_files");
+    // Each with its size beside the exact count, as in the model downloads' review (catalogCard.tsx).
     assert.deepEqual(nodesIn(list).filter(node => node.type === "li").map(item => [item.key, [item.props.children].flat().join("")]), [
-        [".$det.onnx", 'det.onnx · model_downloads.exact_bytes:{"bytes":"9,880,512"}'], [".$rec.yml", 'rec.yml · model_downloads.exact_bytes:{"bytes":"150,579"}']]);
+        [".$det.onnx", 'det.onnx · model_downloads.exact_bytes:{"bytes":"9,880,512"} (9.4 MiB)'],
+        [".$rec.yml", 'rec.yml · model_downloads.exact_bytes:{"bytes":"150,579"} (147.0 KiB)']]);
     const consent = findIn(dialog, node => node.type === "label");
     assert.deepEqual([consent.props.className, [consent.props.children].flat().at(-1)], ["checkLabel", "model_downloads.consent"]);
     const footer = findIn(dialog, node => node.type === kitStandIns.DialogFooter);

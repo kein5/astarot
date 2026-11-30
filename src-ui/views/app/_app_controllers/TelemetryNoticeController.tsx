@@ -5,7 +5,7 @@ import { useOthers } from "@logics_configs";
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import { TelemetryContents } from "../config_page/setting_section/setting_box/_components/telemetry/TelemetryContents";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as noticeStyles from "./TelemetryNoticeController.css.ts";
 import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
 

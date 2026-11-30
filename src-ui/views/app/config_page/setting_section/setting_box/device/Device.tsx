@@ -11,7 +11,13 @@ import { useStore_IsBreakPoint } from "@store";
 import { ui_configs } from "@ui_configs";
 import {
     useDevice,
+    useTranscription,
 } from "@logics_configs";
+import { useEffect } from "react";
+import { useRealtimeASR } from "../../../../../../logics/transcription/useRealtimeASR";
+import { realtimeSourceInUse } from "../../../../../../logics/transcription/realtimeSourceInUse";
+import { CLOUD_TRANSCRIPTION_ENGINES } from "../../../../../../logics/configs/cloudTranscription";
+import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 
 import {
     MultiDropdownMenuContainer,
@@ -180,9 +186,9 @@ const MicContainer = ({ part }: { part: ContainerPart }) => {
             />
             {/* The speech recognition on this PC listens to the microphone of its realtime captions,
                 chosen on the speech recognition page: a row leads there (decided on 2026-11-27,
-                #1266 ★3; DESIGN.md "Roles in settings"). */}
-            <PagePointer label={t("config_page.device.realtime_mic_pointer.label")} description={t("config_page.device.realtime_mic_pointer.desc")}
-                tab="transcription" target="realtime_mic" action={t("config_page.device.realtime_mic_pointer.action")} />
+                #1266 ★3; DESIGN.md "Roles in settings") and says which one it is (#1510). */}
+            <RealtimeSourcePointer source="mic" label={t("config_page.device.realtime_mic_pointer.label")}
+                description={t("config_page.device.realtime_mic_pointer.desc")} action={t("config_page.device.realtime_mic_pointer.action")} />
         </div>
     );
 
@@ -306,9 +312,9 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
                     />
                 </div>
             </div>
-            {/* What the realtime captions hear of the game is chosen there too (#1266 ★3). */}
-            <PagePointer label={t("config_page.device.realtime_speaker_pointer.label")} description={t("config_page.device.realtime_speaker_pointer.desc")}
-                tab="transcription" target="realtime_speaker" action={t("config_page.device.realtime_speaker_pointer.action")} />
+            {/* What the realtime captions hear of the game is chosen there too (#1266 ★3, #1510). */}
+            <RealtimeSourcePointer source="speaker" label={t("config_page.device.realtime_speaker_pointer.label")}
+                description={t("config_page.device.realtime_speaker_pointer.desc")} action={t("config_page.device.realtime_speaker_pointer.action")} />
         </div>
     );
 
@@ -355,4 +361,27 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
             </div>
         </div>
     );
+};
+
+// The row that leads from this page's microphone or speaker to the input the speech recognition on
+// the PC (speech.cpp) listens to, chosen under "Realtime captions" on the speech recognition page
+// (#1266 ★3). It says which input that is now (#1510): the system's default, the one chosen, or that
+// the one chosen is not connected. With an API engine in use, recognition records this page's
+// choice, so the row is not shown.
+type RealtimeSourcePointerProps = { source: CaptionSource; label: string; description: string; action: string };
+export const RealtimeSourcePointer = ({ source, label, description, action }: RealtimeSourcePointerProps) => {
+    const { t } = useI18n();
+    const { currentSelectedTranscriptionEngine } = useTranscription();
+    const { settings, endpoints, send } = useRealtimeASR();
+    useEffect(() => {
+        // Asked once the page opens; the answers arrive through the realtime captions' store.
+        void send("/get/data/realtime_asr_settings");
+        void send("/get/data/realtime_asr_endpoints", { source });
+    }, [send, source]);
+    if (CLOUD_TRANSCRIPTION_ENGINES.some(engine => engine.id === currentSelectedTranscriptionEngine.data)) return null;
+    const key = `config_page.device.realtime_${source}_pointer`;
+    const inUse = realtimeSourceInUse(settings, endpoints, source);
+    const device = inUse === null ? null : inUse.kind === "device" ? inUse.label : t(`${key}.${inUse.kind}`);
+    return <PagePointer label={label} status={device === null ? null : t(`${key}.in_use`, { device })}
+        description={description} tab="transcription" target={`realtime_${source}`} action={action} />;
 };

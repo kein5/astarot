@@ -612,6 +612,10 @@ impl Config {
                     // Only keys the store has not taken yet; none at all once it has them.
                     return secrets::file_value(k.name, &value, &state.file.secrets.in_file).map(|v| (k.name.to_string(), v));
                 }
+                // A newer version's value this one cannot use goes back as it was.
+                if let Some(kept) = state.file.newer.get(k.name) {
+                    return Some((k.name.to_string(), kept.clone()));
+                }
                 if k.name == "DIRECT_VOICE_SETTINGS" {
                     // Readable by 0.4 while the new choices are unchanged.
                     return Some((k.name.to_string(), crate::voice_settings::file_direct(&value)));
@@ -620,8 +624,7 @@ impl Config {
                     // Readable by 0.5 while the new engine readings are unchanged.
                     return Some((k.name.to_string(), crate::voice_settings::file_voice(&value)));
                 }
-                // A newer version's value this one cannot use goes back as it was.
-                Some((k.name.to_string(), state.file.newer.get(k.name).cloned().unwrap_or(value)))
+                Some((k.name.to_string(), value))
             })
             .collect();
         // The mark goes after this version's keys, the keys it does not know after it.

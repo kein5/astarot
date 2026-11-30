@@ -676,10 +676,20 @@ config_page:
             label: "リアルタイム字幕のマイク"
             desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのマイクではなく、「音声認識（ASR）」の「リアルタイム字幕」で選んだマイクを聞きます。"
             action: "マイクを変更"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "音声認識が聞くマイク: {{device}}"
+            default: "システムの既定の入力"
+            missing: "選んだマイク（接続されていません）"
+            unset: "まだ選んでいません"
         realtime_speaker_pointer:
             label: "リアルタイム字幕の聞き取り"
             desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのスピーカーではなく、「音声認識（ASR）」の「リアルタイム字幕」で選んだ出力先の音を聞きます。"
             action: "出力先を変更"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "音声認識が聞く出力先: {{device}}"
+            default: "システムの既定の出力"
+            missing: "選んだ出力先（接続されていません）"
+            unset: "まだ選んでいません"
         mute_sync_action: "ミュート同期を設定"
         check_volume: "音量チェック"
         label_auto_select: "自動選択"
@@ -1026,6 +1036,9 @@ config_page:
         select_transcription_engine:
             label: "音声認識で使用するエンジン"
             desc: "APIのエンジンは下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。「ローカル（speech.cpp）」はお使いのPCのspeech.cppサーバーで音声を認識します。サーバーは下の「ASRサーバー」で、入力ごとのモデルは「マイク入力のモデル」と「聞き取りのモデル」で選び、モデルは「モデルとサーバー」で取得します。"
+            # Why an API engine cannot be chosen, its option's hint (#1532).
+            needs_key: "下の「API（クラウドや自分のサーバー）」でAPIキーを登録すると選べます。"
+            needs_url: "下の「API（クラウドや自分のサーバー）」でサーバーのURLを入れると選べます。"
             # The mark on the own Whisper server's fold: the user's connection, not a service the app provides (#414).
             badge_own: "自分のサーバー"
             engines:
@@ -1034,6 +1047,8 @@ config_page:
                 openai_whisper: "OpenAI Whisper"
                 custom_whisper: "カスタムWhisperサーバー"
                 deepgram: "Deepgram"
+        # The line of speech.cpp's fold while an API engine is in use (#1532).
+        engine_not_in_use: "APIのエンジンを選んでいる間は使いません"
         # The engines' two systems (#414), in the order the page shows them.
         speechcpp_section:
             label: "お使いのPCで動かす（speech.cpp）"
@@ -1407,6 +1422,9 @@ config_page:
                 page:
                     label: "定型文のページ"
                     desc: "メニューの「声と読み取り」に加わるページです。文とそのホットキーを書きます。"
+            talk_ai_proxy:
+                label: "おしゃべりAIの代理会話"
+                desc: "離席中や手が離せないあいだ、VRChatで話しかけてきた人に、おしゃべりAIがあなたの声で代わりに答えます。始めるたびに同意を求めます。試験中の機能です。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"
@@ -2902,8 +2920,6 @@ studio:
     setup_translation_unavailable: "選んでいる翻訳モデルは、まだダウンロードできません。"
     setup_transcription: "ローカル（speech.cpp）の音声認識には、音声認識モデルとVADモデルが要ります。"
     setup_open_settings: "音声認識（ASR）の設定を開く"
-    setup_preparing: "取得を準備しています"
-    setup_downloading: "取得中 {{progress}}%"
     setup_first_run: "音声認識の準備ができていません。初期設定でまとめて準備できます。"
     setup_first_run_translation: "翻訳の準備ができていません。初期設定で準備できます。"
     setup_first_run_both: "音声認識と翻訳の準備ができていません。初期設定でまとめて準備できます。"
@@ -2911,7 +2927,6 @@ studio:
     startup_label: "起動の状況"
     startup_status: "ASTAROTを起動しています。準備ができると操作できます。"
     startup_step: "手順 {{step}}/{{total}}"
-    startup_download_translation: "翻訳モデル（{{id}}）を取得しています"
     setup_translation_ready: "翻訳モデルを取得しました。翻訳をオンにします。"
     setup_translation_resume: "ダウンロードが終わると翻訳をオンにします。モデルの選択やマイクのオン／オフは変わりません。"
     setup_other_translator: "ほかの翻訳エンジンを選ぶ"
@@ -2932,13 +2947,8 @@ studio:
     # The settings window while the main window's run of the engine has ended (#1236).
     settings_disconnected: "エンジンとの接続が切れました。メインのウィンドウでエンジンが起動すると、設定はまたつながります。それまでは変えられません。"
 
-legacy_model_downloads:
-    progress_name: "{{model}} のダウンロード"
-    progress_pending: "{{model}} のダウンロードを準備しています。"
-    progress_downloading: "{{model}} をダウンロード中です（{{progress}}%）。"
-    progress_finalizing: "{{model}} のダウンロード完了を待っています。"
-    progress_complete: "{{model}} のダウンロードが完了しました。"
-    progress_stopped: "{{model}} のダウンロードが停止しました。"
+# The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
+translation_model_review:
     review_unavailable: "モデルの情報を読み込めませんでした。この画面を閉じてもう一度お試しください。"
     translation_not_published: "翻訳モデルはまだダウンロードできません。新しい翻訳エンジン用のモデルを公開していないためです。"
     translation_own_model: "自分で用意したモデルは、設定の「翻訳」にある翻訳のカタログの「自分のモデルを追加」で追加します。モデルのフォルダーはどこにあってもかまいません。そのモデルのライセンスは自分で確かめてください。"
@@ -3231,6 +3241,9 @@ first_run_setup:
         label: "モデル"
         option: "{{name}} · {{size}}"
         option_recommended: "{{name}} · {{size}}（推奨）"
+        # A model on the PC is used, not downloaded: no size (#1513).
+        option_on_pc: "{{name}} · お使いのPCにあります"
+        option_on_pc_recommended: "{{name}} · お使いのPCにあります（推奨）"
         skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3283,6 +3296,8 @@ first_run_setup:
         recognition_missing_mic: "マイク入力の音声認識モデルが、まだありません。"
         recognition_missing_speaker: "聞き取りの音声認識モデルが、まだありません。"
         recognition_missing_vad: "発話区間の検出（VAD）のモデルが、まだ設定されていません。"
+        # Every model it lacks is on the PC: nothing is downloaded (#1513).
+        recognition_on_pc: "モデルはお使いのPCにあります。初期設定は選ぶだけです。"
         recognition_unknown: "確かめています…"
     translation:
         heading: "翻訳を準備する"
@@ -3612,6 +3627,8 @@ talk_ai:
         talk_output_failed: "応答の声を流せませんでした。再生先の装置を確かめてください。"
         talk_microphone_in_use: "おしゃべりAIと話している間は、マイクの文字起こしを使えません。対話を終えてからオンにしてください。"
         talk_microphone_missing: "マイクが見つかりません。設定の「デバイス」でマイクを選んでください。"
+        # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
+        talk_microphone_feedback: "マイクが、応答の声を流す先の仮想マイクです。おしゃべりAIが自分の答えを聞いてしまうので、設定の「デバイス」で実際のマイクを選ぶか、「応答の声の出し先」を「自分のイヤホン」にしてください。"
         talk_microphone_failed: "マイクから声を取り込めませんでした。設定の「デバイス」でマイクを確かめてください。"
         talk_playback_overrun: "応答の声の再生が追いつかず、対話を止めました。"
         talk_audio_worker: "マイクの処理を始められませんでした。"

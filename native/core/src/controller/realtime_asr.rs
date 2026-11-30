@@ -268,10 +268,7 @@ impl Core {
     /// The bundled recognition server a source uses (#1242): Listening's own while Listening has a
     /// model of its own, another file than Mic input's; else Mic input's, for both.
     pub(crate) fn recognition_profile(&self, source: Source) -> Profile {
-        let apart = || {
-            astarot_speech_server::settings::normalize_settings(&self.config().read_json(keys::SPEECH_SERVER_SETTINGS))
-                .is_ok_and(|settings| settings.profile(Profile::Asr).listening_apart())
-        };
+        let apart = || self.config().read(keys::SPEECH_SERVER_SETTINGS).profile(Profile::Asr).listening_apart();
         if source == Source::Speaker && apart() { Profile::AsrListening } else { Profile::Asr }
     }
 
@@ -286,11 +283,11 @@ impl Core {
         }
         let settings = self.vad_server_settings();
         if settings["server"] == "bundled" {
-            let profile = &self.config().read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
-            let missing = |key: &str| profile[key].as_str().unwrap_or("").trim().is_empty();
-            return if missing("model") {
+            let servers = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+            let asr = servers.profile(Profile::Asr);
+            return if asr.model.trim().is_empty() {
                 Some("realtime_asr_model_missing")
-            } else if missing("vad_model") {
+            } else if asr.vad_model.trim().is_empty() {
                 Some("realtime_vad_model_missing")
             } else {
                 None
@@ -445,6 +442,29 @@ impl Core {
 
     pub(crate) fn realtime_requested(&self, source: Source) -> bool {
         self.realtime().state().requested[index(source)]
+    }
+
+    /// Whether a source listens, or waits for Settings to close to listen again: proxy
+    /// conversation keeps its session meanwhile (#1563).
+    pub(crate) fn realtime_listening(&self, source: Source) -> bool {
+        let state = self.realtime().state();
+        state.requested[index(source)] || state.paused[index(source)]
+    }
+
+    /// The endpoint a source's realtime recognition records, by name: the pinned one, or the
+    /// system's default while it follows it. `None` while it is not requested.
+    pub(crate) fn realtime_endpoint(&self, source: Source) -> Option<String> {
+        let pinned = {
+            let state = self.realtime().state();
+            if !state.requested[index(source)] {
+                return None;
+            }
+            pinned_endpoint(&state.settings, source).ok()?
+        };
+        match pinned {
+            Some(endpoint) => Some(endpoint.name),
+            None => (self.services().transcription.capture)(self.config().environment()).default_endpoint(source).ok().map(|e| e.name),
+        }
     }
 
     /// Whether a source listens on the bundled server (a download may not replace its model).
@@ -830,11 +850,12 @@ impl Core {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
         // Listening's own model is there whenever its server is the one to start.
-        let settings = &self.config().read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
-        if profile == Profile::Asr && settings["model"].as_str().unwrap_or("").trim().is_empty() {
+        let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let asr = settings.profile(Profile::Asr);
+        if profile == Profile::Asr && asr.model.trim().is_empty() {
             return Err("realtime_asr_model_missing".into());
         }
-        if settings["vad_model"].as_str().unwrap_or("").trim().is_empty() {
+        if asr.vad_model.trim().is_empty() {
             return Err("realtime_vad_model_missing".into());
         }
         let Ok(options) = self.speech_servers().start_options(self, profile) else {
@@ -1316,6 +1337,10 @@ impl Core {
         session: &Session,
         snapshot: &Snapshot,
     ) -> bool {
+        // Speech on the microphone is the user stepping in on proxy conversation (#1563).
+        if source == Source::Mic && payload["state"] == "partial" {
+            self.proxy_user_spoke();
+        }
         let mut shown_payload = payload.clone();
         shown_payload["generation"] = json!(generation);
         if payload["state"] == "outcome" {

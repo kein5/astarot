@@ -122,7 +122,7 @@ async function translationPage(options: PageOptions = {}) {
         "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model-link" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup-section" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced-section" },
-        "../_components/download_models/LegacyModelDownloadDialog": { LegacyModelDownloadDialog: "download-dialog" },
+        "../_components/download_models/TranslationModelReviewDialog": { TranslationModelReviewDialog: "download-dialog" },
     });
     // Draws one of the page's own components, with hook memory of its own unless a runtime is given.
     const draw = (node: TreeNode, runtime: HookRuntime = hooks()) => {

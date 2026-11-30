@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (542: get 241, set 135, delete 13, enable 48, disable 51, run 54)
+## Requests (563: get 250, set 145, delete 13, enable 49, disable 52, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -396,6 +396,27 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/talk_ai_end_turn` | set | accepted | (receive only) |  |
 | `/set/enable/talk_ai` | enable | accepted | useTalkAiSession.answer |  |
 | `/set/disable/talk_ai` | disable | accepted | useTalkAiSession.answer |  |
+| `/get/data/talk_ai_proxy_names` | get | accepted | — | masked in the log |
+| `/set/data/talk_ai_proxy_names` | set | accepted | — | masked in the log |
+| `/get/data/talk_ai_proxy_options` | get | accepted | — |  |
+| `/set/data/talk_ai_proxy_options` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_instructions` | get | accepted | — | masked in the log |
+| `/set/data/talk_ai_proxy_instructions` | set | accepted | — | masked in the log |
+| `/get/data/talk_ai_proxy_backend` | get | accepted | — |  |
+| `/set/data/talk_ai_proxy_backend` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_model` | get | accepted | — |  |
+| `/set/data/talk_ai_proxy_model` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_local_url` | get | accepted | — |  |
+| `/set/data/talk_ai_proxy_local_url` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_notice_ack` | get | accepted | — |  |
+| `/set/data/talk_ai_proxy_notice_ack` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_readiness` | get | accepted | — |  |
+| `/set/enable/talk_ai_proxy` | enable | accepted | — |  |
+| `/set/disable/talk_ai_proxy` | disable | accepted | — |  |
+| `/set/data/talk_ai_proxy_stop_answer` | set | accepted | — |  |
+| `/set/data/talk_ai_proxy_resume` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_transcript` | get | accepted | — | masked in the log |
+| `/set/data/talk_ai_proxy_clear_transcript` | set | accepted | — |  |
 | `/set/data/ocr_window_title` | set | accepted | useOcr.setSuccessOcrWindowTitle |  |
 | `/set/data/ocr_poll_interval_ms` | set | accepted | useOcr.setSuccessOcrPollIntervalMs |  |
 | `/set/data/ocr_min_confidence` | set | accepted | useOcr.setSuccessOcrMinConfidence |  |
@@ -561,7 +582,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
-## Notifications (core to UI, 92)
+## Notifications (core to UI, 93)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `tests/run_mapping.rs`).
 
@@ -657,13 +678,23 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `config_save_recovered` | `/run/config_save_recovered` | (receive only) |
 | `secret_store_failed` | `/run/secret_store_failed` | (receive only) |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | — |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 
-## Endpoints with no receiver in the UI (16)
+## Endpoints with no receiver in the UI (38)
 
 If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend`, and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
+- `/get/data/talk_ai_proxy_backend`
+- `/get/data/talk_ai_proxy_instructions`
+- `/get/data/talk_ai_proxy_local_url`
+- `/get/data/talk_ai_proxy_model`
+- `/get/data/talk_ai_proxy_names`
+- `/get/data/talk_ai_proxy_notice_ack`
+- `/get/data/talk_ai_proxy_options`
+- `/get/data/talk_ai_proxy_readiness`
+- `/get/data/talk_ai_proxy_transcript`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -677,19 +708,28 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/error_translation_speaker_vram_overflow`
 - `/run/initialization_complete`
 - `/run/message_output_error`
+- `/run/talk_ai_proxy_transcript`
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
+- `/set/data/talk_ai_proxy_backend`
+- `/set/data/talk_ai_proxy_clear_transcript`
+- `/set/data/talk_ai_proxy_instructions`
+- `/set/data/talk_ai_proxy_local_url`
+- `/set/data/talk_ai_proxy_model`
+- `/set/data/talk_ai_proxy_names`
+- `/set/data/talk_ai_proxy_notice_ack`
+- `/set/data/talk_ai_proxy_options`
+- `/set/data/talk_ai_proxy_resume`
+- `/set/data/talk_ai_proxy_stop_answer`
+- `/set/disable/talk_ai_proxy`
+- `/set/enable/talk_ai_proxy`
 
-## Routes only in the UI (65)
+## Routes only in the UI (60)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -699,7 +739,6 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
 - `/set/data/mic_vad_filter`
@@ -763,7 +802,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（542件: 取得 241、設定 135、削除 13、有効化 48、無効化 51、実行 54）
+## 要求（563件: 取得 250、設定 145、削除 13、有効化 49、無効化 52、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1147,6 +1186,27 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/talk_ai_end_turn` | 設定 | 可 | （受け取るだけ） |  |
 | `/set/enable/talk_ai` | 有効化 | 可 | useTalkAiSession.answer |  |
 | `/set/disable/talk_ai` | 無効化 | 可 | useTalkAiSession.answer |  |
+| `/get/data/talk_ai_proxy_names` | 取得 | 可 | — | ログで伏せる |
+| `/set/data/talk_ai_proxy_names` | 設定 | 可 | — | ログで伏せる |
+| `/get/data/talk_ai_proxy_options` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_options` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_instructions` | 取得 | 可 | — | ログで伏せる |
+| `/set/data/talk_ai_proxy_instructions` | 設定 | 可 | — | ログで伏せる |
+| `/get/data/talk_ai_proxy_backend` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_backend` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_model` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_model` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_local_url` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_local_url` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_notice_ack` | 取得 | 可 | — |  |
+| `/set/data/talk_ai_proxy_notice_ack` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_readiness` | 取得 | 可 | — |  |
+| `/set/enable/talk_ai_proxy` | 有効化 | 可 | — |  |
+| `/set/disable/talk_ai_proxy` | 無効化 | 可 | — |  |
+| `/set/data/talk_ai_proxy_stop_answer` | 設定 | 可 | — |  |
+| `/set/data/talk_ai_proxy_resume` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_transcript` | 取得 | 可 | — | ログで伏せる |
+| `/set/data/talk_ai_proxy_clear_transcript` | 設定 | 可 | — |  |
 | `/set/data/ocr_window_title` | 設定 | 可 | useOcr.setSuccessOcrWindowTitle |  |
 | `/set/data/ocr_poll_interval_ms` | 設定 | 可 | useOcr.setSuccessOcrPollIntervalMs |  |
 | `/set/data/ocr_min_confidence` | 設定 | 可 | useOcr.setSuccessOcrMinConfidence |  |
@@ -1312,7 +1372,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
-## 通知（中核からUIへ、92件）
+## 通知（中核からUIへ、93件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。
 
@@ -1408,13 +1468,23 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `config_save_recovered` | `/run/config_save_recovered` | （受け取るだけ） |
 | `secret_store_failed` | `/run/secret_store_failed` | （受け取るだけ） |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | — |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 
-## UIに受信先がないエンドポイント（16件）
+## UIに受信先がないエンドポイント（38件）
 
 200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
+- `/get/data/talk_ai_proxy_backend`
+- `/get/data/talk_ai_proxy_instructions`
+- `/get/data/talk_ai_proxy_local_url`
+- `/get/data/talk_ai_proxy_model`
+- `/get/data/talk_ai_proxy_names`
+- `/get/data/talk_ai_proxy_notice_ack`
+- `/get/data/talk_ai_proxy_options`
+- `/get/data/talk_ai_proxy_readiness`
+- `/get/data/talk_ai_proxy_transcript`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -1428,19 +1498,28 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/error_translation_speaker_vram_overflow`
 - `/run/initialization_complete`
 - `/run/message_output_error`
+- `/run/talk_ai_proxy_transcript`
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
+- `/set/data/talk_ai_proxy_backend`
+- `/set/data/talk_ai_proxy_clear_transcript`
+- `/set/data/talk_ai_proxy_instructions`
+- `/set/data/talk_ai_proxy_local_url`
+- `/set/data/talk_ai_proxy_model`
+- `/set/data/talk_ai_proxy_names`
+- `/set/data/talk_ai_proxy_notice_ack`
+- `/set/data/talk_ai_proxy_options`
+- `/set/data/talk_ai_proxy_resume`
+- `/set/data/talk_ai_proxy_stop_answer`
+- `/set/disable/talk_ai_proxy`
+- `/set/enable/talk_ai_proxy`
 
-## UIだけにあるルート（65件）
+## UIだけにあるルート（60件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -1450,7 +1529,6 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
 - `/set/data/mic_vad_filter`

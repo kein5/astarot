@@ -10,7 +10,8 @@ import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts"
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
 import { activeSwitchBlock } from "../../../../../logics/main/switchBlocks";
-import { featureSwitch } from "../../../../../logics/catalog/index.ts";
+import { FEATURE_SWITCHES, featureSwitch } from "../../../../../logics/catalog/index.ts";
+import type { FeatureSwitchId } from "../../../../../logics/catalog/index.ts";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady } from "@logics_common";
 import { useIsStartingUp } from "../../startupContext";
@@ -36,6 +37,15 @@ import { BlockedSwitchDialog } from "./BlockedSwitchDialog";
 import type { SwitchBlock } from "../../../../../logics/main/switchBlocks";
 
 type SvgComponent = ComponentType<SVGProps<SVGSVGElement>>;
+
+// The switches the voice controls turn (logics/voice/useVoiceControls.ts).
+type VoiceFeatureId = Extract<(typeof FEATURE_SWITCHES)[number], { readonly toggle: null }>["id"];
+// Each switch's icon (the catalog's switches, #1580): a switch added there does not compile until
+// it has one.
+const SWITCH_ICONS: Readonly<Record<FeatureSwitchId, SvgComponent>> = {
+    translation: TranslationSvg, transcription_send: MicSvg, transcription_receive: HeadphonesSvg, ocr: ChatTranscribeSvg,
+    tts: TtsSpeakerSvg, rvc: VoiceConversionSvg,
+};
 
 // A switch's state as the row draws it: on, and whether a change is on its way.
 export interface SwitchState {
@@ -63,12 +73,7 @@ export const MainFunctionSwitch = () => {
     // While starting, the switches have no state yet: placeholders, not "disconnected".
     const starting = useIsStartingUp();
 
-    const {
-        toggleTranslation, currentTranslationStatus,
-        toggleTranscriptionSend, currentTranscriptionSendStatus,
-        toggleTranscriptionReceive, currentTranscriptionReceiveStatus,
-        toggleOcrCapture, currentOcrCaptureStatus,
-    } = useMainFunction();
+    const { switches } = useMainFunction();
 
 
     // Text to speech and the voice changer: their state and presses are the logic's, the same for the
@@ -79,46 +84,25 @@ export const MainFunctionSwitch = () => {
     const captionStatus = (source: "mic" | "speaker") => { const key = captionSwitchStatus(realtime[source]); return key ? t(key) : null; };
     const captionStatusWords = CAPTION_SWITCH_STATUSES.map(key => t(key));
     const { blocks, prepare } = useSwitchBlocks();
-    const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
-    const switch_items: SwitchItem[] = [
-        {
-            switch_id: "translation",
-            label: t("main_page.translation"),
-            SvgComponent: TranslationSvg,
-            currentState: currentTranslationStatus,
-            toggleFunction: toggleTranslation,
-        },
-        {
-            switch_id: "transcription_send",
-            label: t("main_page.transcription_send"),
-            SvgComponent: MicSvg,
-            currentState: currentTranscriptionSendStatus,
-            toggleFunction: toggleTranscriptionSend,
-            statusText: captionStatus("mic"),
-            statusWords: captionStatusWords,
-        },
-        {
-            switch_id: "transcription_receive",
-            label: t("main_page.transcription_receive"),
-            SvgComponent: HeadphonesSvg,
-            currentState: currentTranscriptionReceiveStatus,
-            toggleFunction: toggleTranscriptionReceive,
-            statusText: captionStatus("speaker"),
-            statusWords: captionStatusWords,
-        },
-        {
-            switch_id: "ocr",
-            label: t("main_page.ocr"),
-            SvgComponent: ChatTranscribeSvg,
-            currentState: currentOcrCaptureStatus,
-            toggleFunction: toggleOcrCapture,
-        },
-        { switch_id: "tts", label: ttsName, SvgComponent: TtsSpeakerSvg, toggleFunction: voice.toggleTts, cancellable: true, disabled: !voice.tts.known,
-          statusText: voice.tts.serverStarting ? t("voice_ui.tts_server_starting") : null,
-          currentState: { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" } },
-        { switch_id: "rvc", label: rvcName, SvgComponent: VoiceConversionSvg, toggleFunction: voice.toggleRvc, cancellable: true, disabled: !voice.rvc.known,
-          currentState: { data: voice.rvc.on, state: voice.rvc.pending ? "pending" : "ok" } },
-    ];
+    // The voice switches are the voice controls', which a press may cancel.
+    const voiceRows: Readonly<Record<VoiceFeatureId, Pick<SwitchItem, "currentState" | "toggleFunction" | "cancellable" | "disabled" | "statusText">>> = {
+        tts: { toggleFunction: voice.toggleTts, cancellable: true, disabled: !voice.tts.known,
+            statusText: voice.tts.serverStarting ? t("voice_ui.tts_server_starting") : null,
+            currentState: { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" } },
+        rvc: { toggleFunction: voice.toggleRvc, cancellable: true, disabled: !voice.rvc.known,
+            currentState: { data: voice.rvc.on, state: voice.rvc.pending ? "pending" : "ok" } },
+    };
+    // The caption switches say how their captions start.
+    const captionRows: Partial<Record<FeatureSwitchId, Pick<SwitchItem, "statusText" | "statusWords">>> = {
+        transcription_send: { statusText: captionStatus("mic"), statusWords: captionStatusWords },
+        transcription_receive: { statusText: captionStatus("speaker"), statusWords: captionStatusWords },
+    };
+    // The rows in the catalog's order: a switch the core turns has its own state and press.
+    const switch_items: SwitchItem[] = FEATURE_SWITCHES.map(feature => ({
+        switch_id: feature.id, label: t(`main_page.${feature.id}`), SvgComponent: SWITCH_ICONS[feature.id],
+        ...(feature.toggle !== null ? { currentState: switches[feature.id].current, toggleFunction: switches[feature.id].toggle } : voiceRows[feature.id]),
+        ...captionRows[feature.id],
+    }));
     // The uses picked in settings choose the switches in sight (usagePresets.ts, #554). A switch
     // that is on, or on its way on or off, always stays: it can always be turned off. The others
     // are under 「ほかの機能」, which shows them all in their usual order; showing them is not
@@ -292,13 +276,23 @@ type SwitchContainerProps = {
 
 // The row is the label of the kit's switch at its end (D-19, decided on 2026-11-25): pressing
 // anywhere on it presses the switch, once. The switch is named as the row was (aria-label), and
-// the row's words are read only as that name, not once more beside it: they are aria-hidden, as
-// they were inside the row that was the switch. The icon rail has no room for the switch: there it
-// is visually hidden, still focused and pressed through the row, whose ring shows its focus.
+// the row's name and icon are read only as that name, not once more beside it: they are
+// aria-hidden, as they were inside the row that was the switch. The icon rail has no room for the
+// switch: there it is visually hidden, still focused and pressed through the row, whose ring shows
+// its focus.
+// The state line under the name is read as it is shown (#1366): it is in the page for screen
+// readers, a status that is told when its words change, with the switch's name before them, since
+// the words alone do not say which switch they are about. The switch is described by the words
+// alone, as the tooltip that shows them in the icon rail requires (DESIGN.md, Tooltip). The line
+// is there for every switch whatever its words, so that the first words it gets are told too; with
+// no words and no room to keep, it takes no room.
 export const SwitchContainer = ({ switchLabel, switch_id, children, currentState, toggleFunction, SvgComponent, cancellable = false, disabled = false, unavailable = false, starting = false, statusText = null, statusWords, unavailableText = null, blockedReason = null, inRow = false, lead = false, onBlockedPress }: SwitchContainerProps) => {
     const { currentIsMainPageCompactMode } = useIsMainPageCompactMode();
     const switchId = `main_switch_${switch_id}`;
     const reasonId = `${switchId}_reason`;
+    const statusId = `${switchId}_status`;
+    // Why it is held off, then its state: each read after the switch's name and state.
+    const describedBy = [blockedReason ? reasonId : null, statusText ? statusId : null].filter(Boolean).join(" ") || undefined;
     // A long name breaks before its short name in brackets, never in the middle of a word.
     const label = splitFeatureLabel(switchLabel);
     const active = !unavailable && currentState.data === true;
@@ -328,17 +322,24 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
     return (
         <Tooltip bare placement="right" title={tooltip}>
             <label htmlFor={switchId} className={getClassNames(styles.switch_container)} data-lead={(lead && currentIsMainPageCompactMode.data) || undefined}>
-                <div className={styles.label_wrapper} aria-hidden="true">
-                    {!inRow && <SvgComponent className={getClassNames(styles.switch_svg)} />}
-                    <p className={getClassNames(styles.switch_label)}>
+                <div className={styles.label_wrapper}>
+                    {!inRow && <SvgComponent aria-hidden="true" className={getClassNames(styles.switch_svg)} />}
+                    <p className={getClassNames(styles.switch_label)} aria-hidden="true">
                         {label.name}
                         {label.abbr && <span className={getClassNames(styles.switch_label_abbr)}
                             data-bracket={label.abbr.startsWith("（") || undefined}>{label.abbr}</span>}
                     </p>
-                    {(statusText || statusWords) && <span className={getClassNames(styles.switch_status)} role="status">
-                        {statusWords ? <StableWords align="start" words={statusWords} current={statusText ?? ""} /> : statusText}
-                    </span>}
-                    {blockedReason && <span id={reasonId} className={styles.visually_hidden}>{blockedReason}</span>}
+                    <span role="status" aria-atomic="true"
+                        className={statusText || statusWords ? getClassNames(styles.switch_status) : styles.visually_hidden}>
+                        {/* A no-break space: a plain one at the end of the hidden name is dropped by the
+                            layout, which the browser reads the words from. */}
+                        {statusText && <span className={styles.visually_hidden}>{`${switchLabel}:\u00a0`}</span>}
+                        <span id={statusId}>
+                            {statusWords ? <StableWords align="start" words={statusWords} current={statusText ?? ""} /> : statusText}
+                        </span>
+                    </span>
+                    {/* Read only as the switch's description. */}
+                    {blockedReason && <span id={reasonId} className={styles.visually_hidden} aria-hidden="true">{blockedReason}</span>}
                     {children}
                 </div>
 
@@ -350,7 +351,7 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
                         aria-label={unavailable && unavailableText ? `${switchLabel}: ${unavailableText}` : switchLabel}
                         aria-busy={pending} aria-disabled={blocked && !explains}
                         aria-haspopup={explains ? "dialog" : undefined}
-                        aria-describedby={blockedReason ? reasonId : undefined}
+                        aria-describedby={describedBy}
                         // Greyed out as the kit draws a switch that cannot be used, still in the tab order.
                         data-disabled={greyed ? "" : undefined}
                         // While the engine starts, a flat block of the switch's size (MainPage.css.ts).

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { componentNamed, findIn, hooks, kitStandIns, loadModule, find, setRef, stubGlobals } from "../test/hookHarness.ts";
+import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 import * as endpointPrivacy from "./endpointPrivacy.ts";
 import * as languageNames from "./languageNames.ts";
@@ -36,7 +37,7 @@ async function fixture(context: TestContext, kind: Kind, openerState: OpenerStat
         close() { this.open = false; order.push("close"); } };
     const dialogHooks = await loadModule(new URL("./useConsentDialog.ts", import.meta.url), runtime);
     const downloads = { catalog: { models: [{ ...entry, target: kind === "ocr" ? "ocr" : "rvc" }],
-        catalog_version: "reviewed-catalog" }, state: { jobs: {} }, hardware: {}, ensureHardware: () => {}, send: (endpoint: string, data?: unknown) => {
+        catalog_version: "reviewed-catalog" }, state: { jobs: {} }, hardware: {}, ensureHardware: () => {}, send: async (endpoint: string, data?: unknown) => {
         calls.push([endpoint, data]);
         if (endpoint.startsWith("/run/")) order.push("request");
     } };
@@ -76,7 +77,7 @@ async function fixture(context: TestContext, kind: Kind, openerState: OpenerStat
         "../_components/compute_device/ComputeDevice": {}, "../_components/setup_section/SetupSection": {}, "../_components/advanced_section/AdvancedSection": {},
         "../_components/description/Description": {}, "../_components/custom_model_link/CustomModelLink": {},
         "../_components/credential_pair/CredentialPair": {}, "../_components/lead/Lead": {},
-        "../_components/download_models/LegacyModelDownloadDialog": {}, "../shared_items/SharedItems": {},
+        "../_components/download_models/TranslationModelReviewDialog": {}, "../shared_items/SharedItems": {},
         "../../advanced_settings/ModelDownloads": { ModelDownloads: () => null },
         "../custom_model_link/CustomModelLink": { CustomModelLink: () => null },
         "../../../../../../logics/main/setupNeeds": { translationDownloadable: () => null },
@@ -98,7 +99,9 @@ async function fixture(context: TestContext, kind: Kind, openerState: OpenerStat
         ocr: ["ocr/OcrModels.tsx", "OcrModels"], nllb: ["translation/Translation.tsx", "CTranslate2LicenseDialog"] };
     const [path, name] = paths[kind];
     // The component named for this kind; the props below are the ones for that kind.
-    const Component = componentNamed(await loadModule(new URL(path, boxes), runtime, imports), name);
+    // The catalogs' pages with the cards and the review they share (catalogCard.tsx).
+    const load = kind === "nllb" ? loadModule : loadCatalogPage;
+    const Component = componentNamed(await load(new URL(path, boxes), runtime, imports), name);
     // The catalog tells its caller which download the user started (#1015).
     const started: string[] = [];
     const props = kind === "catalog" ? { targets: ["rvc"], onStart: (id: string) => started.push(id) } : kind === "ocr"

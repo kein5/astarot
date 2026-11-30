@@ -48,7 +48,7 @@ use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
 use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: Setting<Value> = keys::VOICE_SETTINGS;
+const SETTINGS_KEY: Setting<VoiceSettings> = keys::VOICE_SETTINGS;
 const DIRECT_KEY: Setting<Value> = keys::DIRECT_VOICE_SETTINGS;
 /// The notice that the Linux virtual microphone has a new name (ADR-014, 2.8).
 const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDING;
@@ -231,16 +231,16 @@ impl Voice {
         let windows = env.platform == Platform::Windows;
         let linux = env.platform == Platform::Linux;
         let tts_platform = if windows { tts_settings::Platform::Windows } else { tts_settings::Platform::Other };
-        let mut saved = config.read_json(SETTINGS_KEY);
-        if saved["routing"] == "managed" && !linux {
+        let mut saved = config.read(SETTINGS_KEY);
+        if saved.routing == "managed" && !linux {
             // Carried over from Linux. No such route exists here, and its mute could never be
             // confirmed, so the setting could not be left afterwards.
-            saved["routing"] = json!("external");
-            saved["mode"] = json!("off");
-            saved["mic_mode"] = json!("off");
-            let _ = config.write_json(SETTINGS_KEY, saved.clone());
+            saved.routing = "external".into();
+            saved.mode = "off".into();
+            saved.mic_mode = "off".into();
+            let _ = config.write(SETTINGS_KEY, saved.clone());
         }
-        let settings = VoiceSettings::from_value_on(&saved, tts_platform).unwrap_or_default();
+        let settings = VoiceSettings::from_value_on(&saved.to_value(), tts_platform).unwrap_or_default();
         // The settings load moved a saved Seed-VC engine to RVC (`voice_settings::load_direct`).
         // Only a conversion the user had chosen is worth a word: Seed-VC was also Python's default.
         let started_direct = config.saved_at_start(DIRECT_KEY);
@@ -374,6 +374,7 @@ impl Voice {
                 Arc::new(move || platform.nvidia_driver())
             },
             worker: platform.rvc_worker(&app_dir),
+            voicevox_worker: platform.voicevox_worker(&app_dir),
             free_space: Arc::new(|path: &Path| astarot_ops::downloads::free_space(path).ok()),
             entries: platform.runtime_entries(),
             loaded: {
@@ -980,7 +981,7 @@ impl Voice {
             return refused(409, error.code());
         }
         self.apply_direct_policy(&settings);
-        let _ = core.config().write_json(SETTINGS_KEY, settings.to_value());
+        let _ = core.config().write(SETTINGS_KEY, settings.clone());
         self.bus.configure(settings);
         ok(core.config().read_json(SETTINGS_KEY))
     }
@@ -1005,6 +1006,57 @@ impl Voice {
     /// #1497 ★5).
     pub(crate) fn muted(&self) -> bool {
         self.route.status().requested_muted || self.bus.status().muted
+    }
+
+    /// Whether speech is on: proxy conversation answers through it (#1563).
+    pub(crate) fn speech_on(&self) -> bool {
+        let status = self.bus.status();
+        status.tts_enabled && !status.closed && status.mode != "off"
+    }
+
+    /// The output speech plays into: the device on Windows, empty for the managed route.
+    pub(crate) fn speech_output(&self) -> String {
+        if self.windows { self.bus.settings().output_device.clone() } else { String::new() }
+    }
+
+    /// Whether speech goes into the virtual microphone, where others hear it: a virtual cable on
+    /// Windows, the managed route elsewhere.
+    pub(crate) fn speaks_into_virtual_mic(&self) -> bool {
+        if self.windows {
+            let output = self.bus.settings().output_device.clone();
+            astarot_audio_routing::naming::is_virtual_cable(&output) || astarot_audio_routing::graph::is_virtual_name(&output)
+        } else {
+            self.route.status().managed
+        }
+    }
+
+    /// Speaks a proxy answer as typed chat is spoken, in either speech mode: the answer is the
+    /// text to say whether speech says the original or the translation. Whether it was queued.
+    pub(crate) fn speak_proxy_answer(&self, id: String, text: &str, japanese: bool) -> bool {
+        let language = if japanese { "ja" } else { "en" };
+        let event = astarot_tts::SpeechMessageEvent {
+            translated_text: Some(text.to_owned()),
+            source_language: Some(language.into()),
+            target_language: Some(language.into()),
+            ..astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, text)
+        };
+        self.bus.publish(event, None, None)
+    }
+
+    /// What speech has done so far, for proxy conversation to tell when its answer ended.
+    pub(crate) fn speech_counts(&self) -> SpeechCounts {
+        let status = self.bus.status();
+        SpeechCounts {
+            completed: status.completed,
+            others: status.cancelled + status.errors + status.dropped,
+            active: status.active,
+            queued: status.queued,
+        }
+    }
+
+    /// Stops typed chat's speech, where proxy answers play.
+    pub(crate) fn cancel_chat_speech(&self) {
+        self.bus.cancel_source(&astarot_tts::Source::Chat);
     }
 
     fn mute(&self, core: &Core) -> Reply {
@@ -1314,6 +1366,23 @@ fn targets_of(destinations: &Value) -> Vec<TranslationTarget> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Speech's counts, as [`Voice::speech_counts`] reads them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SpeechCounts {
+    pub(crate) completed: u64,
+    /// Cancelled, failed and dropped.
+    pub(crate) others: u64,
+    pub(crate) active: bool,
+    pub(crate) queued: usize,
+}
+
+impl SpeechCounts {
+    /// Messages that ended one way or another.
+    pub(crate) fn settled(&self) -> u64 {
+        self.completed + self.others
+    }
 }
 
 /// What a microphone final carries for speech from its arrival (`update.voice_snapshot`).
