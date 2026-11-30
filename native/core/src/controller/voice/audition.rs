@@ -305,7 +305,7 @@ impl Audition {
             }
             if let Some(previous) = state.current.take() {
                 // Its thread records its end under its own run, which is no longer current.
-                previous.token.cancel_with(REPLACED);
+                previous.token.cancel_reported(REPLACED);
             }
             state.run += 1;
             state.current = Some(Running { run: state.run, token: token.clone(), label, stage: stage.clone(), finished: finished.clone() });
@@ -334,7 +334,7 @@ impl Audition {
     fn ended(&self, run: u64, token: &CancelToken, result: Result<(), String>) {
         let (outcome, code) = match result {
             Ok(()) => ("completed", None),
-            Err(_) if token.is_set() && matches!(token.reason().as_str(), "cancelled" | REPLACED) => ("stopped", None),
+            Err(_) if token.is_set() && matches!(token.reason().code(), "cancelled" | REPLACED) => ("stopped", None),
             Err(code) => ("failed", Some(code)),
         };
         let mut state = self.state.lock().unwrap();
@@ -356,7 +356,7 @@ impl Timer {
         let flag = stopped.clone();
         let _ = thread::Builder::new().name("astarot-audition-timeout".into()).spawn(move || {
             if !flag.wait(Some(timeout)) {
-                token.cancel_with("voice_audition_timeout");
+                token.cancel_reported("voice_audition_timeout");
             }
         });
         Self(stopped)

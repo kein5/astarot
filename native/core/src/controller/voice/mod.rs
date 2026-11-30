@@ -296,8 +296,8 @@ impl Voice {
         options.enabled = false;
         let servers = weak.clone();
         options.resolve_server = Some(Arc::new(move |role: &str| {
-            let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new("speech_server_not_ready")))?;
-            core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new("speech_server_not_ready")))
+            let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))?;
+            core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))
         }));
         let monitor_platform = platform.clone();
         options.monitor_factory = Some(Arc::new(move |request: MonitorRequest| -> Result<Arc<dyn Monitor>, TtsError> {
@@ -1803,7 +1803,7 @@ mod tests {
         owners.heard(&registry, Profile::Japanese, None);
         for token in &tokens {
             assert!(token.wait(Duration::from_secs(2)), "the server's end did not reach the request");
-            assert_eq!(token.reason(), "server_unavailable");
+            assert_eq!(token.reason().code(), "server_unavailable");
         }
         assert!(owner.join(Duration::from_secs(2)), "the run's waiter is left behind");
         assert!(registry.owned(&address).is_none() && registry.external_count() == 0);
