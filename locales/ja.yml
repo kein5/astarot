@@ -675,10 +675,20 @@ config_page:
             label: "リアルタイム字幕のマイク"
             desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのマイクではなく、「音声認識（ASR）」の「リアルタイム字幕」で選んだマイクを聞きます。"
             action: "マイクを変更"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "音声認識が聞くマイク: {{device}}"
+            default: "システムの既定の入力"
+            missing: "選んだマイク（接続されていません）"
+            unset: "まだ選んでいません"
         realtime_speaker_pointer:
             label: "リアルタイム字幕の聞き取り"
             desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのスピーカーではなく、「音声認識（ASR）」の「リアルタイム字幕」で選んだ出力先の音を聞きます。"
             action: "出力先を変更"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "音声認識が聞く出力先: {{device}}"
+            default: "システムの既定の出力"
+            missing: "選んだ出力先（接続されていません）"
+            unset: "まだ選んでいません"
         mute_sync_action: "ミュート同期を設定"
         check_volume: "音量チェック"
         label_auto_select: "自動選択"
