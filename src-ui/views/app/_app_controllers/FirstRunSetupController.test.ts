@@ -17,9 +17,12 @@ import * as licenseLogic from "../../../logics/configs/ctranslate2License.ts";
 import * as warningLogic from "../../../logics/voice/modelHardwareWarning.ts";
 import * as runsLogic from "../../../logics/setup/setupRuns.ts";
 import * as usesLogic from "../../../logics/setup/setupUses.ts";
+import { CORE_MODEL_KINDS } from "../../../logics/test/coreAnswers.ts";
 
 const CATALOG = {
     catalog_version: "2026-11-16.3",
+    // The kinds the core sends (#1579): which models are voices of text to speech.
+    kinds: CORE_MODEL_KINDS,
     models: [
         { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", provider: "Reazon Research / sakasegawa",
             license: "Apache-2.0", licenses: ["https://example.invalid/card"], total_bytes: 660910656,

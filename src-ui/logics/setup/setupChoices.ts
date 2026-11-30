@@ -2,19 +2,18 @@
 // and text to speech. Each is chosen on its own, or not installed at all, so a user who wants only
 // one feature prepares only that one. A step offers one file per model (the one speech.cpp fetches
 // for its name, or the one with a recommendation), the recommended model first.
-import { catalogFamilies, firstVariant } from "../voice/modelCatalog";
+import { catalogFamilies, firstVariant, kindsOf, speechKinds } from "../voice/modelCatalog";
 import type { SetupCatalog, SetupEntry, SetupSources } from "./firstRunSetup.ts";
 import type { SwitchBlockId } from "../main/switchBlocks";
-import { SPEECH_KINDS } from "../catalog/index.ts";
 
 // The choice that installs nothing for a feature.
 export const SKIP = "skip";
 
 export type SetupFeature = "recognition" | "translation" | "speech";
 
-// The text-to-speech models the setup offers, by the speech server's profile they go to (the
-// catalog, logics/catalog/modelKinds.ts).
-export const SPEECH_TARGETS = SPEECH_KINDS;
+// The text-to-speech models the setup offers, by the speech server's profile they go to: the voices
+// among the kinds the core sent with the catalog (#1579), none before it came.
+export const speechTargets = (catalog: SetupCatalog): string[] => speechKinds(kindsOf(catalog));
 
 // The UI language's primary subtag ("ja-JP" → "ja").
 const primary = (language: unknown): string => typeof language === "string" ? language.split(/[-_]/)[0].toLowerCase() : "";

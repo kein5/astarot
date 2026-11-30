@@ -24,13 +24,15 @@ import type { SetupSources } from "../../../logics/setup/firstRunSetup.ts";
 import type { RecognitionState, RunView, SetupEntry, SetupStep } from "../../../logics/setup/firstRunSetup.ts";
 import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationOffer } from "../../../logics/setup/translationSetup.ts";
 import type { TranslationOffer } from "../../../logics/setup/translationSetup.ts";
-import { SKIP, SPEECH_TARGETS, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, switchesToLead } from "../../../logics/setup/setupChoices.ts";
+import { SKIP, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, speechTargets, switchesToLead } from "../../../logics/setup/setupChoices.ts";
 import { useSetupLeads } from "../../../logics/setup/useSetupLeads";
 import type { FeatureView, SetupFeature } from "../../../logics/setup/setupChoices.ts";
 import { canStart, restrictionsOf } from "../../../logics/voice/modelRestrictions";
 import { familyLabel } from "../../../logics/voice/modelCatalog";
 import { hardwareWarning, translationDeviceMode } from "../../../logics/voice/modelHardwareWarning";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
+import { isSpeechServerProfile } from "../../../logics/catalog/index.ts";
+import type { SpeechServerProfile } from "../../../logics/catalog/index.ts";
 import { ACTIVE, UNDER_WAY } from "../../../logics/setup/setupRuns.ts";
 import type { ModelRun, SetupRun } from "../../../logics/setup/setupRuns.ts";
 import { useModelRunner, useRunner, useSetupRuns } from "../../../logics/setup/useSetupRuns.ts";
@@ -182,9 +184,14 @@ export const FirstRunSetupController = () => {
     // The text to speech (#955): a model for the Japanese or the other languages' voice, downloaded
     // and written into its speech server profile, as the recognition's model is into its own.
     const { settings: speechServers } = useSpeechServers();
-    const speechReadyBefore = SPEECH_TARGETS.some(target => typeof speechServers?.profiles?.[target]?.model === "string" && speechServers.profiles[target].model.trim() !== "");
+    // The voices the core sent with the catalog (#1579), each the speech server profile of its name.
+    const voices = speechTargets(downloads.catalog);
+    const speechReadyBefore = voices.some(target => {
+        const model = isSpeechServerProfile(target) ? speechServers?.profiles?.[target]?.model : undefined;
+        return typeof model === "string" && model.trim() !== "";
+    });
     const recommendedVoice = recommendedSpeech(downloads.catalog, language);
-    const speechChoices = modelChoices(downloads.catalog, SPEECH_TARGETS, recommendedVoice?.id);
+    const speechChoices = modelChoices(downloads.catalog, voices, recommendedVoice?.id);
     const [speechPicked, setSpeechChoice] = useState<string | null>(null);
     // "Do not install" unless the silent use is chosen (#1572): it speaks by text to speech, so the
     // recommended model is chosen, when the PC is not known to lack the GPU it needs. Its download
@@ -195,7 +202,7 @@ export const FirstRunSetupController = () => {
     const speechEntry = chosenEntry(speechChoices, speechChoice);
     const speechOffered = speechRun?.offer ?? (speechEntry
         ? { weight: speechEntry.id, name: speechEntry.name, entry: speechEntry, switches: false, restrictions: restrictionsOf(speechEntry) } : null);
-    const speechTarget: (typeof SPEECH_TARGETS)[number] = speechOffered?.entry?.target === "multilingual" ? "multilingual" : "japanese";
+    const speechTarget: SpeechServerProfile = speechOffered?.entry?.target === "multilingual" ? "multilingual" : "japanese";
     const speechJob = speechRun?.offer.entry ? downloads.state.jobs[speechRun.offer.entry.id] : undefined;
     const speechDone = !!speechRun && speechJob?.phase === "applied" && !!speechJob.job_id && speechRun.applied.includes(speechJob.job_id);
     useModelRunner({ run: speechRun, setRun: setSpeechRun, ready: speechDone, modelReady: false, downloads,
