@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-11-30T10:18:52Z",
-  "commit": "953af2e442f7f936372ca751972e87208c5c9d83",
-  "workflow_run_id": 46361935572,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46361935572",
+  "updated_at": "2026-11-30T11:44:11Z",
+  "commit": "7d53c501f181dc67591b2d3ff1429514745cc7fc",
+  "workflow_run_id": 46370064595,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46370064595",
   "ui": {
     "lines": {
-      "covered": 16671,
-      "total": 17449,
-      "pct": 95.54
+      "covered": 16772,
+      "total": 17553,
+      "pct": 95.55
     },
     "unit": {
       "passed": true,
-      "files": 179,
-      "tests": 1724,
+      "files": 180,
+      "tests": 1731,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 204,
-      "tests": 1549,
+      "files": 206,
+      "tests": 1565,
       "failed": 0
     },
     "other": {
@@ -29,24 +29,24 @@
     }
   },
   "rust_coverage": {
-    "covered": 55023,
-    "count": 67790,
-    "pct": 81.17,
+    "covered": 55954,
+    "count": 68741,
+    "pct": 81.4,
     "measured_crates": 21
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "core-integration (windows-latest)": "success",
-      "rust-coverage": "success",
-      "core-integration (ubuntu-latest)": "success",
       "headless (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
       "headless (ubuntu-latest)": "success",
-      "integration (ubuntu-latest)": "success",
-      "crates (windows-latest)": "success"
+      "integration (windows-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "crates (windows-latest)": "success",
+      "crates (ubuntu-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "rust-coverage": "success",
+      "integration (ubuntu-latest)": "success"
     },
     "src_tauri_passed": null,
     "reasons": []
