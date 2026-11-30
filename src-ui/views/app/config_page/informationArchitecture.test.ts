@@ -211,7 +211,7 @@ test("the design and hotkeys pages keep a first start's settings in sight and fo
     // Every hotkey still has its row: stop and mute in sight, the others in the fold.
     for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
         "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc",
-        "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]) assert.match(source, new RegExp(`"${id}"`), id);
+        "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]) assert.match(source, new RegExp(`"${id}"`), id);
 });
 
 test("each fold's line has its words in both languages", () => {

@@ -22,14 +22,19 @@ const isPlatformNote = (platform: string | null): platform is PlatformNote =>
 
 // Talk AI's (#1501): set once, as the toggles are; none starts a conversation.
 const TALK_AI_HOTKEYS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"];
+// A proxy session's Resume (#1565, decided in PR #1644 ★1 (b)): its row is there, and its key
+// bound, only while the proxy conversation's experimental feature is on, as the saved phrases' are.
+const PROXY_HOTKEYS = ["talk_ai_resume"];
 const ADVANCED_HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
     "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc", ...TALK_AI_HOTKEYS];
 
 export const Hotkeys = () => {
     const { t } = useI18n();
     const { currentHotkeys } = useHotkeys();
-    const assigned = ADVANCED_HOTKEYS.filter(id => !!currentHotkeys.data?.[id]?.length).length;
     const savedPhrasesOn = useExperimentalFeature("saved_phrases");
+    const proxyOn = useExperimentalFeature("talk_ai_proxy");
+    const counted = proxyOn ? [...ADVANCED_HOTKEYS, ...PROXY_HOTKEYS] : ADVANCED_HOTKEYS;
+    const assigned = counted.filter(id => !!currentHotkeys.data?.[id]?.length).length;
     // The hotkeys wait while this page is shown, so a key pressed to record it does not act. In a
     // page of the main window they wait while the settings are open; in the settings window
     // (#1236) the main window, which runs them, pauses them until this page goes.
@@ -122,6 +127,7 @@ const QuickChatHotkeyContainer = () => {
 const TalkAiHotkeysContainer = () => {
     const { t } = useI18n();
     const { currentHotkeys, setHotkeys } = useHotkeys();
+    const proxyOn = useExperimentalFeature("talk_ai_proxy");
     return (
         <div className={styles.container} data-hotkeys-group="talk_ai">
             <SectionLabelComponent sub label={t("config_page.hotkeys.talk_ai_section_label")} desc={t("config_page.hotkeys.talk_ai_section_desc")} />
@@ -131,6 +137,8 @@ const TalkAiHotkeysContainer = () => {
                 value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />
             <HotkeysEntryContainer label={t("config_page.hotkeys.talk_ai_end_turn.label")} hotkey_id="talk_ai_end_turn"
                 value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />
+            {proxyOn && <HotkeysEntryContainer label={t("config_page.hotkeys.talk_ai_resume.label")} hotkey_id="talk_ai_resume"
+                value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />}
         </div>
     );
 };

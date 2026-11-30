@@ -386,6 +386,8 @@ export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys, update: up
     talk_ai_stop: null,
     talk_ai_interrupt: null,
     talk_ai_end_turn: null,
+    // A proxy session's Resume (#1565, decided in PR #1644 ★1 (b)).
+    talk_ai_resume: null,
     // The saved phrases' slots (#445, logics/savedPhrases/savedPhrases.ts).
     saved_phrase_1: null,
     saved_phrase_2: null,

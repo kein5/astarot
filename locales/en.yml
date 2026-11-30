@@ -1347,6 +1347,9 @@ config_page:
             label: "Stop the Talk AI answer"
         talk_ai_end_turn:
             label: "Done speaking (vLLM-Omni)"
+        # A proxy session's Resume, while it holds back or its limit paused it (#1565).
+        talk_ai_resume:
+            label: "Resume the proxy conversation"
         # The keys of the saved phrases are on their page (#445); this row leads there.
         saved_phrases_pointer:
             label: "Saved phrases"
