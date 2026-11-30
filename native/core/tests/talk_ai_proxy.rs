@@ -327,3 +327,79 @@ fn turning_the_feature_off_ends_the_open_session() {
     assert_eq!(status()["error"], "talk_proxy_listening_failed");
     ui.stop();
 }
+
+/// The avatar parameter `ASTAROT/Proxy` the OSC link sent to `socket` within `wait`, if any.
+fn proxy_parameter(socket: &std::net::UdpSocket, wait: Duration) -> Option<bool> {
+    use astarot_adapters::osc::{OscArg, decode_packet};
+    socket.set_read_timeout(Some(wait)).unwrap();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let (size, _) = socket.recv_from(&mut buffer).ok()?;
+        for message in decode_packet(&buffer[..size]).unwrap() {
+            if let ("/avatar/parameters/ASTAROT/Proxy", Some(OscArg::Bool(on))) = (message.address.as_str(), message.args.first()) {
+                return Some(*on);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_avatar_shows_the_proxy_while_it_is_on() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let voice = FakeVoice::new();
+    let tts = FakeTts::speechcpp(0.3);
+    // VRChat's OSC port, on a loopback address of its own.
+    let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "OSC_IP_ADDRESS": "127.0.0.2",
+        "OSC_PORT": vrchat.local_addr().unwrap().port(),
+        "REALTIME_ASR_SETTINGS": {
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+        },
+        "TALK_AI_PROXY_NAMES": ["けい"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let (open_osc, opened) = common::fake_osc::factory(false);
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    setup.services.adapters.osc = open_osc;
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    let consent = || json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(true), "the badge shows while the proxy is on");
+    // A new avatar starts from its defaults: the badge goes again.
+    opened.last().vrchat_sends("/avatar/change", Vec::new());
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(true), "sent again after the avatar changed");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(false), "cleared once when it ends");
+    eventually("the session ends", || status()["phase"] == "idle");
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(500)), None, "cleared only once");
+
+    // With the option off, nothing is sent; the proxy works the same.
+    ui.ok("/set/data/talk_ai_proxy_options", Some(json!({ "avatar_parameter": false })));
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(1500)), None);
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    ui.stop();
+}

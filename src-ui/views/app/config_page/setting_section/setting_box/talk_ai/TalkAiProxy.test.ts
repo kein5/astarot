@@ -125,7 +125,9 @@ test("the limits are folded with the values in use, and a change sends only its 
     const fold = page.tree().find(node => node.type === "advanced");
     assert.equal(fold?.props.status, "talk_ai.proxy.summary");
     const rows = nodesIn(fold).filter(node => node.type === "row");
-    assert.equal(rows.length, 6);
+    assert.equal(rows.length, 7);
+    // #1566: the avatar's badge is on unless turned off.
+    assert.equal(find(rows[6], node => node.type === kitStandIns.Switch)?.props.checked, true);
     const chatbox = find(rows[5], node => node.type === kitStandIns.Switch);
     chatbox?.props.onCheckedChange(true);
     assert.ok(page.asked.includes(JSON.stringify({ chatbox: true })));

@@ -65,6 +65,8 @@ test("the options keep the core's defaults for anything missing, and a saved val
     assert.deepEqual(readOptions(null), DEFAULT_OPTIONS);
     assert.deepEqual(readOptions({ per_minute: 4, chatbox: true, quiet_greeting: "yes", auto_stop_minutes: 1.5 }),
         { ...DEFAULT_OPTIONS, per_minute: 4, chatbox: true });
+    assert.equal(readOptions({ avatar_parameter: false }).avatar_parameter, false);
+    assert.equal(DEFAULT_OPTIONS.avatar_parameter, true);
     assert.deepEqual(choicesOf("auto_stop_minutes", 60), [0, 15, 30, 60, 120, 240]);
     assert.deepEqual(choicesOf("resume_seconds", 45), [10, 20, 30, 45, 60, 120]);
 });

@@ -51,7 +51,7 @@
 | `TALK_AI_PROXY_BACKEND` | str、独自の検証 | `"openai"` | 2秒後にまとめて |
 | `TALK_AI_PROXY_MODEL` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_PROXY_LOCAL_URL` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて |
-| `TALK_AI_PROXY_OPTIONS` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて |
+| `TALK_AI_PROXY_OPTIONS` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false, "avatar_parameter": true}` | 2秒後にまとめて |
 | `TALK_AI_PROXY_NOTICE_ACK` | int（0〜1_000） | `0` | 2秒後にまとめて |
 | `USAGE_PRESETS` | 検証 `usage_presets` | `["basic"]` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |

@@ -26,7 +26,11 @@ export const TalkAiProxyDialog = ({ readiness, onClose }: { readiness: ProxyRead
     const firstRun = !readiness.noticeAcknowledged;
     const [checked, setChecked] = useState<readonly string[]>([]);
     const ready = !firstRun || FIRST_RUN_CHECKS.every(check => checked.includes(check));
-    const chatbox = readOptions(currentTalkAiProxyOptions.data).chatbox;
+    const { chatbox, avatar_parameter: avatar } = readOptions(currentTalkAiProxyOptions.data);
+    // How the people around are told (★1 (a)): the spoken notice, the chatbox prefix when that is on,
+    // and the avatar's badge when that is on (#1566).
+    const told = t(chatbox ? "talk_ai.proxy.consent.disclosure_chatbox" : "talk_ai.proxy.consent.disclosure_value");
+    const disclosure = avatar ? t("talk_ai.proxy.consent.disclosure_avatar", { told }) : told;
     const toggle = (check: string, on: boolean) => setChecked(list => on ? [...list, check] : list.filter(item => item !== check));
     const cancel = () => { close(); onClose(); };
     const agree = async () => {
@@ -50,7 +54,7 @@ export const TalkAiProxyDialog = ({ readiness, onClose }: { readiness: ProxyRead
                     <dd><code className={dialogStyles.path}>{readiness.destination}</code></dd></div>
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.proxy.consent.answer")}</dt><dd>{t("talk_ai.proxy.consent.answer_value")}</dd></div>
                 <div className={dialogStyles.fact} data-fact="disclosure"><dt>{t("talk_ai.proxy.consent.disclosure")}</dt>
-                    <dd>{t(chatbox ? "talk_ai.proxy.consent.disclosure_chatbox" : "talk_ai.proxy.consent.disclosure_value")}</dd></div>
+                    <dd>{disclosure}</dd></div>
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.proxy.consent.records")}</dt><dd>{t("talk_ai.proxy.consent.records_value")}</dd></div>
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.proxy.consent.stop")}</dt><dd>{t("talk_ai.proxy.consent.stop_value")}</dd></div>
             </dl>

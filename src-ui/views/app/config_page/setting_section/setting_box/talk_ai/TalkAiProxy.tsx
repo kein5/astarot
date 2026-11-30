@@ -189,8 +189,8 @@ const choiceWords = (t: TFunction, name: NumberOption, value: number): string =>
     return t("talk_ai.proxy.count_value", { count: value });
 };
 
-// The limits (★5 (a), ★10 (a)) and the two options (★1 (a), ★4 (a)), set once to taste: folded,
-// with the values in use on the fold's line.
+// The limits (★5 (a), ★10 (a)) and the options (★1 (a), ★4 (a)): the quiet greeting, the chatbox
+// and the avatar's badge (#1566). Set once to taste: folded, with the values in use on the fold's line.
 const Limits = ({ locked }: { locked: boolean }) => {
     const { t } = useI18n();
     const { currentTalkAiProxyOptions, setTalkAiProxyOptions } = useTalkAi();
@@ -203,7 +203,7 @@ const Limits = ({ locked }: { locked: boolean }) => {
             {choicesOf(name, options[name]).map(value => <SelectOption key={value} value={String(value)}>{choiceWords(t, name, value)}</SelectOption>)}
         </Select>
     </FormRow>;
-    const switchRow = (name: "quiet_greeting" | "chatbox") => <FormRow key={name} label={t(`talk_ai.proxy.${name}.label`)} description={t(`talk_ai.proxy.${name}.desc`)}>
+    const switchRow = (name: "quiet_greeting" | "chatbox" | "avatar_parameter") => <FormRow key={name} label={t(`talk_ai.proxy.${name}.label`)} description={t(`talk_ai.proxy.${name}.desc`)}>
         <Switch checked={options[name]} disabled={busy} aria-label={t(`talk_ai.proxy.${name}.label`)} onCheckedChange={on => change({ [name]: on })} />
     </FormRow>;
     const summary = t("talk_ai.proxy.summary", {
@@ -214,7 +214,7 @@ const Limits = ({ locked }: { locked: boolean }) => {
     return <div data-setting-id="talk_ai_proxy_limits">
         <AdvancedSection status={summary}>
             {(["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop_minutes"] as const).map(numberRow)}
-            {(["quiet_greeting", "chatbox"] as const).map(switchRow)}
+            {(["quiet_greeting", "chatbox", "avatar_parameter"] as const).map(switchRow)}
         </AdvancedSection>
     </div>;
 };

@@ -154,10 +154,12 @@ export interface ProxyOptions {
     auto_stop_minutes: number;
     quiet_greeting: boolean;
     chatbox: boolean;
+    // Set the avatar parameter ASTAROT/Proxy while a session is open (#1566).
+    avatar_parameter: boolean;
 }
 
 export const DEFAULT_OPTIONS: ProxyOptions = Object.freeze({
-    resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false,
+    resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false, avatar_parameter: true,
 });
 
 export const readOptions = (value: unknown): ProxyOptions => {
@@ -173,6 +175,7 @@ export const readOptions = (value: unknown): ProxyOptions => {
         auto_stop_minutes: number("auto_stop_minutes"),
         quiet_greeting: given.quiet_greeting === true,
         chatbox: given.chatbox === true,
+        avatar_parameter: given.avatar_parameter !== false,
     };
 };
 

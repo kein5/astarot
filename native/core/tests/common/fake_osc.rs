@@ -100,6 +100,10 @@ impl Osc for FakeOsc {
         self.sender.lock().unwrap().2.send_typing(typing)
     }
 
+    fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()> {
+        self.sender.lock().unwrap().2.send_parameter(address, value)
+    }
+
     fn send_message(&self, text: &str, notification: bool, current: Option<&dyn Fn() -> bool>) -> io::Result<bool> {
         self.sender.lock().unwrap().2.send_message(text, notification, current)
     }

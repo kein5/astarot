@@ -3581,6 +3581,9 @@ talk_ai:
         chatbox:
             label: "答えをチャットボックスにも送る"
             desc: "答えを「[AI Proxy]」のあとに付けて、VRChatのチャットボックスにも送ります。"
+        avatar_parameter:
+            label: "アバターにも示す"
+            desc: "代理会話の間、アバターのパラメーターASTAROT/Proxyをオンにします。それを表示するように作ったアバターなら、AIが代わりに答えていることを周りの人に示せます。代理会話を終えるとオフに戻します。このパラメーターを持たないアバターは変わりません。"
         transcript:
             title: "代理会話の記録"
             desc: "代理が聞いたことと答えたことです。メモリにだけ置き、消すかASTAROTを閉じると消えます。"
@@ -3609,6 +3612,7 @@ talk_ai:
             disclosure: "周りの人への告知"
             disclosure_value: "会話の最初の答えで、AIが代わりに答えていることを告げます。"
             disclosure_chatbox: "会話の最初の答えで、AIが代わりに答えていることを告げます。答えは「[AI Proxy]」のあとに付けて、チャットボックスにも送ります。"
+            disclosure_avatar: "{{told}}パラメーターASTAROT/Proxyを表示するように作ったアバターでも示します。"
             records: "記録"
             records_value: "聞いたことと答えたことは、このセッションのあいだメモリにだけ置きます。音声は残さず、ログにも書きません。"
             stop: "止め方"

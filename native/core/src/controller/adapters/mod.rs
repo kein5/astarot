@@ -29,7 +29,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use astarot_adapters::osc::{OscError, OscHandler, Target};
+use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg, OscError, OscHandler, Target};
 use crate::config::keys;
 
 pub(crate) use osc::MuteState;
@@ -46,6 +46,8 @@ pub trait Osc: Send + Sync {
     fn set_ip_address(&self, ip_address: &str) -> Result<(), OscError>;
     fn set_port(&self, port: u16) -> Result<(), OscError>;
     fn send_typing(&self, typing: bool) -> io::Result<()>;
+    /// Sends one avatar parameter's value to its address (#382).
+    fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()>;
     /// Sends chatbox text; `current` is asked right before sending. True when sent.
     fn send_message(&self, text: &str, notification: bool, current: Option<&dyn Fn() -> bool>) -> io::Result<bool>;
     /// Starts receiving `targets` (and OSCQuery) when the destination is this PC and OSCQuery
@@ -78,6 +80,10 @@ impl Osc for OscHandler {
 
     fn send_typing(&self, typing: bool) -> io::Result<()> {
         OscHandler::send_typing(self, typing)
+    }
+
+    fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()> {
+        OscHandler::send_parameter(self, address, value)
     }
 
     fn send_message(&self, text: &str, notification: bool, current: Option<&dyn Fn() -> bool>) -> io::Result<bool> {
@@ -183,6 +189,8 @@ pub(crate) struct Adapters {
     websocket: Mutex<Option<Arc<astarot_adapters::websocket::WebSocketServer>>>,
     obs: Mutex<Option<ObsSlot>>,
     startup: Mutex<StartupNotices>,
+    /// How many times VRChat said an avatar loaded ([`Adapters::avatar_changes`]).
+    avatar_changes: std::sync::atomic::AtomicU64,
 }
 
 impl Adapters {
@@ -225,6 +233,7 @@ impl Adapters {
             websocket: Mutex::new(None),
             obs: Mutex::new(None),
             startup: Mutex::new(StartupNotices::default()),
+            avatar_changes: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -239,6 +248,21 @@ impl Adapters {
 
     fn osc(&self) -> Option<Arc<dyn Osc>> {
         self.osc.lock().unwrap().clone()
+    }
+
+    /// Sends one avatar parameter, `name` below `/avatar/parameters/` (#382). False when there is
+    /// no OSC link, the run is ending or the packet could not go out.
+    pub(crate) fn send_avatar_parameter(&self, name: &str, value: OscArg) -> bool {
+        if self.shutting_down() {
+            return false;
+        }
+        self.osc().is_some_and(|osc| osc.send_parameter(&format!("{AVATAR_PARAMETERS}{name}"), value).is_ok())
+    }
+
+    /// How many times VRChat said an avatar loaded (`/avatar/change`): a parameter the app holds is
+    /// sent again then, as the new avatar starts from its defaults (#1566).
+    pub(crate) fn avatar_changes(&self) -> u64 {
+        self.avatar_changes.load(Ordering::SeqCst)
     }
 
     fn shutting_down(&self) -> bool {
@@ -268,7 +292,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 }
 
 impl Core {
-    fn adapters(&self) -> Option<&Arc<Adapters>> {
+    pub(crate) fn adapters(&self) -> Option<&Arc<Adapters>> {
         self.adapters.get()
     }
 

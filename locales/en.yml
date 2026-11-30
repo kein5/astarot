@@ -3582,6 +3582,9 @@ talk_ai:
         chatbox:
             label: "Also send answers to the chatbox"
             desc: "Each answer also goes to the VRChat chatbox, after \"[AI Proxy]\"."
+        avatar_parameter:
+            label: "Show it on your avatar"
+            desc: "While the proxy conversation is on, sets the avatar parameter ASTAROT/Proxy, so that an avatar made to show it tells the people around you that an AI answers for you. It is cleared when the proxy conversation ends. An avatar without the parameter does not change."
         transcript:
             title: "Proxy transcript"
             desc: "What the proxy heard and answered. It is kept in memory only, and is erased when you clear it or close ASTAROT."
@@ -3610,6 +3613,7 @@ talk_ai:
             disclosure: "Telling people"
             disclosure_value: "The first answer of a conversation starts by saying that an AI answers for you."
             disclosure_chatbox: "The first answer of a conversation starts by saying that an AI answers for you. Each answer also goes to the chatbox after \"[AI Proxy]\"."
+            disclosure_avatar: "{{told}} An avatar made to show the parameter ASTAROT/Proxy shows it too."
             records: "Records"
             records_value: "What was heard and answered stays in memory for this session. No audio is kept, and nothing goes to the logs."
             stop: "How to stop"

@@ -11,13 +11,13 @@ import type { ProxyReadiness } from "../../../../../../logics/talk_ai/talkAiProx
 const readiness = (acknowledged: boolean, cloud = false): ProxyReadiness => ({ backend: cloud ? "openai" : "local", providerName: "Local server",
     destination: cloud ? "https://api.openai.com/v1" : "http://127.0.0.1:11434/v1", cloud, missing: [], noticeAcknowledged: acknowledged });
 
-async function dialog(context: TestContext, shown: ProxyReadiness, chatbox = false) {
+async function dialog(context: TestContext, shown: ProxyReadiness, chatbox = false, avatar = true) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const asked: unknown[] = [];
     const module = await loadModule<typeof import("./TalkAiProxyDialog.tsx")>(new URL("./TalkAiProxyDialog.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@logics_configs": { useTalkAi: () => ({ currentTalkAiProxyOptions: { state: "ok", data: { chatbox } },
+        "@logics_configs": { useTalkAi: () => ({ currentTalkAiProxyOptions: { state: "ok", data: { chatbox, avatar_parameter: avatar } },
             setTalkAiProxyNoticeAck: async (version: number) => { asked.push(["ack", version]); return { status: 200, result: version }; } }) },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => {} }) },
         "../../../../../../logics/talk_ai/useTalkAiProxy.ts": { useTalkAiProxy: () => ({ start: async (given: ProxyReadiness) => { asked.push(["start", given.destination]); return true; } }) },
@@ -50,7 +50,10 @@ test("a later start asks only for the consent, and says what the destination cos
     assert.equal(find(s.draw(), node => node.props?.["data-consent"] === "first_run"), null);
     assert.ok(find(s.draw(), node => node.props?.["data-consent"] === "cloud"));
     const disclosure = find(s.draw(), node => node.props?.["data-fact"] === "disclosure");
-    assert.ok(disclosure && find(disclosure, node => node.props?.children === "talk_ai.proxy.consent.disclosure_chatbox"));
+    assert.ok(disclosure && find(disclosure, node => node.props?.children === "talk_ai.proxy.consent.disclosure_avatar"), "with the avatar's badge");
+    const without = await dialog(context, readiness(true, true), true, false);
+    const told = find(without.draw(), node => node.props?.["data-fact"] === "disclosure");
+    assert.ok(told && find(told, node => node.props?.children === "talk_ai.proxy.consent.disclosure_chatbox"), "without it");
     // Cancel is where the focus starts.
     const cancel = nodesIn(s.draw()).find(node => node.type === kitStandIns.Button && node.props.children === "talk_ai.proxy.consent.cancel");
     assert.equal(cancel?.props.autoFocus, true);

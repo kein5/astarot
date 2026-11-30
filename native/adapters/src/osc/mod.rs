@@ -47,6 +47,8 @@ pub const OSC_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 pub const OSC_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 pub const LOOPBACK: &str = "127.0.0.1";
 pub const PARAMETER_MUTE_SELF: &str = "/avatar/parameters/MuteSelf";
+/// Where VRChat's avatar parameters are (#382): a parameter `Name` is `/avatar/parameters/Name`.
+pub const AVATAR_PARAMETERS: &str = "/avatar/parameters/";
 pub const CHATBOX_TYPING: &str = "/chatbox/typing";
 pub const CHATBOX_INPUT: &str = "/chatbox/input";
 /// The name the receiver is advertised under, before `:<nanoseconds>`. Up to 0.5.x it was `VRCT`;
@@ -567,6 +569,16 @@ impl OscHandler {
         state.ip = ip.to_string();
         state.port = port;
         Ok(())
+    }
+
+    /// Sends one avatar parameter's value to `address` (#382), as VRChat takes a value its OSC
+    /// sets.
+    pub fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()> {
+        let _gate = self.gate.acquire(None);
+        if self.is_shut_down() {
+            return Ok(());
+        }
+        self.state().client.send(&OscMessage::new(address, vec![value]))
     }
 
     pub fn send_typing(&self, flag: bool) -> io::Result<()> {

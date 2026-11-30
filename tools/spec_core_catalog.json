@@ -4580,7 +4580,8 @@
         "per_ten_minutes": 30,
         "auto_stop_minutes": 60,
         "quiet_greeting": false,
-        "chatbox": false
+        "chatbox": false,
+        "avatar_parameter": true
       }
     },
     {
