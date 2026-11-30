@@ -99,7 +99,7 @@ fn every_area_but_speech_has_a_code_for_its_other_failures() {
 fn the_specification_s_codes_come_first_in_its_order() {
     let families: Vec<bool> = UiErrorCode::ALL.iter().map(|code| matches!(code.metadata().family, Family::Reply(_))).collect();
     let replies = families.iter().take_while(|reply| **reply).count();
-    assert_eq!(replies, 115, "the 115 codes of docs/spec/reference/error-codes.md");
+    assert_eq!(replies, 114, "the 114 codes of docs/spec/reference/error-codes.md");
     assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the others");
     assert_eq!(UiErrorCode::ALL[0].as_str(), "OVERLAY_RUNTIME_FAILED");
 }

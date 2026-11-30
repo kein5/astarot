@@ -1,15 +1,17 @@
 // @babel/standalone ships no types. The test harness uses only transform, with the options below
-// (harnessModules.ts also asks for the source map of the module transform, and adds a plugin of its own).
+// (harnessModules.ts also asks for the source map of the module transform, and adds plugins of its own).
 declare module "@babel/standalone" {
-    import type { Node } from "@babel/types";
+    import type { File, Node } from "@babel/types";
     // A node the visitor meets, and what it can do with it.
     export interface BabelPath {
         node: Node;
         replaceWith(node: Node): void;
     }
-    // A plugin written in the harness: the visitor of the node types it changes.
+    // A plugin written in the harness: the visitor of the node types it changes, and what it does
+    // once every plugin is done (post), with the module's tree and the code it was parsed from.
     export interface BabelPluginObject {
-        visitor: Record<string, (path: BabelPath) => void>;
+        visitor?: Record<string, (path: BabelPath) => void>;
+        post?: (file: { ast: File; code: string }) => void;
     }
     export type BabelPlugin = string | [string, Record<string, unknown>] | (() => BabelPluginObject);
     export interface BabelOptions {
