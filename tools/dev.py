@@ -229,6 +229,9 @@ def checks_plan(args, root):
                 raise DevError("Playwright is not installed. Run: python tools/dev.py setup --scope ui, then --scope integration")
             steps.append(Step("core host for the browser", ["cargo", "build", "--locked", "--offline",
                 "--manifest-path", f"{INTEGRATION_HOST}/Cargo.toml"]))
+            # The host's own tests (how it holds a page's connection, #1419), on the same builds.
+            steps.append(Step("core host's tests", ["cargo", "test", "--locked", "--offline",
+                "--manifest-path", f"{INTEGRATION_HOST}/Cargo.toml"]))
             steps.append(Step("integration page", ["node", "node_modules/vite/bin/vite.js", "build",
                 "--config", "tests/integration/vite.config.ts", "--logLevel", "warn"]))
             steps.append(Step("integration tests (Playwright)", ["node", PLAYWRIGHT_CLI, "test",
