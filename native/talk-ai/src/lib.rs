@@ -12,6 +12,8 @@
 //!   `/v1/realtime` on the user's own machine, and their adapter.
 //! - [`gemini`]: Gemini Live's messages and their adapter.
 //! - [`connection`]: opening the WebSocket under the network policy, through the system proxy.
+//! - [`proxy`]: proxy conversation (#980): the talk AI answering the people around the user on the
+//!   user's behalf. Pure: what may be heard, and what the proxy does.
 //!
 //! The crate is independent of the application core. Diagnostics contain fixed codes and no
 //! credentials or conversation data.
@@ -20,6 +22,7 @@ pub mod connection;
 pub mod conversation;
 pub mod gemini;
 pub mod openai;
+pub mod proxy;
 pub mod session;
 
 pub use connection::{Key, Network, OpenError, Service};

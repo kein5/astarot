@@ -17,6 +17,11 @@ export interface SettingsPage {
     readonly group: SettingsPageGroup;
     // Shown whatever the usage presets (usagePresets.ts).
     readonly always: boolean;
+    // In the menu with every preset, but behind 「ほかのページ」 at the menu's foot while specific
+    // purposes are picked (#1570, decision ★4 (a) of
+    // docs/design/information-architecture/usage-presets-review-2026-11-30.md): a page seldom
+    // needed. It is in sight while it is open or holds a setting the user turned on or changed.
+    readonly tucked?: boolean;
     // The experimental feature (experimentalFeatures.ts) the page exists with: off, the page is in
     // neither the menu nor the settings (#969, decision 2).
     readonly feature?: string;
@@ -46,10 +51,11 @@ export const SETTINGS_PAGES = Object.freeze([
     { id: "device", group: "comfort", always: false },
     { id: "appearance", group: "comfort", always: true },
     { id: "hotkeys", group: "comfort", always: true },
-    // The app itself: always in the menu, whatever the usage presets show.
+    // The app itself: always in the menu, whatever the usage presets show. Advanced and
+    // Experimental are behind 「ほかのページ」 while specific purposes are picked (★4).
     { id: "updater", group: "app", always: true },
-    { id: "advanced_settings", group: "app", always: true },
-    { id: "experimental_features", group: "app", always: true },
+    { id: "advanced_settings", group: "app", always: true, tucked: true },
+    { id: "experimental_features", group: "app", always: true, tucked: true },
     { id: "about_vrct", group: "app", always: true },
 ] as const satisfies readonly SettingsPage[]);
 
