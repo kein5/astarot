@@ -2478,6 +2478,22 @@ model_downloads:
     scope_translation_onnx_cpu: "Windows 11（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の短い文を訳せることを確かめました。GPU、ほかの言語、長い文はまだ確かめていません。"
     scope_translation_onnx_cpu_linux: "Linux（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の文を訳せることを確かめました。Windows、GPU、ほかの言語はまだ確かめていません。"
 
+# アプリが勧める選択肢の印（#1514）。モデル、エンジン、サーバー、ファイルの種類を選ぶ場所に付ける。
+# 選択肢の名前はそのままで、勧める理由は印のヒントにする（どこから来た推奨かは logics/voice/recommendedModels.ts）。
+recommended:
+    badge: "推奨"
+    option: "{{name}}（推奨）"
+    file: "推奨"
+    other: "推奨：{{name}}"
+    reason:
+        language_screen: "speech.cppが、この画面の言語である{{language}}に勧めているモデルです。"
+        language: "speech.cppが{{language}}に勧めているモデルです。"
+        detects_one: "聞いた言語を判断できます（{{count}}言語）。前もって言語の分からない話し声に向きます。"
+        detects_other: "{{count}}の言語から、聞いた言語を判断できます。前もって言語の分からない話し声に向きます。"
+        built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
+        setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
+    advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"
+
 # モデルカタログ（モデルを選ぶ画面）。用途ごとのまとまりと、モデルごとのカード。
 model_catalog:
     # The layouts of the catalogs' cards: a grid that shows more models at once, or a list that
@@ -3160,7 +3176,7 @@ first_run_setup:
     choice:
         label: "モデル"
         option: "{{name}} · {{size}}"
-        option_recommended: "{{name}} · {{size}}（おすすめ）"
+        option_recommended: "{{name}} · {{size}}（推奨）"
         skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:

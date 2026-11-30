@@ -2479,6 +2479,27 @@ model_downloads:
     scope_translation_onnx_cpu: "Checked on Windows 11 (ONNX Runtime 1.32, 4 CPU threads): it translates short English and Japanese sentences. GPUs, other languages and long text are not checked yet."
     scope_translation_onnx_cpu_linux: "Checked on Linux (ONNX Runtime 1.32, 4 CPU threads): it translates English and Japanese sentences. Windows, GPUs and other languages are not checked yet."
 
+# The mark of the option the app recommends (#1514), wherever a model, an engine, a server or a
+# file type is chosen. The names of the options stay as they are; why it is recommended is the
+# mark's hint (logics/voice/recommendedModels.ts says where each recommendation comes from).
+recommended:
+    badge: "Recommended"
+    # An option of a list, which cannot hold the badge: its name, then the mark.
+    option: "{{name}} (recommended)"
+    # A file type in a model's list of files.
+    file: "recommended"
+    # Under a list's label, while another option than the recommended one is set.
+    other: "Recommended: {{name}}"
+    reason:
+        language_screen: "speech.cpp recommends this model for {{language}}, the language of this screen."
+        language: "speech.cpp recommends this model for {{language}}."
+        detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
+        detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
+        setup: "What the setup prepares: it runs on your PC and needs no API key."
+    # After every reason.
+    advice: "This is a guide only. How well it runs depends on your PC."
+
 # The model catalog (where models are chosen): groups by use, one card per model.
 model_catalog:
     # The layouts of the catalogs' cards: a grid that shows more models at once, or a list that
