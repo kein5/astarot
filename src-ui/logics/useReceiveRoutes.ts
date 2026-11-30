@@ -173,7 +173,7 @@ const TALK_AI_REQUESTS = ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_k
     "/get/data/talk_ai_gemini_auth_key", "/set/data/talk_ai_gemini_auth_key",
     "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status", "/set/enable/talk_ai", "/set/disable/talk_ai",
     "/set/enable/talk_ai_audio", "/set/enable/talk_ai_screen", "/set/disable/talk_ai_screen",
-    "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn"];
+    "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn", "/run/check_talk_ai_local_server"];
 // The settings whose change moves the local entry's address or ends a conversation.
 const TALK_AI_DESTINATIONS = ["/set/data/talk_ai_provider", "/set/data/talk_ai_local_url", "/set/data/talk_ai_gemini_model"];
 const TRANSLATION_CATALOG_CHANGES = ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry",
