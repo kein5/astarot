@@ -207,7 +207,6 @@ common_error:
         caption_overlay_no_monitor: "デスクトップ字幕を出すモニターが見つかりませんでした。画面がつながっているか確かめてから、デスクトップ字幕をいったんオフにしてオンにしてください。"
         caption_overlay_unsupported: "このデスクトップではデスクトップ字幕を表示できません。"
         vr_panel_open_failed: "VRパネルのウィンドウを開けませんでした。設定でVRパネルをいったんオフにしてからオンにしてください。"
-        vr_panel_surface_unavailable: "VRパネルを描く場所を用意できませんでした。ASTAROTを起動し直してから、VRパネルをもう一度オンにしてください。"
     request_404: "この操作は利用できません。ASTAROTを再起動してもう一度お試しください。"
     request_423: "別の処理が続いているため、操作できませんでした。処理が終わってからもう一度お試しください。"
     request_send_failed: "要求を送信できませんでした。表示されている値を確認してもう一度お試しください。繰り返し起きる場合はASTAROTを再起動してください。"
@@ -449,6 +448,8 @@ main_page:
         all: "全て"
         sent: "送信"
         sent_vrchat_off: "VRChatには未送信（設定でオフ）"
+        # VRChat（OSCが有効なもの）が見つからない間に出たメッセージ（#1515）。受け取ったものはない。
+        sent_vrchat_not_found: "VRChatが見つかりません"
         sending: "送信中…"
         send_unconfirmed: "送信を確認できません"
         not_sent: "送信しませんでした"
@@ -550,6 +551,11 @@ config_page:
             type_template_low: "{{type_name}}（精度が悪く、処理は早い）"
             type_template_high: "{{type_name}}（精度が良く、処理は遅い）"
             after_restart: "{{device}}（再起動後に使えます）"
+        # A change that applies once ASTAROT starts again (#1533): its tag, the offer, and a refusal.
+        restart_offer:
+            badge: "再起動が必要"
+            restart_now: "今すぐ再起動"
+            failed: "ASTAROTを再起動できませんでした。トレイのアイコンから終了し、起動し直してください。"
         warning_labels:
             unable_to_use_osc_query: "OSC受信またはOSCQueryの公開を開始できていません。ローカルのOSC設定を確認してください。"
             unable_to_use_osc_query_remote: "送信先が別のマシンのときは使えません。VRChatのミュート状態を確認できるのは、VRChatが同じPCで動いているときだけです。"
@@ -2120,6 +2126,8 @@ voice_ui:
     rvc_running_gpu: "GPUで変換しています。声の遅れは約{{seconds}}秒です。"
     rvc_running_cpu: "CPUで変換しています。声の遅れは約{{seconds}}秒です。NVIDIAのGPUを使える実行環境にすると、遅れが小さくなります。"
     applies_now: "このページの変更はすぐに反映されます"
+    # The same place while a change waits for ASTAROT to start again (#1533).
+    applies_after_restart: "再起動を待つ変更があります。ほかの変更はすぐに反映されます"
     leave_title: "未保存の音声設定"
     leave_hint: "未保存の変更を破棄してこのページを離れますか？"
     keep_editing: "編集を続ける"
@@ -2479,6 +2487,22 @@ model_downloads:
     validation_passed_translation: "動作を確かめたCPU："
     scope_translation_onnx_cpu: "Windows 11（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の短い文を訳せることを確かめました。GPU、ほかの言語、長い文はまだ確かめていません。"
     scope_translation_onnx_cpu_linux: "Linux（ONNX Runtime 1.32、CPUの4スレッド）で英語と日本語の文を訳せることを確かめました。Windows、GPU、ほかの言語はまだ確かめていません。"
+
+# アプリが勧める選択肢の印（#1514）。モデル、エンジン、サーバー、ファイルの種類を選ぶ場所に付ける。
+# 選択肢の名前はそのままで、勧める理由は印のヒントにする（どこから来た推奨かは logics/voice/recommendedModels.ts）。
+recommended:
+    badge: "推奨"
+    option: "{{name}}（推奨）"
+    file: "推奨"
+    other: "推奨：{{name}}"
+    reason:
+        language_screen: "speech.cppが、この画面の言語である{{language}}に勧めているモデルです。"
+        language: "speech.cppが{{language}}に勧めているモデルです。"
+        detects_one: "聞いた言語を判断できます（{{count}}言語）。前もって言語の分からない話し声に向きます。"
+        detects_other: "{{count}}の言語から、聞いた言語を判断できます。前もって言語の分からない話し声に向きます。"
+        built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
+        setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
+    advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"
 
 # モデルカタログ（モデルを選ぶ画面）。用途ごとのまとまりと、モデルごとのカード。
 model_catalog:
@@ -2957,8 +2981,13 @@ telemetry_contents:
 transcription_consent:
     title: "音声認識エンジンを選ぶ"
     cloud_notice: "クラウドのエンジン（Groq、OpenAI、Deepgram、自分のWhisperサーバー）を使うときは、エンジンの設定を開いてAPIキーを登録し、そこで選んでください。音声はそのサービスに送られます。"
-    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。認識モデルとVADモデルがないときは、設定 → 音声認識（ASR） → モデルとサーバーで内容を確認して取得してください。"
+    speechcpp_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。"
+    # #1365: 同梱サーバーにモデルがないときのローカル。スイッチの断り（recognition_fix.models_body）と同じく
+    # 初期設定がモデルを用意し、そのあとローカルを選ぶ。
+    speechcpp_setup_notice: "ローカル（speech.cpp）はお使いのPCのspeech.cppサーバーで音声を認識します。それに使う音声認識のモデルがまだありません。初期設定で、取得するモデルとその大きさを確かめ、同意したときだけ取得します。そのあと、初期設定がローカル（speech.cpp）を選びます。"
     speechcpp: "ローカル（speech.cpp）で文字起こしを始める"
+    # 灰色のスイッチの直し方（main_page.feature_settings.recognition_models）と同じ言葉。
+    get_models: "おすすめの音声認識モデルを取得"
     cancel: "キャンセル"
     settings: "エンジンの設定を開く"
     selected: "選択中のエンジン：{{engine}}"
@@ -3157,7 +3186,7 @@ first_run_setup:
     choice:
         label: "モデル"
         option: "{{name}} · {{size}}"
-        option_recommended: "{{name}} · {{size}}（おすすめ）"
+        option_recommended: "{{name}} · {{size}}（推奨）"
         skip: "インストールしない"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3181,7 +3210,7 @@ first_run_setup:
     stop: "中止"
     retry: "やり直す"
     choose_other: "ほかのモデルを選ぶ"
-    dont_show: "次からは目立たせない"
+    dont_show: "最初の画面の「初期設定を開く」を目立たせない"
     dont_show_hint: "初期設定は、最初の画面の「初期設定を開く」からいつでも開けます。"
     found:
         heading: "いまの状態"
@@ -3293,7 +3322,10 @@ companion:
     open_main: "ASTAROTを開く"
     # The settings window (#1236).
     open_settings: "設定を開く"
-    close: "閉じる"
+    # パネルだけを閉じる（#1538）。アプリはトレイで動き続ける。
+    close: "パネルを閉じる"
+    # トレイのメニューの「終了」と同じく、アプリを終える（#1538）。
+    quit: "ASTAROTを終了"
     handle: "コントロールパネルを開く"
     # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
     saved_phrases: "定型文"
@@ -3353,11 +3385,15 @@ talk_ai:
         local: "ローカル"
         vision: "画面も見られる"
         voice_only: "声だけ"
-    # カードの状態（#1524）。始める前には何も確かめないので、「使える」とは書かない。
+    # カードの状態（#1524）。「使える」とは書かない。ローカルのサーバーが応答したかは、利用者が確かめたあとだけ書く。
     state:
         in_use: "使用中"
         key_set: "APIキーを設定済み"
         address_set: "アドレスを設定済み（未確認）"
+        # ローカルのカードの「接続確認」のあと（#1524）。確かめるのは利用者が押したときだけ。
+        checking: "確認中…"
+        answered: "応答あり"
+        no_answer: "応答なし"
         not_set: "APIキーが未設定"
         no_model: "モデルが未設定"
     fact:
@@ -3376,6 +3412,8 @@ talk_ai:
         connection: "つなぎ方"
         direct_client: "お使いのPCから、お使いのキーで直接つなぎます。GoogleはこのAPIをサーバーからつなぐものとしています。"
     use: "この相手を選ぶ"
+    # 「接続確認」でサーバーが応答したとき、ローカルのカードのボタンの下に出す（#1524）。
+    check_answered: "{{name}}がこのアドレスで応答しました。"
     key:
         label: "OpenAIのAPIキー"
         desc: "OpenAI Realtimeにつなぐキーです。翻訳のOpenAIのキーとは別に保存します。保存したキーは画面に表示しません。"

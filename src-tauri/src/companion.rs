@@ -46,10 +46,14 @@ const HANDLE_TITLE: &str = "ASTAROT Hexagram";
 /// bar's Stop speech and Mute (#1521). At 340 each name stays on one line beside its longest state
 /// words, in English and Japanese; the panel's content then measured 403 px high in Chromium before
 /// Stop speech and Mute, whose row adds [`VOICE_ROW`]. The list scrolls should a font need more.
-const PANEL_SIZE: (f64, f64) = (340.0, 420.0 + VOICE_ROW);
+const PANEL_SIZE: (f64, f64) = (340.0, 420.0 + VOICE_ROW + LEAVE_ROW);
 /// What Stop speech and Mute add at the top of the panel (#1521), in logical px: the row of two
 /// compact buttons (32 px) and the gap under it (12 px).
 const VOICE_ROW: f64 = 44.0;
+/// What the second row of the panel's foot adds (#1538), in logical px: "Close panel" and "Quit
+/// ASTAROT" under the buttons that open the main window and the settings, a compact button (32 px)
+/// and the gap above it (6 px).
+const LEAVE_ROW: f64 = 38.0;
 /// What the saved phrases under the switches add to the panel's height (#445), in logical px: their
 /// heading, and each phrase's row. Taller than the work area, the panel stops there and scrolls.
 const PHRASES_HEADING: f64 = 34.0;
@@ -1562,8 +1566,9 @@ mod tray {
     }
 
     /// Quits the way the main window's close button does, so the backend saves
-    /// the settings first; if the main window does not end the app, end it anyway.
-    fn quit_app(app: &AppHandle) {
+    /// the settings first; if the main window does not end the app, end it anyway. The menu's Quit
+    /// and the panel's (#1538).
+    pub(super) fn quit_app(app: &AppHandle) {
         if app.emit_to("main", "companion-quit", ()).is_err() || app.get_webview_window("main").is_none() {
             app.exit(0);
             return;
@@ -1753,13 +1758,29 @@ pub fn companion_status(window: WebviewWindow, state: State<Companion>) -> Resul
     Ok(status_now(window.app_handle(), &reported))
 }
 
-/// The panel or the handle asks for a switch to change, or for the main window.
+/// Only the control panel quits the app (#1538), as the tray menu does: the hexagram and the Talk AI
+/// pill have no Quit.
+fn may_quit(label: &str) -> bool {
+    label == PANEL
+}
+
+/// The panel or the handle asks for a switch to change, or for the main window; the panel may also
+/// ask to quit.
 #[tauri::command]
 pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), String> {
     sender(&window, &[PANEL, HANDLE, talk_ai::PILL])?;
     // The Talk AI pill only ends the conversation it shows (#1501).
     if window.label() == talk_ai::PILL && action != "talk_ai_stop" {
         return Err("companion_forbidden".into());
+    }
+    // The panel's Quit (#1538) ends the app as the tray menu's does; the hexagram has none.
+    if action == "quit" {
+        if !may_quit(window.label()) {
+            return Err("companion_forbidden".into());
+        }
+        let _ = window.hide();
+        tray::quit_app(window.app_handle());
+        return Ok(());
     }
     if action == "open_main" || action == "open_settings" {
         if window.label() == HANDLE {
@@ -1831,8 +1852,9 @@ pub fn companion_monitors(window: WebviewWindow) -> Result<Vec<MonitorInfo>, Str
 }
 
 /// What the hexagram page draws: whether it is out, at which edge, where its centre is inside the
-/// window and the window's size (CSS px), and whether it is leaving, sliding back behind its edge
-/// (#1500).
+/// window and the window's size (CSS px), whether it is leaving, sliding back behind its edge
+/// (#1500), and whether it came out for a moment on its own, without the pointer (#1502): the page
+/// does not count the wheel's hint said then as told (#1522).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HandleLayout {
     out: bool,
@@ -1842,6 +1864,14 @@ pub struct HandleLayout {
     width: f64,
     height: f64,
     leaving: bool,
+    peek: bool,
+}
+
+/// The page's layout of a hexagram that is out at `edge`.
+fn layout_out(out: Out, edge: &'static str, leaving: bool) -> HandleLayout {
+    HandleLayout {
+        out: true, edge, x: out.local.0, y: out.local.1, width: out.size.0, height: out.size.1, leaving, peek: out.held_until.is_some(),
+    }
 }
 
 #[tauri::command]
@@ -1854,13 +1884,12 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<Companion>) -
         Edge::Top => "top",
         Edge::Bottom => "bottom",
     };
-    let shown = |out: Out, leaving: bool| HandleLayout {
-        out: true, edge: name(out.edge), x: out.local.0, y: out.local.1, width: out.size.0, height: out.size.1, leaving,
-    };
     Ok(match hexagram {
-        Hexagram::Out(out) => shown(out, false),
-        Hexagram::Leaving(out) => shown(out, true),
-        _ => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false },
+        Hexagram::Out(out) => layout_out(out, name(out.edge), false),
+        Hexagram::Leaving(out) => layout_out(out, name(out.edge), true),
+        _ => HandleLayout {
+            out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false, peek: false,
+        },
     })
 }
 
@@ -2068,6 +2097,20 @@ mod tests {
     }
 
     #[test]
+    fn the_page_is_told_when_the_hexagram_is_out_on_its_own() {
+        // #1522: out for a moment on its own (#1502), the page says the wheel's hint without
+        // counting it as told; brought out by the pointer, it counts.
+        let by_pointer = out_at(Edge::Right, Along::Center, WORK, 1.0);
+        let on_its_own = Out { held_until: Some(Instant::now() + PEEK_FOR), ..by_pointer };
+        let layout = layout_out(by_pointer, "right", false);
+        assert!(layout.out && !layout.peek && !layout.leaving);
+        assert_eq!((layout.width, layout.height), OUT_BESIDE);
+        assert!(layout_out(on_its_own, "right", false).peek);
+        assert!(layout_out(on_its_own, "right", true).peek, "still on its own while it leaves");
+        assert_eq!(serde_json::to_value(layout_out(on_its_own, "right", false)).unwrap()["peek"], true);
+    }
+
+    #[test]
     fn only_the_pointer_at_the_edge_near_the_hexagram_brings_it_out() {
         assert!(near_edge(Edge::Right, Along::Center, WORK, 1.0, (1919.0, 516.0)));
         assert!(near_edge(Edge::Right, Along::Center, WORK, 1.0, (1910.0, 560.0)));
@@ -2154,6 +2197,14 @@ mod tests {
         assert!(talk_ai::ACTIONS.iter().all(|action| !ACTIONS.contains(action) && !PHRASES.contains(action)));
         report.talk_ai = serde_json::from_value(serde_json::json!({ "active": true, "provider_name": "a\nb" })).unwrap();
         assert_eq!(validate(&report), Err("companion_invalid".into()));
+    }
+
+    #[test]
+    fn only_the_panel_quits_and_quitting_is_not_a_request_for_the_main_window() {
+        // #1538: the panel's Quit is the tray menu's; the hexagram and the pill cannot quit.
+        assert!(may_quit(PANEL));
+        assert!(!may_quit(HANDLE) && !may_quit(talk_ai::PILL) && !may_quit("main"));
+        assert!(!ACTIONS.contains(&"quit") && !talk_ai::ACTIONS.contains(&"quit"), "never queued for the main window");
     }
 
     #[test]

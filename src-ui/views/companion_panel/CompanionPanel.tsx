@@ -22,6 +22,8 @@ import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 // cannot turn on brings it forward to say why or to set it up (CompanionController), as the
 // hexagram's labels do. A phrase goes out as text typed in the main window does. At its top are the
 // top bar's Stop speech and Mute, so that the voice can be silenced from the tray at once (#1521).
+// At its foot, a row that opens the main window or the settings, and a row that leaves: closing
+// only the panel, or quitting the app as the tray menu's Quit does (#1538).
 export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: CompanionBridge }) => {
     const { t, i18n } = useI18n();
     const [status, setStatus] = useState<CompanionStatus | null>(null);
@@ -90,6 +92,7 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
                 <Button size="compact" onClick={() => ask("open_main")}>{t("companion.open_main")}</Button>
                 <Button size="compact" onClick={() => ask("open_settings")}>{t("companion.open_settings")}</Button>
                 <Button size="compact" onClick={() => bridge.hide().catch(() => {})}>{t("companion.close")}</Button>
+                <Button size="compact" onClick={() => ask("quit")}>{t("companion.quit")}</Button>
             </footer>
         </main>
     );

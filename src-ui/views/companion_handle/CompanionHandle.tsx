@@ -31,7 +31,7 @@ import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 // its docked label, runs the main window's own switch (#536). A triangle lights up under the
 // pointer; a label says that it is switching until the main window answers, or that the request
 // could not be sent; a switch that turns on or off flashes in its triangle. The first time the
-// hexagram ever comes out, it says for a moment that the wheel turns it (#536).
+// pointer brings the hexagram out, it says for a moment that the wheel turns it (#536, #1522).
 // Hovering the hexagon in the middle docks out the common settings (the edge to hide at, the main
 // window, the control panel). Hovering alone changes nothing. The window never takes the focus.
 // A label never lies over the plate and stays inside the window, on any edge (#1500). When the
@@ -217,20 +217,32 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         });
     };
 
-    // The first time it comes out (the main window keeps whether it has, #536), it says that the
-    // wheel turns it, for a moment; the wheel or a docked label ends it sooner. It is said once
-    // in a run even before the main window has kept it.
+    // The first time the pointer brings it out (the main window keeps whether it has, #536), it
+    // says that the wheel turns it, for a moment; the wheel or a docked label ends it sooner. It is
+    // said once in a run even before the main window has kept it. Out for a moment on its own
+    // (#1502: turned on, moved, or "Check position"), it says it too, but that does not count
+    // (#1522): turning the hexagram on always brings it out so, while the user looks at the settings,
+    // and the hint was used up there before the user ever brought it out. Turning it counts: the
+    // wheel has been found.
     const out = layout?.out === true;
+    const peek = layout?.peek === true;
     const untold = status?.hinted === false;
+    const hintShown = useRef(0);
+    const keepTold = () => {
+        if (told.current) return;
+        told.current = true;
+        bridge.request(WHEEL_HINT_SEEN).catch(error => console.warn("Companion hint could not be kept", error));
+    };
     useEffect(() => {
         if (!out) { setHint(false); return; }
         if (!untold || told.current) return;
-        told.current = true;
+        if (!peek) keepTold();
         setHint(true);
-        bridge.request(WHEEL_HINT_SEEN).catch(error => console.warn("Companion hint could not be kept", error));
-        const timer = setTimeout(() => { timers.current.delete(timer); setHint(false); }, HINT_MS);
-        timers.current.add(timer);
-    }, [out, untold, bridge]);
+        // A hint said while out on its own may still wait to go when the pointer brings it out: only
+        // the latest one hides it.
+        const shown = ++hintShown.current;
+        later(HINT_MS, () => { if (hintShown.current === shown) setHint(false); });
+    }, [out, peek, untold, bridge]);
 
     // Leaving (#1500): the hexagram slides back behind its edge, then tells the app that its window
     // may hide. With reduced motion it does not slide, and tells at once; the app hides the window
@@ -253,6 +265,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
 
     // Turns the hexagram `step` points: the wheel, or a press on an end of the ring (#1502).
     const turnBy = (step: number) => {
+        if (untold) keepTold();
         turnedHere.current = true;
         setTurns(value => value + step);
         setDocked(null);
