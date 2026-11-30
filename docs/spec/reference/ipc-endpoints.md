@@ -659,7 +659,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 
 ## UIに受信先がないエンドポイント（16件）
 
-200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
+200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`

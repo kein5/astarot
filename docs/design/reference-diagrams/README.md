@@ -18,7 +18,7 @@ As of 2026-11-29, `docs/spec/reference/` contains four generated Markdown files 
 | File | Contents | Source of truth | Generator and task | Freshness check |
 |---|---|---|---|---|
 | `ipc-endpoints.md` | 525 requests, 92 notifications, 660 UI routes | `native/core` (`tests/spec_catalog.rs` → `tools/spec_core_catalog.json`) and `src-ui` (`routeManifest.test.ts` → `src-ui/logics/ipc/route_manifest.json`) | `tools/spec_catalog.py --write` (`mise run spec`) | `native/core/tests/spec_catalog.rs` (`core-integration`), `routeManifest.test.ts` (`ui`), `tests/devtools/test_spec_catalog.py` (`tooling`) |
-| `error-codes.md` | 115 error codes and UI handling flags | `native/error-codes/src/codes.rs` (via `spec_core_catalog.json`) and `src-ui/logics/_useBackendErrorHandling.ts` | `tools/spec_catalog.py --write` (`mise run spec`) | Same as above |
+| `error-codes.md` | 115 error codes and UI handling flags | `native/error-codes/src/codes.rs` (via `spec_core_catalog.json`) and `src-ui/logics/errors/backendErrorRoutes.ts` | `tools/spec_catalog.py --write` (`mise run spec`) | Same as above |
 | `config-keys.md` | 203 settings keys (157 persisted, 46 runtime or readonly) | `native/core/src/config/schema.rs` and `spec_core_catalog.json` | `tools/spec_catalog.py --write` (`mise run spec`) | Same as above |
 | `component-map.md` | 9 internal codename components, 4 external repositories and 4 relations (Mermaid flowchart and tables) | `tools/component_map.toml` | `tools/component_map.py --write` (`mise run component-map`) | `tests/devtools/test_component_map.py` (`tooling`) |
 
@@ -367,7 +367,7 @@ flowchart LR
 | ファイル | 内容 | 正本（入力元） | 生成ツールとタスク | 鮮度検査 |
 |---|---|---|---|---|
 | `ipc-endpoints.md` | 要求525件、通知92件、UIルート660件 | `native/core`（`tests/spec_catalog.rs`→`tools/spec_core_catalog.json`）と`src-ui`（`routeManifest.test.ts`→`src-ui/logics/ipc/route_manifest.json`） | `tools/spec_catalog.py --write`（`mise run spec`） | `native/core/tests/spec_catalog.rs`（`core-integration`）、`routeManifest.test.ts`（`ui`）、`tests/devtools/test_spec_catalog.py`（`tooling`） |
-| `error-codes.md` | エラーコード115件とUIの個別処理の有無 | `native/error-codes/src/codes.rs`（`spec_core_catalog.json`経由）と`src-ui/logics/_useBackendErrorHandling.ts` | `tools/spec_catalog.py --write`（`mise run spec`） | 同上 |
+| `error-codes.md` | エラーコード115件とUIの個別処理の有無 | `native/error-codes/src/codes.rs`（`spec_core_catalog.json`経由）と`src-ui/logics/errors/backendErrorRoutes.ts` | `tools/spec_catalog.py --write`（`mise run spec`） | 同上 |
 | `config-keys.md` | 設定キー203件（保存対象157件、実行時・読み取り専用46件） | `native/core/src/config/schema.rs`と`spec_core_catalog.json` | `tools/spec_catalog.py --write`（`mise run spec`） | 同上 |
 | `component-map.md` | 内部コードネーム9件、外部リポジトリ4件、つながり4件（Mermaidのflowchartと表） | `tools/component_map.toml` | `tools/component_map.py --write`（`mise run component-map`） | `tests/devtools/test_component_map.py`（`tooling`） |
 

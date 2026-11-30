@@ -7,8 +7,9 @@
 //  2. the context's own lists, in their order (CONTEXTS below);
 //  3. the context's general words for a refusal without words of its own (its `fallback`).
 // A code that is not one (a sentence, a path) is never made into a key: only the general words
-// are looked up for it. The "voice" context ends in something other than general words: it says the
-// code with the page to check (voiceErrorText below).
+// are looked up for it. Two contexts end in something other than general words:
+//  - "voice" says the code with the page to check (voiceErrorText below);
+//  - a notice of the core's refusals and failures says the core's English message (noticeWords below).
 
 // i18next's t and exists, as the resolvers below call them.
 export type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -23,7 +24,7 @@ export const errorCodeOf = (result: unknown): string | undefined => {
     return typeof code === "string" ? code : undefined;
 };
 
-// Codes whose words are outside backend_errors.
+// Codes whose words are outside backend_errors, under a field and in a notice alike.
 const COMMON_ERROR_KEYS: Readonly<Record<string, string>> = {
     AUTH_DEEPL_LENGTH: "common_error.deepl_auth_key_invalid_length",
     AUTH_DEEPL_FAILED: "common_error.deepl_auth_key_failed_authentication",
@@ -95,3 +96,71 @@ export const voiceErrorText = (code: string, page: string, t: Translate, exists:
     }
     return `${code} · ${t("voice_ui.check_settings", { page })}`;
 };
+
+// The notices of the core's refusals and failures (errors/backendErrorRoutes.ts). A code with words
+// of its own outside backend_errors is always said in them: the i18n check keeps them in every
+// locale, and a notice of these codes must never fall back to the core's message, which can carry
+// an exception's text (MESSAGE_OUTPUT_FAILED). Any other code is said in its backend_errors words
+// when the locale has them, and in the core's English message when it does not.
+const NOTICE_KEYS: Readonly<Record<string, string>> = {
+    ...COMMON_ERROR_KEYS,
+    MESSAGE_OUTPUT_FAILED: "backend_errors.MESSAGE_OUTPUT_FAILED",
+    DEVICE_NO_MIC: "common_error.no_device_mic",
+    DEVICE_NO_SPEAKER: "common_error.no_device_speaker",
+    TRANSLATION_ENGINE_LIMIT: "common_error.translation_limit",
+    TRANSLATION_LANGUAGE_UNSUPPORTED: "common_error.translation_language_unsupported",
+    WEIGHT_DOWNLOAD_CONSENT_REQUIRED: "backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
+    WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED: "common_error.ctranslate2_license_consent_required",
+    WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE: "config_page.translation.ctranslate2_weight_type.non_commercial_notice",
+    WEIGHT_CTRANSLATE2_RETIRED: "config_page.translation.ctranslate2_weight_type.retired_reset",
+    UPDATE_SOFTWARE_DOWNLOAD: "common_error.failed_update_software",
+    UPDATE_SOFTWARE_VERIFY: "common_error.failed_update_software_verify",
+    VALIDATION_MIC_THRESHOLD: "common_error.threshold_invalid_value",
+    VALIDATION_SPEAKER_THRESHOLD: "common_error.threshold_invalid_value",
+    VALIDATION_MIC_RECORD_TIMEOUT: "common_error.invalid_value_mic_record_timeout",
+    VALIDATION_MIC_PHRASE_TIMEOUT: "common_error.invalid_value_mic_phrase_timeout",
+    VALIDATION_MIC_MAX_PHRASES: "common_error.invalid_value_mic_max_phrase",
+    VALIDATION_SPEAKER_RECORD_TIMEOUT: "common_error.invalid_value_speaker_record_timeout",
+    VALIDATION_SPEAKER_PHRASE_TIMEOUT: "common_error.invalid_value_speaker_phrase_timeout",
+    VALIDATION_SPEAKER_MAX_PHRASES: "common_error.invalid_value_speaker_max_phrase",
+    VALIDATION_CONFIG_VALUE_INVALID: "common_error.invalid_config_value",
+    MODEL_TRANSCRIPTION_INVALID: "common_error.transcription_model_invalid",
+    OBS_BROWSER_SOURCE_FONT_COLOR_INVALID: "common_error.invalid_hex_color",
+    OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID: "common_error.invalid_hex_color",
+    // Chat reading could not start; the notice says what to do next.
+    OCR_DISABLED_ENGINE_UNAVAILABLE: "common_error.ocr_engine_unavailable",
+    OCR_DISABLED_MODEL_LOAD_FAILED: "common_error.ocr_model_load_failed",
+    OCR_DISABLED_UNSUPPORTED_LANGUAGE: "common_error.ocr_unsupported_language",
+    OCR_DISABLED_MODEL_MISSING: "common_error.ocr_model_missing",
+    OCR_DISABLED_WINDOW_NOT_FOUND: "common_error.ocr_window_not_found",
+    OCR_DISABLED_CAPTURE_UNAVAILABLE: "common_error.ocr_capture_unavailable",
+    OCR_DISABLED_UNKNOWN: "common_error.ocr_unknown",
+};
+
+// The words of a code's notice outside backend_errors, when it has them.
+export const noticeKeyOf = (code: string | undefined): string | undefined =>
+    code !== undefined && Object.hasOwn(NOTICE_KEYS, code) ? NOTICE_KEYS[code] : undefined;
+
+// What a notice says, found when it is said: with the t and exists of that moment, so a notice
+// drawn later says it in the language of then (backendErrorRoutes.ts, `live`). Undefined only for a
+// code the locale has no words for, sent without a message.
+export type Words = (t: Translate, exists: KeyExists) => string | undefined;
+// What words put in. A value that is words itself, such as a label, is said with the same t.
+export type WordValues = (t: Translate) => Record<string, unknown>;
+
+// The words under a key, with what they put in.
+export const keyWords = (key: string, values?: WordValues): Words => t => values ? t(key, values(t)) : t(key);
+
+// A code's notice by the rule above: its own words, or its backend_errors words, or the core's message.
+export const noticeWords = (code: string | undefined, message: string | undefined, values?: WordValues): Words => {
+    const own = noticeKeyOf(code);
+    if (own !== undefined) return keyWords(own, values);
+    return (t, exists) => {
+        const key = `backend_errors.${code}`;
+        return isErrorCode(code) && exists(key) ? keyWords(key, values)(t, exists) : message;
+    };
+};
+
+// A failure the UI has no route for, or one the core names only as general: what to do and the
+// code (or, without one, the endpoint), never the core's message, which is an exception's text.
+export const unexpectedWords = (code: string): Words => keyWords("common_error.unexpected_error", () => ({ code }));

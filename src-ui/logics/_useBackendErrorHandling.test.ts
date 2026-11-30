@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { readFileSync } from "node:fs";
 import i18next from "i18next";
 import type { Resource } from "i18next";
 import { createElement, Fragment } from "react";
@@ -23,21 +22,7 @@ test("credential reentry notices and field hints exist in every supported locale
     }
 });
 
-// A branch that shows `localized` falls back to the backend's English message when the code has
-// no text, so a Japanese UI would show English (the GPU memory notices once did).
-test("every code shown with its backend_errors text has one in every supported locale", () => {
-    const source = readFileSync(new URL("./_useBackendErrorHandling.ts", import.meta.url), "utf8");
-    const codes = new Set<string>();
-    for (const [, labels, body] of source.matchAll(/((?:case "[A-Z0-9_]+":\s*)+)([\s\S]*?)(?=case "|default:)/g)) {
-        if (/\blocalized\b/.test(body)) for (const [, code] of labels.matchAll(/case "([A-Z0-9_]+)"/g)) codes.add(code);
-    }
-    for (const code of ["TRANSLATION_VRAM_CHAT", "TRANSLATION_VRAM_MIC", "TRANSLATION_VRAM_SPEAKER"]) assert.ok(codes.has(code), code);
-    for (const language of ["en", "ja"]) {
-        const errors = branchAt(readLocale(language), "backend_errors");
-        const missing = [...codes].filter(code => typeof errors[code] !== "string");
-        assert.deepEqual(missing, [], `${language}: backend_errors has no text for these codes`);
-    }
-});
+// That every code with a route is said in each locale's words is errors/backendErrorRoutes.test.ts's.
 
 for (const [base, provider] of [["OpenAICompatible", "openai_compatible"], ["CustomWhisper", "custom_whisper"]] as const) {
     test(`${provider}: credential reentry settles only the URL and explains the rejection`, async () => {
@@ -151,6 +136,20 @@ test("a field's own save says the refusal itself; any other refusal on the endpo
     assert.equal(s.notices.length, before + 2, "a refusal that names no waiting save keeps its notice");
     refused("waiting");
     assert.equal(s.notices.length, before + 2, "the field's save is still the field's to say");
+});
+
+// #1328: who says a refusal is the request's, whatever kind of notice its code has. A warning is not
+// shown either when the caller says it; the kept value still goes back.
+test("a caller that says its refusal gets no warning either, and the kept value still goes back", async () => {
+    const s = await loadBridgeRoutes();
+    const host = settingAtom(s.stores.dynamicStoreRegistry, "Atom_WebsocketHost");
+    s.runtime.store.set(host, { state: "pending", data: "192.168.0.2" });
+    s.requests.begin("host-field", "/set/data/websocket_host", undefined, "inline");
+    s.receiveRoutes({ status: 400, endpoint: "/set/data/websocket_host", request_id: "host-field", result: {
+        error_code: "WEBSOCKET_HOST_RESET_WITHOUT_TLS", message: "The host went back to this PC", data: "127.0.0.1",
+    } });
+    assert.deepEqual(s.notices, []);
+    assert.deepEqual(s.runtime.store.get(host), { state: "ok", data: "127.0.0.1" });
 });
 
 test("other backend notifications still resolve their message when received", async () => {

@@ -119,7 +119,7 @@ def render_endpoints() -> str:
            "表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。\n",
            table(["名前", "エンドポイント", "UIの受信先"], pushes),
            f"\n## UIに受信先がないエンドポイント（{len(unrouted)}件）\n",
-           "200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、"
+           "200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、"
            "`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。\n",
            "".join(f"- {code(e)}\n" for e in unrouted) or "なし\n",
            f"\n## UIだけにあるルート（{len(ui_only)}件）\n",
@@ -131,8 +131,8 @@ def render_endpoints() -> str:
 # --- error codes ----------------------------------------------------------------
 
 def render_errors() -> str:
-    handler_js = (UI / "_useBackendErrorHandling.ts").read_text(encoding="utf-8")
-    handled = set(re.findall(r'case "([A-Z0-9_]+)"', handler_js)) | set(re.findall(r"^\s+([A-Z0-9_]+):\s*\"common_error", handler_js, re.M))
+    routes_ts = (UI / "errors" / "backendErrorRoutes.ts").read_text(encoding="utf-8")
+    handled = set(re.findall(r'case "([A-Z0-9_]+)"', routes_ts))
 
     rows = []
     for entry in core_catalog()["errors"]:
@@ -143,7 +143,7 @@ def render_errors() -> str:
            "コードの表（`native/error-codes/src/codes.rs`）から、エラーの本体で答えるコードを`tools/spec_core_catalog.json`を通して一覧にした。"
            "応答の形とUIでの見せ方は[横断的な振る舞い](../cross-cutting.md#エラーの扱い)にある。\n",
            "- 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。",
-           "- UIの個別処理: `_useBackendErrorHandling.ts`に専用の分岐（値の巻き戻しや翻訳した文言の表示）がある。"
+           "- UIの個別処理: `errors/backendErrorRoutes.ts`に専用の経路（言い方、値の巻き戻し、読み直し、直しへの案内）がある。"
            "空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。\n",
            f"## コード（{len(rows)}件）\n",
            table(["コード", "分類", "既定メッセージ", "重大度", "利用者の対処", "UIの個別処理"], rows)]

@@ -279,10 +279,10 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
-        // request first; the routes below still handle the line as any other. A refusal (400) of a
-        // request whose caller says it under its field, or says nothing, raises no notice as well (#1328).
+        // request first; the routes below still handle the line as any other. Its error policy says
+        // who says a refusal (400): the notice, or the request's caller; a line that answers no
+        // waiting request has none (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
-        const saidInline = errorPolicy === "inline" || errorPolicy === "silent";
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -498,7 +498,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                     data: fieldOf(result, "data"),
                     endpoint: parsed_data.endpoint,
                     result: parsed_data.result,
-                    saidInline,
+                    errorPolicy,
                 });
                 break;
             }
