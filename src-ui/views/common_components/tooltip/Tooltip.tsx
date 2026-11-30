@@ -33,6 +33,11 @@ export interface TooltipProps {
     beside?: string;
     // The popper's style in the shape MUI took it; only a margin below is read.
     slotProps?: { popper?: { sx?: unknown } };
+    // Whether the control shows the words in full already, asked when the bubble would open. By
+    // default one of its elements holds exactly them (wordsInSight); a control that ends its words
+    // with an ellipsis, as the kit's select does, answers for itself. With it, the wrapper stays
+    // while there are no words, so the control is not drawn anew when its words come and go.
+    inSight?: (control: Element) => boolean;
 }
 
 // The space between the control and the bubble, in rem.
@@ -42,7 +47,7 @@ const GAP = .8, CLOSE_GAP = .24, EDGE = .8;
 // tooltip open over what it opened. Where the browser cannot say, the focus counts.
 const keyboardFocus = (target: unknown) => typeof Element === "undefined" || !(target instanceof Element) || target.matches(":focus-visible");
 
-export const Tooltip = ({ title, children, placement = "top", className, bare = false, beside, slotProps }: TooltipProps) => {
+export const Tooltip = ({ title, children, placement = "top", className, bare = false, beside, slotProps, inSight }: TooltipProps) => {
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
     const [place, setPlace] = useState<CSSProperties | null>(null);
@@ -56,7 +61,11 @@ export const Tooltip = ({ title, children, placement = "top", className, bare = 
     // The control is the wrapper's first element; a wrapper with a box of its own hugs it.
     const control = () => wrapper.current?.firstElementChild ?? wrapper.current;
     // Words the control shows already are not repeated in a bubble.
-    const repeats = () => { const target = control(); return typeof title === "string" && !!target && wordsInSight(target, title); };
+    const repeats = () => {
+        const target = control();
+        if (inSight) return !target || inSight(target);
+        return typeof title === "string" && !!target && wordsInSight(target, title);
+    };
 
     useLayoutEffect(() => {
         if (!open) { setPlace(null); return; }
@@ -77,7 +86,7 @@ export const Tooltip = ({ title, children, placement = "top", className, bare = 
         };
     }, [open, title, placement, gap, beside]);
 
-    if (!has_words) return <>{children}</>;
+    if (!has_words && !inSight) return <>{children}</>;
     const content = open && (
         <div ref={bubble} role="tooltip" aria-hidden="true" data-slot="tooltip-content" className={styles.tooltipBox}
             style={place ?? { left: 0, top: 0, visibility: "hidden" }}>

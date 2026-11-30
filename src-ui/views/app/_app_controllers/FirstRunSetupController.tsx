@@ -81,8 +81,13 @@ const gib = (value: number) => value < 0.1 * 1073741824 ? `${(value / 1048576).t
 // applied, so a failure keeps the previous settings (#517). The runs, their order and what sends
 // their requests are in setupRuns.ts and useSetupRuns.ts (#1335); this dialog draws them.
 //
-// "Later" and Escape put it away; downloads already started go on. "Done" and "Stop highlighting"
-// end the suggestion: the first screen's line to it no longer stands out.
+// "Later" and Escape put it away; downloads already started go on. "Done" and "Stop highlighting
+// 'Open setup'" end the suggestion: the first screen's line to it no longer stands out.
+//
+// The consent and the buttons that move the setup on (Later, Start setup, Stop, Try again, Done)
+// stay at the dialog's foot while the sections above scroll under them (#1525), so the step to
+// take and the consent it needs are always in view (DESIGN.md: dialogs keep explicit consent
+// visible).
 //
 // The local translation's model is prepared here too (#936), never by leaving the setup: when the
 // selected translation model can be downloaded, its section shows the model, the consent takes it
@@ -192,8 +197,8 @@ export const FirstRunSetupController = () => {
     useModelRunner({ run: speechRun, setRun: setSpeechRun, ready: speechDone, modelReady: false, downloads,
         expected: { model: String(speechServers?.profiles?.[speechTarget]?.model ?? "") } });
 
-    // "Stop highlighting" says where the setup opens again in the settings' bubble (Hint), as a modal
-    // dialog draws no tooltip of the page's.
+    // "Stop highlighting 'Open setup'" says where the setup opens again in the settings' bubble
+    // (Hint), as a modal dialog draws no tooltip of the page's.
     const dontShowHint = useId();
     // The acknowledgements of the license restrictions of the translation's and the text to speech's
     // models, each taken with the one consent (#411).
@@ -319,19 +324,20 @@ export const FirstRunSetupController = () => {
                         value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} />}
                     modelReady={speechDone} onLeave={() => finish(false)}
                     settingsTab="tts" settingsLabel={pageLinkLabel(t, "tts", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
-            {startable && <StartPreparation models={startModels} restrictions={startRestrictions} acknowledged={acknowledged} onAcknowledge={acknowledge}
-                consent={consent} setConsent={setConsent} canBegin={canBegin} onBegin={begin} />}
-            {/* Stop is the kit's danger Button, as every stop (D-10). */}
-            {(underWay || failedRun) && <div className={ui.actions}>
-                {underWay && !failedRun && <Button tone="danger" onClick={stop}>{t("first_run_setup.stop")}</Button>}
-                {failedRun && <Button tone="primary" onClick={retry}>{t("first_run_setup.retry")}</Button>}
-            </div>}
+            {startable && <StartPreparation models={startModels} restrictions={startRestrictions} />}
             {/* The setup's end (#955): which switches on the main screen to turn on, for the features
                 prepared; the others can stay off. Nothing is turned on here. */}
             {finished && <NextSteps features={features} />}
-            <DialogFooter>
+            {/* Pinned to the dialog's foot (#1525): the consent, then Later and the step the setup is at. */}
+            <DialogFooter className={ui.footer}>
+                {startable && <StartConsent models={startModels} restrictions={startRestrictions} acknowledged={acknowledged}
+                    onAcknowledge={acknowledge} consent={consent} setConsent={setConsent} />}
                 {/* Once everything is settled there is nothing left for later: only Done (#1314, M-11). */}
                 {!finished && <Button onClick={() => finish(false)}>{t("first_run_setup.later")}</Button>}
+                {startable && <Button tone="primary" disabled={!canBegin} onClick={begin}>{t("first_run_setup.start")}</Button>}
+                {/* Stop is the kit's danger Button, as every stop (D-10). */}
+                {underWay && !failedRun && <Button tone="danger" onClick={stop}>{t("first_run_setup.stop")}</Button>}
+                {failedRun && <Button tone="primary" onClick={retry}>{t("first_run_setup.retry")}</Button>}
                 {finished && <Button tone="primary" autoFocus onClick={() => finish(true)}>{t("first_run_setup.done")}</Button>}
                 {/* Ending the suggestion: the kit's quiet Button, on its own line under the two (decided on 2026-11-25).
                     Where the setup opens again is in its bubble (#1266). */}
@@ -516,18 +522,15 @@ const restrictionsToAcknowledge = (words: ModelWords, offer: TranslationOffer): 
 // The setup's one consent and one start (decided on 2026-11-27, #1266) for every feature chosen
 // and not started: the total, the breakdown (each file with its provider and its model card), a
 // license that restricts the use said and acknowledged on its own (#411), the consent, then
-// "Start preparation". Nothing to download: only the acknowledgements, if any, and the start.
+// "Start setup". Nothing to download: only the acknowledgements, if any, and the start.
+//
+// What is consented to is read here, among the sections: the total, the breakdown and each
+// restriction. The checkboxes and the start are at the dialog's foot (StartConsent, #1525).
 interface StartPreparationProps {
     models: readonly SetupEntry[];
     restrictions: readonly StartRestriction[];
-    acknowledged: Readonly<Record<ModelWords, readonly string[]>>;
-    onAcknowledge: (words: ModelWords, kind: string, checked: boolean) => void;
-    consent: boolean;
-    setConsent: (consent: boolean) => void;
-    canBegin: boolean;
-    onBegin: () => void;
 }
-const StartPreparation = ({ models, restrictions, acknowledged, onAcknowledge, consent, setConsent, canBegin, onBegin }: StartPreparationProps) => {
+const StartPreparation = ({ models, restrictions }: StartPreparationProps) => {
     const { t } = useI18n();
     const [linkFailed, setLinkFailed] = useState<string | null>(null);
     const openLink = async (event: MouseEvent<HTMLAnchorElement>, url: string) => {
@@ -536,6 +539,7 @@ const StartPreparation = ({ models, restrictions, acknowledged, onAcknowledge, c
         try { await openUrl(url); setLinkFailed(null); } catch { setLinkFailed(url); }
     };
     const bytes = models.reduce((sum, entry) => sum + (finiteNumber(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    if (models.length === 0 && restrictions.length === 0) return null;
     return <div className={ui.section}>
         {models.length > 0 && <>
             <p className={ui.total}>{t("first_run_setup.total", { size: gib(bytes) })}</p>
@@ -560,18 +564,29 @@ const StartPreparation = ({ models, restrictions, acknowledged, onAcknowledge, c
         {restrictions.map(item => <p key={`${item.words}-${item.kind}`} className={ui.text}>
             <strong>{t([`model_downloads.restriction.${item.kind}.title`, "model_downloads.restriction.other.title"])}</strong>{" "}
             {t([`model_downloads.restriction.${item.kind}.note`, "model_downloads.restriction.other.note"], { license: item.license })}</p>)}
-        {models.length > 0 && <label className={styles.checkLabel}>
+    </div>;
+};
+
+// The consent and each restriction's acknowledgement, at the dialog's foot over its buttons
+// (#1525): each a line of its own, so "Start setup" beside them waits in view for what it needs.
+interface StartConsentProps extends StartPreparationProps {
+    acknowledged: Readonly<Record<ModelWords, readonly string[]>>;
+    onAcknowledge: (words: ModelWords, kind: string, checked: boolean) => void;
+    consent: boolean;
+    setConsent: (consent: boolean) => void;
+}
+const StartConsent = ({ models, restrictions, acknowledged, onAcknowledge, consent, setConsent }: StartConsentProps) => {
+    const { t } = useI18n();
+    return <>
+        {models.length > 0 && <label className={`${styles.checkLabel} ${ui.footerWhole}`}>
             <input type="checkbox" autoFocus checked={consent} onChange={event => setConsent(event.target.checked)} />
             {t("first_run_setup.consent")}
         </label>}
-        {restrictions.map(item => <label key={`${item.words}-${item.kind}`} className={styles.checkLabel}>
+        {restrictions.map(item => <label key={`${item.words}-${item.kind}`} className={`${styles.checkLabel} ${ui.footerWhole}`}>
             <input type="checkbox" checked={acknowledged[item.words].includes(item.kind)} onChange={event => onAcknowledge(item.words, item.kind, event.target.checked)} />
             {t(`model_downloads.restriction.${item.kind}.acknowledge`, { license: item.license })}
         </label>)}
-        <div className={ui.actions}>
-            <Button tone="primary" disabled={!canBegin} onClick={onBegin}>{t("first_run_setup.start")}</Button>
-        </div>
-    </div>;
+    </>;
 };
 
 // What was found. Each row only reads; its button leads to the place where it is set.
