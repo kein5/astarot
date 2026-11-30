@@ -16,6 +16,7 @@ use super::Core;
 use crate::config::keys;
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::{ProfileSettings, Settings as SpeechServerSettings};
+use astarot_tts::settings::VoiceSettings;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -309,8 +310,7 @@ impl Core {
     pub(crate) fn readiness_inputs(&self) -> Inputs {
         let config = self.config();
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
-        let voice = config.read_json(keys::VOICE_SETTINGS);
-        let voice = voice.is_object().then_some(voice);
+        let voice = config.read(keys::VOICE_SETTINGS);
         Inputs {
             translation: self.local_translation_readiness(),
             recognition_models_missing: recognition_models_missing(
@@ -319,10 +319,10 @@ impl Core {
                 speech_servers.profile(Profile::Asr),
             ),
             chat_reading: Some(self.chat_reading_readiness()),
-            speech: voice.as_ref().map(|voice| speech_readiness(voice, Some(&speech_servers))),
+            speech: Some(speech_readiness(&voice, Some(&speech_servers))),
             voice_changer: Some(voice_changer_readiness(
                 &config.read_json(keys::DIRECT_VOICE_SETTINGS),
-                voice.as_ref(),
+                Some(&voice),
                 self.voice().is_some_and(|voice| voice.output_route_is_device()),
             )),
         }
@@ -372,35 +372,31 @@ fn recognition_models_missing(engine: &Value, realtime: &Value, asr: &ProfileSet
 }
 
 /// What text to speech misses, from its saved settings and the speech servers' profiles.
-fn speech_readiness(voice: &Value, servers: Option<&SpeechServerSettings>) -> Speech {
-    let text = |key: &str| voice.get(key).and_then(Value::as_str);
-    let routing = text("routing");
+fn speech_readiness(voice: &VoiceSettings, servers: Option<&SpeechServerSettings>) -> Speech {
     Speech {
-        reads_nothing: text("mode") == Some("off") && text("mic_mode") == Some("off"),
-        output_missing: routing.is_some_and(|routing| routing != "managed") && !set(&voice["output_device"]),
+        reads_nothing: voice.mode == "off" && voice.mic_mode == "off",
+        output_missing: voice.routing != "managed" && !filled(&voice.output_device),
         voice_ready: servers.map(|servers| {
             // A language reads through the bundled speech.cpp server unless its server is the
             // user's own; there it needs the profile's model. Japanese may also be read by an
             // engine the user installed, which has its own voices.
-            let bundled_without_model = |profile: Profile| {
-                text(&format!("{}_server", profile.name())).unwrap_or("bundled") == "bundled" && !filled(&servers.profile(profile).model)
-            };
-            let japanese = text("japanese_engine").unwrap_or("speechcpp") != "speechcpp" || !bundled_without_model(Profile::Japanese);
-            japanese || !bundled_without_model(Profile::Multilingual)
+            let bundled_without_model = |profile: Profile, server: &str| server == "bundled" && !filled(&servers.profile(profile).model);
+            let japanese = voice.japanese_engine != astarot_tts::settings::SPEECHCPP || !bundled_without_model(Profile::Japanese, &voice.japanese_server);
+            japanese || !bundled_without_model(Profile::Multilingual, &voice.multilingual_server)
         }),
     }
 }
 
 /// What the voice changer misses, from its saved settings and the speech settings' route.
-fn voice_changer_readiness(direct: &Value, voice: Option<&Value>, uses_output_device: bool) -> VoiceChanger {
+fn voice_changer_readiness(direct: &Value, voice: Option<&VoiceSettings>, uses_output_device: bool) -> VoiceChanger {
     let text = |key: &str| direct.get(key).and_then(Value::as_str);
     let model_set = text("mode") == Some("converted") && text("engine") == Some("rvc") && set(&direct["rvc_runtime"]) && set(&direct["rvc_model"]);
     let route_ready = voice.map(|voice| {
         if uses_output_device {
             // Windows has no managed virtual microphone: the voice goes to the chosen device.
-            voice.get("output_device").and_then(Value::as_str).is_some_and(|device| !device.is_empty())
+            !voice.output_device.is_empty()
         } else {
-            voice.get("routing") == Some(&json!("managed"))
+            voice.routing == "managed"
         }
     });
     VoiceChanger { model_set, route_ready, uses_output_device }
@@ -619,7 +615,7 @@ mod tests {
         let voice = |values: Value| {
             let mut voice = json!({ "mode": "original", "mic_mode": "off", "routing": "managed", "output_device": "" });
             voice.as_object_mut().unwrap().extend(values.as_object().unwrap().clone());
-            voice
+            VoiceSettings::read_fields(&voice).unwrap()
         };
         let with_models = servers(json!({ "japanese": { "model": "ja.gguf" }, "multilingual": { "model": "m.gguf" } }));
         assert_eq!(speech_readiness(&voice(json!({})), Some(&with_models)), Speech { voice_ready: Some(true), ..Speech::default() });
@@ -627,8 +623,8 @@ mod tests {
         for values in [json!({ "mode": "translated" }), json!({ "mode": "off", "mic_mode": "original" })] {
             assert!(!speech_readiness(&voice(values), None).reads_nothing);
         }
-        assert!(speech_readiness(&voice(json!({ "routing": "device", "output_device": " " })), None).output_missing);
-        assert!(!speech_readiness(&voice(json!({ "routing": "device", "output_device": "Speakers" })), None).output_missing);
+        assert!(speech_readiness(&voice(json!({ "routing": "external", "output_device": " " })), None).output_missing);
+        assert!(!speech_readiness(&voice(json!({ "routing": "external", "output_device": "Speakers" })), None).output_missing);
         assert!(!speech_readiness(&voice(json!({ "routing": "managed" })), None).output_missing);
         assert_eq!(speech_readiness(&voice(json!({})), None).voice_ready, None);
         // No bundled voice has its model.
@@ -644,7 +640,8 @@ mod tests {
     #[test]
     fn the_voice_changer_reads_its_saved_settings_and_the_route() {
         let direct = json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "/r/python", "rvc_model": "/m/voice.pth" });
-        let managed = json!({ "routing": "managed", "output_device": "" });
+        let speech = |values: Value| VoiceSettings::read_fields(&values).unwrap();
+        let managed = speech(json!({ "routing": "managed", "output_device": "" }));
         assert_eq!(voice_changer_readiness(&direct, Some(&managed), false), VoiceChanger { model_set: true, route_ready: Some(true), uses_output_device: false });
         for (key, value) in [("mode", "original"), ("engine", "seed_vc"), ("rvc_runtime", ""), ("rvc_model", "")] {
             let mut changed = direct.clone();
@@ -652,8 +649,9 @@ mod tests {
             assert!(!voice_changer_readiness(&changed, Some(&managed), false).model_set, "{key}");
         }
         assert!(!voice_changer_readiness(&json!(null), None, false).model_set);
-        assert_eq!(voice_changer_readiness(&direct, Some(&json!({ "routing": "device", "output_device": "Cable" })), false).route_ready, Some(false));
-        assert_eq!(voice_changer_readiness(&direct, Some(&json!({ "routing": "device", "output_device": "Cable" })), true).route_ready, Some(true));
+        let device = speech(json!({ "routing": "external", "output_device": "Cable" }));
+        assert_eq!(voice_changer_readiness(&direct, Some(&device), false).route_ready, Some(false));
+        assert_eq!(voice_changer_readiness(&direct, Some(&device), true).route_ready, Some(true));
         assert_eq!(voice_changer_readiness(&direct, Some(&managed), true).route_ready, Some(false));
         assert_eq!(voice_changer_readiness(&direct, None, true).route_ready, None);
     }

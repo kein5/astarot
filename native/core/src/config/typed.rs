@@ -23,12 +23,14 @@
 //! `""` for a name).
 //!
 //! A setting whose value is an object is read and written as its own Rust type where it has one
-//! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`. Such a
-//! type reads the value with the setting's own normalization and writes the form its check keeps,
-//! so `config.json` holds the same bytes. The other objects stay JSON, shaped by their checks.
+//! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
+//! speech settings as `astarot_tts::settings::VoiceSettings`. Such a type reads the value with the
+//! setting's own normalization and writes the form its check keeps, so `config.json` holds the
+//! same bytes. The other objects stay JSON, shaped by their checks.
 
 use super::{Config, Invalid};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
+use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
 use std::marker::PhantomData;
 
@@ -143,6 +145,21 @@ impl SettingValue for SpeechServerSettings {
     }
     fn holds(value: &Value) -> bool {
         astarot_speech_server::settings::normalize_settings(value).is_ok_and(|settings| settings.to_json() == *value)
+    }
+}
+
+/// The speech settings (`VOICE_SETTINGS`): every field a string, as their check keeps them. The
+/// check applies the rules of the core's platform; the value in memory passed it, so it is read
+/// back without them (#1477).
+impl SettingValue for VoiceSettings {
+    fn from_stored(value: &Value) -> Self {
+        VoiceSettings::read_fields(value).unwrap_or_default()
+    }
+    fn to_stored(&self) -> Value {
+        self.to_value()
+    }
+    fn holds(value: &Value) -> bool {
+        VoiceSettings::read_fields(value).is_ok_and(|settings| settings.to_value() == *value)
     }
 }
 
@@ -265,7 +282,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{Setting, SpeechServerSettings};
+            use super::{Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -511,7 +528,7 @@ groups! {
     /// Speech, the direct voice and the voice conversion.
     Saved VoiceConfig, fn voice {
         /// Text to speech: the engines, the voices and the servers.
-        speech: Value = VOICE_SETTINGS,
+        speech: VoiceSettings = VOICE_SETTINGS,
         /// The direct voice and its RVC model.
         direct: Value = DIRECT_VOICE_SETTINGS,
         /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
@@ -751,6 +768,7 @@ mod tests {
         assert_eq!(Vec::<String>::from_stored(&json!(["a", 1, "b"])), ["a", "b"]);
         assert!(Vec::<Value>::from_stored(&json!({})).is_empty());
         assert_eq!(SpeechServerSettings::from_stored(&json!({ "version": 2 })), SpeechServerSettings::default());
+        assert_eq!(VoiceSettings::from_stored(&json!({ "mode": 1 })), VoiceSettings::default());
     }
 
     #[test]
@@ -771,6 +789,19 @@ mod tests {
         assert_eq!(written, Ok(settings.clone()));
         assert_eq!(config.read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"]["model"], "/models/asr.gguf");
         assert_eq!(config.speech_servers().settings, settings);
+
+        // The speech settings: every field, as their check keeps them.
+        let stored = config.read_json(keys::VOICE_SETTINGS);
+        assert!(VoiceSettings::holds(&stored));
+        assert!(!VoiceSettings::holds(&json!({ "mode": "off" })));
+        let mut voice = config.read(keys::VOICE_SETTINGS);
+        voice.japanese_voice = "ono_anna".into();
+        assert_eq!(config.write(keys::VOICE_SETTINGS, voice.clone()), Ok(voice.clone()));
+        assert_eq!(config.voice().speech, voice);
+        // The check is the platform's own: a value it refuses is not written.
+        voice.routing = "loudly".into();
+        assert!(config.write(keys::VOICE_SETTINGS, voice).is_err());
+        assert_eq!(config.read(keys::VOICE_SETTINGS).routing, "external");
         config.close();
     }
 
