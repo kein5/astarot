@@ -40,6 +40,22 @@ it (`conversation.item.truncate` with the milliseconds the app reported through
 `Talk::played`), so that the model knows what was said. The cut is never past the audio that
 came.
 
+## Proxy conversation
+
+`src/proxy/` is the proxy conversation mode (#980, #1093; the design is
+`docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md`): the talk AI listens to the
+people around the user and answers them on the user's behalf. It is pure, like
+`src/conversation.rs`: no I/O and no clock; the core gives it the time.
+
+| File | What |
+|---|---|
+| `src/proxy/trust.rs` | Whether something heard may reach the proxy (#1561): too little voice, no words, one character over and over, the recognition's vocabulary hint written out (#1508), anything heard while an answer plays and 400 ms after it, and a transcript that repeats one of the last two answers |
+| `src/proxy/machine.rs` | The session's fixed states (`idle`, `connecting`, `listening`, `thinking`, `answering`, `yielded`, `muted`, `rate_limited`, `failed`) and what each input asks of it (#1562): the call names and the 45-second window, the 1-second pause, the user stepping in and the return after 20 seconds, mute, the 4-second cooldown and the rolling budget, the 15-second answer, the circuit breaker, the unattended limit and the in-memory transcript of 100 lines. Turn numbers drop anything late |
+| `src/proxy/address.rs` | What a turn's words say: a call name, a backchannel, a goodbye, an attempt to steer the proxy, a question after the user's personal information |
+| `src/proxy/engine.rs` | `ProxyEngine`, the boundary to the service that decides each turn: the turn and its context in, `Silent` or `Reply` out |
+| `src/proxy/prompt.rs` | The three tiers a text engine is told (ASTAROT's policy, the user's note, what was heard as JSON data) and the reading of its JSON answer |
+| `src/proxy/safety.rs` | The checks before an answer is spoken (two sentences, 120 characters in Japanese or 220 in other languages, no links, addresses or numbers, no blocked words), the spoken notice, the fixed deferral and the budget |
+
 ## Privacy
 
 Nothing is logged. Audio, pictures, what was said and the key never go into errors or

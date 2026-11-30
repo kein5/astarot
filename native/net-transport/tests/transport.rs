@@ -252,6 +252,60 @@ fn a_cancel_ends_an_http_body_that_stalls() {
     assert!(started.elapsed() < Duration::from_secs(2), "the body waited {:?}", started.elapsed());
 }
 
+/// A process that waits about 10 seconds, started the way the app starts its helpers. A child
+/// process on Windows takes every handle of ours that can be inherited.
+fn waiting_child() -> std::process::Child {
+    let mut command = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "11", "127.0.0.1"]);
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("10");
+        sleep
+    };
+    use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
+// #1419: a process started while a download runs must not keep its connection open once the
+// download has stopped. On Windows a child process takes every handle that can be inherited. The
+// stop of a download, and of a speech server's request, used to shut down a second handle to the
+// socket made by `try_clone`, and such a copy can be inherited (rust-lang/rust#70719): a child
+// started meanwhile kept the connection open after the app had closed it, as in the OBS server
+// (#1073). A Cancel is only a flag, and `connect_address` makes the one handle so that no child
+// can take it.
+#[test]
+fn a_child_process_started_during_a_download_does_not_keep_its_connection() {
+    let (ended, end) = mpsc::channel();
+    let port = server(move |mut stream| {
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab").unwrap();
+        // The client's end, or nothing for 5 seconds.
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let _ = ended.send(stream.read(&mut [0u8; 16]).map_err(|error| error.kind()));
+    });
+    let cancel = Cancel::new();
+    let mut stream = open("127.0.0.1", port, Duration::from_secs(30), None, cancel.clone()).unwrap();
+    send_request(&mut stream, "GET", "/", &[("Host", "127.0.0.1")], b"").unwrap();
+    let mut response = read_response(stream, "GET").unwrap();
+    assert_eq!(response.body.read_up_to(2).unwrap(), b"ab");
+    let mut child = waiting_child();
+    // A download's stop: the cancel ends the read, and the connection goes with the response.
+    cancel.cancel();
+    assert_eq!(response.body.read_up_to(98).unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+    let stopped = Instant::now();
+    drop(response);
+    let end = end.recv().unwrap();
+    let waited = stopped.elapsed();
+    let child_running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(end, Ok(0), "the connection did not end with the download after {waited:?}");
+    assert!(child_running, "the child exited before the connection ended, so nothing was checked");
+}
+
 #[test]
 fn a_chunked_body_comes_whole_as_it_trickles_in() {
     let port = server(|mut stream| {

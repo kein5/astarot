@@ -365,8 +365,9 @@ mod refusal_tests {
 
     #[test]
     fn the_refusals_answered_with_409_are_those_the_endpoints_listed() {
-        // The lists `CONFLICTS` of downloads.rs, translation_catalog.rs and transcription_catalog.rs
-        // held until #1350.
+        // The lists `CONFLICTS` of downloads.rs, translation_catalog.rs and transcription_catalog.rs,
+        // and the one of the RVC runtime's setup (`runtime_status` of controller/voice), held until
+        // #1350.
         let listed = [
             "download_busy",
             "downloads_closed",
@@ -383,6 +384,8 @@ mod refusal_tests {
             super::super::transcription_catalog::KEY_UNREADABLE,
             asr_catalog::codes::EXISTS,
             asr_catalog::codes::UNREADABLE,
+            astarot_voice_conversion::Code::VcRuntimeBusy.as_str(),
+            astarot_voice_conversion::Code::VcRuntimeClosed.as_str(),
         ];
         for code in listed {
             assert_eq!(refusal_status(code), 409, "{code}");
@@ -390,7 +393,7 @@ mod refusal_tests {
         let table: HashSet<&str> = UiErrorCode::ALL.iter().filter(|code| code.metadata().family == Family::Refusal).map(|code| code.as_str()).collect();
         assert_eq!(table, HashSet::from(listed));
         // The others are answered with 400, the codes of the full body and the failures too.
-        for code in ["download_request_invalid", mt_catalog::codes::UNREADABLE, "TRANSLATION_MODEL_MISSING", "speech_server_exited", "", "free text"] {
+        for code in ["download_request_invalid", mt_catalog::codes::UNREADABLE, "TRANSLATION_MODEL_MISSING", "speech_server_exited", "consent_required", "vc_runtime_changed", "vc_runtime_request_invalid", "", "free text"] {
             assert_eq!(refusal_status(code), 400, "{code}");
         }
     }

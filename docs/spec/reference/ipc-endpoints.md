@@ -10,7 +10,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（537件: 削除 13、取得 239、実行 53、有効化 48、無効化 50、設定 134）
+## 要求（540件: 削除 13、取得 240、実行 54、有効化 48、無効化 50、設定 135）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -49,8 +49,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/selected_deepgram_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedDeepgramModel |  |
 | `/set/data/selected_deepgram_model` | 設定 | 可 | useTranscription.setSuccessSelectedDeepgramModel |  |
 | `/get/data/selectable_release_channels` | 取得 | 可 | （受け取るだけ） |  |
-| `/get/data/release_channel` | 取得 | 可 | useExperimentalFeatures.updateFromBackendReleaseChannel |  |
-| `/set/data/release_channel` | 設定 | 可 | useExperimentalFeatures.setSuccessReleaseChannel |  |
+| `/get/data/release_channel` | 取得 | 可 | useOthers.updateFromBackendReleaseChannel |  |
+| `/set/data/release_channel` | 設定 | 可 | useOthers.setSuccessReleaseChannel |  |
 | `/get/data/telemetry` | 取得 | 可 | useOthers.updateFromBackendTelemetry |  |
 | `/get/data/auto_download_models` | 取得 | 可 | useOthers.updateFromBackendAutoDownloadModels |  |
 | `/set/enable/auto_download_models` | 有効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
@@ -123,6 +123,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
 | `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |
 | `/set/data/usage_presets` | 設定 | 可 | useUsagePresets.setSuccessUsagePresets |  |
+| `/get/data/usage_environment` | 取得 | 可 | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
+| `/set/data/usage_environment` | 設定 | 可 | useUsageEnvironment.setSuccessUsageEnvironment |  |
 | `/get/data/catalog_layout` | 取得 | 可 | useAppearance.updateFromBackendCatalogLayout |  |
 | `/set/data/catalog_layout` | 設定 | 可 | useAppearance.setSuccessCatalogLayout |  |
 | `/get/data/theme` | 取得 | 可 | useAppearance.updateFromBackendTheme |  |
@@ -375,6 +377,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
 | `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
+| `/run/check_talk_ai_local_server` | 実行 | 可 | useTalkAiSession.answerCheck |  |
 | `/get/data/talk_ai_screen_interval_ms` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
 | `/set/data/talk_ai_screen_interval_ms` | 設定 | 可 | useTalkAi.setSuccessTalkAiScreenIntervalMs |  |
 | `/get/data/talk_ai_screen_long_edge` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenLongEdge |  |
