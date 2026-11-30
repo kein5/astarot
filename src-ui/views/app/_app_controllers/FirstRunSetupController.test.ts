@@ -1133,8 +1133,9 @@ test("a second recognition model for Listening says why it comes along, and its 
     onPc.consent();
     onPc.begin();
     assert.equal(stepLabels(drawWith(local, onPc.part(onPc.render(), "RecognitionSetup")))[1], "first_run_setup.recognition.step_listening_model_on_pc");
-    // One model that tells the language for Mic input alone: no word of a second one.
-    const one = await setup(context, world({ catalog: telling, presets: ["voice_changer"] }));
+    // One model that tells the language for one input alone: no word of a second one. Since #1569 no
+    // purpose has Mic input alone; captions and reading support listen only.
+    const one = await setup(context, world({ catalog: telling, presets: ["accessibility"] }));
     assert.equal(find(drawWith(local, one.part(one.render(), "RecognitionSetup")), node => node.props?.children === "first_run_setup.recognition.listening_why"), null);
 });
 
