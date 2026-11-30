@@ -22,15 +22,18 @@ const catalog = { catalog_version: "v1", models: [
 test("Mic input's model is the setup's, for the screen's language and the uses chosen, with why", () => {
     // Both inputs in a Japanese screen: speech.cpp's model for Japanese.
     assert.deepEqual(recognitionRecommendation(catalog, "ja-JP", null), { id: "reazon", reason: { kind: "language", language: "ja", screen: true } });
-    assert.deepEqual(recognitionRecommendation(catalog, "en", ["basic"]), { id: "qwen", reason: { kind: "language", language: "en", screen: true } });
+    assert.deepEqual(recognitionRecommendation(catalog, "en", ["translation"]), { id: "qwen", reason: { kind: "language", language: "en", screen: true } });
     // A language no model is recommended for falls back to English, and says so.
     assert.deepEqual(recognitionRecommendation(catalog, "fr", null), { id: "qwen", reason: { kind: "language", language: "en", screen: false } });
-    // Mic input alone: one model that tells the language; in Japanese that is why.
-    assert.deepEqual(recognitionRecommendation(catalog, "ja", ["voice_changer"]), { id: "qwen", reason: { kind: "detects", count: 3 } });
-    assert.deepEqual(recognitionRecommendation(catalog, "en", ["voice_changer"]), { id: "qwen", reason: { kind: "language", language: "en", screen: true } });
+    // One input alone (Listening, with Silent): one model that tells the language; in Japanese
+    // that is why.
+    assert.deepEqual(recognitionRecommendation(catalog, "ja", ["nonverbal"]), { id: "qwen", reason: { kind: "detects", count: 3 } });
+    assert.deepEqual(recognitionRecommendation(catalog, "en", ["nonverbal"]), { id: "qwen", reason: { kind: "language", language: "en", screen: true } });
+    // A use that shows neither input (the voice changer) leaves both to the setup, as no use does.
+    assert.deepEqual(recognitionRecommendation(catalog, "ja", ["voice_changer"]), recognitionRecommendation(catalog, "ja", null));
     // The same model the setup offers, for every language and use.
     for (const language of ["ja", "en", "fr", undefined]) {
-        for (const presets of [null, ["basic"], ["voice_changer"], ["nonverbal"]]) {
+        for (const presets of [null, ["translation"], ["voice_changer"], ["nonverbal"], ["accessibility"]]) {
             assert.equal(recognitionRecommendation(catalog, language, presets)?.id, recommendedRecognizer(catalog, language, setupSources(presets))?.id, `${language} ${presets}`);
         }
     }
@@ -41,8 +44,10 @@ test("Mic input's model is the setup's, for the screen's language and the uses c
 test("Listening's own model is the one that tells the language, only while Mic input's cannot and both inputs are in use", () => {
     assert.deepEqual(listeningRecommendation(catalog, "ja", null), { id: "qwen", reason: { kind: "detects", count: 3 } });
     assert.equal(listeningRecommendation(catalog, "en", null), null, "Mic input's model tells the language: it serves Listening");
-    assert.equal(listeningRecommendation(catalog, "ja", ["voice_changer"]), null, "Mic input alone");
     assert.equal(listeningRecommendation(catalog, "ja", ["nonverbal"]), null, "Listening alone uses one model");
+    assert.equal(listeningRecommendation(catalog, "ja", ["accessibility"]), null, "Listening alone uses one model");
+    assert.deepEqual(listeningRecommendation(catalog, "ja", ["voice_changer"]), listeningRecommendation(catalog, "ja", null),
+        "a use that shows neither input leaves both to the setup");
 });
 
 test("the text-to-speech model is the setup's for the screen's language, and the translation model is the built-in default", () => {
