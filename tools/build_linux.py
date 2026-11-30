@@ -148,6 +148,9 @@ def stage_internal(work, archives, *, offline=False, download=False, dictionary=
     run([sys.executable, ROOT / 'tools/build_voice_gate.py', '--output-dir', build])
     run([sys.executable, ROOT / 'tools/build_rvc_worker.py', '--output-dir', build,
          '--target-dir', work / 'cargo-rvc', *(['--offline'] if offline else [])])
+    # The VOICEVOX worker (ADR-019), in the same target folder: the two share most crates.
+    run([sys.executable, ROOT / 'tools/build_voicevox_worker.py', '--output-dir', build,
+         '--target-dir', work / 'cargo-rvc', *(['--offline'] if offline else [])])
     # The license texts of the Rust crates in astarot and the worker (NOTICE.md).
     run([sys.executable, ROOT / 'tools/rust_licenses.py', '--output', build / 'licenses/rust',
          '--platform', 'linux', *(['--offline'] if offline else [])])
