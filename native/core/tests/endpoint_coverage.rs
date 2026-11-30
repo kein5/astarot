@@ -18,7 +18,8 @@ struct Spec {
 
 fn spec() -> Vec<Spec> {
     let text = include_str!("../../../docs/spec/reference/ipc-endpoints.md");
-    let requests = text.split("## 要求").nth(1).unwrap().split("\n## ").next().unwrap();
+    // The requests of the English version, which comes first.
+    let requests = text.split("## Requests").nth(1).unwrap().split("\n## ").next().unwrap();
     requests
         .lines()
         .filter(|line| line.starts_with("| `/"))
@@ -26,8 +27,8 @@ fn spec() -> Vec<Spec> {
             let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
             Spec {
                 endpoint: cells[0].trim_matches('`').to_string(),
-                waits: cells[2] == "待つ",
-                immediate: cells[4].contains("即時"),
+                waits: cells[2] == "waits",
+                immediate: cells[4].contains("immediate"),
             }
         })
         .collect()
