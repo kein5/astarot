@@ -176,6 +176,10 @@ run = "python tools/build_voice_gate.py"
 description = "RVC worker in build/ (downloads nothing)"
 run = "python tools/build_rvc_worker.py"
 
+[tasks."build:voicevox-worker"]
+description = "VOICEVOX worker in build/ (downloads nothing)"
+run = "python tools/build_voicevox_worker.py"
+
 [tasks."build:windows"]
 description = "Windows app build (npm run build: stops a running app and cleans first)"
 run = "npm run build"

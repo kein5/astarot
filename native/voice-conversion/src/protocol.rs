@@ -15,6 +15,9 @@ use std::io::Read;
 
 use serde_json::{json, Map, Value};
 
+use crate::code::{Code, Stage};
+use crate::error::Error;
+
 pub const RATE: u32 = 48000;
 
 /// The length of the audio blocks of one session.
@@ -77,53 +80,24 @@ const HEADER_LIMIT: usize = 2048;
 pub const RVC_PROFILES: [&str; 2] = ["low", "cpu"];
 pub const MAX_LATENCY_MS: i64 = 10_000;
 
-/// Why a worker could not become ready, from a fixed list.
-pub const WORKER_FAILURES: [&str; 9] = [
-    "vc_gpu_unavailable",
-    "vc_directml_unavailable",
-    "vc_cpu_too_slow",
-    "vc_model_missing",
-    "vc_runtime_version_unsupported",
-    "vc_checkpoint_incomplete",
-    "vc_index_failed",
-    "vc_engine_format_invalid",
-    "vc_runtime_incomplete",
-];
-
-/// Why a running worker stops instead of answering a block.
-pub const RUN_FAILURES: [&str; 1] = ["vc_capture_overrun"];
-
 pub type Info = Map<String, Value>;
 
-/// A fixed diagnostic code, without worker output or private paths.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProtocolError(pub String);
+/// A packet that breaks the contract is refused with a fixed code ([`Code`] of [`Stage::Pipe`]),
+/// never with what the worker wrote or a private path.
+type Result<T> = std::result::Result<T, Error>;
 
-impl ProtocolError {
-    pub fn new(code: &str) -> Self {
-        Self(code.to_owned())
-    }
-
-    pub fn code(&self) -> &str {
-        &self.0
-    }
+/// What a worker said in a `failed` packet, read back against the table: a code of `stage`
+/// ([`Stage::WorkerReady`] in place of `ready`, [`Stage::WorkerRun`] in place of an answer), or
+/// `None` for anything else, which is not trusted.
+fn said(code: &str, stage: Stage) -> Option<Code> {
+    Code::from_wire(code).filter(|code| code.stage() == stage)
 }
-
-impl std::fmt::Display for ProtocolError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ProtocolError {}
-
-type Result<T> = std::result::Result<T, ProtocolError>;
 
 fn session(value: &str) -> Result<&str> {
     if value.len() == 32 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
         Ok(value)
     } else {
-        Err(ProtocolError::new("vc_session_invalid"))
+        Err(Code::VcSessionInvalid.into())
     }
 }
 
@@ -150,12 +124,12 @@ fn object(value: Value) -> Info {
 /// The worker's `ready` packet. RVC's also says where it converts and the delay it adds.
 pub fn ready_info(session_id: &str, engine: &str, profile: &str, latency_ms: i64, block: Block) -> Result<Info> {
     if !matches!(engine, "seed-vc" | "rvc") {
-        return Err(ProtocolError::new("vc_engine_invalid"));
+        return Err(Code::VcEngineInvalid.into());
     }
     let mut info = object(json!({"type": "ready", "protocol": 1, "session": session(session_id)?, "engine": engine, "profile": "low", "rate": RATE, "channels": 1, "block_frames": block.frames()}));
     if engine == "rvc" {
         if !RVC_PROFILES.contains(&profile) || !(0..=MAX_LATENCY_MS).contains(&latency_ms) {
-            return Err(ProtocolError::new("vc_ready_invalid"));
+            return Err(Code::VcReadyInvalid.into());
         }
         info.insert("profile".into(), json!(profile));
         info.insert("latency_ms".into(), json!(latency_ms));
@@ -166,16 +140,18 @@ pub fn ready_info(session_id: &str, engine: &str, profile: &str, latency_ms: i64
 /// One block of microphone audio for the worker.
 pub fn input_info(session_id: &str, sequence: u64, start_ns: i64, block: Block) -> Result<Info> {
     if sequence >= 1 << 63 || start_ns <= 0 || start_ns > i64::MAX - block.ns() {
-        return Err(ProtocolError::new("vc_input_invalid"));
+        return Err(Code::VcInputInvalid.into());
     }
     Ok(object(json!({"type": "input", "session": session(session_id)?, "sequence": sequence, "start_ns": start_ns, "end_ns": start_ns + block.ns(), "rate": RATE, "channels": 1})))
 }
 
-pub fn failed_info(session_id: &str, code: &str) -> Result<Info> {
-    if !WORKER_FAILURES.contains(&code) && !RUN_FAILURES.contains(&code) {
-        return Err(ProtocolError::new("vc_ready_invalid"));
+/// A worker's `failed` packet: only a code a worker may say ([`Stage::WorkerReady`] or
+/// [`Stage::WorkerRun`]).
+pub fn failed_info(session_id: &str, code: Code) -> Result<Info> {
+    if !matches!(code.stage(), Stage::WorkerReady | Stage::WorkerRun) {
+        return Err(Code::VcReadyInvalid.into());
     }
-    Ok(object(json!({"type": "failed", "protocol": 1, "session": session(session_id)?, "code": code})))
+    Ok(object(json!({"type": "failed", "protocol": 1, "session": session(session_id)?, "code": code.as_str()})))
 }
 
 fn with_pcm(mut info: Info, pcm_bytes: usize) -> Info {
@@ -198,11 +174,14 @@ pub fn ready_block(info: &Info) -> Option<Block> {
 /// `None` for an engine that does not say) and its delay in ms. A worker that would use
 /// another block than the owner's is refused.
 pub fn require_ready(info: &Info, pcm: &[u8], session_id: &str, engine: &str, block: Block) -> Result<(Option<&'static str>, Option<i64>)> {
-    let invalid = || ProtocolError::new("vc_ready_invalid");
+    let invalid = || Error::new(Code::VcReadyInvalid);
     if info.get("type").and_then(Value::as_str) == Some("failed") {
-        let code = info.get("code").and_then(Value::as_str).unwrap_or("");
-        if pcm.is_empty() && WORKER_FAILURES.contains(&code) && same(info, &with_pcm(failed_info(session_id, code)?, 0)) {
-            return Err(ProtocolError::new(code));
+        let said = said(info.get("code").and_then(Value::as_str).unwrap_or(""), Stage::WorkerReady);
+        if let Some(code) = said
+            && pcm.is_empty()
+            && same(info, &with_pcm(failed_info(session_id, code)?, 0))
+        {
+            return Err(code.into());
         }
         return Err(invalid());
     }
@@ -226,7 +205,7 @@ pub fn require_ready(info: &Info, pcm: &[u8], session_id: &str, engine: &str, bl
 
 pub fn require_fresh(end_ns: i64, now_ns: i64, max_age_ns: i64) -> Result<()> {
     if end_ns <= 0 || end_ns > now_ns || now_ns - end_ns > max_age_ns {
-        return Err(ProtocolError::new("vc_block_expired"));
+        return Err(Code::VcBlockExpired.into());
     }
     Ok(())
 }
@@ -236,7 +215,7 @@ fn integer(info: &Info, key: &str) -> Option<i64> {
 }
 
 pub fn require_input(info: &Info, pcm: &[u8], session_id: &str, sequence: u64, now_ns: i64, max_age_ns: i64, block: Block) -> Result<()> {
-    let invalid = || ProtocolError::new("vc_input_invalid");
+    let invalid = || Error::new(Code::VcInputInvalid);
     let start = integer(info, "start_ns").ok_or_else(invalid)?;
     let expected = with_pcm(input_info(session_id, sequence, start, block)?, block.pcm_bytes());
     if pcm.len() != block.pcm_bytes() || !same(info, &expected) {
@@ -249,38 +228,40 @@ pub fn require_input(info: &Info, pcm: &[u8], session_id: &str, sequence: u64, n
 pub fn require_output(info: &Info, pcm: &[u8], source: &Info, original: &[u8], now_ns: i64, max_age_ns: i64, block: Block) -> Result<&'static str> {
     let session_id = source.get("session").and_then(Value::as_str).unwrap_or("");
     if info.get("type").and_then(Value::as_str) == Some("failed") {
-        let code = info.get("code").and_then(Value::as_str).unwrap_or("");
-        let expected = with_pcm(object(json!({"type": "failed", "protocol": 1, "session": session(session_id)?, "code": code})), 0);
-        if pcm.is_empty() && RUN_FAILURES.contains(&code) && same(info, &expected) {
-            return Err(ProtocolError::new(code));
+        let said = said(info.get("code").and_then(Value::as_str).unwrap_or(""), Stage::WorkerRun);
+        if let Some(code) = said
+            && pcm.is_empty()
+            && same(info, &with_pcm(failed_info(session_id, code)?, 0))
+        {
+            return Err(code.into());
         }
-        return Err(ProtocolError::new("vc_output_invalid"));
+        return Err(Code::VcOutputInvalid.into());
     }
-    let sequence = source.get("sequence").and_then(Value::as_u64).ok_or_else(|| ProtocolError::new("vc_input_invalid"))?;
+    let sequence = source.get("sequence").and_then(Value::as_u64).ok_or(Error::new(Code::VcInputInvalid))?;
     require_input(source, original, session_id, sequence, now_ns, max_age_ns, block)?;
     let state = match info.get("state").and_then(Value::as_str) {
         Some("converted") => "converted",
         Some("vad_silence") => "vad_silence",
-        _ => return Err(ProtocolError::new("vc_output_invalid")),
+        _ => return Err(Code::VcOutputInvalid.into()),
     };
     let mut expected = source.clone();
     expected.insert("type".into(), json!("output"));
     expected.insert("state".into(), json!(state));
     if pcm.len() != block.pcm_bytes() || !same(info, &expected) {
-        return Err(ProtocolError::new("vc_output_invalid"));
+        return Err(Code::VcOutputInvalid.into());
     }
     if state == "vad_silence" && pcm.iter().any(|&b| b != 0) {
-        return Err(ProtocolError::new("vc_silence_invalid"));
+        return Err(Code::VcSilenceInvalid.into());
     }
     if original.iter().any(|&b| b != 0) && pcm == original {
-        return Err(ProtocolError::new("vc_passthrough_forbidden"));
+        return Err(Code::VcPassthroughForbidden.into());
     }
     Ok(state)
 }
 
 /// One packet on the wire.
 pub fn encode_packet(info: &Info, pcm: &[u8]) -> Result<Vec<u8>> {
-    let invalid = || ProtocolError::new("vc_packet_invalid");
+    let invalid = || Error::new(Code::VcPacketInvalid);
     if pcm.len() > MAX_PCM_BYTES || !pcm.len().is_multiple_of(2) {
         return Err(invalid());
     }
@@ -303,10 +284,10 @@ pub fn read_packet(reader: &mut dyn Read) -> Result<(Info, Vec<u8>)> {
         let mut filled = 0;
         while filled < size {
             match reader.read(&mut buffer[filled..]) {
-                Ok(0) => return Err(ProtocolError::new("vc_worker_eof")),
+                Ok(0) => return Err(Code::VcWorkerEof.into()),
                 Ok(count) => filled += count,
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return Err(ProtocolError::new("vc_worker_eof")),
+                Err(_) => return Err(Code::VcWorkerEof.into()),
             }
         }
         Ok(buffer)
@@ -314,13 +295,13 @@ pub fn read_packet(reader: &mut dyn Read) -> Result<(Info, Vec<u8>)> {
     let prefix = read_exact(8)?;
     let length = u32::from_le_bytes(prefix[4..8].try_into().expect("four bytes")) as usize;
     if &prefix[..4] != MAGIC || !(1..=HEADER_LIMIT).contains(&length) {
-        return Err(ProtocolError::new("vc_packet_invalid"));
+        return Err(Code::VcPacketInvalid.into());
     }
     let header = read_exact(length)?;
-    let info = parse_header(&header).ok_or_else(|| ProtocolError::new("vc_packet_invalid"))?;
-    let size = info.get("pcm_bytes").filter(|v| v.is_u64()).and_then(Value::as_u64).ok_or_else(|| ProtocolError::new("vc_packet_invalid"))? as usize;
+    let info = parse_header(&header).ok_or(Error::new(Code::VcPacketInvalid))?;
+    let size = info.get("pcm_bytes").filter(|v| v.is_u64()).and_then(Value::as_u64).ok_or(Error::new(Code::VcPacketInvalid))? as usize;
     if size > MAX_PCM_BYTES || !size.is_multiple_of(2) {
-        return Err(ProtocolError::new("vc_packet_invalid"));
+        return Err(Code::VcPacketInvalid.into());
     }
     Ok((info, read_exact(size)?))
 }
@@ -431,7 +412,7 @@ mod tests {
         let mut wrong = ready.clone();
         wrong.insert("latency_ms".into(), json!(1182.0));
         assert_eq!(require_ready(&wrong, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
-        let failed = with_pcm(failed_info(SESSION, "vc_gpu_unavailable").unwrap(), 0);
+        let failed = with_pcm(failed_info(SESSION, Code::VcGpuUnavailable).unwrap(), 0);
         assert_eq!(require_ready(&failed, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_gpu_unavailable");
         let mut other = failed.clone();
         other.insert("code".into(), json!("anything"));
@@ -454,7 +435,7 @@ mod tests {
             output.insert("state".into(), json!("vad_silence"));
             assert_eq!(require_output(&output, &vec![5u8; bytes], &source, &original, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_silence_invalid");
             assert_eq!(require_output(&output, &vec![0u8; bytes], &source, &original, now + MAX_AGE_NS + 10, MAX_AGE_NS, block).unwrap_err().code(), "vc_block_expired");
-            let overrun = with_pcm(failed_info(SESSION, "vc_capture_overrun").unwrap(), 0);
+            let overrun = with_pcm(failed_info(SESSION, Code::VcCaptureOverrun).unwrap(), 0);
             assert_eq!(require_output(&overrun, &[], &source, &original, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_capture_overrun");
         }
     }
@@ -464,15 +445,21 @@ mod tests {
         // `test_vc_protocol.py`: `a_worker_can_say_why_it_cannot_start` and
         // `only_a_listed_reason_is_trusted`.
         let block = Block::default();
-        for code in WORKER_FAILURES {
+        let reasons: Vec<Code> = Code::ALL.iter().copied().filter(|code| code.stage() == Stage::WorkerReady).collect();
+        assert_eq!(reasons.len(), 9);
+        for code in reasons {
             let failed = with_pcm(failed_info(SESSION, code).unwrap(), 0);
-            assert_eq!(require_ready(&failed, &[], SESSION, "rvc", block).unwrap_err().code(), code);
+            assert_eq!(require_ready(&failed, &[], SESSION, "rvc", block).unwrap_err(), code);
         }
         // A run failure is not a reason not to start; an unlisted code is not trusted.
-        let overrun = with_pcm(failed_info(SESSION, "vc_capture_overrun").unwrap(), 0);
+        let overrun = with_pcm(failed_info(SESSION, Code::VcCaptureOverrun).unwrap(), 0);
         assert_eq!(require_ready(&overrun, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
-        assert_eq!(failed_info(SESSION, "failed_info").unwrap_err().code(), "vc_ready_invalid");
-        let failed = with_pcm(failed_info(SESSION, "vc_model_missing").unwrap(), 0);
+        // Nor is the owner's own code one a worker may say.
+        assert_eq!(failed_info(SESSION, Code::VcSinkChanged).unwrap_err().code(), "vc_ready_invalid");
+        let failed = with_pcm(failed_info(SESSION, Code::VcModelMissing).unwrap(), 0);
+        let mut owners = failed.clone();
+        owners.insert("code".into(), json!("vc_sink_changed"));
+        assert_eq!(require_ready(&owners, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
         let variants: [(&str, Value); 4] =
             [("session", json!("f".repeat(32))), ("protocol", json!(2)), ("extra", json!(1)), ("code", json!("vc_model_missing "))];
         for (key, value) in variants {
@@ -537,7 +524,7 @@ mod tests {
             assert_eq!(ready_block(&changed), None, "{frames}");
         }
         // A failure has no block; it still says why it failed.
-        let failed = with_pcm(failed_info(SESSION, "vc_gpu_unavailable").unwrap(), 0);
+        let failed = with_pcm(failed_info(SESSION, Code::VcGpuUnavailable).unwrap(), 0);
         assert_eq!(ready_block(&failed), None);
         assert_eq!(require_ready(&failed, &[], SESSION, "rvc", Block::default()).unwrap_err().code(), "vc_gpu_unavailable");
     }

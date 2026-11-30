@@ -1,4 +1,4 @@
-import { isActive, readStatus, IDLE_STATUS } from "./talkAi.ts";
+import { isActive, readCheck, readStatus, IDLE_STATUS } from "./talkAi.ts";
 import type { AnswerOutput, AudioChoice, ScreenSource, TalkKey, TalkProvider, TalkStatus } from "./talkAi.ts";
 
 // The Talk AI conversation as the UI sees it (talkAi.ts says the order the core asks for). The
@@ -14,10 +14,21 @@ export const KEY = "/set/data/talk_ai_auth_key";
 // Gemini Live's key, kept apart from OpenAI's (#1504).
 export const GEMINI_KEY = "/set/data/talk_ai_gemini_auth_key";
 export const STATUS = "/get/data/talk_ai_status";
+// Whether the user's own server answers at its address, asked from its card (#1524).
+export const CHECK = "/run/check_talk_ai_local_server";
 
 export type TalkRequest = "start" | "stop" | "audio" | "screen" | "key";
 // The services whose key the page sets.
 export type KeySlot = "openai" | "gemini";
+
+// The last check of the user's own server (#1524): asked from its card, for the address the card
+// named then. Only the user asks for one; nothing checks by itself.
+export interface LocalCheck {
+    destination: string;
+    phase: "checking" | "answered" | "no_answer";
+    // Why it did not answer: one of the core's fixed codes.
+    error: string | null;
+}
 
 export interface TalkView {
     catalog: TalkProvider[] | null;
@@ -40,11 +51,12 @@ export interface TalkView {
     // output (#969, decision 3), and the screen source is confirmed in the sharing consent.
     output: AnswerOutput;
     source: ScreenSource;
+    check: LocalCheck | null;
 }
 
 export const INITIAL_VIEW: TalkView = Object.freeze({
     catalog: null, key: null, geminiKey: null, sources: [], status: IDLE_STATUS, error: null, pending: null, partner: null,
-    audio: null, screen: null, output: "headphones", source: "window",
+    audio: null, screen: null, output: "headphones", source: "window", check: null,
 });
 
 // Whom the open conversation is with: the core's status says, in every window (#1498); while this
@@ -69,6 +81,14 @@ export const withStatus = (view: TalkView, value: unknown): TalkView => {
 // The view after the answer to the request that waited.
 export const answered = (view: TalkView, value: unknown): TalkView => ({ ...withStatus({ ...view, pending: null }, value) });
 
+// The view after the check's answer. It is for the address the core checked, which the card
+// compares with the one it shows; a check that waited for none is left as it is.
+export const checked = (view: TalkView, value: unknown): TalkView => {
+    const result = readCheck(value);
+    if (!result) return { ...view, check: null };
+    return { ...view, check: { destination: result.destination, phase: result.answered ? "answered" : "no_answer", error: result.error } };
+};
+
 // The view after a refusal of `endpoint`.
 export const refused = (view: TalkView, code: string, endpoint: string): TalkView => ({
     ...view,
@@ -77,4 +97,6 @@ export const refused = (view: TalkView, code: string, endpoint: string): TalkVie
     audio: endpoint === START || endpoint === AUDIO ? null : view.audio,
     partner: endpoint === START && !isActive(view.status) ? null : view.partner,
     screen: endpoint === SCREEN ? null : view.screen,
+    // A refused check said nothing of the server: the card says the refusal instead.
+    check: endpoint === CHECK ? null : view.check,
 });

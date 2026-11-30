@@ -284,6 +284,11 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("talk_ai_end_turn", { desc: null }),
         group("saved_phrases_pointer"),
     ]),
+    // The Updater page's own texts are under app_update; the update channel's are under config_page
+    // (#1537).
+    ...onPage("updater", [
+        group("release_channel"),
+    ]),
     ...onPage("advanced_settings", [
         text("section_label_osc"),
         text("section_label_logs"),
@@ -323,6 +328,5 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         setting({ id: "experimental_features.saved_phrases.page", label: "config_page.experimental_features.items.saved_phrases.page.label", desc: "config_page.experimental_features.items.saved_phrases.page.desc", texts: ["config_page.experimental_features.items.saved_phrases.page.label", "config_page.experimental_features.items.saved_phrases.page.desc"], under: "experimental_features.saved_phrases" }),
         setting({ id: "experimental_features.vr_panel", label: "config_page.experimental_features.items.vr_panel.label", desc: "config_page.experimental_features.items.vr_panel.desc", texts: ["config_page.experimental_features.items.vr_panel.label", "config_page.experimental_features.items.vr_panel.desc"] }),
         setting({ id: "experimental_features.vr_panel.reset_launcher", label: "config_page.experimental_features.items.vr_panel.reset_launcher.label", desc: "config_page.experimental_features.items.vr_panel.reset_launcher.desc", texts: ["config_page.experimental_features.items.vr_panel.reset_launcher.label", "config_page.experimental_features.items.vr_panel.reset_launcher.desc"], under: "experimental_features.vr_panel" }),
-        setting({ id: "experimental_features.release_channel", label: "config_page.experimental_features.items.release_channel.label", desc: "config_page.experimental_features.items.release_channel.desc", texts: ["config_page.experimental_features.items.release_channel.label", "config_page.experimental_features.items.release_channel.desc"] }),
     ]),
 ]);

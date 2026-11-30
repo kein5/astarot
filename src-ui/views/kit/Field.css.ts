@@ -40,6 +40,11 @@ export const field = recipe({
                 appearance: "none",
                 paddingRight: "3.6rem",
                 cursor: "pointer",
+                // A value longer than the field ends in an ellipsis inside it, clear of the chevron
+                // (#1534); where the page draws the field, its value does the same (selectValue).
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
                 selectors: { "&:disabled": { opacity: 1 } },
             },
             // Several lines (shadcn/ui's Textarea, U-06). How tall it is depends on where it is
@@ -109,19 +114,45 @@ globalStyle(`${selectWrap} option, ${selectWrap} optgroup`, { background: vars.v
 // Where the engine can style a select's list (`appearance: base-select`, which WebView2 has), the
 // kit's select opens it in the app's look, as the settings forms' own selects did (decided on
 // 2026-11-25): the list drops from the field and settles, its rows are the shared dropdown's, the
-// chosen row is lilac and bold with no check mark, and a value longer than the field wraps onto
-// another line instead of being cut. The field and its chevron stay as above. Elsewhere
-// (WebKitGTK) the system's list and its one-line value stay. The values are the forms' rules for
-// their selects (advanced_settings/VoiceSettings.css.ts), which leave the kit's select alone.
+// chosen row is lilac and bold with no check mark, and a choice longer than the list wraps onto
+// another line instead of being cut. The field and its chevron stay as above, and the field shows
+// the chosen words in the select's own button (Select.tsx), which ends a long value with an
+// ellipsis. Elsewhere (WebKitGTK) the system's list and its one-line value stay. The values are the
+// forms' rules for their selects (advanced_settings/VoiceSettings.css.ts), which leave the kit's
+// select alone.
 const BASE_SELECT = "(appearance: base-select)";
 // csstype does not list the value yet, so the word is read as a string and given the property's type.
 const baseSelect: string = "base-select";
 const BASE_SELECT_APPEARANCE = baseSelect as CSSProperties["appearance"];
-const select = `${selectWrap} > select`;
+// The select is the wrapper's, inside the tooltip's wrapper, which has no box (Select.tsx).
+const select = `${selectWrap} select`;
 globalStyle(`${select}, ${select}::picker(select)`, { "@supports": { [BASE_SELECT]: { appearance: BASE_SELECT_APPEARANCE } } });
 globalStyle(select, { "@supports": { [BASE_SELECT]: { display: "flex", alignItems: "center" } } });
 // The field keeps the kit's chevron.
 globalStyle(`${select}::picker-icon`, { "@supports": { [BASE_SELECT]: { display: "none" } } });
+// The chosen words in the field: the select's own button takes the room left of the chevron and
+// ends a value that does not fit with an ellipsis (#1534). It is drawn only where the engine takes
+// it as the select's button (Select.tsx).
+export const selectValue = style({});
+globalStyle(`${select} > ${selectValue}`, {
+    "@supports": {
+        [BASE_SELECT]: {
+            display: "block",
+            flex: "1 1 auto",
+            minWidth: 0,
+            margin: 0,
+            padding: 0,
+            border: 0,
+            background: "none",
+            color: "inherit",
+            font: "inherit",
+            textAlign: "start",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+        },
+    },
+});
 globalStyle(`${select}::picker(select)`, {
     "@supports": {
         [BASE_SELECT]: {

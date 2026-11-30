@@ -48,7 +48,7 @@ const settings = new Set([
     "companion_publish", "companion_close_hides", "companion_handle_layout", "companion_panel_hide",
     "companion_panel_toggle", "companion_hide_main", "companion_show_main", "companion_peek", "caption_overlay_set", "caption_overlay_update",
     "quick_chat_hide", "main_window_restore", "set_vr_panel_window", "vr_panel_state_push",
-    "vr_panel_send", "screencast_stop",
+    "vr_panel_send", "screencast_stop", "app_restart",
 ]);
 
 // The window is the page: its size and scale are those the browser gives the page, in physical

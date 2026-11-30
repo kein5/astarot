@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import { createElement } from "react";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, componentNamed, draw, drawWith, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
@@ -69,6 +70,18 @@ for (const name of ["RadioButton", "DownloadModels"]) test(`${name} exposes a la
     assert.equal(group.props["aria-describedby"], label.props.description_id);
     assert.ok(find(group, node => node.type === "label"));
     assert.equal(findIn(group, node => node.type === "input").props.name, "engine");
+});
+
+// #1514: an option can carry a mark after its name, such as the badge of the option recommended,
+// inside its label so it is read with it; an option without one draws nothing there.
+test("a radio option's mark follows its name inside its label", async () => {
+    const s = await setup();
+    const tree = s.render("RadioButtonContainer", { label: "Recognition engine", name: "engine", selectFunction: () => {},
+        checked_variable: { state: "ok", data: "a" }, options: [{ id: "a", label: "Engine A", mark: createElement("recommended-badge") }, { id: "b", label: "Engine B" }] });
+    const labels = all(draw(tree.props.children[1]), node => node.type === "label");
+    const heading = (label: TreeNode) => findIn(label, node => node.props?.className === "label_heading_wrapper");
+    assert.deepEqual([heading(labels[0]).props.children].flat().filter(Boolean).map(node => node.type), ["p", "recommended-badge"]);
+    assert.deepEqual([heading(labels[1]).props.children].flat().filter(Boolean).map(node => node.type), ["p"]);
 });
 
 test("a radio choice that waits on the engine keeps its radios focusable but ignores presses until it settles", async () => {
