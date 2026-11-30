@@ -18,6 +18,16 @@ export const container = style({
     "@container": { [SHORT]: { padding: ".4rem 1.2rem .8rem" } },
 });
 
+// The step that turns OSC on in VRChat, above the log while no VRChat with OSC on is found (#1515):
+// a small line in the descriptions' color, as the empty conversation's own.
+export const vrchat_line = style({
+    flexShrink: 0,
+    margin: "0 0 .8rem",
+    fontSize: "1.2rem",
+    lineHeight: 1.6,
+    color: vars.vox_description_text,
+});
+
 export const log_box_resize_wrapper = style({
     flex: 1,
     // Two lines of the log stay in sight when a panel above takes room.

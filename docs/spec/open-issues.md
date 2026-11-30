@@ -19,7 +19,7 @@ Mismatches and undecided points found while studying the implementation to write
 
 Problems found while writing the specification and fixed in the same period.
 
-- The VR panel's window name did not match (OI-01). Rust creates the VR panel with the name `VRCT-VOX VR Panel`, but the Windows overlay looked for `VRCT VR Panel` with `FindWindowW`. Tauri 2.12 and wry 0.57 do not copy the document's `<title>` to the window name unless a handler is registered, so on Windows the VR panel could not be captured. The names in Python and `vr.html` now match Rust, and `tests/devtools/test_vr_panel_title.py` checks that they match. Not verified on real Windows hardware.
+- The VR panel's window name did not match (OI-01). Rust creates the VR panel with the name `VRCT-VOX VR Panel`, but the Windows overlay looked for `VRCT VR Panel` with `FindWindowW`. Tauri 2.12 and wry 0.57 do not copy the document's `<title>` to the window name unless a handler is registered, so on Windows the VR panel could not be captured. The names in Python and `vr.html` now match Rust, and `tests/devtools/test_vr_panel_title.py` checks that they match. Not verified on real Windows hardware. From #1491 the overlay no longer looks for the window by its name: the app hands over the window's handle, and the test checks that the window and `vr.html` keep the same display name.
 - In the VR settings, "Send sample text to the subtitle overlay" (which sends repeatedly while started) and "Reset the launcher position and size" had no UI receiver for the sidecar's response (200), so each send logged `Invalid endpoint` to the console (OI-04). A receiver that only takes the response was added.
 - The Linux build did not check the hashes of the Python dependencies (OI-15). `uv sync --frozen` now compares the hashes in the lock, and archives without a hash and Git dependencies not pinned to a full commit SHA are refused before syncing.
 - The OBS browser source returned the WebSocket token without authentication (OI-12, SEC-01). The page URL now requires the same token as well, and the settings screen tells the user to copy the URL again.
@@ -67,7 +67,7 @@ Problems found while writing the specification and fixed in the same period.
 
 仕様書を作る途中で見つけ、同じ時期に直したもの。
 
-- VRパネルのウィンドウ名が一致していなかった（OI-01）。RustはVRパネルを`VRCT-VOX VR Panel`という名前で作るが、Windowsのオーバーレイは`FindWindowW`で`VRCT VR Panel`を探していた。Tauri 2.12とwry 0.57は、ハンドラを登録しない限り文書の`<title>`をウィンドウ名に写さないため、WindowsではVRパネルを撮影できなかった。Python・`vr.html`の名前をRustに合わせ、`tests/devtools/test_vr_panel_title.py`で一致を確かめる。Windowsの実機では未確認。
+- VRパネルのウィンドウ名が一致していなかった（OI-01）。RustはVRパネルを`VRCT-VOX VR Panel`という名前で作るが、Windowsのオーバーレイは`FindWindowW`で`VRCT VR Panel`を探していた。Tauri 2.12とwry 0.57は、ハンドラを登録しない限り文書の`<title>`をウィンドウ名に写さないため、WindowsではVRパネルを撮影できなかった。Python・`vr.html`の名前をRustに合わせ、`tests/devtools/test_vr_panel_title.py`で一致を確かめる。Windowsの実機では未確認。#1491から、オーバーレイは名前でウィンドウを探さない。アプリがウィンドウのハンドルを渡す。試験は、ウィンドウと`vr.html`が同じ表示名であることを確かめる。
 - VRの設定の「サンプルの文を字幕オーバーレイに送る」（開始している間くり返し送る）と「ランチャーの位置と大きさを初期に戻す」は、サイドカーの応答（200）にUIの受け先がなく、送るたびにコンソールへ`Invalid endpoint`を出していた（OI-04）。応答を受け取るだけの受け先を足した。
 - LinuxのビルドでPython依存のハッシュを確かめていなかった（OI-15）。`uv sync --frozen`でロックのハッシュを照合し、ハッシュのないアーカイブや完全なcommit SHAで固定していないGit依存は同期前に拒否するようにした。
 - OBSブラウザソースが認証なしでWebSocketのトークンを返していた（OI-12、SEC-01）。ページのURLにも同じトークンを必須にし、設定画面にURLのコピーし直しを案内した。
