@@ -3,7 +3,9 @@ the permissions and secrets each workflow may use. The Python backend's boundari
 (the folder-opening command and the network probe) went with it in 0.6.0 (#285); the core's are
 in native/core/tests.
 """
+import ast
 import json
+import os
 from pathlib import Path
 import re
 
@@ -322,3 +324,104 @@ def test_python_packages_come_from_uv_lock_with_their_hashes_and_as_wheels():
                 elif re.search(r"\b(uv sync|uv run)\b", line):
                     assert "--locked" in line and "--no-build" in line, (path.name, line)
     assert installs
+
+
+# npm's commands that install a project's dependencies, and with them run the dependencies'
+# install scripts unless told not to.
+NPM_INSTALLS = {"ci", "clean-install", "install-ci-test", "cit", "install", "i", "add", "install-test", "it"}
+NPM_INSTALL_LINE = re.compile(r"\bnpm\s+(?:-\S+\s+)*(?:" + "|".join(sorted(NPM_INSTALLS, key=len, reverse=True)) + r")(?:\s|$)")
+# The npm projects: the folders with a package-lock.json, each with its own .npmrc (npm reads the
+# .npmrc of the folder with the nearest package.json).
+NPM_PROJECTS = ("", "site", "site/motion")
+# The dependencies whose install scripts (preinstall, install, postinstall; npm marks them
+# "hasInstallScript" in the lock file) would run without --ignore-scripts, with what the script
+# does. None of them is needed, so nothing runs them. A dependency that brings in a new one fails
+# the test below until someone has read its script and recorded it here.
+INSTALL_SCRIPTS = {
+    "": {
+        "esbuild": "Checks the binary npm installed from @esbuild/<platform> and, outside Windows,"
+                   " links it over bin/esbuild, a JavaScript launcher that works as well"
+                   " (storybook, @vanilla-extract/integration).",
+        "fsevents": "macOS only (vite's optional dependency). The registry lists node-gyp rebuild,"
+                    " but the published package has no install script and no binding.gyp.",
+    },
+    "site": {},
+    "site/motion": {
+        "esbuild": "The same check of the binary as at the root (@remotion/bundler).",
+    },
+}
+# Folders the search for package-lock.json files does not enter.
+NOT_PROJECTS = {".git", "node_modules", "target", "build", "dist", ".venv"}
+
+
+def npm_install_argv(path):
+    """The npm install commands a Python tool builds as argument lists: their constant words."""
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+        if not isinstance(node, (ast.List, ast.Tuple)) or not node.elts:
+            continue
+        first = node.elts[0]
+        if not (isinstance(first, ast.Constant) and first.value == "npm"):
+            continue
+        words = [item.value for item in node.elts if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+        if next((word for word in words[1:] if not word.startswith("-")), None) in NPM_INSTALLS:
+            yield words
+
+
+def test_npm_installs_run_no_install_scripts():
+    # Every npm install of a workflow, a composite action or a tool skips the dependencies'
+    # install scripts (decision 11 of #1541): none is needed (INSTALL_SCRIPTS), and a script would
+    # run code from the registry on the runner or the developer's PC.
+    installs = 0
+    for path in [*sorted((ROOT / ".github/workflows").glob("*.yml")), *sorted((ROOT / ".github/actions").glob("*/action.yml"))]:
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        steps = document["runs"]["steps"] if "runs" in document else [
+            step for job in document["jobs"].values() for step in job.get("steps", [])]
+        for step in steps:
+            for line in step.get("run", "").splitlines():
+                if NPM_INSTALL_LINE.search(line):
+                    installs += 1
+                    assert "--ignore-scripts" in line, (path.name, line)
+    assert installs
+    tool_installs = 0
+    for path in sorted((ROOT / "tools").rglob("*")):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        if path.suffix == ".py":
+            for words in npm_install_argv(path):
+                tool_installs += 1
+                assert "--ignore-scripts" in words, (path.relative_to(ROOT).as_posix(), words)
+        elif path.suffix in {".sh", ".ps1", ".mjs", ".js", ".bat", ".cmd"}:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if NPM_INSTALL_LINE.search(line):
+                    tool_installs += 1
+                    assert "--ignore-scripts" in line, (path.relative_to(ROOT).as_posix(), line)
+    # tools/dev.py (setup --scope ui) and tools/build_linux.py.
+    assert tool_installs >= 2
+
+
+def test_npm_projects_skip_install_scripts_and_record_the_dependencies_that_have_them():
+    # A developer's own npm ci or npm install skips the install scripts too: each project's .npmrc
+    # sets ignore-scripts. That setting also skips the pre- and post- scripts of npm run, so no
+    # package.json has any, nor install scripts of its own.
+    locks = set()
+    for folder, subfolders, files in os.walk(ROOT):
+        subfolders[:] = [name for name in subfolders if name not in NOT_PROJECTS]
+        if "package-lock.json" in files:
+            project = Path(folder).relative_to(ROOT).as_posix()
+            locks.add("" if project == "." else project)
+    assert locks == set(NPM_PROJECTS) == set(INSTALL_SCRIPTS)
+    for project in NPM_PROJECTS:
+        folder = ROOT / project
+        settings = [line.strip() for line in (folder / ".npmrc").read_text(encoding="utf-8").splitlines()]
+        assert "ignore-scripts=true" in settings, project
+        scripts = json.loads((folder / "package.json").read_text(encoding="utf-8")).get("scripts", {})
+        own = {"preinstall", "install", "postinstall", "prepare", "preprepare", "postprepare", "dependencies"}
+        assert not own & set(scripts), (project, sorted(own & set(scripts)))
+        hooks = [name for name in scripts for prefix in ("pre", "post")
+                 if name.startswith(prefix) and name[len(prefix):] in scripts]
+        assert not hooks, (project, hooks)
+        packages = json.loads((folder / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+        found = {path.rpartition("node_modules/")[2] for path, entry in packages.items() if entry.get("hasInstallScript")}
+        # A difference means a dependency with an install script came in or left: read what the
+        # script does and record it in INSTALL_SCRIPTS, or remove the entry that is gone.
+        assert found == set(INSTALL_SCRIPTS[project]), (project or "(root)", sorted(found))
