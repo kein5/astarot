@@ -9,7 +9,6 @@ export type WindowStep = "open" | "update";
 const NAMED: ReadonlySet<string> = new Set([
     "caption_overlay_no_monitor",
     "caption_overlay_unsupported",
-    "vr_panel_surface_unavailable",
 ]);
 
 export const windowFailureKey = (window: OwnedWindow, step: WindowStep, error: unknown): string =>

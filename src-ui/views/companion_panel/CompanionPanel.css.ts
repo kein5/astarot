@@ -35,6 +35,18 @@ export const dot = style({
 
 globalStyle(`${state}[data-state="active"] ${dot}`, { background: fallbackVar(vars.primary_400_color, "#a47af5") });
 
+// The top bar's Stop speech and Mute, side by side at the top (#1521).
+export const voice = style({ display: "flex", gap: ".6rem" });
+
+export const voiceButton = style({ flex: "1 1 0", minWidth: 0, gap: ".6rem" });
+
+// While muted, beside Mute's name, as the top bar has it.
+export const mutedBadge = style({
+    padding: ".1rem .6rem", borderRadius: ".4rem", fontSize: "1.2rem",
+    color: fallbackVar(vars.dark_1000_color, "#12081a"),
+    background: fallbackVar(vars.vox_state_warning, "#d4a162"),
+});
+
 // The switches and the saved phrases under them. The window is sized to hold the six switches; the
 // phrases (#445), or a font that needs more room, make this part scroll, and the buttons below stay
 // in sight.
@@ -88,6 +100,8 @@ globalStyle(`${switchRow}[data-disabled="true"] > span, ${switchRow}[data-blocke
 globalStyle(`${switchRow}[data-blocked="true"][data-disabled="false"] > [data-slot="switch"]`, { opacity: 0.55 });
 globalStyle(`${switchRow}[data-busy="true"] > span`, { opacity: 0.75 });
 
+// Two rows of two: the main window and the settings, then closing the panel and quitting the app
+// (#1538). Each button takes half the width, so the words of either language fit.
 export const footer = style({
-    display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: ".6rem", marginTop: "auto",
+    display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem", marginTop: "auto",
 });

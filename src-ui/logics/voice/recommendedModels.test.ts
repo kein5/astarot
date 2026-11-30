@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { RECOMMENDED_ENGINE, RECOMMENDED_SERVER, RECOMMENDED_TRANSLATION, catalogRecommendations, listeningRecommendation,
+    recognitionRecommendation, speechRecommendation, translationCatalogRecommendation } from "./recommendedModels.ts";
+import { recommendedRecognizer, setupSources } from "../setup/firstRunSetup.ts";
+import { recommendedSpeech } from "../setup/setupChoices.ts";
+import { DEFAULT_TRANSLATION_WEIGHT } from "../setup/translationSetup.ts";
+
+// #1514: every recommendation is one the app already makes (the setup's), with why.
+
+const asr = (id: string, recommended: string[], detects: boolean, extra: object = {}) => ({ id, target: "asr", name: `${id} · Q8_0`, total_bytes: 1,
+    profile: { summary: id, languages: ["ja", "en", "ko"], recommended_for: recommended, memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" },
+    speech: { name: id, label: id, type: "q8_0", default: true, detects }, ...extra });
+const voice = (id: string, target: string, recommended: string[]) => ({ id, target, name: `${id} · F16`, total_bytes: 1,
+    profile: { summary: id, languages: [], recommended_for: recommended, memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" } });
+const catalog = { catalog_version: "v1", models: [
+    asr("reazon", ["ja"], false), asr("qwen", ["en", "ko"], true), asr("qwen-q4", [], true, { speech: { name: "qwen", label: "qwen", type: "q4_k", default: false, detects: true } }),
+    voice("irodori", "japanese", ["ja"]), voice("qwen-tts", "multilingual", ["en", "de"]),
+    { id: "m2m100-418m-onnx-int8", target: "translation", name: "M2M100 418M · int8", total_bytes: 1 },
+] };
+
+test("Mic input's model is the setup's, for the screen's language and the uses chosen, with why", () => {
+    // Both inputs in a Japanese screen: speech.cpp's model for Japanese.
+    assert.deepEqual(recognitionRecommendation(catalog, "ja-JP", null), { id: "reazon", reason: { kind: "language", language: "ja", screen: true } });
+    assert.deepEqual(recognitionRecommendation(catalog, "en", ["translation"]), { id: "qwen", reason: { kind: "language", language: "en", screen: true } });
+    // A language no model is recommended for falls back to English, and says so.
+    assert.deepEqual(recognitionRecommendation(catalog, "fr", null), { id: "qwen", reason: { kind: "language", language: "en", screen: false } });
+    // One input alone (Listening, with Silent): one model that tells the language; in Japanese
+    // that is why.
+    assert.deepEqual(recognitionRecommendation(catalog, "ja", ["nonverbal"]), { id: "qwen", reason: { kind: "detects", count: 3 } });
+    assert.deepEqual(recognitionRecommendation(catalog, "en", ["nonverbal"]), { id: "qwen", reason: { kind: "language", language: "en", screen: true } });
+    // A use that shows neither input (the voice changer) leaves both to the setup, as no use does.
+    assert.deepEqual(recognitionRecommendation(catalog, "ja", ["voice_changer"]), recognitionRecommendation(catalog, "ja", null));
+    // The same model the setup offers, for every language and use.
+    for (const language of ["ja", "en", "fr", undefined]) {
+        for (const presets of [null, ["translation"], ["voice_changer"], ["nonverbal"], ["accessibility"]]) {
+            assert.equal(recognitionRecommendation(catalog, language, presets)?.id, recommendedRecognizer(catalog, language, setupSources(presets))?.id, `${language} ${presets}`);
+        }
+    }
+    assert.equal(recognitionRecommendation(null, "ja", null), null);
+    assert.equal(recognitionRecommendation({ models: [asr("plain", [], false)] }, "ja", null), null, "nothing recommended, nothing marked");
+});
+
+test("Listening's own model is the one that tells the language, only while Mic input's cannot and both inputs are in use", () => {
+    assert.deepEqual(listeningRecommendation(catalog, "ja", null), { id: "qwen", reason: { kind: "detects", count: 3 } });
+    assert.equal(listeningRecommendation(catalog, "en", null), null, "Mic input's model tells the language: it serves Listening");
+    assert.equal(listeningRecommendation(catalog, "ja", ["nonverbal"]), null, "Listening alone uses one model");
+    assert.equal(listeningRecommendation(catalog, "ja", ["accessibility"]), null, "Listening alone uses one model");
+    assert.deepEqual(listeningRecommendation(catalog, "ja", ["voice_changer"]), listeningRecommendation(catalog, "ja", null),
+        "a use that shows neither input leaves both to the setup");
+});
+
+test("the text-to-speech model is the setup's for the screen's language, and the translation model is the built-in default", () => {
+    assert.deepEqual(speechRecommendation(catalog, "ja"), { id: "irodori", reason: { kind: "language", language: "ja", screen: true } });
+    assert.deepEqual(speechRecommendation(catalog, "de"), { id: "qwen-tts", reason: { kind: "language", language: "de", screen: true } });
+    assert.deepEqual(speechRecommendation(catalog, "ko"), { id: "qwen-tts", reason: { kind: "language", language: "en", screen: false } });
+    assert.equal(speechRecommendation(catalog, "ja")?.id, recommendedSpeech(catalog, "ja")?.id);
+    assert.equal(speechRecommendation({ models: [voice("plain", "japanese", [])] }, "ja"), null, "the setup's fallback is not a recommendation");
+    assert.deepEqual(RECOMMENDED_TRANSLATION, { id: DEFAULT_TRANSLATION_WEIGHT, reason: { kind: "built_in" } });
+    assert.deepEqual(translationCatalogRecommendation(catalog), { id: "m2m100-418m-onnx-int8", reason: { kind: "built_in" } });
+    assert.equal(translationCatalogRecommendation({ models: [] }), null);
+    assert.deepEqual([RECOMMENDED_ENGINE, RECOMMENDED_SERVER], [{ id: "SpeechCpp", reason: { kind: "setup" } }, { id: "bundled", reason: { kind: "setup" } }]);
+});
+
+test("a catalog's recommended rows are found by id: the recognition models, the voice and the translation model", () => {
+    const marks = catalogRecommendations(catalog, "ja", null);
+    assert.deepEqual([...marks.keys()], ["reazon", "qwen", "irodori", "m2m100-418m-onnx-int8"]);
+    assert.deepEqual(marks.get("qwen")?.reason, { kind: "detects", count: 3 });
+    assert.equal(marks.has("qwen-q4"), false, "only the recommended file of a model");
+    assert.deepEqual([...catalogRecommendations(catalog, "en", null).keys()], ["qwen", "qwen-tts", "m2m100-418m-onnx-int8"]);
+    assert.equal(catalogRecommendations(undefined, "ja", null).size, 0);
+});

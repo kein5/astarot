@@ -4,7 +4,7 @@ You can read translations and captions inside VR or on top of your desktop. The 
 
 | Feature | Use it to | Needs |
 |---|---|---|
-| Subtitle overlay | show captions in your VR view | SteamVR |
+| Caption overlay | show captions in your VR view | SteamVR |
 | Desktop caption overlay | show captions above VRChat when you play without a headset | Windows or Linux (AppImage) |
 | VR UI (experimental) | control ASTAROT inside VR | SteamVR |
 
@@ -14,16 +14,16 @@ Use the table above to check what you need for the display you want to use.
 
 ## Steps
 
-### Show captions in VR (subtitle overlay)
+### Show captions in VR (caption overlay)
 
-Turn on "Subtitle overlay" in "Quick settings" at the top right of the main screen to show translations and captions in your VR view. It comes from upstream VRCT.
+Turn on "Caption overlay" in "Quick settings" at the top right of the main screen to show translations and captions in your VR view. It comes from upstream VRCT.
 
 ![Settings → Captions and VR](/screenshots/en/vr.webp)
 
 - Switch between "Single line" and "Multiple lines". "Single line" shows only what is heard in the game audio; "Multiple lines" also shows what you say and what chat reading finds.
 - Adjust position and rotation, opacity, size, display time and fade-out time.
 - Under "Tracker", choose whether the captions follow the HMD (your headset), the left hand or the right hand.
-- "Send sample text to the subtitle overlay" shows how it looks.
+- "Send sample text to the caption overlay" shows how it looks.
 - "Show only translated messages" hides the original text and shows only the translation.
 
 ### Show captions over the screen (desktop caption overlay)
@@ -61,7 +61,7 @@ If you lose the launcher, press "Reset the launcher position and size" on the sa
 - On Linux, an automated test on a test X11 screen (no window manager) checked that the caption window appears without a window manager handling it and shows a sent line. Its place above VRChat in full screen on KDE Plasma, and transparency on an NVIDIA GPU, have not been checked yet.
 - The desktop caption overlay was checked on Windows 11 above VRChat, both windowed and full screen, with test lines. Captions recognized from game audio were seen in the overlay without VRChat running. Microphone captions were not checked.
 - On Linux, the VR UI has only been checked against a simulated SteamVR, not with a real headset.
-- The subtitle overlay and the VR UI have not been tested in depth in ASTAROT.
+- The caption overlay and the VR UI have not been tested in depth in ASTAROT.
 :::
 
 ## Check that it works

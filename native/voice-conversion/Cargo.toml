@@ -28,6 +28,8 @@ uuid = { workspace = true, features = ["v4"] }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
 # The download transport and the root lease of the runtime setup.
 astarot-ops = { path = "../ops" }
+# The causes of the failures, for the diagnostic log (#1350).
+astarot-error-codes = { path = "../error-codes" }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

@@ -5,6 +5,11 @@
 //! A decoding never fails: where Python raised, the type holds `None`, and the endpoint answers as
 //! it did then. A handler registered with `Builder::command` receives one of these and never sees
 //! the JSON or the coercions.
+//!
+//! An object an endpoint takes is decoded here too, field by field (#1476): a missing or an
+//! unknown field refuses the object (the input is `Option<T>`, and `None` refuses it), and the
+//! endpoint's rule says what a field of the wrong type does. The overlays' settings and the VR
+//! page's window and layout messages are decoded this way.
 
 use super::coerce::{python_float, python_int, python_str, truthy};
 use serde_json::{Map, Number, Value, json};
@@ -12,6 +17,13 @@ use serde_json::{Map, Number, Value, json};
 /// How an endpoint reads the value its request carries.
 pub trait FromRequest: Sized {
     fn from_request(data: &Value) -> Self;
+}
+
+/// A request that sets a setting whose value is an object: the value it makes of the saved one.
+/// A field the request leaves to the saved value keeps it, and the saved order of the fields
+/// stays. The key's check then stores the value as it always did.
+pub trait ObjectSetting {
+    fn setting(&self, saved: &Value) -> Value;
 }
 
 /// The value as the UI sent it, for a key's own check to read.
@@ -122,6 +134,295 @@ impl FromRequest for WeightChoice {
     }
 }
 
+/// The fields of an object that has exactly `names`, or `None`: a missing or an unknown field
+/// refuses the object. The settings' checks compare a value with the saved object, whose fields
+/// are always its default's, the same names (`config/schema.rs`).
+fn exactly<'a>(data: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>> {
+    let object = data.as_object()?;
+    (object.len() == names.len() && names.iter().all(|name| object.contains_key(*name))).then_some(object)
+}
+
+/// A whole number as the JSON carries it, of either sign and up to `u64::MAX`.
+fn whole(value: &Value) -> Option<Number> {
+    match value {
+        Value::Number(number) if !number.is_f64() => Some(number.clone()),
+        _ => None,
+    }
+}
+
+/// The saved object with the given fields in place; the order of its fields stays.
+fn merged<const N: usize>(saved: &Value, given: [(&str, Option<Value>); N]) -> Value {
+    let mut value = saved.clone();
+    if let Some(fields) = value.as_object_mut() {
+        for (name, given) in given {
+            if let Some(given) = given {
+                fields.insert(name.to_string(), given);
+            }
+        }
+    }
+    value
+}
+
+/// What a VR subtitle log follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogTracker {
+    Hmd,
+    LeftHand,
+    RightHand,
+}
+
+impl LogTracker {
+    fn parse(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "HMD" => Some(Self::Hmd),
+            "LeftHand" => Some(Self::LeftHand),
+            "RightHand" => Some(Self::RightHand),
+            _ => None,
+        }
+    }
+
+    /// The name the setting saves.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hmd => "HMD",
+            Self::LeftHand => "LeftHand",
+            Self::RightHand => "RightHand",
+        }
+    }
+}
+
+/// A VR subtitle log's settings as the UI sends them (`/set/data/overlay_small_log_settings` and
+/// `/set/data/overlay_large_log_settings`; `_overlay_small_validator` in Python). The value is
+/// refused unless it is an object with exactly [`LogWindow::FIELDS`]. A field whose value is not
+/// of its type is `None` here and keeps the saved value: the tracker is one of [`LogTracker`], the
+/// place, the turn, the opacity and the scale are any number (saved as decimals), and the two
+/// durations are any whole number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogWindow {
+    pub tracker: Option<LogTracker>,
+    pub x_pos: Option<f64>,
+    pub y_pos: Option<f64>,
+    pub z_pos: Option<f64>,
+    pub x_rotation: Option<f64>,
+    pub y_rotation: Option<f64>,
+    pub z_rotation: Option<f64>,
+    pub opacity: Option<f64>,
+    pub ui_scaling: Option<f64>,
+    pub display_duration: Option<Number>,
+    pub fadeout_duration: Option<Number>,
+}
+
+impl LogWindow {
+    /// The setting's fields, in the order of its default.
+    pub const FIELDS: [&str; 11] = [
+        "x_pos", "y_pos", "z_pos", "x_rotation", "y_rotation", "z_rotation", "display_duration", "fadeout_duration", "opacity",
+        "ui_scaling", "tracker",
+    ];
+}
+
+impl FromRequest for Option<LogWindow> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &LogWindow::FIELDS)?;
+        let number = |name: &str| object[name].as_f64();
+        Some(LogWindow {
+            tracker: LogTracker::parse(&object["tracker"]),
+            x_pos: number("x_pos"),
+            y_pos: number("y_pos"),
+            z_pos: number("z_pos"),
+            x_rotation: number("x_rotation"),
+            y_rotation: number("y_rotation"),
+            z_rotation: number("z_rotation"),
+            opacity: number("opacity"),
+            ui_scaling: number("ui_scaling"),
+            display_duration: whole(&object["display_duration"]),
+            fadeout_duration: whole(&object["fadeout_duration"]),
+        })
+    }
+}
+
+impl ObjectSetting for LogWindow {
+    fn setting(&self, saved: &Value) -> Value {
+        let number = |n: Option<f64>| n.map(|n| json!(n));
+        merged(saved, [
+            ("tracker", self.tracker.map(|tracker| json!(tracker.name()))),
+            ("x_pos", number(self.x_pos)),
+            ("y_pos", number(self.y_pos)),
+            ("z_pos", number(self.z_pos)),
+            ("x_rotation", number(self.x_rotation)),
+            ("y_rotation", number(self.y_rotation)),
+            ("z_rotation", number(self.z_rotation)),
+            ("opacity", number(self.opacity)),
+            ("ui_scaling", number(self.ui_scaling)),
+            ("display_duration", self.display_duration.clone().map(Value::Number)),
+            ("fadeout_duration", self.fadeout_duration.clone().map(Value::Number)),
+        ])
+    }
+}
+
+/// Where the desktop captions sit on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptionPosition {
+    Bottom,
+    Top,
+}
+
+impl CaptionPosition {
+    /// The name the setting saves.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bottom => "bottom",
+            Self::Top => "top",
+        }
+    }
+}
+
+/// The desktop captions' settings as the UI sends them (`/set/data/overlay_desktop_settings`).
+/// The value is refused unless it is an object with exactly [`DesktopCaptions::FIELDS`], and when
+/// any field is a boolean. A field out of its range or not of its type is `None` here and keeps the
+/// saved value: the position is "bottom" or "top", the font size a whole number of px from 16 to 72,
+/// the display duration a whole number of seconds from 1 to 60, and the opacity a number from 0 to
+/// 1 (saved as a decimal).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesktopCaptions {
+    pub position: Option<CaptionPosition>,
+    pub font_size: Option<i64>,
+    pub display_duration: Option<i64>,
+    pub opacity: Option<f64>,
+}
+
+impl DesktopCaptions {
+    /// The setting's fields, in the order of its default.
+    pub const FIELDS: [&str; 4] = ["position", "font_size", "display_duration", "opacity"];
+}
+
+impl FromRequest for Option<DesktopCaptions> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &DesktopCaptions::FIELDS)?;
+        if object.values().any(Value::is_boolean) {
+            return None;
+        }
+        let whole_in = |name: &str, low: i64, high: i64| object[name].as_i64().filter(|n| (low..=high).contains(n));
+        Some(DesktopCaptions {
+            position: match object["position"].as_str() {
+                Some("bottom") => Some(CaptionPosition::Bottom),
+                Some("top") => Some(CaptionPosition::Top),
+                _ => None,
+            },
+            font_size: whole_in("font_size", 16, 72),
+            display_duration: whole_in("display_duration", 1, 60),
+            opacity: object["opacity"].as_f64().filter(|n| (0.0..=1.0).contains(n)),
+        })
+    }
+}
+
+impl ObjectSetting for DesktopCaptions {
+    fn setting(&self, saved: &Value) -> Value {
+        merged(saved, [
+            ("position", self.position.map(|position| json!(position.name()))),
+            ("font_size", self.font_size.map(|n| json!(n))),
+            ("display_duration", self.display_duration.map(|n| json!(n))),
+            ("opacity", self.opacity.map(|n| json!(n))),
+        ])
+    }
+}
+
+/// Where the desktop captions' window was dragged (`/set/data/overlay_desktop_placement`): `{x, y}`
+/// in whole physical pixels within ±100000, or both null for the band of the position setting.
+/// Anything else is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopPlacement {
+    Band,
+    At { x: i64, y: i64 },
+}
+
+impl DesktopPlacement {
+    /// The setting's fields, in the order of its default.
+    pub const FIELDS: [&str; 2] = ["x", "y"];
+    /// How far from the main monitor's corner the window may be, in physical pixels.
+    pub const LIMIT: i64 = 100_000;
+}
+
+impl FromRequest for Option<DesktopPlacement> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &DesktopPlacement::FIELDS)?;
+        let (x, y) = (&object["x"], &object["y"]);
+        if x.is_null() && y.is_null() {
+            return Some(DesktopPlacement::Band);
+        }
+        let place = |v: &Value| v.as_i64().filter(|n| (-DesktopPlacement::LIMIT..=DesktopPlacement::LIMIT).contains(n));
+        Some(DesktopPlacement::At { x: place(x)?, y: place(y)? })
+    }
+}
+
+impl ObjectSetting for DesktopPlacement {
+    fn setting(&self, _saved: &Value) -> Value {
+        match *self {
+            DesktopPlacement::Band => json!({ "x": null, "y": null }),
+            DesktopPlacement::At { x, y } => json!({ "x": x, "y": y }),
+        }
+    }
+}
+
+/// The captions of the input and output flow (`/set/data/io_flow_overlay_settings`): `desktop`,
+/// whether they show over the desktop, and `count`, how many of the last flows they show, a whole
+/// number from 1 to 3. Anything else is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IoFlowOverlay {
+    pub desktop: bool,
+    pub count: u8,
+}
+
+impl IoFlowOverlay {
+    /// The setting's fields, in the order of its default.
+    pub const FIELDS: [&str; 2] = ["desktop", "count"];
+}
+
+impl FromRequest for Option<IoFlowOverlay> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &IoFlowOverlay::FIELDS)?;
+        let desktop = object["desktop"].as_bool()?;
+        let count = object["count"].as_i64().and_then(|count| u8::try_from(count).ok()).filter(|count| (1..=3).contains(count))?;
+        Some(IoFlowOverlay { desktop, count })
+    }
+}
+
+impl ObjectSetting for IoFlowOverlay {
+    fn setting(&self, _saved: &Value) -> Value {
+        json!({ "desktop": self.desktop, "count": self.count })
+    }
+}
+
+/// Which of the VR page's windows are open (`/run/vr_panel_windows`, which the page alone sends):
+/// the log and the pop-up, each open only when its field is `true`. Any other value, type or field
+/// closes it; nothing is refused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VrPanelWindows {
+    pub log: bool,
+    pub popup: bool,
+}
+
+impl FromRequest for VrPanelWindows {
+    fn from_request(data: &Value) -> Self {
+        let open = |name: &str| data.get(name).and_then(Value::as_bool) == Some(true);
+        VrPanelWindows { log: open("log"), popup: open("popup") }
+    }
+}
+
+/// The log size the VR page drew (`/run/vr_panel_layout_rendered`): a list of two whole numbers,
+/// its width and height in px. Anything else is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderedLayout {
+    pub width: i64,
+    pub height: i64,
+}
+
+impl FromRequest for Option<RenderedLayout> {
+    fn from_request(data: &Value) -> Self {
+        let [width, height] = data.as_array()?.as_slice() else { return None };
+        Some(RenderedLayout { width: width.as_i64()?, height: height.as_i64()? })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +456,187 @@ mod tests {
         );
         assert_eq!(WeightChoice::from_request(&json!({})), WeightChoice { weight: "None".into(), accepted: false });
         assert_eq!(WeightChoice::from_request(&json!("small")), WeightChoice { weight: "small".into(), accepted: false });
+    }
+
+    fn environment() -> crate::config::Environment {
+        crate::config::Environment {
+            version: "0.0.0".into(),
+            state_dir: std::env::temp_dir(),
+            app_dir: std::env::temp_dir(),
+            data_dir: std::env::temp_dir(),
+            platform: crate::config::Platform::current(),
+            compute_devices: vec![crate::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        }
+    }
+
+    /// The settings' checks compare a value with the saved object, which starts as the default
+    /// and keeps its fields; the inputs name the same fields.
+    #[test]
+    fn each_object_input_has_the_fields_of_its_settings_default() {
+        let defaults = crate::config::schema::defaults(&environment());
+        let fields = |key: &str| defaults[key].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(fields("OVERLAY_SMALL_LOG_SETTINGS"), LogWindow::FIELDS);
+        assert_eq!(fields("OVERLAY_LARGE_LOG_SETTINGS"), LogWindow::FIELDS);
+        assert_eq!(fields("OVERLAY_DESKTOP_SETTINGS"), DesktopCaptions::FIELDS);
+        assert_eq!(fields("OVERLAY_DESKTOP_PLACEMENT"), DesktopPlacement::FIELDS);
+        assert_eq!(fields("IO_FLOW_OVERLAY_SETTINGS"), IoFlowOverlay::FIELDS);
+    }
+
+    fn log_window() -> Value {
+        json!({
+            "x_pos": 0.0, "y_pos": 0.0, "z_pos": 0.0, "x_rotation": 0.0, "y_rotation": 0.0, "z_rotation": 0.0,
+            "display_duration": 5, "fadeout_duration": 2, "opacity": 1.0, "ui_scaling": 1.0, "tracker": "HMD",
+        })
+    }
+
+    #[test]
+    fn a_log_window_needs_every_field_and_keeps_the_saved_value_of_a_wrong_one() {
+        let decode = |data: &Value| Option::<LogWindow>::from_request(data);
+        for refused in [json!("HMD"), json!(null), json!([]), json!({})] {
+            assert_eq!(decode(&refused), None, "{refused}");
+        }
+        let mut missing = log_window();
+        missing.as_object_mut().unwrap().remove("opacity");
+        assert_eq!(decode(&missing), None, "a missing field");
+        let mut unknown = log_window();
+        unknown["width"] = json!(900);
+        assert_eq!(decode(&unknown), None, "an unknown field");
+
+        let request = json!({
+            "tracker": "Playspace", "x_pos": 1, "y_pos": "0.5", "z_pos": true, "x_rotation": null, "y_rotation": 2.5, "z_rotation": [1],
+            "display_duration": -3, "fadeout_duration": 2.0, "opacity": u64::MAX, "ui_scaling": {},
+        });
+        let window = decode(&request).expect("every field is there");
+        assert_eq!(
+            window,
+            LogWindow {
+                tracker: None,
+                x_pos: Some(1.0),
+                y_pos: None,
+                z_pos: None,
+                x_rotation: None,
+                y_rotation: Some(2.5),
+                z_rotation: None,
+                opacity: Some(u64::MAX as f64),
+                ui_scaling: None,
+                display_duration: Some(Number::from(-3)),
+                fadeout_duration: None,
+            }
+        );
+        // The saved fields stay where they were; the numbers are saved as decimals.
+        let saved = json!({
+            "x_pos": 0.5, "y_pos": 0.25, "z_pos": 0.0, "x_rotation": 0.0, "y_rotation": 0.0, "z_rotation": 0.0,
+            "display_duration": 5, "fadeout_duration": 2, "opacity": 1.0, "ui_scaling": 1.0, "tracker": "LeftHand",
+        });
+        assert_eq!(
+            window.setting(&saved).to_string(),
+            r#"{"x_pos":1.0,"y_pos":0.25,"z_pos":0.0,"x_rotation":0.0,"y_rotation":2.5,"z_rotation":0.0,"display_duration":-3,"fadeout_duration":2,"opacity":1.8446744073709552e+19,"ui_scaling":1.0,"tracker":"LeftHand"}"#
+        );
+        for (name, tracker) in [("HMD", LogTracker::Hmd), ("LeftHand", LogTracker::LeftHand), ("RightHand", LogTracker::RightHand)] {
+            let mut request = log_window();
+            request["tracker"] = json!(name);
+            assert_eq!(decode(&request).unwrap().tracker, Some(tracker));
+            assert_eq!(tracker.name(), name);
+        }
+        let mut big = log_window();
+        big["fadeout_duration"] = json!(u64::MAX);
+        assert_eq!(decode(&big).unwrap().fadeout_duration, Some(Number::from(u64::MAX)), "a whole number has no range");
+        // A saved value that is not an object is left for the key's check to refuse.
+        assert_eq!(decode(&log_window()).unwrap().setting(&json!(null)), json!(null));
+    }
+
+    #[test]
+    fn the_desktop_captions_refuse_a_boolean_and_keep_a_value_out_of_range() {
+        let decode = |data: Value| Option::<DesktopCaptions>::from_request(&data);
+        for refused in [
+            json!("top"),
+            json!({ "position": "top" }),
+            json!({ "position": "top", "font_size": 28, "display_duration": 6, "opacity": 0.6, "size": 1 }),
+            json!({ "position": "top", "font_size": 28, "display_duration": 6, "opacity": false }),
+            json!({ "position": true, "font_size": 28, "display_duration": 6, "opacity": 0.5 }),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+        let given = |position, font_size, display_duration, opacity| Some(DesktopCaptions { position, font_size, display_duration, opacity });
+        assert_eq!(
+            decode(json!({ "position": "top", "font_size": 16, "display_duration": 60, "opacity": 1 })),
+            given(Some(CaptionPosition::Top), Some(16), Some(60), Some(1.0))
+        );
+        assert_eq!(
+            decode(json!({ "position": "bottom", "font_size": 72, "display_duration": 1, "opacity": 0 })),
+            given(Some(CaptionPosition::Bottom), Some(72), Some(1), Some(0.0))
+        );
+        for kept in [
+            json!({ "position": "middle", "font_size": 15, "display_duration": 0, "opacity": -0.1 }),
+            json!({ "position": null, "font_size": 73, "display_duration": 61, "opacity": 1.5 }),
+            json!({ "position": 1, "font_size": 40.0, "display_duration": "10", "opacity": "0.5" }),
+        ] {
+            assert_eq!(decode(kept.clone()), given(None, None, None, None), "{kept}");
+        }
+        let saved = json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 });
+        let change = DesktopCaptions { position: Some(CaptionPosition::Top), font_size: None, display_duration: Some(10), opacity: Some(1.0) };
+        assert_eq!(change.setting(&saved).to_string(), r#"{"position":"top","font_size":28,"display_duration":10,"opacity":1.0}"#);
+        assert_eq!(CaptionPosition::Bottom.name(), "bottom");
+    }
+
+    #[test]
+    fn a_placement_is_two_whole_pixels_or_two_nulls() {
+        let decode = |data: Value| Option::<DesktopPlacement>::from_request(&data);
+        assert_eq!(decode(json!({ "y": null, "x": null })), Some(DesktopPlacement::Band));
+        assert_eq!(decode(json!({ "x": -100_000, "y": 100_000 })), Some(DesktopPlacement::At { x: -100_000, y: 100_000 }));
+        for refused in [
+            json!({ "x": null, "y": 5 }),
+            json!({ "x": 5, "y": null }),
+            json!({ "x": 100_001, "y": 0 }),
+            json!({ "x": 0, "y": -100_001 }),
+            json!({ "x": 1.0, "y": 0 }),
+            json!({ "x": "1", "y": 0 }),
+            json!({ "x": 1, "y": 2, "z": 3 }),
+            json!({ "x": 1 }),
+            json!([1, 2]),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+        assert_eq!(DesktopPlacement::Band.setting(&json!(null)).to_string(), r#"{"x":null,"y":null}"#);
+        assert_eq!(DesktopPlacement::At { x: 3, y: -4 }.setting(&json!(null)).to_string(), r#"{"x":3,"y":-4}"#);
+    }
+
+    #[test]
+    fn the_io_flow_captions_are_a_boolean_and_a_count_from_one_to_three() {
+        let decode = |data: Value| Option::<IoFlowOverlay>::from_request(&data);
+        assert_eq!(decode(json!({ "count": 1, "desktop": false })), Some(IoFlowOverlay { desktop: false, count: 1 }));
+        assert_eq!(decode(json!({ "desktop": true, "count": 3 })), Some(IoFlowOverlay { desktop: true, count: 3 }));
+        for refused in [
+            json!({ "desktop": "yes", "count": 1 }),
+            json!({ "desktop": true, "count": 0 }),
+            json!({ "desktop": true, "count": 4 }),
+            json!({ "desktop": true, "count": 259 }),
+            json!({ "desktop": true, "count": -1 }),
+            json!({ "desktop": true, "count": 2.0 }),
+            json!({ "desktop": true }),
+            json!({ "desktop": true, "count": 2, "opacity": 1 }),
+            json!(true),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+        assert_eq!(IoFlowOverlay { desktop: true, count: 2 }.setting(&json!(null)).to_string(), r#"{"desktop":true,"count":2}"#);
+    }
+
+    #[test]
+    fn the_vr_pages_messages_read_their_fields() {
+        let windows = |data: Value| VrPanelWindows::from_request(&data);
+        assert_eq!(windows(json!({ "log": true, "popup": "yes" })), VrPanelWindows { log: true, popup: false });
+        assert_eq!(windows(json!({ "popup": true, "log": 1, "menu": true })), VrPanelWindows { log: false, popup: true });
+        assert_eq!(windows(json!([true, true])), VrPanelWindows::default());
+        assert_eq!(windows(json!(null)), VrPanelWindows::default());
+
+        let layout = |data: Value| Option::<RenderedLayout>::from_request(&data);
+        assert_eq!(layout(json!([900, 700])), Some(RenderedLayout { width: 900, height: 700 }));
+        assert_eq!(layout(json!([-1, 5_000_000_000_i64])), Some(RenderedLayout { width: -1, height: 5_000_000_000 }));
+        for refused in [json!([900]), json!([900, 700, 1]), json!([900.0, 700]), json!([900, true]), json!([u64::MAX, 1]), json!({ "width": 900 })] {
+            assert_eq!(layout(refused.clone()), None, "{refused}");
+        }
     }
 }
