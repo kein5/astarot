@@ -322,6 +322,9 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
             case "TRANSCRIPTION_SEND_NOT_READY":
             case "TRANSCRIPTION_RECEIVE_NOT_READY": {
                 (error_code === "TRANSCRIPTION_SEND_NOT_READY" ? updateTranscriptionSendStatus : updateTranscriptionReceiveStatus)(false);
+                // A start that a newer request made stale (the switch pressed again while it waited
+                // for its server, #1393, a stop, a settings change): that request says what happened.
+                if (fieldOf(fieldOf(result, "details"), "reason") === "realtime_stale_start") return;
                 // Missing models or a language the model does not take: the main screen offers the
                 // fix where the switch is, instead of a notice that names a settings page (#1225).
                 const fix = recognitionFixOf(endpoint, fieldOf(result, "details"));

@@ -178,17 +178,20 @@ export const switch_label_abbr = style({
     },
 });
 
-// A state of the switch's own, such as the TTS server starting. Why no switch can be used (the
+// A state of the switch's own, such as a bundled server starting. Why no switch can be used (the
 // engine is gone) is not a line here: the rail says it once at its head (EngineReadout).
 // The switch's state in words, on a line of its own under its name (#1314, M-5): beside the name it
 // squeezed a short name onto two lines. A row that knows every state it may say keeps the lines the
 // longest of them needs, empty until then (statusWords, StableWords, #1364).
+// A wait for a server says what it does, then how long it usually takes, each on a line of its own
+// (serverWait.ts, #1393): the words break where they say.
 // The icon rail has no room for the line and shows its words in the switch's tooltip: there the
 // line is out of sight, still read and told when it changes (#1366).
 export const switch_status = style({
     flexBasis: "100%",
     fontSize: "1.2rem",
     lineHeight: 1.3,
+    whiteSpace: "pre-line",
     color: PENDING_LABEL_COLOR,
     selectors: {
         [`&.${is_compact_mode}`]: hiddenFromSight,

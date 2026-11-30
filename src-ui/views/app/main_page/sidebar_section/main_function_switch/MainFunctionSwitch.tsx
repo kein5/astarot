@@ -6,6 +6,10 @@ import type { SwitchBlockAction, SwitchBlockId } from "../../../../../logics/mai
 import { useVoiceControls } from "../../../../../logics/voice/useVoiceControls.ts";
 import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeASR";
 import { CAPTION_SWITCH_STATUSES, captionSwitchStatus } from "../../../../../logics/transcription/realtimeCaptionState";
+import type { CaptionSource } from "../../../../../logics/transcription/realtimeCaptionState";
+import { serverStageOf, serverWaitAllWords, serverWaitWords } from "../../../../../logics/main/serverWait.ts";
+import type { ServerStage, ServerWaitPhase } from "../../../../../logics/main/serverWait.ts";
+import { useServerWaitPhase } from "../../../../../logics/main/useServerWait.ts";
 import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts";
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
@@ -52,8 +56,8 @@ interface SwitchItem {
     cancellable?: boolean;
     disabled?: boolean;
     statusText?: string | null;
-    // Every state the switch may say under its name (the caption switches): its row keeps the room
-    // of the longest of them (#1364).
+    // Every state the switch may say under its name (the caption switches, and every switch that
+    // waits for a server it starts): its row keeps the room of the longest of them (#1364, #1393).
     statusWords?: readonly string[];
 }
 
@@ -75,9 +79,18 @@ export const MainFunctionSwitch = () => {
     // hotkeys, the tray and the VR panel (useVoiceControls.ts, #1329).
     const voice = useVoiceControls();
     // Starting and failure of the caption switches, said under each (#1314, M-5).
-    const { state: realtime } = useRealtimeASR();
-    const captionStatus = (source: "mic" | "speaker") => { const key = captionSwitchStatus(realtime[source]); return key ? t(key) : null; };
-    const captionStatusWords = CAPTION_SWITCH_STATUSES.map(key => t(key));
+    const { state: realtime, cancelStart } = useRealtimeASR();
+    const captionStatus = (source: CaptionSource) => { const key = captionSwitchStatus(realtime[source]); return key ? t(key) : null; };
+    // A switch that waits for the bundled server it started says how far the start has come and how
+    // long it usually takes (#1393). Its row keeps the room of the longest of those words too, so
+    // nothing moves as they come, change and go: text to speech's row keeps it as the caption
+    // switches' do.
+    const waitWords = serverWaitAllWords(t);
+    const captionStatusWords = [...CAPTION_SWITCH_STATUSES.map(key => t(key)), ...waitWords];
+    const ttsStage = voice.tts.serverStage;
+    const micStage = serverStageOf(realtime.mic?.server_stage), speakerStage = serverStageOf(realtime.speaker?.server_stage);
+    const ttsWait = useServerWaitPhase(ttsStage), micWait = useServerWaitPhase(micStage), speakerWait = useServerWaitPhase(speakerStage);
+    const waitText = (stage: ServerStage | null, phase: ServerWaitPhase | null) => stage && phase ? serverWaitWords(stage, phase, t) : null;
     const { blocks, prepare } = useSwitchBlocks();
     const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
     const switch_items: SwitchItem[] = [
@@ -88,13 +101,16 @@ export const MainFunctionSwitch = () => {
             currentState: currentTranslationStatus,
             toggleFunction: toggleTranslation,
         },
+        // Pressed while it waits for its server, a caption switch stops the start, as text to
+        // speech's does (useRealtimeASR.ts, cancelCaptionStart).
         {
             switch_id: "transcription_send",
             label: t("main_page.transcription_send"),
             SvgComponent: MicSvg,
             currentState: currentTranscriptionSendStatus,
-            toggleFunction: toggleTranscriptionSend,
-            statusText: captionStatus("mic"),
+            toggleFunction: micStage ? () => cancelStart("mic") : toggleTranscriptionSend,
+            cancellable: !!micStage,
+            statusText: waitText(micStage, micWait) ?? captionStatus("mic"),
             statusWords: captionStatusWords,
         },
         {
@@ -102,8 +118,9 @@ export const MainFunctionSwitch = () => {
             label: t("main_page.transcription_receive"),
             SvgComponent: HeadphonesSvg,
             currentState: currentTranscriptionReceiveStatus,
-            toggleFunction: toggleTranscriptionReceive,
-            statusText: captionStatus("speaker"),
+            toggleFunction: speakerStage ? () => cancelStart("speaker") : toggleTranscriptionReceive,
+            cancellable: !!speakerStage,
+            statusText: waitText(speakerStage, speakerWait) ?? captionStatus("speaker"),
             statusWords: captionStatusWords,
         },
         {
@@ -114,7 +131,7 @@ export const MainFunctionSwitch = () => {
             toggleFunction: toggleOcrCapture,
         },
         { switch_id: "tts", label: ttsName, SvgComponent: TtsSpeakerSvg, toggleFunction: voice.toggleTts, cancellable: true, disabled: !voice.tts.known,
-          statusText: voice.tts.serverStarting ? t("voice_ui.tts_server_starting") : null,
+          statusText: waitText(ttsStage, ttsWait), statusWords: waitWords,
           currentState: { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" } },
         { switch_id: "rvc", label: rvcName, SvgComponent: VoiceConversionSvg, toggleFunction: voice.toggleRvc, cancellable: true, disabled: !voice.rvc.known,
           currentState: { data: voice.rvc.on, state: voice.rvc.pending ? "pending" : "ok" } },

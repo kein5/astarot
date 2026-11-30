@@ -13,6 +13,8 @@ import type { StopPhase } from "./stopVoice.ts";
 import { directRouteReady, usesOutputDevice } from "./routeState.ts";
 import { rvcStartOptions } from "./rvcStartOptions.ts";
 import { voiceErrorText } from "./voiceErrorText.ts";
+import { serverStageOf } from "../main/serverWait.ts";
+import type { ServerStage } from "../main/serverWait.ts";
 
 // The text to speech and voice changer switches, the stop and the mute (#1329): their state and
 // what a press of each does, worked out here from the voice domains and nowhere else. The main
@@ -24,8 +26,9 @@ import { voiceErrorText } from "./voiceErrorText.ts";
 // A switch as every view of it shows it: on, and whether a change is on its way.
 export type VoiceSwitchState = { readonly on: boolean; readonly pending: boolean };
 // The main page's switch adds: whether its state is known yet (the core sent its generation or an
-// observation), and for text to speech, whether a bundled server is starting for an ON.
-export type VoiceSwitch = VoiceSwitchState & { readonly known: boolean; readonly serverStarting: boolean };
+// observation), and for text to speech, how far a bundled server it starts for an ON has come, null
+// while it waits for none (#1393).
+export type VoiceSwitch = VoiceSwitchState & { readonly known: boolean; readonly serverStage: ServerStage | null };
 // The top bar's stop: whether there is something to stop, and how a press is being answered (stopVoice.ts).
 export type VoiceStopState = { readonly offered: boolean; readonly phase: StopPhase };
 // The route's mute: whether the core reported its state (only then is the button a toggle), whether
@@ -48,13 +51,15 @@ const rvcOwnsInput = (get: Getter) => get(voice.atoms.directOwner) === "rvc";
 export const ttsSwitchAtom = steady<VoiceSwitch>(get => {
     const status = get(voice.atoms.status), pending = get(voice.atoms.ttsPending);
     return { on: status.tts_enabled === true, pending: !!pending || !!status.tts_stopping,
-        known: Number.isSafeInteger(status.tts_generation), serverStarting: !!pending?.intent && status.tts_server_starting === true };
+        known: Number.isSafeInteger(status.tts_generation),
+        // A core that names no stage has not come far.
+        serverStage: pending?.intent && status.tts_server_starting === true ? serverStageOf(status.tts_server_stage) ?? "launching" : null };
 });
 
 export const rvcSwitchAtom = steady<VoiceSwitch>(get => {
     const state = get(voice.atoms.directState), owns = rvcOwnsInput(get);
     return { on: owns && !!state.requested, pending: owns && !!(get(voice.atoms.directPending) || state.pending || state.stopping),
-        known: !!state.observation_id, serverStarting: false };
+        known: !!state.observation_id, serverStage: null };
 });
 
 // Offered while something it stops runs (stopVoice.ts), and while its press is answered.

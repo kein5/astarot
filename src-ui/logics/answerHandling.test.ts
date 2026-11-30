@@ -6,7 +6,7 @@ import { expectBackendExit } from "./common/sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./common/sidecarExitExpectation.ts";
 import { requests } from "./test/ipcReference.ts";
 import { localeAt, readLocale } from "./test/locales.ts";
-import { ACTIVE_SETUP_PHASES, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
+import { ACTIVE_SETUP_PHASES, captionSwitchAtoms, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
 import type { Call, HookValues, RecordedRoutes } from "./test/routeRecorder.ts";
 
 // What useReceiveRoutes does with an answer besides handing it to its route (routeTable.test.ts):
@@ -598,7 +598,10 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
     { poll: "realtime recognition", call: call("ipcClient.sendOrRequest", "/get/data/realtime_asr_state", undefined, undefined), every: 500,
         // A stopping source is polled until it has stopped (#1302).
         busy: [r => realtime(r).set("state", { speaker: { requested: false }, mic: { requested: true } }),
-            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } })],
+            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } }),
+            // A switch waits for its answer, which may wait for the server it starts (#1393).
+            ...[captionSwitchAtoms.Atom_TranscriptionSendStatus, captionSwitchAtoms.Atom_TranscriptionReceiveStatus].map(target =>
+                (r: RecordedRoutes) => r.runtime.store.set(target, { data: false, state: "pending" }))],
         idle: [r => realtime(r).set("state", { speaker: { requested: false } }),
             r => realtime(r).set("state", { speaker: { requested: false, state: "closed" }, mic: { requested: false, state: "failed" } })] },
 ];

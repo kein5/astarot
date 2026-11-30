@@ -13,6 +13,9 @@ export type RealtimeSession = {
     state?: string;
     // The microphone's open has run 3 s and not returned (#1300).
     capture_waiting?: boolean;
+    // While the source's switch waits for the bundled server it started, how far its start has come
+    // (serverWait.ts, #1393); null otherwise.
+    server_stage?: unknown;
     [key: string]: unknown;
 };
 export type RealtimeSessions = Partial<Record<CaptionSource, RealtimeSession>>;

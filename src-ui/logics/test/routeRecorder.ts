@@ -1,3 +1,4 @@
+import { atom } from "jotai/vanilla";
 import { hooks, loadModule, windowState } from "./hookHarness.ts";
 import type { HookRuntime } from "./hookHarness.ts";
 import { loadBridgeSettings, loadBridgeStore } from "./bridgeHarness.ts";
@@ -90,6 +91,12 @@ const HOTKEYS_DEPENDENCIES = { "@store": {}, "@logics_common": {}, "@logics_main
     "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
     "../../useExperimentalFeature.ts": {} };
 
+// Mic input's and Listening's switches, which the realtime domain watches: it is asked while one
+// waits for its answer (#1393). A test sets them on the routes' store.
+export const captionSwitchAtoms = {
+    Atom_TranscriptionSendStatus: atom({ data: false, state: "ok" }),
+    Atom_TranscriptionReceiveStatus: atom({ data: false, state: "ok" }),
+};
 const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useModelDownloads", "../voice/useModelDownloads.ts", {}],
     ["./translation/useTranslationCatalog", "../translation/useTranslationCatalog.ts", async runtime => ({
@@ -107,7 +114,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useVoice", "../voice/useVoice.ts", { "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest }],
     // The speech servers read the voice status (the TTS switch starting a bundled server).
     ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],
-    ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": {}, "./realtimeCaptionState": realtimeCaptionState }],
+    ["./transcription/useRealtimeASR", "../transcription/useRealtimeASR.ts", { "@store": captionSwitchAtoms, "./realtimeCaptionState": realtimeCaptionState }],
     // The hotkeys register the answers of their keys (#1326); the rest of the module is not used here.
     ["./configs/config_page_setter/hotkeys/useHotkeys", "../configs/config_page_setter/hotkeys/useHotkeys.ts", HOTKEYS_DEPENDENCIES],
     // The parts of every window that take the core's answers on their own (#1326).

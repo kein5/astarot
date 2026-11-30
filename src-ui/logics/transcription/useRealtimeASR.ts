@@ -1,5 +1,5 @@
 import { getDefaultStore } from "jotai";
-import { Atom_MessageLogs } from "@store";
+import { Atom_MessageLogs, Atom_TranscriptionReceiveStatus, Atom_TranscriptionSendStatus } from "@store";
 import { sendOrRequest } from "../common/ipcClient.ts";
 import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
@@ -176,6 +176,13 @@ export const send = async (endpoint: string, data?: unknown, write?: WriteOption
     if (response === false) updateError("backend_unavailable");
     return response;
 };
+// Pressing Mic input or Listening while it waits for the bundled server it started stops the start
+// (#1393), as text to speech's OFF does. The switch's own OFF would wait in the core's queue behind
+// the start it is meant to stop (the two share a lock, native/core/src/dispatch.rs), so the press
+// sends the source's stop, which is answered as it arrives and does what the OFF does. The start is
+// then answered as a stale start, which turns the switch off and is not reported.
+export const cancelCaptionStart = (source: CaptionSource): void => { void send("/run/stop_realtime_asr", { source }); };
+
 // The core has started: the settings, the sessions, the models and each source's endpoints are
 // asked for again.
 const ready = () => {
@@ -200,11 +207,16 @@ realtimeASR.lifecycle({ backendStopped, backendReady: ready });
 // Polled while a source is asked to run, and while one is stopping (#1302): the core reports a
 // stopping session as no longer asked to run, and does not send its end. A settings change
 // that stops the captions (another server, another model) left "Stopping captions" for good.
-realtimeASR.poll({ every: 500, fields: ["state"], ask: () => send("/get/data/realtime_asr_state"),
-    busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping")) });
+// Also while Mic input's or Listening's switch waits for its answer, which may wait for the bundled
+// server the switch starts: the source then says how far that start has come (#1393).
+const switches = [Atom_TranscriptionSendStatus, Atom_TranscriptionReceiveStatus];
+realtimeASR.poll({ every: 500, fields: ["state"], watch: switches, ask: () => send("/get/data/realtime_asr_state"),
+    busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping"))
+        || switches.some(target => getDefaultStore().get(target).state === "pending") });
 
 export const useRealtimeASR = () => ({
     settings: realtimeASR.useValue("settings"), state: realtimeASR.useValue("state"), endpoints: realtimeASR.useValue("endpoints"),
     models: realtimeASR.useValue("models"), error: realtimeASR.useValue("error"), builtinVocabulary: realtimeASR.useValue("builtinVocabulary"),
     send, updateSettings, updateState, updateEndpoints, updateModels, updateBuiltinVocabulary, updateError, reset, backendStopped,
+    cancelStart: cancelCaptionStart,
 });
