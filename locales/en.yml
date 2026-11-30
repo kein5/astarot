@@ -1547,7 +1547,7 @@ vr_panel:
     automatic: "Auto"
     # #1371: shown in the VR settings window only where the settings are a page of the main window (a browser),
     # which pauses these. The app's settings window pauses nothing (#1236), so the window does not show it there.
-    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when you close this."
+    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
     overlay_small_log: "Subtitles (single line)"
     overlay_large_log: "Subtitles (multiple lines)"
     tooltip:
@@ -1614,7 +1614,9 @@ vr_panel:
         volume_check: "Check volume"
         collapse: "Less"
         expand: "More"
-        close: "Close settings and resume translation / transcription"
+        # #1397: closing this window only closes it. In the app nothing was paused (#1236); in a browser the
+        # settings page resumes the functions only when it closes too, which the strip above says.
+        close: "Close settings"
     language:
         preset_number: "Preset {{n}}"
         swap: "Swap"
