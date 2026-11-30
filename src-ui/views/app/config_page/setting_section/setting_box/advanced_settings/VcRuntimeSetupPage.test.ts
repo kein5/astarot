@@ -37,6 +37,7 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         "../../../../../../logics/voice/useVcRuntimes": { activeSetupPhases, useVcRuntimes: () => ({ ...runtimes, send: hook.send }) },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: (...args: unknown[]) => { consent.asked.push(args); return { dialog: "dialog", close: () => { consent.closed++; } }; } },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => options.hints ?? false },
         // The kit's parts by the elements they draw; the review is the kit's Dialog (D-23).
         "../../../../../kit/index.ts": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
@@ -182,7 +183,8 @@ test("a setup that ended says how: ready, failed with its reason, waiting for a 
         const r = await runtimeSetup(context, { state: { observation_id: "1", jobs: { rvc: job(extra) }, installed }, ...given });
         const tree = r.draw();
         const readout = findIn(tree, node => node.type === "readout");
-        return { tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout), lines: lines(tree), buttons: buttons(tree), bar: find(tree, node => node.type === kitStandIns.Progress) };
+        return { tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout), lines: lines(tree), buttons: buttons(tree), bar: find(tree, node => node.type === kitStandIns.Progress),
+            offer: find(tree, node => node.type === "restart-offer") };
     };
     const ready = await view({ phase: "ready" }, { rvc: "C:/rvc" });
     assert.deepEqual([ready.tone, ready.progress, ready.words, ready.bar], ["active", "done", "vc_runtime.phase_ready", null]);
@@ -194,6 +196,9 @@ test("a setup that ended says how: ready, failed with its reason, waiting for a 
     assert.deepEqual((await view({ phase: "failed", error_code: "absent_code" })).lines.filter(([role]) => role === "alert"), [["alert", "vc_runtime.errors.vc_runtime_failed"]]);
     const restart = await view({ phase: "restart_required" });
     assert.deepEqual([restart.tone, restart.words, restart.buttons], ["neutral", "vc_runtime.phase_restart_required", []], "starting again would only wait again");
+    // #1533: the readout says what waits; the tag and Restart now offer it, without a sentence of their own.
+    assert.deepEqual(restart.offer?.props, {});
+    assert.equal(ready.offer, null);
     const warned = await view({ phase: "ready", warning_code: "gpu_check_failed" }, { rvc: "C:/rvc" });
     assert.ok(warned.lines.some(([role, words]) => role === "status" && words === "vc_runtime.warnings.gpu_check_failed"));
     // An error of the setup's requests, said under the readout.

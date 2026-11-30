@@ -380,8 +380,9 @@ test("the model the setup recommends is marked on its card, with why, by the scr
     // The mark comes first in the line of badges, before whom speech.cpp suggests the model for.
     const badges = findIn(cardNamed(tree, "reazon"), node => node.props?.className === "card_badges").props.children;
     assert.equal([badges].flat().find(Boolean).type, "recommended-badge");
-    // Mic input alone: one model that tells the language serves it, and nothing is Listening's own.
-    const alone = await catalogPage(context, { catalog: catalogOf(rows) }, { i18n: { language: "ja" }, presets: ["voice_changer"] });
+    // One input alone (Listening, with Silent): one model that tells the language serves it, and
+    // nothing is Listening's own.
+    const alone = await catalogPage(context, { catalog: catalogOf(rows) }, { i18n: { language: "ja" }, presets: ["nonverbal"] });
     tree = alone.draw({ targets: ["asr"] });
     assert.deepEqual([recommendedOn(tree, "reazon"), recommendedOn(tree, "qwen")], [[], [{ kind: "detects", count: 3 }]]);
     // In English, speech.cpp's model for English, which also tells the language: no other one for Listening.
