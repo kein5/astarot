@@ -11,6 +11,9 @@ import { directVoiceState, voiceSettings } from "./voiceSettings.ts";
 import { vrPanelLayout } from "./vrPanelLayout.ts";
 
 export type { Codec, Decoded } from "./decode.ts";
+export { isRecord } from "./decode.ts";
+// The messages the main window and the VR panel send each other.
+export { MIRRORED_CHECKED, logUpdate, mirroredState, vrPanelPointer, vrPanelRequest } from "./vrPanel.ts";
 export { bothSelectedLanguages, directVoiceState, featureReadiness, ioFlow, modelDownloadCatalog, newMessage, realtimeAsrSettings,
     selectableLanguageList, selectedTabNo, selectedTargetLanguages, selectedTranslationEngines, selectedYourLanguages, sentMessage,
     speechServerSettings, translationEngineIds, voiceSettings, vrPanelLayout };

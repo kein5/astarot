@@ -54,7 +54,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
   - The core test `native/core/tests/spec_catalog.rs` checks that the JSON matches the core. It runs in the `core-integration` CI job.
   - The UI test `src-ui/logics/ipc/routeManifest.test.ts` checks that `route_manifest.json` lists the routes the UI receives on, each with the function that takes its answer (#1326). It runs with the UI tests in `python tools/dev.py check`.
   - `tests/devtools/test_spec_catalog.py` in `python tools/dev.py check` checks that the lists match what is built from the JSON and the UI code.
-- The UI checks the shape of some of the core's answers where they come in (`src-ui/logics/ipc/codecs/`, #1334). The core test `native/core/tests/ui_payloads.rs` writes the core's own answers to those reads to `src-ui/logics/ipc/codecs/core_payloads.json` and fails when the committed file differs, and the UI's `contract.test.ts` decodes each of them. When one of these answers changes (the model catalog included), `mise run spec` writes the file again.
+- The UI checks the shape of some of the core's answers where they come in (`src-ui/logics/ipc/codecs/`, #1334), and of the messages the main window and the VR UI send each other. The core test `native/core/tests/ui_payloads.rs` writes the core's own answers to those reads, and to the few requests it names with what the UI sends, to `src-ui/logics/ipc/codecs/core_payloads.json` and fails when the committed file differs, and the UI's `contract.test.ts` decodes each of them. When one of these answers changes (the model catalog included), `mise run spec` writes the file again.
 - Fix the hand-written documents in the same pull request as the change that altered the behavior. Keep each document small and about one feature, do not write the same thing in two places, and connect documents with links.
 - When you find a statement that disagrees with the implementation, check which one is right. If you cannot decide, write it in [Open issues](open-issues.md).
 - Give the location of a file or function by file name and name, not by line number, because line numbers change quickly.
@@ -137,7 +137,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
   - 中核の試験`native/core/tests/spec_catalog.rs`: JSONが中核と一致するかを確かめる。CIの`core-integration`で流れる。
   - UIの試験`src-ui/logics/ipc/routeManifest.test.ts`: `route_manifest.json`が、UIが受け取る経路と、それぞれの応答を受け取る関数を並べているかを確かめる（#1326）。`python tools/dev.py check`のUIの試験と一緒に流れる。
   - `python tools/dev.py check`の`tests/devtools/test_spec_catalog.py`: 一覧がJSONとUIのコードから作ったものと一致するかを確かめる。
-- UIは、中核の答えのいくつかを、受け取る入口で形を確かめる（`src-ui/logics/ipc/codecs/`、#1334）。中核の試験`native/core/tests/ui_payloads.rs`が、その読み取りへの中核自身の答えを`src-ui/logics/ipc/codecs/core_payloads.json`に書き出し、コミットされたものと違えば落ちる。UIの`contract.test.ts`は、その答えを1つずつ読み解く。これらの答えが変わったら（モデルのカタログを含む）、`mise run spec`でファイルを作り直す。
+- UIは、中核の答えのいくつかと、メイン画面とVR UIが送り合うメッセージを、受け取る入口で形を確かめる（`src-ui/logics/ipc/codecs/`、#1334）。中核の試験`native/core/tests/ui_payloads.rs`が、その読み取りと、UIが送る値を添えて挙げた少しの要求への中核自身の答えを`src-ui/logics/ipc/codecs/core_payloads.json`に書き出し、コミットされたものと違えば落ちる。UIの`contract.test.ts`は、その答えを1つずつ読み解く。これらの答えが変わったら（モデルのカタログを含む）、`mise run spec`でファイルを作り直す。
 - 手書きの文書は、振る舞いを変えた変更と同じプルリクエストで直す。文書は機能ごとに小さく保ち、同じことを2か所に書かず、リンクでつなぐ。
 - 実装と食い違う記述を見つけたら、どちらが正しいかを確かめる。決められなければ[未決事項](open-issues.md)に書く。
 - ファイルや関数の場所は、行番号ではなくファイル名と名前で書く。行番号はすぐに変わるためである。
