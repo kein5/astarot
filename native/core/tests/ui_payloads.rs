@@ -27,6 +27,7 @@ const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-ui/logics/ipc
 /// The reads, and the writes whose answers have the same shape, that the UI decodes.
 pub const ENDPOINTS: &[&str] = &[
     "/get/data/model_download_catalog",
+    "/get/data/vc_runtime_catalog",
     "/get/data/voice_settings",
     "/get/data/speech_server_settings",
     "/get/data/direct_voice_state",
@@ -63,7 +64,11 @@ fn payloads() -> Value {
         fn received(&self, _: &str, _: &Value) {}
         fn note(&self, _: &str) {}
     }
-    let core = Core::new(config, Arc::new(astarot_core::log::Log::disabled()), Arc::new(Quiet), Services::default());
+    // Offer one build so the fixture exercises both an offered role and roles without a row.
+    let voice = common::fake_voice::FakeVoice::new();
+    voice.set_runtime(astarot_voice_conversion::runtime::llamacpp_runtime(astarot_voice_conversion::runtime::Target::Windows));
+    let services = Services::default().with(|s| s.voice = voice.platform());
+    let core = Core::new(config, Arc::new(astarot_core::log::Log::disabled()), Arc::new(Quiet), services);
     let routes = astarot_core::controller::routes(&core);
     let folder = dir.path().to_string_lossy().into_owned();
     let mut answers = Map::new();

@@ -135,7 +135,7 @@ async function setup(context: TestContext, w = world()) {
         "../../../logics/configs/ctranslate2License": licenseLogic,
         "../../../logics/voice/modelHardwareWarning": warningLogic,
         "../../../logics/setup/useSetupLeads": { useSetupLeads: () => ({ leads: w.leads, lead: (ids: string[]) => { w.leads = [...ids]; }, settle: () => {} }) },
-        "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: { profiles: w.speech } }) },
+        "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: { profiles: w.speech, profile_order: Object.keys(w.speech) } }) },
         "../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({
             notice: w.notice, opened: w.opened, settled: w.settled,
             dismissNotice: () => { w.calls.push("dismiss"); w.notice = false; },

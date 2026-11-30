@@ -32,6 +32,7 @@ export interface SpeechServerProfileSettings extends AsrProfile {
 
 // /get/data/speech_server_settings: one profile for each server.
 export interface SpeechServerSettings {
+    readonly profile_order: readonly SpeechProfile[];
     readonly profiles: Readonly<Record<SpeechProfile, SpeechServerProfileSettings>>;
     readonly [key: string]: unknown;
 }

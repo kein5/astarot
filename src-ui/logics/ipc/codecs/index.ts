@@ -1,4 +1,5 @@
 import type { Codec, Decoded } from "./decode.ts";
+import { vcRuntimeCatalog } from "./vcRuntimeCatalog.ts";
 import { featureReadiness } from "./featureReadiness.ts";
 import { modelDownloadCatalog } from "./modelDownloadCatalog.ts";
 import { realtimeAsrSettings } from "./realtimeAsrSettings.ts";
@@ -12,6 +13,7 @@ export { directVoiceState, featureReadiness, modelDownloadCatalog, realtimeAsrSe
 // that answers with what it saved shares its read's codec. An answer of another shape is not
 // applied: the UI keeps what it had, where it would otherwise have stopped on a field it read.
 export const ANSWER_CODECS: Readonly<Record<string, Codec<unknown>>> = {
+    "/get/data/vc_runtime_catalog": vcRuntimeCatalog,
     "/get/data/model_download_catalog": modelDownloadCatalog,
     "/get/data/voice_settings": voiceSettings,
     "/set/data/voice_settings": voiceSettings,

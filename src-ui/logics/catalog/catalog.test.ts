@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { localeAt, readLocale } from "../test/locales.ts";
-import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 import {
-    FEATURE_SWITCHES, FEATURE_SWITCH_IDS, RUNTIMES, SETTINGS_PAGES, SETTINGS_PAGE_GROUPS, SETTINGS_PAGE_IDS, SPEECH_SERVER_PROFILES,
-    TRANSLATION_GPU_RUNTIMES, TRANSLATION_LLM_RUNTIMES, featureHotkeyLabel, featureLabelKey, featureOfHotkey, featureSwitch, isFeatureSwitchId,
-    isSettingsPageId, isSpeechServerProfile, settingsPageLabelKey,
+    FEATURE_SWITCHES, FEATURE_SWITCH_IDS, SETTINGS_PAGES, SETTINGS_PAGE_GROUPS, SETTINGS_PAGE_IDS,
+    featureHotkeyLabel, featureLabelKey, featureOfHotkey, featureSwitch, isFeatureSwitchId,
+    isSettingsPageId, settingsPageLabelKey,
 } from "./index.ts";
 
 // The catalog (#1333) against what it is declared for: the core's lists, read from its sources, and
@@ -14,11 +13,6 @@ import {
 // sends them with the catalog (#1579), and the contract test holds the codec to its answer.
 
 const source = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
-const rustConstant = (path: string, name: string): string => {
-    const value = source(path).match(new RegExp(`pub const ${name}: &str = "([^"]+)";`))?.[1];
-    assert.ok(value !== undefined, `${name} in ${path}`);
-    return value;
-};
 const locales = { en: readLocale("en"), ja: readLocale("ja") };
 const hasText = (key: string) => Object.values(locales).every(locale => typeof localeAt(locale, key) === "string");
 
@@ -63,26 +57,4 @@ test("each settings page has its name, its group's heading and a group in the me
     // feature is too while it exists.
     assert.ok(SETTINGS_PAGES.filter(page => page.group === "app").every(page => page.always));
     assert.ok(SETTINGS_PAGES.filter(page => "feature" in page).every(page => page.always));
-});
-
-test("the speech servers' profiles are the core's, and each voice the core sends has one", () => {
-    // The speech servers' profiles with a settings row of their own, in their order.
-    const profiles = [...source("native/speech-server/src/profiles.rs").matchAll(/name: "(\w+)",\s*\n[^\n]*\n\s*settings_row: Profile::(\w+)/g)]
-        .filter(([, name, row]) => name === row.toLowerCase()).map(([, name]) => name);
-    assert.deepEqual(SPEECH_SERVER_PROFILES, profiles);
-    assert.ok(SPEECH_SERVER_PROFILES.every(isSpeechServerProfile));
-    assert.equal(isSpeechServerProfile("asr_listening"), false);
-    // A voice is read through the speech server of its name.
-    for (const kind of CORE_MODEL_KINDS.filter(item => item.speech)) assert.ok(isSpeechServerProfile(kind.id), kind.id);
-});
-
-test("the runtimes are the core's", () => {
-    const runtime = "native/voice-conversion/src/runtime.rs";
-    assert.deepEqual(RUNTIMES, {
-        onnxCuda: rustConstant(runtime, "ONNX_CUDA"),
-        onnxDirectml: rustConstant(runtime, "ONNX_DIRECTML"),
-        llamacppVulkan: rustConstant(runtime, "LLAMACPP_VULKAN"),
-    });
-    assert.deepEqual(TRANSLATION_GPU_RUNTIMES, ["onnxruntime-cuda", "onnxruntime-directml"]);
-    assert.deepEqual(TRANSLATION_LLM_RUNTIMES, ["llamacpp-vulkan"]);
 });

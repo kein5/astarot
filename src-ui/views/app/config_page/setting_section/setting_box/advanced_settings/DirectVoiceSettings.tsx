@@ -25,7 +25,7 @@ import type { PathPick } from "../../../../../../logics/common/pickPath";
 import { extensionOf } from "../../../../../../logics/common/fileDrop";
 import { conversionDelaySeconds } from "../../../../../../logics/voice/conversionLatency";
 import { pathExample } from "../../../../../../logics/common/pathExample";
-import { DIRECTML_RUNTIME, MAX_RVC_THREADS, RVC_WORKER_DEFAULTS, rvcDevices, rvcStartOptions } from "../../../../../../logics/voice/rvcStartOptions";
+import { MAX_RVC_THREADS, RVC_WORKER_DEFAULTS, rvcDevices, rvcStartOptions } from "../../../../../../logics/voice/rvcStartOptions";
 import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition";
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
@@ -89,7 +89,8 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         selectedSource: selected, setSelectedSource: setSelected } = useVoice();
     // The DirectML runtime is offered on Windows only; the runtime setup below loads the catalog.
     const { catalog: runtimeCatalog } = useVcRuntimes();
-    const directmlOffered = !!runtimeCatalog?.runtimes?.some(row => row.id === DIRECTML_RUNTIME);
+    const directmlRuntime = runtimeCatalog?.roles?.onnx_directml;
+    const directmlOffered = directmlRuntime && runtimeCatalog?.runtimes?.some(row => row.id === directmlRuntime);
     const saved = useMemo<DirectVoiceDraft | null>(() => directSavedDraft(defaults, directState.settings, variant), [directState.settings, variant]);
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping;
     const validThreads = (draft: DirectVoiceDraft) => Number.isInteger(draft.rvc_threads) && draft.rvc_threads >= 0 && draft.rvc_threads <= MAX_RVC_THREADS;
@@ -226,7 +227,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                 What DirectML offers stays in one sentence; what it needs is that sentence's hint (#614). */}
             {converted && rvc && directmlOffered && !!savedPaths.rvc_runtime && <>
                 <Lead text={t("voice_ui.rvc_directml_lead")} details={t("voice_ui.rvc_directml_details")} />
-                <VcRuntimeSetup engine={DIRECTML_RUNTIME} disabled={busy || saving} />
+                <VcRuntimeSetup engine={directmlRuntime} disabled={busy || saving} />
             </>}
             {converted && <Fold size="link" className={styles.more} summary={t("speech_servers.own_model")} data-own-model={rvc ? "rvc" : "seed-vc"}>
                 <fieldset className={styles.fields} aria-busy={saving} {...form.groupProps}>
@@ -307,7 +308,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             <label>{t("voice.vc_rvc_device")}
                 <Select aria-label={t("voice.vc_rvc_device")} value={draft.rvc_device} disabled={busy}
                     onChange={e => setDraft({ ...draft, rvc_device: e.target.value })}>
-                    {rvcDevices(directmlOffered, draft.rvc_device).map(device => <SelectOption key={device} value={device}>{t(`voice.vc_rvc_device_${device}`)}</SelectOption>)}
+                    {rvcDevices(!!directmlOffered, draft.rvc_device).map(device => <SelectOption key={device} value={device}>{t(`voice.vc_rvc_device_${device}`)}</SelectOption>)}
                 </Select>
             </label>
             <label>{t("voice.vc_rvc_threads")}

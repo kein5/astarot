@@ -1,3 +1,4 @@
+import type { VcRuntimeCatalog } from "../voice/useVcRuntimes.ts";
 import { readFileSync } from "node:fs";
 import type { ModelKinds } from "../voice/modelCatalog.ts";
 
@@ -21,3 +22,5 @@ export const coreAnswerOf = (endpoint: string): unknown => CORE_ANSWERS[READ_OF[
 
 // The kinds of model the core sends with its catalog (#1579), for a test's catalog of its own.
 export const CORE_MODEL_KINDS = (coreAnswerOf("/get/data/model_download_catalog") as { kinds: ModelKinds }).kinds;
+
+export const CORE_RUNTIME_ROLES = (coreAnswerOf("/get/data/vc_runtime_catalog") as VcRuntimeCatalog).roles;
