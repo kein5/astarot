@@ -26,15 +26,25 @@ export default defineConfig({
         coverage: {
             provider: "v8",
             include: ["src-ui/**/*.{js,jsx,ts,tsx}"],
-            // Styles (vanilla-extract) are left out, as mutator.config.mjs leaves them out of
-            // mutation testing: the tests read their class names, they do not run them. So is the
-            // component catalog (Storybook's stories), which is looked at, not tested.
+            // Left out: the sources that no unit test is for. mutator.config.mjs leaves the same
+            // files out of mutation testing (docs/development.md, "UI tests (Vitest)").
             exclude: [
+                // The tests, their harness and data, and type declarations.
                 "src-ui/**/*.test.*",
                 "src-ui/logics/test/**",
+                "src-ui/logics/_test_data.ts",
                 "src-ui/**/*.d.ts",
+                // Styles (vanilla-extract), and the style functions that only .css.ts files call.
+                // They run once, in the build; the tests read the class names, they do not run them.
                 "src-ui/**/*.css.ts",
+                "src-ui/views/common_css/mixins.ts",
+                // Pages that are looked at, not tested: the component catalog (Storybook's stories)
+                // and the kit's sample page (kit-lab.html, on the development server only).
                 "src-ui/views/kit_catalog/**",
+                "src-ui/views/kit_lab/**",
+                // Icon components that take no decision: a fixed drawing that passes its props on
+                // to the svg, like the .svg images in views/assets.
+                "src-ui/views/vr/VrLauncherIcons.tsx",
             ],
             reporter: ["text-summary", "json-summary", "html"],
             reportsDirectory: "build/coverage/ui",
