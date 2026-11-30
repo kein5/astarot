@@ -121,7 +121,8 @@ export const FirstRunUsesStep = ({ onLater, onNext }: { onLater: () => void; onN
                     items: offers.map(offer => t(`first_run_setup.uses.display_default.${offer}`)).join(t("first_run_setup.uses.list_separator")) })}</span>
             </label>}
         </section>
-        <DialogFooter>
+        {/* At the dialog's foot while the questions scroll under it, as the setup's other step (#1525). */}
+        <DialogFooter className={ui.footer}>
             <Button onClick={onLater}>{t("first_run_setup.later")}</Button>
             <Button tone="primary" autoFocus onClick={next}>{t("first_run_setup.uses.next")}</Button>
         </DialogFooter>
