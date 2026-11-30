@@ -3,6 +3,8 @@ import { test } from "vitest";
 import type { Ref } from "react";
 import { draw, hooks, loadModule, findIn, nodesIn, setRef, unchecked } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import * as selectModel from "./selectModel.ts";
+import type { SelectProps } from "./Select.tsx";
 
 // The kit's parts drawn with the code they run (kit.test.ts reads their sources and styles): what
 // each gives the element it draws, and what it leaves to the caller. The style recipes stand in
@@ -82,12 +84,13 @@ test("a textarea is the text field's look in several lines, a form's field unles
 });
 
 test("a select is the system's, in the field's look, with its own options and groups", async () => {
-    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]) });
+    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]), "./selectModel.ts": selectModel });
     const drawn = runtime.render(module.Select, { value: "a", children: "the options", className: "own" });
     assert.deepEqual([drawn.type, drawn.props["data-slot"], drawn.props.className], ["span", "native-select-wrapper", "selectWrap"]);
     const select = findIn(drawn, node => node.type === "select", "the select");
+    // Where the system draws the field (no base-select here), the select holds only its options.
     assert.deepEqual([select.props["data-slot"], select.props["aria-invalid"], select.props.className, select.props.value, select.props.children],
-        ["native-select", undefined, "field kind=select own", "a", "the options"]);
+        ["native-select", undefined, "field kind=select own", "a", [false, "the options"]]);
     const icon = findIn(drawn, node => node.type === "svg", "the chevron");
     assert.deepEqual([icon.props["data-slot"], icon.props["aria-hidden"]], ["native-select-icon", "true"]);
     const marked = findIn(runtime.render(module.Select, { invalid: true }), node => node.type === "select", "the select");
@@ -97,6 +100,41 @@ test("a select is the system's, in the field's look, with its own options and gr
         ["option", "native-select-option", "en", "English"]);
     const group = runtime.render(module.SelectOptGroup, { label: "Recent" });
     assert.deepEqual([group.type, group.props["data-slot"], group.props.label], ["optgroup", "native-select-optgroup", "Recent"]);
+});
+
+// #1534: a long device name ran past the field and over its chevron. The field ends it with an
+// ellipsis (kit.test.ts reads the styles), and its tooltip shows the whole name, only while the
+// name is cut.
+test("a select's tooltip is the chosen words, shown only while the field cuts them", async () => {
+    const { runtime, module } = await kit<typeof import("./Select.tsx")>("./Select.tsx", { "./Field.css.ts": styleModule(["field"]), "./selectModel.ts": selectModel });
+    // The select the page would draw: its chosen option, and a field narrower than the words.
+    const chosen = { textContent: "  Headset Stereo Microphones (High Definition Audio)  " };
+    const element = { selectedOptions: [chosen], clientWidth: 200, querySelector: () => ({ scrollWidth: 380, clientWidth: 160 }) };
+    const own: { current: unknown } = { current: null };
+    const changes: unknown[] = [];
+    // The ref is handed a stand-in of the select, not a page's element (unchecked).
+    const props = unchecked<SelectProps>({ value: "mic", ref: own, onChange: (event: unknown) => { changes.push(event); }, children: "the options" });
+    const attach = (tree: TreeNode) => setRef(findIn(tree, node => node.type === "select", "the select"), element);
+    // The first drawing has no words yet: the tooltip keeps its place around the select all the
+    // same, so the select is not drawn anew when the words arrive.
+    const first = findIn(runtime.render(module.Select, props, attach), node => node.type === "tooltip", "the tooltip");
+    assert.deepEqual([first.props.title, first.props.bare], ["", true]);
+    assert.equal(own.current, element, "the caller's ref gets the select");
+    // After the drawing the words are read from the chosen option.
+    const tooltip = findIn(runtime.render(module.Select, props, attach), node => node.type === "tooltip", "the tooltip");
+    assert.equal(tooltip.props.title, "Headset Stereo Microphones (High Definition Audio)");
+    const inSight = unchecked<(control: unknown) => boolean>(tooltip.props.inSight);
+    // The value's own box is narrower than its words: the name is cut, so the bubble opens.
+    assert.equal(inSight(element), false);
+    // It fits: nothing to add.
+    const fits = { ...element, querySelector: () => ({ scrollWidth: 150, clientWidth: 160 }) };
+    assert.equal(inSight(fits), true);
+    // A choice is handed on, and its words are read at once (an uncontrolled select, the catalog's).
+    chosen.textContent = "Line In";
+    const select = findIn(runtime.render(module.Select, props, attach), node => node.type === "select", "the select");
+    unchecked<(event: unknown) => void>(select.props.onChange)({ currentTarget: element });
+    assert.equal(changes.length, 1);
+    assert.equal(findIn(runtime.render(module.Select, props, attach), node => node.type === "tooltip", "the tooltip").props.title, "Line In");
 });
 
 test("a settings group is named by its heading, an h3 unless it says otherwise", async () => {
