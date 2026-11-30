@@ -57,7 +57,11 @@ test("the Device page folds the microphone or the speaker the purposes picked do
             "./VoiceRouteSettings": { VoiceRouteSettings: "voice-route" },
             "@store": { useStore_IsBreakPoint: () => ({ currentIsBreakPoint: ok(false) }) },
             "@ui_configs": { ui_configs: {} },
-            "@logics_configs": { useDevice: () => settings() },
+            "@logics_configs": { useDevice: () => settings(), useTranscription: () => ({ currentSelectedTranscriptionEngine: ok("SpeechCpp") }) },
+            // The rows that say what the realtime captions hear (#1510): not what this test reads.
+            "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ settings: null, endpoints: {}, send: () => {} }) },
+            "../../../../../../logics/transcription/realtimeSourceInUse": { realtimeSourceInUse: () => null },
+            "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
             "../_templates/Templates": { MultiDropdownMenuContainer: "dropdowns" },
             "../_components": { SectionLabelComponent: "section-label", LabelComponent: "label", DropdownMenu: "dropdown", ThresholdComponent: "threshold", RadioButton: "radio", SettingSwitch: "switch" },
             "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },

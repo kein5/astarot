@@ -521,8 +521,8 @@ const BUILT_IN_CODE: Readonly<Record<string, Built>> = {
     rvc_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="rvc" monitor={false} />']],
         ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],
     // Each experimental feature's switch, one per feature of the list.
-    "experimental_features.saved_phrases": [["experimental_features/ExperimentalFeatures.tsx",
-        ["features={EXPERIMENTAL_FEATURES}", `setting_id={\`experimental_features.\${id}\`}`]]],
+    ...Object.fromEntries(["saved_phrases", "talk_ai_proxy"].map(id => [`experimental_features.${id}`,
+        [["experimental_features/ExperimentalFeatures.tsx", ["features={EXPERIMENTAL_FEATURES}", `setting_id={\`experimental_features.\${id}\`}`]]]])),
     // The voice input, in the RVC page's 「詳細設定」 (#554, Q-07).
     direct_voice_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="legacy" subheading />']],
         ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],

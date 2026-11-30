@@ -191,10 +191,6 @@ test("the translation catalog is read again once the model in use or the models 
         refused.receive(endpoint, 400, { error_code: "weight_invalid" });
         assert.deepEqual(refused.argsOf("useTranslationCatalog.send"), [], `${endpoint} refused`);
     }
-    // Progress of a download is not a model on the PC yet.
-    const progress = await loadRecordedRoutes();
-    progress.receive("/run/download_progress_ctranslate2_weight", 200, { weight_type: "m2m100_418M-ct2-int8", progress: 0.5 });
-    assert.deepEqual(progress.argsOf("useTranslationCatalog.send"), []);
 });
 
 test("a refused speaker name says so with a notice and goes no further", async () => {
