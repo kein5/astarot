@@ -76,8 +76,7 @@ export const recommendedListening = (catalog: SetupCatalog, asr: SetupEntry | nu
 
 // The inputs whose speech the setup prepares recognition for (#1308 ★2, decided on 2026-11-28): Mic
 // input's and Listening's, as the main screen shows their switches for the chosen uses
-// (usagePresets.ts). The uses not known yet show both, and every use shows one of them
-// (firstRunSetup.test.ts checks it).
+// (usagePresets.ts). Neither shown, or the uses not known yet, counts as both.
 export interface SetupSources {
     readonly mic: boolean;
     readonly speaker: boolean;
@@ -85,7 +84,8 @@ export interface SetupSources {
 export const BOTH_SOURCES: SetupSources = Object.freeze({ mic: true, speaker: true });
 export const setupSources = (presets: unknown): SetupSources => {
     const picked = pickedPresets(presets);
-    return { mic: isSwitchShown(picked, "transcription_send"), speaker: isSwitchShown(picked, "transcription_receive") };
+    const mic = isSwitchShown(picked, "transcription_send"), speaker = isSwitchShown(picked, "transcription_receive");
+    return mic || speaker ? { mic, speaker } : BOTH_SOURCES;
 };
 
 // The recognition model the setup recommends for the inputs in use (#1308 ★2). Both: speech.cpp's

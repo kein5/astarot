@@ -3,7 +3,6 @@ import { test } from "vitest";
 import { recognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
     setupSuggested, setupWork, hasSetupWork, setupSources, recommendedRecognizer, onPcModels, missingRecognition, BOTH_SOURCES } from "./firstRunSetup.ts";
 import type { RunView, SetupCatalog, SetupEntry } from "./firstRunSetup.ts";
-import { USAGE_PRESETS } from "../configs/usagePresets.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
 const asr = (id: string, recommended: string[], size = 600, isDefault = true) => ({ id, target: "asr", name: id, total_bytes: size,
@@ -205,8 +204,6 @@ test("the inputs in use come from the uses chosen; none known counts as both", (
     assert.deepEqual(setupSources(["translation", "accessibility"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["all"]), BOTH_SOURCES);
     assert.deepEqual(setupSources(null), BOTH_SOURCES);
-    // Every use shows one of the two, so the setup always prepares recognition for an input.
-    for (const { id } of USAGE_PRESETS) assert.notDeepEqual(setupSources([id]), { mic: false, speaker: false }, id);
 });
 
 test("one input alone gets one model that tells the language; both keep Listening's own after a model that cannot", () => {
