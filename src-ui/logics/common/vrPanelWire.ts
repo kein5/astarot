@@ -1,4 +1,5 @@
 import { TOGGLED_SWITCHES } from "../catalog/index.ts";
+import { logUpdate } from "../ipc/codecs/index.ts";
 
 // VRパネルとメインの間の emit は、Rust (serde_json::Value) を通るときにオブジェクトのキーを辞書順に並び替える。
 // 一覧の並び ({名前: 名前} のフォント・デバイスなど、挿入順に意味があるもの) を保つため、
@@ -13,12 +14,16 @@ export const encodeOrdered = (value: unknown): unknown => {
     return value;
 };
 
+// A pair of a key and its value, as encodeOrdered makes it.
+const isEntry = (entry: unknown): entry is [string, unknown] => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string";
+
+// An entry that is not such a pair is left out; the receiver checks what it takes (logics/ipc/codecs/vrPanel.ts).
 export const decodeOrdered = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(decodeOrdered);
     if (value && typeof value === "object") {
         const entries = (value as Record<string, unknown>)[MARK];
         if (!Array.isArray(entries)) return value;
-        return Object.fromEntries(entries.map(([key, v]) => [key, decodeOrdered(v)]));
+        return Object.fromEntries(entries.filter(isEntry).map(([key, v]) => [key, decodeOrdered(v)]));
     }
     return value;
 };
@@ -87,11 +92,16 @@ export const encodeLogUpdate = <T>(sent: SentLog<T> | null | undefined, value: L
 export const isLogUpdate = (encoded: unknown): encoded is LogUpdateMessage =>
     Boolean(encoded && typeof encoded === "object" && (encoded as Record<string, unknown>)[LOG_MARK]);
 
-// received は前に受け取った {seq, rows, state}。差分の元が受け取ったものと違えば null (全件を頼み直す)
+// received は前に受け取った {seq, rows, state}。差分の元が受け取ったものと違えば null (全件を頼み直す)。
+// The same when the change is not of its shape (logics/ipc/codecs/vrPanel.ts): its numbers are not
+// counts, or its rows are not a list.
 export const decodeLogUpdate = (received: ReceivedLog | null | undefined, encoded: LogUpdateMessage): ReceivedLog | null => {
-    const { seq, base, state, drop, keep, rows } = encoded[LOG_MARK];
+    const update = logUpdate.decode(encoded[LOG_MARK]);
+    if (!update.ok) return null;
+    const { seq, base, state, drop, keep, rows } = update.value;
     const decoded = decodeOrdered(rows);
-    if (base === null) return { seq, rows: decoded as unknown[], state };
+    if (!Array.isArray(decoded)) return null;
+    if (base === null) return { seq, rows: decoded, state };
     if (received?.seq !== base) return null;
     return { seq, rows: received.rows.slice(drop, drop + keep).concat(decoded), state };
 };

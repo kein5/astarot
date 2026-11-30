@@ -390,11 +390,17 @@ impl Core {
 }
 
 fn get_settings(core: &Core) -> Reply {
-    ok(core.config().read_json(SETTINGS_KEY))
+    let mut settings = core.config().read_json(SETTINGS_KEY);
+    settings["profile_order"] = json!(Profile::SETTINGS.map(Profile::name));
+    ok(settings)
 }
 
 fn set_settings(core: &Core, data: &Value) -> Reply {
-    let Ok(settings) = normalize_settings(data) else {
+    let mut fields = data.clone();
+    if let Some(object) = fields.as_object_mut() {
+        object.remove("profile_order");
+    }
+    let Ok(settings) = normalize_settings(&fields) else {
         return refused(400, codes::SETTINGS_INVALID);
     };
     let vad = core.vad_available();

@@ -6,7 +6,6 @@ import { createPendingRequestRecovery, featureResyncReads } from "../common/pend
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
-import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
 import * as voiceAuditionShapes from "../voice/voiceAudition.ts";
 import * as stopVoiceShapes from "../voice/stopVoice.ts";
@@ -221,7 +220,6 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./common/sidecarExitExpectation.ts": exitExpectation,
         // The reads the routes ask again: recorded, unless the test gave what they give (values.ipcClient).
         "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: recorder("ipcClient").sendCommand },
-        "./voice/voiceErrorText.ts": voiceErrorTextModule,
         "./main/languageMutations": {
             receiveLanguageMutation: record("languageMutations.receiveLanguageMutation"),
             resetLanguageMutations: record("languageMutations.resetLanguageMutations"),

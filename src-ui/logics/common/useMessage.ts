@@ -19,7 +19,8 @@ import { sendCommand } from "./ipcClient.ts";
 
 // A message of the backend for the log: the user's own (sent) or someone else's (received).
 // The texts are declared as the core sends them (docs/spec/data-and-persistence.md,
-// 「メッセージ」) and shown as they come; nothing here checks them.
+// 「メッセージ」), held to their shape where they come in (logics/ipc/codecs/messages.ts): the log
+// draws each text and maps its readings.
 export interface BackendMessage {
     id?: string;
     source?: unknown;

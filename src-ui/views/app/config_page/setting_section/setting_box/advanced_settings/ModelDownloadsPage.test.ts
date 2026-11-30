@@ -10,6 +10,7 @@ import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import * as modelHardwareAdvice from "../../../../../../logics/voice/modelHardwareAdvice.ts";
 import * as modelHardwareWarning from "../../../../../../logics/voice/modelHardwareWarning.ts";
 import * as modelRestrictions from "../../../../../../logics/voice/modelRestrictions.ts";
+import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
 // The model catalog (ModelDownloads.tsx) drawn with the real rules it applies: how rows group into
 // cards and which file a card shows, the advice on free GPU memory, the warning for a model too heavy
@@ -38,7 +39,8 @@ type Row = Record<string, unknown> & { id: string };
 const model = (id: string, extra: Record<string, unknown> = {}): Row => ({ id, target: "asr", name: `${id} · Q8_0`, total_bytes: GiB, provider: "Maker", license: "MIT",
     licenses: ["https://example.com/card", "https://huggingface.co/org/repo/blob/main/LICENSE-MIT", "https://example.com/terms"], source: "https://example.com/source",
     repo: "org/repo", destination: "models/asr", notice: "general", artifacts: [{ filename: "model.gguf", size: GiB }], ...extra });
-const catalogOf = (models: Row[]) => ({ catalog_version: "v7", models });
+// The catalog with the kinds the core sends (#1579): which uses are voices and which take models of one's own.
+const catalogOf = (models: Row[]) => ({ catalog_version: "v7", models, kinds: CORE_MODEL_KINDS });
 const gpu = (name: string, free: number | null, total: number | null, description = "Card") => ({ name, description, kind: "gpu", memory_free: free, memory_total: total });
 const measuredAt = Date.now() - 1000;
 const readyHardware = (devices: object[], measured: number = measuredAt) => ({ phase: "ready", devices, measured_at_ms: measured, observation_id: "1" });

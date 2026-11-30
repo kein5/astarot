@@ -58,7 +58,7 @@ import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply, sendCommand } from "./common/ipcClient.ts";
-import { voiceErrorText } from "./voice/voiceErrorText.ts";
+import { voiceErrorText } from "./errors/errorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
 import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
@@ -279,10 +279,10 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
-        // request first; the routes below still handle the line as any other. A refusal (400) of a
-        // request whose caller says it under its field, or says nothing, raises no notice as well (#1328).
+        // request first; the routes below still handle the line as any other. Its error policy says
+        // who says a refusal (400): the notice, or the request's caller; a line that answers no
+        // waiting request has none (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
-        const saidInline = errorPolicy === "inline" || errorPolicy === "silent";
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -476,6 +476,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                     const answer = decodeAnswer(endpoint, result);
                     if (!answer.ok) {
                         console.error("An answer of another shape was not applied", endpoint, answer.error);
+                        // What waits for this answer takes it as a failed one: a value held
+                        // pending, and a language write, let go of the request and read again.
+                        const failed = { ...parsed_data, status: 500 };
+                        pendingRequestRecovery.receive(failed, readAgain);
+                        receiveLanguageMutation(failed, readAgain);
                         break;
                     }
                     routes[endpoint](answer.value);
@@ -498,7 +503,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                     data: fieldOf(result, "data"),
                     endpoint: parsed_data.endpoint,
                     result: parsed_data.result,
-                    saidInline,
+                    errorPolicy,
                 });
                 break;
             }
