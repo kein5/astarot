@@ -476,6 +476,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                     const answer = decodeAnswer(endpoint, result);
                     if (!answer.ok) {
                         console.error("An answer of another shape was not applied", endpoint, answer.error);
+                        // What waits for this answer takes it as a failed one: a value held
+                        // pending, and a language write, let go of the request and read again.
+                        const failed = { ...parsed_data, status: 500 };
+                        pendingRequestRecovery.receive(failed, readAgain);
+                        receiveLanguageMutation(failed, readAgain);
                         break;
                     }
                     routes[endpoint](answer.value);
