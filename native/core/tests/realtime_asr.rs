@@ -11,7 +11,7 @@
 mod common;
 
 use common::fake_asr::{FakeAsr, RealtimeFault, recognition_model};
-use common::fake_capture::{FakeCapture, speech};
+use common::fake_capture::{FakeCapture, Sound, speech};
 use common::net::eventually;
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
@@ -437,6 +437,50 @@ fn the_vocabulary_puts_right_what_the_model_wrote() {
     assert_eq!(run.caption(mark, "translated")["original"]["message"], "今日は");
     assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("今日は"));
     assert!(!run.process_log().contains("今日は"), "a term reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn a_final_that_writes_the_vocabulary_hint_back_is_discarded() {
+    // #1508: with nothing to hear, a model given the vocabulary as its prompt can write the hint
+    // back ("VRChat用語: VRChat、VRC、…"). It is not shown as a caption, and nothing goes out.
+    let run = start(Platform::Linux, json!({}), true);
+    *run.asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("qwen3-asr", &["ja", "en"], true, &["prompt"])] });
+    run.asr.behaviour.realtime_reads_prompt.store(true, Ordering::SeqCst);
+    let mut wanted = settings(&run.asr);
+    wanted["model"] = json!("qwen3-asr");
+    run.ui.ok("/set/data/realtime_asr_settings", Some(wanted));
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let discarded = run.caption(mark, "discarded");
+    assert_eq!(discarded["text"], "", "{discarded}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(1)), None, "the hint reached the chatbox");
+    let captions = run.ui.on(mark, "/run/realtime_caption");
+    assert!(captions.iter().all(|line| !line.to_string().contains("VRChat用語")), "the hint was shown: {captions:?}");
+    assert!(captions.iter().all(|line| line["result"]["state"] != "final"), "{captions:?}");
+    run.ui.stop();
+}
+
+#[test]
+fn a_quiet_room_goes_to_the_server_as_silence_and_opens_no_utterance() {
+    // #1508: audio under the floor is sent as silence, so a detection that opens an utterance on
+    // any sound opens none on a quiet room, and the model is given nothing to write for it.
+    let run = start(Platform::Linux, json!({}), true);
+    // A tone of 8 kHz, which the rate conversions keep (one at the device's 24 kHz would not).
+    run.capture.set_format(Source::Mic, 16000, 1);
+    run.asr.behaviour.realtime_hears_sound.store(true, Ordering::SeqCst);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    let before = run.asr.appends.load(Ordering::SeqCst);
+    run.capture.hear(Source::Mic, &[Sound { level: 20, duration: Duration::from_millis(2000) }]);
+    eventually("the quiet room was sent", || run.asr.appends.load(Ordering::SeqCst) >= before + 110);
+    assert_eq!(run.chatbox_text(Duration::from_millis(500)), None, "an utterance opened on the quiet room");
+    assert!(run.ui.on(mark, "/run/realtime_caption").is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech still goes out");
     run.ui.stop();
 }
 
