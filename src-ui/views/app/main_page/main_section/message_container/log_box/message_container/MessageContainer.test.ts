@@ -264,3 +264,28 @@ test("a typed message kept out of the chatbox by the setting says so, quietly an
     assert.equal(label({ status: "failed", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.send_unconfirmed");
     assert.equal(label({ status: "ok", category: "received", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.received");
 });
+
+// #1515: "Sent" only means that a message left. One that left while no VRChat with OSC on was found
+// says so, in the warning color, typed or from the microphone; the rows that did not leave, the
+// ones kept back by the setting and what others said keep their words.
+test("a message of the user's own that left while VRChat was not found says so instead of Sent", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const row = { id: "typed", category: "sent", created_at: "12:00",
+        messages: { original: { message: "Hello", transliteration: [] }, translations: [] } };
+    const label = (props: object) => findIn(runtime.render(MessageContainer.type, rowProps({ ...row, ...props })),
+        node => typeof node.props?.children === "string" && node.props.children.startsWith("main_page.message_log."));
+    const missing = label({ status: "ok", vrchat_presence: "not_found" });
+    assert.equal(missing.props.children, "main_page.message_log.sent_vrchat_not_found");
+    assert.match(missing.props.className, /not_sent/);
+    assert.equal(label({ status: "ok", source: "realtime_mic", vrchat_presence: "not_found",
+        realtime: { source: "mic", namespace: "s", generation: 1, item_id: "one", revision: 3, state: "outcome", outcome: "delivered" } }).props.children,
+        "main_page.message_log.sent_vrchat_not_found");
+    for (const presence of ["found", "unknown", "checking", undefined]) {
+        assert.equal(label({ status: "ok", vrchat_presence: presence }).props.children, "main_page.message_log.sent", String(presence));
+    }
+    assert.equal(label({ status: "ok", delivery_reason: "vrchat_off", vrchat_presence: "not_found" }).props.children, "main_page.message_log.sent_vrchat_off");
+    assert.equal(label({ status: "pending", vrchat_presence: "not_found" }).props.children, "main_page.message_log.sending");
+    assert.equal(label({ status: "failed", vrchat_presence: "not_found" }).props.children, "main_page.message_log.send_unconfirmed");
+    assert.equal(label({ status: "ok", category: "received", vrchat_presence: "not_found" }).props.children, "main_page.message_log.received");
+});

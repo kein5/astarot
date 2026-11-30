@@ -15,6 +15,7 @@ on:
       - 'tools/speechcpp_bundle.py'
       - 'tools/sudachi_dictionary.py'
       - 'tools/build_rvc_worker.py'
+      - 'tools/build_voicevox_worker.py'
       - 'tools/rust_licenses.py'
       - '.github/workflows/windows-package.yml'
 
