@@ -35,6 +35,10 @@
     "reason": "The retry button is drawn only during a sync error; otherwise its ref is null and nothing is focused.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:158:13 syncError -> true"
   },
+  "13bpzlfq5jl": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:156:23 ?. -> ."
+  },
   "13nn0osfrhi": {
     "reason": "The two loops before it remove every static and generated route from the map, so this loop never runs.",
     "where": "src-ui/logics/useReceiveRoutes.ts:907:49 { mergedList.push(remaining); } -> {}"
@@ -86,6 +90,10 @@
   "18j6ooz56a9": {
     "reason": "A fourth recipient's choices are disabled in the add list, so no click or Enter reaches this check.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:236:17 next.length > 3 -> false"
+  },
+  "18y716po8ph": {
+    "reason": "A dependency list of one constant never changes, as the empty list does: the watch starts once and stops on unmount either way.",
+    "where": "src-ui/views/app/_app_controllers/VoiceSwitchNoticesController.tsx:8:47 [] -> [\"Stryker was here!\"]"
   },
   "18zxk16j0xv": {
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
@@ -170,6 +178,10 @@
   "1ddc8odmey": {
     "reason": "A region is an object, null or undefined (its type), and for null or undefined every side falls back to the full region's either way.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:18:30 typeof region === \"object\" -> true"
+  },
+  "1dgfvsmd4x9": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:155:76 ?. -> ."
   },
   "1dyimpq44q2": {
     "reason": "useId gives a dialog one id for as long as it is drawn, so the ids made from it never need making again.",
@@ -599,6 +611,10 @@
     "reason": "In the engine list only the user's own Whisper server has an address, and its base is CustomWhisper, so either half of the check picks the same engine.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/transcription/Transcription.tsx:328:5 engine.has_url === true && engine.base === \"CustomWhisper\" -> (engine.has_url === true || engine.base === \"CustomWhisper\")"
   },
+  "2dyjnb2xzvo": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:155:93 ?. -> ."
+  },
   "2e4e7sbhs1t": {
     "reason": "choiceDisabled runs only for a drawn list, which is drawn only while the selectable list is an array.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:266:65 ?. -> ."
@@ -782,6 +798,10 @@
   "d2l8awqrmx": {
     "reason": "After disposal the old owner fails isCurrent and no listener is current, so nothing reads what this pause resets; the next registration, or a reconnect timer left running, pauses for itself first.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:105:5 pauseShortcuts(); -> ;"
+  },
+  "d4u3dfszrg": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:156:12 ?. -> ."
   },
   "d6gn3xaczg": {
     "reason": "flow is not nullish here: the check before it returned for that.",

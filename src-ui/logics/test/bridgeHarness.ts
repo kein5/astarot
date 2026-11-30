@@ -260,7 +260,7 @@ export const loadBridgeRoutes = async (
     const hotkeys = await loadModule<typeof import("../configs/config_page_setter/hotkeys/useHotkeys.ts")>(
         new URL("../configs/config_page_setter/hotkeys/useHotkeys.ts", import.meta.url), localRuntime, {
         "@store": stores, "@logics_common": common, "@logics_main": main, "@tauri-apps/plugin-global-shortcut": {},
-        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/voiceActions.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
+        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
         "../../useExperimentalFeature.ts": {},
     });
     // The requests that wait for their answer, which the routes settle first (ipcClient.ts).
