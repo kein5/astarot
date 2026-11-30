@@ -21,6 +21,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const keys: (string | null)[] = [];
+    const checks: string[] = [];
     const shown: TalkView = { ...INITIAL_VIEW, catalog: CATALOG, key: { configured: false, stored: false }, ...view };
     const setting = (data: unknown) => ({ state: "ok", data });
     const module = await loadModule<typeof import("./TalkAi.tsx")>(new URL("./TalkAi.tsx", import.meta.url), runtime, {
@@ -40,6 +41,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@ui_configs": { openai_auth_key_url: "https://platform.openai.com/api-keys" },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: { routing: "managed" } }) },
         "../../../../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: shown, setKey: async (key: string | null) => { keys.push(key); },
+            checkLocal: async (destination: string) => { checks.push(destination); },
             stop: async () => {}, interrupt: async () => {}, endTurn: async () => {}, setOutput: () => {}, stopScreen: async () => {}, setSource: () => {} }) },
         "../../../../../../logics/talk_ai/talkAi.ts": talkAi,
         "../_components": { SectionLabelComponent: "section-label" },
@@ -58,7 +60,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
     // The page's own parts, drawn as React would, level by level.
     const drawAll = (node: unknown): TreeNode[] => nodesIn(node).flatMap(part => typeof part.type === "function" ? [part, ...drawAll(drawWith(runtime, part))] : [part]);
     const tree = () => drawAll(runtime.render(module.TalkAi));
-    return { tree, keys, runtime };
+    return { tree, keys, checks, runtime };
 }
 
 const partNamed = (nodes: TreeNode[], name: string) => {
@@ -184,6 +186,63 @@ test("cards say what is set, not that it is ready, and the chosen card starts th
     const openai = other.tree().find(node => node.props?.["data-catalog-item"] === "openai");
     assert.ok(openai);
     assert.equal(findIn(openai, node => node.type === "catalog-state").props.children, "talk_ai.state.key_set");
+});
+
+// #1524 (decided on 2026-11-30 in PR #1555, Decisions needed 1): a server of one's own is checked
+// only when its card's "Check connection" is pressed. Until then it says its address is not
+// checked; after, whether it answered at that address, and why not, leading with whether it runs.
+test("a server of one's own says it answered only after the user checked it from its card", async context => {
+    const LOCAL = "ws://127.0.0.1:8091";
+    const KEPT = { key: { configured: true, stored: true } };
+    const card = (nodes: TreeNode[], id: string) => {
+        const found = nodes.find(node => node.props?.["data-catalog-item"] === id);
+        assert.ok(found, id);
+        return found;
+    };
+    const state = (nodes: TreeNode[]) => findIn(card(nodes, "omni"), node => node.type === "catalog-state").props.children;
+    const checkButton = (nodes: TreeNode[], id = "omni") => nodesIn(card(nodes, id))
+        .find(node => node.type === kitStandIns.Button && node.props.children === "config_page.common.connection_check.button_label");
+    const line = (nodes: TreeNode[]) => find(card(nodes, "omni"), node => node.type === "p" && node.props?.["data-check"] !== undefined);
+
+    const unchecked = await talkPage(context, KEPT);
+    const nodes = unchecked.tree();
+    assert.equal(state(nodes), "talk_ai.state.address_set");
+    assert.equal(line(nodes), null, "nothing is said of a server nobody checked");
+    assert.equal(checkButton(nodes, "openai"), undefined, "an API's card has no check");
+    assert.deepEqual(unchecked.checks, [], "drawing the page checks nothing");
+    const check = checkButton(nodes);
+    assert.ok(check);
+    assert.equal(check.props.disabled, false);
+    check.props.onClick();
+    assert.deepEqual(unchecked.checks, [LOCAL], "the check is for the address the card shows");
+
+    const checking = (await talkPage(context, { ...KEPT, check: { destination: LOCAL, phase: "checking", error: null } })).tree();
+    assert.equal(state(checking), "talk_ai.state.checking");
+    assert.equal(checkButton(checking)?.props.disabled, true, "one check at a time");
+
+    const answered = (await talkPage(context, { ...KEPT, check: { destination: LOCAL, phase: "answered", error: null } })).tree();
+    assert.equal(state(answered), "talk_ai.state.answered");
+    assert.deepEqual([line(answered)?.props.role, line(answered)?.props.children], ["status", "talk_ai.check_answered"]);
+
+    const silent = (await talkPage(context, { ...KEPT, check: { destination: LOCAL, phase: "no_answer", error: "talk_unreachable" } })).tree();
+    assert.equal(state(silent), "talk_ai.state.no_answer");
+    assert.equal(line(silent)?.props.role, "alert");
+    assert.deepEqual(line(silent)?.props.children, talkAi.errorKeys("talk_unreachable", true), "whether the server runs comes first");
+
+    // A check of another address says nothing of this one.
+    const moved = (await talkPage(context, { ...KEPT, check: { destination: "ws://127.0.0.1:9000", phase: "answered", error: null } })).tree();
+    assert.equal(state(moved), "talk_ai.state.address_set");
+    assert.equal(line(moved), null);
+
+    // Chosen, the card says it is in use; the partner's line says what the check found.
+    const chosen = (await talkPage(context, { check: { destination: LOCAL, phase: "answered", error: null } }, "omni")).tree();
+    assert.equal(state(chosen), "talk_ai.state.in_use");
+    const partner = chosen.find(node => node.type === "row" && node.props.label === "talk_ai.partner.label");
+    assert.equal(partner?.props.status, "talk_ai.state.answered");
+
+    // Nothing is checked beside an open conversation.
+    const open = (await talkPage(context, { ...KEPT, status: talkAi.readStatus({ session_id: 3, provider_id: "openai", phase: "ready" }) })).tree();
+    assert.equal(checkButton(open)?.props.disabled, true);
 });
 
 // #1499: the phase is an environment readout whose tone repeats the words; starting and connecting

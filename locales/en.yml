@@ -3391,11 +3391,16 @@ talk_ai:
         local: "Local"
         vision: "Sees the screen"
         voice_only: "Voice only"
-    # A card's state (#1524): nothing is checked before a start, so no card says "Ready".
+    # A card's state (#1524): no card says "Ready". A local server's says whether it answered only
+    # after the user checked it.
     state:
         in_use: "In use"
         key_set: "API key set"
         address_set: "Address set (not checked)"
+        # After "Check connection" on the local card (#1524): only the user starts a check.
+        checking: "Checking…"
+        answered: "Server answered"
+        no_answer: "No answer"
         not_set: "No API key"
         no_model: "No model named"
     fact:
@@ -3414,6 +3419,8 @@ talk_ai:
         connection: "Connection"
         direct_client: "Straight from your PC with your key. Google intends this API for connections from a server."
     use: "Choose this partner"
+    # Under the local card's buttons, after "Check connection" found the server (#1524).
+    check_answered: "{{name}} answered at this address."
     key:
         label: "OpenAI API key"
         desc: "The key for OpenAI Realtime. It is kept apart from the OpenAI key for translation. A saved key is not shown on screen."
