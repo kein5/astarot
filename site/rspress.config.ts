@@ -79,7 +79,6 @@ const sidebarGroups = [
       { path: 'guide/windows-audio', en: 'Windows audio route', ja: 'Windowsの音声経路' },
       { path: 'guide/linux-audio', en: 'Linux audio route', ja: 'Linuxの音声経路' },
       { path: 'features/integrations', en: 'OBS and WebSocket', ja: 'OBSとWebSocket' },
-      { path: 'features/avatar-parameters', en: 'Avatar parameters', ja: 'アバターのパラメーター' },
     ],
   },
   {
