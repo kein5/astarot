@@ -580,11 +580,15 @@ config_page:
         hotkeys_one: "{{count}} has a key"
         hotkeys_other: "{{count}} have a key"
     # The usage presets at the top of the settings menu (src-ui/logics/configs/usagePresets.ts, #554).
-    # The names are provisional until users have tried them (Q-14).
+    # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
         title: "Used for"
         button_label: "Used for: {{names}}. Choose the features the main page and this menu show"
         list_separator: ", "
+        # Both axes on the closed button: where the app is used, then what for (#1570).
+        summary: "{{environment}} · {{names}}"
+        environment_title: "Where"
+        purpose_title: "What for"
         help: "Shows only the features the chosen uses need: the main page's switches and this menu. Pick as many as you like. No feature is turned on or off, and no setting changes. The search above still finds hidden pages."
         items:
             translation:
@@ -602,6 +606,20 @@ config_page:
             all:
                 label: "Everything"
                 desc: "Every switch, settings page and advanced section"
+        environments:
+            vr:
+                label: "VR"
+                desc: "Using a VR headset with SteamVR overlays"
+            desktop:
+                label: "Desktop"
+                desc: "Playing on a monitor without a VR headset"
+            both:
+                label: "VR and desktop"
+                desc: "Switching between VR and desktop"
+    # The settings menu's foot (#1570): the pages the purposes picked leave behind it.
+    more_pages: "More pages ({{number}})"
+    more_pages_hide: "Hide more pages"
+    more_pages_hint: "Advanced and Experimental, which the purposes picked under Used for leave out. Showing them here changes no setting."
     side_menu_label: "Settings pages"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
@@ -1381,12 +1399,15 @@ config_page:
                 reset_launcher:
                     label: "Reset the launcher position and size"
                     desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
-            # Not in experimentalFeatures.ts: the update channel keeps its own setting (SELECTED_RELEASE_CHANNEL, #466).
-            release_channel:
-                label: "Update channel"
-                desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out. This feature is still being tested."
-                stable: "Stable (stable releases only, default)"
-                beta: "Beta (beta releases too)"
+
+    # The Updater page (#466, #1537): its other texts are under app_update.
+    updater:
+        # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
+        release_channel:
+            label: "Update channel"
+            desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out."
+            stable: "Stable (stable releases only, default)"
+            beta: "Beta (beta releases too)"
 
     advanced_settings:
         section_label_osc: "OSC"

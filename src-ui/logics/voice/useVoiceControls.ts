@@ -138,8 +138,14 @@ const toggleMute = () => {
     if (!resumeBlocked) void send(muted ? "/run/resume_voice" : "/run/mute_voice");
 };
 
+// The tray's Mute and Unmute (#1521): the same press as the button's, asked only when the route is
+// not muted, or is muted, now. A tray menu or a panel drawn from an earlier state does not undo a
+// mute that came since.
+const pressMute = () => { if (!store().get(voiceMuteAtom).muted) toggleMute(); };
+const pressUnmute = () => { if (store().get(voiceMuteAtom).muted) toggleMute(); };
+
 // The presses, one function each, the same for every view and every window of this app's run.
-export const voiceControls = Object.freeze({ toggleTts, toggleRvc, pressStop, toggleMute });
+export const voiceControls = Object.freeze({ toggleTts, toggleRvc, pressStop, toggleMute, pressMute, pressUnmute });
 
 // What the launcher's buttons ask for (vr-panel-voice): the same switch and stop as the main
 // window's, with the state of the moment; nothing else.

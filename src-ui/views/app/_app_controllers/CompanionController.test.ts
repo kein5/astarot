@@ -33,8 +33,10 @@ interface State {
     // What the core last said of Talk AI (#1501), and what the tray and the panel asked of it.
     talk: unknown;
     talkAsked: string[];
-    // The text to speech and voice changer switches as the logic works them out (useVoiceControls.ts).
-    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStage: string | null }>;
+    // The text to speech and voice changer switches as the logic works them out (useVoiceControls.ts),
+    // and the top bar's stop and mute (#1521).
+    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStage: string | null }>
+        & { stop?: { offered: boolean; phase: string }; mute?: { known: boolean; muted: boolean; resumeBlocked: boolean } };
 }
 
 async function setup(context: TestContext, { on = false }: { on?: boolean } = {}) {
@@ -74,7 +76,8 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
             toggleTranscriptionSend: () => toggles.push("mic"), toggleTranslation: () => toggles.push("translation"),
             toggleTranscriptionReceive: () => toggles.push("listening"), toggleOcrCapture: () => toggles.push("ocr") }) },
         "../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => state.voice,
-            voiceControls: { toggleTts: () => toggles.push("tts"), toggleRvc: () => toggles.push("rvc") } },
+            voiceControls: { toggleTts: () => toggles.push("tts"), toggleRvc: () => toggles.push("rvc"),
+                pressStop: () => toggles.push("stop"), pressMute: () => toggles.push("mute"), pressUnmute: () => toggles.push("unmute") } },
         "../../../logics/common/useBackendStartup": { useBackendStartup: () => ({ startupState: state.startup }) },
         "../../../logics/transcription/useTranscriptionConsent": { useTranscriptionConsent: () => ({ request: state.request }) },
         "../../../logics/translation/useTranslationSetup": { useTranslationSetup: () => ({ request: state.setup }) },
@@ -119,7 +122,7 @@ test("while the overlay feature is off it only serves the app's tray icon", asyn
     assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
     assert.equal(reported.menu.quit, "companion.menu_quit");
     // Only the switches and the words: the shell reads the settings from the core (#1352).
-    assert.deepEqual(Object.keys(reported).sort(), ["listening", "menu", "mic", "ocr", "rvc", "talk_ai", "translation", "tts"]);
+    assert.deepEqual(Object.keys(reported).sort(), ["listening", "menu", "mic", "ocr", "rvc", "talk_ai", "translation", "tts", "voice"]);
     assert.deepEqual(reported.talk_ai, status.NO_TALK_AI, "no conversation");
     // The tray's "start or stop recognition" and "quit" work.
     s.state.queue.push("toggle_mic");
@@ -326,4 +329,19 @@ test("an open Talk AI conversation reaches the tray, which can end it, stop the 
     s.state.talk = { session_id: null, phase: "idle" };
     await s.render();
     assert.deepEqual(s.published().talk_ai, status.NO_TALK_AI);
+});
+
+// #1521: the top bar's Stop speech and Mute reach the tray menu and the panel as the logic has them,
+// under the top bar's names, and their presses there run the logic's own presses.
+test("the top bar's stop and mute reach the tray, which presses them as the top bar does", async context => {
+    const s = await setup(context);
+    assert.deepEqual(s.published().voice, status.NO_VOICE, "nothing reported yet: nothing to stop, not muted");
+    assert.deepEqual([s.published().menu.stop_speech, s.published().menu.mute], ["voice_ui.topbar_stop", "voice_ui.mute_row"]);
+    s.state.voice = { ...s.state.voice, stop: { offered: true, phase: "stopping" }, mute: { known: true, muted: true, resumeBlocked: true } };
+    await s.render();
+    assert.deepEqual(s.published().voice, { stop_offered: true, stop_phase: "stopping", mute_known: true, muted: true, resume_blocked: true });
+    s.state.queue.push("stop_speech", "unmute", "mute", "stop_voice");
+    await s.listener("companion-requested")();
+    assert.deepEqual(s.toggles, ["stop", "unmute", "mute"], "only the three presses the tray has");
+    assert.deepEqual(s.of("companion_show_main"), [], "the main window stays where it is");
 });

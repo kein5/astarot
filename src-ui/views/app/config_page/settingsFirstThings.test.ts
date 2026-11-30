@@ -8,6 +8,7 @@ import * as featureLabel from "../../../logics/common/featureLabel.ts";
 import * as settingsMenu from "../../../logics/configs/settingsMenu.ts";
 import * as usagePresets from "../../../logics/configs/usagePresets.ts";
 import * as experimentalFeatures from "../../../logics/configs/experimentalFeatures.ts";
+import * as presetSurfaces from "../../../logics/configs/presetSurfaces.ts";
 import { DECLARED_SETTINGS } from "../../../logics/catalog/index.ts";
 
 // The nodes of a tree the predicate picks, in the order find visits them.
@@ -87,7 +88,7 @@ test("the side menu groups its pages in the order a conversation uses them, each
     const runtime = hooks();
     const svg = (name: string) => (name.endsWith(".svg?react") ? icon(name) : name);
     const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
-        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message"];
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message", "narrow_arrow_down"];
     const sidebar = await loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "device" }, updateSelectedConfigTabId() {} }),
             useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: false } }) },
@@ -95,6 +96,7 @@ test("the side menu groups its pages in the order a conversation uses them, each
         "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
+        "../../../../logics/configs/presetSurfaces.ts": presetSurfaces,
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: menuFeatures }) },
         "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures, "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
     });
@@ -141,7 +143,7 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
     const names: Record<string, string> = { "config_page.side_menu_labels.transcription": "Speech recognition (ASR)" };
     const svg = (name: string) => icon(name);
     const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
-        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message"];
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message", "narrow_arrow_down"];
     const sidebar = await loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => names[key] ?? key }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "device" }, updateSelectedConfigTabId() {} }),
@@ -150,6 +152,7 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
         "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
+        "../../../../logics/configs/presetSurfaces.ts": presetSurfaces,
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: menuFeatures }) },
         "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures, "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
     });

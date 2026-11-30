@@ -316,6 +316,62 @@ fn the_opt_in_standby_is_owned_and_ends_with_the_server() {
     assert_eq!(server.health().low_latency.unwrap().state, "stopped");
 }
 
+/// The file the stand-in writes when it holds a request to the model `name` without answering.
+fn held(folder: &Folder, name: &str) -> PathBuf {
+    folder.0.join(format!("{name}.gguf.held"))
+}
+
+/// #1342: a stop while a standby request waits for its answer ends that request at once. Its read
+/// waits in slices and looks at the cancel between them, so it wakes on Windows too, where shutting
+/// the socket down does not end a blocked read (#884). The standby then closes within the stop's
+/// 1 s, and the stop is confirmed: not `speech_server_cleanup_unconfirmed`, which would keep the
+/// server's Start button disabled until the app restarts.
+#[test]
+fn a_stop_while_a_standby_request_waits_is_confirmed_at_once() {
+    let folder = Folder::new();
+    let mut opts = options(&folder, "irodori_standby_hold", Profile::Japanese, None);
+    opts.low_latency = true;
+    let server = server(Profile::Japanese, opts);
+    server.start().unwrap();
+    wait_for(|| held(&folder, "irodori_standby_hold").exists());
+    let health = server.health();
+    let standby = health.low_latency.map(|standby| (standby.state, standby.completed));
+    assert_eq!((health.state, standby), (State::Ready, Some(("ready", 2))));
+    let pid = server.pid().unwrap();
+    let began = Instant::now();
+    server.stop();
+    assert!(server.close(SECOND));
+    let took = began.elapsed();
+    let health = server.health();
+    assert_eq!((health.state, health.error_code), (State::Stopped, None), "{health:?}");
+    assert_eq!(health.low_latency.unwrap().state, "stopped");
+    assert!(took < Duration::from_millis(900), "the stop took {took:?}");
+    assert!(gone(pid));
+}
+
+/// #1342: a stop during the warm-up ends the warm-up's request at once. The stop waits for the
+/// warm-up up to 1 s before it ends the server, so a read that did not wake made every such stop,
+/// and the app's exit with it, a second longer.
+#[test]
+fn a_stop_during_the_warm_up_ends_its_request_at_once() {
+    let folder = Folder::new();
+    // A start long enough that the warm-up's own deadline (2 s before it) is far away.
+    let opts = options(&folder, "warm_hold", Profile::Japanese, None);
+    let server = SpeechServer::new(Profile::Japanese, opts, launch(Duration::from_secs(20)), Hooks::default());
+    server.start().unwrap();
+    wait_for(|| held(&folder, "warm_hold").exists());
+    assert_eq!(server.health().state, State::Preparing);
+    let pid = server.pid().unwrap();
+    let began = Instant::now();
+    server.stop();
+    assert!(server.close(SECOND));
+    let took = began.elapsed();
+    let health = server.health();
+    assert_eq!((health.state, health.error_code), (State::Stopped, None), "{health:?}");
+    assert!(took < Duration::from_millis(900), "the stop took {took:?}");
+    assert!(gone(pid));
+}
+
 #[test]
 fn the_opt_in_standby_rejects_an_unsupported_or_cpu_model() {
     let folder = Folder::new();
