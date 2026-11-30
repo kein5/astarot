@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { recognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
+import { recognitionState, localRecognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
     setupSuggested, setupWork, hasSetupWork, setupSources, recommendedRecognizer, onPcModels, missingRecognition, BOTH_SOURCES } from "./firstRunSetup.ts";
 import type { RunView, SetupCatalog, SetupEntry } from "./firstRunSetup.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -30,6 +30,18 @@ test("the recognition is ready only with the bundled server and both models; ano
     // Settings not arrived yet: it says nothing, so the setup does not open on a guess.
     assert.equal(recognitionState({ engine: undefined, server: "bundled", paths: empty }), "unknown");
     assert.equal(recognitionState({ engine: "SpeechCpp", server: undefined, paths: empty }), "unknown");
+});
+
+test("with no engine chosen, Local (speech.cpp) needs the setup only on the bundled server without both models (#1365)", () => {
+    assert.equal(localRecognitionState({ server: "bundled", paths: empty }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "/m/a.gguf", vad_model: "" } }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "", vad_model: "/m/v.gguf" } }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "/m/a.gguf", vad_model: "/m/v.gguf" } }), "ready");
+    // The models of a server of one's own are the server's.
+    assert.equal(localRecognitionState({ server: "external", paths: empty }), "own_server");
+    // The speech settings not arrived yet: no guess.
+    assert.equal(localRecognitionState({ server: undefined, paths: empty }), "unknown");
+    assert.equal(localRecognitionState({ server: "bundled", paths: null }), "unknown");
 });
 
 test("the recommended model follows the UI language, with English's as the fallback", () => {

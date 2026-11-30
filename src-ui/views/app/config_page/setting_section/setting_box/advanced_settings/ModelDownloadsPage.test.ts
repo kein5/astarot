@@ -55,7 +55,7 @@ interface Downloads {
     send: (...args: unknown[]) => void;
     ensureHardware: () => void;
 }
-interface PageOptions { layout?: string; hints?: boolean; i18n?: { language?: string } | null; tauri?: boolean; openUrl?: (url: string) => Promise<void>; missing?: string[] }
+interface PageOptions { layout?: string; hints?: boolean; i18n?: { language?: string } | null; tauri?: boolean; openUrl?: (url: string) => Promise<void>; missing?: string[]; presets?: string[] }
 
 async function catalogPage(context: TestContext, given: Partial<Downloads> = {}, options: PageOptions = {}) {
     const sent: unknown[][] = [], opened: string[] = [], counts = { ensured: 0 };
@@ -76,6 +76,8 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
     const t = translator(options.missing);
     const module = await loadModule<typeof import("./ModelDownloads.tsx")>(new URL("./ModelDownloads.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => options.i18n === null ? { t } : { t, i18n: options.i18n ?? { language: "en" } } },
+        // The uses chosen, which the models recommended follow (#1514).
+        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: options.presets ?? null } }) },
         "@tauri-apps/api/core": { isTauri: () => options.tauri ?? false },
         "@tauri-apps/plugin-opener": { openUrl: options.openUrl ?? (async (url: string) => { opened.push(url); }) },
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
@@ -325,7 +327,8 @@ test("a model of several files offers them by type, size and state, and says whe
     assert.equal([findIn(card, node => node.type === "label").props.children].flat()[0], "model_catalog.variant");
     // The suggested file is shown first. The other is too heavy for an 8 GiB GPU: its option says so.
     assert.equal(select.props.value, "whisper-q8");
-    assert.deepEqual(texts(select, kitStandIns.SelectOption), ["Q8_0 · 2.00 GiB · model_downloads.asr_type_default · model_catalog.status.downloaded",
+    // The file the setup recommends for the screen's language (English here) says so (#1514).
+    assert.deepEqual(texts(select, kitStandIns.SelectOption), ["Q8_0 · 2.00 GiB · model_downloads.asr_type_default · recommended.file · model_catalog.status.downloaded",
         "Q4_K · 1.00 GiB · model_catalog.hardware_warning.option"]);
     assert.deepEqual(ofType(select, kitStandIns.SelectOption).map(option => option.props.value), ["whisper-q8", "whisper-q4"]);
     // D-14 (decided on 2026-11-25): the choice of the file is the kit's Select; the card draws no list of its own.
@@ -350,6 +353,39 @@ test("a model of several files offers them by type, size and state, and says whe
     assert.equal(card.props["data-status"], "not_downloaded");
     findIn(card, node => node.type === kitStandIns.Select).props.onChange({ target: { value: "whisper-q8" } });
     assert.equal(texts(cardNamed(p.draw(), "Whisper"), "p").includes("model_downloads.manual_choice"), false, "back on the suggested file");
+});
+
+// #1514: the model the setup recommends carries the mark first in its card's line of badges, with
+// why as its reason; its file says it in the list of files. The screen's language and the uses chosen
+// decide which: speech.cpp's model for Japanese with both inputs, one that tells the language for
+// Mic input alone. Listening's own model, the text-to-speech model and the built-in translation
+// model are marked in the same way; a model nobody recommends has no mark.
+test("the model the setup recommends is marked on its card, with why, by the screen's language and the uses chosen", async context => {
+    const asr = (id: string, recommended: string[], detects: boolean, extra: Record<string, unknown> = {}) => model(id, { name: `${id} · Q8_0`,
+        profile: { summary: id, recommended_for: recommended, languages: ["ja", "en", "ko"], cpu: "absent", gpu: "absent" },
+        speech: { name: id, label: id, type: "q8_0", default: true, detects }, ...extra });
+    const rows = [asr("reazon", ["ja"], false), asr("qwen", ["en", "ko"], true), asr("other", [], false),
+        model("irodori", { target: "japanese", name: "Irodori · F16", profile: { summary: "irodori", recommended_for: ["ja"], cpu: "absent", gpu: "absent" } }),
+        model("m2m100-418m-onnx-int8", { target: "translation", name: "M2M100 418M · int8" })];
+    const recommendedOn = (tree: unknown, label: string) => ofType(cardNamed(tree, label), "recommended-badge").map(node => node.props.reason);
+    const japanese = await catalogPage(context, { catalog: catalogOf(rows) }, { i18n: { language: "ja" } });
+    let tree = japanese.draw({ targets: ["asr", "japanese", "translation"] });
+    assert.deepEqual(recommendedOn(tree, "reazon"), [{ kind: "language", language: "ja", screen: true }], "Mic input's, for the screen's language");
+    assert.deepEqual(recommendedOn(tree, "qwen"), [{ kind: "detects", count: 3 }], "Listening's own: Mic input's cannot tell the language");
+    assert.deepEqual(recommendedOn(tree, "other"), []);
+    assert.deepEqual(recommendedOn(tree, "Irodori"), [{ kind: "language", language: "ja", screen: true }]);
+    assert.deepEqual(recommendedOn(tree, "M2M100 418M"), [{ kind: "built_in" }]);
+    // The mark comes first in the line of badges, before whom speech.cpp suggests the model for.
+    const badges = findIn(cardNamed(tree, "reazon"), node => node.props?.className === "card_badges").props.children;
+    assert.equal([badges].flat().find(Boolean).type, "recommended-badge");
+    // Mic input alone: one model that tells the language serves it, and nothing is Listening's own.
+    const alone = await catalogPage(context, { catalog: catalogOf(rows) }, { i18n: { language: "ja" }, presets: ["voice_changer"] });
+    tree = alone.draw({ targets: ["asr"] });
+    assert.deepEqual([recommendedOn(tree, "reazon"), recommendedOn(tree, "qwen")], [[], [{ kind: "detects", count: 3 }]]);
+    // In English, speech.cpp's model for English, which also tells the language: no other one for Listening.
+    const english = await catalogPage(context, { catalog: catalogOf(rows) });
+    tree = english.draw({ targets: ["asr"] });
+    assert.deepEqual([recommendedOn(tree, "reazon"), recommendedOn(tree, "qwen")], [[], [{ kind: "language", language: "en", screen: true }]]);
 });
 
 test("a model of one file names its type unless the name is the type, and a grid card keeps its details in its fold", async context => {

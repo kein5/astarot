@@ -621,6 +621,13 @@ test("the recognition's model is chosen in the setup, the recommended one first,
     assert.ok(choice);
     assert.deepEqual(choice.props.choices.map((entry: { id: string }) => entry.id), ["reazonspeech-v2-q8", "qwen3-asr-06b-q8"]);
     assert.deepEqual([choice.props.recommended, choice.props.value], ["reazonspeech-v2-q8", "reazonspeech-v2-q8"]);
+    // Under the choice, whether the model chosen is the recommended one, with why (#1514): speech.cpp's
+    // model for the screen's language.
+    assert.deepEqual(choice.props.reason, { kind: "language", language: "ja", screen: true });
+    const status = (value: string) => find(draw(choice, { ...choice.props, value }), node => node.type === "recommended-status")?.props;
+    assert.deepEqual(status("reazonspeech-v2-q8"), { reason: choice.props.reason, name: "ReazonSpeech v2", current: true });
+    assert.equal(status("qwen3-asr-06b-q8")?.current, false);
+    assert.equal(find(draw(choice, { ...choice.props, reason: null }), node => node.type === "recommended-status"), null, "no reason, no status");
     // Another model: the plan downloads it instead.
     choice.props.onChange("qwen3-asr-06b-q8");
     const steps = s.part(s.render(), "RecognitionSetup").props.plan.flatMap((step: { kind: string; entry?: { id: string } }) => step.entry ? [step.entry.id] : []);
@@ -643,6 +650,10 @@ test("text to speech starts at none; a model chosen is downloaded and written in
     const choice = choiceIn(drawn)[0];
     assert.deepEqual(choice.props.choices.map((entry: { id: string }) => entry.id), ["irodori-v41-f16", "qwen3-06b-q8"]);
     assert.equal(choice.props.value, "skip");
+    // None is chosen: the status names the voice recommended for the screen's language (#1514).
+    assert.deepEqual(choice.props.reason, { kind: "language", language: "ja", screen: true });
+    assert.deepEqual(find(draw(choice, choice.props), node => node.type === "recommended-status")?.props,
+        { reason: choice.props.reason, name: "Irodori-TTS v4.1 Small MF", current: false });
     assert.deepEqual(["irodori-v41-f16", "qwen3-06b-q8"].map(id => choice.props.groupOf(CATALOG.models.find(model => model.id === id))),
         ["first_run_setup.speech.group_japanese", "first_run_setup.speech.group_multilingual"]);
     choice.props.onChange("irodori-v41-f16");
@@ -696,6 +707,8 @@ test("only text to speech: the setup ends with its switch to turn on and the oth
     const done = () => s.buttons(s.render()).some(node => node.props.children === "first_run_setup.done");
     assert.equal(done(), false, "the recognition and the translation still to prepare");
     choiceIn(s.render())[0].props.onChange("skip");
+    // The translation's choice says why its built-in model is recommended (#1514).
+    assert.deepEqual(choiceIn(drawWith(local, s.modelPart(s.render(), "translation")))[0].props.reason, { kind: "built_in" });
     choiceIn(drawWith(local, s.modelPart(s.render(), "translation")))[0].props.onChange("skip");
     assert.equal(done(), true, "the recognition and the translation not used, the text to speech not installed either");
     // The text to speech prepared, the others not used.
