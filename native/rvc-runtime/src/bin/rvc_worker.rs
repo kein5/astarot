@@ -177,7 +177,8 @@ fn ort_library(folder: &Path) -> PathBuf {
     folder.join(astarot_onnx_runtime::library_name())
 }
 
-/// Why the worker could not become ready: the codes of `protocol.WORKER_FAILURES`.
+/// Why the worker could not become ready: the codes the owner takes in place of `ready`, the rows
+/// of `Stage::WorkerReady` in `astarot-voice-conversion`'s table (`code.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
     GpuUnavailable,

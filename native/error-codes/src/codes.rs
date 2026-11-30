@@ -272,9 +272,9 @@ codes! {
     EmptyPcm = "empty_pcm" => failure(Tts),
     SpeechServerNotReady = "speech_server_not_ready" => failure(Tts),
 
-    // The refusals answered with 409 by the model downloads (`controller/downloads.rs`) and the
-    // user's catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`):
-    // refusal(status).
+    // The refusals answered with 409 by the model downloads (`controller/downloads.rs`), the
+    // user's catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`)
+    // and the setup of the RVC worker's runtime (`controller/voice`): refusal(status).
     DownloadBusy = "download_busy" => refusal(Conflict),
     DownloadsClosed = "downloads_closed" => refusal(Conflict),
     StaleJob = "stale_job" => refusal(Conflict),
@@ -291,4 +291,7 @@ codes! {
     TranscriptionCatalogKeyUnreadable = "transcription_catalog_key_unreadable" => refusal(Conflict),
     TranscriptionCatalogExists = "transcription_catalog_exists" => refusal(Conflict),
     TranscriptionCatalogUnreadable = "transcription_catalog_unreadable" => refusal(Conflict),
+    /// Another setup of a runtime runs; `stale_job` above is the setup's too.
+    VcRuntimeBusy = "vc_runtime_busy" => refusal(Conflict),
+    VcRuntimeClosed = "vc_runtime_closed" => refusal(Conflict),
 }
