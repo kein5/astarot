@@ -18,6 +18,8 @@ use std::future::poll_fn;
 use std::num::NonZeroUsize;
 use std::io::{BufRead, BufReader};
 use std::os::fd::OwnedFd;
+use std::fs::DirBuilder;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -39,7 +41,11 @@ use crate::portal_shortcuts::{backends_with, ensure_desktop_file, failure, next,
 const INTERFACE: &str = "org.freedesktop.portal.ScreenCast";
 const IMPL_INTERFACE: &str = "org.freedesktop.impl.portal.ScreenCast";
 const HELPER: &str = "astarot-screen-capture";
-/// The backend reads this file in the directory `vr_panel_surface` prepared.
+/// The folder, private to this process and the helper it starts, where the helper writes the
+/// newest frame and chat reading reads it (`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`). It held the
+/// VR panel's frames too until #1491 handed those over in the process; the names stay.
+pub const DIRECTORY_ENV: &str = astarot_app_identity::env::VR_PANEL_DIR;
+/// The core reads this file in the directory [`prepare`] made.
 const FRAME_NAME: &str = "screen-frame";
 const SOURCE_MONITOR: u32 = 1;
 const SOURCE_WINDOW: u32 = 2;
@@ -192,8 +198,52 @@ fn helper_path() -> Option<PathBuf> {
     helper_candidates(&executable, checkout).into_iter().find(|path| path.is_file())
 }
 
+fn directory_for(runtime: &Path, process: u32) -> PathBuf {
+    runtime.join("astarot").join(format!("vr-panel-{process}"))
+}
+
+/// Directories of processes that no longer exist (a crash leaves one behind).
+fn stale_directories(parent: &Path, alive: impl Fn(u32) -> bool) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(parent) else { return Vec::new() };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let process = name.to_str()?.strip_prefix("vr-panel-")?.parse::<u32>().ok()?;
+            (!alive(process)).then(|| entry.path())
+        })
+        .collect()
+}
+
+/// Chooses the private directory and tells the core about it. Call before the
+/// core starts; without a runtime directory a window cannot be shared.
+pub fn prepare() -> Option<PathBuf> {
+    // A value inherited from elsewhere would point the core at someone else's files.
+    // SAFETY: run() calls this first, before Tauri or the core start any other thread.
+    unsafe { std::env::remove_var(DIRECTORY_ENV) };
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|path| path.is_absolute())?;
+    let directory = directory_for(&runtime, std::process::id());
+    let parent = directory.parent()?;
+    DirBuilder::new().recursive(true).mode(0o700).create(parent).ok()?;
+    for stale in stale_directories(parent, |process| Path::new(&format!("/proc/{process}")).exists()) {
+        let _ = std::fs::remove_dir_all(stale);
+    }
+    let _ = std::fs::remove_dir_all(&directory);
+    DirBuilder::new().mode(0o700).create(&directory).ok()?;
+    // SAFETY: run() calls this first, before Tauri or the core start any other thread.
+    unsafe { std::env::set_var(DIRECTORY_ENV, &directory) };
+    Some(directory)
+}
+
+/// Removes the directory when the app ends: the last shared frame must not outlive the app.
+pub fn cleanup() {
+    if let Some(directory) = std::env::var_os(DIRECTORY_ENV) {
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}
+
 fn frame_path() -> Option<PathBuf> {
-    let directory = std::env::var_os(crate::vr_panel_surface::DIRECTORY_ENV).map(PathBuf::from)?;
+    let directory = std::env::var_os(DIRECTORY_ENV).map(PathBuf::from)?;
     directory.is_dir().then(|| directory.join(FRAME_NAME))
 }
 
@@ -710,6 +760,19 @@ pub fn shutdown<R: tauri::Runtime>(app: &AppHandle<R>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_directories_of_dead_processes_are_stale() {
+        let parent = std::env::temp_dir().join(format!("vrct-vr-panel-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        for name in ["vr-panel-10", "vr-panel-20", "vr-panel-x", "other"] {
+            std::fs::create_dir_all(parent.join(name)).unwrap();
+        }
+        let stale = stale_directories(&parent, |process| process == 10);
+        assert_eq!(stale, vec![parent.join("vr-panel-20")]);
+        assert_eq!(directory_for(Path::new("/run/user/1000"), 42), Path::new("/run/user/1000/astarot/vr-panel-42"));
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
 
     #[test]
     fn talk_ai_asks_for_one_new_source_and_never_persists_the_permission() {
