@@ -11,8 +11,9 @@ export type HandleLayout = { out: boolean; edge: string; x: number; y: number; w
 // state back through a command that checks their window label.
 export type CompanionBridge = {
     status: () => Promise<CompanionStatus>;
-    // open_main and open_settings bring the main window or the settings window (#1236) forward.
-    request: (action: CompanionAction | "open_main" | "open_settings") => Promise<unknown>;
+    // open_main and open_settings bring the main window or the settings window (#1236) forward;
+    // quit, from the panel only, ends the app as the tray menu's Quit does (#1538).
+    request: (action: CompanionAction | "open_main" | "open_settings" | "quit") => Promise<unknown>;
     hide: () => Promise<unknown>;
     togglePanel: () => Promise<unknown>;
     // The hexagram's window shows only while it is out; the app tells it when that changes.

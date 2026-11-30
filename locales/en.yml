@@ -3269,7 +3269,10 @@ companion:
     open_main: "Open ASTAROT"
     # The settings window (#1236).
     open_settings: "Open settings"
-    close: "Close"
+    # It closes only the panel (#1538); the app goes on in the tray.
+    close: "Close panel"
+    # Ends the app, as the tray menu's Quit does (#1538).
+    quit: "Quit ASTAROT"
     handle: "Open the control panel"
     # The saved phrases (#445) under the switches: each button sends its phrase.
     saved_phrases: "Saved phrases"

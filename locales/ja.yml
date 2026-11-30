@@ -3268,7 +3268,10 @@ companion:
     open_main: "ASTAROTを開く"
     # The settings window (#1236).
     open_settings: "設定を開く"
-    close: "閉じる"
+    # パネルだけを閉じる（#1538）。アプリはトレイで動き続ける。
+    close: "パネルを閉じる"
+    # トレイのメニューの「終了」と同じく、アプリを終える（#1538）。
+    quit: "ASTAROTを終了"
     handle: "コントロールパネルを開く"
     # スイッチの下の定型文（#445）。ボタンを押すとその文を送る。
     saved_phrases: "定型文"
