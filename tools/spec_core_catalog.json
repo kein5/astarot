@@ -812,6 +812,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/overlay_vr_panel_opacity",
       "wait_for_init": false,
       "immediate": false
@@ -5120,6 +5130,11 @@
     },
     {
       "key": "FIRST_RUN_SETUP_PENDING",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "FIRST_RUN_SETUP_AUTO_OPEN",
       "kind": "saved",
       "default": true
     },
