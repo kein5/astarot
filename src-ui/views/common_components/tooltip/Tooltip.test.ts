@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { hooks, loadModule, find } from "../../../logics/test/hookHarness.ts";
+import { createElement } from "react";
+import type { ReactNode } from "react";
+import type { TestContext } from "vitest";
+import { hooks, loadModule, find, setRef, stubGlobals } from "../../../logics/test/hookHarness.ts";
 import * as placement from "./tooltipPlacement.ts";
 import type { TooltipProps } from "./Tooltip.tsx";
 import { styleOf } from "../../../logics/test/styleSource.ts";
@@ -42,12 +45,14 @@ test("the common tooltip and the settings' Hint draw the same bubble, and only i
 });
 
 // The tooltip drawn without a page: its bubble stays in the tree where the test can read it.
-async function tooltip(props: TooltipProps) {
+// wrapper: the element the page puts in its wrapper's ref (the control is its first element).
+// A portal is drawn as an element named "portal" that keeps where it draws.
+async function tooltip(props: TooltipProps, wrapper?: object) {
     const runtime = hooks();
     const { Tooltip } = await loadModule<typeof import("./Tooltip.tsx")>(new URL("./Tooltip.tsx", import.meta.url), runtime, {
-        "react-dom": { createPortal: (node: unknown) => node }, "./tooltipPlacement.ts": placement,
+        "react-dom": { createPortal: (node: ReactNode, target: unknown) => createElement("portal", { target }, node) }, "./tooltipPlacement.ts": placement,
     });
-    const draw = () => runtime.render(Tooltip, props);
+    const draw = () => runtime.render(Tooltip, props, tree => { if (wrapper) setRef(tree, wrapper); });
     const content = () => find(draw(), node => node.props?.["data-slot"] === "tooltip-content");
     return { runtime, draw, content };
 }
@@ -119,6 +124,11 @@ test("the bubble opens on the wanted side, moves to another when it does not fit
     assert.equal(placement.placeTooltip(box(0, 100, 1200, 40), bubble, window1200, "right", 8, 8).side, "bottom");
     // A bubble wider than the window keeps its left edge in sight.
     assert.equal(placement.placeTooltip(box(100, 300, 50, 30), { width: 400, height: 40 }, { width: 300, height: 800 }, "top", 8, 8).left, 8);
+    // At the window's right edge, beside a control: on its left, level with it.
+    assert.deepEqual(placement.placeTooltip(box(1000, 300, 100, 30), bubble, window1200, "left", 8, 8), { side: "left", left: 792, top: 295 });
+    assert.deepEqual(placement.placeTooltip(box(1000, 300, 100, 30), bubble, window1200, "right", 8, 8), { side: "left", left: 792, top: 295 });
+    // A window too small for the bubble on any side: it stays on the side asked for, held inside the top edge.
+    assert.deepEqual(placement.placeTooltip(box(10, 10, 30, 20), bubble, { width: 100, height: 60 }, "right", 8, 8), { side: "right", left: 48, top: 8 });
 });
 
 // A control as the words are looked for in it: elements with a text, a size and a parent.
@@ -151,4 +161,57 @@ test("a tooltip does not repeat words its control shows, and comes back where th
     assert.equal(placement.wordsInSight(wide, ""), false);
     // The control's own text counts when it holds no elements.
     assert.equal(placement.wordsInSight(control({ text: "Close" }), "Close"), true);
+});
+
+// The browser's elements, as the tooltip asks them whether the focus came from the keyboard.
+const browser = (context: TestContext, body: unknown = undefined) => {
+    class FakeElement {
+        keyboard: boolean;
+        constructor(keyboard: boolean) { this.keyboard = keyboard; }
+        matches(selector: string) { return selector === ":focus-visible" && this.keyboard; }
+    }
+    stubGlobals(context, { Element: FakeElement, document: { body } });
+    return { focusFrom: (keyboard: boolean) => ({ target: new FakeElement(keyboard) }) };
+};
+
+test("the focus a press leaves on the control opens no bubble; the keyboard's does", async context => {
+    const page = browser(context);
+    const { draw, content } = await tooltip({ title: "words", children: "button" });
+    draw().props.onFocus(page.focusFrom(false));
+    assert.equal(content(), null, "a pressed button does not keep its tooltip over what it opened");
+    draw().props.onFocus(page.focusFrom(true));
+    assert.ok(content());
+});
+
+test("the pointer leaving the control puts the bubble away", async () => {
+    const { draw, content } = await tooltip({ title: "words", children: "button" });
+    draw().props.onMouseEnter();
+    assert.ok(content());
+    draw().props.onMouseLeave();
+    assert.equal(content(), null);
+});
+
+test("a tooltip whose words the control already shows opens on neither the pointer nor the keyboard", async context => {
+    const page = browser(context);
+    // The quick settings button in a wide bar: its label is on screen.
+    const wide = { firstElementChild: control({ parts: [{ text: "Quick settings" }, { text: "All off" }] }) };
+    const same = await tooltip({ title: "Quick settings", children: "button" }, wide);
+    same.draw().props.onMouseEnter();
+    same.draw().props.onFocus(page.focusFrom(true));
+    assert.equal(same.content(), null);
+    // Words the control does not show open as before.
+    const other = await tooltip({ title: "Turn things on and off", children: "button" }, wide);
+    other.draw().props.onMouseEnter();
+    assert.ok(other.content());
+});
+
+test("on a page the bubble is drawn at the end of the body, where nothing around the control clips it", async context => {
+    const body = { name: "body" };
+    browser(context, body);
+    const { draw } = await tooltip({ title: "words", children: "button" });
+    draw().props.onMouseEnter();
+    const portal = find(draw(), node => node.type === "portal");
+    assert.ok(portal);
+    assert.equal(portal.props.target, body);
+    assert.equal(find(portal, node => node.props?.["data-slot"] === "tooltip-content")?.props.children, "words");
 });

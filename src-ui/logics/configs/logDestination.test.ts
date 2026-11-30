@@ -71,6 +71,8 @@ async function mountDestinationRows(options: {
     const sent: unknown[] = [];
     const opened: string[] = [];
     const fieldHookCalls: unknown[] = [];
+    // Where the folder picker was asked to start, and its title.
+    const pickerCalls: unknown[][] = [];
     let currentLogs = { state: options.logsState ?? "ok", data: options.pathLogs ?? { path: "/state/logs", error_code: null } };
     const currentConfig = { state: "ok", data: options.pathConfig ?? "/state/config.json" };
     const setPathLogs = async (value: unknown) => {
@@ -118,7 +120,10 @@ async function mountDestinationRows(options: {
             "../../../../../../logics/configs/logDestination": {
                 logDirectoryErrorKey,
                 validateLogDirectoryInput,
-                pickLogDirectory: async () => options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null },
+                pickLogDirectory: async (...args: unknown[]) => {
+                    pickerCalls.push(args);
+                    return options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null };
+                },
             },
             "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({}) },
             "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
@@ -144,6 +149,7 @@ async function mountDestinationRows(options: {
         sent,
         opened,
         fieldHookCalls,
+        pickerCalls,
         renderLog: () => runtime.render(module.LogDestinationContainer),
         renderConfig: () => runtime.render(module.OpenConfigFolderContainer),
     };
@@ -392,4 +398,66 @@ test("LogDestinationContainer takes no edit while the setting itself is being sa
     assert.ok(reset);
     await reset.props.onClick();
     assert.deepEqual(env.sent, [], "neither Enter nor the reset sends while the setting is being saved");
+    // Nor does the folder picker open: its button waits too.
+    const choose = nodesIn(env.renderLog()).find(node => node.type === kitStandIns.Button && node.props.children === "config_page.others.auto_export_message_logs.choose_folder");
+    assert.ok(choose);
+    assert.equal(choose.props.disabled, true);
+    await choose.props.onClick();
+    assert.deepEqual(env.pickerCalls, [], "the picker does not open while the setting is being saved");
+});
+
+test("LogDestinationContainer opens one folder picker at a time, at the saved folder", async () => {
+    const picks: ((value: PickFolderResult) => void)[] = [];
+    const env = await mountDestinationRows({ pick: () => new Promise(resolve => picks.push(resolve)) });
+    const choose = () => {
+        const found = nodesIn(env.renderLog()).find(node => node.type === kitStandIns.Button && node.props.children === "config_page.others.auto_export_message_logs.choose_folder");
+        assert.ok(found);
+        return found;
+    };
+    const opening = choose().props.onClick();
+    assert.deepEqual(env.pickerCalls, [["/state/logs", "config_page.others.auto_export_message_logs.choose_folder"]], "it starts at the saved folder, titled as its button");
+    // While it is open the button waits, and another press opens no second picker.
+    assert.equal(choose().props.disabled, true);
+    await choose().props.onClick();
+    assert.equal(env.pickerCalls.length, 1);
+    picks[0]({ ok: true, path: null }); await opening;
+    assert.deepEqual([env.sent, choose().props.disabled], [[], false], "cancelled: nothing is sent and the row is free");
+});
+
+test("LogDestinationContainer keeps a typed path while focus moves to its own buttons, and saves it when focus leaves the row", async () => {
+    const env = await mountDestinationRows();
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    input().props.onChange({ target: { value: "/typed/dir" } });
+    // The row's buttons say focus moving onto them is not the end of the edit (data-skip-blur-commit).
+    await input().props.onBlur({ relatedTarget: { dataset: { skipBlurCommit: "true" } } });
+    assert.deepEqual([env.sent, input().props.ui_variable], [[], "/typed/dir"]);
+    // Keys other than Escape put nothing back.
+    for (const key of ["a", "Tab"]) input().props.onKeyDown({ key });
+    assert.equal(input().props.ui_variable, "/typed/dir");
+    await input().props.onBlur({ relatedTarget: { dataset: {} } });
+    assert.deepEqual(env.sent, ["/typed/dir"], "focus leaving for anything else saves the path");
+});
+
+test("LogDestinationContainer stops saying a path is wrong as soon as it is typed again", async () => {
+    const env = await mountDestinationRows();
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    input().props.onChange({ target: { value: "relative/logs" } });
+    await input().props.onEnterPressed();
+    assert.deepEqual(alerts(), ["config_page.others.auto_export_message_logs.errors.log_directory_not_absolute"]);
+    // Another key in the field says it still.
+    input().props.onKeyDown({ key: "Shift" });
+    assert.equal(alerts().length, 1);
+    input().props.onChange({ target: { value: "/abs" } });
+    assert.deepEqual([alerts(), input().props["aria-invalid"], env.sent], [[], undefined, []], "typing clears it; nothing is sent until Enter");
+});
+
+// A settings write answers false when its answer never came (useStdoutToPython.ts).
+test("LogDestinationContainer keeps a path whose save got no answer, and says so under the row", async () => {
+    const env = await mountDestinationRows({ setPathLogs: async () => false });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    input().props.onChange({ target: { value: "/no/answer" } });
+    await input().props.onEnterPressed();
+    const alerts = nodesIn(env.renderLog()).filter(node => node.props?.role === "alert");
+    assert.deepEqual([env.sent, input().props.ui_variable, input().props.readOnly, alerts.length], [["/no/answer"], "/no/answer", false, 1]);
 });

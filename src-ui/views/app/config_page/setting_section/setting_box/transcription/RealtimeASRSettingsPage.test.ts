@@ -221,6 +221,18 @@ test("an external server needs its address; the bundled one asks nothing more", 
     assert.deepEqual(saves(f).map(value => [fieldOf(value, "server"), fieldOf(value, "base_url")]), [["bundled", "http://other"]]);
 });
 
+test("the server choice draws nothing until the settings come, asking for them once, and saves nothing when they do", async context => {
+    const f = await captionsForm(context, { settings: null }, { part: "server" });
+    assert.equal(f.draw(), null);
+    assert.equal(f.draw(), null);
+    assert.deepEqual(f.sent, [["/get/data/realtime_asr_settings"]]);
+    f.asr.settings = settings;
+    const tree = f.open();
+    assert.equal(selectNamed(tree, "speech_servers.asr_selection").props.value, "external");
+    assert.equal(findIn(tree, node => node.type === "input" && node.props["aria-label"] === "realtime.url").props.value, "http://asr.local");
+    assert.deepEqual(f.sent, [["/get/data/realtime_asr_settings"]]);
+});
+
 test("the model list offers the server's models only while they are the current server's, and keeps a saved model named as unavailable", async context => {
     const listed = async (models: Record<string, unknown>, given: Partial<Asr> = {}, servers?: Record<string, unknown>) => {
         const f = await captionsForm(context, { models, ...given }, { servers });

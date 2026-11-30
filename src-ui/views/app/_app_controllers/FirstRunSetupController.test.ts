@@ -865,6 +865,73 @@ test("one consent starts every feature chosen, one after another; a stop holds t
     assert.deepEqual(w.sent.at(-1), ["/run/start_model_download", { id: "irodori-v41-f16", consent: true, catalog_version: "2026-11-16.3" }]);
 });
 
+// #1335: Stop cancels the download under way, and its run ends with it; with nothing downloading
+// (the start not answered yet, a step that downloads nothing, or a cancel already asked), the run
+// stops at once, "stopped".
+test("Stop cancels the recognition's download under way, or stops its run at once when nothing downloads", async context => {
+    const w = world();
+    const s = await setup(context, w);
+    const cancels = () => w.sent.filter(([endpoint]) => endpoint === "/run/cancel_model_download");
+    const run = () => s.part(s.render(), "RecognitionSetup").props.run;
+    s.consent();
+    s.begin();
+    s.render();
+    // Asked for, not answered yet: nothing to cancel.
+    s.button(s.render(), "first_run_setup.stop").props.onClick();
+    assert.deepEqual([run().phase, run().failure], ["failed", { step: 0, code: "stopped" }]);
+    assert.deepEqual(cancels(), []);
+    s.button(s.render(), "first_run_setup.retry").props.onClick();
+    s.render();
+    w.jobs = { "reazonspeech-v2-q8": { job_id: "j1", phase: "downloading", received_bytes: 1, total_bytes: 2 } };
+    s.button(s.render(), "first_run_setup.stop").props.onClick();
+    assert.deepEqual(cancels(), [["/run/cancel_model_download", { id: "reazonspeech-v2-q8", job_id: "j1" }]]);
+    assert.equal(run().phase, "running", "it ends with its download");
+    // The cancel is on its way: it is not asked again, and the run stops now.
+    w.jobs = { "reazonspeech-v2-q8": { job_id: "j1", phase: "cancelling" } };
+    s.button(s.render(), "first_run_setup.stop").props.onClick();
+    assert.equal(cancels().length, 1);
+    assert.deepEqual([run().phase, run().failure], ["failed", { step: 0, code: "stopped" }]);
+});
+
+test("Stop cancels text to speech's download, and Try again asks for the stopped model again", async context => {
+    const w = world({ engine: "Deepgram" });
+    const s = await setup(context, w), local = hooks();
+    context.onTestFinished(() => local.unmount());
+    const starts = () => w.sent.filter(([endpoint]) => endpoint === "/run/start_model_download");
+    const speech = () => s.modelPart(s.render(), "speech").props.run;
+    choiceIn(drawWith(local, s.modelPart(s.render(), "speech")))[0].props.onChange("irodori-v41-f16");
+    s.consent();
+    s.begin();
+    s.render();
+    assert.equal(starts().length, 1);
+    // Asked for, not answered yet: nothing to cancel, so it stops at once.
+    s.button(s.render(), "first_run_setup.stop").props.onClick();
+    assert.deepEqual([speech().phase, speech().failure], ["failed", "stopped"]);
+    assert.ok(!w.sent.some(([endpoint]) => endpoint === "/run/cancel_model_download"));
+    s.button(s.render(), "first_run_setup.retry").props.onClick();
+    assert.deepEqual([speech().phase, speech().failure], ["running", null]);
+    assert.deepEqual(starts().at(-1), ["/run/start_model_download", { id: "irodori-v41-f16", consent: true, catalog_version: "2026-11-16.3" }]);
+    assert.equal(starts().length, 2);
+    w.jobs = { "irodori-v41-f16": { job_id: "j1", phase: "downloading", received_bytes: 1, total_bytes: 2 } };
+    s.button(s.render(), "first_run_setup.stop").props.onClick();
+    assert.deepEqual(w.sent.at(-1), ["/run/cancel_model_download", { id: "irodori-v41-f16", job_id: "j1" }]);
+    assert.equal(speech().phase, "running", "it ends with its download");
+});
+
+test("Stop on a translation run that only changes the choice stops it at once", async context => {
+    // The default model on the PC already: the run downloads nothing and waits for the choice to count.
+    const w = world({ engine: "Deepgram", weight: "m2m100_1.2B-ct2-int8", downloaded: ["m2m100_418M-ct2-int8"],
+        needs: [{ id: "translation", action: "choose", weight: { id: "m2m100_1.2B-ct2-int8" } }] });
+    const s = await setup(context, w);
+    s.begin();
+    s.render();
+    assert.equal(s.modelPart(s.render(), "translation").props.run.phase, "running");
+    s.button(s.render(), "first_run_setup.stop").props.onClick();
+    const run = s.modelPart(s.render(), "translation").props.run;
+    assert.deepEqual([run.phase, run.failure], ["failed", "stopped"]);
+    assert.ok(!w.sent.some(([endpoint]) => endpoint === "/run/cancel_model_download"));
+});
+
 test("nothing to download: the setup's Start needs no consent", async context => {
     // The models are on the PC; only the server and the engine are left to set.
     const s = await setup(context, world({ paths: { model: "/m/a.gguf", vad_model: "/m/v.gguf" } })), local = hooks();

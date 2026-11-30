@@ -450,6 +450,9 @@ test("the confirmation inside a row is a named group: its sentence, the way back
     const seen: unknown[] = [];
     runtime.render(module.InlineConfirmTrigger, { ref: (node: unknown) => { seen.push(node); } }).props.ref("another");
     assert.deepEqual(seen, ["another"]);
+    // A row that keeps no ref of its own: the root still gets the button, to give it the focus back.
+    runtime.render(module.InlineConfirmTrigger, { children: "Remove" }).props.ref("a third");
+    assert.deepEqual(calls.at(-1), ["trigger", "a third"]);
 });
 
 test("after the way back the focus returns to the trigger once it is drawn again, and only then", async () => {

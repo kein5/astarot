@@ -7,8 +7,8 @@ import { isNarrowWidth } from "./breakPoint.ts";
 import { noticesQuiet, withNotices } from "./noticeScope.ts";
 import { openSettingsView } from "./settingsView.ts";
 import type { SidecarSessionStore } from "./sidecarSession.ts";
-import { componentName, componentOf, find, findIn, hooks, loadModule, unchecked, windowState } from "../test/hookHarness.ts";
-import { flush } from "../test/bridgeHarness.ts";
+import { componentName, componentOf, find, findIn, hooks, loadModule, stubGlobals, unchecked, windowState } from "../test/hookHarness.ts";
+import { deferred, flush } from "../test/bridgeHarness.ts";
 import { loadRecordedRoutes } from "../test/routeRecorder.ts";
 
 // The settings window (#1236): the settings in a window of their own, beside the main window.
@@ -60,6 +60,35 @@ test("a notice asked for while a line of the other window's is read is not shown
     withNotices(true, () => notices.showNotification_Warning("mine"));
     notices.showNotification_Success("outside a line");
     assert.deepEqual(shown, ["mine", "outside a line"]);
+});
+
+test("the settings window's commands name the shell's commands, with no page, no setting and the focus unless asked", async () => {
+    const calls: [string, Record<string, unknown> | undefined][] = [];
+    const opener = await loadModule<typeof import("./settingsWindow.ts")>(new URL("./settingsWindow.ts", import.meta.url), hooks(), {
+        "@tauri-apps/api/core": { isTauri: () => true, invoke: async (command: string, args?: Record<string, unknown>) => {
+            calls.push([command, args]);
+            return command === "settings_window_is_open" ? true : null;
+        } },
+    });
+    assert.equal(opener.settingsHaveAWindow(), true);
+    await opener.openSettingsWindow();
+    await opener.openSettingsWindow({ page: "vr", target: "vr_overlay" }, false);
+    await opener.closeSettingsWindow();
+    assert.equal(await opener.isSettingsWindowOpen(), true);
+    await opener.takeSettingsNavigation();
+    await opener.handOverQuickChat();
+    await opener.showingHotkeysPage(true);
+    await opener.showingHotkeysPage(false);
+    assert.deepEqual(calls, [
+        ["settings_window_open", { page: null, target: null, focus: true }],
+        ["settings_window_open", { page: "vr", target: "vr_overlay", focus: false }],
+        ["settings_window_close", undefined],
+        ["settings_window_is_open", undefined],
+        ["settings_window_take_navigation", undefined],
+        ["settings_window_hand_over", { action: "open_quick_chat" }],
+        ["settings_window_hand_over", { action: "pause_hotkeys" }],
+        ["settings_window_hand_over", { action: "resume_hotkeys" }],
+    ]);
 });
 
 class FakeChannel<T> {
@@ -159,6 +188,30 @@ test("a settings window opened before the core is ready waits for the start-up's
     vi.spyOn(console, "error").mockImplementation(() => {});
     early.send({ kind: "line", generation: 2, line: "not json" });
     assert.equal(early.taken.length, 1);
+});
+
+// The shell takes a run's changes from backend_start's begin_run and names the run after the core
+// has started (announce_run, src-tauri/src/backend_host.rs), so its start-up can come first.
+test("a run that ends before the window was told of it is said to have stopped, with no run to write to", async () => {
+    const view = await viewOf({ session: null, snapshot: null });
+    await view.open();
+    view.send(line(1, { endpoint: "/run/initialization_complete", status: 200, result: {} }));
+    assert.equal(view.store.backend_stopped, false);
+    view.send({ kind: "ready", generation: 2, ready: false });
+    assert.deepEqual(view.taken.at(-1), "stopped");
+    assert.deepEqual([view.store.backend_stopped, view.store.backend_session, view.store.backend_subprocess], [true, null, null]);
+});
+
+test("a line that is JSON but not an object is passed over, and the next line is taken", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = await viewOf({ session: "a", snapshot: { generation: 1, status: { ready: true }, settings: {} } });
+    await view.open();
+    view.taken.length = 0;
+    view.send({ kind: "line", generation: 2, line: "null" });
+    view.send({ kind: "line", generation: 3, line: "42" });
+    view.send(line(4, { endpoint: "/get/data/ui_language", status: 200, result: "ja" }));
+    assert.deepEqual(view.taken, [["line", { endpoint: "/get/data/ui_language", status: 200, result: "ja" }]]);
+    assert.equal(errors.mock.calls.length, 0, "it is read, so no error is logged");
 });
 
 // useOpenSettings with the window's helpers given: the app's main window (window), the settings
@@ -308,6 +361,52 @@ test("closing the settings window stops the volume check it started, and only th
     await flush();
     listeners.get(settingsWindow.SETTINGS_WINDOW_CHANGED)?.({ payload: false });
     assert.deepEqual(calls, ["stop speaker check"]);
+});
+
+// The settings window's controller with no volume check running, listening with the listen given.
+const quietSettingsController = (runtime: ReturnType<typeof hooks>, calls: unknown[], { windowed, listen, isOpen }: {
+    windowed: boolean; listen: (name: string) => Promise<() => void>; isOpen: () => Promise<boolean> }) =>
+    loadModule<typeof import("../../views/app/_app_controllers/SettingsWindowController.tsx")>(
+        new URL("../../views/app/_app_controllers/SettingsWindowController.tsx", import.meta.url), runtime, {
+            "@tauri-apps/api/event": { listen },
+            "../../../logics/common/settingsWindow.ts": { ...settingsWindow, settingsHaveAWindow: () => windowed, isSettingsWindowOpen: isOpen },
+            "@store": {
+                useStore_IsOpenedSettingsWindow: () => ({ updateIsOpenedSettingsWindow: (value: unknown) => calls.push(["window", value]) }),
+                useStore_IsHotkeysPageOpen: () => ({ updateIsHotkeysPageOpen: (value: unknown) => calls.push(["hotkeys page", value]) }),
+            },
+            "@logics_common": { useVolume: () => ({ currentMicThresholdCheckStatus: { data: false }, currentSpeakerThresholdCheckStatus: { data: false } }) },
+            "@logics_configs": { useHotkeys: () => ({ openQuickChat: async () => {} }), useOcrSharedWindow: () => ({ refresh: async () => {} }) },
+        });
+
+// In a browser the settings are a page of the main window: there is no window to follow or ask about.
+test("without a settings window the main window listens to nothing and asks nothing", async context => {
+    const runtime = hooks(), calls: unknown[] = [], listened: string[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    const { SettingsWindowController } = await quietSettingsController(runtime, calls, { windowed: false,
+        listen: async name => { listened.push(name); return () => {}; },
+        isOpen: async () => { calls.push("asked"); return true; } });
+    runtime.render(SettingsWindowController);
+    await flush();
+    assert.deepEqual(listened, []);
+    assert.deepEqual(calls, []);
+});
+
+test("a settings window that cannot be followed or asked about is logged, and nothing changes", async context => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const runtime = hooks(), calls: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    const refused = new Error("listen refused"), unanswered = new Error("no shell");
+    const { SettingsWindowController } = await quietSettingsController(runtime, calls, { windowed: true,
+        listen: async () => { throw refused; }, isOpen: async () => { throw unanswered; } });
+    runtime.render(SettingsWindowController);
+    await flush();
+    assert.deepEqual(calls, []);
+    assert.equal(errors.mock.calls.length, 3);
+    assert.deepEqual(new Set(errors.mock.calls), new Set([
+        ["The settings window cannot be followed", refused],
+        ["The settings window cannot hand over", refused],
+        ["Could not ask whether the settings window is open", unanswered],
+    ]));
 });
 
 // The answers of the receive routes, as each window reads them (useReceiveRoutes.ts).
@@ -545,4 +644,140 @@ test("the settings window opens its view, goes where it is asked once ready, and
     for (const { runtime } of parts) runtime.unmount();
     assert.deepEqual(ended.sort(), [settingsWindow.SETTINGS_NAVIGATE, "screencast-ended"].sort());
     assert.ok(calls.includes("close view"));
+});
+
+// The settings window's parts, each drawn on a runtime of its own, with the fakes a test gives
+// in place of the defaults below.
+type SettingsAppModule = typeof import("../../views/settings_window/SettingsWindowApp.tsx");
+interface PartFakes {
+    store?: Record<string, unknown>;
+    ready?: () => boolean;
+    listen?: (name: string, callback: (event: { payload: unknown }) => unknown) => Promise<() => void>;
+    openSettingsView?: (options: { handlers: () => { stopped: () => void } }) => Promise<() => void>;
+    takeSettingsNavigation?: () => Promise<unknown>;
+    calls?: unknown[];
+    t?: (key: string) => string;
+}
+async function settingsPart(context: TestContext, name: string, fakes: PartFakes = {}) {
+    const calls = fakes.calls ?? [], runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    // What the font read is given to ask whether the window is still there.
+    let here = (): boolean => { throw new TypeError("the fonts were not read"); };
+    const { SettingsWindowApp } = await loadModule<SettingsAppModule>(new URL("../../views/settings_window/SettingsWindowApp.tsx", import.meta.url), runtime, {
+        "@tauri-apps/api/core": { invoke: async () => null, Channel: class {} },
+        "@tauri-apps/api/event": { listen: fakes.listen ?? (async () => () => {}) },
+        "@store": { ...windowState(fakes.store ?? {}), useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: true } }),
+            useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (page: unknown) => calls.push(["page", page]) }) },
+        "@useReceiveRoutes": { useLineHandling: () => ({ backendStopped: () => calls.push("lines stopped") }) },
+        "@useI18n": { useI18n: () => ({ t: fakes.t ?? ((key: string) => key) }) },
+        "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: fakes.ready?.() ?? false },
+            updateIsBackendReady: (value: unknown) => calls.push(["ready", value]) }),
+            useIsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: () => {} }), WindowGeometryController: "geometry" },
+        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }),
+            useOcrSharedWindow: () => ({ refresh: async () => {}, ended: () => {} }) },
+        "../../logics/common/settingsView.ts": { openSettingsView: fakes.openSettingsView ?? (async () => () => {}) },
+        "../../logics/common/settingsWindow.ts": { ...settingsWindow, takeSettingsNavigation: fakes.takeSettingsNavigation ?? (async () => null) },
+        "../../logics/common/showSetting.ts": { showSetting: (target: unknown) => calls.push(["show", target]) },
+        "../app/_app_controllers/StartPythonController": { useAsyncFetchFonts: () => ({ asyncFetchFonts: async (stillHere: () => boolean) => {
+            here = stillHere;
+            calls.push(["fonts", here()]);
+        } }) },
+        "../app/_app_controllers/VirtualMicGuideController": { VirtualMicGuideController: "guide" },
+        "../app/_app_controllers/TalkAiController": { TalkAiViewController: "talk-ai-view" },
+        "../app/others/talk_ai_indicator/TalkAiIndicator": { TalkAiIndicator: "talk-ai-band" },
+        "../app/config_page/ConfigPage": { ConfigPage: "config-page" },
+        "../app/others": { WindowTitleBar: "title-bar" },
+        "../app/window_shell/WindowShell": { WindowShell: "shell" },
+        "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+    });
+    const part = componentOf(findIn(runtime.render(SettingsWindowApp), node => componentName(node) === name));
+    runtime.remount();
+    return { runtime, calls, draw: () => runtime.render(part), fontsWanted: () => here() };
+}
+
+test("when the run stops, the settings window's view says the engine is not ready and lets the line handling stop", async context => {
+    let stopped = (): void => { throw new TypeError("the view has not opened"); };
+    const part = await settingsPart(context, "SettingsViewController", {
+        openSettingsView: async ({ handlers }) => { stopped = () => handlers().stopped(); return () => part.calls.push("close view"); } });
+    part.draw();
+    await flush();
+    assert.deepEqual(part.calls, [["fonts", true]], "the fonts are read while the window is there");
+    stopped();
+    assert.deepEqual(part.calls.slice(1), [["ready", false], "lines stopped"]);
+    part.runtime.unmount();
+    assert.deepEqual(part.calls.slice(3), ["close view"]);
+    assert.equal(part.fontsWanted(), false, "a font list that comes after the window went is dropped");
+});
+
+test("a view that opens after the window went is closed at once; one that cannot open is logged", async context => {
+    const opened = deferred<() => void>(), calls: unknown[] = [];
+    const late = await settingsPart(context, "SettingsViewController", { calls, openSettingsView: () => opened.promise });
+    late.draw();
+    late.runtime.unmount();
+    opened.resolve(() => calls.push("close view"));
+    await flush();
+    assert.deepEqual(calls, [["fonts", true], "close view"]);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const refused = new Error("the engine is gone");
+    const failed = await settingsPart(context, "SettingsViewController", { openSettingsView: async () => { throw refused; } });
+    failed.draw();
+    await flush();
+    assert.deepEqual(error.mock.calls, [["The settings window could not read the engine", refused]]);
+});
+
+test("the settings window goes nowhere when it was made for no place, and logs what it cannot learn", async context => {
+    const nowhere = await settingsPart(context, "SettingsNavigationController", { ready: () => true });
+    nowhere.draw();
+    await flush();
+    nowhere.draw();
+    assert.deepEqual(nowhere.calls, []);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const refused = new Error("the shell is gone");
+    const failed = await settingsPart(context, "SettingsNavigationController", { ready: () => true,
+        takeSettingsNavigation: async () => { throw refused; }, listen: async () => { throw refused; } });
+    failed.draw();
+    await flush();
+    assert.deepEqual(error.mock.calls, [["The settings window could not read where to go", refused],
+        ["The settings window cannot be sent to a page", refused]]);
+    assert.deepEqual(failed.calls, []);
+});
+
+test("asked for a setting without its page, the settings window shows the setting where it is", async context => {
+    const listeners = new Map<string, (event: { payload: unknown }) => unknown>();
+    const part = await settingsPart(context, "SettingsNavigationController", { ready: () => true,
+        listen: async (name, callback) => { listeners.set(name, callback); return () => {}; } });
+    part.draw();
+    await flush();
+    listeners.get(settingsWindow.SETTINGS_NAVIGATE)?.({ payload: { target: "voice" } });
+    part.draw();
+    assert.deepEqual(part.calls, [["show", "voice"]]);
+});
+
+test("the shared window's end is not listened for outside the app, and nothing is said about it", async context => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const part = await settingsPart(context, "SharedWindowFollower", { listen: async () => { throw new Error("no Tauri in a browser"); } });
+    part.draw();
+    await flush();
+    assert.deepEqual(error.mock.calls, []);
+});
+
+test("the settings window has its own title, in the UI language, in the page and on the window", async context => {
+    const titles: unknown[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the window is gone");
+    const page = { title: "" };
+    stubGlobals(context, { document: page });
+    let language = "en";
+    const part = await settingsPart(context, "SettingsWindowTitle", { t: key => `${language}:${key}`,
+        store: { appWindow: { setTitle: async (title: string) => { titles.push(title); if (language === "ja") throw refused; } } } });
+    part.draw();
+    assert.deepEqual([page.title, titles], ["en:studio.settings_window_title", ["en:studio.settings_window_title"]]);
+    part.draw();
+    assert.equal(titles.length, 1, "set again only when the words change");
+    // A title the window does not take is only warned about; the page has it all the same.
+    language = "ja";
+    part.draw();
+    await flush();
+    assert.deepEqual([page.title, titles.at(-1)], ["ja:studio.settings_window_title", "ja:studio.settings_window_title"]);
+    assert.deepEqual(warn.mock.calls, [["The settings window's title could not be set", refused]]);
 });

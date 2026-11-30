@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, kitStandIns, loadModule, find, nodesIn, unchecked } from "../../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, nodesIn, stubGlobals, unchecked } from "../../../logics/test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../logics/test/locales.ts";
 import type { FocusOcrModelsOptions } from "../../../logics/ocr/useOcrSetup.ts";
 
@@ -69,6 +69,23 @@ test("the dialog is hidden until chat reading is turned on without its models", 
 });
 
 // #1241: the models in the dialog, as the speech recognition fix offers its model (#1232).
+// The dialog can open before the core has said which models the language needs.
+test("before the core says which models are missing, the dialog lists none and waits for nothing", async context => {
+    const s = await fixture(context, null);
+    const tree = s.show();
+    assert.equal(find(tree, node => node.type === "ocr-models"), null);
+    assert.deepEqual(nodesIn(tree).filter(node => node.type === kitStandIns.Button).map(node => node.props.children),
+        ["ocr_setup.close", "ocr_setup.review"]);
+    assert.deepEqual(s.events, [["readiness"]]);
+    // The answer: nothing missing. A download started then is no wait, and chat reading stays as it is.
+    s.state.readiness = { required_models: ["base"], missing_models: [] };
+    s.models()?.onStart("base");
+    assert.equal(s.waiting(), null);
+    s.render(); s.render();
+    assert.deepEqual(s.events, [["readiness"]]);
+    assert.ok(s.render(), "the dialog stays open");
+});
+
 test("the dialog offers the models the language needs, each with its review, and asks which are missing", async context => {
     const s = await fixture(context, { required_models: ["base", "korean"], missing_models: ["korean"] });
     s.show();
@@ -205,6 +222,35 @@ test("focusing the models waits for the section, opens its part and lands on a m
     assert.ok(second);
     second();
     assert.deepEqual(focused, ["scrolled", "review, part open"]);
+});
+
+test("focusing the models gives up once its attempts are used and the section never came", async () => {
+    const { focusOcrModels } = await loadModule<OcrSetupModule>(new URL("../../../logics/ocr/useOcrSetup.ts", import.meta.url), hooks());
+    const timers: [() => void, number][] = [], looked: string[] = [];
+    const doc = { querySelector: (selector: string) => { looked.push(selector); return null; } };
+    // Test data: a page that never shows the section, standing in for the document.
+    focusOcrModels({ doc: unchecked<FocusOcrModelsOptions["doc"]>(doc), wait: (callback, delay) => timers.push([callback, delay]),
+        attempts: 2, delay: 15 });
+    const delays: number[] = [];
+    for (let next = timers.shift(); next; next = timers.shift()) { delays.push(next[1]); next[0](); }
+    // The first look, then one more for each attempt left, each after the delay; then no more.
+    assert.equal(looked.length, 3);
+    assert.deepEqual(delays, [15, 15, 15]);
+});
+
+test("with no model action to press, focus lands on the section, scrolled at once when motion is reduced", async context => {
+    const { focusOcrModels } = await loadModule<OcrSetupModule>(new URL("../../../logics/ocr/useOcrSetup.ts", import.meta.url), hooks());
+    stubGlobals(context, { matchMedia: (query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)" }) });
+    const events: unknown[] = [];
+    // Every model is downloaded or on its way: its buttons are disabled.
+    const section = { querySelectorAll: (selector: string) => selector === "[data-model-download] button"
+        ? [{ disabled: true, focus: () => events.push("disabled") }] : [],
+    scrollIntoView: (options: unknown) => events.push(options),
+    focus: (options: unknown) => events.push(["section", options]) };
+    const doc = { querySelector: () => section };
+    // Test data: a page with only the section the code looks for, standing in for the document.
+    focusOcrModels({ doc: unchecked<FocusOcrModelsOptions["doc"]>(doc), wait: callback => callback() });
+    assert.deepEqual(events, [{ behavior: "instant", block: "center" }, ["section", { preventScroll: true }]]);
 });
 
 for (const language of ["en", "ja"]) test(`${language}: the dialog says chat reading stayed off, that downloading asks first, and that it turns on`, async () => {

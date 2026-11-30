@@ -171,6 +171,10 @@ test("a label is given the room it has inside the window", () => {
     assert.deepEqual(roomFor({ at: { x: 0, y: 81 }, side: "bottom" }, top, along, 6), { width: 568, height: 203 });
     // Nothing is less than none.
     assert.deepEqual(roomFor({ at: { x: 400, y: 0 }, side: "right" }, top, along, 6), { width: 0, height: 0 });
+    // The bottom edge: the window is 580 × 290 with the centre on its bottom side; the label grows up.
+    const bottom = { x: 290, y: 290 };
+    assert.deepEqual(roomFor({ at: { x: 0, y: -81 }, side: "top" }, bottom, along, 6), { width: 568, height: 203 });
+    assert.deepEqual(roomFor({ at: { x: 0, y: -288 }, side: "top" }, bottom, along, 6), { width: 568, height: 0 });
 });
 
 test("the hull of points holds them all, and only what lies between them", () => {
@@ -181,6 +185,10 @@ test("the hull of points holds them all, and only what lies between them", () =>
     assert.ok(!insideConvex({ x: 11, y: 5 }, square));
     assert.ok(insideConvex({ x: 5, y: 5 }, [...square].reverse()), "either way round");
     assert.ok(!insideConvex({ x: 1, y: 1 }, [{ x: 0, y: 0 }, { x: 1, y: 1 }]), "two points hold nothing");
+    // Fewer than three points are their own hull, from left to right.
+    assert.deepEqual(hull([{ x: 5, y: 0 }, { x: 0, y: 3 }]), [{ x: 0, y: 3 }, { x: 5, y: 0 }]);
+    assert.deepEqual(hull([{ x: 1, y: 1 }]), [{ x: 1, y: 1 }]);
+    assert.deepEqual(hull([]), []);
 });
 
 // #1500: on the way from the middle to the common settings the pointer crosses the triangle that

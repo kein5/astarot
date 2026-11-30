@@ -16,19 +16,23 @@ async function fixture(context: TestContext) {
     const runtime = hooks(), sent: unknown[][] = [], engines: unknown[] = [];
     const state = {
         server: "bundled",
+        // The speech servers' settings, before they come (false) and after.
+        loaded: true,
         asr: { model: "/m/reazon.gguf", listening_model: "", vad_model: "/m/vad.gguf" } as Record<string, string>,
         servers: {} as Record<string, { state: string }>,
         jobs: {} as Record<string, { job_id: string; phase: string }>,
         engine: { state: "ok", data: null as string | null },
+        catalog: catalog as typeof catalog | null,
+        downloaded: downloaded as Record<string, { model: string }>,
     };
     const { SourceModels } = await loadModule<typeof import("./SourceModels.tsx")>(new URL("./SourceModels.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key }) },
         "@logics_configs": { useTranscription: () => ({ currentSelectedTranscriptionEngine: state.engine,
             setSelectedTranscriptionEngine: (engine: unknown) => engines.push(engine) }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ settings: { server: state.server } }) },
-        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: { version: 1, profiles: { asr: state.asr } },
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: state.loaded ? { version: 1, profiles: { asr: state.asr } } : null,
             state: state.servers, send: (...args: unknown[]) => sent.push(["speech", ...args]) }) },
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog, state: { jobs: state.jobs, downloaded },
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded },
             send: (...args: unknown[]) => sent.push(args) }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { speech?: { label?: string } }) => entry.speech?.label },
@@ -58,6 +62,42 @@ test("the two models sit side by side on the bundled server, each with the model
     // A server of one's own serves its own model: nothing to choose here.
     s.state.server = "external";
     assert.equal(s.draw(), null);
+});
+
+test("on the bundled server the page asks for the models on the PC, and for the catalog only when it has none", async context => {
+    const s = await fixture(context);
+    s.state.server = "external";
+    s.draw();
+    assert.deepEqual(s.sent, [], "a server of one's own: nothing to ask");
+    s.state.server = "bundled";
+    s.draw(); s.draw();
+    assert.deepEqual(s.sent, [["/get/data/model_download_state"]], "the catalog is there already, and nothing is asked twice");
+    const bare = await fixture(context);
+    bare.state.catalog = null;
+    bare.draw();
+    assert.deepEqual(bare.sent, [["/get/data/model_download_catalog"], ["/get/data/model_download_state"]]);
+});
+
+test("nothing is drawn before the speech servers' settings come, and a model set in them when they come selects no engine", async context => {
+    const s = await fixture(context);
+    s.state.loaded = false;
+    assert.equal(s.draw(), null);
+    s.state.loaded = true;
+    s.draw(); s.draw();
+    assert.deepEqual(s.engines, []);
+    assert.equal(s.select(s.draw(), MIC).props.value, "reazon");
+});
+
+test("with no recognition model on the PC, each list offers its fixed choice and the help says where models come from", async context => {
+    const s = await fixture(context);
+    const help = (tree: TreeNode | null) => findIn(tree, node => node.type === "form-row" && node.props.label === MIC).props.description;
+    assert.equal(help(s.draw()), "source_models.help");
+    s.state.downloaded = { vad: { model: "/m/vad.gguf" } };
+    s.state.asr = { ...s.state.asr, model: "" };
+    const tree = s.draw();
+    assert.deepEqual(s.options(s.select(tree, MIC)), [["", "source_models.unset"]]);
+    assert.deepEqual(s.options(s.select(tree, LISTENING)), [["", "realtime.listening_same"]]);
+    assert.equal(help(tree), "source_models.help\nsource_models.none_on_pc");
 });
 
 test("a file of one's own is named so, and no model set says so", async context => {

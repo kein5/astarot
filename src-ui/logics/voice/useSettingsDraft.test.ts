@@ -313,6 +313,12 @@ test("a group's element saves a choice at once, a slider when let go and a line 
         ["a slider moved by keys", props => props.onKeyUp({ target: target("INPUT", "range") }), true],
         ["Enter in a line", props => props.onKeyDown({ key: "Enter", target: target("INPUT", "text"), preventDefault() {} }), true],
         ["Enter in a text area", props => props.onKeyDown({ key: "Enter", target: target("TEXTAREA"), preventDefault() {} }), false],
+        // Focus moving from one of the group's fields to another stays in the group; leaving it saves.
+        ["focus moving within the group", props => props.onBlur({ currentTarget: { contains: next => next !== null }, relatedTarget: target("INPUT", "text") }), false],
+        ["focus leaving the group", props => props.onBlur({ currentTarget: { contains: next => next !== null }, relatedTarget: null }), true],
+        // Letting go of anything but a slider saves nothing by itself.
+        ["a press let go on a list", props => props.onPointerUp({ target: target("SELECT") }), false],
+        ["a key let go in a line", props => props.onKeyUp({ target: target("INPUT", "text") }), false],
     ];
     for (const [what, act, saves] of cases) {
         const before = sent.length;

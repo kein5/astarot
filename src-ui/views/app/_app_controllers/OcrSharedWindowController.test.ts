@@ -110,6 +110,16 @@ test("the user is told when the desktop or the window ends the sharing", async c
     assert.deepEqual(app.notices[1], ["error", "config_page.ocr.shared_window.notice_failed", { category_id: "ocr_shared_window" }]);
 });
 
+// Only an object that says the sharing ended is the quiet ending; any other payload reads as a failure.
+test("an end without a reason the app knows is said as a failure, and still ends the sharing", async context => {
+    const { app } = await mount(context);
+    const [, handler] = app.listeners[0];
+    for (const payload of ["ended", null, {}]) handler({ payload });
+    assert.deepEqual(app.calls, ["refresh", "ended", "ended", "ended"]);
+    assert.deepEqual(app.notices, Array.from({ length: 3 },
+        () => ["error", "config_page.ocr.shared_window.notice_failed", { category_id: "ocr_shared_window" }]));
+});
+
 test("the listener goes away with the controller, and a browser preview without Tauri is fine", async context => {
     const { app, runtime } = await mount(context);
     runtime.unmount();

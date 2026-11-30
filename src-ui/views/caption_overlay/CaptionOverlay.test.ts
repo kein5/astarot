@@ -32,7 +32,8 @@ async function setup(context: TestContext, snapshot: unknown) {
     // On purpose: the notice carries nothing, so the test calls the overlay's callback with or
     // without an event; the bridge's declared callback always takes one.
     const bridge = unchecked<CaptionOverlayBridge>({
-        snapshot: async () => { reads++; return current; },
+        // A read that fails (the command refused it) is set as an Error.
+        snapshot: async () => { reads++; if (current instanceof Error) throw current; return current; },
         onChanged: async (callback: (event?: unknown) => void) => { callbacks.changed = callback; return () => removed.push("changed"); },
     });
     const { CaptionOverlay } = await loadModule<typeof import("./CaptionOverlay.tsx")>(new URL("./CaptionOverlay.tsx", import.meta.url), runtime, {
@@ -182,4 +183,28 @@ test("while Ctrl is held over it the overlay outlines itself and shows the text 
 test("the outline never takes the mouse: the native side does the drag", async () => {
     const css = await readFile(new URL("./CaptionOverlay.css.ts", import.meta.url), "utf8");
     assert.match(styleOf(css, "adjust"), /pointerEvents: "none",/);
+});
+
+test("captions of another shape, or a read that fails, draw nothing new and only warn, without the words", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const line = { id: "a", kind: "received", text: "秘密の話", translations: ["a secret"], pending: false, until: 9000 };
+    // From the start: nothing is drawn.
+    const odd = await setup(context, { ...base, lines: "秘密の話" });
+    assert.deepEqual(odd.texts(), []);
+    assert.deepEqual(warn.mock.calls, [["Caption overlay got captions it cannot read"]]);
+    // Once drawn, the captions stay as they were.
+    const s = await setup(context, { ...base, lines: [line] });
+    assert.deepEqual(s.texts(), ["秘密の話", "a secret"]);
+    s.set({ ...base, position: "top", lines: [{ ...line, text: 42 }] });
+    await s.callbacks.changed();
+    await flush();
+    assert.deepEqual(s.texts(), ["秘密の話", "a secret"]);
+    assert.doesNotMatch(s.container().props.className, /is_top/);
+    const refused = new Error("the main window is gone");
+    s.set(refused);
+    await s.callbacks.changed();
+    await flush();
+    assert.deepEqual(s.texts(), ["秘密の話", "a secret"]);
+    assert.deepEqual(warn.mock.calls.slice(1), [["Caption overlay got captions it cannot read"], ["Caption overlay could not read its captions", refused]]);
+    assert.ok(!JSON.stringify(warn.mock.calls.flat().map(String)).includes("秘密"), "the words are never logged");
 });

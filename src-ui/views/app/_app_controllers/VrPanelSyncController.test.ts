@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { createStore } from "jotai";
 import * as translationCatalog from "../../../logics/translation/translationCatalogState.ts";
 import type { TranslationCatalog } from "../../../logics/translation/translationCatalog.ts";
@@ -7,12 +7,18 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
 import * as wire from "../../../logics/common/vrPanelWire.ts";
 import * as windowFailures from "../../../logics/common/windowFailures.ts";
+import { isLanguageMutation } from "../../../logics/main/languageMutationCoordinator.ts";
+import { flush } from "../../../logics/test/bridgeHarness.ts";
 
 interface SyncSetup {
     registry?: Record<string, unknown>;
     values?: Record<string, unknown>;
     settings?: unknown[];
     openFailure?: unknown;
+    // What closing the panel's window throws.
+    closeFailure?: unknown;
+    // Which requests change the languages (the real list, or none).
+    languageMutation?: (path: string) => boolean;
     catalogStore?: ReturnType<typeof createStore>;
     // The app's main window, where the settings have a window of their own (#1236).
     windowed?: boolean;
@@ -24,9 +30,13 @@ interface InvokeArgs {
 }
 type MainFunctionsMemory = { translation: boolean; transcription_send: boolean; transcription_receive: boolean };
 
-async function setup(context: TestContext, { registry = {}, values = {}, settings = [], openFailure = null, catalogStore = createStore(), windowed = false }: SyncSetup = {}) {
+async function setup(context: TestContext, { registry = {}, values = {}, settings = [], openFailure = null, closeFailure = null,
+    languageMutation = () => false, catalogStore = createStore(), windowed = false }: SyncSetup = {}) {
     const runtime = hooks(), lifecycle = hooks(), listeners = new Map<string, Listener>();
-    const state = { enabled: true, configOpen: false, settingsWindowOpen: false, mic: true };
+    // delivered: whether a panel received the state pushed; sent: what relaying a request answers.
+    const state = { enabled: true, configOpen: false, settingsWindowOpen: false, mic: true, delivered: true, sent: true as unknown };
+    // Who listens to each of the test's atoms, named by their value's key.
+    const subscribers = new Map<string, Set<() => void>>();
     const actions: unknown[][] = [], requests: unknown[][] = [], windows: unknown[] = [], pushes: [string, InvokeArgs][] = [],
         emitted: unknown[][] = [], notices: unknown[][] = [], settingsWindow: unknown[][] = [], voice: unknown[] = [];
     let memory: MainFunctionsMemory = { translation: false, transcription_send: false, transcription_receive: false };
@@ -41,9 +51,11 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
             if (name === "set_vr_panel_window") {
                 windows.push(args.open);
                 if (args.open && openFailure) throw openFailure;
+                if (!args.open && closeFailure) throw closeFailure;
+                return true;
             }
-            else pushes.push([name, args]);
-            return true;
+            pushes.push([name, args]);
+            return state.delivered;
         } },
         "@tauri-apps/api/event": { emit: async (...args: unknown[]) => emitted.push(args), listen: (name: string, handler: Listener) => {
             listeners.set(name, handler);
@@ -52,8 +64,12 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         jotai: { getDefaultStore: () => ({
             get: (atom: string | typeof translationCatalog.vrCustomTranslationModelNamesAtom) =>
                 typeof atom === "string" ? values[atom] : catalogStore.get(atom),
-            sub: (atom: string | typeof translationCatalog.vrCustomTranslationModelNamesAtom, listener: () => void) =>
-                typeof atom === "string" ? () => {} : catalogStore.sub(atom, listener),
+            sub: (atom: string | typeof translationCatalog.vrCustomTranslationModelNamesAtom, listener: () => void) => {
+                if (typeof atom !== "string") return catalogStore.sub(atom, listener);
+                if (!subscribers.has(atom)) subscribers.set(atom, new Set());
+                subscribers.get(atom)?.add(listener);
+                return () => { subscribers.get(atom)?.delete(listener); };
+            },
         }) },
         "@store": { dynamicStoreRegistry: registry,
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: state.settingsWindowOpen } }) },
@@ -61,11 +77,14 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "../../../logics/configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },
         "@logics_common": common,
         "@logics_configs": { useVr: () => ({ currentIsEnabledOverlayVrPanel: { data: state.enabled } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: unknown[]) => requests.push(args) }) },
+        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: unknown[]) => {
+            requests.push(args);
+            return state.sent;
+        } }) },
         "../../../logics/common/vrPanelWire": wire,
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "../../../logics/main/languageMutations": { isLanguageMutation: () => false, rejectLanguageMutation: () => {} },
+        "../../../logics/main/languageMutations": { isLanguageMutation: languageMutation, rejectLanguageMutation: () => {} },
         "../../../logics/voice/useVoiceControls.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
         ...(windowed ? {
             "../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => (place: unknown, options: unknown) => settingsWindow.push(["open", place, options]) },
@@ -93,8 +112,14 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         return handler;
     };
     const config = (value: boolean) => { listener("vr-panel-config-page")({ payload: value }); render(); };
+    // An atom of the test's that takes a new value, as the store tells its subscribers.
+    const change = (atom: string, value: unknown) => {
+        values[atom] = value;
+        for (const notify of subscribers.get(atom) ?? []) notify();
+    };
     render();
-    return { state, actions, requests, windows, pushes, emitted, notices, settingsWindow, voice, listeners, listener, runtime, render, config };
+    return { state, actions, requests, windows, pushes, emitted, notices, settingsWindow, voice, listeners, listener, runtime, render, config,
+        change };
 }
 
 // SEC-03: only the listed state goes to the VR panel, through its channel.
@@ -289,4 +314,76 @@ test("the launcher's text to speech switch and stop press the main window's own,
     view.render();
     await Promise.resolve();
     assert.equal(view.listeners.has("vr-panel-voice"), false);
+});
+
+// The conversation log can be long: the panel gets it in full once, then only the rows that
+// changed. A push no panel received breaks that chain, so the next one is in full again.
+test("the conversation log goes in full, then as the rows that changed, and in full again after no panel took it", async context => {
+    // A row the log keeps stays the same object; one that changes is made again (vrPanelWire.ts).
+    const all = Array.from({ length: 4 }, (_, index) => ({ id: index + 1, category: "sent", status: "ok",
+        messages: { original: { message: `row ${index + 1}` } } }));
+    const rows = (count: number) => all.slice(0, count);
+    const values: Record<string, unknown> = { log: { state: "ok", data: rows(1) } };
+    const view = await setup(context, { registry: { Atom_MessageLogs: "log" }, values });
+    const update = (index: number) => {
+        const message = view.pushes[index]?.[1].payload?.MessageLogs;
+        assert.ok(wire.isLogUpdate(message), `push ${index} carries the log`);
+        return message;
+    };
+    // The part of an update the panel reads first: the update it builds on, and the rows it carries.
+    const head = (index: number) => {
+        const [payload] = Object.values(update(index));
+        const carried = wire.decodeOrdered(payload.rows);
+        assert.ok(Array.isArray(carried));
+        return { base: payload.base, rows: carried.length };
+    };
+    assert.deepEqual(head(0), { base: null, rows: 1 });
+    let received = wire.decodeLogUpdate(null, update(0));
+    view.change("log", { state: "ok", data: rows(2) });
+    assert.deepEqual(head(1), { base: 1, rows: 1 });
+    received = wire.decodeLogUpdate(received, update(1));
+    assert.deepEqual(received?.rows, rows(2), "the panel puts the log together");
+    // No panel received this one.
+    view.state.delivered = false;
+    view.change("log", { state: "ok", data: rows(3) });
+    assert.deepEqual(head(2), { base: 2, rows: 1 });
+    await flush();
+    view.state.delivered = true;
+    view.change("log", { state: "ok", data: rows(4) });
+    assert.deepEqual(head(3), { base: null, rows: 4 });
+    // A panel that starts gets it in full too.
+    view.listener("vr-panel-ready")();
+    assert.deepEqual(head(4), { base: null, rows: 4 });
+});
+
+test("a VR panel window that cannot be closed is only logged", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = await setup(context, { closeFailure: "Os { code: 1400 }" });
+    view.state.enabled = false;
+    view.render();
+    await flush();
+    assert.deepEqual(view.windows, [true, false]);
+    assert.deepEqual(view.notices, []);
+    assert.deepEqual(logged.mock.calls, [["VR panel window could not be changed", "Os { code: 1400 }"]]);
+});
+
+// The panel shows a language it asked for as waiting; when the request could not go out, the state
+// is sent again so the panel shows the languages as they are. Other requests that could not go out,
+// and language changes that did, wait for the core's own answer.
+test("a language change that could not be sent puts the panel's languages back", async context => {
+    const view = await setup(context, { registry: { Atom_TranslationStatus: "translation" }, values: { translation: { data: true } },
+        languageMutation: isLanguageMutation });
+    const relay = view.listener("vr-panel-stdout");
+    assert.equal(view.pushes.length, 1);
+    view.state.sent = false;
+    relay({ payload: { path: "/set/data/selected_your_languages", value: { 1: { primary: { language: "Japanese" } } } } });
+    await flush();
+    assert.equal(view.pushes.length, 2);
+    relay({ payload: { path: "/set/enable/translation" } });
+    await flush();
+    view.state.sent = true;
+    relay({ payload: { path: "/set/data/selected_tab_no", value: "2" } });
+    await flush();
+    assert.equal(view.pushes.length, 2);
+    assert.equal(view.requests.length, 3);
 });

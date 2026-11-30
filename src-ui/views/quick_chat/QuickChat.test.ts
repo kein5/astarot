@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import type { TestContext } from 'vitest';
 import { hooks, loadModule, eventTarget, stubGlobals, unchecked, findIn, setRef, kitStandIns } from '../../logics/test/hookHarness.ts';
 import { deferred, flush } from '../../logics/test/bridgeHarness.ts';
@@ -12,13 +12,14 @@ import type { QuickChatBridge } from './QuickChat.tsx';
 // A callback the window registers; calling it before that stops with a TypeError.
 const notYet = async (_event?: unknown): Promise<void> => { throw new TypeError('the window has not registered this callback'); };
 
-async function setup(testContext: TestContext, startup?: ThemeSetting | null) {
+// refuseListeners: the shell does not let the window listen to its events.
+async function setup(testContext: TestContext, startup?: ThemeSetting | null, { refuseListeners = false } = {}) {
     const runtime = hooks(), properties = new Map<string, string>(), removals: string[] = [], submissions: unknown[] = [];
     const callbacks: { open: (event?: unknown) => unknown; context: (event?: unknown) => unknown } = { open: notYet, context: notYet };
     let context: { language: string; enter_to_send: boolean; clear_on_send: boolean; ui_scaling: number; font_family: string; theme?: ThemeSetting | null } = {
         language: 'ja', enter_to_send: true, clear_on_send: true, ui_scaling: 150, font_family: 'Noto Sans JP', theme: null,
     };
-    let focusCount = 0, hideCount = 0, contextRead: () => Promise<unknown> = () => Promise.resolve(context);
+    let focusCount = 0, hideCount = 0, contextRead: () => Promise<unknown> = () => Promise.resolve(context), hideFails = false;
     const field = { focus: () => focusCount++ };
     const i18n = { changeLanguage: async () => {} };
     const window = eventTarget();
@@ -28,9 +29,13 @@ async function setup(testContext: TestContext, startup?: ThemeSetting | null) {
     } } } });
     const fake = {
         context: () => contextRead(),
-        onOpen: async (callback: (event?: unknown) => unknown) => { callbacks.open = callback; return () => removals.push('open'); },
+        onOpen: async (callback: (event?: unknown) => unknown) => {
+            if (refuseListeners) throw new Error('the shell refused the listener');
+            callbacks.open = callback;
+            return () => removals.push('open');
+        },
         onContextChanged: async (callback: (event?: unknown) => unknown) => { callbacks.context = callback; return () => removals.push('context'); },
-        hide: async () => { hideCount++; },
+        hide: async () => { hideCount++; if (hideFails) throw new Error('the window could not be hidden'); },
         submit: (request: unknown): Promise<boolean> => { submissions.push(request); return fake.handoff.promise; },
         handoff: deferred<boolean>(),
     };
@@ -54,6 +59,7 @@ async function setup(testContext: TestContext, startup?: ThemeSetting | null) {
     return { runtime, render, properties, callbacks, removals, bridge: fake, submissions, window,
         setContext: (next: Partial<typeof context>) => { context = { ...context, ...next }; },
         setRead: (read: () => Promise<unknown>) => { contextRead = read; },
+        setHideFails: (value: boolean) => { hideFails = value; },
         get focusCount() { return focusCount; }, get hideCount() { return hideCount; },
         field: () => findIn(render(), node => node.type === kitStandIns.Textarea).props,
     };
@@ -251,5 +257,75 @@ test('the Quick Chat box shows the same hint as the main window composer while i
     assert.equal(subject.field()['aria-label'], 'quick_chat.message');
     // The kit's Textarea, filling the window: no edge to drag, the window's height is the field's.
     assert.deepEqual([subject.field().fill, subject.field().className], [true, 'field']);
+    subject.runtime.unmount(); await flush();
+});
+
+// The line beside send, and whether it is an alert.
+const lineOf = (subject: Awaited<ReturnType<typeof setup>>) => {
+    const actions = findIn(subject.render(), node => node.props?.className === 'actions');
+    const line = findIn(actions, node => node.type === 'span').props;
+    return [line.role, line.children];
+};
+const send = (subject: Awaited<ReturnType<typeof setup>>) => findIn(subject.render(), node => node.type === kitStandIns.Button).props.onClick();
+
+test('a handoff the main window refuses says why: busy as it says, anything else as not ready; the words stay', async t => {
+    for (const [reason, said] of [['quick_chat_busy', 'quick_chat_busy'], ['quick_chat_not_ready', 'quick_chat_not_ready'],
+        [new Error('the channel is gone'), 'quick_chat_not_ready']] as const) {
+        const subject = await setup(t);
+        subject.field().onChange({ target: { value: 'こんにちは' } });
+        send(subject);
+        subject.bridge.handoff.reject(reason); await flush();
+        assert.deepEqual(lineOf(subject), ['alert', `quick_chat.${said}`], String(reason));
+        assert.equal(subject.field().value, 'こんにちは');
+        assert.equal(subject.field().readOnly, false, 'it can be sent again');
+        subject.runtime.unmount(); await flush();
+    }
+});
+
+test('with clearing after a send turned off, the words stay in the box once they are sent', async t => {
+    const subject = await setup(t);
+    subject.setContext({ clear_on_send: false }); await subject.callbacks.context();
+    subject.field().onChange({ target: { value: 'もう一度' } });
+    send(subject);
+    subject.bridge.handoff.resolve(true); await flush();
+    assert.equal(subject.field().value, 'もう一度');
+    assert.deepEqual(lineOf(subject), ['status', 'quick_chat.hint']);
+    subject.runtime.unmount(); await flush();
+});
+
+test('a handoff not answered within five seconds says it is unconfirmed, and still waits', async t => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const subject = await setup(t);
+    subject.field().onChange({ target: { value: 'こんにちは' } });
+    send(subject);
+    vi.advanceTimersByTime(4999);
+    assert.deepEqual(lineOf(subject), ['status', 'quick_chat.sending']);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual(lineOf(subject), ['alert', 'quick_chat.quick_chat_unconfirmed']);
+    assert.equal(subject.field().readOnly, true, 'never sent twice: the words wait with it');
+    subject.bridge.handoff.resolve(true); await flush();
+    assert.deepEqual([lineOf(subject), subject.field().value], [['status', 'quick_chat.hint'], '']);
+    subject.runtime.unmount(); await flush();
+});
+
+test('only Escape hides the window, and not while text is being composed; a hide that fails says so', async t => {
+    const subject = await setup(t);
+    const key = (extra: object) => subject.render().props.onKeyDown({ nativeEvent: {}, preventDefault() {}, ...extra });
+    key({ key: 'Enter' }); key({ key: 'a' });
+    key({ key: 'Escape', nativeEvent: { isComposing: true } }); key({ key: 'Escape', keyCode: 229 });
+    subject.field().onCompositionStart(); key({ key: 'Escape' }); subject.field().onCompositionEnd();
+    await flush();
+    assert.equal(subject.hideCount, 0, 'Escape ends the composition first');
+    subject.setHideFails(true);
+    key({ key: 'Escape' });
+    await flush();
+    assert.equal(subject.hideCount, 1);
+    assert.deepEqual(lineOf(subject), ['alert', 'quick_chat.quick_chat_not_ready']);
+    subject.runtime.unmount(); await flush();
+});
+
+test('a window the shell does not let listen says it is not ready', async t => {
+    const subject = await setup(t, undefined, { refuseListeners: true });
+    assert.deepEqual(lineOf(subject), ['alert', 'quick_chat.quick_chat_not_ready']);
     subject.runtime.unmount(); await flush();
 });

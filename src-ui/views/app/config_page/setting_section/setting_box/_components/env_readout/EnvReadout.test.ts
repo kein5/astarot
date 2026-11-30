@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { find, hooks, loadModule } from "../../../../../../../logics/test/hookHarness.ts";
+import { draw, find, hooks, loadModule } from "../../../../../../../logics/test/hookHarness.ts";
 
 // #912: a readout whose mark comes and goes keeps the mark's place, so its words stay put.
 test("a readout keeps the mark's place only when asked to", async () => {
@@ -18,5 +18,26 @@ test("a readout keeps the mark's place only when asked to", async () => {
         assert.equal(find(tree, node => node.props?.state === "working")?.props.arrived, false);
         assert.equal(find(tree, node => node.props?.className === "mark"), null);
     }
+    runtime.unmount();
+});
+
+// The check fills in and draws itself only when the work finishes while the page is open.
+test("a readout marks its check as arrived only when the work it showed finishes", async () => {
+    const runtime = hooks();
+    const { EnvReadout } = await loadModule<typeof import("./EnvReadout.tsx")>(new URL("./EnvReadout.tsx", import.meta.url), runtime);
+    const arrivedMark = (progress?: "working" | "done") => {
+        const mark = find(runtime.render(EnvReadout, { progress }), node => node.props?.state !== undefined);
+        return mark ? draw(mark).props["data-arrived"] ?? false : null;
+    };
+    assert.equal(arrivedMark("working"), false);
+    assert.equal(arrivedMark("done"), true, "working, then done: it arrived now");
+    assert.equal(arrivedMark("done"), true, "drawn again, it stays arrived");
+    // Done already when the page opened: the check just shows.
+    runtime.remount();
+    assert.equal(arrivedMark("done"), false);
+    // Nothing shown, then done (a download that finished out of sight): not arrived either.
+    runtime.remount();
+    assert.equal(arrivedMark(undefined), null);
+    assert.equal(arrivedMark("done"), false);
     runtime.unmount();
 });

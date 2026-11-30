@@ -355,6 +355,25 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
     assert.equal(sent.length, before);
 });
 
+// Mute silences what the route it is on carries: the app's own route, the device the voice goes to
+// directly where the core says mute covers it (covers_direct, Windows), or only what the app sends.
+test("mute says what it silences on each route", async () => {
+    const runtime = hooks(), sent: string[] = [];
+    const stops = await loadStopActions(runtime, sent);
+    for (const [route, scope] of [
+        [{ managed: true }, "voice.mute_scope_managed"],
+        [{ managed: false, covers_direct: true }, "voice.mute_scope_device"],
+        [{ managed: false, covers_direct: false }, "voice.mute_scope_external"],
+    ] as const) {
+        stops.voice.set("route", { requested_muted: false, ready: true, pending: false, ...route });
+        const group = runtime.render(stops.actions.StopActions, { classes: {} });
+        const [, mute] = kitControls(group);
+        const [, muteTip] = all(group, node => node.type === "tooltip").map(tipped);
+        assert.deepEqual([muteTip.words, describedBy(mute)], [scope, scope], JSON.stringify(route));
+    }
+    runtime.unmount();
+});
+
 // #937: stop is offered only while something it stops runs, and answers its press.
 test("stop reads as disabled with nothing to stop, and answers its press with stopping, then stopped", async () => {
     // sent: the presses only (the bar's own reads of the voice status go elsewhere).
@@ -524,6 +543,10 @@ test("the update button names the version when the check found one, shows while 
     }
     const plain = tipped((await menu(context, { update: "available" })).updateButton()).control;
     assert.ok(find(plain, node => node.props?.children === "main_page.update_button_plain"), "no version, no number");
+    // Pressed, it opens the update page among the quick settings; it does not start the update.
+    const pressed = await menu(context, { update: "available", version: "0.6.1" });
+    tipped(pressed.updateButton()).control.props.onClick();
+    assert.deepEqual(pressed.calls, [["open", "update_software"]]);
     for (const update of ["idle", "up_to_date", "checking", "failed"]) assert.equal((await menu(context, { update })).updateButton(), null, update);
     // Both languages keep the version in the words.
     for (const language of ["en", "ja"]) {

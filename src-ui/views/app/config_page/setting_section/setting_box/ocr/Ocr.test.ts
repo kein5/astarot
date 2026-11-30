@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { drawWith, findIn, hooks, loadModule } from "../../../../../../logics/test/hookHarness.ts";
-import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as ocrReadiness from "../../../../../../logics/configs/ocrReadiness.ts";
+import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 
 const MODEL = "vrct-vox-chatbox-detector";
 const STATES = ["on", "ready", "restart", "paused", "off", "missing"].map(state => `config_page.ocr.detector.status_${state}`);
@@ -126,4 +127,113 @@ test("the window name saves by itself and refuses an empty name in words", async
     assert.equal(options.validate?.("   "), "config_page.ocr.window_title.errors.empty");
     assert.equal(options.validate?.("VRChat Launcher"), null);
     runtime.unmount();
+});
+
+// The page's parts on a runtime of their own, with the real language names in the UI's language
+// (Japanese here) and the OCR settings the test hands in.
+async function ocrPage(runtime: HookRuntime, useOcr: () => Record<string, unknown>) {
+    return loadModule<typeof import("./Ocr.tsx")>(new URL("./Ocr.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key}:${JSON.stringify(values)}` : key, i18n: { language: "ja" } }) },
+        "../../../../../../logics/common/languageNames.ts": languageNames,
+        "@logics_configs": { useOcr, useSaveButtonLogic: () => ({}) },
+        "../../../../../../logics/configs/ocrReadiness": ocrReadiness,
+        "../_templates/Templates": { SwitchContainer: "switch", DropdownMenuContainer: "dropdown", EntryWithSaveButtonContainer: "entry", SliderContainer: "slider" },
+        "../_components": { SectionLabelComponent: "label" },
+        "./OcrRegions": { OcrRegions: "regions" },
+        "./OcrModels": { OcrModels: "models" },
+        "../../../../../../logics/ocr/useOcrSetup": { OCR_MODELS_SETTING_ID: "ocr_models" },
+        "./OcrStatus": { OcrStatus: "status" },
+        "./OcrSharedWindow": { OcrSharedWindow: "shared-window" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+        "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
+    });
+}
+// What the main part reads besides the language, before the page's readiness arrives.
+const mainSettings = { currentOcrReadiness: { state: "ok", data: null }, currentOcrModelReadiness: { state: "ok", data: null },
+    currentOcrWindowTitle: { state: "ok", data: "VRChat" } };
+const named = (name: string) => (node: TreeNode) => typeof node.type === "function" && node.type.name === name;
+
+// The core offers the languages its automatic model does not read (languages.rs, OCR_SOURCE_LANGUAGES).
+test("the OCR language list names each language in the UI's language, and a saved one it no longer offers", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    let saved = "Korean";
+    const chosen: unknown[] = [];
+    const { Main_Container } = await ocrPage(runtime, () => ({ ...mainSettings, getOcrReadiness: () => undefined,
+        currentSelectableOcrSourceLanguageList: { state: "ok", data: { auto: "auto", Korean: "Korean", Thai: "Thai" } },
+        currentOcrSourceLanguage: { state: "ok", data: saved }, setOcrSourceLanguage: (id: unknown) => chosen.push(id) }));
+    const dropdown = () => {
+        const box = findIn(runtime.render(Main_Container, {}), named("OcrSourceLanguage_Box"), "the language's row");
+        return findIn(drawWith(runtime, box), (node: TreeNode) => node.type === "dropdown", "dropdown").props;
+    };
+    const offered = { auto: "config_page.ocr.source_language.auto", Korean: "韓国語", Thai: "タイ語" };
+    let row = dropdown();
+    assert.deepEqual([row.setting_id, row.selected_id, row.state, row.list], ["ocr_source_language", "Korean", "ok", offered]);
+    row.selectFunction({ selected_id: "Thai" });
+    assert.deepEqual(chosen, ["Thai"]);
+    // An old config keeps a language the automatic model now reads: it is named, not shown raw.
+    saved = "Japanese";
+    row = dropdown();
+    assert.deepEqual([row.selected_id, row.list], ["Japanese", { ...offered, Japanese: "日本語" }]);
+});
+
+test("the OCR language saved shows by its name before the list arrives", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    const { Main_Container } = await ocrPage(runtime, () => ({ ...mainSettings, getOcrReadiness: () => undefined,
+        currentSelectableOcrSourceLanguageList: { state: "pending", data: {} }, currentOcrSourceLanguage: { state: "pending", data: "auto" } }));
+    const box = findIn(runtime.render(Main_Container, {}), named("OcrSourceLanguage_Box"), "the language's row");
+    const row = findIn(drawWith(runtime, box), (node: TreeNode) => node.type === "dropdown", "dropdown").props;
+    assert.deepEqual([row.selected_id, row.state, row.list], ["auto", "pending", { auto: "config_page.ocr.source_language.auto" }]);
+});
+
+// The models a language needs and whether VRChat is open change with the language and the window
+// name: the page asks again when either changes, and not on every render.
+test("the main part asks for the readiness again when the language or the window name changes", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    const asked: string[] = [];
+    let language = "auto", title = "VRChat", ask = () => asked.push("first");
+    const { Main_Container } = await ocrPage(runtime, () => ({ ...mainSettings,
+        currentOcrWindowTitle: { state: "ok", data: title }, currentOcrSourceLanguage: { state: "ok", data: language },
+        currentSelectableOcrSourceLanguageList: { state: "ok", data: {} }, getOcrReadiness: ask }));
+    const draw = () => runtime.render(Main_Container, {});
+    draw();
+    assert.deepEqual(asked, ["first"], "when the page opens");
+    draw();
+    assert.deepEqual(asked, ["first"], "a render alone asks nothing");
+    language = "Korean";
+    draw();
+    title = "VRChat Launcher";
+    draw();
+    assert.deepEqual(asked, ["first", "first", "first"]);
+    // useOcr hands out a new function on every render: a new one does not ask by itself, and the
+    // refresh the readout and the models' part call uses the newest.
+    ask = () => asked.push("newest");
+    const tree = draw();
+    assert.equal(asked.length, 3);
+    findIn(tree, (node: TreeNode) => node.type === "status", "status").props.onRefresh();
+    findIn(tree, (node: TreeNode) => node.type === "models", "models").props.onChanged();
+    assert.deepEqual(asked.slice(3), ["newest", "newest"]);
+});
+
+test("the chatbox detector's line says when it is reading", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    let capture: object | null = null;
+    const { OcrChatboxDetector_Box } = await ocrPage(runtime, () => ({ currentOcrReadiness: { state: "ok", data: readiness(true) },
+        currentOcrModelReadiness: { state: "ok", data: null }, getOcrReadiness: () => undefined,
+        currentOcrCaptureStatus: { state: "ok", data: capture }, currentOcrUseChatboxDetector: { state: "ok", data: true },
+        toggleOcrUseChatboxDetector: () => undefined }));
+    const line = () => {
+        const status = findIn(runtime.render(OcrChatboxDetector_Box, {}), (node: TreeNode) => node.props?.role === "status", "the line").props;
+        return [status["data-state"], status.children.props.current];
+    };
+    assert.deepEqual(line(), ["off", "config_page.ocr.detector.status_ready"]);
+    // The capture's own status wins over the readiness's copy of it.
+    capture = { active: true, state: "reading", detector: "vrct-vox-chatbox" };
+    assert.deepEqual(line(), ["on", "config_page.ocr.detector.status_on"]);
+    capture = { active: true, state: "waiting", detector: "vrct-vox-chatbox" };
+    assert.deepEqual(line(), ["off", "config_page.ocr.detector.status_paused"]);
 });

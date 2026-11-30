@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, eventTarget, stubGlobals } from "../../../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, findIn, eventTarget, setRef, stubGlobals } from "../../../../../../../../logics/test/hookHarness.ts";
 
 const setup = async (context: TestContext) => {
     const runtime = hooks(), window = eventTarget(), timers = new Map<number, () => void>(), sent: string[] = [], edited: string[] = [], hovered: boolean[] = [];
@@ -160,4 +160,41 @@ test("moving a captured pointer outside the resend button cancels the hold", asy
     assert.equal(s.timers.size, 0);
     stale();
     assert.deepEqual(s.sent, []);
+});
+
+test("the bar under the button fills while a press is held and empties when it is let go", async context => {
+    const s = await setup(context);
+    const bar = { style: { transition: "", width: "" } };
+    const control = s.render();
+    setRef(findIn(control, node => node.props?.className === "hold_progress_bar"), bar);
+    s.down();
+    assert.deepEqual(bar.style, { transition: "width 500ms linear", width: "100%" }, "it fills over the time the hold takes");
+    s.render().props.onPointerUp({ pointerId: 1 });
+    assert.deepEqual(bar.style, { transition: "none", width: "0%" }, "it empties at once");
+    // A completed hold empties it too, as it resends.
+    s.render().props.onKeyDown(key("Enter"));
+    assert.equal(bar.style.width, "100%");
+    [...s.timers.values()][0]();
+    assert.deepEqual([bar.style.width, s.sent], ["0%", ["resend"]]);
+});
+
+test("a key let go here that was pressed elsewhere does nothing", async context => {
+    const s = await setup(context);
+    // Enter pressed in the composer, say, and let go once the focus is on the button.
+    const up = key("Enter");
+    s.render().props.onKeyUp(up);
+    assert.equal(up.prevented, true, "the browser does not click on its own");
+    assert.deepEqual([s.sent, s.edited, s.timers.size], [[], [], 0], "neither a resend nor an edit");
+});
+
+test("a pointer moving over the button leaves a key's hold alone", async context => {
+    const s = await setup(context);
+    s.render().props.onKeyDown(key(" "));
+    s.render().props.onPointerMove({ pointerId: 1, clientX: 500, clientY: 500 });
+    assert.equal(s.timers.size, 1, "a key hold has no pointer to leave the button");
+    [...s.timers.values()][0]();
+    assert.deepEqual(s.sent, ["resend"]);
+    // With nothing held, a move does nothing either.
+    s.render().props.onPointerMove({ pointerId: 1, clientX: 500, clientY: 500 });
+    assert.deepEqual([s.sent, s.timers.size], [["resend"], 0]);
 });

@@ -28,6 +28,21 @@ test("the dictionary written out, or not, is said by the button that asked, not 
     }
 });
 
+// #1096, #1118: a log folder the core refused has already been reset to the default; the refusal
+// carries the folder in effect and why, which the field shows beside it.
+test("a refused log folder shows the folder in effect and why beside the field, and a refusal of another shape changes nothing", async () => {
+    const s = await loadBridgeRoutes();
+    const logs = settingAtom(s.stores.dynamicStoreRegistry, "Atom_PathLogs");
+    s.receiveRoutes({ endpoint: "/set/data/path_logs", status: 400, result: { path: "/state/logs", error_code: "log_directory_unwritable" } });
+    assert.deepEqual(s.runtime.store.get(logs), { state: "ok", data: { path: "/state/logs", error_code: "log_directory_unwritable" } });
+    const before = s.runtime.store.get(logs);
+    for (const result of ["Bad request", { path: 3, error_code: "log_directory_invalid" }, { path: "/state/logs", error_code: 400 }, null]) {
+        s.receiveRoutes({ endpoint: "/set/data/path_logs", status: 400, result });
+    }
+    assert.equal(s.runtime.store.get(logs), before);
+    assert.deepEqual(s.notices, [], "the field says it; no notice");
+});
+
 test("skipped speech warns when the backend count rises, not for earlier counts", async () => {
     const s = await loadBridgeRoutes();
     const status = (expired: number) => s.receiveRoutes({ endpoint: "/get/data/voice_status", status: 200, result: { expired } });

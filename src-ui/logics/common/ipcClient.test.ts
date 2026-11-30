@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { hooks, loadModule, windowState } from "../test/hookHarness.ts";
+import { hooks, loadModule, unchecked, windowState } from "../test/hookHarness.ts";
 import * as recovery from "./pendingRequestRecovery.ts";
 import * as exitExpectation from "./sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./sidecarExitExpectation.ts";
@@ -186,6 +186,16 @@ test("encoding throws also restore before any write", async () => {
     subject.store.backend_subprocess = { write: () => assert.fail("encoding should fail before write") };
     assert.equal(await subject.send("/set/data/osc_port", cyclic), false);
     assert.equal(subject.value.state, "ok");
+});
+
+test("a setting written before the core has started is not sent: its control comes back and the user is told", async () => {
+    const subject = await setup();
+    // Test data: no session yet, as the window's registry holds before the core starts (the stand-in type has none).
+    subject.store.backend_session = unchecked<ExitExpectingSession>(null);
+    assert.equal(await subject.send("/set/data/osc_port", 9001), false);
+    assert.equal(subject.value.state, "ok");
+    assert.deepEqual(subject.events, [["read-failed", "/set/data/osc_port"]]);
+    assert.deepEqual(subject.notices.map(notice => notice.category_id), ["request_send_failed"]);
 });
 
 test("backend-stopped notice is not duplicated by subsequent failed sends", async () => {

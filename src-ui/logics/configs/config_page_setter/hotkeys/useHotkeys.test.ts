@@ -124,7 +124,7 @@ async function setup() {
             if (state.platformFails) throw "platform_unknown";
             return state.platformGate ?? "wayland";
         }
-        if (command === "portal_shortcuts_bind") return state.bind?.(args) ?? {};
+        if (command === "portal_shortcuts_bind") return state.bind ? state.bind(args) : {};
         if (command === "quick_chat_show") {
             if (state.showFails) throw "show_failed";
             state.actions.push("quick-chat");
@@ -1165,6 +1165,55 @@ test("keys other applications hold at launch are told with their actions, and th
     assert.deepEqual(state.notices, Object.values(labels).map((label, i) => [
         `config_page.hotkeys.error_failed_to_register_at_launch(action_name=${label}, hotkey=Ctrl + Alt + ${i + 1})`, { hide_duration: 8000 }]));
     assert.deepEqual([...state.registered.keys()], ["Control+Enter"]);
+});
+
+test("the Talk AI keys and an action this copy does not know are named in the launch notices", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    // An action saved by a newer version is kept, and named as it is saved.
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"], future_action: ["Ctrl", "8"] };
+    state.refused = ["Control+5", "Control+6", "Control+7", "Control+8"];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.notices.map(([text]) => text), [
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_stop.label, hotkey=Ctrl + 5)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_interrupt.label, hotkey=Ctrl + 6)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_end_turn.label, hotkey=Ctrl + 7)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=future_action, hotkey=Ctrl + 8)",
+    ]);
+    // Each label the notices name is in the locales.
+    for (const id of ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]) {
+        assert.equal(typeof localeAt(english, `config_page.hotkeys.${id}.label`), "string", id);
+    }
+});
+
+test("outside Wayland a new key is tried with the plugin first; a key another application holds is refused and not saved", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    state.hotkeys = { open_quick_chat: ["Ctrl", "Q"], toggle_translation: null, toggle_tts: null };
+    const hook = await subject.load();
+    assert.equal(await hook.setHotkeys({ toggle_translation: ["Ctrl", "T"] }), true);
+    assert.deepEqual(state.plugin, ["register Control+T", "unregister Control+T"]);
+    assert.deepEqual(state.writes, [["/set/data/hotkeys", { toggle_translation: ["Ctrl", "T"] }]]);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    state.refused = ["Control+3"];
+    assert.equal(await hook.setHotkeys({ toggle_tts: ["Ctrl", "3"] }), false);
+    assert.deepEqual(state.notices, [[
+        "config_page.hotkeys.error_in_use(action_name=config_page.hotkeys.toggle_voice_switch.label(name=main_page.tts), hotkey=Ctrl + 3)"]]);
+    assert.equal(warned.mock.calls[0]?.[0], "Hotkey registration test failed:");
+    assert.equal(state.writes.length, 1, "the refused key is not saved");
+});
+
+test("a bind the desktop answers with nothing tells nothing, and the keys work", async () => {
+    const subject = await setup(), { state } = subject;
+    state.bind = () => null;
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.notices, []);
+    subject.press("open_quick_chat");
+    await flush();
+    assert.ok(state.actions.includes("quick-chat"));
 });
 
 test("a key refused after the registration was dropped is not told", async () => {

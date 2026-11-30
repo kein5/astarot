@@ -4,6 +4,7 @@ import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
 import * as captions from "./realtimeCaptionState.ts";
 import type { CaptionMessage, CaptionSource, MessageLogRow, RealtimeCaptionLog, RealtimeCaptionPayload, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState.ts";
 import { keepRecentLogs } from "../common/messageLogLimit.ts";
+import { receiverOf } from "../state/domainReceivers.ts";
 import type { RealtimeAsrSettings } from "./useRealtimeASR.ts";
 
 const owner: RealtimeSession = { generation: 4, requested: true, state: "ready", namespace: "session" };
@@ -194,6 +195,83 @@ test("production realtime and message hooks preserve logs on polls and handle ca
     render().messages.updateRealtimeCaption({ ...payload, generation: 6, namespace: "restart", revision: 3, state: "outcome", outcome: "delivered" });
     assert.equal(logs(), lostLogs);
     unsubscribe();
+});
+
+// The realtime recognition's store alone: what it sent, and what the next request answers.
+async function loadRealtime() {
+    const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });
+    const sent: string[] = [];
+    let answer: unknown = true;
+    const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
+        "@store": { Atom_MessageLogs }, "./realtimeCaptionState": captions,
+        "../common/ipcClient.ts": { sendOrRequest: async (endpoint: string) => { sent.push(endpoint); return answer; } },
+    });
+    // An answer as the receive routes hand it over.
+    const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
+    return { asr: () => runtime.render(realtime.useRealtimeASR), sent, receive, answer: (value: unknown) => { answer = value; },
+        logs: () => runtime.store.get(Atom_MessageLogs).data,
+        setLogs: (data: MessageLogRow[]) => { runtime.store.set(Atom_MessageLogs, { state: "ok", data }); } };
+}
+
+test("the built-in terms, each source's devices and the models are kept as the core answers them; another shape is left out", async () => {
+    const s = await loadRealtime();
+    assert.equal(s.asr().builtinVocabulary, null, "unknown until the core answers");
+    s.receive("/get/data/builtin_vocabulary", { terms: ["VRChat", "Quest"] });
+    assert.deepEqual(s.asr().builtinVocabulary, ["VRChat", "Quest"]);
+    for (const odd of [{ terms: ["Booth", 3] }, { terms: "VRChat" }, null, "VRChat"]) {
+        s.receive("/get/data/builtin_vocabulary", odd);
+        assert.deepEqual(s.asr().builtinVocabulary, ["VRChat", "Quest"], JSON.stringify(odd));
+    }
+    const speaker = { source: "speaker", endpoints: [{ name: "Speakers" }], error_code: null };
+    s.receive("/get/data/realtime_asr_endpoints", speaker);
+    const mic = { source: "mic", endpoints: [], error_code: "capture_unavailable" };
+    s.receive("/get/data/realtime_asr_endpoints", mic);
+    for (const odd of [{ source: "camera", endpoints: [] }, { endpoints: [] }, null]) s.receive("/get/data/realtime_asr_endpoints", odd);
+    assert.deepEqual(s.asr().endpoints, { speaker, mic });
+    const models = { models: [{ id: "reazonspeech-v2", languages: ["ja"] }], server: "bundled" };
+    s.receive("/get/data/realtime_asr_models", models);
+    assert.deepEqual(s.asr().models, models);
+});
+
+test("a change to one source's own settings stops only that source's captions", async () => {
+    const s = await loadRealtime();
+    // Test data: settings with only what the hook compares.
+    const settings = unchecked<RealtimeAsrSettings>({ server: "bundled", model: "first", mic: { language: "ja" }, speaker: { language: "en" } });
+    s.receive("/get/data/realtime_asr_settings", settings);
+    s.asr().updateState({ mic: { ...owner }, speaker: { ...owner, generation: 2 } });
+    s.receive("/set/data/realtime_asr_settings", { ...settings, speaker: { language: "ko" } });
+    assert.deepEqual([s.asr().state.mic?.state, s.asr().state.speaker?.state, s.asr().state.speaker?.requested], ["ready", "stopping", false]);
+    assert.equal(s.asr().settings?.speaker.language, "ko");
+    // The same settings again stop nothing more.
+    s.receive("/get/data/realtime_asr_settings", { ...settings, speaker: { language: "ko" } });
+    assert.equal(s.asr().state.mic?.state, "ready");
+});
+
+test("a request that cannot be sent says the core is not there; the next request clears it, the poll does not", async () => {
+    const s = await loadRealtime();
+    s.answer(false);
+    assert.equal(await s.asr().send("/run/start_realtime_asr", { source: "mic" }), false);
+    assert.equal(s.asr().error, "backend_unavailable");
+    s.answer(true);
+    await s.asr().send("/get/data/realtime_asr_state");
+    assert.equal(s.asr().error, "backend_unavailable");
+    await s.asr().send("/run/start_realtime_asr", { source: "mic" });
+    assert.equal(s.asr().error, null);
+    assert.deepEqual(s.sent, ["/run/start_realtime_asr", "/get/data/realtime_asr_state", "/run/start_realtime_asr"]);
+});
+
+test("a reset forgets the sessions and settings and drops the captions still being heard", async () => {
+    const s = await loadRealtime();
+    const active = { mic: owner };
+    const heard = captions.applyRealtimeCaption({ rows: [], retired: [] }, { ...payload, item_id: "done", state: "final" }, active);
+    const hearing = captions.applyRealtimeCaption(heard, { ...payload, item_id: "partial" }, active);
+    s.setLogs(hearing.rows);
+    s.asr().updateState({ mic: { ...owner } });
+    s.receive("/get/data/realtime_asr_settings", unchecked<RealtimeAsrSettings>({ server: "bundled", mic: {}, speaker: {} }));
+    s.asr().updateError("capture_unavailable");
+    s.asr().reset();
+    assert.deepEqual([s.asr().state, s.asr().settings, s.asr().error], [{}, null, null]);
+    assert.deepEqual(s.logs().map(row => row.realtime?.item_id), ["done"]);
 });
 
 const empty = (): RealtimeCaptionLog => ({ rows: [], retired: [] });
