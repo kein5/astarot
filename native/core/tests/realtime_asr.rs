@@ -468,7 +468,8 @@ fn a_quiet_room_goes_to_the_server_as_silence_and_opens_no_utterance() {
     // #1508: audio under the floor is sent as silence, so a detection that opens an utterance on
     // any sound opens none on a quiet room, and the model is given nothing to write for it.
     let run = start(Platform::Linux, json!({}), true);
-    // A tone of 8 kHz, which the rate conversions keep (one at the device's 24 kHz would not).
+    // The fake's tone is at half the device's rate: at 16 kHz the rate conversions keep about a
+    // quarter of it, enough to be heard and still under the floor (at 48 kHz they keep none).
     run.capture.set_format(Source::Mic, 16000, 1);
     run.asr.behaviour.realtime_hears_sound.store(true, Ordering::SeqCst);
     let mark = run.ui.lines().len();
