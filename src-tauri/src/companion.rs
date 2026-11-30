@@ -1847,8 +1847,9 @@ pub fn companion_monitors(window: WebviewWindow) -> Result<Vec<MonitorInfo>, Str
 }
 
 /// What the hexagram page draws: whether it is out, at which edge, where its centre is inside the
-/// window and the window's size (CSS px), and whether it is leaving, sliding back behind its edge
-/// (#1500).
+/// window and the window's size (CSS px), whether it is leaving, sliding back behind its edge
+/// (#1500), and whether it came out for a moment on its own, without the pointer (#1502): the page
+/// does not count the wheel's hint said then as told (#1522).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct HandleLayout {
     out: bool,
@@ -1858,6 +1859,14 @@ pub struct HandleLayout {
     width: f64,
     height: f64,
     leaving: bool,
+    peek: bool,
+}
+
+/// The page's layout of a hexagram that is out at `edge`.
+fn layout_out(out: Out, edge: &'static str, leaving: bool) -> HandleLayout {
+    HandleLayout {
+        out: true, edge, x: out.local.0, y: out.local.1, width: out.size.0, height: out.size.1, leaving, peek: out.held_until.is_some(),
+    }
 }
 
 #[tauri::command]
@@ -1870,13 +1879,12 @@ pub fn companion_handle_layout(window: WebviewWindow, state: State<Companion>) -
         Edge::Top => "top",
         Edge::Bottom => "bottom",
     };
-    let shown = |out: Out, leaving: bool| HandleLayout {
-        out: true, edge: name(out.edge), x: out.local.0, y: out.local.1, width: out.size.0, height: out.size.1, leaving,
-    };
     Ok(match hexagram {
-        Hexagram::Out(out) => shown(out, false),
-        Hexagram::Leaving(out) => shown(out, true),
-        _ => HandleLayout { out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false },
+        Hexagram::Out(out) => layout_out(out, name(out.edge), false),
+        Hexagram::Leaving(out) => layout_out(out, name(out.edge), true),
+        _ => HandleLayout {
+            out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false, peek: false,
+        },
     })
 }
 
@@ -2081,6 +2089,20 @@ mod tests {
         assert!(peek_after(Some(&(true, right.clone())), &(true, spot(Edge::Right, Along::Center, "DISPLAY2"))), "another monitor");
         assert!(!peek_after(Some(&(true, right.clone())), &(false, right.clone())), "turned off");
         assert!(!peek_after(Some(&(false, right.clone())), &(false, spot(Edge::Top, Along::Center, ""))), "moved while off");
+    }
+
+    #[test]
+    fn the_page_is_told_when_the_hexagram_is_out_on_its_own() {
+        // #1522: out for a moment on its own (#1502), the page says the wheel's hint without
+        // counting it as told; brought out by the pointer, it counts.
+        let by_pointer = out_at(Edge::Right, Along::Center, WORK, 1.0);
+        let on_its_own = Out { held_until: Some(Instant::now() + PEEK_FOR), ..by_pointer };
+        let layout = layout_out(by_pointer, "right", false);
+        assert!(layout.out && !layout.peek && !layout.leaving);
+        assert_eq!((layout.width, layout.height), OUT_BESIDE);
+        assert!(layout_out(on_its_own, "right", false).peek);
+        assert!(layout_out(on_its_own, "right", true).peek, "still on its own while it leaves");
+        assert_eq!(serde_json::to_value(layout_out(on_its_own, "right", false)).unwrap()["peek"], true);
     }
 
     #[test]
