@@ -184,15 +184,20 @@ async function setup(context: TestContext, w = world()) {
     const part = (tree: unknown, name: string) => findIn(tree, node => componentName(node) === name, name);
     // A one-model section (#955), by its words: the translation's or the text to speech's.
     const modelPart = (tree: unknown, words: string) => findIn(tree, node => componentName(node) === "ModelSetup" && node.props.words === words, words);
-    // The setup's one consent and start for every feature chosen (#1266).
+    // The setup's one consent and start for every feature chosen (#1266): what is consented to among
+    // the sections (StartPreparation), the checkboxes at the dialog's foot (StartConsent) and the
+    // footer's Start setup beside Later (#1525).
     const start = (tree: unknown = render()) => part(tree, "StartPreparation");
-    const consent = () => { start().props.setConsent(true); };
+    const consentPart = (tree: unknown = render()) => part(tree, "StartConsent");
+    const startButton = (tree: unknown = render()) => buttons(tree).find(node => node.props.children === "first_run_setup.start") ?? null;
+    const canBegin = (tree: unknown = render()) => startButton(tree)?.props.disabled === false;
+    const consent = () => { consentPart().props.setConsent(true); };
     const begin = () => {
-        const shown = start();
-        assert.equal(shown.props.canBegin, true, "it can start");
-        shown.props.onBegin();
+        const shown = startButton();
+        assert.equal(shown?.props.disabled, false, "it can start");
+        shown?.props.onClick();
     };
-    return { render, button, buttons, part, modelPart, start, consent, begin };
+    return { render, button, buttons, part, modelPart, start, consentPart, startButton, canBegin, consent, begin };
 }
 
 // #935: it never opens by itself, not even pending with the recognition needing it, after the
@@ -224,8 +229,9 @@ test("nothing downloads before the consent; the run downloads, applies and switc
     // The setup's one consent and start (#1266): the models it takes in, and the start waits for the consent.
     const start = s.start(tree);
     assert.deepEqual(start.props.models.map((entry: { id: string }) => entry.id), ["reazonspeech-v2-q8", "silero-vad-v62"]);
-    assert.equal(start.props.canBegin, false, "the start waits for the consent");
-    start.props.onBegin();
+    assert.deepEqual(s.consentPart(tree).props.models, start.props.models, "the consent is for the same models");
+    assert.equal(s.canBegin(tree), false, "the start waits for the consent");
+    s.startButton(tree)?.props.onClick();
     s.render();
     // <unknown> keeps the assertion from narrowing w.sent, which the run goes on adding to.
     assert.deepEqual<unknown>(w.sent, []);
@@ -347,9 +353,13 @@ test("Later puts it away for this run without dismissing it; Don't show again do
     const header = findIn(dialog, node => node.type === kitStandIns.DialogHeader);
     assert.equal(findIn(header, node => node.type === kitStandIns.DialogTitle).props.children, "first_run_setup.title");
     assert.equal(find(header, node => node.type === kitStandIns.DialogDescription), null);
+    // The footer is pinned to the dialog's foot (#1525): the consent, Later and the start beside it,
+    // and the quiet line under them.
     const footer = findIn(dialog, node => node.type === kitStandIns.DialogFooter);
+    assert.equal(footer.props.className, "footer");
+    assert.ok(find(footer, node => componentName(node) === "StartConsent"), "the consent is in the footer");
     assert.deepEqual(nodesIn(footer).filter(node => node.type === kitStandIns.Button).map(node => [node.props.children, node.props.tone]),
-        [["first_run_setup.later", undefined], ["first_run_setup.dont_show", "quiet"]]);
+        [["first_run_setup.later", undefined], ["first_run_setup.start", "primary"], ["first_run_setup.dont_show", "quiet"]]);
     const line = findIn(footer, node => node.props?.className === "footerLine");
     const dontShow = findIn(line, node => node.type === kitStandIns.Button);
     assert.equal(dontShow.props.children, "first_run_setup.dont_show");
@@ -525,15 +535,17 @@ test("the translation's model is reviewed, downloaded and applied in the setup, 
     assert.equal(nodesIn(drawn).filter(node => node.type === "input").length, 0, "the consent is the setup's one");
     assert.ok(find(drawn, node => node.props?.tab === "translation" && node.props?.label === "page_link.do translation first_run_setup.choose_other"));
     assert.equal(find(drawn, node => node.type === "p" && node.props.children === "first_run_setup.translation.what")?.type, "p");
-    // The setup's one consent: the total, the breakdown with the provider and the card, one checkbox.
-    const consent = drawWith(local, s.start());
-    assert.equal(find(consent, node => node.type === "p" && node.props.children === "first_run_setup.total")?.type, "p");
-    const breakdown = findIn(consent, node => node.type === "fold", "the breakdown");
+    // The setup's one consent: the total and the breakdown with the provider and the card among the
+    // sections, one checkbox at the dialog's foot (#1525).
+    const consented = drawWith(local, s.start());
+    assert.equal(find(consented, node => node.type === "p" && node.props.children === "first_run_setup.total")?.type, "p");
+    const breakdown = findIn(consented, node => node.type === "fold", "the breakdown");
     assert.equal(breakdown.props.summary, "first_run_setup.breakdown");
     assert.equal(find(breakdown, node => node.type === "a")?.props.href, "https://example.invalid/m2m100", "the model's card is linked");
     assert.ok(nodesIn(breakdown).some(node => node.props?.children === "first_run_setup.recognition.model_provider"));
-    assert.equal(nodesIn(consent).filter(node => node.type === "input" && node.props.type === "checkbox").length, 1);
-    const startButton = () => nodesIn(drawWith(local, s.start())).find(node => isButton(node) && node.props.children === "first_run_setup.start");
+    assert.equal(nodesIn(consented).filter(node => node.type === "input").length, 0, "no checkbox among the sections");
+    assert.equal(nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input" && node.props.type === "checkbox").length, 1);
+    const startButton = () => s.startButton();
     assert.deepEqual([startButton()?.props.disabled, startButton()?.props.tone], [true, "primary"], "nothing starts before the consent");
     s.consent();
     assert.equal(startButton()?.props.disabled, false);
@@ -579,7 +591,7 @@ test("with another model selected, the setup downloads the default model and the
     assert.equal(find(drawn, node => node.type === "p" && node.props.children === "first_run_setup.translation.what_switch")?.type, "p");
     assert.deepEqual(findIn(drawn, node => componentName(node) === "ModelLines").props.models.map((entry: { id: string }) => entry.id), ["m2m100-418m-onnx-int8"]);
     assert.deepEqual(s.start().props.restrictions, [], "no restriction to acknowledge");
-    const boxes = nodesIn(drawWith(local, s.start())).filter(node => node.type === "input" && node.props.type === "checkbox");
+    const boxes = nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input" && node.props.type === "checkbox");
     assert.equal(boxes.length, 1, "one consent");
     boxes[0].props.onChange({ target: { checked: true } });
     s.begin();
@@ -611,7 +623,7 @@ test("the default model on the PC already: nothing is downloaded and no consent 
     assert.equal(find(drawn, node => node.type === "p" && node.props.children === "first_run_setup.translation.what_switch_only")?.type, "p");
     assert.equal(nodesIn(drawn).filter(node => node.type === "input").length, 0);
     assert.deepEqual(s.start().props.models, []);
-    assert.equal(nodesIn(drawWith(local, s.start())).filter(node => node.type === "input").length, 0, "no consent to give");
+    assert.equal(nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input").length, 0, "no consent to give");
     s.begin();
     s.render(); s.render();
     assert.ok(!w.sent.some(([endpoint]) => endpoint === "/run/start_model_download"));
@@ -638,6 +650,7 @@ test("the recognition's model is chosen in the setup, the recommended one first,
     const tree = s.render();
     assert.ok(nodesIn(tree).some(node => node.props?.children === "first_run_setup.recognition.skipped"));
     assert.equal(find(tree, node => componentName(node) === "StartPreparation"), null);
+    assert.equal(s.startButton(tree), null);
 });
 
 test("text to speech starts at none; a model chosen is downloaded and written into its profile", async context => {
@@ -653,7 +666,7 @@ test("text to speech starts at none; a model chosen is downloaded and written in
     assert.deepEqual(["irodori-v41-f16", "qwen3-06b-q8"].map(id => choice.props.groupOf(CATALOG.models.find(model => model.id === id))),
         ["first_run_setup.speech.group_japanese", "first_run_setup.speech.group_multilingual"]);
     choice.props.onChange("irodori-v41-f16");
-    assert.equal(s.start().props.canBegin, false, "nothing starts before the consent");
+    assert.equal(s.canBegin(), false, "nothing starts before the consent");
     s.consent();
     s.begin();
     s.render();
@@ -675,12 +688,12 @@ test("a translation model with a restricted license is acknowledged on its own, 
     const section = () => drawWith(local, s.modelPart(s.render(), "translation"));
     choiceIn(section())[0].props.onChange("nllb-200-distilled-600m-onnx-int8");
     // Said and acknowledged with the setup's one consent, on its own (#411).
-    const consent = () => drawWith(local, s.start());
-    assert.ok(find(consent(), node => node.type === "strong"), "the restriction is said");
-    const boxes = () => nodesIn(consent()).filter(node => node.type === "input" && node.props.type === "checkbox");
+    // The restriction is said among the sections; its checkbox is at the dialog's foot (#1525).
+    assert.ok(find(drawWith(local, s.start()), node => node.type === "strong"), "the restriction is said");
+    const boxes = () => nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input" && node.props.type === "checkbox");
     assert.equal(boxes().length, 2, "the consent, and one for the restriction");
     boxes()[0].props.onChange({ target: { checked: true } });
-    assert.equal(s.start().props.canBegin, false, "the consent alone does not start it");
+    assert.equal(s.canBegin(), false, "the consent alone does not start it");
     boxes()[1].props.onChange({ target: { checked: true } });
     s.begin();
     s.render();
@@ -792,20 +805,22 @@ test("a model choice is the kit's Select with the kit's options and groups, and 
             ["skip", "first_run_setup.choice.skip"]]);
 });
 
-// The setup's buttons are the kit's (D-23, D-10): one Start (primary) under the sections before the
-// runs, Stop (danger) while they go, Try again (primary) once one failed; each section keeps its way
-// to its settings except while a run is going (#1266).
+// The setup's buttons are the kit's (D-23, D-10): one Start (primary) at the dialog's foot before the
+// runs, Stop (danger) while they go, Try again (primary) once one failed, each beside Later (#1525);
+// each section keeps its way to its settings except while a run is going (#1266).
 test("one Start for the setup, then Stop, then Try again; each section keeps its way to its settings", async context => {
     const offered = (tree: unknown) => nodesIn(tree).flatMap(node => isButton(node) ? [[node.props.children, node.props.tone]]
         : componentName(node) === "OpenSettings" ? [["settings", node.props.tab]] : []);
-    // The buttons the setup draws itself between the sections and the footer.
-    const runButtons = (tree: unknown) => offered(tree).filter(([label]) => label === "first_run_setup.stop" || label === "first_run_setup.retry");
+    // The buttons of the runs, in the footer.
+    const footer = (tree: unknown) => findIn(tree, node => node.type === kitStandIns.DialogFooter);
+    const runButtons = (tree: unknown) => offered(footer(tree)).filter(([label]) => label === "first_run_setup.stop" || label === "first_run_setup.retry");
     const w = world();
     const s = await setup(context, w), local = hooks();
     context.onTestFinished(() => local.unmount());
     const recognition = () => findIn(s.render(), node => node.type === "section" && node.props["aria-labelledby"] === "first-run-recognition");
     assert.deepEqual(offered(recognition()), [["settings", "transcription"]]);
-    assert.deepEqual(offered(drawWith(local, s.start())), [["first_run_setup.start", "primary"]]);
+    assert.deepEqual(offered(footer(s.render())).slice(0, 2), [["first_run_setup.later", undefined], ["first_run_setup.start", "primary"]]);
+    assert.deepEqual(offered(drawWith(local, s.start())), [], "no button among the sections");
     assert.deepEqual(runButtons(s.render()), []);
     s.consent();
     s.begin();
@@ -845,7 +860,7 @@ test("one consent starts every feature chosen, one after another; a stop holds t
     context.onTestFinished(() => local.unmount());
     choiceIn(drawWith(local, s.modelPart(s.render(), "speech")))[0].props.onChange("irodori-v41-f16");
     assert.deepEqual(s.start().props.models.map((entry: { id: string }) => entry.id), ["m2m100-418m-onnx-int8", "irodori-v41-f16"]);
-    assert.equal(s.start().props.canBegin, false, "one consent for both");
+    assert.equal(s.canBegin(), false, "one consent for both");
     s.consent();
     s.begin();
     const phases = () => {
@@ -956,8 +971,9 @@ test("nothing to download: the setup's Start needs no consent", async context =>
     // The models are on the PC; only the server and the engine are left to set.
     const s = await setup(context, world({ paths: { model: "/m/a.gguf", vad_model: "/m/v.gguf" } })), local = hooks();
     context.onTestFinished(() => local.unmount());
-    assert.equal(s.start().props.canBegin, true);
-    assert.equal(nodesIn(drawWith(local, s.start())).filter(node => node.type === "input").length, 0);
+    assert.equal(s.canBegin(), true);
+    assert.equal(nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input").length, 0);
+    assert.equal(drawWith(local, s.start()), null, "nothing to say among the sections");
 });
 
 // #1266 (decided on 2026-11-27): with no text-to-speech model to choose, one line instead of the
@@ -1038,7 +1054,7 @@ test("models on the PC are checked, not downloaded, and are not in the consent",
     assert.deepEqual([lines?.props.label, lines?.props.models.map((entry: { id: string }) => entry.id)],
         ["first_run_setup.recognition.models_on_pc", ["reazonspeech-v2-q8", "silero-vad-v62"]]);
     assert.deepEqual(s.start(tree).props.models, [], "no download, so no consent for it");
-    assert.equal(s.start(tree).props.canBegin, true);
+    assert.equal(s.canBegin(tree), true);
     s.begin();
     s.render();
     assert.deepEqual<unknown>(w.sent, [["/run/check_model_download", { id: "reazonspeech-v2-q8", catalog_version: "2026-11-16.3" }]]);
@@ -1226,14 +1242,15 @@ test("a translation model on the PC whose license restricts it is acknowledged o
     choiceIn(drawWith(local, s.modelPart(s.render(), "translation")))[0].props.onChange("nllb-200-distilled-600m-onnx-int8");
     assert.deepEqual(s.start().props.models, [], "nothing to download");
     assert.deepEqual(s.start().props.restrictions.map((item: { words: string; kind: string }) => [item.words, item.kind]), [["translation", "non_commercial"]]);
-    const boxes = () => nodesIn(drawWith(local, s.start())).filter(node => node.type === "input" && node.props.type === "checkbox");
+    // Its checkbox is at the dialog's foot (#1525).
+    const boxes = () => nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input" && node.props.type === "checkbox");
     assert.equal(boxes().length, 1, "the restriction's own box, and no consent to a download");
-    const acknowledged = () => [s.start().props.canBegin, s.start().props.acknowledged.translation];
+    const acknowledged = () => [s.canBegin(), s.consentPart().props.acknowledged.translation];
     assert.deepEqual(acknowledged(), [false, []]);
     boxes()[0].props.onChange({ target: { checked: true } });
     assert.deepEqual(acknowledged(), [true, ["non_commercial"]]);
     // Ticked again it stays one acknowledgement; unticked, it is taken back.
-    s.start().props.onAcknowledge("translation", "non_commercial", true);
+    s.consentPart().props.onAcknowledge("translation", "non_commercial", true);
     assert.deepEqual(acknowledged(), [true, ["non_commercial"]]);
     boxes()[0].props.onChange({ target: { checked: false } });
     assert.deepEqual(acknowledged(), [false, []]);
@@ -1370,5 +1387,17 @@ test("the findings: a download waiting elsewhere, and no virtual microphone row 
     for (const status of [null, { supported: false, cables: [], error: null }, { supported: true, cables: [], error: "virtual_mic_failed" }]) {
         const ids = (await rows({ virtualMic: status })).map(row => row.id);
         assert.deepEqual([...ids].sort(), ["mic", "recognition", "translation", "vrchat"], JSON.stringify(status));
+    }
+});
+
+// #1525: ending the suggestion says what stops standing out: the first screen's button that opens
+// the setup, by the words that button shows, in both languages.
+test("the button that ends the suggestion names the first screen's button it stops highlighting", () => {
+    for (const language of ["en", "ja"] as const) {
+        const locale = readLocale(language);
+        const open = localeAt(locale, "studio.setup_first_run_open");
+        const dontShow = localeAt(locale, "first_run_setup.dont_show");
+        assert.equal(typeof open, "string");
+        assert.ok(typeof dontShow === "string" && dontShow.includes(String(open)), `${language}: ${String(dontShow)}`);
     }
 });
