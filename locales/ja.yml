@@ -112,9 +112,9 @@ voice:
     managed_lead: "VRChatの入力にASTAROT Managed Virtual Microphoneを選び、「ミュートを解除」を押してください。"
     managed_details: "PipeWireとsystemdを使うLinuxでは、保存時に仮想マイクを自動で準備します。ASTAROT終了後も残ります。"
     # 仮想マイクへ流すおしゃべりAIの応答も、ミュートで止まる（PR #1497 の ★5、#1499）。
-    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。"
-    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。"
-    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。"
+    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。マイク入力の認識は続きます。"
+    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。マイク入力の認識は続きます。"
+    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。マイク入力の認識は続きます。"
     mute: "ミュートする"
     resume: "ミュートを解除"
     gate_pending: "ミュート状態を確認しています…"
@@ -366,6 +366,8 @@ main_page:
     backend_disconnected: "エンジンとの接続が切れました"
     translation: "翻訳"
     transcription_send: "マイク入力"
+    # ミュート中のマイク入力の下（#1529）。ミュートはASTAROTの声を止めるだけで、認識は続く。
+    mic_input_muted: "ミュート中もオン"
     transcription_receive: "聞き取り"
     ocr: "チャット読み取り（OCR）"
     tts: "テキスト読み上げ（TTS）"

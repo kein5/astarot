@@ -386,6 +386,16 @@ test("a label whose switch does not answer stops saying it is switching; one who
     assert.equal(refused.said(), "companion.off");
 });
 
+// #1529: Mic input that is on while Mute is on says on its label that it still recognizes, as the
+// main page and the panel do; the other switches say on.
+test("Mic input's label says that it still recognizes while Mute is on", async context => {
+    const s = await setup(context, { current: { ...ready, turns: 0, mic: { on: true, pending: false, muted: true }, tts: { on: true, pending: false } } });
+    await s.rest(s.point("main_page.transcription_send"));
+    assert.equal(s.said(), "main_page.mic_input_muted");
+    await s.rest(s.point("main_page.tts"));
+    assert.equal(s.said(), "companion.on");
+});
+
 // #562; #1500: the label says that a press brings ASTAROT forward with the reason, so the main window
 // coming up is expected.
 test("a switch whose main switch is greyed out is drawn so and says it needs setup; a press still asks, to hear why (#562)", async context => {

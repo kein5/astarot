@@ -16,7 +16,7 @@ const MIC = "main_page.transcription_send", TRANSLATION = "main_page.translation
 
 const ready: {
     ready: boolean;
-    mic: { on: boolean; pending: boolean; blocked?: boolean };
+    mic: { on: boolean; pending: boolean; blocked?: boolean; muted?: boolean };
     translation: { on: boolean; pending: boolean };
     language: string;
     theme?: ThemeSetting | null;
@@ -104,6 +104,22 @@ test("a switch whose main switch is greyed out says it needs setup and still ask
     const shown = unchecked<(props: object) => TreeNode>(translation.type)(translation.props);
     assert.equal(findIn(shown, node => node.type === kitStandIns.Switch).props["aria-disabled"], undefined);
     assert.equal(shown.props["data-blocked"], false);
+});
+
+// #1529: Mute silences the app's voice, not the microphone's recognition; Mic input that is on says
+// so in the panel as on the main page. Off, it says off.
+test("Mic input that is on while Mute is on says that it still recognizes", async context => {
+    const s = await setup(context, { ...ready, mic: { on: true, pending: false, muted: true } });
+    const words = (label: string) => {
+        const row = find(s.render(), node => node.props?.label === label);
+        assert.ok(row && typeof row.type === "function");
+        return findIn(unchecked<(props: object) => TreeNode>(row.type)(row.props), node => node.props?.className === "switchValue").props.children;
+    };
+    assert.deepEqual([words(MIC), words(TRANSLATION)], ["main_page.mic_input_muted", "companion.on"]);
+    s.set({ ...ready, mic: { on: false, pending: false, muted: true } });
+    s.callbacks.changed?.();
+    await flush();
+    assert.equal(words(MIC), "companion.off");
 });
 
 test("each row is the label of the kit's switch, named by the row's words; the footer's buttons are the kit's", async context => {

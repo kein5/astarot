@@ -34,7 +34,9 @@ interface State {
     talk: unknown;
     talkAsked: string[];
     // The text to speech and voice changer switches as the logic works them out (useVoiceControls.ts).
-    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStarting: boolean }>;
+    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStarting: boolean }>
+        // The route's mute (#1529).
+        & { mute: { known: boolean; muted: boolean; resumeBlocked: boolean } };
 }
 
 async function setup(context: TestContext, { on = false }: { on?: boolean } = {}) {
@@ -44,7 +46,8 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [],
         // Whether the app has a tray icon to put the main window away in.
         tray: true, talk: null, talkAsked: [],
-        voice: { tts: { on: false, pending: false, known: true, serverStarting: false }, rvc: { on: false, pending: false, known: true, serverStarting: false } } };
+        voice: { tts: { on: false, pending: false, known: true, serverStarting: false }, rvc: { on: false, pending: false, known: true, serverStarting: false },
+            mute: { known: true, muted: false, resumeBlocked: false } } };
     const store: { companion_hide?: () => Promise<void> } = {};
     const invoke = async (command: string, args?: InvokeArgs) => {
         calls.push([command, args]);
@@ -116,7 +119,7 @@ test("while the overlay feature is off it only serves the app's tray icon", asyn
     await s.render();
     // The tray menu's words and the microphone's state, for the tray icon every run has.
     const reported = s.published();
-    assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
+    assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false, muted: false });
     assert.equal(reported.menu.quit, "companion.menu_quit");
     // Only the switches and the words: the shell reads the settings from the core (#1352).
     assert.deepEqual(Object.keys(reported).sort(), ["listening", "menu", "mic", "ocr", "rvc", "talk_ai", "translation", "tts"]);
@@ -161,12 +164,17 @@ test("turned on, it reports the switches and runs what the tray and the panel as
     s.state.ready = true; s.state.mic = { state: "ok", data: true };
     await s.render();
     const reported = s.published();
-    assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false });
+    assert.deepEqual(reported.mic, { on: true, pending: false, blocked: false, muted: false });
     assert.deepEqual(reported.ocr, { on: true, pending: false, blocked: false });
     // The logic works out the TTS switch for the main page; the tray and the handle get the same (#1329).
     s.state.voice = { ...s.state.voice, tts: { ...s.state.voice.tts, on: true } };
     await s.render();
     assert.deepEqual(s.published().tts, { on: true, pending: false, blocked: false });
+    // Mute is on: Mic input, which is on, is reported so, and says that it still recognizes (#1529).
+    s.state.voice = { ...s.state.voice, mute: { known: true, muted: true, resumeBlocked: false } };
+    await s.render();
+    assert.deepEqual(s.published().mic, { on: true, pending: false, blocked: false, muted: true });
+    assert.equal(s.published().tts.muted, undefined, "only the microphone's switch");
     s.state.queue.push("toggle_mic", "toggle_translation", "toggle_listening", "toggle_ocr", "toggle_tts", "toggle_rvc", "unknown");
     await s.listener("companion-requested")();
     assert.deepEqual(s.toggles, ["mic", "translation", "listening", "ocr", "tts", "rvc"]);

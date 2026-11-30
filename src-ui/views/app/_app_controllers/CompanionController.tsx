@@ -12,6 +12,7 @@ import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
 import { companionReport, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { useVoiceControls, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
+import { micMuted } from "../../../logics/voice/micMuted.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
@@ -53,7 +54,7 @@ export const CompanionController = () => {
     const talkAiKey = JSON.stringify(talkAi);
     // The TTS and voice changer switches, as the logic works them out for the main page too
     // (useVoiceControls.ts, #1329). Each stays the same object while it reads the same.
-    const { tts, rvc } = useVoiceControls();
+    const { tts, rvc, mute } = useVoiceControls();
     const voiceStates = { tts, rvc };
 
     // The block a feature's main switch shows now (logics/main/switchBlocks.ts), if any.
@@ -148,12 +149,14 @@ export const CompanionController = () => {
 
     const { currentTranscriptionSendStatus: mic, currentTranslationStatus: translation,
         currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;
+    // Mic input says that it still recognizes while Mute is on, as on the main page (#1529).
+    const micIsMuted = micMuted(mute, mic);
     useEffect(() => {
         invoke("companion_publish", { report: companionReport({
-            mic, translation, listening, ocr, tts, rvc, blocked, talkAi, t,
+            mic, translation, listening, ocr, tts, rvc, blocked, micMuted: micIsMuted, talkAi, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, tts, rvc, blockedKey, talkAiKey, i18n.language, t]);
+        ocr?.data, ocr?.state, tts, rvc, blockedKey, micIsMuted, talkAiKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

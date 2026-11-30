@@ -126,6 +126,11 @@ pub struct Switch {
     /// hexagram draw it so (#562). A main window that does not report it means not greyed out.
     #[serde(default)]
     blocked: bool,
+    /// Mic input is on while Mute is on: the panel and the hexagram say that it still recognizes,
+    /// as the main page does (#1529). Only the microphone's switch has it; a main window that does
+    /// not report it means not.
+    #[serde(default)]
+    muted: bool,
 }
 
 /// The tray menu's words, in the UI language; the main window has the translations.
@@ -2016,6 +2021,20 @@ mod tests {
         let status = status_of(&read, &astarot_core::ui_snapshot::Slices::default());
         assert_eq!(serde_json::to_value(&status).unwrap()["ocr"]["blocked"], true);
         assert!(ACTIONS.contains(&"wheel_hint_seen"));
+    }
+
+    #[test]
+    fn mic_input_on_while_muted_reaches_the_panel_and_one_not_said_is_not() {
+        // #1529: the panel and the hexagram say that Mic input still recognizes while Mute is on.
+        let menu = serde_json::to_value(MenuLabels::default()).unwrap();
+        let read: Report = serde_json::from_value(serde_json::json!({
+            "mic": { "on": true, "muted": true }, "translation": { "on": true }, "listening": { "on": false },
+            "ocr": { "on": false }, "tts": { "on": false }, "rvc": { "on": false }, "menu": menu,
+        })).unwrap();
+        assert!(read.mic.muted);
+        assert!(!read.translation.muted, "a field not said is false");
+        let status = serde_json::to_value(status_of(&read, &astarot_core::ui_snapshot::Slices::default())).unwrap();
+        assert_eq!((&status["mic"]["muted"], &status["translation"]["muted"]), (&serde_json::json!(true), &serde_json::json!(false)));
     }
 
     #[test]

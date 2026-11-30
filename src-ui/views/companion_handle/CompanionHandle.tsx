@@ -18,6 +18,7 @@ import * as styles from "./CompanionHandle.css.ts";
 import { FROM_X, FROM_Y } from "./CompanionHandle.css.ts";
 import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
+import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 
 // The tray companion's hexagram (the setting TRAY_COMPANION_HEXAGRAM, Issue #355): a magic
 // circle around a hexagram, the shape of the ASTAROT symbol. It hides at a screen edge (the
@@ -289,7 +290,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         : failed?.feature === feature ? "companion.failed"
         : dockState.blocked ? "companion.unavailable_press"
         : waiting(feature) ? "companion.switching"
-        : dockState.on ? "companion.on" : "companion.off";
+        : dockState.on ? (dockState.muted === true ? MIC_MUTED_KEY : "companion.on") : "companion.off";
     const menu = docked === "common" ? dockAt(MENU_DISTANCE, inwardAngle(edge), side) : null;
     const menuRoom = menu ? room(menu) : null;
     const hintAt = dockAt(MENU_DISTANCE, inwardAngle(edge), side);

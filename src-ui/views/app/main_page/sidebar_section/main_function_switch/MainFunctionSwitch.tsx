@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import type { AtomStatus } from "@store";
 import type { SwitchBlockAction, SwitchBlockId } from "../../../../../logics/main/switchBlocks";
 import { useVoiceControls } from "../../../../../logics/voice/useVoiceControls.ts";
+import { MIC_MUTED_KEY, micMuted } from "../../../../../logics/voice/micMuted.ts";
 import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeASR";
 import { CAPTION_SWITCH_STATUSES, captionSwitchStatus } from "../../../../../logics/transcription/realtimeCaptionState";
 import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts";
@@ -78,6 +79,10 @@ export const MainFunctionSwitch = () => {
     const { state: realtime } = useRealtimeASR();
     const captionStatus = (source: "mic" | "speaker") => { const key = captionSwitchStatus(realtime[source]); return key ? t(key) : null; };
     const captionStatusWords = CAPTION_SWITCH_STATUSES.map(key => t(key));
+    // Mute silences the app's voice, not the microphone's recognition: while it is on, Mic input
+    // says that it still recognizes, so neither switch reads as the other's (#1529). A caption's
+    // own state comes first.
+    const micStatus = captionStatus("mic") ?? (micMuted(voice.mute, currentTranscriptionSendStatus) ? t(MIC_MUTED_KEY) : null);
     const { blocks, prepare } = useSwitchBlocks();
     const ttsName = t("main_page.tts"), rvcName = t("main_page.rvc");
     const switch_items: SwitchItem[] = [
@@ -94,8 +99,8 @@ export const MainFunctionSwitch = () => {
             SvgComponent: MicSvg,
             currentState: currentTranscriptionSendStatus,
             toggleFunction: toggleTranscriptionSend,
-            statusText: captionStatus("mic"),
-            statusWords: captionStatusWords,
+            statusText: micStatus,
+            statusWords: [...captionStatusWords, t(MIC_MUTED_KEY)],
         },
         {
             switch_id: "transcription_receive",

@@ -14,6 +14,7 @@ import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
+import * as micMutedModule from "../voice/micMuted.ts";
 import * as polledStateModule from "../common/polledState.ts";
 import * as domainLifecycleModule from "../state/domainLifecycle.ts";
 import * as domainReceiversModule from "../state/domainReceivers.ts";
@@ -346,6 +347,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
     // publishes (savedPhraseActions), which a test sets itself.
     if (named(name, "savedPhrases")) return savedPhrasesModule;
+    // What Mic input says while Mute is on (#1529): pure, so every module a test loads uses the real one.
+    if (named(name, "micMuted")) return micMutedModule;
     // The checks of polled snapshots (polledState.ts) and the domains' lifecycles: pure, and kept per
     // store, so every module a test loads uses the real ones.
     if (named(name, "polledState")) return polledStateModule;

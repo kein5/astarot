@@ -10,6 +10,7 @@ import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
 import { Button, Switch } from "../kit/index.ts";
 import { TalkAiStrip } from "./TalkAiStrip.tsx";
+import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 
 // The tray companion's control panel (Issue #355), there in every run: the main
 // screen's feature switches, in its order and under its names (#1235), opened from the tray or from
@@ -124,13 +125,17 @@ type SwitchRowProps = {
 // The row is the switch's label, so pressing anywhere on it presses the kit's switch, and the
 // switch is named by the row's words, what it switches and its state. The words are read only as
 // that name, as they were inside the row's button, not once more beside it.
+// Its state in words: Mic input that is on while Mute is on says that it still recognizes (#1529).
+const switchWord = (value: SwitchState | undefined): string => value?.blocked === true ? "companion.unavailable"
+    : value?.on !== true ? "companion.off" : value.muted === true ? MIC_MUTED_KEY : "companion.on";
+
 const SwitchRow = ({ id, label, value, disabled, onClick, buttonRef, t }: SwitchRowProps) => {
     const on = value?.on === true, pending = value?.pending === true, blocked = value?.blocked === true;
     const unusable = disabled || pending;
     return (
         <label htmlFor={id} className={styles.switchRow} data-checked={on} data-blocked={blocked} data-busy={pending} data-disabled={unusable}>
             <span id={`${id}-label`} className={styles.switchLabel} aria-hidden="true">{label}</span>
-            <span id={`${id}-state`} className={styles.switchValue} aria-hidden="true">{t(blocked ? "companion.unavailable" : on ? "companion.on" : "companion.off")}</span>
+            <span id={`${id}-state`} className={styles.switchValue} aria-hidden="true">{t(switchWord(value))}</span>
             <Switch ref={buttonRef} id={id} checked={on} aria-labelledby={`${id}-label ${id}-state`} aria-busy={pending}
                 aria-disabled={blocked || undefined} disabled={unusable} onClick={onClick} />
         </label>

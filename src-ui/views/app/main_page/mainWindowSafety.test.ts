@@ -439,6 +439,31 @@ test("the caption switches say when their captions start and when they stopped o
     delete realtimeState.speaker;
 });
 
+// #1529: Mute silences the app's voice, not the microphone's recognition. While it is on, Mic input
+// that is on says that it still recognizes; a caption's own state comes first, and Mic input that
+// is off, Listening and the other switches say nothing of it.
+test("Mic input says that it still recognizes while Mute is on", async () => {
+    const b = await loadBridgeStore();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
+    b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
+    const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {},
+        route: { requested_muted: true, ready: true, pending: false } });
+    const status = () => {
+        const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+        return Object.fromEntries(rows.map(node => [node.props.switch_id, node.props.statusText ?? null]));
+    };
+    const others = { translation: null, transcription_receive: null, ocr: null, tts: null, rvc: null };
+    assert.deepEqual(status(), { ...others, transcription_send: null }, "Mic input is off");
+    b.runtime.store.set(b.stores.Atom_TranscriptionSendStatus, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.Atom_TranscriptionReceiveStatus, { data: true, state: "ok" });
+    assert.deepEqual(status(), { ...others, transcription_send: "main_page.mic_input_muted" });
+    realtimeState.mic = { generation: 1, state: "failed" };
+    assert.deepEqual(status(), { ...others, transcription_send: "realtime.switch_failed" }, "a caption's own state first");
+    delete realtimeState.mic;
+    s.voiceControls.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    assert.deepEqual(status(), { ...others, transcription_send: null }, "unmuted");
+});
+
 // #1364: the caption switches keep the room under their name for their state while it is empty,
 // right under the name, as the short name in brackets is: the room of the longest of their states,
 // also where it takes two lines (StableWords). Neither the row nor the rows under it move when
@@ -453,12 +478,13 @@ test("the caption switches keep the room for their state while it is empty", asy
         return Object.fromEntries(rows.map(node => [node.props.switch_id, stateLine(inTooltip(s.SwitchContainer({ ...node.props, inRow: true })))]));
     };
     const none = { translation: null, ocr: null, tts: null, rvc: null };
-    // Every state the caption switches may say, in the order captionSwitchStatus names them.
-    const kept = ["realtime.state_starting", "realtime.switch_failed"];
-    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept }, transcription_receive: { shown: "", kept } });
+    // Every state the caption switches may say, in the order captionSwitchStatus names them; Mic
+    // input also says that it still recognizes while Mute is on (#1529).
+    const kept = ["realtime.state_starting", "realtime.switch_failed"], micKept = [...kept, "main_page.mic_input_muted"];
+    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept: micKept }, transcription_receive: { shown: "", kept } });
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };
-    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "realtime.state_starting", kept },
+    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "realtime.state_starting", kept: micKept },
         transcription_receive: { shown: "realtime.switch_failed", kept } });
     delete realtimeState.mic;
     delete realtimeState.speaker;
