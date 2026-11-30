@@ -20,15 +20,18 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use astarot_audio_routing::{Code, Group};
+use astarot_audio_routing::Group;
 use astarot_audio_routing::graph::Endpoint;
+use astarot_error_codes::DiagnosticCause;
 use astarot_audio_routing::managed_vc::{self, ManagedVcDevices};
 use astarot_audio_routing::monitor::{MonitorFactory, MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::router::{CancelToken, Output, PlaybackToken};
 use astarot_audio_routing::sync::monotonic_ns;
 use astarot_audio_routing::windows_route::{Capture, CaptureCallbacks, RouteDevices, WindowsRoute};
 
-use crate::protocol::{self as p, ProtocolError};
+use crate::code::Code;
+use crate::error::{self, Error};
+use crate::protocol as p;
 use crate::worker::{arguments, rate_text, runtime_complete, RvcOptions, WorkerPipe, AUTO_BLOCK_MS, BLOCK_CACHE_FILE, DEFAULT_BLOCK_MS, DEVICES, MAX_THREADS};
 
 /// Device route: a block older than this is dropped instead of sent. More than half of the
@@ -59,8 +62,8 @@ pub trait VcRoute: Send + Sync {
     fn ready_timeout(&self) -> Duration;
     fn input_blocks(&self) -> usize;
     /// The output for `source`; `wait` checks the devices (slow), otherwise the binding only.
-    fn bind(&self, source: &Endpoint, wait: bool) -> Result<Endpoint, String>;
-    fn output(&self, sink: &Endpoint) -> Result<Box<dyn Output>, String>;
+    fn bind(&self, source: &Endpoint, wait: bool) -> astarot_audio_routing::Result<Endpoint>;
+    fn output(&self, sink: &Endpoint) -> astarot_audio_routing::Result<Box<dyn Output>>;
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture>;
     /// How the converted voice's monitor opens its device.
     fn monitor_factory(&self) -> MonitorFactory;
@@ -98,11 +101,11 @@ impl VcRoute for DeviceRoute {
     fn input_blocks(&self) -> usize {
         astarot_audio_routing::windows_route::INPUT_BLOCKS
     }
-    fn bind(&self, source: &Endpoint, wait: bool) -> Result<Endpoint, String> {
-        self.route.bind(source, wait).map_err(|e| e.code().to_owned())
+    fn bind(&self, source: &Endpoint, wait: bool) -> astarot_audio_routing::Result<Endpoint> {
+        self.route.bind(source, wait)
     }
-    fn output(&self, sink: &Endpoint) -> Result<Box<dyn Output>, String> {
-        Ok(Box::new(self.route.output(sink).map_err(|e| e.code().to_owned())?))
+    fn output(&self, sink: &Endpoint) -> astarot_audio_routing::Result<Box<dyn Output>> {
+        Ok(Box::new(self.route.output(sink)?))
     }
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
         self.devices.capture(source, callbacks)
@@ -142,11 +145,11 @@ impl VcRoute for ManagedRoute {
     fn input_blocks(&self) -> usize {
         managed_vc::INPUT_BLOCKS
     }
-    fn bind(&self, source: &Endpoint, wait: bool) -> Result<Endpoint, String> {
-        self.devices.bind(source, wait).map_err(|e| e.code().to_owned())
+    fn bind(&self, source: &Endpoint, wait: bool) -> astarot_audio_routing::Result<Endpoint> {
+        self.devices.bind(source, wait)
     }
-    fn output(&self, sink: &Endpoint) -> Result<Box<dyn Output>, String> {
-        self.devices.open_output(sink).map_err(|e| e.code().to_owned())
+    fn output(&self, sink: &Endpoint) -> astarot_audio_routing::Result<Box<dyn Output>> {
+        self.devices.open_output(sink)
     }
     fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
         self.devices.capture(source, callbacks)
@@ -156,7 +159,8 @@ impl VcRoute for ManagedRoute {
     }
 }
 
-/// What the owner reports (`VCProcess.health`).
+/// What the owner reports (`VCProcess.health`). `error` and `monitor_error` are the codes the
+/// status shows ([`Error::code`], the monitor's code).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Health {
     pub requested: bool,
@@ -181,7 +185,8 @@ pub struct Health {
 pub enum SpeakFailure {
     /// No conversion runs (`vc_speech_unavailable`).
     Unavailable,
-    /// The caller's own code (its cancellation, its stream's failure).
+    /// The caller's own code (its cancellation, its stream's failure), carried back as it was:
+    /// the conversion never reads it.
     Caller(String),
 }
 
@@ -278,8 +283,8 @@ fn new_session() -> String {
 /// The checked options of an RVC start (`start_options('converted', ...)` with engine `rvc`).
 /// `device` (`auto`), `threads` (0: the worker's choice), `highpass` (true) and `block_ms`
 /// ([`DEFAULT_BLOCK_MS`]: the worker's choice) may be left out.
-pub fn rvc_options(options: &Value) -> Result<(RvcOptions, String), String> {
-    let invalid = || "vc_options_invalid".to_owned();
+pub fn rvc_options(options: &Value) -> error::Result<(RvcOptions, String)> {
+    let invalid = || Error::new(Code::VcOptionsInvalid);
     let object = options.as_object().ok_or_else(invalid)?;
     const REQUIRED: [&str; 6] = ["engine", "index", "index_rate", "model", "pitch", "runtime"];
     const OPTIONAL: [&str; 4] = ["device", "threads", "highpass", "block_ms"];
@@ -306,7 +311,7 @@ pub fn rvc_options(options: &Value) -> Result<(RvcOptions, String), String> {
         Some(value) if value.is_u64() && value.as_u64() == Some(u64::from(AUTO_BLOCK_MS)) => AUTO_BLOCK_MS,
         Some(value) => value.as_u64().filter(|_| value.is_u64()).and_then(|ms| u32::try_from(ms).ok()).and_then(p::Block::from_ms).ok_or_else(invalid)?.ms(),
     };
-    let text = |key: &str| -> Result<String, String> {
+    let text = |key: &str| -> error::Result<String> {
         let value = object[key].as_str().ok_or_else(invalid)?;
         if value.chars().count() > 4096 || value.chars().any(|c| (c as u32) < 32) {
             return Err(invalid());
@@ -353,30 +358,31 @@ pub struct PreparedRvc {
 /// worker loads and the user's model and index. `directml` is the `lib/` of the app's DirectML
 /// runtime when it is set up ([`crate::runtime::directml_libraries`]): the worker is told where
 /// it is, and DirectML cannot be chosen without it.
-pub fn prepare_rvc(options: &Value, worker: &Path, directml: Option<&Path>) -> Result<PreparedRvc, String> {
+pub fn prepare_rvc(options: &Value, worker: &Path, directml: Option<&Path>) -> error::Result<PreparedRvc> {
     let (mut options, rate) = rvc_options(options)?;
     if !worker.is_file() {
-        return Err("vc_engine_unavailable".into());
+        return Err(Code::VcEngineUnavailable.into());
     }
+    let missing = || Error::new(Code::VcRuntimeMissing);
     options.runtime = resolve(&options.runtime).unwrap_or(options.runtime);
-    options.model = resolve(&options.model).filter(|p| p.is_file()).ok_or("vc_runtime_missing")?;
+    options.model = resolve(&options.model).filter(|p| p.is_file()).ok_or_else(missing)?;
     if !options.index.is_empty() {
-        options.index = resolve(Path::new(&options.index)).filter(|p| p.is_file()).ok_or("vc_runtime_missing")?.to_string_lossy().into_owned();
+        options.index = resolve(Path::new(&options.index)).filter(|p| p.is_file()).ok_or_else(missing)?.to_string_lossy().into_owned();
     }
     if !runtime_complete(&options.runtime) {
-        return Err("vc_runtime_missing".into());
+        return Err(missing());
     }
     options.directml = directml.map(Path::to_path_buf);
     // Beside the runtime folder: it outlives a runtime set up again.
     options.block_cache = options.runtime.parent().map(|folder| folder.join(BLOCK_CACHE_FILE));
     if options.device == "directml" && options.directml.is_none() {
-        return Err("vc_directml_missing".into());
+        return Err(Code::VcDirectmlMissing.into());
     }
     let session = new_session();
     let args = arguments(&options, &rate, &session);
     let block = match options.block_ms {
         AUTO_BLOCK_MS => None,
-        ms => Some(p::Block::from_ms(ms).ok_or("vc_options_invalid")?),
+        ms => Some(p::Block::from_ms(ms).ok_or(Error::new(Code::VcOptionsInvalid))?),
     };
     Ok(PreparedRvc { worker: worker.to_path_buf(), args, session, block })
 }
@@ -388,7 +394,7 @@ pub struct VcProcess {
 
 impl VcProcess {
     /// A conversion of the microphone on `route`, after [`prepare_rvc`]'s checks.
-    pub fn rvc(options: &Value, worker: &Path, directml: Option<&Path>, route: Arc<dyn VcRoute>, monitor: Option<MonitorSpec>) -> Result<Self, String> {
+    pub fn rvc(options: &Value, worker: &Path, directml: Option<&Path>, route: Arc<dyn VcRoute>, monitor: Option<MonitorSpec>) -> error::Result<Self> {
         let PreparedRvc { worker, args, session, block } = prepare_rvc(options, worker, directml)?;
         Ok(Self::with(worker, args, session, "rvc", route, monitor, block))
     }
@@ -442,16 +448,19 @@ impl VcProcess {
     }
 
     /// Start capturing `source` and converting. Single use.
-    pub fn start(&self, source: Endpoint) -> Result<(), String> {
+    pub fn start(&self, source: Endpoint) -> error::Result<()> {
         let mut state = lock(&self.shared.state);
         if state.thread.is_some() || self.shared.token.is_set() {
-            return Err("vc_single_use".into());
+            return Err(Code::VcSingleUse.into());
         }
         state.requested = true;
         state.pending = true;
         state.state = "preparing";
         let shared = self.shared.clone();
-        let handle = thread::Builder::new().name("astarot-vc".into()).spawn(move || run(&shared, &source)).map_err(|_| "vc_start_failed".to_owned())?;
+        let handle = thread::Builder::new()
+            .name("astarot-vc".into())
+            .spawn(move || run(&shared, &source))
+            .map_err(|error| Error::caused(Code::VcStartFailed, DiagnosticCause::io("voice_conversion.session", "thread_spawn_failed", &error)))?;
         state.thread = Some(handle);
         Ok(())
     }
@@ -632,13 +641,20 @@ fn stop(shared: &Shared) {
     }
 }
 
-fn fail(shared: &Shared, code: &str) {
-    {
+/// Ends the session with `error`, unless it was stopped first. Why it failed, when the code alone
+/// does not say, goes to the diagnostic log.
+fn fail(shared: &Shared, error: &Error) {
+    let failed = {
         let mut state = lock(&shared.state);
-        if !shared.token.is_set() {
-            state.error = Some(code.to_owned());
+        let failed = !shared.token.is_set();
+        if failed {
+            state.error = Some(error.code().to_owned());
             state.state = "failed";
         }
+        failed
+    };
+    if failed {
+        error::log_cause(error);
     }
     stop(shared);
 }
@@ -698,7 +714,7 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
                         info
                     }
                     Err(error) => {
-                        fault = Some(error.0);
+                        fault = Some(error);
                         break;
                     }
                 };
@@ -707,13 +723,13 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
                 if state.queue.len() < shared.route.input_blocks() {
                     state.queue.push_back(block);
                 } else if !shared.route.drops_late_blocks() {
-                    fault = Some("vc_capture_overrun".to_owned());
+                    fault = Some(Code::VcCaptureOverrun.into());
                     break;
                 } else {
                     state.queue.pop_front();
                     state.queue.push_back(block);
                     if too_late(&mut state, true, shared.late_window()) {
-                        fault = Some("vc_capture_overrun".to_owned());
+                        fault = Some(Code::VcCaptureOverrun.into());
                         break;
                     }
                 }
@@ -722,21 +738,21 @@ fn audio(shared: &Shared, pcm: &[u8]) -> bool {
             }
         }
     }
-    if let Some(code) = fault {
-        fail(shared, &code);
+    if let Some(error) = fault {
+        fail(shared, &error);
         return false;
     }
     true
 }
 
 /// Device route: this block as the worker's next one, or `None` when it came too late.
-fn next_block(shared: &Shared, info: p::Info) -> Result<Option<p::Info>, String> {
+fn next_block(shared: &Shared, info: p::Info) -> error::Result<Option<p::Info>> {
     let mut state = lock(&shared.state);
     let end = info.get("end_ns").and_then(Value::as_i64).unwrap_or(0);
     let age = monotonic_ns() as i64 - end;
     let late = age > LATE_NS;
     if too_late(&mut state, late, shared.late_window()) {
-        return Err("vc_capture_overrun".into());
+        return Err(Code::VcCaptureOverrun.into());
     }
     if late {
         return Ok(None);
@@ -755,18 +771,18 @@ struct Deadline<'a> {
 }
 
 impl Deadline<'_> {
-    fn fresh(&self) -> Result<(), String> {
+    fn fresh(&self) -> error::Result<()> {
         if self.token.is_set() {
-            return Err("cancelled".into());
+            return Err(astarot_audio_routing::Code::Cancelled.into());
         }
-        p::require_fresh(self.end_ns, monotonic_ns() as i64, self.max_age_ns).map_err(|e| e.0)
+        p::require_fresh(self.end_ns, monotonic_ns() as i64, self.max_age_ns)
     }
 }
 
 impl PlaybackToken for Deadline<'_> {
     fn check(&self) -> astarot_audio_routing::Result<()> {
         self.token.check()?;
-        self.fresh().map_err(astarot_audio_routing::Error::reported_speech)
+        self.fresh().map_err(Error::into_speech)
     }
     fn is_set(&self) -> bool {
         self.token.is_set()
@@ -837,12 +853,13 @@ fn offer_monitor(shared: &Arc<Shared>, converted: &[u8], start_ns: i64) {
 /// does not know, or its generic `asr_capture_failed`, is `vc_capture_failed`. A conversion's own
 /// code ([`Group::Conversion`]) is kept. The code is what the capture said, read back against the
 /// route's table of codes.
-fn capture_failure(code: &str) -> String {
-    match Code::from_wire(code) {
-        Some(own) if own.group() == Group::Conversion => own.as_str().to_owned(),
-        _ => match astarot_audio_routing::windows_route::capture_code(code) {
-            "asr_capture_failed" => "vc_capture_failed".to_owned(),
-            known => known.to_owned(),
+fn capture_failure(code: &str) -> Error {
+    use astarot_audio_routing::Code as Route;
+    match Route::from_wire(code) {
+        Some(own) if own.group() == Group::Conversion => own.into(),
+        _ => match Route::from_wire(astarot_audio_routing::windows_route::capture_code(code)) {
+            Some(Route::AsrCaptureFailed) | None => Code::VcCaptureFailed.into(),
+            Some(known) => known.into(),
         },
     }
 }
@@ -850,12 +867,12 @@ fn capture_failure(code: &str) -> String {
 /// How an output's failure ends the conversion: a code of the conversion, the source bridge or
 /// the output is shown as it is; any other is `vc_worker_failed`, with the output's own code left
 /// in the diagnostic log.
-fn code_of(error: astarot_audio_routing::Error) -> String {
+fn code_of(error: astarot_audio_routing::Error) -> Error {
     match error.group() {
-        Group::Conversion | Group::SourceBridge | Group::Output => error.code().to_owned(),
+        Group::Conversion | Group::SourceBridge | Group::Output => error.into(),
         Group::Capture | Group::Other => {
-            astarot_audio_routing::report::shown_as("voice_conversion.output", "vc_worker_failed", &error);
-            "vc_worker_failed".into()
+            astarot_audio_routing::report::shown_as("voice_conversion.output", Code::VcWorkerFailed.as_str(), &error);
+            Code::VcWorkerFailed.into()
         }
     }
 }
@@ -864,8 +881,8 @@ fn run(shared: &Arc<Shared>, source: &Endpoint) {
     let mut worker: Option<WorkerPipe> = None;
     let mut output: Option<Box<dyn Output>> = None;
     let result = session(shared, source, &mut worker, &mut output);
-    if let Err(code) = result {
-        fail(shared, &code);
+    if let Err(error) = result {
+        fail(shared, &error);
     }
     stop(shared);
     let mut cleanup_ok = true;
@@ -895,7 +912,7 @@ fn run(shared: &Arc<Shared>, source: &Endpoint) {
     let mut state = lock(&shared.state);
     if !cleanup_ok {
         state.cleanup_ok = false;
-        state.error = Some(state.error.clone().unwrap_or_else(|| "vc_cleanup_failed".into()));
+        state.error = Some(state.error.clone().unwrap_or_else(|| Code::VcCleanupFailed.as_str().into()));
     }
     state.pending = false;
     state.state = if state.error.is_some() { "failed" } else { "stopped" };
@@ -904,25 +921,25 @@ fn run(shared: &Arc<Shared>, source: &Endpoint) {
     shared.changed.notify_all();
 }
 
-fn cancelled(shared: &Shared) -> Result<(), String> {
+fn cancelled(shared: &Shared) -> error::Result<()> {
     if shared.token.is_set() {
-        Err("cancelled".into())
+        Err(astarot_audio_routing::Code::Cancelled.into())
     } else {
         Ok(())
     }
 }
 
-fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<WorkerPipe>, output_slot: &mut Option<Box<dyn Output>>) -> Result<(), String> {
+fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<WorkerPipe>, output_slot: &mut Option<Box<dyn Output>>) -> error::Result<()> {
     let route = &shared.route;
     let sink = route.bind(source, true)?;
     cancelled(shared)?;
-    let worker = worker_slot.insert(WorkerPipe::start(&shared.worker, &shared.args, None).map_err(|_| "vc_worker_failed".to_owned())?);
-    let check = || -> Result<(), ProtocolError> { cancelled(shared).map_err(ProtocolError) };
-    let (info, pcm) = worker.read(route.ready_timeout(), &mut || check()).map_err(|e| e.0)?;
+    let started = WorkerPipe::start(&shared.worker, &shared.args, None).map_err(|error| Error::caused(Code::VcWorkerFailed, DiagnosticCause::io("voice_conversion.worker", "spawn_failed", &error)))?;
+    let worker = worker_slot.insert(started);
+    let (info, pcm) = worker.read(route.ready_timeout(), &mut || cancelled(shared))?;
     // A start that left the block to the worker learns it here (`--block-ms auto`, #531); the
     // rest of the packet is checked against it as against a block the start chose.
     let block = shared.block.get().copied().or_else(|| p::ready_block(&info)).unwrap_or_default();
-    let (device, latency) = p::require_ready(&info, &pcm, &shared.session, shared.engine, block).map_err(|e| e.0)?;
+    let (device, latency) = p::require_ready(&info, &pcm, &shared.session, shared.engine, block)?;
     let _ = shared.block.set(block);
     {
         let mut state = lock(&shared.state);
@@ -931,7 +948,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
     }
     cancelled(shared)?;
     if route.bind(source, true)? != sink {
-        return Err("vc_sink_changed".into());
+        return Err(Code::VcSinkChanged.into());
     }
     let output = output_slot.insert(route.output(&sink)?);
     lock(&shared.monitor).sink = Some(sink.name.clone());
@@ -954,7 +971,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         }
     }
     cancelled(shared)?;
-    lock(&capture).start().map_err(|e| capture_failure(e.code()))?;
+    lock(&capture).start().map_err(|error| capture_failure(error.code()))?;
     {
         let mut state = lock(&shared.state);
         cancelled(shared)?;
@@ -962,16 +979,16 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         state.pending = false;
         state.state = "ready";
     }
-    let check_binding = || -> Result<(), String> {
+    let check_binding = || -> error::Result<()> {
         if route.bind(source, false)? != sink {
-            return Err("vc_sink_changed".into());
+            return Err(Code::VcSinkChanged.into());
         }
         Ok(())
     };
     loop {
         cancelled(shared)?;
         if worker.exited() {
-            return Err("vc_worker_eof".into());
+            return Err(Code::VcWorkerEof.into());
         }
         check_binding()?;
         let block = {
@@ -993,16 +1010,16 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         let end_ns = info.get("end_ns").and_then(Value::as_i64).unwrap_or(0);
         let start_ns = info.get("start_ns").and_then(Value::as_i64).unwrap_or(0);
         let deadline = Deadline { token: &shared.token, end_ns, max_age_ns: route.max_age_ns() };
-        let fresh = || -> Result<(), ProtocolError> {
-            deadline.fresh().map_err(ProtocolError)?;
-            check_binding().map_err(ProtocolError)
+        let fresh = || -> error::Result<()> {
+            deadline.fresh()?;
+            check_binding()
         };
-        fresh().map_err(|e| e.0)?;
+        fresh()?;
         let sent_at = monotonic_ns() as i64;
         let mut wire_info = info.clone();
         wire_info.remove("pcm_bytes");
-        worker.send(p::encode_packet(&wire_info, &pcm).map_err(|e| e.0)?).map_err(|e| e.0)?;
-        let (result, converted) = worker.read(Duration::from_secs(1), &mut || fresh()).map_err(|e| e.0)?;
+        worker.send(p::encode_packet(&wire_info, &pcm)?)?;
+        let (result, converted) = worker.read(Duration::from_secs(1), &mut || fresh())?;
         {
             let mut state = lock(&shared.state);
             state.rounds.push_back(monotonic_ns() as i64 - sent_at);
@@ -1010,13 +1027,13 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
                 state.rounds.pop_front();
             }
         }
-        let converted_state = p::require_output(&result, &converted, &info, &pcm, monotonic_ns() as i64, route.max_age_ns(), shared.block()).map_err(|e| e.0)?;
-        fresh().map_err(|e| e.0)?;
+        let converted_state = p::require_output(&result, &converted, &info, &pcm, monotonic_ns() as i64, route.max_age_ns(), shared.block())?;
+        fresh()?;
         let audible = audible(shared, converted, speech);
         output.write(&audible, &deadline).map_err(code_of)?;
         // Queue only, after the main write: the same block, no added wait.
         offer_monitor(shared, &audible, start_ns);
-        fresh().map_err(|e| e.0)?;
+        fresh()?;
         let mut state = lock(&shared.state);
         cancelled(shared)?;
         if converted_state == "converted" {
@@ -1030,6 +1047,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
 #[cfg(test)]
 mod tests {
     use super::{late_window, rvc_options, without_verbatim_prefix, PART};
+    use crate::code::Code as Own;
     use crate::protocol::Block;
 
     #[test]
@@ -1076,11 +1094,11 @@ mod tests {
         fn input_blocks(&self) -> usize {
             8
         }
-        fn bind(&self, _: &astarot_audio_routing::graph::Endpoint, _: bool) -> Result<astarot_audio_routing::graph::Endpoint, String> {
-            Err("vc_output_missing".into())
+        fn bind(&self, _: &astarot_audio_routing::graph::Endpoint, _: bool) -> astarot_audio_routing::Result<astarot_audio_routing::graph::Endpoint> {
+            Err(astarot_audio_routing::Code::VcOutputMissing.into())
         }
-        fn output(&self, _: &astarot_audio_routing::graph::Endpoint) -> Result<Box<dyn astarot_audio_routing::router::Output>, String> {
-            Err("vc_output_missing".into())
+        fn output(&self, _: &astarot_audio_routing::graph::Endpoint) -> astarot_audio_routing::Result<Box<dyn astarot_audio_routing::router::Output>> {
+            Err(astarot_audio_routing::Code::VcOutputMissing.into())
         }
         fn capture(&self, _: &astarot_audio_routing::graph::Endpoint, _: astarot_audio_routing::windows_route::CaptureCallbacks) -> Box<dyn astarot_audio_routing::windows_route::Capture> {
             unreachable!("a session without a sink captures nothing")
@@ -1217,20 +1235,20 @@ mod tests {
             (Error::new(Code::AsrCaptureStalled), "vc_worker_failed"),
             (Error::reported_speech("request_timeout"), "vc_worker_failed"),
         ] {
-            assert_eq!(super::code_of(error.clone()), shown, "{error}");
+            assert_eq!(super::code_of(error.clone()).code(), shown, "{error}");
         }
     }
 
     #[test]
     fn a_capture_failure_is_shown_by_the_captures_own_code_as_python_showed_it() {
         // `_capture_failed` over `capture_error_code` (decision 3 of #733).
-        assert_eq!(super::capture_failure("asr_capture_start_timeout"), "asr_capture_start_timeout");
-        assert_eq!(super::capture_failure("asr_capture_stream_create_failed"), "asr_capture_stream_create_failed");
-        assert_eq!(super::capture_failure("asr_capture_stalled"), "asr_capture_stalled");
-        assert_eq!(super::capture_failure("asr_capture_failed"), "vc_capture_failed");
-        assert_eq!(super::capture_failure("asr_capture_endpoint_invalid"), "vc_capture_failed");
-        assert_eq!(super::capture_failure("a driver's own words"), "vc_capture_failed");
-        assert_eq!(super::capture_failure("vc_source_changed"), "vc_source_changed");
+        assert_eq!(super::capture_failure("asr_capture_start_timeout").code(), "asr_capture_start_timeout");
+        assert_eq!(super::capture_failure("asr_capture_stream_create_failed").code(), "asr_capture_stream_create_failed");
+        assert_eq!(super::capture_failure("asr_capture_stalled").code(), "asr_capture_stalled");
+        assert_eq!(super::capture_failure("asr_capture_failed").code(), "vc_capture_failed");
+        assert_eq!(super::capture_failure("asr_capture_endpoint_invalid").code(), "vc_capture_failed");
+        assert_eq!(super::capture_failure("a driver's own words").code(), "vc_capture_failed");
+        assert_eq!(super::capture_failure("vc_source_changed").code(), "vc_source_changed");
     }
 
     #[test]
@@ -1240,7 +1258,7 @@ mod tests {
         let process = process(40);
         let source = astarot_audio_routing::graph::Endpoint { cookie: 1, serial: 2, name: "mic".into(), media_class: "Audio/Source".into() };
         process.start(source.clone()).unwrap();
-        assert_eq!(process.start(source.clone()).unwrap_err(), "vc_single_use");
+        assert_eq!(process.start(source.clone()).unwrap_err(), Own::VcSingleUse);
         // The session fails on its own (no sink); a close before that would only stop it.
         let began = std::time::Instant::now();
         while process.health().pending {
@@ -1251,12 +1269,12 @@ mod tests {
         assert_eq!((health.state.as_str(), health.error.as_deref(), health.requested, health.active), ("failed", Some("vc_output_missing"), false, false));
         assert!(process.close(std::time::Duration::from_secs(5)));
         // Stopped, it does not start again either.
-        assert_eq!(process.start(source).unwrap_err(), "vc_single_use");
+        assert_eq!(process.start(source).unwrap_err(), Own::VcSingleUse);
         let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), "rvc", std::sync::Arc::new(Unbound), None, Some(Block::default()));
         let began = std::time::Instant::now();
         stopped.stop();
         assert!(began.elapsed() < std::time::Duration::from_millis(100), "stop waits for nothing");
-        assert_eq!(stopped.start(astarot_audio_routing::graph::Endpoint { cookie: 1, serial: 2, name: "mic".into(), media_class: "Audio/Source".into() }).unwrap_err(), "vc_single_use");
+        assert_eq!(stopped.start(astarot_audio_routing::graph::Endpoint { cookie: 1, serial: 2, name: "mic".into(), media_class: "Audio/Source".into() }).unwrap_err(), Own::VcSingleUse);
     }
 
     #[test]
@@ -1300,7 +1318,7 @@ mod tests {
             serde_json::json!([]),
         ];
         for options in refused {
-            assert_eq!(rvc_options(&options).unwrap_err(), "vc_options_invalid", "{options}");
+            assert_eq!(rvc_options(&options).unwrap_err(), Own::VcOptionsInvalid, "{options}");
         }
         let mut indexed = with("index", serde_json::json!("/v.INDEX"));
         indexed["index_rate"] = serde_json::json!(0.75);
@@ -1320,7 +1338,7 @@ mod tests {
             serde_json::json!({ "engine": "rvc", "runtime": dir.join("runtime"), "model": model, "index": index, "pitch": 0, "index_rate": 0 })
         };
         let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(Unbound) };
-        let code = |result: Result<super::VcProcess, String>| result.err().unwrap_or_default();
+        let code = |result: crate::Result<super::VcProcess>| result.err().map(|error| error.code().to_owned()).unwrap_or_default();
         // No worker.
         assert_eq!(code(super::VcProcess::rvc(&options(&model, ""), &worker, None, route(), None)), "vc_engine_unavailable");
         std::fs::write(&worker, b"worker").unwrap();
@@ -1350,7 +1368,7 @@ mod tests {
         let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(Unbound) };
         let lib = dir.join("onnxruntime-directml").join("lib");
         // Asked for without the DirectML runtime: refused before the worker starts.
-        assert_eq!(super::VcProcess::rvc(&options("directml"), &worker, None, route(), None).err().as_deref(), Some("vc_directml_missing"));
+        assert_eq!(super::VcProcess::rvc(&options("directml"), &worker, None, route(), None).err().and_then(|error| error.own()), Some(Own::VcDirectmlMissing));
         // Every other device starts without it, and any start is told where it is when it is set up.
         for device in ["auto", "cuda", "cpu", "directml"] {
             assert!(super::VcProcess::rvc(&options(device), &worker, Some(&lib), route(), None).is_ok(), "{device}");
