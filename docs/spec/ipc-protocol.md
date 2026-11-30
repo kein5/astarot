@@ -246,6 +246,8 @@ When a saved folder can no longer be used, it also goes back to the default fold
 
 `/get/data/talk_ai_catalog` returns `id`, `name`, `vision`, `cloud` and `destination` for each destination. The initial choice is `openai`. The destination of OpenAI Realtime is fixed; the destination of `vllm_omni` can be changed with `/set/data/talk_ai_local_url`. Destinations are limited to the loopback and the LAN. A LAN connection over TLS takes a local IP address.
 
+`/run/check_talk_ai_local_server` checks whether the user's own server answers at the saved `talk_ai_local_url` (#1524). It opens the WebSocket as a conversation does, without a proxy, and closes it at once; it sends nothing else, so no conversation starts. Connecting and the handshake each wait at most 3 seconds. It returns `destination` (the address it checked), `answered` and `error` (a fixed code such as `talk_unreachable` or `talk_endpoint_not_found` when it did not answer, otherwise `null`). While a conversation is open or being opened, it is refused with `talk_already_running`. Nothing calls it by itself: the UI asks only when the user presses "Check connection" on the local card, and until then the card says that the address is set and not checked.
+
 The OpenAI key is registered by passing a string to `/set/data/talk_ai_auth_key`, and deleted with `null`. The get and set responses return whether a key exists as `configured`, and whether the credential store keeps it as `stored`. The key is not written to the settings file.
 
 Gemini Live (`gemini`, #1504, decided on 2026-11-29 in PR #1497 ★4) is in the catalog with `cloud: true`, `vision: true`, its fixed destination, `model` (the model the user named in `talk_ai_gemini_model`, empty until then) and `direct_client: true`: Google intends the Live API for connections from a server, and the app connects from the user's PC with the user's key (ADR-018, 4), which the card and the consent say. Its key is kept apart from OpenAI's (`/get/data/talk_ai_gemini_auth_key`, `/set/data/talk_ai_gemini_auth_key`, the same shapes, in the credential store as `TALK_AI/gemini`). A start without a model is refused with `talk_model_required`, and one without its key with `talk_key_required`. The app ships no model name. A Gemini Live conversation hears the end of the user's turn itself (`manual_turns: false`).
@@ -542,6 +544,8 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 ## おしゃべりAI
 
 `/get/data/talk_ai_catalog` は、接続先ごとに `id`、`name`、`vision`、`cloud`、`destination` を返す。初期選択は `openai`。OpenAI Realtime の送信先は固定し、`vllm_omni` の接続先は `/set/data/talk_ai_local_url` で変更できる。接続先はループバックかLANに限る。TLSを使うLAN接続にはローカルIPアドレスを指定する。
+
+`/run/check_talk_ai_local_server` は、保存した `talk_ai_local_url` で利用者のサーバーが応答するかを確かめる（#1524）。対話と同じようにプロキシを通さずにWebSocketを開き、すぐに閉じる。ほかには何も送らないので、対話は始まらない。接続とハンドシェイクは、それぞれ最大3秒待つ。確かめたアドレスを `destination`、応答したかを `answered`、応答しなかった理由を `error`（`talk_unreachable` や `talk_endpoint_not_found` などの固定コード。応答したときは `null`）で返す。対話が開いているか、開いている途中のときは `talk_already_running` で断る。自分から呼ぶものはない。画面は、利用者がローカルのカードの「接続確認」を押したときだけ問い合わせ、それまでカードはアドレスを設定済みで未確認と示す。
 
 OpenAI のキーは `/set/data/talk_ai_auth_key` に文字列を渡して登録し、`null` で削除する。取得と登録の応答はキーの有無を `configured`、資格情報ストアに保存済みかを `stored` で返す。キーは設定ファイルに書かない。
 

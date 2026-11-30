@@ -92,6 +92,8 @@ In realtime captions (speech.cpp Realtime), the server's VAD (`server_vad`) deci
 
 The sensitivity for picking up speech is `REALTIME_ASR_SETTINGS.vad_threshold`, sent as `threshold` in `turn_detection` (how confident the detection must be to judge a sound as voice, 0 to 1) (#392). When the field is absent it is not sent, and the server's default applies. Numbers from 0.05 to 0.95 with at most two decimal places are accepted; out-of-range values, numbers with more digits, strings and booleans are rejected with `realtime_settings_invalid`. Fields that were not chosen and `null` are not saved. Changing the value stops both captions, as the silence length does. The settings screen offers the default (left to the server), 0.2, 0.3, 0.4, 0.5, 0.6 and 0.7. A smaller value picks up quiet voices and the starts of speech, and a larger value picks up less noise. The VAD for microphone and game audio recording (used with cloud speech recognition) keeps the same values as Python (0.25, 160 ms padding, 768 ms silence) and does not follow this setting.
 
+Audio quieter than about -56 dBFS (an RMS of 50 over each 20 ms block, a sixth of the default microphone threshold of 300) is sent to the realtime session as silence, so the server's VAD does not open an utterance on a quiet room and the model is not given one (#1508). Louder audio, speech included, is sent as it was heard. This floor is fixed and does not follow `vad_threshold` or the microphone threshold.
+
 ### Term dictionary
 
 The term dictionary is `{"builtin": boolean, "terms": [string], "removed": [string]}` in `REALTIME_ASR_SETTINGS.vocabulary`. `removed` holds the written forms of built-in terms that the user took out, and is not saved when there are none (see "Dictionary list and editing built-in terms" below). Each entry has speech.cpp's keyword form, written `written=reading,reading` (the readings can be left out). The user's entries are limited to 100, a written form to 48 characters, and the readings to 8 per entry of up to 32 characters each. Duplicate written forms are removed without regard to case. When `builtin` is `true`, the built-in VRChat terms are added after the user's entries, for a total of up to 150 entries. For the same written form, the user's entry wins.
@@ -102,7 +104,7 @@ The saved shape is still part of the realtime caption settings, but other featur
 
 | Where it is used | What it does |
 |---|---|
-| Realtime captions | Sends the written forms and readings to the session as keywords (Haas) or a short hint (Qwen3-ASR). In the returned text, both partial and final, readings are changed to written forms, and written forms in Latin letters get the registered case |
+| Realtime captions | Sends the written forms and readings to the session as keywords (Haas) or a short hint (Qwen3-ASR). In the returned text, both partial and final, readings are changed to written forms, and written forms in Latin letters get the registered case. Returned text that is the hint read back (at least three pieces between commas and colons, at least four in five of them the hint's prefix or a term) is dropped: a partial is not shown, and a final is discarded without being sent (#1508) |
 | Cloud speech recognition (Whisper, Deepgram) | Corrects recognized text the same way when it enters message processing. The dictionary is not sent to the engine. Text from chat reading (OCR) is not corrected |
 | TTS | When the text's language is Japanese, replaces written forms that have readings with their first reading before passing the text to TTS. Applies to both the original and the translation of chat text and final microphone text. Text in other languages is not changed |
 | Translation | AI translation engines that use a system prompt (OpenAI-compatible, Gemini, Ollama, PLaMo and others) receive up to 20 written forms of the user's entries that appear in the source text, with an instruction to treat them as names. Words not in the source text and readings are not sent. The built-in VRChat terms are not passed. DeepL, Google, Papago and local translation receive nothing |
@@ -535,7 +537,7 @@ Failures and exceptions are recorded at once, as before. Slow processing also ke
 | `ASTAROT_VOICE_TRACE`, `ASTAROT_VOICE_GC_DIAGNOSTICS` | TTS timing and GC records (for diagnostics) |
 | `WAYLAND_DISPLAY`, `XDG_SESSION_TYPE`, `GDK_BACKEND` | Decide how Quick Chat and hotkeys are registered |
 | `DISPLAY` | OCR capture on X11 |
-| `ASTAROT_VR_PANEL_DIR` | A location for this process only, decided by Tauri at startup (`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`, Linux). The backend reads the pixels of the VR screen (`frame`) and of a shared window (`screen-frame`) here. Not something users set |
+| `ASTAROT_VR_PANEL_DIR` | A location for this process only, decided by Tauri at startup (`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`, Linux). The backend reads the pixels of a shared window (`screen-frame`) here. It no longer reads the VR screen's pixels (`frame`) here: from #1491 the app hands those over inside its process. Not something users set |
 | `APPIMAGE` and `WEBKIT_DISABLE_DMABUF_RENDERER=1` | Make the main window opaque in the AppImage on NVIDIA systems |
 | `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` (lower-case names first) | The HTTP proxy that traffic to the cloud speech recognition engines and the online translation providers goes through, and the destinations that bypass it. When none of the `*_proxy` variables is set, the Windows Internet settings are read. Local and LAN destinations (including LM Studio, Ollama and OpenAI-compatible servers on the LAN) do not go through the proxy (`native/net-transport/src/proxy.rs`) |
 
@@ -658,6 +660,8 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 
 発話を拾う感度は`REALTIME_ASR_SETTINGS.vad_threshold`で、`turn_detection`の`threshold`（声と判定するのに要る確からしさ、0〜1）として送る（#392）。項目がなければ送らず、サーバーの既定に任せる。0.05〜0.95の小数点以下2桁までの数を受け付け、範囲外、桁の多い数、文字列、真偽値は`realtime_settings_invalid`で拒否する。選ばなかった項目や`null`は保存しない。値を変えると、無音の長さと同じく両方の字幕を停止する。設定画面では、既定（サーバーに任せる）、0.2、0.3、0.4、0.5、0.6、0.7から選ぶ。小さくすると小さな声や出だしを拾い、大きくすると雑音を拾いにくくなる。マイクとゲーム音声の録音の VAD（クラウドの音声認識で使う）は Python と同じ値（0.25、余白160ミリ秒、無音768ミリ秒）のままで、この設定には従わない。
 
+約-56 dBFS より小さい音（20ミリ秒ごとの区切りの RMS が50未満。マイクのしきい値の既定300の6分の1）は、無音としてリアルタイムのセッションに送る。サーバーの VAD が静かな部屋の音で発話を始めることはなく、モデルにも渡らない（#1508）。話し声を含め、それより大きい音は聞こえたとおりに送る。この下限は固定で、`vad_threshold`にもマイクのしきい値にも従わない。
+
 ### 用語辞書
 
 用語辞書は`REALTIME_ASR_SETTINGS.vocabulary`の`{"builtin": 真偽値, "terms": [文字列], "removed": [文字列]}`である。`removed`は利用者が外した内蔵の用語の表記で、ないときは保存しない（下の「辞書の一覧と内蔵の用語の編集」）。1項目は speech.cpp のキーワードの形で、`表記=読み,読み`と書く（読みは省ける）。利用者の項目は100個まで、表記は48字まで、読みは1項目に8個まで、それぞれ32字までである。表記は大文字と小文字を区別せずに重複を除く。`builtin`が`true`なら内蔵のVRChat用語を利用者の項目の後ろに足し、全体を150項目までにする。同じ表記なら利用者の項目が勝つ。
@@ -668,7 +672,7 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 
 | 使う場所 | すること |
 |---|---|
-| リアルタイム字幕 | セッションに表記と読みをキーワード（Haas）か短いヒント（Qwen3-ASR）として送る。返った文は途中のものも確定したものも、読みを表記に直し、英字の表記を登録した大文字と小文字にそろえる |
+| リアルタイム字幕 | セッションに表記と読みをキーワード（Haas）か短いヒント（Qwen3-ASR）として送る。返った文は途中のものも確定したものも、読みを表記に直し、英字の表記を登録した大文字と小文字にそろえる。ヒントをそのまま書き返した文（読点やコロンで区切った3つ以上の部分の、5分の4以上がヒントの前置きか用語）は捨てる。途中のものは出さず、確定したものは送らずに破棄する（#1508） |
 | クラウドの音声認識（Whisper、Deepgram） | 認識した文がメッセージの処理に入るときに、同じように直す。エンジンには辞書を送らない。チャット読み取り（OCR）の文は直さない |
 | 読み上げ | 文の言語が日本語なら、読みのある表記を最初の読みに置き換えてから読み上げに渡す。チャットとマイクの確定文の原文と訳文のどちらにも当てる。日本語以外の文は変えない |
 | 翻訳 | システムプロンプトを使うAIの翻訳エンジン（OpenAI互換、Gemini、Ollama、PLaMo など）には、原文に出てくる利用者の項目の表記を20個まで渡し、名前として扱うように指示する。原文にない語と読みは送らない。内蔵のVRChat用語は渡さない。DeepL、Google、Papago、ローカルの翻訳には渡さない |
@@ -1117,7 +1121,7 @@ ASR/翻訳5,000ms、従来のtotal 10,000ms。
 | `ASTAROT_VOICE_TRACE`、`ASTAROT_VOICE_GC_DIAGNOSTICS` | 読み上げの時間計測とGCの記録（診断用） |
 | `WAYLAND_DISPLAY`、`XDG_SESSION_TYPE`、`GDK_BACKEND` | Quick Chatとホットキーの登録方法の判定 |
 | `DISPLAY` | X11でのOCRのキャプチャ |
-| `ASTAROT_VR_PANEL_DIR` | Tauriが起動時に決める、このプロセス専用の場所（`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`、Linux）。バックエンドはここでVR画面の画素（`frame`）と、共有されたウィンドウの画素（`screen-frame`）を読む。利用者が設定するものではない |
+| `ASTAROT_VR_PANEL_DIR` | Tauriが起動時に決める、このプロセス専用の場所（`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`、Linux）。バックエンドはここで共有されたウィンドウの画素（`screen-frame`）を読む。VR画面の画素（`frame`）は、ここではもう読まない。#1491から、アプリがプロセスの中で渡す。利用者が設定するものではない |
 | `APPIMAGE`と`WEBKIT_DISABLE_DMABUF_RENDERER=1` | NVIDIA環境のAppImageでメインウィンドウを不透明にする |
 | `HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（小文字の名前が先） | 音声認識のクラウドのエンジンと、オンラインの翻訳のプロバイダへの通信が通るHTTPのプロキシと、通さない宛先。`*_proxy`がどれもないときは、Windowsのインターネットの設定を読む。ローカルとLANの宛先（LM Studio、Ollama、LANのOpenAI互換のサーバーを含む）は通さない（`native/net-transport/src/proxy.rs`） |
 

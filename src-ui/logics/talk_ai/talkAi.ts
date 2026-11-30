@@ -138,6 +138,19 @@ export const readCatalog = (value: unknown): TalkProvider[] => Array.isArray(val
     })
     : [];
 
+// The answer of /run/check_talk_ai_local_server (#1524): the address checked, whether the server
+// answered there, and why not (a fixed code). Anything else is no answer the page can show.
+export interface CheckResult {
+    destination: string;
+    answered: boolean;
+    error: string | null;
+}
+
+export const readCheck = (value: unknown): CheckResult | null =>
+    isRecord(value) && typeof value.destination === "string" && typeof value.answered === "boolean"
+        ? { destination: value.destination, answered: value.answered, error: value.answered ? null : text(value.error) }
+        : null;
+
 // Whether the OpenAI key is set, and whether the system's credential store keeps it (otherwise
 // it is held only until the app closes, ADR-013). The key itself never comes back to the UI.
 export interface TalkKey {
