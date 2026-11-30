@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { componentNamed, hooks, loadModule } from "../../../../../../logics/test/hookHarness.ts";
-import { settingTarget } from "../../../../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
+import { settingIdOf } from "../../../../../../logics/test/declaredSettings.ts";
 
 // The settings more than one page shows (SharedItems.tsx), drawn with their shared rows as stand-ins
 // that keep their props. Each row is found by the settings search under the id it looks for, says
@@ -49,7 +49,7 @@ test("each shared switch is where the settings search looks for it, says what it
     for (const [name, base, key, desc] of SWITCHES) {
         const row = s.draw(name);
         assert.equal(row.type, "switch", name);
-        assert.equal(row.props.setting_id, settingTarget("others", key), name);
+        assert.equal(row.props.setting_id, settingIdOf("others", key), name);
         assert.deepEqual([row.props.setting_id, row.props.label, row.props.desc], [key, `config_page.others.${key}.label`, desc], name);
         assert.deepEqual(row.props.variable, ok(`current${base} value`), name);
         row.props.toggleFunction();
@@ -64,7 +64,7 @@ test("the VRChat mic mute sync says why it cannot work while OSC is unavailable,
         assert.equal(row.type, "switch");
         assert.deepEqual([row.props.setting_id, row.props.label, row.props.desc, row.props.is_available, row.props.add_warnings],
             ["vrc_mic_mute_sync", "config_page.others.vrc_mic_mute_sync.label", "config_page.others.vrc_mic_mute_sync.desc", osc, warnings], String(osc));
-        assert.equal(row.props.setting_id, settingTarget("others", "vrc_mic_mute_sync"));
+        assert.equal(row.props.setting_id, settingIdOf("others", "vrc_mic_mute_sync"));
         assert.deepEqual(row.props.variable, ok("currentEnableVrcMicMuteSync value"));
         row.props.toggleFunction();
         assert.deepEqual(s.calls, [["toggleEnableVrcMicMuteSync"]]);
@@ -79,7 +79,7 @@ test("the formats of sent and received messages each edit their own parts", asyn
         assert.equal(row.type, "message-format", name);
         assert.deepEqual([row.props.setting_id, row.props.label, row.props.desc, row.props.format_id],
             [key, `config_page.others.${key}.label`, `config_page.others.${key}.desc`, format], name);
-        assert.equal(row.props.setting_id, settingTarget("others", key), name);
+        assert.equal(row.props.setting_id, settingIdOf("others", key), name);
         assert.deepEqual(row.props.variable, ok(`current${base} value`), name);
         row.props.setFunction({ parts: [] });
         assert.deepEqual(s.calls.splice(0), [[`set${base}`, { parts: [] }]], name);

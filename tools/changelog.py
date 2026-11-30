@@ -44,6 +44,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_URL = "https://github.com/kein5/astarot"
+# The last line of every release's notes (docs/release-notes/README.md). SignPath Foundation asks the
+# release page to name its "Code signing policy".
+CODE_SIGNING_LINE = ("Which release files are submitted for code signing, and who approves each signing, is in the "
+                     "[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing).")
 TEMPLATE = Path(__file__).resolve().with_name("changelog_commits.tera")
 AREAS_FILE = Path(__file__).resolve().with_name("changelog_areas.toml")
 TEMPLATE_CHECKLIST = ROOT / "docs" / "release-draft-template.md"
@@ -519,7 +523,7 @@ def notes_scaffold(version, date, previous, entries, *, repo_url=REPO_URL):
     ]
     lines += notes_pull_requests(entries, previous)
     link = f"{repo_url}/blob/main/CHANGELOG.md#{changelog_anchor(version, date)}"
-    lines += [f"All changes are in [CHANGELOG.md]({link}).", ""]
+    lines += [f"All changes are in [CHANGELOG.md]({link}).", "", CODE_SIGNING_LINE, ""]
     return "\n".join(lines)
 
 

@@ -57,6 +57,7 @@ Collect replaced implementations, dependency updates, development infrastructure
 - Technical terms are fine as they are.
 - End each item with the pull request number (for example `(#341)`). It is the number of the pull request that brought in the change, not the issue number.
 - At the end of the section, put a link to this version's section of `CHANGELOG.md`.
+- End the notes, of a beta too, with the line `Which release files are submitted for code signing, and who approves each signing, is in the [Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing).`
 
 ## Starting from the scaffold
 
@@ -64,7 +65,7 @@ Running `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`) 
 
 Under "🔧 Internal changes", the scaffold lists the pull requests merged after the previous stable release's tag, with their numbers. It reads the same commits as `python tools/changelog.py print`, and its categories are the same as in `CHANGELOG.md`. Each pull request goes into one of three groups, following the category of its most user-facing commit: changes that alter compatibility, user-facing changes and internal-only changes. Rewrite the pull requests that matter to users as a heading and a paragraph and move them to the sections above, and rewrite the rest as one short line each. A commit that came in without a pull request carries its short hash in place of a pull request number.
 
-At the end is a link to this version's section of `CHANGELOG.md`. If the section has not been written yet, the link uses the date the scaffold was made, so check the date after `write`. If a file with the same name already exists, the tool stops without overwriting it, to protect what was written by hand. No scaffold is made for a beta.
+At the end are a link to this version's section of `CHANGELOG.md` and the line for the Code signing policy. If the section has not been written yet, the link uses the date the scaffold was made, so check the date after `write`. If a file with the same name already exists, the tool stops without overwriting it, to protect what was written by hand. No scaffold is made for a beta.
 
 ## Things to watch when writing
 
@@ -76,7 +77,7 @@ At the end is a link to this version's section of `CHANGELOG.md`. If the section
 
 ## How this relates to the release draft
 
-The body of the draft that "Prepare verified ASTAROT release draft" creates is the skeleton from `tools/changelog.py` (Highlights, Upgrade Notes, Known Issues and the list of changes), with the English part of the release draft checklist in a comment. Before publishing, replace the body with the whole notes file in this format. The steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases) and [ASTAROT release candidates and release drafts](../voice-stack/release-candidates.md).
+The body of the draft that "Release: verified draft" creates is the skeleton from `tools/changelog.py` (Highlights, Upgrade Notes, Known Issues and the list of changes), with the English part of the release draft checklist in a comment. Before publishing, replace the body with the whole notes file in this format. The steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases) and [ASTAROT release candidates and release drafts](../voice-stack/release-candidates.md).
 
 ---
 
@@ -137,6 +138,7 @@ In ASTAROT 0.7.0, (the biggest change). (What users can do with it.)
 - 専門用語のままで構いません。
 - 各項目の末尾に PR の番号を付けます（例：`(#341)`）。Issue の番号ではなく、変更を入れた PR の番号です。
 - 節の最後に、`CHANGELOG.md` のこの版の節へのリンクを置きます。
+- ノートの最後は、ベータ版も含めて、`Which release files are submitted for code signing, and who approves each signing, is in the [Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing).` の1行で終えます。
 
 ## 雛形から書き始める
 
@@ -144,7 +146,7 @@ In ASTAROT 0.7.0, (the biggest change). (What users can do with it.)
 
 「🔧 Internal changes」には前の正式版のタグのあとにマージしたPRを番号付きで並べます。もとにするコミットは`python tools/changelog.py print`と同じで、分類も`CHANGELOG.md`と同じです。各PRは含むコミットのうち最も利用者に近いものの分類に従って、互換性が変わるもの、利用者に関係のあるもの、内部だけのものの3つに分かれます。利用者に関係のあるPRは見出しと段落に書き直して上の節へ移し、残りは短い1行に書き直します。PRを通らずに入ったコミットには、PRの番号の代わりに短いハッシュが付きます。
 
-末尾には`CHANGELOG.md`のこの版の節へのリンクがあります。節をまだ書いていないときは雛形を作った日の日付でリンクを作るので、`write`のあとで日付を確かめます。同じ名前のファイルがすでにあるときは、手で書いた内容を守るために上書きせずに止まります。ベータ版の雛形は作りません。
+末尾には`CHANGELOG.md`のこの版の節へのリンクと、Code signing policyの1行があります。節をまだ書いていないときは雛形を作った日の日付でリンクを作るので、`write`のあとで日付を確かめます。同じ名前のファイルがすでにあるときは、手で書いた内容を守るために上書きせずに止まります。ベータ版の雛形は作りません。
 
 ## 書くときの注意
 
@@ -156,4 +158,4 @@ In ASTAROT 0.7.0, (the biggest change). (What users can do with it.)
 
 ## リリースの下書きとの関係
 
-「Prepare verified ASTAROT release draft」が作る下書きの本文は、`tools/changelog.py` の骨組み（Highlights、Upgrade Notes、Known Issues と変更の一覧）です。コメントの中に、リリースの下書きの確認事項の英語の部分も入ります。公開する前に、本文をこの書式のノートのファイル全体に差し替えます。手順は [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases) と [配布候補とリリース下書き](../voice-stack/release-candidates.md) にあります。
+「Release: verified draft」が作る下書きの本文は、`tools/changelog.py` の骨組み（Highlights、Upgrade Notes、Known Issues と変更の一覧）です。コメントの中に、リリースの下書きの確認事項の英語の部分も入ります。公開する前に、本文をこの書式のノートのファイル全体に差し替えます。手順は [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases) と [配布候補とリリース下書き](../voice-stack/release-candidates.md) にあります。

@@ -10,6 +10,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
 import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
+import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 
 const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;
 
@@ -80,6 +81,9 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {active && <Progress aria-label={t("vc_runtime.progress")}
             value={job.total_bytes ? job.received_bytes : job.step} max={job.total_bytes || job.steps} />}
         {job?.error_code && <p role="alert">{failure(job.error_code)}</p>}
+        {/* Fetched while the current libraries are in use: they are replaced at the next start, which
+            the readout above says; the tag and "Restart now" offer it (#1533). */}
+        {job?.phase === "restart_required" && <RestartOffer />}
         {/* Installed, but its GPU check failed: it converts on the CPU. */}
         {job?.warning_code && <p role="status">{t(`vc_runtime.warnings.${job.warning_code}`)}</p>}
         {error && <p role="alert">{failure(error)}</p>}

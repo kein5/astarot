@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test, vi } from "vitest";
-import { hooks, loadModule } from "../../../test/hookHarness.ts";
+import { hooks, loadModule, windowState } from "../../../test/hookHarness.ts";
 import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
+import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
 type Handler = (event: { payload: unknown }) => void;
@@ -49,6 +50,8 @@ interface StubState {
     minimizeFails?: boolean;
     unminimizeFails?: boolean;
     unregisterFails?: boolean;
+    // The saved phrases' experimental feature (#445).
+    savedPhrasesOn?: boolean;
     restoreFails?: boolean;
     platformFails?: boolean;
     showFails?: boolean;
@@ -93,7 +96,7 @@ async function setup() {
     const state: StubState = { ready: true, settings: false, updating: false, actions: [], notices: [],
         registered: new Map(), removed: [], writes: [], calls: [], plugin: [], events: [],
         handlers: new Set(), lostHandlers: new Set(), notRestoredHandlers: new Set(),
-        warnings: [], removals: 0, cleanups: [], disposers: [], hotkeys: { open_quick_chat: ["Ctrl", "Q"] } };
+        warnings: [], removals: 0, cleanups: [], disposers: [], hotkeys: { open_quick_chat: ["Ctrl", "Q"] }, savedPhrasesOn: true };
     // Vite's hot module replacement: what a module instance leaves for the next one.
     const hot = { data: {}, dispose: (callback: (data: unknown) => void) => state.disposers.push(callback) };
     // With a runtime (owner below) the hook runs inside a drawing; without one it runs once, outside
@@ -152,7 +155,7 @@ async function setup() {
     const imports = {
         react,
         jotai: { getDefaultStore: () => ({ get: (atom: string) => ({ data: Reflect.get(state, atom) }) }) },
-        "@store": { store, Atom_IsOpenedConfigPage: "settings", Atom_IsHotkeysPageOpen: "hotkeysPage", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
+        "@store": { ...windowState(store), Atom_IsOpenedConfigPage: "settings", Atom_IsHotkeysPageOpen: "hotkeysPage", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
             useStore_Hotkeys: () => ({ currentHotkeys: { data: state.hotkeys },
                 updateHotkeys: (value: Record<string, string[] | null>) => { state.hotkeys = value; },
                 pendingHotkeys: () => { state.events.push("pending"); } }) },
@@ -186,7 +189,9 @@ async function setup() {
         "@tauri-apps/api/core": { invoke },
         "@tauri-apps/api/event": { listen },
         "@useI18n": { useI18n: () => ({ t, i18n: { exists: (key: string) => localeAt(english, key) !== undefined } }) },
-        "../../../voice/voiceActions.ts": { voiceActions: Object.fromEntries(["stop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../useExperimentalFeature.ts": { useExperimentalFeature: (id: string) => id === "saved_phrases" && state.savedPhrasesOn },
+        "../../../voice/useVoiceControls.ts": { voiceControls: Object.fromEntries(["pressStop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../../talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn"].map(name => [name, () => state.actions.push(`talk_ai:${name}`)])) },
         [HOT_DEPENDENCY]: hot,
     };
     // Each load runs the module's top level again: a new instance, as hot module replacement makes.
@@ -431,7 +436,8 @@ async function owner(platform = "native") {
     const useHotkeys = await subject.importHook();
     let latest: ReturnType<typeof useHotkeys> | undefined;
     const { GlobalHotKeyController } = await loadModule<typeof import("../../../../views/app/_app_controllers/GlobalHotKeyController.tsx")>(new URL("../../../../views/app/_app_controllers/GlobalHotKeyController.tsx", import.meta.url), runtime, {
-        "@logics_configs": { useHotkeys: () => { latest = useHotkeys(); return latest; } },
+        "@logics_configs": { useHotkeys: () => { latest = useHotkeys(); return latest; },
+            useExperimentalFeature: (id: string) => id === "saved_phrases" && subject.state.savedPhrasesOn === true },
         "@logics_common": {
             useIsBackendReady: () => ({ currentIsBackendReady: { data: subject.state.ready } }),
             useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: subject.state.updating } }),
@@ -760,7 +766,78 @@ test("the voice hotkeys press the controls the main window published", async () 
         for (const callback of state.handlers) callback({ payload: { id } });
         await flush();
     }
-    assert.deepEqual(state.actions, ["stop", "toggleMute", "toggleTts", "toggleRvc"]);
+    assert.deepEqual(state.actions, ["pressStop", "toggleMute", "toggleTts", "toggleRvc"]);
+});
+
+// #1501: Talk AI's hotkeys act on the open conversation through the session's handlers; none starts one.
+test("Talk AI's hotkeys end the conversation, stop the answer and end the turn", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"] };
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    await flush();
+    const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+    assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]);
+    for (const id of ["talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_stop"]) {
+        for (const callback of state.handlers) callback({ payload: { id } });
+        await flush();
+    }
+    assert.deepEqual(state.actions, ["talk_ai:interrupt", "talk_ai:endTurn", "talk_ai:stop"]);
+});
+
+// #445: a saved phrase's key asks the main window's sender for its slot; an unknown action does not.
+test("a saved phrase's hotkey sends that slot's phrase through the main window's sender", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { saved_phrase_1: ["Ctrl", "Alt", "1"], saved_phrase_8: ["Ctrl", "Alt", "8"] };
+    const sent: string[] = [];
+    savedPhraseActions.send = id => { sent.push(id); return true; };
+    try {
+        const hook = await subject.load();
+        await hook.registerShortcuts();
+        await flush();
+        const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+        assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["saved_phrase_1", "saved_phrase_8"]);
+        for (const id of ["saved_phrase_8", "saved_phrase_1", "saved_phrase_9"]) subject.press(id);
+        await flush();
+        assert.deepEqual(sent, ["saved_phrase_8", "saved_phrase_1"]);
+        assert.deepEqual(state.actions, []);
+    } finally {
+        savedPhraseActions.send = null;
+    }
+});
+
+test("while the saved phrases are off, their keys are not bound and send nothing", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.savedPhrasesOn = false;
+    state.hotkeys = { stop_voice: ["Ctrl", "1"], saved_phrase_1: ["Ctrl", "Alt", "1"] };
+    const sent: string[] = [];
+    savedPhraseActions.send = id => { sent.push(id); return true; };
+    try {
+        const hook = await subject.load();
+        await hook.registerShortcuts();
+        await flush();
+        const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+        assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["stop_voice"]);
+        subject.press("saved_phrase_1");
+        await flush();
+        assert.deepEqual(sent, []);
+    } finally {
+        savedPhraseActions.send = null;
+    }
+});
+
+test("a saved phrase's key taken elsewhere is named by its slot in the notice", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { stop_voice: ["Ctrl", "1"] };
+    const hook = await subject.load();
+    assert.equal(await hook.setHotkeys({ saved_phrase_3: ["Ctrl", "1"] }), false);
+    assert.deepEqual(state.notices, [[
+        "config_page.hotkeys.error_in_use(action_name=config_page.saved_phrases.hotkey_action(number=3), hotkey=Ctrl + 1)"]]);
+    assert.deepEqual(state.writes, []);
 });
 
 test("a portal that goes away is said and the keys are bound again once; a second loss soon after is left to the user", async () => {

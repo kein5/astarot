@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { atom, useAtom } from "jotai";
+import { createDomainStore } from "../../../logics/state/createDomainStore.ts";
 import { useI18n } from "@useI18n";
 import { useOthers } from "@logics_configs";
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
@@ -21,12 +21,12 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot
 //
 // Put away for this run, outside the component: changing the UI language draws the main page
 // again (App.tsx), and a notice put away must not open again then (#563).
-const laterAtom = atom(false);
+const notice = createDomainStore("telemetryNotice", { later: false });
 
 export const TelemetryNoticeController = () => {
     const { t } = useI18n();
     const { currentTelemetryNotice, setTelemetryNotice, getTelemetry } = useOthers();
-    const [later, setLater] = useAtom(laterAtom);
+    const later = notice.useValue("later"), setLater = notice.setters.later;
     const pending = !later && currentTelemetryNotice.state === "ok" && currentTelemetryNotice.data?.pending === true;
     const { dialog } = useConsentDialog(pending);
     const [answered, setAnswered] = useState(false);

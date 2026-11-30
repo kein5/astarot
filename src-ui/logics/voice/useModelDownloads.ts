@@ -1,8 +1,7 @@
-import { atom, useAtom, useStore } from "jotai";
-import { useCallback, useRef } from "react";
-import { useStdoutToPython } from "@useStdoutToPython";
-import { acceptObservation, resetObservations, sameSnapshot } from "../common/polledState.ts";
+import { sendCommand } from "../common/ipcClient.ts";
+import { sameSnapshot } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
+import { createDomainStore } from "../state/createDomainStore.ts";
 import type { CatalogEntry, UserModel } from "./modelCatalog.ts";
 import type { HardwareState, ModelGuidance, ModelValidation } from "./modelHardwareAdvice.ts";
 
@@ -89,105 +88,136 @@ export interface PendingModelRequest {
     readonly job_id: unknown;
 }
 
-const catalogAtom = atom<ModelDownloadCatalog | null>(null), stateAtom = atom<ModelDownloadState>({ observation_id: "0", jobs: {} });
-const errorAtom = atom<string | null>(null), pendingAtom = atom<PendingModelRequest[] | null>(null);
-const hardwareAtom = atom<ModelDownloadHardware>({ phase: 'unknown', devices: [], observation_id: '0' });
-// The models the user registered under a name (#403): {models: [...]} as the backend sends it,
-// null until the first answer.
-const userModelsAtom = atom<UserModels | null>(null);
+// The phases of a download under way, which the state is asked for while one lasts. The catalogs'
+// pages and the download workflow read the same (#1332).
+export const ACTIVE_DOWNLOAD_PHASES: readonly string[] = ["queued", "downloading", "verifying", "cancelling"];
+export const isActiveDownload = (job: Pick<ModelDownloadJob, "phase"> | null | undefined) =>
+    ACTIVE_DOWNLOAD_PHASES.some(phase => phase === job?.phase);
+const isActive = isActiveDownload;
+
+export const modelDownloads = createDomainStore<{
+    catalog: ModelDownloadCatalog | null; state: ModelDownloadState; error: string | null; pending: PendingModelRequest[] | null;
+    hardware: ModelDownloadHardware; userModels: UserModels | null;
+}, "state" | "hardware">("modelDownloads", {
+    catalog: null, state: { observation_id: "0", jobs: {} }, error: null, pending: null,
+    hardware: { phase: "unknown", devices: [], observation_id: "0" },
+    // The models the user registered under a name (#403): {models: [...]} as the backend sends it,
+    // null until the first answer.
+    userModels: null,
+}, { observed: ["state", "hardware"] });
 
 const hasDevices = (value: ModelDownloadHardware | null | undefined): value is ModelDownloadHardware => Array.isArray(value?.devices);
 const hasModels = (value: UserModels | null | undefined): value is UserModels => Array.isArray(value?.models);
 
-export const useModelDownloads = () => {
-    const store = useStore();
-    const [catalog, setCatalog] = useAtom(catalogAtom), [state] = useAtom(stateAtom);
-    const [error, setError] = useAtom(errorAtom), [pending, setPending] = useAtom(pendingAtom);
-    const [hardware] = useAtom(hardwareAtom);
-    const [userModels] = useAtom(userModelsAtom);
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const transport = useRef(asyncStdoutToPython);
-    transport.current = asyncStdoutToPython;
-    const updateCatalog = useCallback((value: ModelDownloadCatalog | null) => setCatalog(value), [setCatalog]);
-    const updateHardware = useCallback((value: ModelDownloadHardware | null | undefined) => {
-        if (!hasDevices(value) || !acceptObservation(store, hardwareAtom, value)) return;
-        store.set(hardwareAtom, previous => sameSnapshot(previous, value) ? previous : value);
-    }, [store]);
-    const updateState = useCallback((value: ModelDownloadState | null | undefined) => {
-        if (!value?.jobs || !acceptObservation(store, stateAtom, value)) return false;
-        store.set(stateAtom, previous => sameSnapshot(previous, value) ? previous : value);
-        return true;
-    }, [store]);
-    const settle = useCallback((endpoint: string) => {
-        setPending(previous => {
-            if (!previous?.some(request => request.endpoint === endpoint)) return previous;
-            const remaining = previous?.filter(request => request.endpoint !== endpoint);
-            return remaining?.length ? remaining : null;
-        });
-    }, [setPending]);
-    const acknowledge = useCallback((value: ModelDownloadState | null | undefined, endpoint: string) => {
-        // A poll can overtake the command response; it must not roll back state.
-        updateState(value);
-        settle(endpoint);
-        setError(previous => previous === "request_unconfirmed" ? null : previous);
-    }, [updateState, settle, setError]);
-    const updateUserModels = useCallback((value: UserModels | null | undefined) => {
-        if (hasModels(value)) store.set(userModelsAtom, value);
-    }, [store]);
-    // The answer to a registration, a removal or a switch: the list as it is now.
-    const acknowledgeUserModels = useCallback((value: UserModels | null | undefined, endpoint: string) => {
-        updateUserModels(value);
-        settle(endpoint);
-        setError(previous => previous === "request_unconfirmed" ? null : previous);
-    }, [updateUserModels, settle, setError]);
-    const updateError = useCallback((value: string | null, endpoint = "") => {
-        setError(value); settle(endpoint);
-        if (value && endpoint.includes("model_download_hardware"))
-            store.set(hardwareAtom, previous => ({ ...previous, phase: "failed", error_code: value }));
-    }, [store, setError, settle]);
-    // No reply in time (#431): say so, and release every command, Apply included (#563), so the
-    // buttons work again; the state poll shows what each one did. An Apply may still be
-    // verifying then: a start or another Apply sent meanwhile is refused by the core
-    // (download_busy), and its Cancel is still allowed.
-    const expireUnconfirmed = useCallback(() => {
-        setError("request_unconfirmed");
-        setPending(null);
-    }, [setError, setPending]);
-    const backendStopped = useCallback(() => {
-        updateError("backend_unavailable");
-        store.set(pendingAtom, null);
-        store.set(stateAtom, value => ({ ...value, jobs: Object.fromEntries(Object.entries(value.jobs).map(([id, job]) =>
-            [id, ["queued", "downloading", "verifying", "cancelling"].some(phase => phase === job.phase)
-                ? { ...job, phase: "failed", error_code: "backend_unavailable" } : job])) }));
-        store.set(hardwareAtom, value => value.phase === "probing" ? { ...value, phase: "failed", error_code: "backend_unavailable" } : value);
-    }, [store, updateError]);
-    const reset = useCallback(() => {
-        resetObservations(store, [stateAtom, hardwareAtom]);
-        store.set(catalogAtom, null); store.set(stateAtom, { observation_id: "0", jobs: {} });
-        store.set(userModelsAtom, null);
-        store.set(errorAtom, null); store.set(pendingAtom, null);
-        store.set(hardwareAtom, { phase: 'unknown', devices: [], observation_id: '0' });
-    }, [store]);
-    const send = useCallback(async (endpoint: string, data?: ModelDownloadRequestData): Promise<void> => {
-        const isHardware = endpoint.includes('model_download_hardware');
-        let request: PendingModelRequest | undefined;
-        if (endpoint.startsWith("/run/") && !isHardware) {
-            const pending = store.get(pendingAtom);
-            // Every /run/ command but the hardware probe names its model (data.id).
-            if (pending && !(endpoint === "/run/cancel_model_download" && pending.every(item =>
-                item.endpoint === "/run/apply_model_download" && item.id === data?.id && item.job_id === data?.job_id))) return;
-            request = { endpoint, id: data?.id, job_id: data?.job_id };
-            setError(null); setPending([...(pending ?? []), request]);
-        }
-        if (isHardware && endpoint.startsWith('/run/')) store.set(hardwareAtom, { ...store.get(hardwareAtom), phase: 'probing' });
-        if (!await transport.current(endpoint, data)) {
-            if (isHardware) store.set(hardwareAtom, { ...store.get(hardwareAtom), phase: 'failed', error_code: 'backend_unavailable' });
-            else if (!request || store.get(pendingAtom)?.includes(request)) updateError("backend_unavailable", endpoint);
-        }
-    }, [store, setPending, setError, updateError]);
-    const ensureHardware = useCallback(() => {
-        if (store.get(hardwareAtom).phase === 'unknown') send('/run/refresh_model_download_hardware', {});
-    }, [store, send]);
-    return { catalog, state, hardware, error, pending, userModels, send, ensureHardware, updateHardware, updateCatalog, updateState,
-        acknowledge, updateUserModels, acknowledgeUserModels, updateError, expireUnconfirmed, reset, backendStopped };
+const updateCatalog = (value: ModelDownloadCatalog | null) => modelDownloads.set("catalog", value);
+const updateHardware = (value: ModelDownloadHardware | null | undefined) => {
+    if (!hasDevices(value) || !modelDownloads.accept("hardware", value)) return;
+    modelDownloads.set("hardware", previous => sameSnapshot(previous, value) ? previous : value);
 };
+const updateState = (value: ModelDownloadState | null | undefined) => {
+    if (!value?.jobs || !modelDownloads.accept("state", value)) return false;
+    modelDownloads.set("state", previous => sameSnapshot(previous, value) ? previous : value);
+    return true;
+};
+const settle = (endpoint: string) => {
+    modelDownloads.set("pending", previous => {
+        if (!previous?.some(request => request.endpoint === endpoint)) return previous;
+        const remaining = previous?.filter(request => request.endpoint !== endpoint);
+        return remaining?.length ? remaining : null;
+    });
+};
+const acknowledge = (value: ModelDownloadState | null | undefined, endpoint: string) => {
+    // A poll can overtake the command response; it must not roll back state.
+    updateState(value);
+    settle(endpoint);
+    modelDownloads.set("error", previous => previous === "request_unconfirmed" ? null : previous);
+};
+const updateUserModels = (value: UserModels | null | undefined) => {
+    if (hasModels(value)) modelDownloads.set("userModels", value);
+};
+// The answer to a registration, a removal or a switch: the list as it is now.
+const acknowledgeUserModels = (value: UserModels | null | undefined, endpoint: string) => {
+    updateUserModels(value);
+    settle(endpoint);
+    modelDownloads.set("error", previous => previous === "request_unconfirmed" ? null : previous);
+};
+export const updateError = (value: string | null, endpoint = "") => {
+    modelDownloads.set("error", value); settle(endpoint);
+    if (value && endpoint.includes("model_download_hardware"))
+        modelDownloads.set("hardware", previous => ({ ...previous, phase: "failed", error_code: value }));
+};
+// No reply in time (#431): say so, and release every command, Apply included (#563), so the
+// buttons work again; the state poll shows what each one did. An Apply may still be
+// verifying then: a start or another Apply sent meanwhile is refused by the core
+// (download_busy), and its Cancel is still allowed.
+const expireUnconfirmed = () => {
+    modelDownloads.set("error", "request_unconfirmed");
+    modelDownloads.set("pending", null);
+};
+const backendStopped = () => {
+    updateError("backend_unavailable");
+    modelDownloads.set("pending", null);
+    modelDownloads.set("state", value => ({ ...value, jobs: Object.fromEntries(Object.entries(value.jobs).map(([id, job]) =>
+        [id, isActive(job) ? { ...job, phase: "failed", error_code: "backend_unavailable" } : job])) }));
+    modelDownloads.set("hardware", value => value.phase === "probing" ? { ...value, phase: "failed", error_code: "backend_unavailable" } : value);
+};
+const reset = () => modelDownloads.reset();
+export const send = async (endpoint: string, data?: ModelDownloadRequestData): Promise<void> => {
+    const isHardware = endpoint.includes("model_download_hardware");
+    let request: PendingModelRequest | undefined;
+    if (endpoint.startsWith("/run/") && !isHardware) {
+        const pending = modelDownloads.get("pending");
+        // Every /run/ command but the hardware probe names its model (data.id).
+        if (pending && !(endpoint === "/run/cancel_model_download" && pending.every(item =>
+            item.endpoint === "/run/apply_model_download" && item.id === data?.id && item.job_id === data?.job_id))) return;
+        request = { endpoint, id: data?.id, job_id: data?.job_id };
+        modelDownloads.set("error", null); modelDownloads.set("pending", [...(pending ?? []), request]);
+    }
+    if (isHardware && endpoint.startsWith("/run/")) modelDownloads.set("hardware", { ...modelDownloads.get("hardware"), phase: "probing" });
+    if (!await sendCommand(endpoint, data)) {
+        if (isHardware) modelDownloads.set("hardware", { ...modelDownloads.get("hardware"), phase: "failed", error_code: "backend_unavailable" });
+        else if (!request || modelDownloads.get("pending")?.includes(request)) updateError("backend_unavailable", endpoint);
+    }
+};
+const ensureHardware = () => {
+    if (modelDownloads.get("hardware").phase === "unknown") void send("/run/refresh_model_download_hardware", {});
+};
+// The core has started: the catalog, the downloads and the user's models are asked for again.
+const ready = () => {
+    reset();
+    void send("/get/data/model_download_catalog");
+    void send("/get/data/model_download_state");
+    void send("/get/data/user_models");
+};
+
+modelDownloads.receive({
+    "/get/data/model_download_catalog": updateCatalog,
+    "/get/data/model_download_hardware": updateHardware,
+    "/run/refresh_model_download_hardware": updateHardware,
+    "/get/data/model_download_state": updateState,
+    "/run/start_model_download": acknowledge,
+    // A model already on the PC, checked instead of downloaded (#1263).
+    "/run/check_model_download": acknowledge,
+    "/run/cancel_model_download": acknowledge,
+    "/run/apply_model_download": acknowledge,
+    // Models the user registers under a name (#403).
+    "/get/data/user_models": updateUserModels,
+    "/run/register_user_model": acknowledgeUserModels,
+    "/run/remove_user_model": acknowledgeUserModels,
+    "/run/apply_user_model": acknowledgeUserModels,
+});
+modelDownloads.lifecycle({ backendStopped, backendReady: ready });
+// The hardware while it is probed, the downloads while one is asked for or under way, and the
+// commands' answers, given up after 10 s without one (expireUnconfirmed).
+modelDownloads.poll({ every: 500, fields: ["hardware"], busy: () => modelDownloads.get("hardware").phase === "probing",
+    ask: () => send("/get/data/model_download_hardware") });
+modelDownloads.poll({ every: 750, fields: ["pending", "state"], ask: () => send("/get/data/model_download_state"),
+    busy: () => !!modelDownloads.get("pending") || Object.values(modelDownloads.get("state").jobs).some(isActive) });
+modelDownloads.poll({ after: 10000, fields: ["pending"], busy: () => !!modelDownloads.get("pending"), ask: expireUnconfirmed });
+
+export const useModelDownloads = () => ({
+    catalog: modelDownloads.useValue("catalog"), state: modelDownloads.useValue("state"), hardware: modelDownloads.useValue("hardware"),
+    error: modelDownloads.useValue("error"), pending: modelDownloads.useValue("pending"), userModels: modelDownloads.useValue("userModels"),
+    send, ensureHardware, updateHardware, updateCatalog, updateState, acknowledge, updateUserModels, acknowledgeUserModels, updateError,
+    expireUnconfirmed, reset, backendStopped,
+});

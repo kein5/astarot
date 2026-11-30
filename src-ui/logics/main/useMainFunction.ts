@@ -1,7 +1,13 @@
-import { store } from "@store";
+import { getDefaultStore } from "jotai";
+import { windowContext, sessionRegistry } from "@store";
 import type { AtomPayload, UpdateOptions } from "@store";
 
 import {
+    updateStore_ForegroundStatus,
+    updateStore_OcrCaptureStatus,
+    updateStore_TranscriptionReceiveStatus,
+    updateStore_TranscriptionSendStatus,
+    updateStore_TranslationStatus,
     useStore_TranslationStatus,
     useStore_TranscriptionSendStatus,
     useStore_TranscriptionReceiveStatus,
@@ -9,6 +15,7 @@ import {
     useStore_ForegroundStatus,
 } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
+import { registerReceivers } from "../state/domainReceivers.ts";
 
 // Why a switch changes when it is not the user pressing it: settings pause the inputs while
 // they are open and bring them back on leaving.
@@ -18,8 +25,51 @@ export interface SwitchIntent {
 
 type UpdateSwitch = (payload: AtomPayload<boolean>, options?: UpdateOptions) => void;
 
+// Each window sets windowContext.appWindow at its start, before anything can press a switch.
+const windowOf = (appWindow: typeof windowContext.appWindow) => {
+    if (!appWindow) throw new TypeError("This window's handle is not set");
+    return appWindow;
+};
+
+// Whether each main switch is on, as the core answers its enable and disable, and the window kept
+// on top, registered for the main switches (domainReceivers.ts, #1326).
+const switches = {
+    updateTranslationStatus: (enabled: boolean) => { updateStore_TranslationStatus(enabled); },
+    updateTranscriptionSendStatus: (enabled: boolean) => { updateStore_TranscriptionSendStatus(enabled); },
+    updateTranscriptionReceiveStatus: (enabled: boolean) => { updateStore_TranscriptionReceiveStatus(enabled); },
+    updateOcrCaptureStatus: (enabled: boolean) => { updateStore_OcrCaptureStatus(enabled); },
+    updateForegroundStatus: (enabled: boolean) => { updateStore_ForegroundStatus(enabled); },
+    // The saved value from /run/initialization_complete: put the window back on top.
+    restoreForeground: async (is_foreground_enabled: unknown) => {
+        if (is_foreground_enabled !== true) {
+            updateStore_ForegroundStatus(false);
+            return;
+        }
+        try {
+            await windowOf(windowContext.appWindow).setAlwaysOnTop(true);
+            updateStore_ForegroundStatus(true);
+        } catch (e) {
+            updateStore_ForegroundStatus(false);
+            console.error(e);
+        }
+    },
+};
+registerReceivers(getDefaultStore(), "mainFunction", {
+    "/get/data/foreground": switches.restoreForeground,
+    "/set/enable/foreground": switches.updateForegroundStatus,
+    "/set/disable/foreground": switches.updateForegroundStatus,
+    "/set/enable/translation": switches.updateTranslationStatus,
+    "/set/disable/translation": switches.updateTranslationStatus,
+    "/set/enable/transcription_send": switches.updateTranscriptionSendStatus,
+    "/set/disable/transcription_send": switches.updateTranscriptionSendStatus,
+    "/set/enable/transcription_receive": switches.updateTranscriptionReceiveStatus,
+    "/set/disable/transcription_receive": switches.updateTranscriptionReceiveStatus,
+    "/set/enable/ocr_capture": switches.updateOcrCaptureStatus,
+    "/set/disable/ocr_capture": switches.updateOcrCaptureStatus,
+});
+
 export const useMainFunction = () => {
-    const appWindow = store.appWindow;
+    const appWindow = windowContext.appWindow;
 
     const {
         currentTranslationStatus,
@@ -49,18 +99,14 @@ export const useMainFunction = () => {
 
     const { asyncStdoutToPython } = useStdoutToPython();
 
-    // Each window sets store.appWindow at its start, before anything can press a switch.
-    const windowToChange = () => {
-        if (!appWindow) throw new TypeError("This window's handle is not set");
-        return appWindow;
-    };
+    const windowToChange = () => windowOf(appWindow);
 
     const createTogglePair = (pendingFn: () => void, updateFn: UpdateSwitch, endpointName: string) => {
         // intent says why, when it is not the user pressing the switch: settings
         // pause the inputs while they are open ({ reason: "settings_pause" }) and
         // bring them back on leaving ({ reason: "settings_resume" }).
         const setFn = (to_enable: boolean, intent?: SwitchIntent) => {
-            if (!store.is_vr_panel && (!store.backend_subprocess || store.backend_stopped)) return;
+            if (!windowContext.is_vr_panel && (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped)) return;
             pendingFn();
             if (to_enable) {
                 asyncStdoutToPython(`/set/enable/${endpointName}`, intent);
@@ -69,7 +115,7 @@ export const useMainFunction = () => {
             }
         };
         const toggleFn = () => {
-            if (!store.is_vr_panel && (!store.backend_subprocess || store.backend_stopped)) return;
+            if (!windowContext.is_vr_panel && (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped)) return;
             // updater は data を返す必要がある(returnしないとdataがundefinedになる)。
             // またsetFn(バックエンドへの送信という副作用)はupdater内で呼ばず、
             // dataを変更せずstateのみpendingにしてから同期的に外側で呼び出す。
@@ -116,20 +162,7 @@ export const useMainFunction = () => {
         }
     };
 
-    // The saved value from /run/initialization_complete: put the window back on top.
-    const restoreForeground = async (is_foreground_enabled: unknown) => {
-        if (is_foreground_enabled !== true) {
-            updateForegroundStatus(false);
-            return;
-        }
-        try {
-            await windowToChange().setAlwaysOnTop(true);
-            updateForegroundStatus(true);
-        } catch (e) {
-            updateForegroundStatus(false);
-            console.error(e);
-        }
-    };
+    const { restoreForeground } = switches;
 
     return {
         currentTranslationStatus,

@@ -1,4 +1,4 @@
-name: Pipeline latency on Bencher
+name: "Publish: pipeline latency on Bencher"
 # Sends the voice pipeline's times, measured by the core-integration job of voice-tests.yml, to
 # Bencher with one testbed for each OS (#738; docs/voice-stack/pipeline-latency-tracking.md).
 # develop's pushes build the history and keep its thresholds, a statistical test (t-test) on each
@@ -12,7 +12,7 @@ name: Pipeline latency on Bencher
 # variable nothing is sent.
 on:
   workflow_run:
-    workflows: ["ASTAROT voice contracts (no models)"]
+    workflows: ["CI: tests and checks"]
     types: [completed]
 permissions:
   contents: read

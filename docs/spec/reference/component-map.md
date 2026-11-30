@@ -83,7 +83,7 @@ flowchart TB
 
 ## Updating this page
 
-The names and roles on this page are edited only in `tools/component_map.toml`. After editing it, regenerate this page with `mise run component-map` (`python tools/component_map.py --write`). `check` fails while the page is out of date (`tests/devtools/test_component_map.py`). The tool also prints a warning for each Cargo package in the repository that no entry names, so that a new crate does not go missing from the map.
+The names and roles on this page are edited only in `tools/component_map.toml`. After editing it, regenerate this page with `mise run component-map` (`python tools/component_map.py --write`). `check` fails while the page is out of date (`tests/devtools/test_component_map.py`). The tool also prints a warning for each Cargo package in the repository that no entry names, so that a new crate does not go missing from the map. Every package of the Cargo workspace, with or without a code name, is on the [crate dependency page](crate-dependencies.md).
 
 ---
 
@@ -168,4 +168,4 @@ flowchart TB
 
 ## このページの更新
 
-このページの名前と役割は、`tools/component_map.toml`だけで直します。直したら、`mise run component-map`（`python tools/component_map.py --write`）でこのページを作り直します。ページが古いままだと`check`が失敗します（`tests/devtools/test_component_map.py`）。リポジトリの中のCargoのパッケージのうち、どの項目にもないものは、新しいクレートが構成図から漏れないように警告として表示します。
+このページの名前と役割は、`tools/component_map.toml`だけで直します。直したら、`mise run component-map`（`python tools/component_map.py --write`）でこのページを作り直します。ページが古いままだと`check`が失敗します（`tests/devtools/test_component_map.py`）。リポジトリの中のCargoのパッケージのうち、どの項目にもないものは、新しいクレートが構成図から漏れないように警告として表示します。コードネームの有無にかかわらず、Cargoのワークスペースのパッケージはすべて[クレートの依存](crate-dependencies.md)のページにあります。

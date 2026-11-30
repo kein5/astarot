@@ -9,10 +9,12 @@ config key:
 
 What the Rust core answers, pushes and keeps is in tools/spec_core_catalog.json,
 which native/core/tests/spec_catalog.rs writes from the core and keeps current
-(VRCT_SPEC_CATALOG_WRITE=1 cargo test --test spec_catalog in native/core). The
-checks of the config keys are read from native/core/src/config/schema.rs, and the
-UI's side (its routes and the error codes it handles) from src-ui; both with
-regular expressions. Nothing is built, imported or run.
+(VRCT_SPEC_CATALOG_WRITE=1 cargo test --test spec_catalog in native/core). The UI's
+routes are in src-ui/logics/ipc/route_manifest.json, which the UI test
+src-ui/logics/ipc/routeManifest.test.ts writes from the running route table and keeps
+current (VRCT_UI_ROUTES_WRITE=1). The checks of the config keys are read from
+native/core/src/config/schema.rs, and the error codes the UI handles from src-ui;
+both with regular expressions. Nothing is built, imported or run.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "docs" / "spec" / "reference"
 UI = ROOT / "src-ui" / "logics"
 CORE_CATALOG = ROOT / "tools" / "spec_core_catalog.json"
+UI_ROUTES = UI / "ipc" / "route_manifest.json"
 SCHEMA = ROOT / "native" / "core" / "src" / "config" / "schema.rs"
 
 HEADER = (
@@ -58,44 +61,9 @@ def core_catalog() -> dict:
 # --- IPC endpoints -------------------------------------------------------------
 
 def ui_routes() -> dict[str, str]:
-    """Endpoint -> UI handler, mirroring buildRouteMetaList() in useReceiveRoutes.ts."""
-    routes_js = (UI / "useReceiveRoutes.ts").read_text(encoding="utf-8")
-    setter_js = (UI / "configs" / "config_page_setter" / "ui_config_setter.ts").read_text(encoding="utf-8")
-    routes: dict[str, str] = {}
-    static = re.findall(r'\{\s*endpoint:\s*"([^"]+)",\s*ns:\s*\w+,\s*hook_name:\s*(?:"(\w+)"|null),\s*method_name:\s*(?:"(\w+)"|null)', routes_js)
-    for endpoint, hook, method in static:
-        routes[endpoint] = f"{hook}.{method}" if hook else "（受け取るだけ）"
-
-    def add(endpoint: str, hook: str, method: str) -> None:
-        routes.setdefault(endpoint, f"{hook}.{method}")
-
-    # One entry per `Category:`; default values may hold nested braces.
-    starts = [m.start() for m in re.finditer(r"\bCategory:", setter_js)]
-    for start, end in zip(starts, starts[1:] + [len(setter_js)]):
-        block = setter_js[start:end]
-        field = lambda key: (re.search(rf'{key}:\s*"([^"]+)"', block) or [None, None])[1]
-        base, ep, logics, ui_template = field("Base_Name"), field("base_endpoint_name"), field("logics_template_id"), field("ui_template_id")
-        category = field("Category")
-        if not (base and ep and category):
-            continue
-        hook = f"use{category}"
-        if '"from_backend"' in block:
-            add(f"/run/{ep}", hook, f"updateFromBackend{base}")
-        add(f"/get/data/{ep}", hook, f"updateFromBackend{base}")
-        if logics == "get_set_delete":
-            add(f"/delete/data/{ep}", hook, f"deleteSuccess{base}")
-        if logics not in ("get_list", "get_only"):
-            add(f"/set/data/{ep}", hook, f"setSuccess{base}")
-        if logics == "toggle_enable_disable" or ui_template == "toggle":
-            add(f"/set/enable/{ep}", hook, f"setSuccess{base}")
-            add(f"/set/disable/{ep}", hook, f"setSuccess{base}")
-        if logics == "weight_download_status":
-            add(f"/get/data/selectable_{ep}_type_dict", hook, f"updateDownloaded{base}")
-            add(f"/run/download_progress_{ep}", hook, f"updateDownloadProgress{base}")
-            add(f"/run/downloaded_{ep}", hook, f"downloaded{base}")
-            add(f"/run/pending_{ep}", hook, f"pending{base}")
-            add(f"/run/download_{ep}", hook, f"downloaded{base}")
-    return routes
+    """Endpoint -> UI receiver ("useVoice.updateStatus"), from the UI's route manifest."""
+    routes = json.loads(UI_ROUTES.read_text(encoding="utf-8"))["routes"]
+    return {endpoint: receiver or "（受け取るだけ）" for endpoint, receiver in routes.items()}
 
 
 def kind_of(endpoint: str) -> str:
@@ -141,7 +109,7 @@ def render_endpoints() -> str:
            "メッセージの形、状態コード、ロックと再試行の規則は[IPCプロトコル](../ipc-protocol.md)にある。\n",
            "列の意味:\n",
            "- 初期化前: 「待つ」は初期化が終わるまでロックされる要求（中核が約30秒まで入れ直し、解けなければ423を返す）。「可」は起動直後から受け付ける。",
-           "- UIの受信先: 200の応答を処理するUIのフック（`useReceiveRoutes.ts`の静的ルートと`ui_config_setter.ts`の定義から生成）。「—」は受信先がない。",
+           "- UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。",
            "- ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。\n",
            f"## 要求（{len(requests)}件: {summary}）\n",
            "並びは中核が経路を足した順（`controller/routes.rs`）。\n",
@@ -172,7 +140,7 @@ def render_errors() -> str:
                      "要" if entry["user_action_required"] else "", "あり" if entry["code"] in handled else ""])
 
     out = [HEADER, "# エラーコード一覧\n",
-           "中核のコードの表（`native/core/src/errors/table.rs`）から、`tools/spec_core_catalog.json`を通して生成した。"
+           "コードの表（`native/error-codes/src/codes.rs`）から、エラーの本体で答えるコードを`tools/spec_core_catalog.json`を通して一覧にした。"
            "応答の形とUIでの見せ方は[横断的な振る舞い](../cross-cutting.md#エラーの扱い)にある。\n",
            "- 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。",
            "- UIの個別処理: `_useBackendErrorHandling.ts`に専用の分岐（値の巻き戻しや翻訳した文言の表示）がある。"

@@ -13,8 +13,10 @@ use super::Core;
 use astarot_transcription::speechcpp;
 use astarot_transcription::terms::Dictionary;
 use astarot_tts::SpeechMessageEvent;
+use crate::config::{Setting, keys};
+use serde_json::Value;
 
-const SETTINGS_KEY: &str = "REALTIME_ASR_SETTINGS";
+const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// The most terms one translation's prompt lists.
 const MAX_GLOSSARY: usize = 20;
 const JAPANESE: &str = "Japanese";
@@ -22,7 +24,7 @@ const JAPANESE: &str = "Japanese";
 impl Core {
     /// The saved vocabulary, the user's terms first, then the built-in ones.
     pub(crate) fn term_dictionary(&self) -> Dictionary {
-        Dictionary::new(&speechcpp::merged_terms(&self.config().get(SETTINGS_KEY)["vocabulary"]))
+        Dictionary::new(&speechcpp::merged_terms(&self.config().read_json(SETTINGS_KEY)["vocabulary"]))
     }
 
     /// Recognised text with the dictionary's written forms (what a realtime session does to
@@ -34,7 +36,7 @@ impl Core {
     /// The user's own terms that appear in a text to translate. The built-in VRChat terms are
     /// left to the translator; they are mostly ordinary words.
     pub(crate) fn translation_glossary(&self, text: &str) -> Vec<String> {
-        let vocabulary = &self.config().get(SETTINGS_KEY)["vocabulary"];
+        let vocabulary = &self.config().read_json(SETTINGS_KEY)["vocabulary"];
         let own: Vec<String> =
             vocabulary["terms"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).map(str::to_string).collect();
         if own.is_empty() {

@@ -66,7 +66,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "../../../logics/main/languageMutations": { isLanguageMutation: () => false, rejectLanguageMutation: () => {} },
-        "../../../logics/voice/voiceActions.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
+        "../../../logics/voice/useVoiceControls.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
         ...(windowed ? {
             "../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => (place: unknown, options: unknown) => settingsWindow.push(["open", place, options]) },
             "../../../logics/common/settingsWindow.ts": { settingsHaveAWindow: () => true,
@@ -258,9 +258,9 @@ test("while the settings window is open nothing pauses, and the VR panel's reque
 });
 
 test("a VR panel window that cannot be opened is said once, and turning it off says nothing", async context => {
-    const view = await setup(context, { openFailure: "vr_panel_surface_unavailable" });
+    const view = await setup(context, { openFailure: "vr_panel_surface_timeout" });
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(view.notices, [["common_error.window.vr_panel_surface_unavailable", { category_id: "vr_panel_open_failed" }]]);
+    assert.deepEqual(view.notices, [["common_error.window.vr_panel_open_failed", { category_id: "vr_panel_open_failed" }]]);
     view.state.enabled = false;
     view.render();
     await new Promise(resolve => setImmediate(resolve));

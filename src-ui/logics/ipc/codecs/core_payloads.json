@@ -4437,6 +4437,39 @@
         "endpoint": null,
         "follow_default": true
       }
+    },
+    "/get/data/feature_readiness": {
+      "translation": {
+        "ready": false,
+        "reason": "translation_model",
+        "action": "translation"
+      },
+      "transcription_send": {
+        "ready": true
+      },
+      "transcription_receive": {
+        "ready": true
+      },
+      "ocr": {
+        "ready": false,
+        "reason": "ocr_models",
+        "action": "ocr_models"
+      },
+      "tts": {
+        "ready": false,
+        "reason": "tts_source",
+        "action": "tts",
+        "missing": [
+          "tts_source",
+          "tts_output_device",
+          "tts_model"
+        ]
+      },
+      "rvc": {
+        "ready": false,
+        "reason": "rvc_model",
+        "action": "rvc"
+      }
     }
   }
 }

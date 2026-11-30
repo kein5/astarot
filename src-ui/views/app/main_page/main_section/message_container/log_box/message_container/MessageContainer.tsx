@@ -6,10 +6,11 @@ import * as speakerStyles from "./SpeakerNames.css.ts";
 import { SpeakerNamesEditor, speakerInk, speakersText } from "./SpeakerNames.tsx";
 import { MessageSubMenuContainer } from "./message_sub_menu_container/MessageSubMenuContainer";
 import { Tooltip } from "../../../../../../common_components/tooltip/Tooltip";
-import { store } from "@store";
+import { windowContext } from "@store";
 import type { MessageActions } from "../../../../../../../logics/common/MessageActions";
 import type { SessionSpeakerNames } from "../../../../../../../logics/common/speakerNames.ts";
 import type { MessageLogContent, MessageLogRow, MessageLogText, TransliterationToken } from "../../../../../../../logics/transcription/realtimeCaptionState";
+import { sentWhileVrchatMissing } from "../../../../../../../logics/common/vrchatDelivery.ts";
 
 // The row's own fields (MessageLogRow), with what the log adds.
 type MessageContainerProps = MessageLogRow & {
@@ -28,7 +29,7 @@ const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded"
 // row goes on with the voices of the row above, so who spoke is shown there only (read aloud
 // here). `nameSpeakers`: names this row's voices; absent where nothing can be typed (VR panel).
 export const MessageContainer = memo(function MessageContainer({ id, messages, status, category, created_at, source, realtime, delivery_reason,
-    speakers, speaker_names, continues, nameSpeakers, sendMessage, updateMessageInputValue, showResendButton }: MessageContainerProps) {
+    vrchat_presence, speakers, speaker_names, continues, nameSpeakers, sendMessage, updateMessageInputValue, showResendButton }: MessageContainerProps) {
     const { t } = useI18n();
     const [is_hovered, setIsHovered] = useState(false);
     const [is_locked, setIsLocked] = useState(false);
@@ -71,6 +72,8 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     const is_realtime = source === "realtime_mic" || source === "realtime_speaker";
     // The message reached the log and the other outputs, but the chatbox is switched off.
     const is_vrchat_off = is_sent_message && status === "ok" && (realtime?.reason ?? delivery_reason) === "vrchat_off";
+    // It left while no VRChat with OSC on was found (#1515): "Sent" would read as received.
+    const is_vrchat_missing = !is_vrchat_off && sentWhileVrchatMissing({ id, messages, status, category, realtime, delivery_reason, vrchat_presence });
     const not_sent_key = NOT_SENT_REASONS.includes(realtime?.reason)
         ? `not_sent_${realtime?.reason}` : "not_sent";
     const category_text = is_realtime && is_not_sent
@@ -80,7 +83,8 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
         : is_realtime && is_pending && !is_sent_message
         ? t("main_page.message_log.processing")
         : is_sent_message
-        ? t(`main_page.message_log.${is_failed ? "send_unconfirmed" : is_pending ? "sending" : is_vrchat_off ? "sent_vrchat_off" : "sent"}`)
+        ? t(`main_page.message_log.${is_failed ? "send_unconfirmed" : is_pending ? "sending" : is_vrchat_off ? "sent_vrchat_off"
+            : is_vrchat_missing ? "sent_vrchat_not_found" : "sent"}`)
         : is_system_message
         ? t("main_page.message_log.system")
         : is_ocr_message
@@ -89,7 +93,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     // Who spoke, where the server told the voices apart: "A", or "A・B" when two share a caption,
     // with the names the user gave them.
     const speakers_text = !is_sent_message && speakers?.length ? speakersText(t, speakers, speaker_names) : null;
-    const can_name = !!speakers_text && !!nameSpeakers && !!realtime?.namespace && !store.is_vr_panel;
+    const can_name = !!speakers_text && !!nameSpeakers && !!realtime?.namespace && !windowContext.is_vr_panel;
     // Only the label takes the voice's color; the words keep the log's (#1036).
     const speaker_ink = speakers_text ? speakerInk(speakers) : undefined;
     const speaker_style = speaker_ink ? { color: speaker_ink } : undefined;
@@ -117,7 +121,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
                     {/* A row that goes on with the same voices shows only its time; who spoke is read aloud. */}
                     {!continues && <p className={clsx(styles.category, message_type_class_name, {
                         [styles.ocr_category]: is_ocr_message, [styles.failed]: is_failed,
-                        [styles.not_sent]: is_not_sent, [styles.vrchat_off]: is_vrchat_off,
+                        [styles.not_sent]: is_not_sent || is_vrchat_missing, [styles.vrchat_off]: is_vrchat_off,
                     })}>{category_text}</p>}
                     {speakers_text && continues && <span className={speakerStyles.hidden}>{speakers_text}</span>}
                     {/* What naming does is the app's tooltip, on the pointer and on keyboard focus, and the
@@ -134,7 +138,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
                         </>
                         : <p className={clsx(styles.category, message_type_class_name)} style={speaker_style}>{speakers_text}</p>)}
                     {/* The VR atlas needs static pixels while a send is pending. Its label above shows the state. */}
-                    {(is_sent_message || is_realtime) && is_pending && !store.is_vr_panel && <span className={styles.loader} aria-hidden="true"></span>}
+                    {(is_sent_message || is_realtime) && is_pending && !windowContext.is_vr_panel && <span className={styles.loader} aria-hidden="true"></span>}
                 </div>
                 {can_name && is_naming && !continues && speakers && <SpeakerNamesEditor labels={speakers} names={speaker_names}
                     onSave={names => nameSpeakers(realtime.namespace, names)} onClose={closeNaming} />}
@@ -150,7 +154,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
             </div>
             {/* VRパネルでは、レーザーの誤操作で過去のメッセージを再送しないよう出さない */}
             {/* Rendered whenever enabled so the keyboard can reach it; shown on hover or focus. */}
-            {showResendButton && is_sent_message && !store.is_vr_panel ? (
+            {showResendButton && is_sent_message && !windowContext.is_vr_panel ? (
                 <MessageSubMenuContainer
                     is_shown={is_hovered}
                     setIsHovered={lockHoverState}

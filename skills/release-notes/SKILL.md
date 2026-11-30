@@ -42,7 +42,7 @@ The structure follows the authoritative format. Only the main points are listed 
 - For each change that matters to users, make a heading of "one emoji + a short title" and write the body in paragraphs. Use a list only when you list three or more things.
 - Put `## ⚠️ When you update` and `## 🐞 Known issues` after the other items and before the internal changes. If there is nothing to write, leave out the whole section. Put what could not be checked before publishing (on real machines, with headsets and so on) under known issues.
 - Under `## 🔧 Internal changes`, make each item one short line and end it with the pull request numbers. Write the numbers as `(#1, #2)`, and combine consecutive numbers as in `#1121〜#1123`.
-- At the end of the section, a stable release puts a link to this version's section of `CHANGELOG.md`. A beta puts a note that it is not in `CHANGELOG.md` and a link to the page that compares it with the previous version's tag.
+- At the end of the section, a stable release puts a link to this version's section of `CHANGELOG.md`. A beta puts a note that it is not in `CHANGELOG.md` and a link to the page that compares it with the previous version's tag. Both then end with the Code signing policy line that the format gives.
 
 In a beta's notes, write these three things in the paragraph after the opening paragraph.
 
@@ -129,7 +129,7 @@ PRが多いときは、事実の書き出しを別のエージェントに任せ
 - 利用者に関係のある変更は、項目ごとに「絵文字1つ＋短い題」の見出しを作り、本文は段落で書きます。3つ以上を並べるときだけ箇条書きにします。
 - `## ⚠️ When you update`と`## 🐞 Known issues`はほかの項目のあと、内部の変更の前に置きます。書くことがなければ節ごと省きます。公開の前に確かめられなかったこと（実機、ヘッドセットなど）は「Known issues」に書きます。
 - `## 🔧 Internal changes`は1項目を短い1行にし、末尾にPRの番号を付けます。番号は`(#1, #2)`の形にし、続く番号は`#1121〜#1123`のようにまとめます。
-- 節の最後に、正式版は`CHANGELOG.md`のこの版の節へのリンクを置きます。ベータ版は`CHANGELOG.md`に載せないことと、前の版のタグとの比較のページへのリンクを置きます。
+- 節の最後に、正式版は`CHANGELOG.md`のこの版の節へのリンクを置きます。ベータ版は`CHANGELOG.md`に載せないことと、前の版のタグとの比較のページへのリンクを置きます。どちらも、そのあとを書式にあるCode signing policyの1行で終えます。
 
 ベータ版のノートでは序文の次の段落に次の3つを書きます。
 

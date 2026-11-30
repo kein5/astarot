@@ -7,10 +7,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 列の意味:
 
 - 初期化前: 「待つ」は初期化が終わるまでロックされる要求（中核が約30秒まで入れ直し、解けなければ423を返す）。「可」は起動直後から受け付ける。
-- UIの受信先: 200の応答を処理するUIのフック（`useReceiveRoutes.ts`の静的ルートと`ui_config_setter.ts`の定義から生成）。「—」は受信先がない。
+- UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（520件: 削除 13、取得 230、実行 54、有効化 47、無効化 49、設定 127）
+## 要求（540件: 削除 13、取得 240、実行 54、有効化 48、無効化 50、設定 135）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -49,8 +49,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/selected_deepgram_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedDeepgramModel |  |
 | `/set/data/selected_deepgram_model` | 設定 | 可 | useTranscription.setSuccessSelectedDeepgramModel |  |
 | `/get/data/selectable_release_channels` | 取得 | 可 | （受け取るだけ） |  |
-| `/get/data/release_channel` | 取得 | 可 | useExperimentalFeatures.updateFromBackendReleaseChannel |  |
-| `/set/data/release_channel` | 設定 | 可 | useExperimentalFeatures.setSuccessReleaseChannel |  |
+| `/get/data/release_channel` | 取得 | 可 | useOthers.updateFromBackendReleaseChannel |  |
+| `/set/data/release_channel` | 設定 | 可 | useOthers.setSuccessReleaseChannel |  |
 | `/get/data/telemetry` | 取得 | 可 | useOthers.updateFromBackendTelemetry |  |
 | `/get/data/auto_download_models` | 取得 | 可 | useOthers.updateFromBackendAutoDownloadModels |  |
 | `/set/enable/auto_download_models` | 有効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
@@ -117,10 +117,14 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | 取得 | 可 | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | 設定 | 可 | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/saved_phrases` | 取得 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
+| `/set/data/saved_phrases` | 設定 | 可 | useSavedPhrases.setSuccessSavedPhrases | ログで伏せる |
 | `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
 | `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
 | `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |
 | `/set/data/usage_presets` | 設定 | 可 | useUsagePresets.setSuccessUsagePresets |  |
+| `/get/data/usage_environment` | 取得 | 可 | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
+| `/set/data/usage_environment` | 設定 | 可 | useUsageEnvironment.setSuccessUsageEnvironment |  |
 | `/get/data/catalog_layout` | 取得 | 可 | useAppearance.updateFromBackendCatalogLayout |  |
 | `/set/data/catalog_layout` | 設定 | 可 | useAppearance.setSuccessCatalogLayout |  |
 | `/get/data/theme` | 取得 | 可 | useAppearance.updateFromBackendTheme |  |
@@ -129,12 +133,19 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/llm_translation_temperature` | 設定 | 可 | useTranslation.setSuccessLLMTranslationTemperature |  |
 | `/get/data/llm_translation_instructions` | 取得 | 可 | useTranslation.updateFromBackendLLMTranslationInstructions | ログで伏せる |
 | `/set/data/llm_translation_instructions` | 設定 | 可 | useTranslation.setSuccessLLMTranslationInstructions | ログで伏せる |
-| `/get/data/tray_companion_edge` | 取得 | 可 | useExperimentalFeatures.updateFromBackendTrayCompanionEdge |  |
-| `/set/data/tray_companion_edge` | 設定 | 可 | useExperimentalFeatures.setSuccessTrayCompanionEdge |  |
-| `/get/data/tray_companion_monitor` | 取得 | 可 | useExperimentalFeatures.updateFromBackendTrayCompanionMonitor |  |
-| `/set/data/tray_companion_monitor` | 設定 | 可 | useExperimentalFeatures.setSuccessTrayCompanionMonitor |  |
-| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useExperimentalFeatures.updateFromBackendTrayCompanionWheelHintShown |  |
-| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useExperimentalFeatures.setSuccessTrayCompanionWheelHintShown |  |
+| `/get/data/tray_companion_hexagram` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionHexagram |  |
+| `/set/enable/tray_companion_hexagram` | 有効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
+| `/set/disable/tray_companion_hexagram` | 無効化 | 可 | useTrayCompanion.setSuccessTrayCompanionHexagram |  |
+| `/get/data/tray_companion_edge` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionEdge |  |
+| `/set/data/tray_companion_edge` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionEdge |  |
+| `/get/data/tray_companion_monitor` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionMonitor |  |
+| `/set/data/tray_companion_monitor` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionMonitor |  |
+| `/get/data/tray_companion_wheel_hint_shown` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionWheelHintShown |  |
+| `/set/data/tray_companion_wheel_hint_shown` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionWheelHintShown |  |
+| `/get/data/tray_companion_position` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionPosition |  |
+| `/set/data/tray_companion_position` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionPosition |  |
+| `/get/data/tray_companion_rotation` | 取得 | 可 | useTrayCompanion.updateFromBackendTrayCompanionRotation |  |
+| `/set/data/tray_companion_rotation` | 設定 | 可 | useTrayCompanion.setSuccessTrayCompanionRotation |  |
 | `/get/data/mic_avg_logprob` | 取得 | 可 | useTranscription.updateFromBackendMicAvgLogprob |  |
 | `/set/data/mic_avg_logprob` | 設定 | 可 | useTranscription.setSuccessMicAvgLogprob |  |
 | `/get/data/mic_no_speech_prob` | 取得 | 可 | useTranscription.updateFromBackendMicNoSpeechProb |  |
@@ -354,10 +365,19 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_provider` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
 | `/set/data/talk_ai_provider` | 設定 | 可 | useTalkAi.setSuccessTalkAiProvider |  |
+| `/get/data/talk_ai_gemini_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
+| `/get/data/talk_ai_voice` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiVoice |  |
+| `/get/data/talk_ai_instructions` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiInstructions | ログで伏せる |
+| `/set/data/talk_ai_gemini_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiGeminiModel |  |
+| `/set/data/talk_ai_voice` | 設定 | 可 | useTalkAi.setSuccessTalkAiVoice |  |
+| `/set/data/talk_ai_instructions` | 設定 | 可 | useTalkAi.setSuccessTalkAiInstructions | ログで伏せる |
+| `/get/data/talk_ai_gemini_auth_key` | 取得 | 可 | useTalkAiSession.updateGeminiKey | ログで伏せる |
+| `/set/data/talk_ai_gemini_auth_key` | 設定 | 可 | useTalkAiSession.answerGeminiKey | ログで伏せる |
 | `/set/data/talk_ai_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiLocalUrl |  |
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
 | `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
+| `/run/check_talk_ai_local_server` | 実行 | 可 | useTalkAiSession.answerCheck |  |
 | `/get/data/talk_ai_screen_interval_ms` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
 | `/set/data/talk_ai_screen_interval_ms` | 設定 | 可 | useTalkAi.setSuccessTalkAiScreenIntervalMs |  |
 | `/get/data/talk_ai_screen_long_edge` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenLongEdge |  |
@@ -535,7 +555,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/start_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/run/cancel_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
-| `/run/settings_snapshot` | 実行 | 待つ | （受け取るだけ） |  |
+| `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
 
 ## 通知（中核からUIへ、92件）
@@ -660,7 +680,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/vad_unavailable`
 
 
-## UIだけにあるルート（64件）
+## UIだけにあるルート（65件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -723,6 +743,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
 - `/set/data/telemetry`
+- `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`

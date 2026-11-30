@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { HARNESS_QUERY, HOT_DEPENDENCY } from "./harnessModules.ts";
-import type { BabelOptions } from "@babel/standalone";
 import React from "react";
 import type { JSX, ReactElement } from "react";
 import * as jsx from "react/jsx-runtime";
@@ -11,7 +10,17 @@ import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
+import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
+import * as catalogModule from "../catalog/index.ts";
+import * as vrchatDeliveryModule from "../common/vrchatDelivery.ts";
+import * as polledStateModule from "../common/polledState.ts";
+import * as domainLifecycleModule from "../state/domainLifecycle.ts";
+import * as domainReceiversModule from "../state/domainReceivers.ts";
+import * as domainPollsModule from "../state/domainPolls.ts";
+import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
+import * as recommendedModelsModule from "../voice/recommendedModels.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -115,13 +124,19 @@ export function hooks() {
         useMemo: memo, useCallback: <F>(fn: F, deps: Deps) => memo(() => fn, deps),
         useEffect: effect(passiveEffects), useLayoutEffect: effect(layoutEffects),
     };
+    const setterOf = <T>(target: PrimitiveAtom<T>): ((value: T) => void) => {
+        if (!setters.has(target)) setters.set(target, { value: (value: T) => store.set(target, value) });
+        return held<(value: T) => void>(setters.get(target) ?? {});
+    };
+    // The app has no Provider, so a hook's store (useStore) is the window's (getDefaultStore): both
+    // are the test's store.
     const jotai = {
         atom: <T>(initial: T): PrimitiveAtom<T> => { const target = atom(initial); targets.push(target); return target; },
         useStore: () => store,
-        useAtom: <T>(target: PrimitiveAtom<T>): [T, (value: T) => void] => {
-            if (!setters.has(target)) setters.set(target, { value: (value: T) => store.set(target, value) });
-            return [store.get(target), held<(value: T) => void>(setters.get(target) ?? {})];
-        },
+        getDefaultStore: () => store,
+        useAtom: <T>(target: PrimitiveAtom<T>): [T, (value: T) => void] => [store.get(target), setterOf(target)],
+        useAtomValue: <T>(target: Atom<T>): T => store.get(target),
+        useSetAtom: setterOf,
     };
     // Draws a component, or runs a hook, once: as React would for one render of it.
     function render<R>(component: () => R): R;
@@ -146,15 +161,6 @@ export function hooks() {
     };
 }
 export type HookRuntime = ReturnType<typeof hooks>;
-
-// Sources moving to TypeScript (ADR-010) lose their types first; the JSX and module
-// transforms then run as for JavaScript.
-export function typeScriptAware(url: URL | string, options: BabelOptions): BabelOptions {
-    const name = String(url);
-    if (!/\.tsx?$/.test(name)) return options;
-    return { ...options, filename: name.endsWith(".tsx") ? "module.tsx" : "module.ts",
-        presets: [...options.presets ?? [], ["typescript", { onlyRemoveTypeImports: false }]] };
-}
 
 // The module a source evaluates to. The test names the source's own module type
 // (loadModule<typeof import("./Foo.tsx")>): the harness runs that source with the dependencies the
@@ -292,10 +298,26 @@ const settingsOpeners = (async () => ({
 // window's listeners through the listen it gave, as when the window called listen itself.
 // Built when a test first loads a module, not when a test file imports the harness: a file that
 // ends before building them would leave them loading after its environment is gone.
-let windowHooksBuilt: Promise<{ useTauriListener: Awaited<ReturnType<typeof buildModule>>; useLatestAsync: Awaited<ReturnType<typeof buildModule>> }> | null = null;
+// The domain store factory (#1331) is built the same way, on the test's jotai: its atoms are the
+// test's (runtime.targets) and its store is the test's store. The domains' lifecycles it records
+// (domainLifecycle.ts), its receivers and its polls are the real modules', kept per store, so the
+// modules a test loads on one store share them, as the app's modules do.
+type Built = Awaited<ReturnType<typeof buildModule>>;
+// What a window shares outside the atoms (state/sessionRegistry.ts, windowContext.ts, uiRefs.ts) is
+// built again for each module that imports it, as store.ts does: each test's store module has its own.
+const WINDOW_STATE = ["sessionRegistry", "windowContext", "uiRefs"] as const;
+let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built; useSaveMachine: Built;
+    windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
 const windowHooks = () => windowHooksBuilt ??= (async () => ({
     useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
     useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
+    createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
+    useSaveMachine: await buildModule(new URL("../configs/useSaveMachine.ts", import.meta.url)),
+    windowState: {
+        sessionRegistry: await buildModule(new URL("../state/sessionRegistry.ts", import.meta.url)),
+        windowContext: await buildModule(new URL("../state/windowContext.ts", import.meta.url)),
+        uiRefs: await buildModule(new URL("../state/uiRefs.ts", import.meta.url)),
+    },
 }))();
 // A test that gave no Tauri events: a listener to an event by its name cannot be set up, and says so
 // as one that Tauri refused does.
@@ -310,8 +332,49 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
+    // test's React, so every form a test loads saves as the app's do.
+    if (named(name, "saveMachine")) return saveMachineModule;
+    if (named(name, "useSaveMachine")) return run(hooksOfWindows.useSaveMachine, dependency => {
+        if (dependency === "react") return dependencies.react;
+        if (named(dependency, "saveMachine")) return saveMachineModule;
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
+    // What the UI declares once (#1333): the switches, the settings pages, the kinds of model. Pure,
+    // so every module a test loads uses the real ones.
+    if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;
+    // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
+    // publishes (savedPhraseActions), which a test sets itself.
+    if (named(name, "savedPhrases")) return savedPhrasesModule;
+    // Whether a message of the user's own left while VRChat was not found (#1515): pure, so every
+    // module a test loads uses the real one.
+    if (named(name, "vrchatDelivery")) return vrchatDeliveryModule;
+    // The checks of polled snapshots (polledState.ts) and the domains' lifecycles: pure, and kept per
+    // store, so every module a test loads uses the real ones.
+    if (named(name, "polledState")) return polledStateModule;
+    if (named(name, "domainLifecycle")) return domainLifecycleModule;
+    if (named(name, "domainReceivers")) return domainReceiversModule;
+    if (named(name, "domainPolls")) return domainPollsModule;
+    // The answers a setting takes, made from its template (#1326): pure, so every module a test
+    // loads uses the real ones.
+    if (named(name, "settingAnswers")) return settingAnswersModule;
+    // Which choice the app recommends, and why (#1514): pure, so every module a test loads uses the
+    // real one.
+    if (named(name, "recommendedModels")) return recommendedModelsModule;
+    const state = WINDOW_STATE.find(module => named(name, module));
+    if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
+    if (named(name, "createDomainStore")) {
+        return run(hooksOfWindows.createDomainStore, dependency => {
+            if (dependency === "jotai") return dependencies.jotai;
+            if (named(dependency, "polledState")) return polledStateModule;
+            if (named(dependency, "domainLifecycle")) return domainLifecycleModule;
+            if (named(dependency, "domainReceivers")) return domainReceiversModule;
+            if (named(dependency, "domainPolls")) return domainPollsModule;
+            throw new Error(`Unexpected dependency: ${dependency}`);
+        });
+    }
     if (named(name, "useTauriListener") || named(name, "useLatestAsync")) {
         const built = named(name, "useTauriListener") ? hooksOfWindows.useTauriListener : hooksOfWindows.useLatestAsync;
         return run(built, dependency => {
@@ -346,6 +409,11 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     return run(named(name, "useOpenSettings") ? openers.useOpenSettings : openers.showSetting, require);
 };
 
+// What a window shares outside the atoms, as a test's @store stand-in gives it: store.ts gives the
+// core's run (sessionRegistry), the window (windowContext) and the elements it lends (uiRefs). Their
+// fields do not overlap, so a test that sets a few of them gives one object for all three.
+export const windowState = <T extends object>(fields: T) => ({ sessionRegistry: fields, windowContext: fields, uiRefs: fields });
+
 export async function loadModule<M = Record<string, unknown>>(url: URL, runtime: HookRuntime, imports: Record<string, unknown> = {}): Promise<M> {
     // Vite builds the source into a function of require and exports (harnessModules.ts).
     const built = await buildModule(url);
@@ -363,6 +431,11 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
         // what the bubble says without a page to draw it on.
         if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
+        // The mark of the option recommended (#1514), unless the test hands in its own: elements
+        // named "recommended-badge" and "recommended-status" that keep what they were given (the
+        // reason, the name, whether it is the one set), so a test reads what the mark says.
+        if (/(^|\/)_components\/recommended\/Recommended(\.tsx)?$/.test(name))
+            return { RecommendedBadge: "recommended-badge", RecommendedStatus: "recommended-status" };
         // The kit, by its package name (Segal, packages/segal): the stand-ins above.
         if (name === "astarot-segal") return kitStandIns;
         // While modules move from .js to .ts (ADR-010), a test may still name a dependency

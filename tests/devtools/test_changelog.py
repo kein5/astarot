@@ -410,11 +410,19 @@ class NotesScaffoldTest(unittest.TestCase):
         ])
         texts = ("## (One emoji)", "## ⚠️ When you update", "## 🐞 Known issues", "## 🔧 Internal changes",
                  "- fix(api)!: change the reply (#30)", "- feat(ui): show the flow (#12)",
-                 "- docs: explain the route (#5)", "All changes are in [CHANGELOG.md]")
+                 "- docs: explain the route (#5)", f"({REPO}/blob/main/CHANGELOG.md#060---2026-11-20).")
         order = [notes.index(text) for text in texts]
         self.assertEqual(order, sorted(order))
         self.assertEqual(len(order), len(set(order)))
-        self.assertTrue(notes.rstrip().endswith(f"({REPO}/blob/main/CHANGELOG.md#060---2026-11-20)."))
+        # The notes end with the Code signing policy line, after the CHANGELOG.md link.
+        self.assertTrue(notes.rstrip().endswith("\n\n" + cl.CODE_SIGNING_LINE))
+
+    def test_the_code_signing_line_is_the_one_the_format_gives(self):
+        # SignPath Foundation asks every release page to name its "Code signing policy".
+        self.assertIn("[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing)",
+                      cl.CODE_SIGNING_LINE)
+        format_text = (ROOT / "docs/release-notes/README.md").read_text(encoding="utf-8")
+        self.assertEqual(format_text.count(f"`{cl.CODE_SIGNING_LINE}`"), 2)  # the English and Japanese versions
 
     def test_a_release_without_pull_requests_says_so(self):
         notes = self.scaffold()

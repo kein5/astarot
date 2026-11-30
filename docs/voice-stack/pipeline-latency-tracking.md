@@ -66,7 +66,7 @@ This workflow runs on `workflow_run`, so the version on develop always runs, not
 |---|---|
 | Push to develop | Sends to the branch `develop`. Resets the thresholds to this configuration every time (`--thresholds-reset`). The history is kept separately for each value of `BENCHER_START_POINT_IDEMPOTENCY_KEY` in the workflow (see below). |
 | Pull request from a branch in the same repository | Sends to the pull request's branch. The start point is the target branch and its commit, and the start point's thresholds are copied. The results and alerts appear in a comment on the pull request. |
-| Pull request from a fork, push to any other branch, merge queue | Does not send. |
+| Pull request from a fork, push to any other branch | Does not send. |
 
 Thresholds are set on `latency-p50` only. `latency-p95` has no threshold; its values are sent, recorded and viewed in the graph (decided on 2026-11-21, decision 5 of #738). p95 is the second-highest value of the 40 utterances, so a single hiccup on the runner makes it jump. Of the 22 alerts from 2026-11-20 to 21, while it still had a threshold, 21 were on p95, and every one was a one-off. If the core really gets slower, p50 rises too, so the p50 alert catches it. The sends from develop use `--thresholds-reset`, so the p95 threshold, which is no longer specified, disappears on the next send. The p50 threshold is set as follows:
 
@@ -136,7 +136,7 @@ The names differ from the CI testbeds (`ubuntu-latest`, `windows-latest`), so th
 Every PC uses the same inputs and the same models, checked with SHA-256 after they are copied.
 
 - The inputs are seven Japanese WAVE files (`clip0.wav` to `clip6.wav`; synthesized speech made with Irodori-TTS v4.1, 48 kHz, 16 bit) and `texts.txt`, which holds the correct sentences. The first one is a warm-up and is not counted. They are not in the repository; the maintainer copies them to each PC. `pipeline_latency` outputs only times, counts and the character error rate, not the text or the audio.
-- Get the models from the app's model download screen, after checking their license and size. They are saved in `downloaded_models/<ID>/<revision>/` in the settings folder. Compare their SHA-256 with the values in the app's catalog (`native/ops/data/speechcpp_models.json`, `native/ops/src/downloads/catalog.rs`, `native/ops/data/translation_models.json`).
+- Get the models from the app's model download screen, after checking their license and size. They are saved in `downloaded_models/<ID>/<revision>/` in the settings folder. Compare their SHA-256 with the values in the app's catalog (`native/ops/data/speechcpp_models.json`, `native/model-catalog/src/entries.rs`, `native/ops/data/translation_models.json`).
 
   | Use | Name in the app | File |
   |---|---|---|
@@ -311,7 +311,7 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 |---|---|
 | developへのpush | ブランチ`develop`に送ります。しきい値を毎回この設定に合わせます（`--thresholds-reset`）。履歴は、ワークフローの`BENCHER_START_POINT_IDEMPOTENCY_KEY`の値ごとに分かれます（下記）。 |
 | 同じリポジトリのブランチからのプルリクエスト | プルリクエストのブランチに送ります。基点はマージ先のブランチとそのコミットで、基点のしきい値を写します。結果とアラートはプルリクエストのコメントに出ます。 |
-| フォークからのプルリクエスト、ほかのブランチへのpush、マージキュー | 送りません。 |
+| フォークからのプルリクエスト、ほかのブランチへのpush | 送りません。 |
 
 しきい値は `latency-p50` だけに付けます。`latency-p95` にはしきい値を付けず、値を送って記録し、グラフで見ます（2026-11-21に決定、#738の判断5）。p95は40の発話の上から2番目の値なので、ランナーの1回の引っかかりで跳ねます。しきい値を付けていた2026-11-20から21日にかけてのアラート22件のうち21件がp95で、どれも単発でした。中核が本当に遅くなればp50も上がるので、p50のアラートで気づけます。developの送信は `--thresholds-reset` を付けているので、指定しなくなったp95のしきい値は次の送信で消えます。p50のしきい値は次の設定です。
 
@@ -381,7 +381,7 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
 どのPCでも同じ入力と同じモデルを使い、写したあとにSHA-256で確かめます。
 
 - 入力は、日本語の7つのWAVE（`clip0.wav`〜`clip6.wav`。Irodori-TTS v4.1で作った合成音声、48 kHz、16 bit）と、正解の文の`texts.txt`です。最初の1つは慣らしで、数えません。リポジトリには入れず、保守担当者が各PCに写します。`pipeline_latency`が出すのは時間、件数、文字誤り率だけで、文と音声は出しません。
-- モデルは、アプリのモデルの取得の画面から、ライセンスと容量を確かめて取得します。保存先は設定のフォルダーの`downloaded_models/<ID>/<revision>/`です。SHA-256は、アプリのカタログ（`native/ops/data/speechcpp_models.json`、`native/ops/src/downloads/catalog.rs`、`native/ops/data/translation_models.json`）の値と比べます。
+- モデルは、アプリのモデルの取得の画面から、ライセンスと容量を確かめて取得します。保存先は設定のフォルダーの`downloaded_models/<ID>/<revision>/`です。SHA-256は、アプリのカタログ（`native/ops/data/speechcpp_models.json`、`native/model-catalog/src/entries.rs`、`native/ops/data/translation_models.json`）の値と比べます。
 
   | 用途 | アプリでの名前 | ファイル |
   |---|---|---|

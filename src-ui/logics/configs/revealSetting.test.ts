@@ -93,13 +93,25 @@ function page(context: TestContext, rows: (log: Event[], el: (tag: string, attri
     const el = (tag: string, attributes: Attributes = {}, children: Page[] = [], rects = 1) => new Page(log, tag, attributes, children, rects);
     const root = el("main", {}, rows(log, el));
     const lookups: string[] = [];
+    // The page's watchers (MutationObserver): what each watches, and a change of the page they hear.
+    const watchers: { target: unknown; options: unknown; watching: boolean; heard: () => void }[] = [];
+    class Watcher {
+        readonly heard: () => void;
+        constructor(callback: () => void) { this.heard = callback; }
+        observe(target: unknown, options: unknown) { watchers.push({ target, options, watching: true, heard: this.heard }); }
+        disconnect() { for (const watcher of watchers) if (watcher.heard === this.heard) watcher.watching = false; }
+    }
+    const body = { name: "body" };
     stubGlobals(context, {
-        document: { querySelector: (selector: string) => { lookups.push(selector); return root.querySelector(selector); } },
+        document: { body, querySelector: (selector: string) => { lookups.push(selector); return root.querySelector(selector); } },
+        MutationObserver: Watcher,
         window: { matchMedia: (query: string) => ({ matches: reducedMotion && query === "(prefers-reduced-motion: reduce)" }) },
         CSS: { escape: (value: string) => value.replaceAll('"', '\\"') },
     });
     const find = (name: string) => root.descendants().find(node => node.name === name);
-    return { log, lookups, root, find, el };
+    // A change of the page: the watchers still watching hear it.
+    const changed = () => { for (const watcher of watchers.filter(item => item.watching)) watcher.heard(); };
+    return { log, lookups, root, find, el, watchers, body, changed };
 }
 
 test("a setting is found by its id, else by its row's label, else by the setting it is shown under", async context => {
@@ -187,21 +199,32 @@ test("the setting scrolls to the middle, smoothly unless motion is reduced, and 
     }
 });
 
-test("a setting not drawn yet is looked for again every 40 ms, 25 more times at most", async context => {
+// #1336: the page is not looked at again and again (every 40 ms before); it is watched, and the
+// setting is shown as soon as an element with its id or label is added.
+test("a setting not drawn yet is shown as soon as the page draws it, and is watched for a second at most", async context => {
     const p = page(context, () => []);
     revealSetting({ setting_id: "late" });
     vi.advanceTimersByTime(59);
     assert.equal(p.lookups.length, 0);
     vi.advanceTimersByTime(1);
     assert.equal(p.lookups.length, 1);
-    vi.advanceTimersByTime(40 * 10);
-    assert.equal(p.lookups.length, 11);
+    assert.deepEqual(p.watchers.map(({ target, options, watching }) => [target, options, watching]), [[p.body,
+        { childList: true, subtree: true, attributes: true, attributeFilter: ["data-setting-id", "data-setting-label"] }, true]]);
+    // A change that does not draw it: looked for once more, still watched.
+    vi.advanceTimersByTime(400);
+    assert.equal(p.lookups.length, 1, "nothing is looked for between the page's changes");
+    p.changed();
+    assert.deepEqual([p.lookups.length, p.watchers[0].watching], [2, true]);
     p.root.children.push(new Page(p.log, "div", { name: "late", "data-setting-id": "late" }));
-    vi.advanceTimersByTime(40);
-    assert.equal(p.lookups.length, 12);
+    p.changed();
     assert.deepEqual(p.log.find(([kind]) => kind === "scroll"), ["scroll", "late", { behavior: "smooth", block: "center" }]);
+    assert.equal(p.watchers[0].watching, false, "no longer watched once shown");
     const never = page(context, () => []);
     revealSetting({ setting_id: "never" });
-    vi.advanceTimersByTime(60 + 40 * 30);
-    assert.equal(never.lookups.length, 26);
+    vi.advanceTimersByTime(60 + 999);
+    assert.equal(never.watchers[0].watching, true);
+    vi.advanceTimersByTime(1);
+    assert.equal(never.watchers[0].watching, false, "the page is watched for a second");
+    never.changed();
+    assert.equal(never.lookups.length, 1);
 });

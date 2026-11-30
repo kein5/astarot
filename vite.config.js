@@ -65,6 +65,7 @@ export default defineConfig(() => {
                     caption_overlay: path.resolve(__dirname, "src-ui/caption-overlay.html"),
                     companion_panel: path.resolve(__dirname, "src-ui/companion-panel.html"),
                     companion_handle: path.resolve(__dirname, "src-ui/companion-handle.html"),
+                    talk_ai_pill: path.resolve(__dirname, "src-ui/talk-ai-pill.html"),
                 },
             },
             sourcemap: true,

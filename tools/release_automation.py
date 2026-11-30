@@ -5,7 +5,7 @@
 
 draft runs when a release pull request is merged into main (.github/workflows/release-draft-auto.yml),
 and by hand on main or develop. It reuses or starts the manual Linux and Windows candidate builds at
-the commit, waits for them, then starts "Prepare verified ASTAROT release draft" with their run IDs.
+the commit, waits for them, then starts "Release: verified draft" with their run IDs.
 That workflow still checks the runs, every hash and the build provenance, and makes a draft only.
 
 back-merge runs when a stable release is published (.github/workflows/release-back-merge.yml). It

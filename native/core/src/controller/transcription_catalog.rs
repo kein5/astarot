@@ -21,6 +21,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
 use astarot_ops::downloads::transcription_catalog::{self as catalog, TranscriptionCatalog, codes};
+use crate::config::keys;
 
 /// The engine an entry points.
 const ENGINE: &str = "Custom_Whisper";
@@ -37,11 +38,10 @@ pub const UNUSABLE: &str = "transcription_catalog_unusable";
 pub const CONNECT_FAILED: &str = "transcription_catalog_connect_failed";
 /// The entry's model is not in the endpoint's list; another model was chosen.
 pub const MODEL_NOT_LISTED: &str = "transcription_catalog_model_not_listed";
-/// The codes answered with 409: the request may pass once the state changes.
-const CONFLICTS: [&str; 4] = [UNUSABLE, KEY_UNREADABLE, codes::EXISTS, codes::UNREADABLE];
-
+/// 409 for a state that may pass (`UNUSABLE`, `KEY_UNREADABLE`, `codes::EXISTS` and
+/// `codes::UNREADABLE`, in the table of [`crate::errors::refusal_status`]), 400 otherwise.
 fn failure(code: &str) -> Reply {
-    Reply::status(if CONFLICTS.contains(&code) { 409 } else { 400 }, json!({ "error_code": code }))
+    Reply::status(crate::errors::refusal_status(code), json!({ "error_code": code }))
 }
 
 fn code_of(error: Error) -> &'static str {
@@ -64,9 +64,9 @@ impl Core {
     pub(crate) fn transcription_catalog_view(&self) -> Value {
         let config = self.config();
         let state = self.transcription_catalog().state();
-        let url = config.get_str("TRANSCRIPTION_CUSTOM_URL");
-        let model = config.get("SELECTED_CUSTOM_WHISPER_MODEL");
-        let keyed = config.get("TRANSCRIPTION_AUTH_KEYS")[ENGINE].as_str().is_some_and(|k| !k.is_empty());
+        let url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
+        let model = config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL);
+        let keyed = config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)[ENGINE].as_str().is_some_and(|k| !k.is_empty());
         let api: Vec<Value> = state["entries"]
             .as_array()
             .into_iter()
@@ -169,8 +169,8 @@ impl Core {
         let model = entry["model"].as_str().unwrap_or_default();
         let config = self.config();
         let listed = model.is_empty()
-            || (config.get("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST").as_array().is_some_and(|list| list.contains(&json!(model)))
-                && config.set("SELECTED_CUSTOM_WHISPER_MODEL", json!(model)).is_ok());
+            || (config.read_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST).as_array().is_some_and(|list| list.contains(&json!(model)))
+                && config.write_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!(model)).is_ok());
         if listed && !model.is_empty() {
             self.notify("selected_custom_whisper_model", json!(model));
         }

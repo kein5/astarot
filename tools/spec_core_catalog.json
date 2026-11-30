@@ -507,6 +507,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/saved_phrases",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/saved_phrases",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/experimental_features",
       "wait_for_init": false,
       "immediate": false
@@ -523,6 +533,16 @@
     },
     {
       "endpoint": "/set/data/usage_presets",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/usage_environment",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/usage_environment",
       "wait_for_init": false,
       "immediate": false
     },
@@ -567,6 +587,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tray_companion_hexagram",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/tray_companion_hexagram",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/tray_companion_hexagram",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/tray_companion_edge",
       "wait_for_init": false,
       "immediate": false
@@ -593,6 +628,26 @@
     },
     {
       "endpoint": "/set/data/tray_companion_wheel_hint_shown",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tray_companion_position",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tray_companion_position",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tray_companion_rotation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tray_companion_rotation",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1692,6 +1747,46 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_gemini_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_voice",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_gemini_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_voice",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_gemini_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_gemini_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/talk_ai_local_url",
       "wait_for_init": false,
       "immediate": false
@@ -1708,6 +1803,11 @@
     },
     {
       "endpoint": "/get/data/talk_ai_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/check_talk_ai_local_server",
       "wait_for_init": false,
       "immediate": false
     },
@@ -2597,8 +2697,8 @@
       "immediate": false
     },
     {
-      "endpoint": "/run/settings_snapshot",
-      "wait_for_init": true,
+      "endpoint": "/get/data/feature_readiness",
+      "wait_for_init": false,
       "immediate": false
     }
   ],
@@ -2985,7 +3085,8 @@
     "translation_catalog",
     "transcription_catalog",
     "vocabulary",
-    "speaker_names"
+    "speaker_names",
+    "saved_phrases"
   ],
   "errors": [
     {
@@ -3204,13 +3305,6 @@
       "message": "Transcription API returned a server error",
       "severity": "warning",
       "user_action_required": false
-    },
-    {
-      "code": "WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
-      "category": "weight",
-      "message": "Review the model license and size in Settings and consent to this exact model manifest before downloading",
-      "severity": "warning",
-      "user_action_required": true
     },
     {
       "code": "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED",
@@ -3988,6 +4082,15 @@
       ]
     },
     {
+      "key": "TRAY_COMPANION_POSITION_LIST",
+      "kind": "readonly",
+      "default": [
+        "start",
+        "center",
+        "end"
+      ]
+    },
+    {
       "key": "ENABLE_TRANSLATION",
       "kind": "runtime",
       "default": false
@@ -4248,15 +4351,55 @@
         "stop_voice": null,
         "toggle_voice_mute": null,
         "toggle_tts": null,
-        "toggle_rvc": null
+        "toggle_rvc": null,
+        "talk_ai_stop": null,
+        "talk_ai_interrupt": null,
+        "talk_ai_end_turn": null,
+        "saved_phrase_1": null,
+        "saved_phrase_2": null,
+        "saved_phrase_3": null,
+        "saved_phrase_4": null,
+        "saved_phrase_5": null,
+        "saved_phrase_6": null,
+        "saved_phrase_7": null,
+        "saved_phrase_8": null
+      }
+    },
+    {
+      "key": "SAVED_PHRASES",
+      "kind": "immediate",
+      "default": {
+        "saved_phrase_1": {
+          "text": ""
+        },
+        "saved_phrase_2": {
+          "text": ""
+        },
+        "saved_phrase_3": {
+          "text": ""
+        },
+        "saved_phrase_4": {
+          "text": ""
+        },
+        "saved_phrase_5": {
+          "text": ""
+        },
+        "saved_phrase_6": {
+          "text": ""
+        },
+        "saved_phrase_7": {
+          "text": ""
+        },
+        "saved_phrase_8": {
+          "text": ""
+        }
       }
     },
     {
       "key": "EXPERIMENTAL_FEATURES",
       "kind": "immediate",
       "default": {
-        "tray_companion": false,
-        "talk_ai": false
+        "saved_phrases": false
       }
     },
     {
@@ -4280,6 +4423,21 @@
       "default": "openai"
     },
     {
+      "key": "TALK_AI_GEMINI_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_VOICE",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_INSTRUCTIONS",
+      "kind": "saved",
+      "default": ""
+    },
+    {
       "key": "TALK_AI_LOCAL_URL",
       "kind": "saved",
       "default": "ws://127.0.0.1:8000/v1/realtime"
@@ -4288,8 +4446,13 @@
       "key": "USAGE_PRESETS",
       "kind": "immediate",
       "default": [
-        "basic"
+        "translation"
       ]
+    },
+    {
+      "key": "USAGE_ENVIRONMENT",
+      "kind": "immediate",
+      "default": "both"
     },
     {
       "key": "CATALOG_LAYOUT",
@@ -4308,6 +4471,11 @@
       }
     },
     {
+      "key": "TRAY_COMPANION_HEXAGRAM",
+      "kind": "immediate",
+      "default": false
+    },
+    {
       "key": "TRAY_COMPANION_EDGE",
       "kind": "saved",
       "default": "right"
@@ -4321,6 +4489,16 @@
       "key": "TRAY_COMPANION_WHEEL_HINT_SHOWN",
       "kind": "saved",
       "default": false
+    },
+    {
+      "key": "TRAY_COMPANION_POSITION",
+      "kind": "saved",
+      "default": "center"
+    },
+    {
+      "key": "TRAY_COMPANION_ROTATION",
+      "kind": "saved",
+      "default": 0
     },
     {
       "key": "SPEAKER_THRESHOLD",

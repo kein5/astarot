@@ -10,6 +10,7 @@ use super::{Core, ok, ok_true};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use crate::config::keys;
 
 /// Where the term dictionary is written out: a folder of its own beside the settings.
 fn exports_dir(core: &Core) -> PathBuf {
@@ -64,7 +65,7 @@ impl Core {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
-    b.get("/get/data/path_config", OPEN, "PATH_CONFIG");
+    b.get("/get/data/path_config", OPEN, keys::PATH_CONFIG);
     b.with("/run/open_filepath_config_file", OPEN, |core, _| core.open_folder_reply(&core.config().environment().state_dir));
     b.with("/run/open_filepath_logs", OPEN, |core, _| core.open_folder_reply(&core.conversation_log_directory()));
     b.with("/run/export_vocabulary", OPEN, |core, data| core.export_vocabulary(data));

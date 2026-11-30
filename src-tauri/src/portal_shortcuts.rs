@@ -37,7 +37,9 @@ const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 pub(crate) const BACKENDS: &str = "org.freedesktop.impl.portal.desktop";
 /// The desktop may show a confirmation dialog while binding.
 const BIND_TIMEOUT: Duration = Duration::from_secs(180);
-const ACTIONS: [(&str, &str); 9] = [
+/// The actions the main window binds, and what the desktop's dialog says each does. The saved
+/// phrases' slots (#445) are SAVED_PHRASE_IDS in native/core/src/config/schema.rs.
+const ACTIONS: [(&str, &str); 20] = [
     ("open_quick_chat", "Open the quick chat window"),
     ("toggle_vrct_visibility", "Minimize or restore ASTAROT"),
     ("toggle_translation", "Turn translation on or off"),
@@ -47,6 +49,19 @@ const ACTIONS: [(&str, &str); 9] = [
     ("toggle_voice_mute", "Mute or unmute the ASTAROT voice"),
     ("toggle_tts", "Turn TTS on or off"),
     ("toggle_rvc", "Turn RVC on or off"),
+    // Talk AI's (TALK_AI_HOTKEYS in native/core/src/config/schema.rs, #1501). None starts a
+    // conversation.
+    ("talk_ai_stop", "End the Talk AI conversation"),
+    ("talk_ai_interrupt", "Stop the Talk AI answer"),
+    ("talk_ai_end_turn", "Tell Talk AI you are done speaking"),
+    ("saved_phrase_1", "Send saved phrase 1"),
+    ("saved_phrase_2", "Send saved phrase 2"),
+    ("saved_phrase_3", "Send saved phrase 3"),
+    ("saved_phrase_4", "Send saved phrase 4"),
+    ("saved_phrase_5", "Send saved phrase 5"),
+    ("saved_phrase_6", "Send saved phrase 6"),
+    ("saved_phrase_7", "Send saved phrase 7"),
+    ("saved_phrase_8", "Send saved phrase 8"),
 ];
 
 /// (action id, portal trigger, Qt key code for KDE when representable)

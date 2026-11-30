@@ -3,6 +3,12 @@
 // companion, VR panel, screen sharing or updater. A command without an answer here is recorded,
 // and the tests fail on it, so a new command the app calls is noticed instead of answered by
 // accident.
+//
+// The page is the main window, with the settings as its page: in a browser there is no settings
+// window, so its view of the core (settings_view_open) is never asked for. The main window tells
+// the shell only what it alone works out (the companion's switches and the menu's words,
+// companion_publish); the shell reads the settings the other windows show from the core (#1352),
+// so nothing here stands in for that.
 
 export interface IntegrationRecord {
     // Commands this file has no answer for.
@@ -25,6 +31,8 @@ const answers: Record<string, unknown> = {
     pick_folder: null,
     pick_file: null,
     caption_overlay_supported: false,
+    // The hexagram can come out here: the settings say nothing of Wayland (#1503).
+    companion_hexagram_supported: true,
     screencast_support: { supported: false, active: false },
     quick_chat_shortcut_platform: "x11",
     // Nothing waits in the Quick Chat window or the companion.
@@ -34,12 +42,13 @@ const answers: Record<string, unknown> = {
     app_update_info: { kind: "development", mode: "disabled", channel: "stable", current_version: "0.0.0", package_manager: null },
 };
 
-// Commands that only change something in the shell; they answer nothing.
+// Commands that only change something in the shell; they answer nothing. companion_publish takes
+// the switches and the menu's words.
 const settings = new Set([
-    "companion_set", "companion_publish", "companion_close_hides", "companion_handle_layout", "companion_panel_hide",
-    "companion_panel_toggle", "companion_hide_main", "companion_show_main", "caption_overlay_set", "caption_overlay_update",
-    "quick_chat_configure", "quick_chat_hide", "main_window_restore", "set_vr_panel_window", "vr_panel_state_push",
-    "vr_panel_send", "screencast_stop",
+    "companion_publish", "companion_close_hides", "companion_handle_layout", "companion_panel_hide",
+    "companion_panel_toggle", "companion_hide_main", "companion_show_main", "companion_peek", "caption_overlay_set", "caption_overlay_update",
+    "quick_chat_hide", "main_window_restore", "set_vr_panel_window", "vr_panel_state_push",
+    "vr_panel_send", "screencast_stop", "app_restart",
 ]);
 
 // The window is the page: its size and scale are those the browser gives the page, in physical

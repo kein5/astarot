@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { StrictMode } from "react";
-import { hooks, loadModule, stubGlobals } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, windowState } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 
 // The VR panel's page: it marks the store as the panel's (the panel starts no backend of its own
@@ -18,7 +18,7 @@ async function start() {
         "../../logics/theme/startWithSavedTheme.ts": { startWithSavedTheme: () => { steps.push("theme"); } },
         "@root/locales/config.ts": {},
         "../app/_index_css/root.css": {},
-        "@store": { store },
+        "@store": windowState(store),
         "./VrApp": { VrApp },
     });
     return { store, roots, drawn, steps };

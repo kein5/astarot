@@ -2,10 +2,13 @@
 //! ([`ocr_failure.py`]).
 //!
 //! A failure streak logs the first occurrence in full, then at most one summary a minute,
-//! and one line on recovery. Only the error's kind and message are kept, never frames.
+//! and one line on recovery. Only why it failed is kept, as fixed names and numbers
+//! ([`DiagnosticCause`], #1350), never frames, text or a library's message.
 //!
 //! [`ocr_failure.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_failure.py
 
+use astarot_error_codes::{Detail, DiagnosticCause};
+use std::fmt;
 use std::sync::Arc;
 
 /// Seconds between summaries of a repeating failure.
@@ -52,32 +55,55 @@ impl Clock for MonotonicClock {
     }
 }
 
-/// An error as the failure log keeps it: its kind (Python's exception type) and message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failure {
-    pub kind: String,
-    pub message: String,
-}
+/// An error as the failure log keeps it: where it happened and why, as fixed names, and at most
+/// one number ([`DiagnosticCause`]). Two failures are the same streak when their causes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Failure(DiagnosticCause);
 
 impl Failure {
-    pub fn new(kind: impl Into<String>, message: impl Into<String>) -> Self {
-        Failure { kind: kind.into(), message: message.into() }
+    /// `origin` names where (`ocr.capture.x11`), `reason` what failed (`get_image_failed`).
+    pub const fn new(origin: &'static str, reason: &'static str) -> Self {
+        Failure(DiagnosticCause::new(origin, reason))
+    }
+
+    pub const fn with(self, detail: Detail) -> Self {
+        Failure(self.0.with(detail))
+    }
+
+    pub const fn cause(&self) -> &DiagnosticCause {
+        &self.0
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
 impl From<&crate::Error> for Failure {
+    /// The variant and the kind of file, and an I/O error's number or kind: never the detail,
+    /// which may quote a library's message with a path in it.
     fn from(error: &crate::Error) -> Self {
-        let kind = match error {
-            crate::Error::Io(_) => "OSError",
-            crate::Error::Format { .. } => "FormatError",
-            crate::Error::Unsupported { .. } => "UnsupportedError",
-            crate::Error::Invalid(_) => "ValueError",
-            crate::Error::Backend(_) => "BackendError",
-            crate::Error::ModelsMissing(_) => "OcrModelsMissing",
-            crate::Error::ModelsInvalid(_) => "OcrModelsInvalid",
-            crate::Error::Capture(_) => "CaptureError",
-        };
-        Failure::new(kind, error.to_string())
+        match error {
+            crate::Error::Io(error) => Failure(DiagnosticCause::io("ocr", "io", error)),
+            crate::Error::Format { kind, .. } => Failure::new("ocr.format", name_of(kind)),
+            crate::Error::Unsupported { kind, .. } => Failure::new("ocr.unsupported", name_of(kind)),
+            crate::Error::Invalid(_) => Failure::new("ocr", "invalid_input"),
+            crate::Error::Backend(_) => Failure::new("ocr", "backend"),
+            crate::Error::ModelsMissing(_) => Failure::new("ocr", "models_missing"),
+            crate::Error::ModelsInvalid(_) => Failure::new("ocr", "models_invalid"),
+            crate::Error::Capture(_) => Failure::new("ocr", "capture_failed"),
+        }
+    }
+}
+
+/// The kind of a file as a name a log may hold.
+fn name_of(kind: &'static str) -> &'static str {
+    match kind {
+        "ONNX model" => "onnx_model",
+        "PNG" => "png",
+        other => other,
     }
 }
 
@@ -112,11 +138,11 @@ impl FailureLog {
     pub fn failure(&mut self, failure: &Failure) {
         let now = self.clock.now();
         if self.kind.as_ref() != Some(failure) {
-            self.kind = Some(failure.clone());
+            self.kind = Some(*failure);
             self.count = 1;
             self.suppressed = 0;
             self.last_report = now;
-            self.log.error(&format!("{}: {}: {}", self.origin, failure.kind, failure.message));
+            self.log.error(&format!("{}: {failure}", self.origin));
             return;
         }
         self.count += 1;
@@ -126,7 +152,7 @@ impl FailureLog {
 
     pub fn report(&mut self, now: f64) {
         if self.suppressed > 0 && now - self.last_report >= FAILURE_SUMMARY_INTERVAL_SEC {
-            let kind = self.kind.as_ref().map(|k| k.kind.as_str()).unwrap_or("?");
+            let kind = self.kind.as_ref().map(|k| k.cause().reason()).unwrap_or("?");
             self.log.info(&format!("{}: suppressed {} repeated failures in {:.0}s ({}, total={})", self.origin, self.suppressed, now - self.last_report, kind, self.count));
             self.suppressed = 0;
             self.last_report = now;

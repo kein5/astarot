@@ -53,8 +53,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
     assert.ok(copy);
     copy.props.onClick();
     assert.ok(copies[0].includes(error.stack));
-    const safeActions = find(tree, node => componentName(node) === "SafeActionButtons");
-    const actions = drawWithoutProps(safeActions);
+    const actions = find(tree, node => componentName(node) === "ActionButtons");
     assert.ok(find(drawWithoutProps(actions), node => node.props.children === t("common_error.check_issues")));
     assert.ok(find(drawWithoutProps(actions), node => node.props.children === t("common_error.update_now")));
     updating = true;
@@ -69,7 +68,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
     const b = await loadBridgeStore(), notices: unknown[] = [];
     let handlers: SidecarSessionHandlers | undefined;
     // Test data: an owner with only attach, which is all the controller uses here.
-    b.stores.store.backend_session_owner = unchecked({ attach: (get: () => SidecarSessionHandlers) => { handlers = get(); return () => {}; } });
+    b.stores.sessionRegistry.backend_session_owner = unchecked({ attach: (get: () => SidecarSessionHandlers) => { handlers = get(); return () => {}; } });
     const controller = await loadModule<typeof import("../../views/app/_app_controllers/StartPythonController.tsx")>(new URL("../../views/app/_app_controllers/StartPythonController.tsx", import.meta.url), b.runtime, {
         "@useI18n": translations, "@store": b.stores, "@utils": {},
         "@tauri-apps/api/core": {}, "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },

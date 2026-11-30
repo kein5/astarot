@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { fieldOf, unchecked } from "../../test/hookHarness.ts";
 import { settingAtom } from "../../test/bridgeHarness.ts";
-import { coreNotices, coreRequests, loadSettingsList, referenceReceivers, referenceUiOnly, staticRouteEndpoints } from "../../test/settingsHarness.ts";
+import { coreNotices, coreRequests, loadSettingsList, referenceReceivers, referenceUiOnly, templateEndpoints } from "../../test/settingsHarness.ts";
 import type { SettingsList } from "../../test/settingsHarness.ts";
 import * as utils from "../../utils.ts";
 import type { SettingName } from "./settingTypes.ts";
@@ -65,6 +65,7 @@ test("a setting listens for the core's notice of its value exactly when the core
 
 test("every request a setting sends is one the core answers, and its answer goes back to the same setting", async () => {
     const s = await loadSettingsList();
+    const made = templateEndpoints(s.list.SETTINGS_ARRAY);
     let checked = 0;
     for (const setting of s.list.SETTINGS_ARRAY) {
         const api = s.category(setting.Category), sent = requestsOf(s, setting);
@@ -75,7 +76,7 @@ test("every request a setting sends is one the core answers, and its answer goes
             // it as a route only the UI defines (docs/spec/data-and-persistence.md, CTranslate2).
             assert.ok(coreRequests.has(endpoint) || referenceUiOnly.has(endpoint), `${name}: the core does not answer ${endpoint}`);
             assert.ok(endpoint.endsWith(`/${setting.base_endpoint_name}`) || endpoint === `/run/download_${setting.base_endpoint_name}`, `${name}: ${endpoint}`);
-            if (staticRouteEndpoints.has(endpoint) || !referenceReceivers.has(endpoint)) continue;
+            if (!made.has(endpoint) || !referenceReceivers.has(endpoint)) continue;
             const receiver = receiverOf(endpoint);
             assert.ok(receiver, `${name}: the reference names no receiver of ${endpoint}`);
             assert.equal(receiver[0], `use${setting.Category}`, endpoint);
@@ -90,10 +91,11 @@ test("every request a setting sends is one the core answers, and its answer goes
 test("each request the reference routes to a setting is one that setting sends, and its receiver is in the setting's hook", async () => {
     const s = await loadSettingsList();
     const categories = new Set(s.list.SETTINGS_ARRAY.map(setting => `use${setting.Category}`));
+    const made = templateEndpoints(s.list.SETTINGS_ARRAY);
     let routed = 0;
     for (const [endpoint] of referenceReceivers) {
         const receiver = receiverOf(endpoint);
-        if (!receiver || !categories.has(receiver[0]) || staticRouteEndpoints.has(endpoint)) continue;
+        if (!receiver || !categories.has(receiver[0]) || !made.has(endpoint)) continue;
         const prefix = ANSWERS.find(name => receiver[1].startsWith(name));
         const setting = s.list.SETTINGS_ARRAY.find(item => `use${item.Category}` === receiver[0] && `${prefix}${item.Base_Name}` === receiver[1]);
         assert.ok(setting, `${endpoint} -> ${receiver.join(".")} names no setting`);

@@ -59,7 +59,7 @@ impl VrPanelState {
 /// sends the event to the main window only.
 pub const PANEL_EVENTS: [&str; 4] = ["vr-panel-ready", "vr-panel-config-page", "vr-panel-stdout", "vr-panel-voice"];
 /// What the launcher's text to speech buttons ask the main window to do (#1314, V-4). The main
-/// window does it as its own switch and stop do (voiceActions.ts); nothing goes to the backend.
+/// window does it as its own switch and stop do (useVoiceControls.ts); nothing goes to the backend.
 pub const PANEL_VOICE_ACTIONS: [&str; 2] = ["toggle_tts", "stop"];
 pub const EVENT_INVALID: &str = "vr_panel_event_invalid";
 

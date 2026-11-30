@@ -31,6 +31,7 @@ pub const ENDPOINTS: &[&str] = &[
     "/get/data/speech_server_settings",
     "/get/data/direct_voice_state",
     "/get/data/realtime_asr_settings",
+    "/get/data/feature_readiness",
 ];
 
 /// The answer as it is on every PC: a path under the test's folder has the folder as `<state>`

@@ -22,11 +22,12 @@
 //! `<data>/weights/translate-onnx/<model>-onnx-<variant>/`.
 
 use super::translation::{LocalError, LocalSetup, LocalTranslation, Placement};
+use super::translation_registry::{LocalRuntime, LocalTranslationBackend};
 use crate::config::Environment;
 use crate::languages::{self, TRANSLATION_WEIGHTS};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use astarot_ops::downloads::catalog::{self, TRANSLATION_TARGET};
 use astarot_ops::downloads::translation_catalog::{self, TranslationCatalog};
 use astarot_translate_onnx::accelerate::{self, compute_types};
@@ -82,19 +83,48 @@ fn builtin_folders(env: &Environment, model: &str, variant: Variant) -> Vec<Path
     folders
 }
 
-fn family_of(model: &str) -> &'static str {
-    if model.starts_with("nllb") { "nllb" } else { "m2m100" }
+/// A model family ONNX Runtime runs (`astarot_translate_onnx::ARCHITECTURES`), registered as
+/// `onnx:<family>` ([`RUNTIME`]).
+pub struct OnnxFamily {
+    /// The manifest's `family`.
+    pub family: &'static str,
+    /// The built-in weights of the family (`languages::TRANSLATION_WEIGHTS`).
+    pub weights: &'static [&'static str],
+    /// The built-in weight whose language table a user's model of the family reads, when it does not
+    /// name its languages itself.
+    pub languages_of: &'static str,
 }
 
-/// The variants of a built-in model on this PC, each with its folder (sizes checked, not
+/// The families, the one a model of an unknown family is read as first.
+pub const FAMILIES: [OnnxFamily; 2] = [
+    OnnxFamily { family: "m2m100", weights: &["m2m100_418M-ct2-int8", "m2m100_1.2B-ct2-int8"], languages_of: "m2m100_418M-ct2-int8" },
+    OnnxFamily {
+        family: "nllb",
+        weights: &["nllb-200-distilled-600M-ct2-int8", "nllb-200-distilled-1.3B-ct2-int8"],
+        languages_of: "nllb-200-distilled-600M-ct2-int8",
+    },
+];
+
+/// The family a manifest names, or the first one for a family not registered here.
+fn family(name: &str) -> &'static OnnxFamily {
+    FAMILIES.iter().find(|family| family.family == name).unwrap_or(&FAMILIES[0])
+}
+
+/// The family of a built-in weight.
+fn family_of_weight(weight: &str) -> Option<&'static OnnxFamily> {
+    FAMILIES.iter().find(|family| family.weights.contains(&weight))
+}
+
+/// The variants of a built-in weight's model on this PC, each with its folder (sizes checked, not
 /// hashes). A folder must hold what its name says: that variant of that architecture.
-fn installed(env: &Environment, model: &str) -> Vec<(Variant, Bundle)> {
+fn installed(env: &Environment, weight: &str) -> Vec<(Variant, Bundle)> {
+    let (Some(model), Some(family)) = (builtin_model(weight), family_of_weight(weight)) else { return Vec::new() };
     Variant::ALL
         .into_iter()
         .filter_map(|variant| {
             builtin_folders(env, model, variant).into_iter().find_map(|folder| {
                 let bundle = Bundle::open(&folder).ok()?;
-                let fits = bundle.manifest().variant() == variant && bundle.manifest().family == family_of(model);
+                let fits = bundle.manifest().variant() == variant && bundle.manifest().family == family.family;
                 fits.then_some((variant, bundle))
             })
         })
@@ -119,8 +149,7 @@ fn custom_languages(manifest: &Manifest) -> Value {
     let names: Map<String, Value> = match &manifest.language_names {
         Some(names) => names.iter().map(|(name, code)| (name.clone(), json!(code))).collect(),
         None => {
-            let reference = if manifest.family == "nllb" { "nllb-200-distilled-600M-ct2-int8" } else { "m2m100_418M-ct2-int8" };
-            let table = &languages::translation()["CTranslate2"][reference];
+            let table = &languages::translation()["CTranslate2"][family(&manifest.family).languages_of];
             let pick = |side: &str| -> Map<String, Value> {
                 table[side]
                     .as_object()
@@ -168,6 +197,11 @@ pub fn inspect(folder: &Path, entry: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// [`inspect`] for an engine entry, whose `folder` holds the model.
+fn inspect_entry(row: &Value) -> Result<(), &'static str> {
+    inspect(Path::new(row["folder"].as_str().unwrap_or_default()), row)
+}
+
 /// The engine entries of the translation catalog that the `onnx` runtime runs, and the entries
 /// refused with their reason (keyed by the entry's id, never its name or folder).
 pub fn registered(env: &Environment) -> (Vec<CustomModel>, Vec<(String, &'static str)>) {
@@ -198,6 +232,33 @@ fn every_custom(env: &Environment) -> Vec<CustomModel> {
     registered(env).0
 }
 
+/// The engine entries refused, by id.
+fn refused(env: &Environment) -> Vec<(String, &'static str)> {
+    registered(env).1
+}
+
+/// ONNX Runtime among the local translation's runtimes: the built-in models and the user's ONNX
+/// folders, of the families in [`FAMILIES`].
+pub const RUNTIME: LocalRuntime = LocalRuntime {
+    name: "onnx",
+    families: &["onnx:m2m100", "onnx:nllb"],
+    offered,
+    inspect: inspect_entry,
+    weight_ids,
+    weight_available,
+    refused,
+    make,
+};
+
+/// This build has the runtime (the `onnx-translation` feature).
+fn offered() -> bool {
+    true
+}
+
+fn make(env: &Environment) -> Arc<dyn LocalTranslationBackend> {
+    Arc::new(OnnxTranslation::new(env))
+}
+
 /// Every weight the settings may name: the built-in ones, then the user's models.
 pub fn weight_ids(env: &Environment) -> Vec<String> {
     let mut ids: Vec<String> = TRANSLATION_WEIGHTS.iter().map(|w| w.to_string()).collect();
@@ -211,7 +272,7 @@ pub fn weight_available(env: &Environment, weight: &str) -> bool {
     if weight.starts_with(USER_PREFIX) {
         return registered(env).0.iter().any(|m| m.id == weight);
     }
-    builtin_model(weight).is_some_and(|model| !installed(env, model).is_empty())
+    !installed(env, weight).is_empty()
 }
 
 /// Whether a weight is one of the user's models (a catalog entry).
@@ -318,8 +379,8 @@ impl OnnxTranslation {
             }
             return Ok((model.bundle, requested, None));
         }
-        let model = builtin_model(&setup.weight).ok_or(LocalError::Missing)?;
-        let mut installed = installed(&self.env, model);
+        builtin_model(&setup.weight).ok_or(LocalError::Missing)?;
+        let mut installed = installed(&self.env, &setup.weight);
         let variants: Vec<Variant> = installed.iter().map(|(v, _)| *v).collect();
         let (variant, at, fallback) = match accelerate::choose_variant(&setup.compute_type, requested.provider, &variants) {
             Some(variant) => (variant, requested, None),
@@ -331,6 +392,12 @@ impl OnnxTranslation {
         };
         let index = installed.iter().position(|(v, _)| *v == variant).ok_or(LocalError::Missing)?;
         Ok((installed.swap_remove(index).1, at, fallback))
+    }
+}
+
+impl LocalTranslationBackend for OnnxTranslation {
+    fn runs(&self, weight: &str) -> bool {
+        if is_users(weight) { self.custom(weight).is_some() } else { builtin_model(weight).is_some() }
     }
 }
 
@@ -443,6 +510,30 @@ mod tests {
         for compute_type in saved["compute_types"].as_array().unwrap() {
             assert!(cpu["compute_types"].as_array().unwrap().contains(compute_type));
         }
+    }
+
+    #[test]
+    fn each_built_in_weight_is_of_one_registered_family() {
+        // The families are the architectures the decoder runs, each registered once.
+        let mut names: Vec<&str> = FAMILIES.iter().map(|family| family.family).collect();
+        names.sort_unstable();
+        let mut architectures = astarot_translate_onnx::ARCHITECTURES.to_vec();
+        architectures.sort_unstable();
+        assert_eq!(names, architectures);
+        assert_eq!(RUNTIME.families.to_vec(), FAMILIES.iter().map(|family| format!("onnx:{}", family.family)).collect::<Vec<String>>());
+        // The family is the one the weight's model name gives, as `family_of` read it until #1349.
+        for weight in TRANSLATION_WEIGHTS {
+            let families: Vec<&str> = FAMILIES.iter().filter(|family| family.weights.contains(&weight)).map(|family| family.family).collect();
+            let named = if builtin_model(weight).unwrap().starts_with("nllb") { "nllb" } else { "m2m100" };
+            assert_eq!(families, [named], "{weight}");
+        }
+        for family in &FAMILIES {
+            assert!(family.weights.iter().all(|weight| TRANSLATION_WEIGHTS.contains(weight)), "{}", family.family);
+            assert!(TRANSLATION_WEIGHTS.contains(&family.languages_of) && family.weights.contains(&family.languages_of), "{}", family.family);
+        }
+        // A user's model of a family not registered here reads M2M100's table, as before.
+        assert_eq!(family("gemma3").family, "m2m100");
+        assert_eq!(family("nllb").languages_of, "nllb-200-distilled-600M-ct2-int8");
     }
 
     #[test]

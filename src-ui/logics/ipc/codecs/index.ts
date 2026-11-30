@@ -1,11 +1,12 @@
 import type { Codec, Decoded } from "./decode.ts";
+import { featureReadiness } from "./featureReadiness.ts";
 import { modelDownloadCatalog } from "./modelDownloadCatalog.ts";
 import { realtimeAsrSettings } from "./realtimeAsrSettings.ts";
 import { speechServerSettings } from "./speechServerSettings.ts";
 import { directVoiceState, voiceSettings } from "./voiceSettings.ts";
 
 export type { Codec, Decoded } from "./decode.ts";
-export { directVoiceState, modelDownloadCatalog, realtimeAsrSettings, speechServerSettings, voiceSettings };
+export { directVoiceState, featureReadiness, modelDownloadCatalog, realtimeAsrSettings, speechServerSettings, voiceSettings };
 
 // The answers the UI checks before it uses them (#1334), by the endpoint that answers. A write
 // that answers with what it saved shares its read's codec. An answer of another shape is not
@@ -20,6 +21,7 @@ export const ANSWER_CODECS: Readonly<Record<string, Codec<unknown>>> = {
     "/set/data/direct_voice_settings": directVoiceState,
     "/get/data/realtime_asr_settings": realtimeAsrSettings,
     "/set/data/realtime_asr_settings": realtimeAsrSettings,
+    "/get/data/feature_readiness": featureReadiness,
 };
 
 // The answer of an endpoint, checked when the UI has a codec for it, as it is otherwise.

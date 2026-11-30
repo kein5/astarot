@@ -2,6 +2,8 @@
 // One card per model, each with its file types (quantizations); the backend's `profile`,
 // `speech` and `state.downloaded` are read as they are, never computed again here.
 
+import { PATHLESS_KINDS, SPEECH_KINDS, USER_MODEL_KINDS } from "../catalog/index.ts";
+
 export type CatalogProfile = {
     summary: string;
     languages: string[];
@@ -64,7 +66,7 @@ export function firstVariant<T extends CatalogEntry>(rows: T[], recommended: str
 // The backend checks the files; `status` is its answer, never computed again here.
 // The speech output models (TTS). The manual's table lists each one with its check (#566), so
 // each card says it too, checked or not yet.
-const SPEECH_OUTPUT: readonly string[] = ["japanese", "multilingual"];
+const SPEECH_OUTPUT: readonly string[] = SPEECH_KINDS;
 type GuidedEntry = { target: string; guidance?: { reference_memory_bytes?: number | null; validation?: { state: string } | null } | null };
 
 // Whether a card says where its model was checked (native/ops/src/downloads/guidance.rs). A model
@@ -90,15 +92,9 @@ export type UserModel = {
 export type UserModelStatus = "in_use" | "registered" | "missing" | "changed";
 
 // The targets a model of one's own may be registered for, and the file kinds each takes:
-// the model file first (required), then the RVC index (optional).
-export const USER_MODEL_FILES: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
-    japanese: [["model", ".gguf"]],
-    multilingual: [["model", ".gguf"]],
-    asr: [["model", ".gguf"]],
-    vad: [["model", ".gguf"]],
-    diarization: [["model", ".gguf"]],
-    rvc: [["model", ".pth"], ["index", ".index"]],
-};
+// the model file first (required), then the RVC index (optional) (the catalog,
+// logics/catalog/modelKinds.ts).
+export const USER_MODEL_FILES: Readonly<Record<string, readonly (readonly [string, string])[]>> = USER_MODEL_KINDS;
 export const USER_MODEL_NAME_LIMIT = 80;
 
 // What a registered model's card says. "in_use" needs the saved path to be its file, as for
@@ -137,8 +133,8 @@ export function registrationRequest(target: string, name: string, paths: Record<
 
 // The targets whose downloads hold no path in the settings: the core finds a verified download
 // by its catalog id (`apply_model_paths`), and the local translation marks its model downloaded
-// when it is applied.
-const PATHLESS_TARGETS = ["translation", "ocr"];
+// when it is applied (the catalog, logics/catalog/modelKinds.ts).
+const PATHLESS_TARGETS: readonly string[] = PATHLESS_KINDS;
 
 // Whether a card's model is ready to use, with nothing left to check or prepare (#947): set in
 // the settings ("in_use"), or, for a target that holds no path, on the PC and usable (`usable`:

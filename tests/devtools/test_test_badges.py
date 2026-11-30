@@ -80,7 +80,7 @@ class TestBadgesTests(unittest.TestCase):
         badge, split = subject.parse_ui_metrics(cov, vitest)
         self.assertEqual(badge, {
             "schemaVersion": 1,
-            "label": "UI line coverage",
+            "label": "typescript coverage",
             "message": "83.2%",
             "color": "brightgreen",
         })
@@ -102,7 +102,7 @@ class TestBadgesTests(unittest.TestCase):
         badge, summary = subject.parse_rust_coverage(raw)
         self.assertEqual(badge, {
             "schemaVersion": 1,
-            "label": "Rust line coverage",
+            "label": "rust coverage",
             "message": "79.9%",
             "color": "green",
         })
@@ -153,6 +153,14 @@ class TestBadgesTests(unittest.TestCase):
         self.assertEqual(data["schemaVersion"], 1)
         self.assertIn("core", data["label"].lower())
         self.assertEqual(data["message"], "96.0%")
+
+    def test_checked_in_typescript_mutation_badge_matches_schema(self):
+        path = ROOT / "docs/testing/badges/mutation-ui.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["schemaVersion"], 1)
+        self.assertEqual(data["label"], "typescript mutation")
+        self.assertEqual(data["message"], "74.7%")
+        self.assertEqual(data["color"], subject.coverage_color(74.7))
 
 
 if __name__ == "__main__":

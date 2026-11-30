@@ -1,5 +1,6 @@
 //! Ports of `tests/voice/test_audio_router.py` and `tests/voice/test_monitor_output.py`.
 
+use crate::code::Code;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -37,7 +38,7 @@ impl Output for Sink {
             }
         }
         if self.fail_after.is_some_and(|limit| lock(&self.log).data.len() >= limit) {
-            return Err(Error::speech("output_disconnected"));
+            return Err(Error::new(Code::OutputDisconnected));
         }
         lock(&self.log).data.push(pcm.to_vec());
         if let Some(on_write) = &self.on_write {
@@ -94,7 +95,7 @@ fn cancel_discards_rest_and_releases_output() {
         &log,
     );
     let error = router.play([frame([1, 0].repeat(48000), 48000, 1)], "cable", token.as_ref(), |_, _| {}, None).unwrap_err();
-    assert_eq!(error, Error::speech("cancelled"));
+    assert_eq!(error, Error::new(Code::Cancelled));
     assert_eq!(lock(&log).data.len(), 1);
     assert_eq!(lock(&log).closed, [false]);
 }
@@ -132,7 +133,7 @@ fn first_nonzero_write_remains_subject_to_deadline_while_waiting() {
     let mut pcm = vec![0; 960];
     pcm.extend([1, 0].repeat(480));
     let error = router.play([frame(pcm, 48000, 1)], "test", &token, |_, _| {}, None).unwrap_err();
-    assert_eq!(error, Error::speech("speech_expired"));
+    assert_eq!(error, Error::new(Code::SpeechExpired));
     assert_eq!(lock(&log).closed, [false]);
 }
 
@@ -151,10 +152,10 @@ fn nonblocking_write_commits_start_only_for_written_audio() {
         let mut result = Some(result);
         let _ = token.commit_audio_write(&pcm, &mut || result.take().unwrap_or(Ok(0)));
         *lock(&clock) = 2.1;
-        assert_eq!(token.check().unwrap_err(), Error::speech("speech_expired"));
+        assert_eq!(token.check().unwrap_err(), Error::new(Code::SpeechExpired));
     }
     let token = CancelToken::default();
-    assert_eq!(token.commit_audio_write(&[1, 0], &mut || Ok(3)).unwrap_err(), Error::speech("output_write_invalid"));
+    assert_eq!(token.commit_audio_write(&[1, 0], &mut || Ok(3)).unwrap_err(), Error::new(Code::OutputWriteInvalid));
 }
 
 #[test]
@@ -163,7 +164,7 @@ fn format_change_and_write_failure_release_device() {
     let sink_log = log.clone();
     let router = router_with(move || Sink::new(&sink_log), &log);
     let error = router.play([frame(vec![1, 0], 48000, 1), frame(vec![1, 0], 24000, 1)], "cable", &CancelToken::default(), |_, _| {}, None).unwrap_err();
-    assert_eq!(error, Error::speech("format_changed"));
+    assert_eq!(error, Error::new(Code::FormatChanged));
     assert_eq!(lock(&log).closed, [false]);
     let failing_log = log.clone();
     let router = router_with(move || Sink { fail_after: Some(0), ..Sink::new(&failing_log) }, &log);
@@ -173,7 +174,7 @@ fn format_change_and_write_failure_release_device() {
 
 #[test]
 fn empty_device_is_never_the_default() {
-    assert_eq!(open_output("", 48000, 1).err().unwrap(), Error::speech("output_not_selected"));
+    assert_eq!(open_output("", 48000, 1).err().unwrap(), Error::new(Code::OutputNotSelected));
 }
 
 fn monitor_with(sink: impl Fn() -> Sink + Send + Sync + 'static, volume: u8, max_buffer_ms: usize) -> MonitorTee {
@@ -210,7 +211,7 @@ fn monitor_failures_never_affect_main_output() {
         "gone",
         100,
         MonitorOptions {
-            factory: Arc::new(|_, _, _, _| Err(Error::speech("output_missing"))),
+            factory: Arc::new(|_, _, _, _| Err(Error::new(Code::OutputMissing))),
             on_error: Some(Arc::new(move |code: &str| lock(&seen).push(code.to_owned()))),
             ..MonitorOptions::default()
         },
@@ -265,7 +266,7 @@ fn cancelled_speech_stops_the_monitor_without_draining() {
         &main,
     );
     let error = router.play([frame(pcm(0.2, 24000), 24000, 1)], "cable", token.as_ref(), |_, _| {}, Some(&monitor)).unwrap_err();
-    assert_eq!(error, Error::speech("cancelled"));
+    assert_eq!(error, Error::new(Code::Cancelled));
     assert!(monitor.join(Duration::from_secs(2)));
     let heard = lock(&heard);
     assert!(heard.closed.is_empty() || heard.closed == [false]);
@@ -342,7 +343,7 @@ fn monitor_settings_validate() {
         json!({"device": "x".repeat(513), "volume": 4}),
         json!([]),
     ] {
-        assert_eq!(parse_monitor(&bad).unwrap_err(), Error::value("vc_monitor_invalid"), "{bad}");
+        assert_eq!(parse_monitor(&bad).unwrap_err(), Error::new(Code::VcMonitorInvalid), "{bad}");
     }
 }
 

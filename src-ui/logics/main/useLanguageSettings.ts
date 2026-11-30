@@ -1,9 +1,12 @@
-import { useStore_LanguageMutation, useStore_SelectedPresetTabNumber, useStore_SelectedYourLanguages, useStore_SelectedTargetLanguages, useStore_TranslationEngines, useStore_SelectedTranslationEngines, useStore_SelectableLanguageList } from "@store";
+import { getDefaultStore } from "jotai";
+import { windowContext, useStore_LanguageMutation, useStore_SelectedPresetTabNumber, useStore_SelectedYourLanguages, useStore_SelectedTargetLanguages, useStore_TranslationEngines, useStore_SelectedTranslationEngines, useStore_SelectableLanguageList,
+    updateStore_SelectableLanguageList, updateStore_SelectedPresetTabNumber, updateStore_SelectedTargetLanguages, updateStore_SelectedTranslationEngines,
+    updateStore_SelectedYourLanguages, updateStore_TranslationEngines } from "@store";
 import type { SelectableLanguage } from "@store";
 import { useStdoutToPython } from "@useStdoutToPython";
+import { registerReceivers } from "../state/domainReceivers.ts";
 import { canChangeLanguageSettings, createLanguageRequestId } from "./languageMutations";
 import type { LanguageSnapshot } from "./languageMutations";
-import { store } from "@store";
 import { translator_status } from "@ui_configs";
 import type { LanguageSelection, LanguageSelections } from "../common/initializationFields.ts";
 
@@ -17,6 +20,48 @@ export interface BothSelectedLanguages {
     your: LanguageSelections;
     target: LanguageSelections;
 }
+
+// The languages and translators each preset chose, the translators that can be used and the
+// languages that can be chosen, as the core answers them, registered for the language settings
+// (domainReceivers.ts, #1326). A write's own completion is the language mutations' (languageMutations.ts).
+const languages = {
+    updateSelectedPresetTabNumber: (tab: string) => { updateStore_SelectedPresetTabNumber(tab); },
+    updateSelectedYourLanguages: (selections: LanguageSelections) => { updateStore_SelectedYourLanguages(selections); },
+    updateSelectedTargetLanguages: (selections: LanguageSelections) => { updateStore_SelectedTargetLanguages(selections); },
+    // payload: the ids of the translators that can be used now.
+    updateTranslatorAvailability: (payload: readonly string[]) => {
+        const keys = payload;
+        const updated_list = translator_status.map(translator => ({
+            ...translator,
+            is_available: keys.includes(translator.id),
+        }));
+        updateStore_TranslationEngines(updated_list);
+    },
+    updateSelectedTranslationEngines: (engines: Record<string, string>) => { updateStore_SelectedTranslationEngines(engines); },
+    updateBothSelectedLanguages: (payload: BothSelectedLanguages) => {
+        updateStore_SelectedYourLanguages(payload.your);
+        updateStore_SelectedTargetLanguages(payload.target);
+    },
+    updateSelectableLanguageList: (list: SelectableLanguage[]) => { updateStore_SelectableLanguageList(list); },
+};
+registerReceivers(getDefaultStore(), "languageSettings", {
+    "/get/data/selected_tab_no": languages.updateSelectedPresetTabNumber,
+    "/set/data/selected_tab_no": languages.updateSelectedPresetTabNumber,
+    "/get/data/selected_your_languages": languages.updateSelectedYourLanguages,
+    "/set/data/selected_your_languages": languages.updateSelectedYourLanguages,
+    "/run/selected_your_languages": languages.updateSelectedYourLanguages,
+    "/get/data/selected_target_languages": languages.updateSelectedTargetLanguages,
+    "/set/data/selected_target_languages": languages.updateSelectedTargetLanguages,
+    "/run/selected_target_languages": languages.updateSelectedTargetLanguages,
+    "/get/data/selectable_translation_engines": languages.updateTranslatorAvailability,
+    "/run/translation_engines": languages.updateTranslatorAvailability,
+    "/get/data/selected_translation_engines": languages.updateSelectedTranslationEngines,
+    "/set/data/selected_translation_engines": languages.updateSelectedTranslationEngines,
+    "/run/selected_translation_engines": languages.updateSelectedTranslationEngines,
+    "/run/swap_your_language_and_target_language": languages.updateBothSelectedLanguages,
+    "/get/data/selectable_language_list": languages.updateSelectableLanguageList,
+    "/run/selectable_language_list": languages.updateSelectableLanguageList,
+});
 
 export const useLanguageSettings = () => {
     const { asyncStdoutToPython } = useStdoutToPython();
@@ -60,7 +105,7 @@ export const useLanguageSettings = () => {
             tab: currentSelectedPresetTabNumber.data, your: currentSelectedYourLanguages.data,
             target: currentSelectedTargetLanguages.data, selectedEngines: currentSelectedTranslationEngines.data,
         };
-        const request = { requestId, source: store.is_vr_panel ? "vr" : "pc", expectedSnapshot };
+        const request = { requestId, source: windowContext.is_vr_panel ? "vr" : "pc", expectedSnapshot };
         // The main transport owns pending and completion. A /run notification
         // alone does not finish the operation.
         asyncStdoutToPython(endpoint, value, request).catch(console.error);
@@ -182,15 +227,7 @@ export const useLanguageSettings = () => {
         asyncStdoutToPython("/get/data/selectable_translation_engines");
     };
 
-    // payload: the ids of the translators that can be used now.
-    const updateTranslatorAvailability = (payload: readonly string[]) => {
-        const keys = payload;
-        const updated_list = translator_status.map(translator => ({
-            ...translator,
-            is_available: keys.includes(translator.id),
-        }));
-        updateTranslationEngines(updated_list);
-    };
+    const { updateTranslatorAvailability, updateBothSelectedLanguages } = languages;
 
 
     const getSelectedTranslationEngines = () => {
@@ -211,16 +248,6 @@ export const useLanguageSettings = () => {
 
 
         return sendMutation("/run/swap_your_language_and_target_language");
-    };
-
-    const updateBothSelectedLanguages = (payload: BothSelectedLanguages) => {
-        updateSelectedYourLanguages(payload.your);
-        updateSelectedTargetLanguages(payload.target);
-    };
-
-
-    const getSelectableLanguageList = () => {
-        asyncStdoutToPython("/get/data/selectable_language_list");
     };
 
 
@@ -270,7 +297,6 @@ export const useLanguageSettings = () => {
         updateBothSelectedLanguages,
 
         currentSelectableLanguageList,
-        getSelectableLanguageList,
         updateSelectableLanguageList,
     };
 };

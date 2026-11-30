@@ -2,12 +2,12 @@
 
 # エラーコード一覧
 
-中核のコードの表（`native/core/src/errors/table.rs`）から、`tools/spec_core_catalog.json`を通して生成した。応答の形とUIでの見せ方は[横断的な振る舞い](../cross-cutting.md#エラーの扱い)にある。
+コードの表（`native/error-codes/src/codes.rs`）から、エラーの本体で答えるコードを`tools/spec_core_catalog.json`を通して一覧にした。応答の形とUIでの見せ方は[横断的な振る舞い](../cross-cutting.md#エラーの扱い)にある。
 
 - 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。
 - UIの個別処理: `_useBackendErrorHandling.ts`に専用の分岐（値の巻き戻しや翻訳した文言の表示）がある。空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。
 
-## コード（115件）
+## コード（114件）
 
 | コード | 分類 | 既定メッセージ | 重大度 | 利用者の対処 | UIの個別処理 |
 |---|---|---|---|---|---|
@@ -42,7 +42,6 @@
 | `TRANSCRIPTION_API_RATE_LIMITED` | transcription | Transcription API rate limit exceeded | warning |  |  |
 | `TRANSCRIPTION_API_TIMEOUT` | transcription | Transcription API request timed out | warning |  |  |
 | `TRANSCRIPTION_API_SERVER_ERROR` | transcription | Transcription API returned a server error | warning |  |  |
-| `WEIGHT_DOWNLOAD_CONSENT_REQUIRED` | weight | Review the model license and size in Settings and consent to this exact model manifest before downloading | warning | 要 | あり |
 | `WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED` | weight | This translation model has a non-commercial license (CC-BY-NC-4.0) and must be confirmed explicitly | warning | 要 | あり |
 | `WEIGHT_CTRANSLATE2_RETIRED` | weight | The selected translation model is no longer offered; the default model is used | warning |  | あり |
 | `WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE` | weight | The selected translation model has a non-commercial license (CC-BY-NC-4.0) | warning |  | あり |

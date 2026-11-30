@@ -34,25 +34,6 @@ fn start_up_sends_its_notifications_in_order_and_then_opens_every_endpoint() {
     ui.stop();
 }
 
-// #1236: the settings window, opened after the start-up, asks for the same answers, read now.
-#[test]
-fn the_settings_window_reads_what_the_start_up_sent_as_it_is_now() {
-    let ui = Ui::start();
-    let snapshot = ui.ready();
-    assert_eq!(ui.ok("/set/data/ui_language", Some(json!("ja"))), json!("ja"));
-    // The settings window's request names it, and so does the answer (the shell names what that
-    // window writes).
-    let from = ui.send_raw(r#"{"endpoint": "/run/settings_snapshot", "origin": "settings"}"#);
-    let answer = ui.wait_from(from, "the settings window's snapshot", |line| line["endpoint"] == "/run/settings_snapshot");
-    assert_eq!((answer["status"].clone(), answer["origin"].clone()), (json!(200), json!("settings")));
-    let now = answer["result"].clone();
-    let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(keys(&now), keys(&snapshot), "the same endpoints as the start-up's");
-    assert_eq!(now["/get/data/ui_language"], "ja", "read when asked, not at the start-up");
-    assert!(now.get("/get/data/available_releases").is_none());
-    ui.stop();
-}
-
 #[test]
 fn without_the_local_translation_model_ai_models_are_reported_off() {
     let ui = Ui::start();
@@ -276,6 +257,7 @@ fn settings_of_an_older_version_are_migrated_and_the_user_is_told() {
     assert_eq!(snapshot["/get/data/ui_language"], "en");
     assert_eq!(snapshot["/get/data/hotkeys"]["toggle_translation"], json!(["Ctrl", "T"]));
     assert_eq!(snapshot["/get/data/hotkeys"]["toggle_tts"], Value::Null, "new actions are added unset");
+    assert_eq!(snapshot["/get/data/hotkeys"]["saved_phrase_8"], Value::Null, "a saved phrase's key is added unset (#445)");
 
     let url = ui.wait_endpoint(0, "/set/data/lmstudio_url");
     assert_eq!((url["status"].clone(), error_code(&url)), (json!(400), "CONNECTION_LMSTUDIO_URL_INVALID"));

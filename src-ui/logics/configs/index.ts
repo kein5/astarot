@@ -11,7 +11,10 @@ export const useAdvancedSettings = createCategoryHook("AdvancedSettings");
 export const useOcr = createCategoryHook("Ocr");
 export const useExperimentalFeatures = createCategoryHook("ExperimentalFeatures");
 export const useUsagePresets = createCategoryHook("UsagePresets");
+export const useUsageEnvironment = createCategoryHook("UsageEnvironment");
 export const useTalkAi = createCategoryHook("TalkAi");
+export const useTrayCompanion = createCategoryHook("TrayCompanion");
+export const useSavedPhrases = createCategoryHook("SavedPhrases");
 
 // Exceptional exports that are not part of SETTINGS_ARRAY or have custom logic.
 export { useHotkeys } from "./config_page_setter/hotkeys/useHotkeys";

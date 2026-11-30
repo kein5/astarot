@@ -9,7 +9,7 @@
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（155件）
+## config.jsonに保存するキー（163件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -35,19 +35,27 @@
 | `MIC_MAX_PHRASES` | int（0〜30） | `10` | 2秒後にまとめて |
 | `MIC_AVG_LOGPROB` | number（-2.0〜0.0） | `-0.8` | 2秒後にまとめて |
 | `MIC_NO_SPEECH_PROB` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |
-| `HOTKEYS` | 検証 `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null}` | 即時 |
-| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"tray_companion": false, "talk_ai": false}` | 即時 |
+| `HOTKEYS` | 検証 `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 |
+| `SAVED_PHRASES` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 |
+| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false}` | 即時 |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int（250〜10_000） | `1000` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_LONG_EDGE` | int（256〜2048） | `1024` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_DETAIL` | str、独自の検証 | `"auto"` | 2秒後にまとめて |
 | `TALK_AI_PROVIDER` | str、独自の検証 | `"openai"` | 2秒後にまとめて |
+| `TALK_AI_GEMINI_MODEL` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_VOICE` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_INSTRUCTIONS` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TALK_AI_LOCAL_URL` | str、独自の検証 | `"ws://127.0.0.1:8000/v1/realtime"` | 2秒後にまとめて |
-| `USAGE_PRESETS` | 検証 `usage_presets` | `["basic"]` | 即時 |
+| `USAGE_PRESETS` | 検証 `usage_presets` | `["translation"]` | 即時 |
+| `USAGE_ENVIRONMENT` | str、独自の検証 | `"both"` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |
 | `THEME` | 検証 `theme` | `{"preset": "dark_plum", "custom": {"base": "#261633", "accent": "#a47af5"}}` | 2秒後にまとめて |
+| `TRAY_COMPANION_HEXAGRAM` | bool | `false` | 即時 |
 | `TRAY_COMPANION_EDGE` | str（`TRAY_COMPANION_EDGE_LIST`のどれか） | `"right"` | 2秒後にまとめて |
 | `TRAY_COMPANION_MONITOR` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `TRAY_COMPANION_WHEEL_HINT_SHOWN` | bool | `false` | 2秒後にまとめて |
+| `TRAY_COMPANION_POSITION` | str（`TRAY_COMPANION_POSITION_LIST`のどれか） | `"center"` | 2秒後にまとめて |
+| `TRAY_COMPANION_ROTATION` | int、独自の検証 | `0` | 2秒後にまとめて |
 | `SPEAKER_THRESHOLD` | int、独自の検証 | `300` | 2秒後にまとめて |
 | `SPEAKER_AUTOMATIC_THRESHOLD` | bool | `false` | 2秒後にまとめて |
 | `SPEAKER_RECORD_TIMEOUT` | 検証 `asr_timeout` | `3` | 2秒後にまとめて |
@@ -170,7 +178,7 @@
 | `OCR_PORTAL_RESTORE_TOKEN` | str、独自の検証 | `""` | 即時 |
 
 
-## 保存しないキー（46件）
+## 保存しないキー（47件）
 
 実行中だけの状態、選択肢の一覧、読み取り専用の値。起動のたびに既定値や検出結果から作り直す。
 
@@ -200,6 +208,7 @@
 | `SELECTABLE_COMPUTE_DEVICE_LIST` |  | `[{"device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"]}]` | 読み取り専用 |
 | `SEND_MESSAGE_BUTTON_TYPE_LIST` |  | `["show", "hide", "show_and_disable_enter_key"]` | 読み取り専用 |
 | `TRAY_COMPANION_EDGE_LIST` |  | `["right", "left", "top", "bottom"]` | 読み取り専用 |
+| `TRAY_COMPANION_POSITION_LIST` |  | `["start", "center", "end"]` | 読み取り専用 |
 | `ENABLE_TRANSLATION` | bool | `false` | 保存しない |
 | `ENABLE_TRANSCRIPTION_SEND` | bool | `false` | 保存しない |
 | `ENABLE_TRANSCRIPTION_RECEIVE` | bool | `false` | 保存しない |

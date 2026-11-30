@@ -42,10 +42,14 @@ astarot-adapters = { path = "../adapters" }
 # The audio devices. Without the `pipewire` feature below, Linux lists no devices: the tests
 # build that way and need no PipeWire; the application turns it on.
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
+# The error codes the core answers and reports with, and the causes it logs (#1350).
+astarot-error-codes = { path = "../error-codes" }
 # The OpenVR client library the packages ship (shipped_libraries.rs); the overlay depends on it too.
 astarot-openvr-client = { path = "../openvr-client" }
 astarot-ops = { path = "../ops" }
 astarot-speech-server = { path = "../speech-server" }
+# llama.cpp's server for the translation LLMs, hosted apart from the speech.cpp servers (#1349).
+astarot-llama-server = { path = "../llama-server" }
 # Speech recognition: the recorder, the cloud engines and realtime recognition on speech.cpp.
 astarot-transcription = { path = "../transcription" }
 # The local translation on ONNX Runtime; see the onnx-translation feature below.
@@ -119,9 +123,9 @@ test = false
 doc = false
 
 # A stand-in for llama.cpp's llama-server that tests/translation_llama.rs starts: the same file
-# as astarot-speech-server's. Never part of an application build.
+# as astarot-llama-server's. Never part of an application build.
 [[bin]]
 name = "fake-llama-core"
-path = "../speech-server/tests/fixture/fake_llama.rs"
+path = "../llama-server/tests/fixture/fake_llama.rs"
 test = false
 doc = false

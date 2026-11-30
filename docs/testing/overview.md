@@ -49,11 +49,11 @@ The scores do not guarantee quality. They are a measure for finding what the tes
 | UI line coverage | `src-ui/**/*.{js,jsx,ts,tsx}` (without the tests, the test harness, the type declarations and `.css.ts`) | 83.2% (12,219 of 14,682 lines) | 2026-11-24, `develop` `711b2a793`, `npm run test:coverage` (Vitest v8) | Updated by CI (`voice-tests.yml` → `publish-badges.yml`) |
 | Rust line coverage | `NATIVE_CRATES` in `tools/dev.py` (17 crates in total) | 79.9% (12,634 lines not run) | 2026-11-24, PR #1076, `tools/rust_coverage.py` (`cargo-llvm-cov`, ubuntu-latest) | Updated by CI (`voice-tests.yml` → `publish-badges.yml`) |
 | Rust mutation score | Only the core files on the fixed list (the table in "When to run mutation testing" in `docs/development.md`) | 96.0% (Killed 911, Timeout 14, Survived 39, Unviable 33) | 2026-11-23, `develop` `a38cb65dd`, `cargo-mutants` 27.1.0, Rust 1.100.0, Linux x86_64 | [Issue #550](https://github.com/kein5/astarot/issues/550), updated by hand at milestones |
-| UI mutation score | All of `src-ui/` in scope (`mutator.config.mjs`) | Not shown yet (shown after the full run of stage 4) | Recorded in [Issue #550](https://github.com/kein5/astarot/issues/550) when stage 4 is complete | Updated by hand at milestones |
+| UI mutation score | All of `src-ui/` in scope (`mutator.config.mjs`) | 74.7% (Killed 27,795, Timeout 48, RuntimeError 2, Survived 5,495, NoCoverage 3,945) | 2026-11-29, `develop` `1ac52591c`, mutator 0.2.0 (`npm run test:mutation -- --full-dry-run`), Linux x86_64; the full run before the 0.7.0 stable release | [Issue #550](https://github.com/kein5/astarot/issues/550), updated by hand at milestones |
 
 ## Where the shield JSON comes from and how it is updated
 
-No outside service is added. The shields in the README read JSON on GitHub (the `shields.io` endpoint format). A shield that has no value yet (the UI mutation score, the E2E results on real hardware) is not added ahead of time.
+The shields for test status, line coverage and mutation score add no outside service: they read JSON on GitHub (the `shields.io` endpoint format). The SonarCloud shields (code quality and maintainability) and the OpenSSF Scorecard shield in the README show the analysis of those services and are not described here. Scorecard's workflow is described in [Development](../development.md#openssf-scorecard). A shield that has no value yet (the E2E results on real hardware) is not added ahead of time.
 
 ### 1. JSON that CI updates (the `badges` branch)
 
@@ -67,11 +67,11 @@ No outside service is added. The shields in the README read JSON on GitHub (the 
 ### 2. JSON updated by hand at milestones (`docs/testing/badges/`)
 
 - **Location**: `docs/testing/badges/` on the `develop` branch (`https://raw.githubusercontent.com/kein5/astarot/develop/docs/testing/badges/<file name>`). Changes go through pull requests, which keep the history and the grounds for each measurement.
-- **Current file**: `docs/testing/badges/mutation-rust.json` (the mutation score of the core files on the fixed Rust list, 96.0%, measured on 2026-11-23).
+- **Current files**: `docs/testing/badges/mutation-rust.json` (the mutation score of the core files on the fixed Rust list, 96.0%, measured on 2026-11-23) and `docs/testing/badges/mutation-ui.json` (the mutation score of all of `src-ui/`, 74.7%, measured on 2026-11-29).
 - **How to update** (in this order)
   1. Run the milestone measurement ("When to run mutation testing" in `docs/development.md`, or the E2E tests on real hardware) and record the result in [Issue #550](https://github.com/kein5/astarot/issues/550) or the place set for it.
   2. Update `message` (for E2E, with the date of the check) and `color` in `docs/testing/badges/<target>.json`. Update the value, date and conditions in this document's table at the same time, and open a pull request.
-  3. For a shield whose value is in for the first time (the UI mutation score `mutation-ui.json`, the E2E tests `tests-e2e.json`), turn on its shield in `README.md` and `docs/readmes/README.ja.md` in that same pull request.
+  3. For a shield whose value is in for the first time (the E2E tests `tests-e2e.json`), turn on its shield in `README.md` and `docs/readmes/README.ja.md` in that same pull request.
 
 ---
 
@@ -124,11 +124,11 @@ E2Eシールドは、`0.7.0-beta.1`公開後のSERGULATH実機確認の結果が
 | 画面側の行カバレッジ | `src-ui/**/*.{js,jsx,ts,tsx}`（試験・基盤・型宣言・`.css.ts`を除く） | 83.2%（12,219 / 14,682行） | 2026-11-24、`develop` `711b2a793`、`npm run test:coverage`（Vitest v8） | CI自動更新（`voice-tests.yml`→`publish-badges.yml`） |
 | Rustの行カバレッジ | `tools/dev.py`の`NATIVE_CRATES`（17クレート合計） | 79.9%（未実行12,634行） | 2026-11-24、PR #1076、`tools/rust_coverage.py`（`cargo-llvm-cov`、ubuntu-latest） | CI自動更新（`voice-tests.yml`→`publish-badges.yml`） |
 | Rustのミューテーション率 | 固定一覧の中核ファイルのみ（`docs/development.md`の「ミューテーションテストを回す場面」の表） | 96.0%（Killed 911、Timeout 14、Survived 39、Unviable 33） | 2026-11-23、`develop` `a38cb65dd`、`cargo-mutants` 27.1.0、Rust 1.100.0、Linux x86_64 | [Issue #550](https://github.com/kein5/astarot/issues/550)、節目で手動更新 |
-| 画面側のミューテーション率 | `src-ui/`対象全体（`mutator.config.mjs`） | 未掲載（段階4の全件計測後に掲載） | 段階4完了時に[Issue #550](https://github.com/kein5/astarot/issues/550)へ記録 | 節目で手動更新 |
+| 画面側のミューテーション率 | `src-ui/`対象全体（`mutator.config.mjs`） | 74.7%（Killed 27,795、Timeout 48、RuntimeError 2、Survived 5,495、NoCoverage 3,945） | 2026-11-29、`develop` `1ac52591c`、mutator 0.2.0（`npm run test:mutation -- --full-dry-run`）、Linux x86_64。0.7.0安定版の前の全体の計測 | [Issue #550](https://github.com/kein5/astarot/issues/550)、節目で手動更新 |
 
 ## シールドJSONの生成元と更新手順
 
-外部サービスは増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）をREADMEのシールドから読みます。値がまだ無いシールド（画面側のミューテーション率、実機E2E）は先行して付けません。
+テスト状態・行カバレッジ・ミューテーション率のシールドは外部サービスを増やさず、GitHub上のJSON（`shields.io`のエンドポイント形式）を読みます。READMEのSonarCloudのシールド（コードの品質と保守性）とOpenSSF Scorecardのシールドは、それぞれのサービスの解析結果を表示するもので、この文書では扱いません。Scorecardのワークフローは[開発の文書](../development.md#openssf-scorecardによる計測)にあります。値がまだ無いシールド（実機E2E）は先行して付けません。
 
 ### 1. CI自動更新のJSON（`badges`ブランチ）
 
@@ -142,8 +142,8 @@ E2Eシールドは、`0.7.0-beta.1`公開後のSERGULATH実機確認の結果が
 ### 2. 節目・手動更新のJSON（`docs/testing/badges/`）
 
 - **置き場所**：`develop`ブランチの`docs/testing/badges/`配下（`https://raw.githubusercontent.com/kein5/astarot/develop/docs/testing/badges/<ファイル名>`）。PRを通じて変更履歴と計測根拠を残します。
-- **現在のファイル**：`docs/testing/badges/mutation-rust.json`（Rust中核ファイル固定一覧のミューテーション率、96.0%、2026-11-23計測）。
+- **現在のファイル**：`docs/testing/badges/mutation-rust.json`（Rust中核ファイル固定一覧のミューテーション率、96.0%、2026-11-23計測）と`docs/testing/badges/mutation-ui.json`（`src-ui/`全体のミューテーション率、74.7%、2026-11-29計測）。
 - **更新手順**（次の順で更新します）
   1. 節目計測（`docs/development.md`の「ミューテーションテストを回す場面」または実機E2E）を実行し、結果を[Issue #550](https://github.com/kein5/astarot/issues/550)や所定の記録先へ残します。
   2. `docs/testing/badges/<対象>.json`の`message`（E2Eは確認日を含む）と`color`を更新し、この文書の表の計測値・計測日・条件も同時に更新してPRを出します。
-  3. 初めて値がそろったシールド（画面側ミューテーション率`mutation-ui.json`、E2Eテスト`tests-e2e.json`）は、そのPRで`README.md`と`docs/readmes/README.ja.md`のシールドも有効化します。
+  3. 初めて値がそろったシールド（E2Eテスト`tests-e2e.json`）は、そのPRで`README.md`と`docs/readmes/README.ja.md`のシールドも有効化します。

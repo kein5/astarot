@@ -2,8 +2,8 @@
 
 CI auto-updated badges (UI line coverage, Rust line coverage, unit tests, integration tests) are
 written to the dedicated `badges` branch through the GitHub Git Data API, keeping `develop` free of
-automated commits. Milestone badges (Rust mutation score, future UI mutation score, real-machine
-E2E status) live in `docs/testing/badges/` on `develop` so changes are reviewed in pull requests.
+automated commits. Milestone badges (Rust and TypeScript mutation scores, future real-machine E2E
+status) live in `docs/testing/badges/` on `develop` so changes are reviewed in pull requests.
 """
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def parse_ui_metrics(coverage_summary: dict, vitest_results: dict) -> tuple[dict
     if not isinstance(lines, dict) or "pct" not in lines:
         raise TestBadgesError("coverage-summary.json is missing total.lines.pct")
     pct = float(lines["pct"])
-    cov_badge = coverage_badge("UI line coverage", pct)
+    cov_badge = coverage_badge("typescript coverage", pct)
 
     unit = {"passed": True, "files": 0, "tests": 0, "failed": 0}
     integration = {"passed": True, "files": 0, "tests": 0, "failed": 0}
@@ -113,7 +113,7 @@ def parse_rust_coverage(raw: dict) -> tuple[dict, dict]:
     covered = int(lines["covered"])
     count = int(lines["count"])
     pct = 100.0 * covered / count
-    badge = coverage_badge("Rust line coverage", pct)
+    badge = coverage_badge("rust coverage", pct)
     measured_crates = sum(1 for item in raw.get("crates", {}).values() if isinstance(item, dict) and "error" not in item)
     summary = {
         "covered": covered,

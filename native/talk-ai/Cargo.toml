@@ -1,7 +1,7 @@
 [package]
 name = "astarot-talk-ai"
 version = "0.0.0"
-description = "The talk AI's connection to a realtime conversation service: the OpenAI Realtime events over a WebSocket, as OpenAI and vLLM-Omni speak them (ADR-018)"
+description = "The talk AI's connection to a realtime conversation service over a WebSocket: OpenAI Realtime, as OpenAI and vLLM-Omni speak it, and Gemini Live, on one conversation state machine and session loop (ADR-018)"
 edition = "2024"
 publish = false
 
@@ -14,9 +14,9 @@ name = "astarot_talk_ai"
 # Audio and pictures go as base64 inside the events.
 base64 = { workspace = true }
 serde_json = { workspace = true }
-# The WebSocket. TLS, the network policy and the proxy come from astarot-translation's connection.
+# The WebSocket. TLS, the network policy and the proxy come from the shared transport (#1343).
 tungstenite = { workspace = true, features = ["handshake"] }
-astarot-translation = { path = "../translation" }
+astarot-net-transport = { path = "../net-transport" }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }

@@ -20,14 +20,14 @@ use crate::speechcpp;
 use crate::terms::Dictionary;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 use astarot_audio_routing::graph::Endpoint;
-use astarot_translation::http::{Cancel, Watched};
+use astarot_net_transport::{connect_address, Cancel, Url};
 
 pub const RATE: u32 = 24000;
 const MAX_AGE: Duration = Duration::from_millis(250);
@@ -42,6 +42,18 @@ const CAPTURE_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 /// [`capture_windows.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/capture_windows.py
 const FIRST_AUDIO_TIMEOUT: Duration = Duration::from_secs(5);
 const STALL_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A block of audio quieter than this (the rms of its 20 ms) is sent as silence (#1508): about
+/// -56 dBFS, a sixth of the microphone threshold's default (300). The server's speech detection
+/// then never opens an utterance on a quiet room, and the model is never given one to write
+/// something for, such as its vocabulary hint. Speech is far louder, and the quiet within it
+/// stays quiet.
+const SILENCE_RMS: u32 = 50;
+
+/// `block` as it is sent: as it is, or as silence when it is quieter than [`SILENCE_RMS`].
+fn gated(block: &[i16]) -> std::borrow::Cow<'_, [i16]> {
+    if pcm::rms(block) < SILENCE_RMS { std::borrow::Cow::Owned(vec![0; block.len()]) } else { std::borrow::Cow::Borrowed(block) }
+}
 
 /// The code for a microphone that never started delivering (#1300): an open that did not finish in
 /// time (the capture's own code), or one that opened and delivered nothing. The screen tells it as
@@ -245,24 +257,28 @@ fn percent(text: &str) -> String {
         .collect()
 }
 
-pub(crate) type Socket = WebSocket<Watched>;
+pub(crate) type Socket = WebSocket<astarot_net_transport::Socket>;
 
 /// Opens `/v1/realtime` of a speech.cpp server on this computer, with `model` as the query when
 /// one is named (the server's recognition model otherwise). Connecting and each read wait at
-/// most `wait`. A `cancel` gives the connection up, and ends the handshake and each read
-/// within 20 ms until the socket is released ([`Watched::release`]).
+/// most `wait`, each read with `poll` (`WSAPoll` on Windows), never with a socket timeout that
+/// would leave a Windows socket in no defined state (#884, #1343). A `cancel` gives the
+/// connection up, and ends the handshake and each read within 20 ms until it is set aside
+/// (`astarot_net_transport::Socket::set_cancel`).
 pub(crate) fn open_socket(base_url: &str, model: Option<&str>, wait: Duration, cancel: Option<&Cancel>) -> Option<Socket> {
     let base = base_url.trim_end_matches('/');
-    let url = astarot_translation::http::Url::parse(base).ok()?;
+    let url = Url::parse(base).ok()?;
     let address = (url.host.trim_start_matches('[').trim_end_matches(']'), url.port).to_socket_addrs().ok()?.next()?;
     let stream = match cancel {
         Some(cancel) => cancel.connect(address, wait).ok()?,
-        None => TcpStream::connect_timeout(&address, wait).ok()?,
+        None => connect_address(&address, wait).ok()?,
     };
     let _ = stream.set_nodelay(true);
+    // A backstop: a read starts only once the socket has data, so it never waits for this.
     stream.set_read_timeout(Some(wait)).ok()?;
     stream.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
-    let stream = Watched::new(stream, cancel.cloned(), Some(wait));
+    let mut stream = astarot_net_transport::Socket::new(stream, cancel.cloned().unwrap_or_default());
+    stream.set_read_wait(Some(wait));
     let mut target = format!("{}/v1/realtime", base.replacen("http://", "ws://", 1));
     if let Some(model) = model {
         target.push_str(&format!("?model={}", percent(model)));
@@ -443,7 +459,7 @@ impl Session {
             && !self.inner.stop.load(Ordering::SeqCst)
         {
             self.fail(failure.code());
-            crate::report_failure("realtime", failure.code());
+            crate::report_failure(astarot_error_codes::Area::Realtime, failure.code());
         }
         self.inner.stop.store(true, Ordering::SeqCst);
         self.inner.updates.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -603,8 +619,8 @@ impl Session {
             return Err(Failure::Stopped);
         }
         // From here the stream looks at the stop itself every 10 ms, and closes the socket
-        // with a close frame.
-        socket.get_mut().release().map_err(|_| Failure::Realtime("stream_failed"))?;
+        // with a close frame: the session's cancel no longer ends its reads and writes.
+        socket.get_mut().set_cancel(Cancel::new());
         let result = self.stream(&mut socket, &mut events, &options, diarization);
         events.close();
         let _ = socket.close(None);
@@ -632,7 +648,7 @@ impl Session {
         let on_error = Box::new(move |_code: &str| {
             if !failing.stopped() {
                 failing.fail("realtime_capture_failed");
-                crate::report_failure("realtime", "realtime_capture_failed");
+                crate::report_failure(astarot_error_codes::Area::Realtime, "realtime_capture_failed");
             }
         });
         self.status().opening = Some(Instant::now());
@@ -652,7 +668,7 @@ impl Session {
         options: &serde_json::Map<String, Value>,
         diarization: bool,
     ) -> Result<(), Failure> {
-        socket.get_mut().set_read_timeout(Some(Duration::from_millis(10))).map_err(|_| Failure::Realtime("stream_failed"))?;
+        socket.get_mut().set_read_wait(Some(Duration::from_millis(10)));
         // The vocabulary also puts right what the model wrote (#446): partials and finals alike.
         let terms = Dictionary::new(&self.inner.options.vocabulary);
         let mut capture = self.open_capture()?;
@@ -702,7 +718,7 @@ impl Session {
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
-                        let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(block)) });
+                        let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(&gated(block))) });
                         socket.send(Message::text(message.to_string())).map_err(|_| Failure::Realtime("send_failed"))?;
                     }
                 }
@@ -718,13 +734,21 @@ impl Session {
                 let updates = events.accept(&event).map_err(|_| Failure::Realtime("invalid_event"))?;
                 let mut first_result = false;
                 for mut update in updates {
+                    update.text = terms.corrected(&update.text);
+                    // The vocabulary hint read back is not what anyone said (#1508): a partial of
+                    // it is not shown, and a final of it ends empty, which the delivery discards.
+                    if speechcpp::echoes_vocabulary(&update.text, &self.inner.options.vocabulary) {
+                        if !update.is_final {
+                            continue;
+                        }
+                        update.text.clear();
+                    }
                     if update.is_final {
                         first_result |= !first_result_seen;
                         if let Some(diagnostics) = &self.inner.options.diagnostics {
                             final_waited(diagnostics, &update, pending_since.get(&update.item_id));
                         }
                     }
-                    update.text = terms.corrected(&update.text);
                     update.received = Some(Instant::now());
                     let mut mailbox = self.inner.updates.lock().unwrap_or_else(|e| e.into_inner());
                     if self.stopped() {
@@ -801,6 +825,19 @@ mod tests {
         for code in ["asr_capture_endpoint_missing", "asr_capture_failed", "anything"] {
             assert_eq!(open_failure(code), "realtime_capture_failed", "{code}");
         }
+    }
+
+    // #1508: a quiet room goes to the server as silence; speech, and any block as loud as the
+    // floor, goes as it was heard.
+    #[test]
+    fn audio_quieter_than_the_floor_is_sent_as_silence() {
+        let hum: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 49 } else { -49 }).collect();
+        assert_eq!(gated(&hum).as_ref(), vec![0i16; 480].as_slice());
+        let floor: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 50 } else { -50 }).collect();
+        assert_eq!(gated(&floor).as_ref(), floor.as_slice());
+        let speech: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 3000 } else { -3000 }).collect();
+        assert_eq!(gated(&speech).as_ref(), speech.as_slice());
+        assert!(gated(&[]).is_empty());
     }
 
     #[test]

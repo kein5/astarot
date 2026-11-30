@@ -3,13 +3,12 @@ import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, componentOf, kitStandIns } from "../../../../../logics/test/hookHarness.ts";
-import type { DrawnComponent } from "../../../../../logics/test/hookHarness.ts";
+import type { DrawnComponent, HookRuntime } from "../../../../../logics/test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../../../logics/test/locales.ts";
 import type { TreeNode } from "../../../../../logics/test/hookHarness.ts";
-import { voiceActions, voiceStopState } from "../../../../../logics/voice/voiceActions.ts";
-import * as stopShapes from "../../../../../logics/voice/stopVoice.ts";
-import type { StopPress } from "../../../../../logics/voice/stopVoice.ts";
+import { loadVoiceControls, seedVoice } from "../../../../../logics/test/voiceControlsHarness.ts";
 import { styleOf } from "../../../../../logics/test/styleSource.ts";
+import * as layout from "../../layout.ts";
 
 interface MenuState {
     foreground: boolean;
@@ -27,16 +26,19 @@ interface MenuState {
 }
 const all = (tree: unknown, predicate: (node: TreeNode) => boolean) => nodesIn(tree).filter(predicate);
 
-// What StopActions reads besides the voice: the audition, the virtual microphone's check and the
-// stop's own press (#937). The press pushes the endpoint it would send.
-interface StopWorld { audition: string; check: string; stop: StopPress; sent: string[] }
-const stopDependencies = (world: StopWorld) => ({
-    "../../../../logics/voice/useVoiceAudition": { useVoiceAudition: () => ({ audition: { phase: world.audition } }) },
-    "../../../../logics/voice/useVirtualMic": { useVirtualMic: () => ({ check: { phase: world.check } }) },
-    "../../../../logics/voice/useStopVoice": { useStopVoice: () => ({ stop: world.stop, press: () => world.sent.push("/run/stop_voice") }) },
-    "../../../../logics/voice/stopVoice.ts": stopShapes,
-    "../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
-});
+// StopActions on the logic's own state and presses (useVoiceControls.ts, #1329): the voice domain,
+// the audition, the virtual microphone's check and the stop's press (#937), on the test's store.
+// `sent` gets the presses only; the bar's own reads of the voice status are left out.
+const loadStopActions = async (runtime: HookRuntime, sent: string[]) => {
+    const loaded = await loadVoiceControls(runtime, { sessionRegistry: { backend_subprocess: {} },
+        send: endpoint => { if (!endpoint.startsWith("/get/")) sent.push(endpoint); } });
+    const actions = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": loaded.voiceModule,
+        "../../../../logics/voice/useVoiceControls.ts": loaded.controls,
+        "../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
+    });
+    return { ...loaded, actions };
+};
 // The words a button draws, by their class: a span's text, or the word its StableWords shows.
 const words = (button: TreeNode) => Object.fromEntries(all(button, node => node.type === "span" && node.props.className !== undefined)
     .map(node => [node.props.className, node.props.children?.type === "stable-words" ? node.props.children.props.current : node.props.children]));
@@ -294,13 +296,8 @@ test("the menu is the kit's popover, never modal: Escape, a press or focus outsi
 
 test("the main bar leads with stop and mute, drawn with its own short and shortest words", async () => {
     const runtime = hooks(), sent: string[] = [];
-    const voice: { status: object; route: Record<string, boolean>; send: (path: string) => number } =
-        { status: { queued: 2, active: true }, route: { requested_muted: true, ready: true, pending: false, managed: true }, send: path => sent.push(path) };
-    const world: StopWorld = { audition: "idle", check: "idle", stop: stopShapes.IDLE_STOP, sent };
-    const actions = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": { useVoice: () => voice },
-        "../../../../logics/voice/voiceActions.ts": { voiceActions, voiceStopState }, ...stopDependencies(world),
-    });
+    const stops = await loadStopActions(runtime, sent), { actions } = stops;
+    seedVoice(stops.voice, { status: { queued: 2, active: true }, route: { requested_muted: true, ready: true, pending: false, managed: true } });
     const { TopBar } = await loadModule<typeof import("./TopBar.tsx")>(new URL("./TopBar.tsx", import.meta.url), runtime, {
         "./sidebar_compact_mode_button/SidebarCompactModeButton": { SidebarCompactModeButton: "compact" },
         "./right_side_components/RightSideComponents": { RightSideComponents: "right" },
@@ -339,21 +336,22 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
     stop.props.onClick(); mute.props.onClick();
     assert.deepEqual(sent.slice(-2), ["/run/stop_voice", "/run/resume_voice"]);
 
-    // A hotkey presses these same buttons with the state of the moment.
-    assert.ok(voiceActions.stop);
-    assert.ok(voiceActions.toggleMute);
-    voiceActions.stop(); voiceActions.toggleMute();
-    assert.deepEqual(sent.slice(-2), ["/run/stop_voice", "/run/resume_voice"]);
-    voice.route = { requested_muted: false, ready: true, pending: false };
+    // A hotkey presses these same buttons with the state of the moment (useVoiceControls.ts): the
+    // stop waits for its answer whoever pressed it, and mute resumes again.
+    const { pressStop, toggleMute } = stops.controls.voiceControls;
+    assert.deepEqual([stop.props.onClick, mute.props.onClick], [pressStop, toggleMute]);
+    pressStop(); toggleMute();
+    assert.deepEqual(sent.slice(-3), ["/run/stop_voice", "/run/resume_voice", "/run/resume_voice"]);
+    stops.voice.set("route", { requested_muted: false, ready: true, pending: false });
     runtime.render(second.type, second.props);
-    voiceActions.toggleMute();
+    toggleMute();
     assert.equal(sent.at(-1), "/run/mute_voice");
     // Resume is refused while the route is not ready, for the button and the hotkey alike.
-    voice.route = { requested_muted: true, ready: false, pending: false };
+    stops.voice.set("route", { requested_muted: true, ready: false, pending: false });
     const blocked = kitControls(runtime.render(second.type, second.props))[1];
     assert.equal(blocked.props.disabled, true);
     const before = sent.length;
-    voiceActions.toggleMute(); blocked.props.onClick();
+    toggleMute(); blocked.props.onClick();
     assert.equal(sent.length, before);
 });
 
@@ -361,12 +359,9 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
 test("stop reads as disabled with nothing to stop, and answers its press with stopping, then stopped", async () => {
     // sent: the presses only (the bar's own reads of the voice status go elsewhere).
     const runtime = hooks(), sent: string[] = [];
-    const voice: { status: object; route: object; send: () => void } = { status: {}, route: {}, send: () => {} };
-    const world: StopWorld = { audition: "idle", check: "idle", stop: stopShapes.IDLE_STOP, sent };
-    const { StopActions } = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": { useVoice: () => voice },
-        "../../../../logics/voice/voiceActions.ts": { voiceActions, voiceStopState }, ...stopDependencies(world),
-    });
+    const bar = await loadStopActions(runtime, sent), { StopActions } = bar.actions;
+    // What the VR panel's launcher shows of the same stop (#1314).
+    const shown = () => runtime.store.get(bar.controls.vrVoiceControlsAtom).stop;
     const classes = { stop_actions: "stop_actions", stop: "stop", long: "long", short: "short", tiny: "tiny", muted_badge: "muted_badge",
         stop_status: "stop_status" };
     const draw = () => {
@@ -384,28 +379,29 @@ test("stop reads as disabled with nothing to stop, and answers its press with st
     assert.equal(idle.stop.props.disabled, undefined, "it keeps its place in the tab order and its tooltip");
     assert.deepEqual([idle.stop.props.tone, idle.stop.props.className], ["danger", "stop"]);
     assert.equal(idle.tip.words, "voice_ui.topbar_stop_idle");
-    idle.stop.props.onClick(); voiceActions.stop?.();
+    idle.stop.props.onClick(); bar.controls.voiceControls.pressStop();
     assert.deepEqual(sent, []);
-    // The VR panel's launcher shows the same stop (#1314).
-    assert.deepEqual(voiceStopState.get(), { offered: false, phase: "idle" });
+    assert.deepEqual(shown(), { offered: false, phase: "idle" });
     // An audition or the virtual microphone's test tone is stopped too, so either offers it.
-    for (const running of [{ audition: "playing" }, { check: "running" }]) {
-        Object.assign(world, { audition: "idle", check: "idle" }, running);
-        assert.equal(draw().stop.props["aria-disabled"], undefined, JSON.stringify(running));
+    for (const [running, done] of [
+        [() => bar.audition.set("audition", value => ({ ...value, phase: "playing" })), () => bar.audition.reset()],
+        [() => bar.mic.set("check", value => ({ ...value, phase: "running" })), () => bar.mic.reset(["check"])],
+    ] as const) {
+        running();
+        assert.equal(draw().stop.props["aria-disabled"], undefined);
+        done();
     }
-    world.audition = "idle"; world.check = "idle";
-    voice.status = { active: true, queued: 0 };
+    bar.voice.set("status", { active: true, queued: 0 });
     const offered = draw();
     assert.deepEqual([offered.stop.props["aria-disabled"], offered.tip.words], [undefined, "voice.stop"]);
     offered.stop.props.onClick();
     assert.deepEqual(sent, ["/run/stop_voice"]);
     // Waiting for the answer: it says so in the room its words keep and takes no press; the
     // shortest words stay, so the narrowest bar does not grow.
-    world.stop = { phase: "stopping", press: 1 };
     const stopping = draw();
     assert.deepEqual(words(stopping.stop), { long: "voice_ui.topbar_stopping", short: "voice_ui.topbar_stopping", tiny: "voice_ui.topbar_stop_tiny" });
     assert.deepEqual([stopping.stop.props["aria-busy"], stopping.stop.props["aria-disabled"]], [true, true]);
-    assert.deepEqual(voiceStopState.get(), { offered: true, phase: "stopping" });
+    assert.deepEqual(shown(), { offered: true, phase: "stopping" });
     stopping.stop.props.onClick();
     assert.equal(sent.length, 1);
     const kept = find(stopping.stop, node => node.type === "stable-words");
@@ -413,14 +409,14 @@ test("stop reads as disabled with nothing to stop, and answers its press with st
     // The room also holds a two-digit queue, so the queue emptying does not move mute either.
     assert.deepEqual(kept.props.words, ["voice_ui.topbar_stop", 'voice_ui.topbar_stop_count:{"count":99}', "voice_ui.topbar_stopping", "voice_ui.topbar_stopped"]);
     // Answered: "stopped", and a line for screen readers.
-    world.stop = { phase: "stopped", press: 1 };
-    voice.status = { active: false, queued: 0 };
+    bar.stop.set("stop", { phase: "stopped", press: 1 });
+    bar.voice.set("status", { active: false, queued: 0 });
     const stopped = draw();
     assert.equal(words(stopped.stop).long, "voice_ui.topbar_stopped");
     assert.equal(stopped.stop.props["aria-busy"], undefined);
     assert.equal(stopped.status, "voice_ui.topbar_stopped_announce");
     assert.equal(stopped.stop.props["aria-disabled"], true, "nothing more to press until something runs again");
-    world.stop = { phase: "idle", press: 1 };
+    bar.stop.set("stop", { phase: "idle", press: 1 });
     assert.equal(draw().status, "");
 });
 
@@ -443,11 +439,7 @@ test("both bars give stop and mute only their place, and the stop's words are in
 
 test("the settings bar draws the same actions without the shortest words", async () => {
     const runtime = hooks();
-    const voice = { status: {}, route: {}, send() {} };
-    const { StopActions } = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": { useVoice: () => voice },
-        "../../../../logics/voice/voiceActions.ts": { voiceActions, voiceStopState }, ...stopDependencies({ audition: "idle", check: "idle", stop: stopShapes.IDLE_STOP, sent: [] }),
-    });
+    const { StopActions } = (await loadStopActions(runtime, [])).actions;
     const classes = { stop_actions: "stop_actions", stop: "stop", long: "long", short: "short", muted_badge: "muted_badge" };
     const group = runtime.render(StopActions, { classes });
     assert.deepEqual(all(group, node => node.type === "span" && node.props.className !== undefined).map(node => node.props.className),
@@ -472,12 +464,11 @@ test("the main bar's stylesheet hides the long words and swaps to the shortest w
     // The conversation column's width decides, not the window's (a wide rail leaves less room).
     const narrowColumn = /const NARROW = `\$\{MAIN_SECTION_CONTAINER\} \(max-width: \$\{NARROW_COLUMN\}\)`;/;
     assert.match(css, narrowColumn);
-    const layout = readFileSync(new URL("../../layout.ts", import.meta.url), "utf8");
-    assert.match(layout, /MAIN_SECTION_CONTAINER = "main_section";/);
-    assert.match(layout, /NARROW_COLUMN = "64rem";/);
+    assert.equal(layout.MAIN_SECTION_CONTAINER, "main_section");
+    assert.equal(layout.NARROW_COLUMN, "64rem");
     // Narrower than the default window's column: 870px less the 240px rail is 63rem.
-    const tinyStop = /TINY_STOP_COLUMN = "(\d+)rem";/.exec(layout);
-    assert.ok(tinyStop && Number(tinyStop[1]) < 63, "the default window keeps the stop's words");
+    assert.match(layout.TINY_STOP_COLUMN, /^\d+rem$/);
+    assert.ok(Number.parseFloat(layout.TINY_STOP_COLUMN) < 63, "the default window keeps the stop's words");
     assert.doesNotMatch(css, /max-width: 800px|data-narrow/);
     const menu = readFileSync(new URL("./right_side_components/RightSideComponents.css.ts", import.meta.url), "utf8");
     assert.match(menu, narrowColumn);

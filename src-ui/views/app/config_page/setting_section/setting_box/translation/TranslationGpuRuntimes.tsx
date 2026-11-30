@@ -7,13 +7,14 @@ import { SectionLabelComponent } from "../_components";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import * as pair from "./TranslationGpuRuntimes.css.ts";
 import { Badge } from "astarot-segal";
+import { RUNTIMES, TRANSLATION_GPU_RUNTIMES } from "../../../../../../logics/catalog/index.ts";
 
 // The GPU builds of ONNX Runtime for the local translation (core-integration, decision 2 (c)).
 // The packages ship the CPU build only. These are fetched after the user's consent, where they
 // can run: the CUDA build with an NVIDIA driver, the DirectML build on Windows. The backend
 // offers only those, so this renders nothing elsewhere.
-const CUDA = "onnxruntime-cuda", DIRECTML = "onnxruntime-directml";
-export const TRANSLATION_RUNTIMES = [CUDA, DIRECTML];
+const CUDA = RUNTIMES.onnxCuda, DIRECTML = RUNTIMES.onnxDirectml;
+export const TRANSLATION_RUNTIMES = TRANSLATION_GPU_RUNTIMES;
 const CUDA_NAME = "ONNX Runtime · CUDA"; // i18n-exempt: the build's name, as the catalog names it
 
 // Which build fits the GPU (#945). The two are one choice: the user needs the one their GPU runs.

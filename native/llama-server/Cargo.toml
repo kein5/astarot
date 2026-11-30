@@ -1,0 +1,25 @@
+[package]
+name = "astarot-llama-server"
+version = "0.0.0"
+description = "Owns the llama.cpp server process that runs a translation LLM in ASTAROT: start, stop and liveness"
+edition = "2024"
+publish = false
+
+[lib]
+name = "astarot_llama_server"
+
+[dependencies]
+# The server and the listing it runs, owned so that none outlives its owner (#1348).
+astarot-ops = { path = "../ops" }
+# The loopback client, the start environment, the server states and the device rules it shares
+# with the speech.cpp servers, so that both take the same GPU (#1349).
+astarot-speech-server = { path = "../speech-server" }
+serde_json = { workspace = true }
+
+# A stand-in for llama.cpp's llama-server that the tests start. It is never part of an
+# application build: a dependent crate does not build this target.
+[[bin]]
+name = "fake-llama"
+path = "tests/fixture/fake_llama.rs"
+test = false
+doc = false

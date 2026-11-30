@@ -115,6 +115,22 @@ class ToolchainPinTests(unittest.TestCase):
             for ref in re.findall(r"jdx/mise-action@(\S+)", path.read_text(encoding="utf-8")):
                 self.assertRegex(ref, r"^[0-9a-f]{40}$", path.relative_to(ROOT))
 
+    def test_every_mise_action_installs_the_same_mise(self):
+        # Dependabot updates the action, not its version input, so the copies of the mise version
+        # can drift apart (decision 13 of #1541). They stay one version, not older than the
+        # min_version of mise.toml.
+        versions = []
+        for path in ci_files():
+            text = path.read_text(encoding="utf-8")
+            uses = len(re.findall(r"jdx/mise-action@", text))
+            found = re.findall(r"^\s+version: (\S+)$", text, re.MULTILINE)
+            self.assertEqual(len(found), uses, f"{path.relative_to(ROOT)}: a mise-action step without its version")
+            versions.extend(found)
+        self.assertTrue(versions)
+        self.assertEqual(len(set(versions)), 1, sorted(set(versions)))
+        minimum = re.search(r'^min_version = "([\d.]+)"$', (ROOT / "mise.toml").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+        self.assertGreaterEqual(tuple(map(int, versions[0].split("."))), tuple(map(int, minimum.split("."))))
+
 
 if __name__ == "__main__":
     unittest.main()

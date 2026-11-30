@@ -303,8 +303,10 @@ fn the_remaining_switches_and_choices() {
 fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
     // with made-up ids in src/config/schema.rs.
-    let off = json!({ "tray_companion": false, "talk_ai": false });
-    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true } })), ..Setup::default() });
+    // The tray companion and Talk AI graduated (#355, #388): every id saved for them is dropped.
+    // The saved phrases (#445) are the one feature on trial.
+    let off = json!({ "saved_phrases": false });
+    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/experimental_features"], off, "an id no longer listed is dropped");
     assert_eq!(ui.ok("/get/data/experimental_features", None), off);
@@ -312,25 +314,33 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     let answer = ui.request("/set/data/experimental_features", Some(json!("on")));
     assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
     assert_eq!(answer["result"]["data"], off);
-    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "tray_companion": true }))), json!({ "tray_companion": true, "talk_ai": false }));
+    // The tray companion and Talk AI graduated (#355, #388): their old ids are not features any more.
+    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "tray_companion": true }))), off);
+    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), off);
+    let on = json!({ "saved_phrases": true });
+    assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true }))), on);
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "tray_companion": true, "talk_ai": false }));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], on);
+    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], false, "the old id turns nothing on");
     ui.stop();
 }
 
 #[test]
-fn usage_presets_start_with_the_basic_one_and_keep_the_known_ids_in_order() {
-    // Nothing saved: a new install shows the basic features (#554, Q-15).
+fn usage_presets_start_with_translation_and_keep_the_known_ids_in_order() {
+    // Nothing saved: a new install shows what translation needs, in both environments, as the
+    // first-run setup leaves it when it is skipped (#1569, decision ★6 (a) of the design).
     let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/usage_presets"], json!(["basic"]));
-    let picked = json!(["nonverbal", "voice_changer"]);
+    assert_eq!(snapshot["/get/data/usage_presets"], json!(["translation"]));
+    let picked = json!(["nonverbal", "voice_changer", "accessibility"]);
     // Several can be picked; each is kept once, in the list's order, and an id this version
     // does not know is left out. "all" and specific presets are mutually exclusive (#1107).
-    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!(["voice_changer", "nonverbal", "nonverbal", "a_later_one"]))), picked);
-    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!(["basic", "all"]))), json!(["all"]));
+    let given = json!(["accessibility", "voice_changer", "nonverbal", "nonverbal", "a_later_one"]);
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(given)), picked);
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!(["translation", "all"]))), json!(["all"]));
     assert_eq!(ui.ok("/set/data/usage_presets", Some(picked.clone())), picked);
-    for bad in [json!([]), json!(["a_later_one"]), json!("basic"), json!([1]), json!(null)] {
+    // The presets of #554 that no purpose took over are not taken any more.
+    for bad in [json!([]), json!(["a_later_one"]), json!(["basic"]), json!(["multilingual"]), json!("translation"), json!([1]), json!(null)] {
         let answer = ui.request("/set/data/usage_presets", Some(bad.clone()));
         assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
         assert_eq!(answer["result"]["data"], picked, "{bad}");
@@ -341,23 +351,85 @@ fn usage_presets_start_with_the_basic_one_and_keep_the_known_ids_in_order() {
 }
 
 #[test]
-fn an_update_from_a_version_without_usage_presets_shows_every_feature() {
-    // Settings saved by an earlier version: what the screens show stays as it was (#554, Q-15).
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "OVERLAY_VR_PANEL": true })), ..Setup::default() });
+fn the_usage_environment_starts_at_both_and_takes_one_of_three() {
+    // Where the app is used (#1569): VR, the desktop or both; saved at once.
+    let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/usage_presets"], json!(["all"]));
-    assert_eq!(snapshot["/get/data/overlay_vr_panel"], json!(true), "the VR panel keeps its saved value");
+    assert_eq!(snapshot["/get/data/usage_environment"], json!("both"));
+    for environment in ["vr", "desktop", "both", "desktop"] {
+        assert_eq!(ui.ok("/set/data/usage_environment", Some(json!(environment))), json!(environment));
+    }
+    for bad in [json!("headset"), json!(""), json!(["vr"]), json!(1), json!(null)] {
+        let answer = ui.request("/set/data/usage_environment", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+        assert_eq!(answer["result"]["data"], json!("desktop"), "{bad}");
+    }
+    assert_eq!(ui.ok("/get/data/usage_environment", None), json!("desktop"));
     ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["USAGE_PRESETS"], json!(["all"]));
+    assert_eq!(ui.saved()["USAGE_ENVIRONMENT"], json!("desktop"));
     ui.stop();
-    // A saved choice is kept, also when it is not the default.
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "USAGE_PRESETS": ["basic", "multilingual"] })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/usage_presets"], json!(["basic", "multilingual"]));
+    // A saved choice is kept; one this version does not know falls back to both.
+    let ui = Ui::with(Setup { saved: Some(json!({ "USAGE_PRESETS": ["voice_changer"], "USAGE_ENVIRONMENT": "vr" })), ..Setup::default() });
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/usage_environment"], json!("vr"));
+    assert_eq!(snapshot["/get/data/usage_presets"], json!(["voice_changer"]), "a file saved with the environment is not migrated");
     ui.stop();
-    // A saved mix of specific presets and "all" collapses to ["all"] (#1107).
-    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "USAGE_PRESETS": ["basic", "all"] })), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/usage_presets"], json!(["all"]));
+    let ui = Ui::with(Setup { saved: Some(json!({ "USAGE_PRESETS": ["nonverbal"], "USAGE_ENVIRONMENT": "a_later_one" })), ..Setup::default() });
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/usage_environment"], json!("both"));
+    assert_eq!(snapshot["/get/data/usage_presets"], json!(["nonverbal"]));
     ui.stop();
+}
+
+/// What a start makes of the saved usage presets: `(USAGE_PRESETS, USAGE_ENVIRONMENT)` as the
+/// start-up answers them and as the file keeps them after.
+fn usage_after_start(setup: Setup) -> (Value, Value) {
+    let ui = Ui::with(setup);
+    let snapshot = ui.ready();
+    let answered = (snapshot["/get/data/usage_presets"].clone(), snapshot["/get/data/usage_environment"].clone());
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    assert_eq!((saved["USAGE_PRESETS"].clone(), saved["USAGE_ENVIRONMENT"].clone()), answered, "the file keeps what the start answered");
+    ui.stop();
+    answered
+}
+
+#[test]
+fn an_update_keeps_every_switch_and_page_its_usage_presets_showed() {
+    // The migration table of the design (usage-presets-review-2026-11-30.md, 4.1; decision ★5 (a)):
+    // each preset of #554 maps to purposes that show at least what it showed, in both environments.
+    let saved = |presets: Value| Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "USAGE_PRESETS": presets })), ..Setup::default() };
+    let both = json!("both");
+    let cases = [
+        (json!(["all"]), json!(["all"])),
+        (json!(["basic"]), json!(["translation"])),
+        (json!(["nonverbal"]), json!(["translation", "nonverbal"])),
+        (json!(["multilingual"]), json!(["translation", "nonverbal"])),
+        (json!(["voice_changer"]), json!(["translation", "voice_changer"])),
+        // Several: the union, each purpose once, in the purposes' order.
+        (json!(["nonverbal", "voice_changer"]), json!(["translation", "nonverbal", "voice_changer"])),
+        (json!(["basic", "multilingual"]), json!(["translation", "nonverbal"])),
+        // A mix with "all" is "all" (#1107).
+        (json!(["basic", "all"]), json!(["all"])),
+        // An id no version knew is left out; a list with none known keeps the new default.
+        (json!(["basic", "a_later_one"]), json!(["translation"])),
+        (json!(["a_later_one"]), json!(["translation"])),
+        (json!("basic"), json!(["translation"])),
+    ];
+    for (presets, migrated) in cases {
+        assert_eq!(usage_after_start(saved(presets.clone())), (migrated, both.clone()), "{presets}");
+    }
+    // Settings saved before the presets (#554, Q-15): everything stays in sight.
+    let older = Setup { saved: Some(json!({ "UI_LANGUAGE": "ja", "OVERLAY_VR_PANEL": true })), ..Setup::default() };
+    assert_eq!(usage_after_start(older), (json!(["all"]), both.clone()));
+    // An older version that opened a newer file kept its environment but saved its own presets:
+    // a retired id still maps, and the environment the user chose stays.
+    let downgraded = Setup { saved: Some(json!({ "USAGE_PRESETS": ["basic", "nonverbal"], "USAGE_ENVIRONMENT": "desktop" })), ..Setup::default() };
+    assert_eq!(usage_after_start(downgraded), (json!(["translation", "nonverbal"]), json!("desktop")));
+    // A new install, and a file that could not be read (moved aside, a new start): the defaults.
+    assert_eq!(usage_after_start(Setup::default()), (json!(["translation"]), both.clone()));
+    let unreadable = Setup { raw: Some("{not json".into()), ..Setup::default() };
+    assert_eq!(usage_after_start(unreadable), (json!(["translation"]), both));
 }
 
 #[test]
@@ -422,6 +494,50 @@ fn the_theme_starts_as_dark_plum_and_keeps_the_preset_and_the_own_colours_chosen
 }
 
 #[test]
+fn the_tray_companions_hexagram_is_a_switch_of_its_own_and_starts_off() {
+    let ui = Ui::with(Setup::default());
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(false));
+    assert_eq!(ui.ok("/set/enable/tray_companion_hexagram", None), json!(true));
+    assert_eq!(ui.ok("/get/data/tray_companion_hexagram", None), json!(true));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false }));
+    ui.stop();
+}
+
+/// #355: the tray companion graduated from the experimental features, and only its hexagram kept a
+/// switch (2026-11-29 decision on #1453). Whoever had the feature on keeps the hexagram, and the
+/// file names it by its own key from then on.
+#[test]
+fn a_tray_companion_turned_on_while_it_was_experimental_keeps_its_hexagram() {
+    let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": true, "talk_ai": true } })), ..Setup::default() });
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(true));
+    assert_eq!(snapshot["/get/data/experimental_features"], json!({ "saved_phrases": false }));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false }));
+    ui.stop();
+
+    // Off there, absent, or a file that names the setting itself: nothing is carried over.
+    for saved in [
+        json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": false } }),
+        json!({ "EXPERIMENTAL_FEATURES": { "talk_ai": true } }),
+        json!({ "UI_LANGUAGE": "ja" }),
+        json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": "true" } }),
+        json!({ "TRAY_COMPANION_HEXAGRAM": false, "EXPERIMENTAL_FEATURES": { "tray_companion": true } }),
+    ] {
+        let ui = Ui::with(Setup { saved: Some(saved.clone()), ..Setup::default() });
+        assert_eq!(ui.ready()["/get/data/tray_companion_hexagram"], json!(false), "{saved}");
+        ui.stop();
+    }
+    let ui = Ui::with(Setup { saved: Some(json!({ "TRAY_COMPANION_HEXAGRAM": true, "EXPERIMENTAL_FEATURES": { "tray_companion": false } })), ..Setup::default() });
+    assert_eq!(ui.ready()["/get/data/tray_companion_hexagram"], json!(true));
+    ui.stop();
+}
+
+#[test]
 fn the_tray_companion_edge_is_one_of_the_four_and_starts_at_the_right() {
     let ui = Ui::with(Setup::default());
     let snapshot = ui.ready();
@@ -431,6 +547,29 @@ fn the_tray_companion_edge_is_one_of_the_four_and_starts_at_the_right() {
     assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID");
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_EDGE"], json!("bottom"));
+    ui.stop();
+}
+
+// #1502: where along its edge the hexagram is, and how far it was turned, are kept.
+#[test]
+fn the_hexagram_keeps_its_place_along_the_edge_and_how_far_it_was_turned() {
+    let ui = Ui::with(Setup::default());
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/tray_companion_position"], json!("center"));
+    assert_eq!(snapshot["/get/data/tray_companion_rotation"], json!(0));
+    assert_eq!(ui.ok("/set/data/tray_companion_position", Some(json!("end"))), json!("end"));
+    assert_eq!(ui.ok("/set/data/tray_companion_rotation", Some(json!(5))), json!(5));
+    for (endpoint, value) in [
+        ("/set/data/tray_companion_position", json!("middle")),
+        ("/set/data/tray_companion_rotation", json!(6)),
+        ("/set/data/tray_companion_rotation", json!(-1)),
+        ("/set/data/tray_companion_rotation", json!("2")),
+    ] {
+        assert_eq!(error_code(&ui.request(endpoint, Some(value))), "VALIDATION_CONFIG_VALUE_INVALID", "{endpoint}");
+    }
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["TRAY_COMPANION_POSITION"], json!("end"));
+    assert_eq!(ui.saved()["TRAY_COMPANION_ROTATION"], json!(5));
     ui.stop();
 }
 
@@ -476,5 +615,59 @@ fn speaker_names_are_checked_answered_kept_out_of_the_log_and_not_saved() {
     assert!(logs.contains("/set/data/speaker_names"));
     assert!(!logs.contains("ミカ"), "a name reached the log");
     assert!(!ui.saved().to_string().contains("ミカ"), "a name was saved");
+    ui.stop();
+}
+
+#[test]
+fn saved_phrases_change_the_slots_named_are_checked_saved_and_kept_out_of_the_log() {
+    // #445: eight slots, each a phrase the UI sends as typed text from its hotkey.
+    let empty = json!({ "text": "" });
+    let ui = Ui::with(Setup {
+        saved: Some(json!({ "SAVED_PHRASES": {
+            "saved_phrase_1": { "text": "こんにちは" },
+            "saved_phrase_2": { "text": 3 },
+            "saved_phrase_9": { "text": "from a newer version" },
+        } })),
+        ..Setup::default()
+    });
+    let snapshot = ui.ready();
+    let phrases = &snapshot["/get/data/saved_phrases"];
+    assert_eq!(phrases.as_object().map(|slots| slots.len()), Some(8), "{phrases}");
+    assert_eq!(phrases["saved_phrase_1"], json!({ "text": "こんにちは" }), "a readable slot is kept");
+    assert_eq!(phrases["saved_phrase_2"], empty, "an unreadable slot loads empty");
+    assert!(phrases.get("saved_phrase_9").is_none(), "an unknown slot is left out");
+    assert_eq!(snapshot["/get/data/hotkeys"]["saved_phrase_1"], Value::Null);
+
+    let stored = ui.ok("/set/data/saved_phrases", Some(json!({ "saved_phrase_3": { "text": "マイクないです、文字で話します" } })));
+    assert_eq!(stored["saved_phrase_3"], json!({ "text": "マイクないです、文字で話します" }));
+    assert_eq!(stored["saved_phrase_1"], json!({ "text": "こんにちは" }), "the other slots are kept");
+    let cleared = ui.ok("/set/data/saved_phrases", Some(json!({ "saved_phrase_1": { "text": "" } })));
+    assert_eq!(cleared["saved_phrase_1"], empty);
+    let longest = "あ".repeat(astarot_core::config::schema::SAVED_PHRASE_MAX_CHARS);
+    assert_eq!(ui.ok("/set/data/saved_phrases", Some(json!({ "saved_phrase_8": { "text": longest } })))["saved_phrase_8"]["text"], json!(longest));
+    for bad in [
+        json!({ "saved_phrase_9": { "text": "x" } }),
+        json!({ "saved_phrase_4": { "text": "a\nb" } }),
+        json!({ "saved_phrase_4": { "text": "x".repeat(astarot_core::config::schema::SAVED_PHRASE_MAX_CHARS + 1) } }),
+        json!({ "saved_phrase_4": "x" }),
+        json!({ "saved_phrase_4": { "text": "x" }, "saved_phrase_5": { "text": 1 } }),
+        json!(["x"]),
+    ] {
+        let answer = ui.request("/set/data/saved_phrases", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+        assert_eq!(answer["result"]["data"]["saved_phrase_4"], empty, "a refused request changes no slot: {bad}");
+    }
+    // A slot's key is a hotkey like the others.
+    let keys = ui.ok("/set/data/hotkeys", Some(json!({ "saved_phrase_3": ["Ctrl", "Alt", "3"] })));
+    assert_eq!(keys["saved_phrase_3"], json!(["Ctrl", "Alt", "3"]));
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    assert_eq!(saved["SAVED_PHRASES"]["saved_phrase_3"], json!({ "text": "マイクないです、文字で話します" }));
+    assert_eq!(saved["HOTKEYS"]["saved_phrase_3"], json!(["Ctrl", "Alt", "3"]));
+    let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
+    assert!(logs.contains("/set/data/saved_phrases"));
+    for text in ["こんにちは", "マイクないです"] {
+        assert!(!logs.contains(text), "a phrase reached the log");
+    }
     ui.stop();
 }

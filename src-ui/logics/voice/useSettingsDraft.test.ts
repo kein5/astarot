@@ -56,7 +56,16 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
         return render();
     };
     render();
-    return { state, requests, render, edit, reply, write };
+    // The hook on a runtime of its own, drawn as the test asks: once is a first render.
+    const fresh = async () => {
+        const own = hooks();
+        context.onTestFinished(() => own.unmount());
+        const loaded = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), own, {
+            "./draftRebase": { rebaseDraft },
+        });
+        return { runtime: own, useSettingsDraft: loaded.useSettingsDraft, write };
+    };
+    return { state, requests, render, edit, reply, write, fresh };
 }
 
 test("a successful write adopts canonical vocabulary and clears saving without a timeout", async context => {
@@ -353,5 +362,112 @@ test("a form's write waits for its answer, and every form passes that on", async
             assert.ok(inline || (params.includes(",") && /, (write|answer)\)/.test(body)),
                 `the write in ${file} passes on that it waits for its answer: ${body}`);
         }
+    }
+});
+
+// #1332: when the saved value goes away (the core stopped), the page stays drawn with its draft
+// (#1334), but nothing in it counts as edited or is saved, and the form is made again from the next
+// saved value.
+test("a draft whose saved value went away is kept for the page but never saved, and made again from the next one", async context => {
+    const s = await setup(context);
+    s.edit();
+    const edited = s.render().draft;
+    const saving = s.render().submit(s.write); s.render();
+    const saved = s.state.saved;
+    Object.assign(s.state, { saved: null });
+    s.render();
+    const gone = s.render();
+    assert.deepEqual([gone.draft, gone.dirty, gone.saving, gone.saveState], [edited, false, false, "saved"]);
+    gone.commit();
+    gone.setDraft({ vocabulary: { terms: ["typed meanwhile"] }, model: "x" });
+    s.render().commit();
+    assert.equal(s.requests.length, 1, "nothing is saved from a draft without its saved value");
+    // The save that waited is answered after all: it changes nothing.
+    s.requests[0].resolve({ status: 200, result: saved }); await saving;
+    assert.equal(s.render().saving, false);
+    const next = { vocabulary: { terms: ["Quest = クエスト"] }, model: "new" };
+    s.state.saved = next;
+    s.render();
+    const made = s.render();
+    assert.deepEqual([made.draft, made.dirty, made.saveState], [next, false, "saved"], "the edits made before are not kept");
+    // Gone as undefined, too.
+    s.edit();
+    Object.assign(s.state, { saved: undefined });
+    s.render(); s.render();
+    s.state.saved = saved;
+    s.render();
+    assert.deepEqual([s.render().draft, s.render().dirty], [saved, false]);
+});
+
+test("after a failed save an edit is an edit again, and the failure is no longer said", async context => {
+    const s = await setup(context);
+    s.edit();
+    const saving = s.render().submit(s.write); s.render();
+    s.requests[0].resolve({ status: 400, result: { error_code: "vocabulary_invalid" } }); await saving;
+    assert.deepEqual([s.render().saveState, s.render().failure], ["save_failed", { reason: "refused", result: { error_code: "vocabulary_invalid" } }]);
+    s.edit();
+    assert.deepEqual([s.render().saveState, s.render().failure], ["unsaved", null]);
+});
+
+test("a save not answered in time says so, and its late answer still confirms it", async context => {
+    const s = await setup(context);
+    s.edit();
+    s.render().submit(s.write); s.render();
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([s.render().saveState, s.render().failure, s.state.error], ["save_failed", { reason: "unconfirmed" }, "save_unconfirmed"]);
+    assert.equal(s.render().dirty, true, "what the form holds is not known to be saved");
+    const canonical = { ...s.state.saved, vocabulary: { terms: ["VRChat=ブイアールチャット"] } };
+    assert.deepEqual([(await s.reply(0, canonical)).saveState, s.render().failure], ["saved", null]);
+});
+
+test("the form shows the saved value until its draft is made, without a render of nothing", async context => {
+    const s = await setup(context);
+    const { runtime, useSettingsDraft, write } = await s.fresh();
+    const first = runtime.render(() => useSettingsDraft(s.state.saved, null, () => {}, { write }));
+    assert.equal(first.draft, s.state.saved);
+    const other = await s.fresh();
+    assert.equal(other.runtime.render(() => other.useSettingsDraft(null, null, () => {}, { write })).draft, null, "nothing before a saved value");
+});
+
+test("one save at a time, and a new save clears the page's error", async context => {
+    const s = await setup(context);
+    s.edit();
+    s.state.error = "voice_request_failed";
+    const form = s.render();
+    void form.submit(s.write); void form.submit(s.write);
+    assert.equal(s.requests.length, 1, "a second submit while one waits sends nothing");
+    assert.equal(s.state.error, null);
+    // A save neither answered nor failed (an answer of no shape) still waits.
+    s.requests[0].resolve(true); await flush();
+    assert.equal(s.render().saveState, "saving");
+});
+
+test("after a save put back or one not answered in time, the form saves again", async context => {
+    for (const end of ["discard", "timeout", "gone"] as const) {
+        const s = await setup(context);
+        s.edit();
+        s.render().commit(); s.render();
+        assert.equal(s.requests.length, 1, end);
+        if (end === "discard") s.render().discard();
+        if (end === "timeout") vi.advanceTimersByTime(5000);
+        if (end === "gone") { const saved = s.state.saved; Object.assign(s.state, { saved: null }); s.render(); s.state.saved = saved; s.render(); }
+        s.render();
+        s.edit();
+        s.render().commit(); s.render();
+        assert.equal(s.requests.length, 2, `${end}: the next leave saves`);
+    }
+});
+
+test("a save put back says nothing of its answer, nor of its failure", async context => {
+    for (const answer of ["taken", "thrown"] as const) {
+        const s = await setup(context);
+        s.edit();
+        const saving = s.render().submit(answer === "taken" ? s.write : () => Promise.reject(new Error("closed"))); s.render();
+        s.state.error = "save_unconfirmed";
+        s.render().discard();
+        assert.equal(s.state.error, null, "putting back clears the page's error");
+        if (answer === "taken") s.requests[0].resolve({ status: 200, result: { vocabulary: { terms: ["other"] }, model: "other" } });
+        await saving; await flush();
+        assert.deepEqual([s.render().draft, s.render().saveState, s.state.error], [s.state.saved, "saved", null], answer);
     }
 });

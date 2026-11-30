@@ -8,6 +8,7 @@ or a [workspace] table, and a dependency that two members ask for comes from
 [workspace.dependencies] in both.
 """
 from pathlib import Path
+import re
 import sys
 import tomllib
 import unittest
@@ -76,6 +77,24 @@ class MembersTest(unittest.TestCase):
         import build_rvc_worker
         profile = load(ROOT / "Cargo.toml")["profile"][build_rvc_worker.PROFILE]
         self.assertEqual(profile, {"inherits": "release", "lto": "thin"})
+
+
+class WorkflowPathsTest(unittest.TestCase):
+    def test_a_workflow_that_follows_the_crates_follows_the_root_manifest_and_lock(self):
+        # A dependency update changes only the root Cargo.toml and Cargo.lock (#1353). Until then
+        # each crate's lock file was under native/** or src-tauri/**, so a workflow that lists
+        # those folders in its paths ran on every update; it has to list the root files now, or
+        # an update that breaks the app's build never runs it.
+        workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+        followers = 0
+        for workflow in workflows:
+            patterns = set(re.findall(r"^\s*-\s*'([^']+)'\s*$", workflow.read_text(encoding="utf-8"), re.MULTILINE))
+            if not patterns & {"native/**", "src-tauri/**"}:
+                continue
+            followers += 1
+            with self.subTest(workflow=workflow.name):
+                self.assertLessEqual({"Cargo.toml", "Cargo.lock"}, patterns)
+        self.assertGreater(followers, 0)
 
 
 class TauriOutputTest(unittest.TestCase):

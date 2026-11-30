@@ -16,6 +16,7 @@ import { pathExample } from "../../../../../../logics/common/pathExample";
 import type { SpeechProfile, SpeechServerName, SpeechServerProfileSettings, SpeechServerRow, SpeechServerSettings } from "../../../../../../logics/voice/useSpeechServers";
 import { listeningApart, recognitionServerRuns, sourcesByPath } from "../../../../../../logics/transcription/listeningModel";
 import { Button } from "astarot-segal";
+import { SPEECH_KINDS, SPEECH_SERVER_PROFILES } from "../../../../../../logics/catalog/index.ts";
 
 // The path fields of a profile.
 type PathField = "model" | "voice_file" | "vad_model" | "diarization_model";
@@ -50,7 +51,7 @@ export interface SpeechServersProps {
     embedded?: boolean;
 }
 
-export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], needed = false, embedded = false }: SpeechServersProps) => {
+export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = false, embedded = false }: SpeechServersProps) => {
     const { t } = useI18n();
     const { settings, state, devices, builds, pending, error, send, updateError } = useSpeechServers();
     // Whether the launch starts the servers the switches would start (#1154); off by default.
@@ -62,7 +63,7 @@ export const SpeechServers = ({ profiles = ["japanese", "multilingual", "asr"], 
     const pendingKey = JSON.stringify(pending);
     // TTS engines on one page share one GPU/memory reading and headroom choice.
     const [reserve, setReserve] = useState('vr');
-    const tts = profiles.some(name => ["japanese", "multilingual"].includes(name));
+    const tts = profiles.some(name => SPEECH_KINDS.some(kind => kind === name));
     useEffect(() => {
         send("/get/data/speech_server_settings");
         send("/get/data/speech_server_state");

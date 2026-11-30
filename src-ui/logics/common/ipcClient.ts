@@ -1,4 +1,4 @@
-import { store, Atom_NotificationStatus } from "@store";
+import { windowContext, sessionRegistry, Atom_NotificationStatus } from "@store";
 import { getDefaultStore } from "jotai";
 import i18next from "i18next";
 import { encode } from "js-base64";
@@ -10,6 +10,7 @@ import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
     failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed } from "../main/languageMutations";
 import type { LanguageMutationRequest } from "../main/languageMutationCoordinator.ts";
+import type { BackendResponse } from "./pendingRequestRecovery.ts";
 
 export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
 
@@ -69,7 +70,7 @@ type Transmitted = "sent" | "relayed" | "not_sent" | "unconfirmed";
 const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequest> | undefined): LanguageMutationRequest | undefined =>
     isLanguageMutation(endpoint) ? { ...known, endpoint,
         requestId: known?.requestId ?? createLanguageRequestId(),
-        source: known?.source ?? (store.is_vr_panel ? "vr" : "pc"),
+        source: known?.source ?? (windowContext.is_vr_panel ? "vr" : "pc"),
         expectedSnapshot: known?.expectedSnapshot ?? getLanguageSnapshot() } : undefined;
 
 export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcClientDependencies): IpcClient {
@@ -77,12 +78,12 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
         language: LanguageMutationRequest | undefined, requestId: string | undefined): Promise<Transmitted> => {
         const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
         let writeAttempted = false, languageRejected = false, relayed = false;
-        const session = store.backend_session;
-        const backend_subprocess = store.backend_subprocess;
+        const session = sessionRegistry.backend_session;
+        const backend_subprocess = sessionRegistry.backend_subprocess;
         let exitToken: ExpectedExitToken | null = null;
         const sent = await sendWithRecovery(async () => {
             // The main window owns the core's run and restores mirrored atoms on failure.
-            if (store.is_vr_panel) {
+            if (windowContext.is_vr_panel) {
                 await sendToMain("vr-panel-stdout", { path: endpoint, value, languageRequest: language });
                 relayed = true;
                 return true;
@@ -97,11 +98,11 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
             exitToken = expectBackendExit(session, endpoint);
             writeAttempted = true;
             const written = await backend_subprocess.write(`${JSON.stringify(line)}\n`) !== false;
-            return written && store.backend_session === session && store.backend_subprocess === backend_subprocess;
+            return written && sessionRegistry.backend_session === session && sessionRegistry.backend_subprocess === backend_subprocess;
         }, () => {
             // An old write completion owns neither the new session's exit latch
             // nor its pending controls. Uncertain writes are never replayed.
-            if (store.backend_session !== session || store.backend_subprocess !== backend_subprocess) return;
+            if (sessionRegistry.backend_session !== session || sessionRegistry.backend_subprocess !== backend_subprocess) return;
             if (languageRejected) return;
             // Without a session there is no exit token to undo (expectBackendExit gave null).
             if (session) undoExpectedExit(session, exitToken);
@@ -111,7 +112,7 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
                 else failLanguageMutationBeforeSend(language.requestId);
             } else failLanguageRead(endpoint);
             const restored = pendingRequestRecovery.failSend(endpoint, value, pendingVersion);
-            if (restored && !store.backend_stopped) sayNotSent();
+            if (restored && !sessionRegistry.backend_stopped) sayNotSent();
         });
         if (sent !== false) return relayed ? "relayed" : "sent";
         return writeAttempted ? "unconfirmed" : "not_sent";
@@ -151,3 +152,22 @@ pendingRequestRecovery.register({ stop: inFlightRequests.stop });
 
 export const ipcClient = createIpcClient({ requests: inFlightRequests, createRequestId: () => crypto.randomUUID(), sayNotSent });
 export const { sendCommand, requestCommand, receiveReply } = ipcClient;
+
+// What a request whose caller reads its answer says of itself: AWAIT_ANSWER, or its error policy
+// (#1328).
+export type WriteOptions = Pick<RequestOptions, "errorPolicy">;
+
+// What a command or a request gives its caller: false when it could not be sent, true when it was,
+// and for a request whose caller reads its answer, the core's line (false without one).
+export type SentLine = boolean | BackendResponse;
+
+// The answer as those callers read it: the core's line, or false without one.
+export const lineOf = (reply: IpcReply): BackendResponse | false =>
+    reply.ok || reply.reason === "refused" ? { endpoint: reply.endpoint, status: reply.status, result: reply.result } : false;
+
+// A command, or, with `write`, a request whose caller reads its answer. The VR panel hands every
+// request to the main window, which reads the answer, so there a request is only sent. The domains
+// that read some of their answers send this way (#1326); useStdoutToPython.ts does too.
+export const sendOrRequest = async (endpoint: string, payload?: unknown, write?: WriteOptions, options: SendOptions = {}): Promise<SentLine> =>
+    write !== undefined && !windowContext.is_vr_panel ? lineOf(await requestCommand(endpoint, payload, { ...options, ...write }))
+        : sendCommand(endpoint, payload, options);

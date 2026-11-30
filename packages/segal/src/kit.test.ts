@@ -223,6 +223,19 @@ test("the select is drawn like shadcn/ui's NativeSelect", () => {
     // is not dimmed a second time.
     assert.match(css, /"&:has\(select:disabled\)": \{ opacity: disabledLook\.opacity \}/);
     assert.match(css, /select: \{[\s\S]*?"&:disabled": \{ opacity: 1 \}/);
+    // #1534: a value longer than the field ends in an ellipsis inside it, before the chevron's room,
+    // where the system draws the field and where the page does (the select's own button).
+    assert.match(css, /select: \{[\s\S]*?whiteSpace: "nowrap",\s*overflow: "hidden",\s*textOverflow: "ellipsis",/);
+    const value = css.slice(css.search(/globalStyle\(`\$\{select\} > \$\{selectValue\}`/));
+    assert.match(value, /flex: "1 1 auto",\s*minWidth: 0,[\s\S]*?whiteSpace: "nowrap",\s*overflow: "hidden",\s*textOverflow: "ellipsis",/);
+    // The select draws that button only where the engine takes it as the select's own.
+    const select = read("Select.tsx");
+    assert.match(select, /const PAGE_DRAWS_FIELD = [^;]*CSS\.supports\("appearance: base-select"\);/);
+    // It is a picture of the select's value, which screen readers hear, and takes no focus of its own.
+    assert.match(select, /\{PAGE_DRAWS_FIELD && <button type="button" data-slot=\{VALUE_SLOT\} className=\{selectValue\} tabIndex=\{-1\} aria-hidden="true">\{words\}<\/button>\}/);
+    // Its tooltip is the common one, which shows the whole value only while it is cut (#766: no title).
+    assert.match(select, /<Tooltip bare title=\{words\} inSight=\{shown\}>/);
+    assert.doesNotMatch(select, /\btitle=\{(?!words)/);
 });
 
 test("where the engine draws the list itself, the select opens it only where that is supported", () => {
@@ -232,10 +245,11 @@ test("where the engine draws the list itself, the select opens it only where tha
     const css = read("Field.css.ts");
     const supported = /\[BASE_SELECT\]: \{/g;
     assert.match(css, /const BASE_SELECT = "\(appearance: base-select\)";/);
-    assert.match(css, /const select = `\$\{selectWrap\} > select`;/);
+    // The select is the wrapper's, inside the tooltip's wrapper without a box (Select.tsx).
+    assert.match(css, /const select = `\$\{selectWrap\} select`;/);
     // Every rule for the list waits for base-select: as many as there are rules for the select's parts.
     assert.equal(css.match(supported)?.length, css.match(/globalStyle\((`\$\{select\}|select,)/g)?.length);
-    assert.equal(css.match(supported)?.length, 9);
+    assert.equal(css.match(supported)?.length, 10);
     assert.match(css, /globalStyle\(`\$\{select\}, \$\{select\}::picker\(select\)`, \{ "@supports": \{ \[BASE_SELECT\]: \{ appearance: BASE_SELECT_APPEARANCE \} \} \}\);/);
     assert.match(css, /globalStyle\(`\$\{select\}::picker-icon`, \{ "@supports": \{ \[BASE_SELECT\]: \{ display: "none" \} \} \}\);/, "the kit's chevron stays the only one");
     // The list's own rule as written in the file, where ${select} is the select's selector.

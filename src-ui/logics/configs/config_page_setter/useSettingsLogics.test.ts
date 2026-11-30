@@ -289,7 +289,7 @@ test("a list answer becomes id and label pairs, and a transform the logic does n
     assert.deepEqual(pairs.updates, [[{ id: "a", label: "a" }, { id: 2, label: 2 }, { id: null, label: null }]]);
     assert.throws(() => run(settings, "updateFromBackendPairs", "a"), { name: "TypeError", message: "[transformResponse] arrayToIdLabel expects a list." });
     assert.throws(() => run(settings, "updateFromBackendOdd", []),
-        { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in useSettingsLogics.ts." });
+        { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in settingAnswers.ts." });
 });
 
 test("a switch whose value is not a record of the store reads as off", async () => {
@@ -857,4 +857,64 @@ test("every field that saves by itself passes its write's policy on to the sette
                 `${name} in ${file} passes the write on: ${given}`);
         }
     }
+});
+
+// #1332: a save not answered in time no longer holds the field. It is said under the field; an edit
+// is then unsaved, a refresh is followed again, and the field saves again.
+test("a save not answered in time leaves the field free to be edited, follow a refresh and save again", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("first");
+    const first = s.render().saveFunction(); s.render();
+    vi.advanceTimersByTime(5000);
+    assert.equal(s.render().saveState, "save_failed");
+    assert.equal(s.render().error, "config_page.auto_save.save_failed");
+    s.render().onChangeFunction("second");
+    assert.deepEqual([s.render().saveState, s.render().error], ["unsaved", null], "an edit after the wait is an edit");
+    s.render().revert();
+    s.props.variable = "refreshed";
+    assert.deepEqual([s.render().variable, s.render().saveState], ["refreshed", "saved"], "an untouched field follows a refresh");
+    s.render().onChangeFunction("third");
+    const third = s.render().saveFunction(); s.render();
+    assert.deepEqual(s.requests.map(request => request.value), ["first", "third"]);
+    // The first save's answer after all: it no longer says how the field was saved.
+    s.requests[0].resolve({ status: 200, result: "first" }); await first;
+    assert.deepEqual([s.render().variable, s.render().saveState], ["third", "saving"]);
+    s.requests[1].resolve({ status: 200, result: "third" }); await third;
+    assert.deepEqual([s.render().variable, s.render().saveState], ["third", "saved"]);
+});
+
+test("a late answer to a save not answered in time still says how it went while the field is untouched", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("slow");
+    const saving = s.render().saveFunction(); s.render();
+    vi.advanceTimersByTime(5000);
+    assert.equal(s.render().saveState, "save_failed");
+    s.requests[0].resolve({ status: 200, result: "slow" }); await saving;
+    assert.deepEqual([s.render().saveState, s.render().error], ["saved", null]);
+});
+
+test("the answer to a save put back changes nothing, and the field still follows a refresh", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("first");
+    const saving = s.render().saveFunction(); s.render();
+    s.render().revert();
+    s.requests[0].resolve({ status: 200, result: "first" }); await saving;
+    assert.deepEqual([s.render().variable, s.render().saveState], ["old", "saved"]);
+    s.props.variable = "refreshed";
+    assert.equal(s.render().variable, "refreshed", "the put-back field is untouched");
+});
+
+test("an edit back to the saved value is saved again without sending, and putting back clears a refused check", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("x");
+    s.render().onChangeFunction("old");
+    assert.equal(s.render().saveState, "unsaved");
+    await s.render().saveFunction();
+    assert.deepEqual([s.render().saveState, s.requests.length], ["saved", 0]);
+    s.props.validate = (value: string) => value === "bad" ? "config_page.field_problem" : null;
+    s.render().onChangeFunction("bad");
+    await s.render().saveFunction();
+    assert.equal(s.render().error, "config_page.field_problem");
+    s.render().revert();
+    assert.deepEqual([s.render().error, s.render().variable, s.requests.length], [null, "old", 0]);
 });

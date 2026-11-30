@@ -5,8 +5,7 @@ import {
     useSetAtom
 } from "jotai";
 import type { Atom, PrimitiveAtom } from "jotai";
-import type { ReactNode, RefObject } from "react";
-import type { Window as AppWindow } from "@tauri-apps/api/window";
+import type { ReactNode } from "react";
 
 
 import {
@@ -18,43 +17,25 @@ import { pendingRequestRecovery, restorePendingValue, restoreDownloadPending, st
 import { updateMeterValue } from "./common/meterValue.ts";
 import { initialLanguages } from "./common/initializationFields.ts";
 import type { PendingControlSpec, PendingDownloadItem, PendingDownloadRequest, PendingRestore } from "./common/pendingRequestRecovery.ts";
-import type { SidecarSessionOwner, SidecarSessionStore } from "./common/sidecarSession.ts";
 import type { BackendStartupState, StartupFailure } from "./common/startupPhase.ts";
 import type { SharedWindowState } from "./configs/ocrSharedWindow.ts";
 import type { GpuMemory } from "./flow/gpuMemory.ts";
 import type { IoFlow, Trace } from "./flow/ioFlow.ts";
 import type { LanguageMutationState } from "./main/languageMutationCoordinator.ts";
 import type { SwitchBlocks } from "./main/switchBlocks.ts";
-import type { VrVoiceControls } from "./voice/voiceActions.ts";
+import type { VrVoiceControls } from "./voice/useVoiceControls.ts";
 import type { MessageLogRow } from "./transcription/realtimeCaptionState.ts";
 import type { SpeakerNames } from "./common/speakerNames.ts";
 
-// What the windows share outside the atoms: the backend's session, elements and callbacks.
-export interface UiStore extends SidecarSessionStore {
-    backend_session_owner: SidecarSessionOwner | null;
-    setting_box_scroll_container: RefObject<HTMLElement | null> | null;
-    scroll_log_to_bottom: (() => void) | null;
-    text_area_ref: RefObject<HTMLTextAreaElement | null> | null;
-    last_executed_time_startTyping: number;
-    // The count of expired speech the backend last reported (useReceiveRoutes).
-    expired_speech: number | null;
-    // Set by each window's entry point (views/app/index.tsx, views/vr/index.tsx).
-    appWindow?: AppWindow;
-    is_vr_panel?: boolean;
-    // Set by CompanionController: closing the main window puts it away in the tray.
-    companion_hide?: () => Promise<void>;
-}
-
-export const store: UiStore = {
-    backend_subprocess: null,
-    backend_session: null,
-    backend_session_owner: null,
-    setting_box_scroll_container: null,
-    scroll_log_to_bottom: null,
-    text_area_ref: null,
-    last_executed_time_startTyping: 0,
-    expired_speech: null,
-};
+// What the windows share outside the atoms (#1331): the core's run as this window knows it, which
+// window this is, and the elements one part of a window lends another. Each is its own module in
+// state/; they are given here too, where every window's modules and their tests already reach.
+export { sessionRegistry } from "./state/sessionRegistry.ts";
+export type { SessionRegistry } from "./state/sessionRegistry.ts";
+export { windowContext } from "./state/windowContext.ts";
+export type { WindowContext } from "./state/windowContext.ts";
+export { uiRefs } from "./state/uiRefs.ts";
+export type { UiRefs } from "./state/uiRefs.ts";
 
 // The state of an atom's value: "pending" while a request it waits for is unanswered.
 export type AtomStatus = "ok" | "pending" | "error";
@@ -62,23 +43,16 @@ export type AtomStatus = "ok" | "pending" | "error";
 export interface AtomState<T> {
     state: AtomStatus;
     data: T;
-    // Keeps the state as it is through updates. Read by updateAtom; nothing sets it now.
-    lock_state?: boolean;
 }
 
 // The new value, or a function of the atom's current state that gives it.
 export type AtomUpdater<T> = (current: AtomState<T>) => T;
 export type AtomPayload<T> = T | AtomUpdater<T>;
 
-interface UpdateOptionsBase {
-    remain_state?: boolean;
+// set_state: the state the update leaves, "ok" when not given.
+export interface UpdateOptions {
+    set_state?: AtomStatus;
 }
-
-// lock_state sets the state given in set_state, even over an atom whose state is locked.
-export type UpdateOptions = UpdateOptionsBase & (
-    | { lock_state?: false; set_state?: AtomStatus }
-    | { lock_state: true; set_state: AtomStatus }
-);
 
 export interface AtomOptions {
     // The atom starts "ok" instead of "pending".
@@ -99,6 +73,9 @@ export type StoreHook<T, N extends string> = () => StoreHookFields<T, N>;
 export interface AtomWithHook<T, N extends string> {
     atomInstance: PrimitiveAtom<AtomState<T>>;
     useHook: StoreHook<T, N>;
+    // The hook's update, on the window's store, for a function outside React (a receive handler,
+    // #1326): it leaves the atom as the hook's update does.
+    update: (payload: AtomPayload<T>, options?: UpdateOptions) => void;
 }
 
 // A hook as the registry keeps it, for the settings whose names are known only at run time.
@@ -157,6 +134,29 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
     };
     pendingRequestRecovery.register({ ...staticPendingControl(base_name), ...options?.pending_control, restore, stop: () => restore(undefined, true, true) });
 
+    // What an update leaves: the new value, "ok" unless the options say otherwise.
+    const updated = (currentValue: AtomState<T>, payload: AtomPayload<T>, options: UpdateOptions): AtomState<T> => {
+        const new_state: AtomStatus = options.set_state ?? "ok";
+        const updated_data = isUpdater(payload)
+            ? payload(currentValue)
+            : payload;
+
+        if (base_name === "VrPanelLayout" &&
+            keepNewestVrLayout(currentValue.data, updated_data) === currentValue.data) return currentValue;
+
+        if (base_name === "MicVolume" || base_name === "SpeakerVolume") {
+            return updateMeterValue(currentValue, updated_data, new_state);
+        }
+
+        return {
+            state: new_state,
+            data: updated_data,
+        };
+    };
+    const update = (payload: AtomPayload<T>, options: UpdateOptions = {}): void => {
+        getDefaultStore().set(atomInstance, currentValue => updated(currentValue, payload, options));
+    };
+
     const useHook = (): StoreHookFields<T, N> => {
         const currentAtom = useAtomValue(atomInstance);
         const setAtom = useSetAtom(atomInstance);
@@ -169,36 +169,7 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         };
 
         const updateAtom = (payload: AtomPayload<T>, options: UpdateOptions = {}): void => {
-            const { remain_state = false, set_state, lock_state } = options;
-
-            setAtom((currentValue) => {
-                let new_state: AtomStatus;
-                if (lock_state) {
-                    new_state = set_state;
-                } else {
-                    if (currentValue.lock_state) {
-                        new_state = currentValue.state;
-                    } else {
-                        new_state = set_state ?? (remain_state ? currentValue.state : "ok");
-                    }
-                }
-
-                const updated_data = isUpdater(payload)
-                    ? payload(currentValue)
-                    : payload;
-
-                if (base_name === "VrPanelLayout" &&
-                    keepNewestVrLayout(currentValue.data, updated_data) === currentValue.data) return currentValue;
-
-                if (base_name === "MicVolume" || base_name === "SpeakerVolume") {
-                    return updateMeterValue(currentValue, updated_data, new_state);
-                }
-
-                return {
-                    state: new_state,
-                    data: updated_data,
-                };
-            });
+            setAtom((currentValue) => updated(currentValue, payload, options));
         };
 
         const errorAtom = () => {
@@ -225,7 +196,7 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         console.warn("dynamic registration failed for", base_name, e);
     }
 
-    return { atomInstance, useHook };
+    return { atomInstance, useHook, update };
 };
 
 
@@ -234,29 +205,6 @@ export const getStoreHook = (baseName: string): RegisteredStoreHook | undefined 
     const hook = dynamicStoreRegistry[hookName];
     return typeof hook === "function" ? hook : undefined;
 };
-
-// A setting whose atom is made at run time.
-export interface StoreSetting {
-    Base_Name: string;
-    default_value?: unknown;
-    options?: AtomOptions;
-}
-
-export const registerMany = (settingsArray: readonly StoreSetting[] = []) => {
-    for (const s of settingsArray) {
-        try {
-            const hookName = `useStore_${s.Base_Name}`;
-            if (dynamicStoreRegistry[hookName]) {
-                continue;
-            }
-
-            createAtomWithHook(s.default_value, s.Base_Name, s.options || {});
-        } catch (e) {
-            console.warn("registerMany failed for", s.Base_Name, e);
-        }
-    }
-};
-
 
 // The notice the snackbar shows (SnackbarController). message is text or an element.
 export interface NotificationOptions {
@@ -296,30 +244,33 @@ export const { atomInstance: Atom_IsBackendReady, useHook: useStore_IsBackendRea
 export const { atomInstance: Atom_BackendStartupState, useHook: useStore_BackendStartupState } = createAtomWithHook(initial<BackendStartupState>("starting"), "BackendStartupState");
 // Why the last start failed ({ kind: "spawn" | "exit", ... }, see startupPhase.ts); read only while BackendStartupState is "failed".
 export const { atomInstance: Atom_BackendStartupFailure, useHook: useStore_BackendStartupFailure } = createAtomWithHook(initial<StartupFailure | null>(null), "BackendStartupFailure");
-export const { atomInstance: Atom_IsVrctAvailable, useHook: useStore_IsVrctAvailable } = createAtomWithHook(true, "IsVrctAvailable");
-export const { atomInstance: Atom_IsOscAvailable, useHook: useStore_IsOscAvailable } = createAtomWithHook(false, "IsOscAvailable");
+export const { atomInstance: Atom_IsVrctAvailable, useHook: useStore_IsVrctAvailable, update: updateStore_IsVrctAvailable } = createAtomWithHook(true, "IsVrctAvailable");
+export const { atomInstance: Atom_IsOscAvailable, useHook: useStore_IsOscAvailable, update: updateStore_IsOscAvailable } = createAtomWithHook(false, "IsOscAvailable");
 // Why it is unavailable: "remote_destination" (VRChat is on another machine) or "setup_failed". null while available or unknown.
-export const { atomInstance: Atom_OscUnavailableReason, useHook: useStore_OscUnavailableReason } = createAtomWithHook(initial<string | null>(null), "OscUnavailableReason");
-export const { atomInstance: Atom_ComputeMode, useHook: useStore_ComputeMode } = createAtomWithHook("cpu", "ComputeMode");
+export const { atomInstance: Atom_OscUnavailableReason, useHook: useStore_OscUnavailableReason, update: updateStore_OscUnavailableReason } = createAtomWithHook(initial<string | null>(null), "OscUnavailableReason");
+export const { atomInstance: Atom_ComputeMode, useHook: useStore_ComputeMode, update: updateStore_ComputeMode } = createAtomWithHook("cpu", "ComputeMode");
 export const { atomInstance: Atom_IsOpenedConfigPage, useHook: useStore_IsOpenedConfigPage } = createAtomWithHook(false, "IsOpenedConfigPage");
 // The main window's view of the settings window (#1236). Nothing pauses while it is open (decided on
 // 2026-11-26): the VR panel's settings follow it, and the hotkeys wait only while it shows the
 // Hotkeys page, where the keys pressed are being recorded.
 export const { atomInstance: Atom_IsOpenedSettingsWindow, useHook: useStore_IsOpenedSettingsWindow } = createAtomWithHook(false, "IsOpenedSettingsWindow");
 export const { atomInstance: Atom_IsHotkeysPageOpen, useHook: useStore_IsHotkeysPageOpen } = createAtomWithHook(false, "IsHotkeysPageOpen");
-// Why each main switch cannot be turned on yet (main/switchBlocks.ts): {switch_id: {reason, action}}.
 export const { useHook: useStore_VrCustomTranslationModelNames } = createAtomWithHook(
     initial<Partial<Record<string, string>>>({}), "VrCustomTranslationModelNames", { is_state_ok: true });
-// The main window works it out once (SwitchBlocksController) and the VR panel reads the same value.
-export const { atomInstance: Atom_SwitchBlocks, useHook: useStore_SwitchBlocks } = createAtomWithHook(initial<SwitchBlocks>({}), "SwitchBlocks", { is_state_ok: true });
+// Why each main switch cannot be turned on yet (main/switchBlocks.ts): {switch_id: {reason, action}}.
+// The core answers it (/get/data/feature_readiness, main/useSwitchBlocks.ts, #1333) and the VR panel
+// reads the same value.
+export const { atomInstance: Atom_SwitchBlocks, useHook: useStore_SwitchBlocks, update: updateStore_SwitchBlocks } =
+    createAtomWithHook(initial<SwitchBlocks>({}), "SwitchBlocks", { is_state_ok: true });
 // Whether Mic input's microphone has taken long to open, as when Windows asks on the desktop whether
 // ASTAROT may use it (#1300, decided on 2026-11-28). The main window works it out
 // (MicCaptureWaitController) and the VR panel's launcher says it, as the question cannot be seen
 // from inside a headset.
 export const { atomInstance: Atom_MicCaptureWaiting, useHook: useStore_MicCaptureWaiting } = createAtomWithHook(false, "MicCaptureWaiting", { is_state_ok: true });
 // The text to speech switch and the stop as the main window shows them (#1314, V-4), for the VR
-// panel's launcher. The main window works them out (VrVoiceControlsController); the launcher's
-// presses come back as vr-panel-voice and run the main window's own switch and stop.
+// panel's launcher. The main window's logic works them out (useVoiceControls.ts) and
+// VrVoiceControlsController puts them here; the launcher's presses come back as vr-panel-voice and
+// run the main window's own switch and stop.
 export const { atomInstance: Atom_VrVoiceControls, useHook: useStore_VrVoiceControls } = createAtomWithHook(
     initial<VrVoiceControls>({ tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } }), "VrVoiceControls", { is_state_ok: true });
 export const { atomInstance: Atom_MainFunctionsStateMemory, useHook: useStore_MainFunctionsStateMemory } = createAtomWithHook(initial<MainFunctionsStateMemory>({
@@ -327,47 +278,47 @@ export const { atomInstance: Atom_MainFunctionsStateMemory, useHook: useStore_Ma
     transcription_receive: false,
 }), "MainFunctionsStateMemory");
 export const { atomInstance: Atom_OpenedQuickSetting, useHook: useStore_OpenedQuickSetting } = createAtomWithHook("", "OpenedQuickSetting");
-export const { atomInstance: Atom_LatestSoftwareVersionInfo, useHook: useStore_LatestSoftwareVersionInfo } = createAtomWithHook({
+export const { atomInstance: Atom_LatestSoftwareVersionInfo, useHook: useStore_LatestSoftwareVersionInfo, update: updateStore_LatestSoftwareVersionInfo } = createAtomWithHook({
     is_update_available: false,
     new_version: "0.0.0",
 }, "LatestSoftwareVersionInfo");
-export const { atomInstance: Atom_InitProgress, useHook: useStore_InitProgress } = createAtomWithHook(0, "InitProgress");
+export const { atomInstance: Atom_InitProgress, useHook: useStore_InitProgress, update: updateStore_InitProgress } = createAtomWithHook(0, "InitProgress");
 export const { atomInstance: Atom_IsBreakPoint, useHook: useStore_IsBreakPoint } = createAtomWithHook(false, "IsBreakPoint");
 export const { atomInstance: Atom_IsSoftwareUpdating, useHook: useStore_IsSoftwareUpdating } = createAtomWithHook(false, "IsSoftwareUpdating");
-export const { atomInstance: Atom_NotificationStatus, useHook: useStore_NotificationStatus } = createAtomWithHook(initial<NotificationStatus>({
+export const { atomInstance: Atom_NotificationStatus, useHook: useStore_NotificationStatus, update: updateStore_NotificationStatus } = createAtomWithHook(initial<NotificationStatus>({
     status: "",
     is_open: false,
     key: 0,
     message: "",
 }), "NotificationStatus");
-export const { atomInstance: Atom_IsLMStudioConnected, useHook: useStore_IsLMStudioConnected } = createAtomWithHook(false, "IsLMStudioConnected");
-export const { atomInstance: Atom_IsOllamaConnected, useHook: useStore_IsOllamaConnected } = createAtomWithHook(false, "IsOllamaConnected");
+export const { atomInstance: Atom_IsLMStudioConnected, useHook: useStore_IsLMStudioConnected, update: updateStore_IsLMStudioConnected } = createAtomWithHook(false, "IsLMStudioConnected");
+export const { atomInstance: Atom_IsOllamaConnected, useHook: useStore_IsOllamaConnected, update: updateStore_IsOllamaConnected } = createAtomWithHook(false, "IsOllamaConnected");
 
 // Main Page
 // Common
-export const { atomInstance: Atom_IsMainPageCompactMode, useHook: useStore_IsMainPageCompactMode } = createAtomWithHook(false, "IsMainPageCompactMode");
+export const { atomInstance: Atom_IsMainPageCompactMode, useHook: useStore_IsMainPageCompactMode, update: updateStore_IsMainPageCompactMode } = createAtomWithHook(false, "IsMainPageCompactMode");
 
 // Sidebar Section
-export const { atomInstance: Atom_TranslationStatus, useHook: useStore_TranslationStatus } = createAtomWithHook(false, "TranslationStatus", {is_state_ok: true});
-export const { atomInstance: Atom_TranscriptionSendStatus, useHook: useStore_TranscriptionSendStatus } = createAtomWithHook(false, "TranscriptionSendStatus", {is_state_ok: true});
-export const { atomInstance: Atom_TranscriptionReceiveStatus, useHook: useStore_TranscriptionReceiveStatus } = createAtomWithHook(false, "TranscriptionReceiveStatus", {is_state_ok: true});
-export const { atomInstance: Atom_OcrCaptureStatus, useHook: useStore_OcrCaptureStatus } = createAtomWithHook(false, "OcrCaptureStatus", {is_state_ok: true});
-export const { atomInstance: Atom_ForegroundStatus, useHook: useStore_ForegroundStatus } = createAtomWithHook(false, "ForegroundStatus", {is_state_ok: true});
+export const { atomInstance: Atom_TranslationStatus, useHook: useStore_TranslationStatus, update: updateStore_TranslationStatus } = createAtomWithHook(false, "TranslationStatus", {is_state_ok: true});
+export const { atomInstance: Atom_TranscriptionSendStatus, useHook: useStore_TranscriptionSendStatus, update: updateStore_TranscriptionSendStatus } = createAtomWithHook(false, "TranscriptionSendStatus", {is_state_ok: true});
+export const { atomInstance: Atom_TranscriptionReceiveStatus, useHook: useStore_TranscriptionReceiveStatus, update: updateStore_TranscriptionReceiveStatus } = createAtomWithHook(false, "TranscriptionReceiveStatus", {is_state_ok: true});
+export const { atomInstance: Atom_OcrCaptureStatus, useHook: useStore_OcrCaptureStatus, update: updateStore_OcrCaptureStatus } = createAtomWithHook(false, "OcrCaptureStatus", {is_state_ok: true});
+export const { atomInstance: Atom_ForegroundStatus, useHook: useStore_ForegroundStatus, update: updateStore_ForegroundStatus } = createAtomWithHook(false, "ForegroundStatus", {is_state_ok: true});
 // Linux (Wayland): the window the user shares with chat reading. See logics/configs/ocrSharedWindow.ts.
 export const { atomInstance: Atom_OcrSharedWindow, useHook: useStore_OcrSharedWindow } = createAtomWithHook(
     initial<SharedWindowState>({ supported: null, active: false, busy: false, error: null, restoring: false }), "OcrSharedWindow", {is_state_ok: true});
 
-export const { atomInstance: Atom_SelectedPresetTabNumber, useHook: useStore_SelectedPresetTabNumber } = createAtomWithHook("1", "SelectedPresetTabNumber");
+export const { atomInstance: Atom_SelectedPresetTabNumber, useHook: useStore_SelectedPresetTabNumber, update: updateStore_SelectedPresetTabNumber } = createAtomWithHook("1", "SelectedPresetTabNumber");
 // The language write in flight and the VR panel's last result (main/languageMutations.ts).
 export const { atomInstance: Atom_LanguageMutation, useHook: useStore_LanguageMutation } = createAtomWithHook(
     initial<LanguageMutationState & { isResyncing: boolean }>({ inFlight: null, lastVrResult: null, isResyncing: false }), "LanguageMutation", { is_state_ok: true }
 );
-export const { atomInstance: Atom_SelectedYourLanguages, useHook: useStore_SelectedYourLanguages } = createAtomWithHook(initialLanguages(), "SelectedYourLanguages");
-export const { atomInstance: Atom_SelectedTargetLanguages, useHook: useStore_SelectedTargetLanguages } = createAtomWithHook(initialLanguages(true), "SelectedTargetLanguages");
+export const { atomInstance: Atom_SelectedYourLanguages, useHook: useStore_SelectedYourLanguages, update: updateStore_SelectedYourLanguages } = createAtomWithHook(initialLanguages(), "SelectedYourLanguages");
+export const { atomInstance: Atom_SelectedTargetLanguages, useHook: useStore_SelectedTargetLanguages, update: updateStore_SelectedTargetLanguages } = createAtomWithHook(initialLanguages(true), "SelectedTargetLanguages");
 
-export const { atomInstance: Atom_TranslationEngines, useHook: useStore_TranslationEngines } = createAtomWithHook(translator_status, "TranslationEngines");
+export const { atomInstance: Atom_TranslationEngines, useHook: useStore_TranslationEngines, update: updateStore_TranslationEngines } = createAtomWithHook(translator_status, "TranslationEngines");
 // The translator chosen for each preset tab ("1" to "3").
-export const { atomInstance: Atom_SelectedTranslationEngines, useHook: useStore_SelectedTranslationEngines } = createAtomWithHook(initial<Record<string, string>>({1:"", 2:"", 3:""}), "SelectedTranslationEngines");
+export const { atomInstance: Atom_SelectedTranslationEngines, useHook: useStore_SelectedTranslationEngines, update: updateStore_SelectedTranslationEngines } = createAtomWithHook(initial<Record<string, string>>({1:"", 2:"", 3:""}), "SelectedTranslationEngines");
 export const { atomInstance: Atom_IsOpenedTranslatorSelector, useHook: useStore_IsOpenedTranslatorSelector } = createAtomWithHook(false, "IsOpenedTranslatorSelector");
 
 // Language Selector
@@ -375,38 +326,38 @@ export const { atomInstance: Atom_IsOpenedLanguageSelector, useHook: useStore_Is
     { your_language: false, target_language: false, target_key: "1" },
     "IsOpenedLanguageSelector"
 );
-export const { atomInstance: Atom_SelectableLanguageList, useHook: useStore_SelectableLanguageList } = createAtomWithHook(initial<SelectableLanguage[]>([]), "SelectableLanguageList");
+export const { atomInstance: Atom_SelectableLanguageList, useHook: useStore_SelectableLanguageList, update: updateStore_SelectableLanguageList } = createAtomWithHook(initial<SelectableLanguage[]>([]), "SelectableLanguageList");
 
 // Message Container
-export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(initial<MessageLogRow[]>([]), "MessageLogs");
+export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs, update: updateStore_MessageLogs } = createAtomWithHook(initial<MessageLogRow[]>([]), "MessageLogs");
 // The names the user gave the voices of the latest realtime sessions (#447); not saved.
-export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames } = createAtomWithHook(initial<SpeakerNames>({}), "SpeakerNames", { is_state_ok: true });
+export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames, update: updateStore_SpeakerNames } = createAtomWithHook(initial<SpeakerNames>({}), "SpeakerNames", { is_state_ok: true });
 // export const { atomInstance: Atom_MessageLogs, useHook: useStore_MessageLogs } = createAtomWithHook(generateTestConversationData(20), "MessageLogs"); // For testing
 // The core's default (MESSAGE_BOX_RATIO, docs/spec/reference/config-keys.md), so a new settings folder draws the
 // composer at the height the core then confirms: nothing moves at start (#912).
-export const { atomInstance: Atom_MessageInputBoxRatio, useHook: useStore_MessageInputBoxRatio } = createAtomWithHook(10, "MessageInputBoxRatio");
+export const { atomInstance: Atom_MessageInputBoxRatio, useHook: useStore_MessageInputBoxRatio, update: updateStore_MessageInputBoxRatio } = createAtomWithHook(10, "MessageInputBoxRatio");
 export const { atomInstance: Atom_MessageInputValue, useHook: useStore_MessageInputValue } = createAtomWithHook("", "MessageInputValue");
 
 
 
 // Config Page
 // Common
-export const { atomInstance: Atom_SoftwareVersion, useHook: useStore_SoftwareVersion } = createAtomWithHook("-", "SoftwareVersion");
+export const { atomInstance: Atom_SoftwareVersion, useHook: useStore_SoftwareVersion, update: updateStore_SoftwareVersion } = createAtomWithHook("-", "SoftwareVersion");
 // Settings open on the first page of their menu (logics/configs/settingsMenu.ts, FIRST_SETTINGS_TAB).
 export const { atomInstance: Atom_SelectedConfigTabId, useHook: useStore_SelectedConfigTabId } = createAtomWithHook("translation", "SelectedConfigTabId");
 export const { atomInstance: Atom_SettingBoxScrollPosition, useHook: useStore_SettingBoxScrollPosition } = createAtomWithHook(0, "SettingBoxScrollPosition");
 
 // Device
 // The meters: the backend's level, or "0" when a check stops (useVolume).
-export const { atomInstance: Atom_MicVolume, useHook: useStore_MicVolume } = createAtomWithHook(initial<number | string>(0), "MicVolume");
-export const { atomInstance: Atom_SpeakerVolume, useHook: useStore_SpeakerVolume } = createAtomWithHook(initial<number | string>(0), "SpeakerVolume");
+export const { atomInstance: Atom_MicVolume, useHook: useStore_MicVolume, update: updateStore_MicVolume } = createAtomWithHook(initial<number | string>(0), "MicVolume");
+export const { atomInstance: Atom_SpeakerVolume, useHook: useStore_SpeakerVolume, update: updateStore_SpeakerVolume } = createAtomWithHook(initial<number | string>(0), "SpeakerVolume");
 
-export const { atomInstance: Atom_MicThresholdCheckStatus, useHook: useStore_MicThresholdCheckStatus } = createAtomWithHook(false, "MicThresholdCheckStatus", {is_state_ok: true});
+export const { atomInstance: Atom_MicThresholdCheckStatus, useHook: useStore_MicThresholdCheckStatus, update: updateStore_MicThresholdCheckStatus } = createAtomWithHook(false, "MicThresholdCheckStatus", {is_state_ok: true});
 // VR UI のログウィンドウが視線から外れているか (ランチャーのボタンを「呼び戻す」にする)
-export const { atomInstance: Atom_VrPanelLogOutOfView, useHook: useStore_VrPanelLogOutOfView } = createAtomWithHook(false, "VrPanelLogOutOfView", {is_state_ok: true});
+export const { atomInstance: Atom_VrPanelLogOutOfView, useHook: useStore_VrPanelLogOutOfView, update: updateStore_VrPanelLogOutOfView } = createAtomWithHook(false, "VrPanelLogOutOfView", {is_state_ok: true});
 // VR UI のランチャーの起動演出 ("idle" 通常 / "pending" 最初に出すのを待つ / "playing" 演出中)。atom なので VR ウィンドウへも同期される
-export const { atomInstance: Atom_VrPanelLauncherIntro, useHook: useStore_VrPanelLauncherIntro } = createAtomWithHook(initial<"idle" | "pending" | "playing">("idle"), "VrPanelLauncherIntro", {is_state_ok: true});
-export const { atomInstance: Atom_SpeakerThresholdCheckStatus, useHook: useStore_SpeakerThresholdCheckStatus } = createAtomWithHook(false, "SpeakerThresholdCheckStatus", {is_state_ok: true});
+export const { atomInstance: Atom_VrPanelLauncherIntro, useHook: useStore_VrPanelLauncherIntro, update: updateStore_VrPanelLauncherIntro } = createAtomWithHook(initial<"idle" | "pending" | "playing">("idle"), "VrPanelLauncherIntro", {is_state_ok: true});
+export const { atomInstance: Atom_SpeakerThresholdCheckStatus, useHook: useStore_SpeakerThresholdCheckStatus, update: updateStore_SpeakerThresholdCheckStatus } = createAtomWithHook(false, "SpeakerThresholdCheckStatus", {is_state_ok: true});
 
 // The fonts the system has, each under its own name (arrayToObject).
 export const { atomInstance: Atom_SelectableFontFamilyList, useHook: useStore_SelectableFontFamilyList } = createAtomWithHook(initial<Record<string, string>>({}), "SelectableFontFamilyList");
@@ -421,7 +372,7 @@ export const { atomInstance: Atom_MessageFormat_ExampleViewFilter, useHook: useS
 
 
 // Hotkeys
-export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys } = createAtomWithHook(initial<Hotkeys>({
+export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys, update: updateStore_Hotkeys } = createAtomWithHook(initial<Hotkeys>({
     open_quick_chat: null,
     toggle_vrct_visibility: null,
     toggle_translation: null,
@@ -431,6 +382,19 @@ export const { atomInstance: Atom_Hotkeys, useHook: useStore_Hotkeys } = createA
     toggle_voice_mute: null,
     toggle_tts: null,
     toggle_rvc: null,
+    // Talk AI's (#1501, TALK_AI_HOTKEYS in native/core/src/config/schema.rs).
+    talk_ai_stop: null,
+    talk_ai_interrupt: null,
+    talk_ai_end_turn: null,
+    // The saved phrases' slots (#445, logics/savedPhrases/savedPhrases.ts).
+    saved_phrase_1: null,
+    saved_phrase_2: null,
+    saved_phrase_3: null,
+    saved_phrase_4: null,
+    saved_phrase_5: null,
+    saved_phrase_6: null,
+    saved_phrase_7: null,
+    saved_phrase_8: null,
 }), "Hotkeys");
 
 // The flow panel (logics/flow): where the user's voice and chat go now, and the stage times (ms)

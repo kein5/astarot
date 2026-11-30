@@ -7,7 +7,7 @@ import { useMessageActions } from "@logics_common";
 import { useSettingValue } from "@logics_configs";
 import { useMessageLogScroll } from "@logics_main";
 import { useI18n } from "@useI18n";
-import { store, Atom_MessageLogs, useStore_MessageInputValue } from "@store";
+import { uiRefs, Atom_MessageLogs, useStore_MessageInputValue } from "@store";
 import { chatboxOverflowLength } from "../../../../../../logics/common/chatboxLength";
 import { CHATBOX_LENGTH_WARNING_ID } from "./ChatboxLengthWarning";
 import { LogFontButtons } from "../log_font_buttons/LogFontButtons";
@@ -44,7 +44,7 @@ export const MessageInputBox = memo(function MessageInputBox() {
     const log_box_ref = useRef<HTMLTextAreaElement>(null);
 
     useLayoutEffect(() => {
-        store.text_area_ref = log_box_ref;
+        uiRefs.text_area_ref = log_box_ref;
     }, []);
 
     useEffect(() => {

@@ -22,9 +22,9 @@ async function setup(t: TestContext, transport: (...args: Call) => Promise<boole
     const runtime = hooks(), calls: Call[] = [];
     const { useModelDownloads } = await loadModule<typeof import("./useModelDownloads.ts")>(new URL("./useModelDownloads.ts", import.meta.url), runtime, {
         "../common/polledState.ts": polledState,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: Call) => {
+        "../common/ipcClient.ts": { sendCommand: (...args: Call) => {
             calls.push(args); return transport(...args);
-        } }) },
+        } },
     });
     const render = () => runtime.render(useModelDownloads);
     t.onTestFinished(() => runtime.unmount());
@@ -122,15 +122,14 @@ test("a failed Cancel write retains pending Apply", async t => {
 });
 
 test("the receive router correlates Apply and Cancel acknowledgements", async t => {
-    const s = await setup(t);
-    const bridge = await loadBridgeRoutes(undefined, null, { useModelDownloads: s.render });
+    const bridge = await loadBridgeRoutes();
     t.onTestFinished(() => bridge.runtime.unmount());
-    await s.render().send(apply, request);
-    await s.render().send(cancel, request);
+    await bridge.modelDownloads().send(apply, request);
+    await bridge.modelDownloads().send(cancel, request);
     bridge.receiveRoutes({ status: 200, endpoint: cancel, result: { observation_id: "1", jobs: {} } });
-    assert.ok(s.render().pending);
+    assert.ok(bridge.modelDownloads().pending);
     bridge.receiveRoutes({ status: 200, endpoint: apply, result: { observation_id: "2", jobs: {} } });
-    assert.equal(s.render().pending, null);
+    assert.equal(bridge.modelDownloads().pending, null);
 });
 
 // The catalog's headings as they are, with the hint mark as a name: the catalog draws them in place.
@@ -144,7 +143,10 @@ const counted = { "@useI18n": { useI18n: () => ({ i18n: { language: "en" },
 const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints = false, layout = "list", words: object = {}) => loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), ui, {
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/plugin-opener": {},
+    "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
     "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: s.render },
+    // What follows a download is the workflow's (downloadWorkflow.test.ts).
+    "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },
     "../../../../../../logics/voice/modelHardwareAdvice": { modelAdvice: () => ({}) },
     "../../../../../../logics/voice/modelCatalog": modelCatalog,
     "../../../../../../logics/voice/modelHardwareWarning": modelHardwareWarning,

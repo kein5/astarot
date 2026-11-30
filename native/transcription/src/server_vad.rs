@@ -119,7 +119,9 @@ fn open(resolve: &Resolve, options: Options) -> Result<Socket, String> {
     if answer["type"] != "session.updated" || input["turn_detection"]["type"] != "server_vad" || !input["transcription"].is_null() {
         return Err("realtime_session_failed".into());
     }
-    socket.get_mut().set_nonblocking(true).map_err(|_| "realtime_session_failed".to_string())?;
+    // From here a read or a write does not wait: WouldBlock when it cannot go on now.
+    socket.get_mut().tcp().set_nonblocking(true).map_err(|_| "realtime_session_failed".to_string())?;
+    socket.get_mut().set_read_wait(Some(Duration::ZERO));
     Ok(socket)
 }
 

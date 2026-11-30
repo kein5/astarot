@@ -740,7 +740,7 @@ def gui_language_scenario(installer, work, uilang, saved, expected):
     directory = work / f"gui language {uilang or 'by hand'} {saved or 'no settings'}"
     run_install(installer, directory, "old", work / f"temp-gui-language-seed-{uilang}-{saved}", True)
     if saved:
-        # As the app writes it: one key a line, four spaces in (native/core/src/config/mod.rs).
+        # As the app writes it: one key a line, four spaces in (native/core/src/config/persistence.rs).
         (directory / "config.json").write_text(json.dumps({"MESSAGE_FORMAT": "日本語 😀", "UI_LANGUAGE": saved, "UI_SCALING": 100},
                                                            indent=4, ensure_ascii=False), encoding="utf-8")
     else:

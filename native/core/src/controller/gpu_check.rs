@@ -33,6 +33,7 @@ use astarot_speech_server::{Profile, bundle};
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::config::keys;
 
 /// The report's format, raised when a field changes meaning.
 pub const SCHEMA: u64 = 1;
@@ -351,7 +352,7 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
 
     // TTS: the fixed sentence on every device; the first to speak gives ASR its audio.
     check.set_step("tts");
-    let tts_profile = [Profile::Japanese, Profile::Multilingual].into_iter().find(|profile| file(*profile, "model").is_some());
+    let tts_profile = Profile::ALL.into_iter().filter(|profile| !profile.recognizes()).find(|profile| file(*profile, "model").is_some());
     let mut audio: Option<(PathBuf, &'static str, &'static str, String)> = None;
     let tts = match tts_profile {
         None => json!({ "skipped": "no_model" }),
@@ -468,8 +469,8 @@ impl Core {
             app_version: self.config().environment().version.clone(),
             builds,
             environment,
-            speech_settings: self.config().get("SPEECH_SERVER_SETTINGS"),
-            translation_devices: self.config().get("SELECTABLE_COMPUTE_DEVICE_LIST"),
+            speech_settings: self.config().read_json(keys::SPEECH_SERVER_SETTINGS),
+            translation_devices: self.config().read_json(keys::SELECTABLE_COMPUTE_DEVICE_LIST),
             busy,
         }
     }

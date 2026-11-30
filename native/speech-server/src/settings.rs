@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::profiles::{self, Capability, SpeechProfileSpec, PROFILES};
 use crate::{codes, Code};
 
-/// A server of the app. `AsrListening` is Listening's recognition server, started only when
-/// Listening has a model of its own (#1242): it has no settings of its own, and runs the `asr`
-/// profile's settings with Listening's model ([`start_options`]).
+/// A server of the app, declared in [`PROFILES`]. `AsrListening` is Listening's recognition
+/// server, started only when Listening has a model of its own (#1242): it has no settings of its
+/// own, and runs the `asr` profile's settings with Listening's model ([`start_options`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Profile {
     Japanese,
@@ -20,27 +21,28 @@ pub enum Profile {
 }
 
 impl Profile {
-    pub const ALL: [Profile; 4] = [Profile::Japanese, Profile::Multilingual, Profile::Asr, Profile::AsrListening];
+    /// Every profile, in [`PROFILES`] order.
+    pub const ALL: [Profile; PROFILES.len()] = profiles::ALL;
     /// The profiles of the settings file, one row each.
-    pub const SETTINGS: [Profile; 3] = [Profile::Japanese, Profile::Multilingual, Profile::Asr];
+    pub const SETTINGS: [Profile; profiles::SETTINGS.len()] = profiles::SETTINGS;
+
+    /// What the profile is ([`PROFILES`]).
+    pub fn spec(self) -> &'static SpeechProfileSpec {
+        &PROFILES[self as usize]
+    }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Profile::Japanese => "japanese",
-            Profile::Multilingual => "multilingual",
-            Profile::Asr => "asr",
-            Profile::AsrListening => "asr_listening",
-        }
+        self.spec().name
     }
 
     /// A recognition server (and not a speech one): Mic input's and Listening's.
     pub fn recognizes(self) -> bool {
-        matches!(self, Profile::Asr | Profile::AsrListening)
+        self.spec().capability == Capability::Recognition
     }
 
     /// The settings row a server runs: Listening's server runs the `asr` one.
     pub fn settings_row(self) -> Profile {
-        if self == Profile::AsrListening { Profile::Asr } else { self }
+        self.spec().settings_row
     }
 
     pub fn from_name(name: &str) -> Result<Profile, Code> {
@@ -82,7 +84,7 @@ impl Default for ProfileSettings {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    profiles: [ProfileSettings; 3],
+    profiles: [ProfileSettings; Profile::SETTINGS.len()],
 }
 
 impl ProfileSettings {
@@ -197,12 +199,12 @@ pub fn normalize_settings(value: &Value) -> Result<Settings, Code> {
             device: text(row, "device", "auto")?,
             low_latency,
         };
-        let misplaced = if profile == Profile::Asr {
+        let misplaced = if profile.recognizes() {
             !item.voice_file.is_empty()
         } else {
             !item.vad_model.is_empty() || !item.diarization_model.is_empty() || !item.listening_model.is_empty()
         };
-        if (low_latency && profile != Profile::Japanese) || !device_allowed(&item.device) || misplaced {
+        if (low_latency && profile.spec().low_latency.is_none()) || !device_allowed(&item.device) || misplaced {
             return Err(invalid);
         }
         result.profiles[profile.index()] = item;

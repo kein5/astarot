@@ -27,8 +27,11 @@ test("the caption window place accepts the band and refuses half or broken place
 });
 
 const slot = (enable = true) => ({ language: "Japanese", country: "Japan", enable });
+// The saved phrases' slots are hotkeys too (#445).
 const HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send",
-    "toggle_transcription_receive", "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc"];
+    "toggle_transcription_receive", "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc",
+    "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn",
+    ...Array.from({ length: 8 }, (_, index) => `saved_phrase_${index + 1}`)];
 
 test("the language selections start empty, with only the first slot of each tab on", () => {
     const empty = (enable: boolean) => ({ language: "", country: "", enable });

@@ -20,7 +20,8 @@ async function setup(send: (...args: Sent) => unknown = async () => true, reset:
     const subject = await loadBridgeRoutes(async ({ runtime, stores }) => {
         ({ useMessage } = await loadModule<typeof import("./useMessage.ts")>(new URL("./useMessage.ts", import.meta.url), runtime, {
             "@store": stores,
-            ...i18n && { "@useI18n": { useI18n: () => ({ t: i18n.t.bind(i18n), i18n }) } },
+            // The log's notices take their words from i18next outside React (#1326).
+            i18next: i18n ?? { t: (key: string) => key, exists: () => false },
             "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => {
                 endpoints.push(args[0]);
                 if (args[0] !== "/run/send_message_box") {

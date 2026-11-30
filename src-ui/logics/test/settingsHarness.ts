@@ -18,6 +18,8 @@ import * as meterValue from "../common/meterValue.ts";
 import * as utils from "../utils.ts";
 import * as uiConfigs from "../ui_configs.ts";
 import type { SettingCategory } from "../configs/config_page_setter/settingTypes.ts";
+import { settingRoutes } from "../configs/config_page_setter/settingAnswers.ts";
+import type { RoutedSetting } from "../configs/config_page_setter/settingAnswers.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -43,10 +45,10 @@ export const coreDefaults: ReadonlyMap<string, unknown> = new Map(catalog.config
 // and the routes only the UI defines, read by the shared reader of the reference (ipcReference.ts).
 export { receivers as referenceReceivers, uiOnly as referenceUiOnly } from "./ipcReference.ts";
 
-// The routes useReceiveRoutes.ts writes by hand, which come before the ones the settings make:
-// where both name an endpoint, the reference names the hand-written receiver.
-export const staticRouteEndpoints: ReadonlySet<string> = new Set([...read("../useReceiveRoutes.ts")
-    .matchAll(/\{\s*endpoint:\s*"([^"]+)",\s*ns:/g)].map(([, endpoint]) => endpoint));
+// The endpoints the settings' templates take answers on (settingAnswers.ts). The other answers a
+// category takes are written by hand (ui_config_setter.ts), as are the routes' own.
+export const templateEndpoints = (settings: readonly RoutedSetting[]): ReadonlySet<string> =>
+    new Set(settings.flatMap(setting => settingRoutes(setting).map(([endpoint]) => endpoint)));
 
 // --- The list, loaded ------------------------------------------------------------------------
 
