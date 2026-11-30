@@ -364,7 +364,7 @@ fn the_avatar_shows_the_proxy_while_it_is_on() {
             "mic": { "language": "ja", "endpoint": null, "follow_default": true },
             "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
         },
-        "TALK_AI_PROXY_NAMES": ["けい"],
+        "TALK_AI_PROXY_NAMES": ["みお"],
         "TALK_AI_PROXY_BACKEND": "local",
         "TALK_AI_PROXY_LOCAL_URL": engine.base,
         "TALK_AI_PROXY_MODEL": "stand-in",
