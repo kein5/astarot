@@ -97,10 +97,13 @@ export const FirstRunUsesStep = ({ onLater, onNext }: { onLater: () => void; onN
                         const checked = !everything && picked?.includes(use) === true;
                         // The last use picked stays: something is always picked.
                         const last = checked && picked?.length === 1;
+                        // The card is the label; the use's name names the box and its line describes it, so
+                        // a screen reader says the line once.
                         return <label key={use} className={ui.useCard}>
                             <input type="checkbox" className={ui.nativeCheck} checked={checked} disabled={usesPending || last}
-                                aria-describedby={`${id}-${use}`} data-setup-use={use} onChange={() => setUsagePresets(togglePreset(picked, use))} />
-                            <span className={ui.useName}>{t(usagePresetLabelKey(use))}</span>
+                                aria-labelledby={`${id}-${use}-name`} aria-describedby={`${id}-${use}`} data-setup-use={use}
+                                onChange={() => setUsagePresets(togglePreset(picked, use))} />
+                            <span id={`${id}-${use}-name`} className={ui.useName}>{t(usagePresetLabelKey(use))}</span>
                             <span id={`${id}-${use}`} className={ui.useLine}>{t(usagePresetDescKey(use))}</span>
                         </label>;
                     })}
