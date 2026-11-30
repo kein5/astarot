@@ -31,7 +31,7 @@ export const useSoftwareVersion = () => {
 
     const getSoftwareVersion = () => {
         pendingSoftwareVersion();
-        sendCommand("/get/data/version");
+        void sendCommand("/get/data/version");
     };
 
     const { updateSoftwareVersionInfo } = versions;

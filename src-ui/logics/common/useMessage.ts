@@ -171,7 +171,7 @@ export const useMessage = () => {
         const now = Date.now();
         if (now - uiRefs.last_executed_time_startTyping >= COOLDOWN) {
             uiRefs.last_executed_time_startTyping = now;
-            sendCommand("/run/typing_message_box");
+            void sendCommand("/run/typing_message_box");
         }
     };
 

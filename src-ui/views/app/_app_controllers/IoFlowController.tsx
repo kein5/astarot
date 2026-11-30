@@ -19,7 +19,7 @@ export const IoFlowController = () => {
 
     useEffect(() => {
         if (!ready || !shown) return undefined;
-        const read = () => { if (!sessionRegistry.backend_stopped) sendCommand("/get/data/io_flow"); };
+        const read = () => { if (!sessionRegistry.backend_stopped) void sendCommand("/get/data/io_flow"); };
         read();
         const timer = setInterval(read, 1000);
         return () => clearInterval(timer);
@@ -29,7 +29,7 @@ export const IoFlowController = () => {
     // otherwise (#448). The desktop strip and the VR window do not show it.
     useEffect(() => {
         if (!ready || !isPanelOpen) return undefined;
-        const read = () => { if (!sessionRegistry.backend_stopped) sendCommand("/get/data/gpu_memory"); };
+        const read = () => { if (!sessionRegistry.backend_stopped) void sendCommand("/get/data/gpu_memory"); };
         read();
         const timer = setInterval(read, GPU_MEMORY_POLL_MS);
         return () => clearInterval(timer);

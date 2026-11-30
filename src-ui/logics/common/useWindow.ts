@@ -94,7 +94,7 @@ export const useWindow = () => {
         const minimized = await mainWindow(appWindow).isMinimized();
         if (minimized === true) return; // don't save while the window is minimized.
         const data = await asyncGetWindowGeometry();
-        sendCommand(geometryEndpoint(), data);
+        void sendCommand(geometryEndpoint(), data);
     };
 
     // The saved geometry is applied before the window is first shown
@@ -234,7 +234,7 @@ export const WindowCloseController = () => {
         const release = listenTauri([on(closeRequested, event => {
             event.preventDefault();
             if (windowContext.companion_hide) windowContext.companion_hide();
-            else closeAfterShutdown(appWindow, sendCommand);
+            else void closeAfterShutdown(appWindow, sendCommand);
         })], { onError: error => console.error("Closing the window cannot be handled", error) });
         releaseCloseRequest = release;
         return () => {

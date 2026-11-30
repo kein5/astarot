@@ -5,7 +5,7 @@ export const useUpdateSoftware = () => {
     // There is one package (#288). The core keeps /run/update_cuda_software for the IPC
     // contract, but it makes the same update, so the UI no longer calls it.
     const updateSoftware = (target_version?: unknown) => {
-        sendCommand("/run/update_software", target_version);
+        void sendCommand("/run/update_software", target_version);
     };
 
     return {

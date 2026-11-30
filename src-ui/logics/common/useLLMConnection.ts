@@ -35,13 +35,13 @@ export const useLLMConnection = () => {
 
     const checkConnection_LMStudio = () => {
         pendingIsLMStudioConnected();
-        sendCommand("/run/lmstudio_connection");
+        void sendCommand("/run/lmstudio_connection");
     };
     const { setConnectionStatus_LMStudio } = connections;
 
     const checkConnection_Ollama = () => {
         pendingIsOllamaConnected();
-        sendCommand("/run/ollama_connection");
+        void sendCommand("/run/ollama_connection");
     };
     const { setConnectionStatus_Ollama } = connections;
 
