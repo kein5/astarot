@@ -11,6 +11,7 @@ import * as switchBlocksModule from "../main/switchBlocks.ts";
 import { find, findIn, hooks, kitStandIns, loadModule, refOf, unchecked, windowState } from "../test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
 import * as domainReceivers from "../state/domainReceivers.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 
 // The views and hooks these tests draw, by their path under src-ui/views. loadModule builds them
 // with Vite (harnessModules.ts), so coverage and mutation testing see what these tests run.
@@ -31,7 +32,7 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     let open = true, memory: unknown;
     const state: Record<string, { data: boolean; state: string }> = {};
     const stores: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
-    for (const name of ["TranslationStatus", "TranscriptionSendStatus", "TranscriptionReceiveStatus", "OcrCaptureStatus", "ForegroundStatus"]) {
+    for (const name of ["ForegroundStatus"]) {
         state[name] = { data: true, state: "ok" };
         stores[`useStore_${name}`] = () => ({
             [`current${name}`]: state[name],
@@ -39,12 +40,17 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
             [`update${name}`]: () => {},
         });
     }
+    // The main switches the core turns, all on (the catalog's, store.ts SWITCH_STATES, #1580).
+    const switches = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { data: true, state: "ok" }]));
+    stores.Atom_SwitchStates = "switch-states";
+    stores.SWITCH_STATES = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { update: () => {} }]));
     const { useMainFunction } = await load<typeof import("../main/useMainFunction.ts")>("../logics/main/useMainFunction.ts", runtime, {
         "@store": stores,
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => requests.push([endpoint, data]) }) },
         // The module registers the switches' answers on the window's store as it loads (#1326); the
         // test reads none of them.
-        jotai: { getDefaultStore: () => answers }, "../state/domainReceivers": domainReceivers,
+        jotai: { getDefaultStore: () => answers, useAtomValue: (target: unknown) => target === "switch-states" ? switches : undefined },
+        "../state/domainReceivers": domainReceivers,
     });
     const { ConfigPageCloseTriggerController } = await load<typeof import("../../views/app/_app_controllers/ConfigPageCloseTriggerController.tsx")>("app/_app_controllers/ConfigPageCloseTriggerController.tsx", runtime, {
         "@store": { useStore_MainFunctionsStateMemory: () => ({
@@ -76,11 +82,11 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     ]);
     requests.length = 0;
     // The user's own press on the switch carries no reason and is never declined.
-    useMainFunction().setTranscriptionSend(true);
+    useMainFunction().switches.transcription_send.set(true);
     assert.deepEqual(requests, [["/set/enable/transcription_send", undefined]]);
     requests.length = 0;
-    useMainFunction().setTranscriptionSend(false);
-    useMainFunction().setTranscriptionReceive(false);
+    useMainFunction().switches.transcription_send.set(false);
+    useMainFunction().switches.transcription_receive.set(false);
     assert.deepEqual(requests, [
         ["/set/disable/transcription_send", undefined],
         ["/set/disable/transcription_receive", undefined],

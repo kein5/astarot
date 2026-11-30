@@ -48,7 +48,7 @@ use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
 use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: Setting<Value> = keys::VOICE_SETTINGS;
+const SETTINGS_KEY: Setting<VoiceSettings> = keys::VOICE_SETTINGS;
 const DIRECT_KEY: Setting<Value> = keys::DIRECT_VOICE_SETTINGS;
 /// The notice that the Linux virtual microphone has a new name (ADR-014, 2.8).
 const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDING;
@@ -231,16 +231,16 @@ impl Voice {
         let windows = env.platform == Platform::Windows;
         let linux = env.platform == Platform::Linux;
         let tts_platform = if windows { tts_settings::Platform::Windows } else { tts_settings::Platform::Other };
-        let mut saved = config.read_json(SETTINGS_KEY);
-        if saved["routing"] == "managed" && !linux {
+        let mut saved = config.read(SETTINGS_KEY);
+        if saved.routing == "managed" && !linux {
             // Carried over from Linux. No such route exists here, and its mute could never be
             // confirmed, so the setting could not be left afterwards.
-            saved["routing"] = json!("external");
-            saved["mode"] = json!("off");
-            saved["mic_mode"] = json!("off");
-            let _ = config.write_json(SETTINGS_KEY, saved.clone());
+            saved.routing = "external".into();
+            saved.mode = "off".into();
+            saved.mic_mode = "off".into();
+            let _ = config.write(SETTINGS_KEY, saved.clone());
         }
-        let settings = VoiceSettings::from_value_on(&saved, tts_platform).unwrap_or_default();
+        let settings = VoiceSettings::from_value_on(&saved.to_value(), tts_platform).unwrap_or_default();
         // The settings load moved a saved Seed-VC engine to RVC (`voice_settings::load_direct`).
         // Only a conversion the user had chosen is worth a word: Seed-VC was also Python's default.
         let started_direct = config.saved_at_start(DIRECT_KEY);
@@ -374,6 +374,7 @@ impl Voice {
                 Arc::new(move || platform.nvidia_driver())
             },
             worker: platform.rvc_worker(&app_dir),
+            voicevox_worker: platform.voicevox_worker(&app_dir),
             free_space: Arc::new(|path: &Path| astarot_ops::downloads::free_space(path).ok()),
             entries: platform.runtime_entries(),
             loaded: {
@@ -980,7 +981,7 @@ impl Voice {
             return refused(409, error.code());
         }
         self.apply_direct_policy(&settings);
-        let _ = core.config().write_json(SETTINGS_KEY, settings.to_value());
+        let _ = core.config().write(SETTINGS_KEY, settings.clone());
         self.bus.configure(settings);
         ok(core.config().read_json(SETTINGS_KEY))
     }
