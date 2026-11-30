@@ -1,3 +1,5 @@
+import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
+
 // VRパネルとメインの間の emit は、Rust (serde_json::Value) を通るときにオブジェクトのキーを辞書順に並び替える。
 // 一覧の並び ({名前: 名前} のフォント・デバイスなど、挿入順に意味があるもの) を保つため、
 // オブジェクトを [キー, 値] の組の並びに包んで送り、受け取る側で挿入順どおりに戻す。
@@ -107,8 +109,8 @@ export const VR_PANEL_RELAY_PATHS = new Set<string>([
     "/run/vr_panel_windows", "/run/vr_panel_recall_log", "/run/vr_panel_layout_rendered", "/run/vr_panel_tooltip",
     "/set/data/overlay_vr_panel_anchor", ...toggle("overlay_vr_panel_locked"),
     "/set/data/overlay_vr_panel_opacity", "/set/data/overlay_vr_panel_font_size",
-    // The launcher's switches.
-    ...toggle("translation"), ...toggle("transcription_send"), ...toggle("transcription_receive"), ...toggle("ocr_capture"),
+    // The launcher's switches that the core turns (the catalog's launcher and toggle, #1580).
+    ...TOGGLED_SWITCHES.filter(feature => feature.launcher !== null).flatMap(feature => toggleEndpoints(feature.toggle)),
     // The language window.
     "/set/data/selected_tab_no", "/set/data/selected_your_languages", "/set/data/selected_target_languages",
     "/set/data/selected_translation_engines", "/run/swap_your_language_and_target_language",
@@ -158,8 +160,8 @@ export const VR_PANEL_STATE_CATEGORIES: readonly string[] = Object.freeze([
 ]);
 export const VR_PANEL_STATE_ATOMS: readonly string[] = Object.freeze([
     // The log (and the names given to its speakers, #447), the launcher and its switches.
-    "MessageLogs", "SpeakerNames", "MessageInputValue", "TranslationStatus", "TranscriptionSendStatus", "TranscriptionReceiveStatus",
-    "OcrCaptureStatus", "ForegroundStatus", "IsBackendReady", "IsOpenedConfigPage", "IsOpenedSettingsWindow", "NotificationStatus",
+    "MessageLogs", "SpeakerNames", "MessageInputValue", ...TOGGLED_SWITCHES.map(feature => feature.toggle.state),
+    "ForegroundStatus", "IsBackendReady", "IsOpenedConfigPage", "IsOpenedSettingsWindow", "NotificationStatus",
     "IsOscAvailable", "OscUnavailableReason", "VrPanelLauncherIntro", "VrPanelLogOutOfView",
     // Which switches cannot be turned on yet and why (reason codes only; worked out in the main window).
     "SwitchBlocks",

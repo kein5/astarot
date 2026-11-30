@@ -1,4 +1,5 @@
 import type { SettingDefinition } from "./initializationFields.ts";
+import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
 
 // An atom value of the store: "pending" while a request it waits for is unanswered.
 export interface PendingValue<T = unknown> {
@@ -48,18 +49,21 @@ export interface PendingControlSpec {
 // Releases the pending atom: (request, all, publish). Returns whether the atom changed or was published.
 export type PendingRestore = (request?: unknown, all?: boolean, publish?: boolean) => boolean;
 
-export const staticPendingControls = {
-    TranslationStatus: { endpoints: ["/set/enable/translation", "/set/disable/translation"] },
-    TranscriptionSendStatus: { endpoints: ["/set/enable/transcription_send", "/set/disable/transcription_send"] },
-    TranscriptionReceiveStatus: { endpoints: ["/set/enable/transcription_receive", "/set/disable/transcription_receive"] },
-    OcrCaptureStatus: { endpoints: ["/set/enable/ocr_capture", "/set/disable/ocr_capture"] },
+// The main switches the core turns, by their atoms (the catalog, #1580): either direction releases
+// one, and no read is asked for it.
+const switchControls: Readonly<Record<string, PendingControlSpec>> = Object.fromEntries(TOGGLED_SWITCHES.map(feature =>
+    [feature.toggle.state, { endpoints: toggleEndpoints(feature.toggle) }]));
+
+// By the atom's name: the main switches, then the controls of their own.
+export const staticPendingControls: Readonly<Record<string, PendingControlSpec>> = {
+    ...switchControls,
     MicThresholdCheckStatus: { endpoints: ["/set/enable/check_mic_threshold", "/set/disable/check_mic_threshold"] },
     SpeakerThresholdCheckStatus: { endpoints: ["/set/enable/check_speaker_threshold", "/set/disable/check_speaker_threshold"] },
     IsLMStudioConnected: { endpoints: ["/run/lmstudio_connection", "/get/data/connected_lmstudio"], read: "/get/data/connected_lmstudio" },
     IsOllamaConnected: { endpoints: ["/run/ollama_connection", "/get/data/connected_ollama"], read: "/get/data/connected_ollama" },
     Hotkeys: { endpoints: ["/get/data/hotkeys", "/set/data/hotkeys"], read: "/get/data/hotkeys" },
     SoftwareVersion: { endpoints: ["/get/data/version"] },
-} satisfies Record<string, PendingControlSpec>;
+};
 
 export function settingPendingControl(setting: SettingDefinition): PendingControlSpec {
     const name = setting.base_endpoint_name;

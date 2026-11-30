@@ -8,6 +8,7 @@ import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge } from "../../logics/companion/bridge.ts";
+import { FEATURE_SWITCHES } from "../../logics/catalog/index.ts";
 import * as themes from "../../logics/theme/themes.ts";
 import type { ThemeSetting } from "../../logics/theme/themes.ts";
 
@@ -252,8 +253,10 @@ test("a panel the shell gave the default theme sets nothing until the main windo
 // screen lists them, under its names, each asking for its own switch. The main screen's list is
 // read from its source, so a switch added there shows up here as missing.
 test("the panel lists the main screen's switches in its order and names, and each asks for its own", async context => {
+    // The main screen draws the catalog's switches in its order (#1580).
     const source = readFileSync(new URL("../app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), "utf8");
-    const listed = [...source.slice(source.indexOf("const switch_items")).matchAll(/switch_id: "([a-z_]+)"/g)].map(match => match[1]);
+    assert.match(source, /const switch_items: SwitchItem\[\] = FEATURE_SWITCHES\.map\(feature => \(\{\s*switch_id: feature\.id,/);
+    const listed = FEATURE_SWITCHES.map(feature => feature.id);
     assert.deepEqual(status.MAIN_SCREEN_ORDER.map(feature => status.SWITCH_IDS[feature]), listed);
     assert.deepEqual([...status.MAIN_SCREEN_ORDER].sort(), [...status.FEATURES].sort());
     const s = await setup(context, { ...ready, listening: { on: true, pending: false }, tts: { on: false, pending: false, blocked: true } } as Status);

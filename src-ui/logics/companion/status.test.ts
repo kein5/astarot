@@ -56,9 +56,10 @@ test("the panel says starting until the backend is ready, then whether any switc
 
 test("each of the six switches has its action, and only those run", () => {
     const calls: string[] = [];
+    // The main switches the core turns, by the catalog's id (#1580), and the main page's voice switches.
     const toggles = {
-        toggleTranscriptionSend: () => calls.push("mic"), toggleTranslation: () => calls.push("translation"),
-        toggleTranscriptionReceive: () => calls.push("listening"), toggleOcrCapture: () => calls.push("ocr"),
+        switches: { transcription_send: { toggle: () => calls.push("mic") }, translation: { toggle: () => calls.push("translation") },
+            transcription_receive: { toggle: () => calls.push("listening") }, ocr: { toggle: () => calls.push("ocr") } },
         toggleTts: () => calls.push("tts"), toggleRvc: () => calls.push("rvc"),
     };
     for (const feature of FEATURES) assert.equal(runAction(actionFor(feature), toggles), true, feature);
@@ -80,7 +81,7 @@ test("each of the six switches has its action, and only those run", () => {
 
 test("the hexagram's common settings may ask for one of the four edges, and nothing else", () => {
     const edges: string[] = [];
-    const toggles = { toggleTranscriptionSend: () => {}, toggleTranslation: () => {}, setEdge: (edge: string) => edges.push(edge) };
+    const toggles = { setEdge: (edge: string) => edges.push(edge) };
     for (const edge of ["right", "left", "top", "bottom"] as const) assert.equal(runAction(edgeAction(edge), toggles), true, edge);
     assert.deepEqual(edges, ["right", "left", "top", "bottom"]);
     assert.equal(runAction("edge_middle", toggles), false);
@@ -92,7 +93,7 @@ test("the hexagram's common settings may ask for one of the four edges, and noth
 // window to keep that it has.
 test("the hexagram's wheel hint, once told, is kept", () => {
     let kept = 0;
-    const toggles = { toggleTranscriptionSend: () => {}, toggleTranslation: () => {}, setHinted: () => { kept += 1; } };
+    const toggles = { setHinted: () => { kept += 1; } };
     assert.equal(runAction(WHEEL_HINT_SEEN, toggles), true);
     assert.equal(kept, 1);
     assert.equal(runAction(WHEEL_HINT_SEEN, { ...toggles, setHinted: undefined }), false);
@@ -101,7 +102,7 @@ test("the hexagram's wheel hint, once told, is kept", () => {
 // #1502: the hexagram asks the main window to keep how far it was turned, as 0 to 5 points.
 test("how far the hexagram was turned is kept as 0 to 5 points", () => {
     const kept: number[] = [];
-    const toggles = { toggleTranscriptionSend: () => {}, toggleTranslation: () => {}, setTurns: (turns: number) => kept.push(turns) };
+    const toggles = { setTurns: (turns: number) => kept.push(turns) };
     assert.deepEqual([-1, 0, 4, 6, 13].map(turnAction), ["turn_5", "turn_0", "turn_4", "turn_0", "turn_1"]);
     for (const action of TURN_ACTIONS) assert.equal(runAction(action, toggles), true, action);
     assert.deepEqual(kept, [0, 1, 2, 3, 4, 5]);
@@ -111,7 +112,7 @@ test("how far the hexagram was turned is kept as 0 to 5 points", () => {
 
 test("a monitor chosen in the tray menu is saved by name, and an empty name means the primary one", () => {
     const monitors: string[] = [];
-    const toggles = { toggleTranscriptionSend: () => {}, toggleTranslation: () => {}, setMonitor: (name: string) => monitors.push(name) };
+    const toggles = { setMonitor: (name: string) => monitors.push(name) };
     assert.equal(runAction("monitor:\\\\.\\DISPLAY2", toggles), true);
     assert.equal(runAction("monitor:", toggles), true);
     assert.deepEqual(monitors, ["\\\\.\\DISPLAY2", ""]);
@@ -122,10 +123,10 @@ test("a monitor chosen in the tray menu is saved by name, and an empty name mean
 test("a saved phrase's slot asks the sender, and says whether something went out", () => {
     const asked: string[] = [];
     const sendSavedPhrase = (id: string) => { asked.push(id); return id === "saved_phrase_1"; };
-    assert.equal(runAction("saved_phrase_1", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), true);
-    assert.equal(runAction("saved_phrase_2", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), false);
-    assert.equal(runAction("saved_phrase_9", { toggleTranscriptionSend() {}, toggleTranslation() {}, sendSavedPhrase }), false);
-    assert.equal(runAction("saved_phrase_1", { toggleTranscriptionSend() {}, toggleTranslation() {} }), false, "no sender yet");
+    assert.equal(runAction("saved_phrase_1", { sendSavedPhrase }), true);
+    assert.equal(runAction("saved_phrase_2", { sendSavedPhrase }), false);
+    assert.equal(runAction("saved_phrase_9", { sendSavedPhrase }), false);
+    assert.equal(runAction("saved_phrase_1", {}), false, "no sender yet");
     assert.deepEqual(asked, ["saved_phrase_1", "saved_phrase_2"]);
 });
 
@@ -134,10 +135,10 @@ test("a saved phrase's slot asks the sender, and says whether something went out
 test("Talk AI's actions run the session's handlers, and only those", () => {
     const ran: string[] = [];
     const talkAi = { talk_ai_stop: () => ran.push("stop"), talk_ai_interrupt: () => ran.push("interrupt"), talk_ai_end_turn: () => ran.push("end") };
-    const toggles = { toggleTranscriptionSend: () => ran.push("mic"), toggleTranslation: () => ran.push("translation"), talkAi };
+    const toggles = { switches: { transcription_send: { toggle: () => ran.push("mic") }, translation: { toggle: () => ran.push("translation") } }, talkAi };
     for (const action of TALK_AI_ACTIONS) assert.equal(runAction(action, toggles), true, action);
     assert.deepEqual(ran, ["stop", "interrupt", "end"]);
-    assert.equal(runAction("talk_ai_stop", { toggleTranscriptionSend: () => {}, toggleTranslation: () => {} }), false, "no handler");
+    assert.equal(runAction("talk_ai_stop", {}), false, "no handler");
     assert.equal(runAction("talk_ai_start", toggles), false);
     assert.deepEqual(ran, ["stop", "interrupt", "end"]);
 });

@@ -17,7 +17,7 @@ export const TranscriptionConsentController = () => {
     const { t } = useI18n();
     const { request, setRequest } = useTranscriptionConsent();
     const { currentSelectedTranscriptionEngine, setSelectedTranscriptionEngine } = useTranscription();
-    const { setTranscriptionSend, setTranscriptionReceive } = useMainFunction();
+    const { switches } = useMainFunction();
     const openSettingsAt = useOpenSettings();
     const { dialog, close } = useConsentDialog(!!request);
     const selection = useRef<Selection | null>(null);
@@ -40,7 +40,7 @@ export const TranscriptionConsentController = () => {
         // itself, with the way to download it after consent.
         setRequest(null);
         // The request is the one the choice answers (checked above).
-        (waiting.request.endpoint.endsWith("_send") ? setTranscriptionSend : setTranscriptionReceive)(true);
+        switches[waiting.request.endpoint.endsWith("_send") ? "transcription_send" : "transcription_receive"].set(true);
     }, [request, choice, currentSelectedTranscriptionEngine.data, currentSelectedTranscriptionEngine.state]);
 
     if (!request) return null;
