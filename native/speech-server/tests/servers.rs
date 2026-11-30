@@ -138,10 +138,15 @@ fn a_file_of_a_profiles_own_row_can_be_replaced() {
     let vad = settings.file_mut(Profile::Asr, "vad_model").unwrap();
     assert_eq!(vad, "/m/vad.gguf");
     *vad = "/d/vad.gguf".into();
-    *settings.file_mut(Profile::Asr, "listening_model").unwrap() = "/d/qwen3.gguf".into();
+    for (field, path) in [("model", "/d/asr.gguf"), ("diarization_model", "/d/who.gguf"), ("listening_model", "/d/qwen3.gguf")] {
+        *settings.file_mut(Profile::Asr, field).unwrap() = path.into();
+    }
     *settings.file_mut(Profile::Multilingual, "voice_file").unwrap() = "/d/voice.gguf".into();
     let asr = settings.profile(Profile::Asr);
-    assert_eq!((asr.model.as_str(), asr.vad_model.as_str(), asr.listening_model.as_str()), ("/m/ja.gguf", "/d/vad.gguf", "/d/qwen3.gguf"));
+    assert_eq!(
+        [&asr.model, &asr.vad_model, &asr.diarization_model, &asr.listening_model, &asr.voice_file],
+        ["/d/asr.gguf", "/d/vad.gguf", "/d/who.gguf", "/d/qwen3.gguf", ""]
+    );
     assert_eq!(settings.profile(Profile::Multilingual).voice_file, "/d/voice.gguf");
     assert_eq!(normalize_settings(&settings.to_json()).unwrap(), settings, "the change is what the file holds");
     for (profile, field) in [(Profile::AsrListening, "model"), (Profile::Asr, "device"), (Profile::Japanese, "low_latency"), (Profile::Japanese, "engine")] {
