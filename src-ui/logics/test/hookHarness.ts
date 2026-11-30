@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { HARNESS_QUERY, HOT_DEPENDENCY } from "./harnessModules.ts";
-import type { BabelOptions } from "@babel/standalone";
 import React from "react";
 import type { JSX, ReactElement } from "react";
 import * as jsx from "react/jsx-runtime";
@@ -160,15 +159,6 @@ export function hooks() {
     };
 }
 export type HookRuntime = ReturnType<typeof hooks>;
-
-// Sources moving to TypeScript (ADR-010) lose their types first; the JSX and module
-// transforms then run as for JavaScript.
-export function typeScriptAware(url: URL | string, options: BabelOptions): BabelOptions {
-    const name = String(url);
-    if (!/\.tsx?$/.test(name)) return options;
-    return { ...options, filename: name.endsWith(".tsx") ? "module.tsx" : "module.ts",
-        presets: [...options.presets ?? [], ["typescript", { onlyRemoveTypeImports: false }]] };
-}
 
 // The module a source evaluates to. The test names the source's own module type
 // (loadModule<typeof import("./Foo.tsx")>): the harness runs that source with the dependencies the
