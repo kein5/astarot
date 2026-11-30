@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { anything, boolean, codec, listOf, mapOf, nullable, number, object, optional, string } from "./decode.ts";
+import { anything, boolean, codec, count, listOf, mapOf, nullable, number, numbers, object, oneOf, optional, string } from "./decode.ts";
 
 test("a value of the shape comes back as it is", () => {
     const value = { name: "a", count: 2, on: false, items: ["x"], extra: { kept: true } };
@@ -45,4 +45,18 @@ test("each check says what the value should have been", () => {
         "answer is not a string", "answer is not true or false", "answer is not a number", "answer is not a list",
         "answer is not an object", "answer is not an object"]);
     assert.equal(error(mapOf(number), { a: 1, b: "2" }), "answer.b is not a number");
+});
+
+test("a count, a word of a list and a few numbers", () => {
+    const error = (check: Parameters<typeof codec>[0], value: unknown) => { const decoded = codec(check).decode(value); return decoded.ok ? null : decoded.error; };
+    assert.deepEqual([0, 3, Number.MAX_SAFE_INTEGER].map(value => error(count, value)), [null, null, null]);
+    assert.deepEqual([-1, 0.5, "1", Number.MAX_SAFE_INTEGER + 1].map(value => error(count, value)), Array(4).fill("answer is not a count"));
+    const word = oneOf(["a", "b"], "a letter");
+    assert.deepEqual([error(word, "a"), error(word, "c"), error(word, 1)], [null, "answer is not a letter", "answer is not a letter"]);
+    assert.deepEqual([error(numbers(2), [1, 2]), error(numbers(2), [1]), error(numbers(2), [1, 2, 3]), error(numbers(2), [1, "2"]), error(numbers(2), {})],
+        [null, "answer is not 2 numbers", "answer is not 2 numbers", "answer[1] is not a number", "answer is not 2 numbers"]);
+});
+
+test("a check of a window's message names the message where it differs", () => {
+    assert.deepEqual(codec(object({ x: number }), "pointer").decode({ x: "1" }), { ok: false, error: "pointer.x is not a number" });
 });

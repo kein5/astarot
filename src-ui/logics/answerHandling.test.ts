@@ -459,6 +459,27 @@ test("the language mutations see a failure before it is handled and an answer af
     assert.deepEqual(r.calls[0].args[0], { endpoint: "/set/data/selected_tab_no", status: 404, result: {} });
 });
 
+// #1334: an answer of another shape is not applied, so what waits for it takes it as a failed one:
+// a value held pending lets go of the request and is read again, and so does a language write.
+test("an answer of another shape is a failed one to what waits for it", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    const restored: unknown[] = [];
+    r.recovery.register({ endpoints: ["/get/data/selected_tab_no", "/set/data/selected_tab_no"], read: "/get/data/selected_tab_no",
+        restore: (...args) => { restored.push(args); return true; } });
+    r.receive("/set/data/selected_tab_no", 200, "4");
+    assert.deepEqual(r.names(), ["ipcClient.sendCommand", "languageMutations.receiveLanguageMutation"]);
+    assert.deepEqual(r.calls.map(({ args }) => args[0]), ["/get/data/selected_tab_no",
+        { endpoint: "/set/data/selected_tab_no", status: 500, result: "4" }]);
+    assert.deepEqual(restored, [[undefined, false, true]]);
+    assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/set/data/selected_tab_no", "answer is not a preset"]]);
+    // The read refused as well lets go, and asks nothing again.
+    r.clear();
+    r.receive("/get/data/selected_tab_no", 200, "4");
+    assert.deepEqual(r.names(), ["languageMutations.receiveLanguageMutation"]);
+    assert.equal(restored.length, 2);
+});
+
 test("the stop's answer is told to the stop button after the voice status it carries", async () => {
     const r = await loadRecordedRoutes();
     r.receive("/run/stop_voice", 200, { active: false });

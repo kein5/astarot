@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { createStore } from "jotai";
 import * as translationCatalog from "../../../logics/translation/translationCatalogState.ts";
 import type { TranslationCatalog } from "../../../logics/translation/translationCatalog.ts";
@@ -181,6 +181,22 @@ test("the VR panel's requests are relayed marked as its own, and unlisted ones a
         ["/set/enable/translation", undefined, { origin: "vr_panel", language: undefined }],
         ["/set/data/overlay_vr_panel_opacity", 0.8, { origin: "vr_panel", language: undefined }],
     ]);
+});
+
+// #1334: the main window sends on only a request of its shape. A language write names the panel's
+// own request, which the main window answers to the panel; one that names another window is not sent.
+test("a request of another shape from the VR panel is not sent", async context => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await setup(context);
+    const relay = view.listener("vr-panel-stdout");
+    const languageRequest = { requestId: "vr-1", source: "vr", endpoint: "/set/data/selected_tab_no", expectedSnapshot: {} };
+    for (const payload of [null, "/set/enable/translation", { path: "/set/data/selected_tab_no", value: "2", languageRequest: "vr" },
+        { path: "/set/data/selected_tab_no", value: "2", languageRequest: { ...languageRequest, source: "pc" } }]) relay({ payload });
+    assert.deepEqual(view.requests, []);
+    assert.equal(warnings.mock.calls.length, 4);
+    assert.doesNotMatch(JSON.stringify(warnings.mock.calls), /"2"/);
+    relay({ payload: { path: "/set/data/selected_tab_no", value: "2", languageRequest } });
+    assert.deepEqual(view.requests, [["/set/data/selected_tab_no", "2", { origin: "vr_panel", language: languageRequest }]]);
 });
 
 for (const dispose of ["disable", "unmount"]) {

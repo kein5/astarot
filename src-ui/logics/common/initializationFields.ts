@@ -57,13 +57,9 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         const optional = name.endsWith("_auth_key") || /^selected_.*_model$/.test(name) || name === "selected_transcription_engine";
         validators[`/get/data/${name}`] = optional ? value => value === null || validate(value) : validate;
     }
+    // The language settings, the VR panel's layout and the flow panel's map are checked by their
+    // codecs below.
     const specific: InitializationValidators = {
-        selected_your_languages: matches(initialLanguages()),
-        selected_target_languages: matches(initialLanguages(true)),
-        selected_translation_engines: matches({ 1: "", 2: "", 3: "" }),
-        selected_tab_no: value => tabs.includes(value as string),
-        selectable_translation_engines: Array.isArray,
-        selectable_language_list: Array.isArray,
         selected_translation_compute_device: record,
         virtual_mic_notice: boolean,
         first_run_setup: boolean,
