@@ -568,11 +568,15 @@ config_page:
         hotkeys_one: "{{count}} has a key"
         hotkeys_other: "{{count}} have a key"
     # The usage presets at the top of the settings menu (src-ui/logics/configs/usagePresets.ts, #554).
-    # The names are provisional until users have tried them (Q-14).
+    # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
         title: "Used for"
         button_label: "Used for: {{names}}. Choose the features the main page and this menu show"
         list_separator: ", "
+        # Both axes on the closed button: where the app is used, then what for (#1570).
+        summary: "{{environment}} · {{names}}"
+        environment_title: "Where"
+        purpose_title: "What for"
         help: "Shows only the features the chosen uses need: the main page's switches and this menu. Pick as many as you like. No feature is turned on or off, and no setting changes. The search above still finds hidden pages."
         items:
             translation:
@@ -590,6 +594,16 @@ config_page:
             all:
                 label: "Everything"
                 desc: "Every switch, settings page and advanced section"
+        environments:
+            vr:
+                label: "VR"
+                desc: "Using a VR headset with SteamVR overlays"
+            desktop:
+                label: "Desktop"
+                desc: "Playing on a monitor without a VR headset"
+            both:
+                label: "VR and desktop"
+                desc: "Switching between VR and desktop"
     side_menu_label: "Settings pages"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:

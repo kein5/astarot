@@ -16,7 +16,9 @@
 //     from a version without presets gets "all", so nothing it showed goes away (Q-15), and one
 //     with the presets of #554 gets purposes that show at least as much (★5).
 //   - Where the app is used (VR, the desktop or both) is the other axis, USAGE_ENVIRONMENT (★2).
-//   - The texts are config_page.usage_presets.items.<id>.label and .desc in en.yml and ja.yml.
+//     It chooses sections inside the pages (#1571), not the switches or the pages of the menu.
+//   - The texts are config_page.usage_presets.items.<id>.label and .desc, and
+//     config_page.usage_presets.environments.<id>.label and .desc, in en.yml and ja.yml.
 //
 // No hooks here: the settings menu, the main switches and their tests read the same helpers.
 
@@ -108,3 +110,5 @@ export const togglePreset = (picked: readonly string[] | null, id: string): stri
 
 export const usagePresetLabelKey = (id: string): string => `config_page.usage_presets.items.${id}.label`;
 export const usagePresetDescKey = (id: string): string => `config_page.usage_presets.items.${id}.desc`;
+export const usageEnvironmentLabelKey = (id: string): string => `config_page.usage_presets.environments.${id}.label`;
+export const usageEnvironmentDescKey = (id: string): string => `config_page.usage_presets.environments.${id}.desc`;
