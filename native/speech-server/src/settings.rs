@@ -106,6 +106,25 @@ impl Settings {
         &self.profiles[profile.settings_row().index()]
     }
 
+    /// The file `field` of a profile's own row, as the settings file names it (`model`,
+    /// `vad_model`, `diarization_model`, `listening_model` or `voice_file`), to replace it. `None`
+    /// for a field that holds no file, and for Listening's server, which has no row of its own
+    /// (its model is the `asr` row's `listening_model`).
+    pub fn file_mut(&mut self, profile: Profile, field: &str) -> Option<&mut String> {
+        if profile.settings_row() != profile {
+            return None;
+        }
+        let row = &mut self.profiles[profile.index()];
+        match field {
+            "model" => Some(&mut row.model),
+            "vad_model" => Some(&mut row.vad_model),
+            "diarization_model" => Some(&mut row.diarization_model),
+            "listening_model" => Some(&mut row.listening_model),
+            "voice_file" => Some(&mut row.voice_file),
+            _ => None,
+        }
+    }
+
     /// The form the settings file holds.
     pub fn to_json(&self) -> Value {
         let mut profiles = Map::new();
@@ -240,38 +259,46 @@ fn gguf(value: &str) -> Result<String, Code> {
     checked().ok_or(codes::MODEL_INVALID)
 }
 
-/// The options to start `profile` with, or the code of what is wrong with its files.
-///
-/// The recognition servers share the `asr` profile's VAD and device. While Listening has a model
-/// of its own (#1242), Mic input's server loads `model` and Listening's loads `listening_model`;
-/// the diarization model, which only Listening asks for, goes with Listening's. Otherwise Mic
-/// input's server is the one for both, with the diarization model, and Listening's has no model
-/// to start (`speech_server_model_invalid`).
+/// The options to start `profile` with, or the code of what is wrong with its files
+/// ([`Settings::start_options`]).
 pub fn start_options(settings: &Value, profile: Profile) -> Result<StartOptions, Code> {
-    let mut row = normalize_settings(settings)?.profile(profile).clone();
-    if profile.recognizes() {
-        let apart = row.listening_apart();
-        if profile == Profile::AsrListening {
-            if !apart {
-                return Err(codes::MODEL_INVALID);
+    normalize_settings(settings)?.start_options(profile)
+}
+
+impl Settings {
+    /// The options to start `profile` with, or the code of what is wrong with its files.
+    ///
+    /// The recognition servers share the `asr` profile's VAD and device. While Listening has a
+    /// model of its own (#1242), Mic input's server loads `model` and Listening's loads
+    /// `listening_model`; the diarization model, which only Listening asks for, goes with
+    /// Listening's. Otherwise Mic input's server is the one for both, with the diarization model,
+    /// and Listening's has no model to start (`speech_server_model_invalid`).
+    pub fn start_options(&self, profile: Profile) -> Result<StartOptions, Code> {
+        let mut row = self.profile(profile).clone();
+        if profile.recognizes() {
+            let apart = row.listening_apart();
+            if profile == Profile::AsrListening {
+                if !apart {
+                    return Err(codes::MODEL_INVALID);
+                }
+                row.model = std::mem::take(&mut row.listening_model);
+            } else {
+                row.listening_model.clear();
+                if apart {
+                    row.diarization_model.clear();
+                }
             }
-            row.model = std::mem::take(&mut row.listening_model);
+            row.model = gguf(&row.model)?;
+            row.vad_model = gguf(&row.vad_model)?;
+            if !row.diarization_model.is_empty() {
+                row.diarization_model = gguf(&row.diarization_model)?;
+            }
         } else {
-            row.listening_model.clear();
-            if apart {
-                row.diarization_model.clear();
+            row.model = gguf(&row.model)?;
+            if !row.voice_file.is_empty() {
+                row.voice_file = gguf(&row.voice_file)?;
             }
         }
-        row.model = gguf(&row.model)?;
-        row.vad_model = gguf(&row.vad_model)?;
-        if !row.diarization_model.is_empty() {
-            row.diarization_model = gguf(&row.diarization_model)?;
-        }
-    } else {
-        row.model = gguf(&row.model)?;
-        if !row.voice_file.is_empty() {
-            row.voice_file = gguf(&row.voice_file)?;
-        }
+        Ok(row)
     }
-    Ok(row)
 }

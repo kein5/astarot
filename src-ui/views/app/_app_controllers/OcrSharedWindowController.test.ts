@@ -41,8 +41,8 @@ const mount = async (context: TestContext, { listenFails = false }: { listenFail
             showNotification_Warning: (message: string, options: unknown) => app.notices.push(["warning", message, options]),
             showNotification_Error: (message: string, options: unknown) => app.notices.push(["error", message, options]),
         }) },
-        "@logics_main": { useMainFunction: () => ({ currentOcrCaptureStatus: app.chatReading,
-            pendingOcrCaptureStatus: () => { app.calls.push("pending"); app.chatReading = { ...app.chatReading, state: "pending" }; } }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { ocr: { current: app.chatReading,
+            pending: () => { app.calls.push("pending"); app.chatReading = { ...app.chatReading, state: "pending" }; } } } }) },
         "@logics_configs": { useOcrSharedWindow: () => ({
             currentOcrSharedWindow: { data: app.shared },
             refresh: () => app.calls.push("refresh"),

@@ -20,7 +20,7 @@ export const TranslationSetupController = () => {
     const { t } = useI18n();
     const { request, setRequest, waiting, setWaiting, chooseRequests } = useTranslationSetup();
     const { currentCTranslate2WeightTypeStatus, currentSelectedCTranslate2WeightType, currentSelectedTranslationComputeDevice } = useTranslation();
-    const { currentTranslationStatus, setTranslation } = useMainFunction();
+    const { current: currentTranslationStatus, set: setTranslation } = useMainFunction().switches.translation;
     const { showNotification_Success } = useNotificationStatus();
     const openTranslatorList = useOpenTranslatorList();
     const { state: downloads, send: sendDownload } = useModelDownloads();
