@@ -139,7 +139,7 @@ export const choiceRow = within({
 }, { "&:has(input:checked)": { borderColor: vars.primary_300_color, backgroundColor: vars.primary_900_color } });
 export const useCards = within({ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(22rem, 1fr))", gap: ".8rem" });
 export const useCard = within({
-    display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", gap: ".4rem 1rem", padding: "1rem 1.2rem",
+    display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "start", alignContent: "start", gap: ".4rem 1rem", padding: "1rem 1.2rem",
     border: `.1rem solid ${vars.vox_border}`, borderRadius: vars.vox_radius, cursor: "pointer",
 }, { "&:has(input:checked)": { borderColor: vars.primary_300_color, backgroundColor: vars.primary_900_color },
     "&:has(input:disabled)": { cursor: "default" } });
@@ -154,5 +154,9 @@ const nativeMark = {
     width: "1.6rem", height: "1.6rem", minWidth: "1.6rem", minHeight: "1.6rem", padding: 0, flexShrink: 0,
     border: 0, background: "none", accentColor: vars.primary_300_color,
 } as const;
-export const nativeRadio = within({ ...nativeMark, appearance: "auto", WebkitAppearance: "radio", margin: 0 });
-export const nativeCheck = within({ ...nativeMark, appearance: "auto", WebkitAppearance: "checkbox", margin: ".2rem 0 0" });
+// The forms' rule weighs a class, an attribute and an element (`.container input:not([data-slot])`);
+// these weigh more, so they win wherever the two rules are ordered.
+export const nativeRadio = style({ selectors: { [`${dialog} &:is(input[type="radio"]):not([data-slot])`]: {
+    ...nativeMark, appearance: "auto", WebkitAppearance: "radio", margin: 0 } } });
+export const nativeCheck = style({ selectors: { [`${dialog} &:is(input[type="checkbox"]):not([data-slot])`]: {
+    ...nativeMark, appearance: "auto", WebkitAppearance: "checkbox", margin: ".2rem 0 0" } } });
