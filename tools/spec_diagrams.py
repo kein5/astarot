@@ -762,6 +762,9 @@ MACHINE_FIELDS = ("title", "title_ja", "summary", "summary_ja", "code", "test", 
 STATE_FIELDS = ("id", "description", "description_ja")
 TRANSITION_FIELDS = ("id", "from", "to", "event", "event_ja", "guard", "guard_ja", "effect", "effect_ja")
 TRANSITION_ID = re.compile(r"[a-z][a-z0-9_]*")
+# What a transition's label in a state diagram cannot hold: its grammar reads ':' and ';', and
+# Mermaid 11 and 12 show an escape such as #58; there as it is written.
+LABEL_UNSAFE = re.compile(r"[:;#&<>\"`]")
 
 
 @dataclass
@@ -854,6 +857,9 @@ def read_machine(root: Path, path: PurePosixPath, report: Report) -> Machine | N
                                 event=text_pair(table, "event", at, report),
                                 guard=text_pair(table, "guard", at, report, required=False),
                                 effect=text_pair(table, "effect", at, report, required=False))
+        if transition.event and LABEL_UNSAFE.search(transition.event.en):
+            report.error(f"{at}: the English event is the label in the diagram, which cannot show "
+                         f"{LABEL_UNSAFE.pattern[1:-1]!r}: {transition.event.en!r}")
         if transition.id and not TRANSITION_ID.fullmatch(transition.id):
             report.error(f"{at}: id {transition.id!r} must be lower case letters, digits and '_'")
         sources = table.get("from")
@@ -894,8 +900,127 @@ def read_machines(root: Path, report: Report) -> list[Machine]:
     return [machine for machine in machines if machine is not None]
 
 
+# --- the state machine page (docs/spec/reference/state-machines.md) ------------------------------------
+
+STATES_PAGE = PurePosixPath("docs/spec/reference/state-machines.md")
+# From the page to the root of the repository.
+TO_ROOT = "../../../"
+
+STATE_WORDS = {
+    "title": Text("State machines", "状態機械"),
+    "intro": Text(
+        "This page shows state machines of ASTAROT whose transitions decide what is safe: when a server's "
+        "address may be used, when the speech the app makes may be heard, what may go to a conversation "
+        "service and when the tray companion's window may show. Each is drawn from its definition in "
+        f"`{MACHINES}/`, which a test next to the code checks against the real state machine: a definition "
+        "that drifts from the code fails that test.",
+        "ASTAROTの状態機械のうち、遷移が安全を決めるものを示します。サーバーのアドレスを使ってよいとき、"
+        "アプリが作る音声を聞こえるようにしてよいとき、会話のサービスに何を送ってよいか、"
+        "トレイのコンパニオンのウィンドウを表示してよいときです。"
+        f"どれも`{MACHINES}/`の定義から描き、コードの隣の試験が定義を本物の状態機械と照らし合わせます。"
+        "コードとずれた定義は、その試験で失敗します。"),
+    "reading": Text(
+        "In each diagram, `[*]` is where the machine is made, or where it is done when a line goes to it. A "
+        "line's label is what causes the transition; the table below the diagram gives its condition and what "
+        "the machine does as it changes.",
+        "各図の`[*]`は、状態機械を作るところで、線が向かう側なら、状態機械が終わるところです。"
+        "線のラベルは遷移のきっかけで、図の下の表に、その条件と、変わるときに状態機械がすることを書きます。"),
+    "where": Text("The code is in {code}. {test} checks {definition} against it.",
+                  "コードは{code}にあります。{test}が、{definition}をコードと照らし合わせます。"),
+    "states": Text("States", "状態"),
+    "state_columns": (Text("State", "状態"), Text("Description", "説明")),
+    "transitions": Text("Transitions", "遷移"),
+    "transition_columns": (Text("From", "元"), Text("Event", "きっかけ"), Text("Condition", "条件"),
+                           Text("To", "先"), Text("Effect", "すること")),
+    "made": Text("(made)", "（作る）"),
+    "done": Text("(done)", "（終わり）"),
+    "description": Text("{title}: its states and the transitions between them, labelled with what causes each.",
+                        "{title}の状態と、きっかけを書いたその間の遷移。"),
+    "updating": Text("Updating this page", "このページの更新"),
+    "updating_text": Text(
+        f"The states and the transitions are edited only in the definitions in `{MACHINES}/` "
+        f"([fields](../../../{MACHINES}/README.md)), in the same pull request as the change to the state machine "
+        "and to its test. After changing a definition, regenerate this page with "
+        f"`{COMMAND}`. `check` fails while the page is out of date and while a definition has a problem "
+        "(`tests/devtools/test_spec_diagrams.py`), and the test named under each machine fails while its "
+        "definition and the code differ.",
+        f"状態と遷移は、`{MACHINES}/`の定義（[項目](../../../{MACHINES}/README.md)）だけで直し、"
+        "状態機械とその試験の変更と同じプルリクエストに入れます。"
+        f"定義を変えたら、`{COMMAND}`でこのページを作り直します。"
+        "ページが古いままのときと定義に問題があるときは`check`が失敗し（`tests/devtools/test_spec_diagrams.py`）、"
+        "定義とコードが食い違うときは、各状態機械の下に挙げた試験が失敗します。"),
+}
+
+
+def prose_list(items: Iterable[str], lang: str) -> str:
+    """Items in a sentence: "a, b and c" in English, "a、b、c" in Japanese."""
+    items = list(items)
+    if lang != "en" or len(items) < 2:
+        return listed(items, lang)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def file_link(path: str) -> str:
+    return f"[{code(path)}]({TO_ROOT}{path})"
+
+
+def state_name(name: str, lang: str, as_target: bool) -> str:
+    if name == ENDPOINT:
+        return STATE_WORDS["done" if as_target else "made"](lang)
+    return code(name)
+
+
+def machine_diagram(machine: Machine, lang: str, report: Report) -> list[str]:
+    body = [f"  {source} --> {transition.target}: {transition.event.en}"
+            for transition in machine.transitions for source in transition.sources]
+    description = STATE_WORDS["description"](lang).format(title=machine.title(lang))
+    return mermaid("stateDiagram-v2", machine.title(lang), description, body, report)
+
+
+def machine_version(machine: Machine, lang: str, report: Report) -> list[str]:
+    words = STATE_WORDS
+    where = words["where"](lang).format(code=prose_list((file_link(path) for path in machine.code), lang),
+                                        test=file_link(machine.test), definition=file_link(machine.path.as_posix()))
+    lines = [f"## {machine.title(lang)}", "", cell(machine.summary(lang)), "", where, ""]
+    if machine.generation:
+        lines += [cell(machine.generation(lang)), ""]
+    lines += [*machine_diagram(machine, lang, report), ""]
+    rows = [[code(state.id), cell(state.description(lang))] for state in machine.states]
+    lines += [f"### {words['states'](lang)}", "", *table((c(lang) for c in words["state_columns"]), rows), ""]
+    rows = []
+    for transition in machine.transitions:
+        sources = listed((state_name(source, lang, False) for source in transition.sources), lang)
+        rows.append([sources, cell(transition.event(lang)),
+                     cell(transition.guard(lang)) if transition.guard else "",
+                     state_name(transition.target, lang, True),
+                     cell(transition.effect(lang)) if transition.effect else ""])
+    lines += [f"### {words['transitions'](lang)}", "", *table((c(lang) for c in words["transition_columns"]), rows), ""]
+    return lines
+
+
+def build_state_machines(root: Path, report: Report) -> str | None:
+    machines = read_machines(root, report)
+    if report.errors:
+        return None
+
+    def version(lang: str) -> list[str]:
+        lines = [STATE_WORDS["intro"](lang), ""]
+        lines += [f"- [{machine.title(lang)}](#{bilingual_docs.anchor(machine.title(lang))})" for machine in machines]
+        lines += ["", STATE_WORDS["reading"](lang), ""]
+        for machine in machines:
+            lines += machine_version(machine, lang, report)
+        lines += [f"## {STATE_WORDS['updating'](lang)}", "", STATE_WORDS["updating_text"](lang), ""]
+        return lines
+
+    return page(STATE_MACHINES, STATE_WORDS["title"], version, report)
+
+
+STATE_MACHINES = Diagram(name="state-machines", page=STATES_PAGE, sources=f"the definitions in {MACHINES}/",
+                         build=build_state_machines)
+
+
 # The pages this tool makes, in the order it makes them.
-DIAGRAMS: tuple[Diagram, ...] = (CRATES,)
+DIAGRAMS: tuple[Diagram, ...] = (CRATES, STATE_MACHINES)
 
 
 # --- command line -----------------------------------------------------------------------------------
