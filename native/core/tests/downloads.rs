@@ -202,9 +202,17 @@ fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
         assert_eq!(row["total_bytes"], sizes);
         let destination = PathBuf::from(row["destination"].as_str().unwrap());
         assert_eq!(destination, root.join(row["id"].as_str().unwrap()).join(row["revision"].as_str().unwrap()));
-        assert!(row["source"].as_str().unwrap().starts_with("https://huggingface.co/"));
-        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with("https://huggingface.co/")));
+        // A VOICEVOX voice model comes from its GitHub release (ADR-019), the rest from Hugging Face.
+        let host = if row["target"] == "voicevox" { "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/" } else { "https://huggingface.co/" };
+        assert!(row["source"].as_str().unwrap().starts_with(host), "{row}");
+        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with(host)));
     }
+    let voicevox = models.iter().find(|row| row["id"] == "voicevox-vvm-0").expect("the representative pack");
+    assert_eq!(voicevox["restrictions"], json!(["no_voice_conversion"]));
+    let voices = voicevox["voices"].as_array().unwrap();
+    assert_eq!(voices.iter().map(|v| v["credit"].as_str().unwrap()).collect::<Vec<_>>(), ["VOICEVOX:四国めたん", "VOICEVOX:ずんだもん", "VOICEVOX:春日部つむぎ", "VOICEVOX:雨晴はう"]);
+    assert_eq!(voices[3]["restrictions"], json!(["no_voice_conversion"]));
+    assert_eq!(voices[1]["styles"][0], json!({ "id": 3, "name": "ノーマル" }));
     assert!(!root.exists(), "listing creates no folder");
     ui.stop();
 }

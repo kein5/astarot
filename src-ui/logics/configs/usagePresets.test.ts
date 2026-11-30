@@ -6,6 +6,7 @@ import {
     pickedPresets, pickedEnvironment, isSwitchShown, isTabShown, togglePreset, usagePresetLabelKey, usagePresetDescKey,
 } from "./usagePresets.ts";
 import { SETTINGS_MENU_TABS, isTabAvailable, visibleMenuGroups } from "./settingsMenu.ts";
+import { FEATURE_SWITCHES } from "../catalog/index.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 
 const root = new URL("../../../", import.meta.url);
@@ -32,9 +33,10 @@ test("the environments are the ones the engine keeps, and one not known counts a
 });
 
 test("each preset names main switches and settings pages that exist", () => {
+    // The main page draws the catalog's switches in its order (#1580), as the presets name them.
     const view = read("src-ui/views/app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx");
-    const drawn = [...view.matchAll(/switch_id: "(\w+)"/g)].map(match => match[1]);
-    assert.deepEqual([...MAIN_SWITCHES], drawn, "the switches in the main page's order");
+    assert.match(view, /const switch_items: SwitchItem\[\] = FEATURE_SWITCHES\.map\(feature => \(\{\s*switch_id: feature\.id,/, "the rows are the catalog's");
+    assert.deepEqual([...MAIN_SWITCHES], FEATURE_SWITCHES.map(feature => feature.id), "the switches in the main page's order");
     for (const preset of USAGE_PRESETS) {
         for (const id of preset.switches) assert.ok(MAIN_SWITCHES.includes(id), `${preset.id}: ${id}`);
         for (const tab of preset.tabs) assert.ok(SETTINGS_MENU_TABS.includes(tab), `${preset.id}: ${tab}`);
