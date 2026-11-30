@@ -35,3 +35,18 @@ for (const entry of entries) test(`${entry.name} puts the shell's theme in place
     });
     assert.deepEqual(steps, ["theme", "render"]);
 });
+
+// A page without #root: the window draws nothing, as the VR panel's page does (vr/index.test.ts).
+// Its theme is still put in place first.
+const WITHOUT_ROOT = ["the settings window", "the tray panel", "Quick Chat"];
+for (const entry of entries.filter(({ name }) => WITHOUT_ROOT.includes(name))) test(`without #root ${entry.name} draws nothing`, async context => {
+    const steps: string[] = [], asked: string[] = [];
+    stubGlobals(context, { document: { getElementById: (id: string) => { asked.push(id); return null; } } });
+    const record = () => { steps.push("theme"); };
+    await loadModule(entry.url, hooks(), {
+        ...entry.dependencies,
+        "react-dom/client": { createRoot: () => { steps.push("root"); return { render: () => { steps.push("render"); } }; } },
+        [entry.theme]: { startWithSavedTheme: record, applyStartupTheme: record },
+    });
+    assert.deepEqual([asked, steps], [["root"], ["theme"]]);
+});

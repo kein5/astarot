@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { nextAction } from "./firstRunSetup.ts";
 import type { RunView, SetupStep } from "./firstRunSetup.ts";
-import { translationNext } from "./translationSetup.ts";
+import { offerNext } from "./translationSetup.ts";
 import { ACTIVE, failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns, UNDER_WAY } from "./setupRuns.ts";
 import type { ModelRun, SetupRun, SetupWork } from "./setupRuns.ts";
 import { startRequest } from "../voice/modelRestrictions.ts";
@@ -108,6 +108,8 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
             setRun(previous => previous && { ...previous, phase: "failed", failure: { step: action.step, code: action.code } });
             return;
         }
+        /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
+           with the same key; the app runs it once per key. */
         if (sent.current.has(key)) return;
         sent.current.add(key);
         if (action.kind === "start") {
@@ -150,8 +152,8 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
     const running = run?.phase === "running";
     const entry = run?.offer.entry ?? null;
     const job = entry ? downloads.state.jobs[entry.id] : undefined;
-    const action = running ? translationNext({ job, started: run.started, applied: run.applied, ready, modelReady,
-        switches: run.offer.switches, switched: run.switched }) : null;
+    const action = running ? offerNext(run.offer, { job, started: run.started, applied: run.applied, ready, modelReady,
+        switched: run.switched }) : null;
     const key = action && run && JSON.stringify([run.id, action.kind, "jobId" in action ? action.jobId : null]);
     const downloadError = useRunError(run?.id, running, downloads.error);
     useEffect(() => {
@@ -160,6 +162,8 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
         if (!action || action.kind === "wait") return;
         if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
         if (action.kind === "failed") { setRun(previous => previous && { ...previous, phase: "failed", failure: action.code }); return; }
+        /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
+           with the same key; the app runs it once per key. */
         if (sent.current.has(key)) return;
         sent.current.add(key);
         if (action.kind === "switch") {
@@ -170,15 +174,13 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
             Promise.resolve(select(weightRequest(run.offer.weight, accepted))).then(result => {
                 if (result === false) setRun(previous => previous && { ...previous, phase: "failed", failure: "backend_unavailable" });
             });
-        } else if (!entry) {
-            return;
         } else if (action.kind === "start") {
             setRun(previous => previous && { ...previous, started: job?.job_id ?? null });
-            downloads.send("/run/start_model_download", startRequest({ id: entry.id, catalog_version: String(run.version ?? ""),
-                restrictions: entry.restrictions }, run.acknowledged));
+            void downloads.send("/run/start_model_download", startRequest({ id: action.entry.id, catalog_version: String(run.version ?? ""),
+                restrictions: action.entry.restrictions }, run.acknowledged));
         } else {
             setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });
-            downloads.send("/run/apply_model_download", { id: entry.id, job_id: action.jobId, expected });
+            void downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected });
         }
     }, [running, key, downloadError]);
 };

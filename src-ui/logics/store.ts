@@ -101,7 +101,12 @@ const staticPendingControl = (base_name: string): Partial<PendingControlSpec> | 
     return controls[base_name];
 };
 
-export const dynamicStoreRegistry: Record<string, RegisteredStoreHook | Atom<unknown>> = {};
+// Each atom made with createAtomWithHook under its Atom_ name, for the settings and the windows that
+// know an atom only by its name (the VR panel's mirror, the saved restore token and theme).
+export const dynamicStoreRegistry: Record<string, Atom<unknown>> = {};
+// Each atom's hook under its useStore_ name, for the settings whose names are known only at run time
+// (getStoreHook).
+export const dynamicStoreHooks: Record<string, RegisteredStoreHook> = {};
 
 export const createAtomWithHook = <T, N extends string>(initialValue: T, base_name: N, options?: AtomOptions): AtomWithHook<T, N> => {
     const atomInstance = atom<AtomState<T>>({
@@ -174,20 +179,18 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         };
     };
 
-    dynamicStoreRegistry[`useStore_${base_name}`] = useHook;
+    dynamicStoreHooks[`useStore_${base_name}`] = useHook;
     dynamicStoreRegistry[`Atom_${base_name}`] = atomInstance;
 
     return { atomInstance, useHook, update };
 };
 
 
-// The registry keeps under useStore_<name> the hook createAtomWithHook made, with its fields; the
-// overload says so.
+// A setting's store hook, or undefined for a name no atom was made under. The hooks are the ones
+// createAtomWithHook made, with their fields; the overload says so.
 export function getStoreHook<N extends string>(baseName: N): StoreHook<unknown, N> | undefined;
 export function getStoreHook(baseName: string): RegisteredStoreHook | undefined {
-    const hookName = `useStore_${baseName}`;
-    const hook = dynamicStoreRegistry[hookName];
-    return typeof hook === "function" ? hook : undefined;
+    return dynamicStoreHooks[`useStore_${baseName}`];
 }
 
 // The notice the snackbar shows (SnackbarController). message is text or an element.

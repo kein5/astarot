@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { FADE_MS, MAX_CAPTION_LINES, captionLines, nextChange, stampLines, visibleLines } from "./lines.ts";
+import { FADE_MS, MAX_CAPTION_LINES, captionLines, isCaptionSnapshot, nextChange, stampLines, visibleLines } from "./lines.ts";
 
 const row = (id: string | number, category: string, message: string, translations: string[] = [], status = "ok") => ({
     id, category, status, messages: { original: { message, transliteration: [] },
@@ -87,4 +87,27 @@ test("a line fades just before its time and is gone after it", () => {
     assert.equal(nextChange(lines, 10000 - FADE_MS), 10000);
     assert.equal(nextChange(lines, 10000), 20000 - FADE_MS);
     assert.equal(nextChange(lines, 20000), null);
+});
+
+test("the overlay page draws a snapshot only when its flow strip has the shape it draws", () => {
+    const line = { id: "1", kind: "sent", text: "やあ", translations: ["Hi"], pending: false, until: 5000 };
+    const snapshot = { lines: [line], position: "bottom", font_size: 24, opacity: 0.6, font_family: "Noto Sans JP" };
+    const row = { kind: "stage", label: "Recognition", value: "120 ms", start: 0, end: 120, off: false };
+    const item = { id: "t1", input: "voice", label: "Voice", text: "やあ → Hi", scale: 1000, rows: [row] };
+    assert.equal(isCaptionSnapshot(snapshot), true);
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow: [item], flow_note: "RVC 80 ms", adjusting: true }), true);
+    // A row that did not go out has no times; an item may leave its scale out.
+    const { scale: _scale, ...unscaled } = item;
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow: [{ ...unscaled, rows: [{ kind: "chatbox", label: "Chatbox", value: "Off" }] }] }), true);
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow: [] }), true);
+    // Anything else is refused before it is drawn.
+    for (const flow of [
+        item, [null], [{ ...item, rows: row }], [{ ...item, scale: Number.NaN }], [{ ...item, id: 1 }],
+        [{ ...item, rows: [{ ...row, start: "0" }] }], [{ ...item, rows: [{ ...row, end: Number.POSITIVE_INFINITY }] }],
+        [{ ...item, rows: [{ ...row, off: "no" }] }], [{ ...item, rows: [{ ...row, value: 120 }] }],
+    ]) {
+        assert.equal(isCaptionSnapshot({ ...snapshot, flow }), false, JSON.stringify(flow));
+    }
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow_note: 3 }), false);
+    assert.equal(isCaptionSnapshot({ ...snapshot, adjusting: "yes" }), false);
 });

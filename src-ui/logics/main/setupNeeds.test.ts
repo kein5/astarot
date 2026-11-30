@@ -37,6 +37,8 @@ test("an unselected model that is missing is not a need, and unknown settings as
     assert.deepEqual(setupNeeds(selection({ translationWeights: [{ id: "small", is_downloaded: true }, { id: "large", is_downloaded: false }],
         asrProfile: undefined })), []);
     assert.deepEqual(setupNeeds(selection({ translationWeight: "gone", realtimeServer: undefined })), []);
+    // The model list has not arrived yet: CTranslate2 is selected, but nothing is known to be missing.
+    assert.deepEqual(setupNeeds(selection({ translationWeights: null, asrProfile: null })), []);
 });
 
 test("a model the catalog does not offer asks for another translator instead of a review", () => {
@@ -52,6 +54,9 @@ test("a model the catalog does not offer asks for another translator instead of 
 test("a translation model is downloadable when the catalog lists a variant of it", () => {
     assert.equal(translationDownloadable(null, "small"), null);
     assert.equal(translationDownloadable({ models: [] }, "small"), false);
+    // A catalog that lists no models offers none.
+    assert.equal(translationDownloadable({}, "m2m100_418M-ct2-int8"), false);
+    assert.equal(translationDownloadable({ models: null }, "m2m100_418M-ct2-int8"), false);
     assert.equal(translationDownloadable({ models: [{ target: "rvc" }] }, "small"), false);
     const m2m100 = { id: "m2m100-418m-onnx-int8", target: "translation" };
     assert.equal(translationDownloadable({ models: [m2m100] }, "m2m100_418M-ct2-int8"), true);

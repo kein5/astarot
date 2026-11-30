@@ -534,6 +534,31 @@ fn the_usage_environment_starts_at_both_and_takes_one_of_three() {
     ui.stop();
 }
 
+#[test]
+fn the_first_run_setup_opens_by_itself_once_on_a_new_install_only() {
+    // A new install (#1572, ★6 (a)): it opens by itself after the usage data notice, once.
+    let ui = Ui::with(Setup::default());
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/first_run_setup_auto_open"], json!(true));
+    assert_eq!(snapshot["/get/data/first_run_setup"], json!(true), "the suggestion is a key of its own");
+    assert_eq!(ui.ok("/set/disable/first_run_setup_auto_open", None), json!(false));
+    assert_eq!(ui.ok("/get/data/first_run_setup_auto_open", None), json!(false));
+    assert_eq!(ui.ok("/get/data/first_run_setup", None), json!(true), "opening it by itself does not end the suggestion");
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["FIRST_RUN_SETUP_AUTO_OPEN"], json!(false));
+    ui.stop();
+    // An update: the app was used already, so it stays as it was, opened from the first screen (#935).
+    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja" })), ..Setup::default() });
+    assert_eq!(ui.ready()["/get/data/first_run_setup_auto_open"], json!(false));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["FIRST_RUN_SETUP_AUTO_OPEN"], json!(false), "the migration was saved");
+    ui.stop();
+    // A file that could not be read is a new start.
+    let ui = Ui::with(Setup { raw: Some("{not json".into()), ..Setup::default() });
+    assert_eq!(ui.ready()["/get/data/first_run_setup_auto_open"], json!(true));
+    ui.stop();
+}
+
 /// What a start makes of the saved usage presets: `(USAGE_PRESETS, USAGE_ENVIRONMENT)` as the
 /// start-up answers them and as the file keeps them after.
 fn usage_after_start(setup: Setup) -> (Value, Value) {

@@ -16,7 +16,7 @@ import { pathExample } from "../../../../../../logics/common/pathExample";
 import type { SpeechProfile, SpeechServerName, SpeechServerProfileSettings, SpeechServerRow, SpeechServerSettings } from "../../../../../../logics/voice/useSpeechServers";
 import { listeningApart, recognitionServerRuns, sourcesByPath } from "../../../../../../logics/transcription/listeningModel";
 import { Button } from "../../../../../kit/index.ts";
-import { SPEECH_SERVER_PROFILES } from "../../../../../../logics/catalog/index.ts";
+
 import { useModelKinds } from "../../../../../../logics/voice/useModelDownloads";
 import { isSpeechKind } from "../../../../../../logics/voice/modelCatalog";
 
@@ -53,9 +53,10 @@ export interface SpeechServersProps {
     embedded?: boolean;
 }
 
-export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = false, embedded = false }: SpeechServersProps) => {
+export const SpeechServers = ({ profiles: requestedProfiles, needed = false, embedded = false }: SpeechServersProps) => {
     const { t } = useI18n();
     const { settings, state, devices, builds, pending, error, send, updateError } = useSpeechServers();
+    const profiles = requestedProfiles ?? settings?.profile_order ?? [];
     // Whether the launch starts the servers the switches would start (#1154); off by default.
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
     // Saves by itself (#1111, decided 3): a choice at once, a path when focus leaves the form or on Enter.
@@ -178,9 +179,12 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
                             <CustomModelLink section={tts ? "tts" : "asr"} />
                             {input("model")}{input(name === "asr" ? "vad_model" : "voice_file")}
                             {/* Optional: with it the server also tells who speaks in the Listening captions. */}
-                            {name === "asr" && <FormRow label={t("speech_servers.diarization_model")} description={t("speech_servers.diarization_help")}>
-                                {pathField("diarization_model")}
-                            </FormRow>}
+                            {/* The speech recognition page leads here for captions and reading support (#1571). */}
+                            {name === "asr" && <div data-setting-id="asr_diarization_model">
+                                <FormRow label={t("speech_servers.diarization_model")} description={t("speech_servers.diarization_help")}>
+                                    {pathField("diarization_model")}
+                                </FormRow>
+                            </div>}
                         </Fold>
                         <FormRow label={t("speech_servers.device")} description={deviceHelp || undefined}>
                             <select aria-label={t("speech_servers.device")} value={row.device} disabled={locked}

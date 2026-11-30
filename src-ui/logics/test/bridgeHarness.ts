@@ -20,7 +20,6 @@ import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
-import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as routeStateModule from "../voice/routeState.ts";
@@ -100,11 +99,12 @@ export function noticeText(notice: Notice | undefined): string {
     return typeof notice.key === "string" ? notice.key : "";
 }
 
-// A setting's atom in the store's registry, under its Atom_ name. The settings list makes each one
-// a primitive atom of the setting's state, which the setting's hook writes; the registry keeps them
-// as unknown. This overload is the one place that says so.
-export function settingAtom<T = unknown>(registry: Readonly<Record<string, unknown>>, name: string): PrimitiveAtom<AtomState<T>>;
-export function settingAtom(registry: Readonly<Record<string, unknown>>, name: string): unknown {
+// A setting's atom in the store's registry of atoms (dynamicStoreRegistry), under its Atom_ name.
+// The settings list makes each one a primitive atom of the setting's state, which the setting's hook
+// writes; the registry keeps them as atoms of unknown values. This overload is the one place that
+// says so.
+export function settingAtom<T = unknown>(registry: Readonly<Record<string, Atom<unknown>>>, name: string): PrimitiveAtom<AtomState<T>>;
+export function settingAtom(registry: Readonly<Record<string, Atom<unknown>>>, name: string): unknown {
     const target = registry[name];
     if (typeof target !== "object" || target === null) throw new TypeError(`the registry has no ${name}`);
     return target;
@@ -279,7 +279,6 @@ export const loadBridgeRoutes = async (
     const requests = createInFlightRequests();
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@useI18n": { useI18n },
-        "./voice/voiceErrorText.ts": voiceErrorTextModule,
         "@store": stores, "@logics_common": common,
         "./transcription/useRealtimeASR": realtime, "./voice/useVirtualMic": virtualMic, "./voice/useVoice": voice,
         "./setup/useFirstRunSetup": firstRunSetup, "./voice/useVoiceAudition": voiceAudition, "./support/useGpuCheck": gpuCheck,

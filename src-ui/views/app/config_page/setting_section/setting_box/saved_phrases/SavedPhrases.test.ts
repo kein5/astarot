@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, componentOf } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
@@ -11,7 +11,8 @@ interface SaveOptions {
 }
 
 // #445: the saved phrases' page, with its slots' fields saving through the core's set of one slot.
-async function setup(inSettingsWindow = false) {
+// A refused pause or resume is what the main window answers when it cannot be reached.
+async function setup(inSettingsWindow = false, refused = false) {
     const runtime = hooks(), calls: unknown[] = [], sets: unknown[] = [], writes: unknown[] = [], saves: SaveOptions[] = [];
     // The field's own save, as the save logic reports it.
     const state = { saveState: "saved" };
@@ -35,7 +36,10 @@ async function setup(inSettingsWindow = false) {
         "../_templates/Templates": { EntryWithSaveButtonContainer: "entry", HotkeysEntryContainer: "hotkey" },
         "../../../../../../logics/common/chatboxLength.ts": { CHATBOX_MAX_LENGTH: 144 },
         "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => inSettingsWindow,
-            showingHotkeysPage: async (shown: boolean) => { calls.push(["hotkeys page", shown]); } },
+            showingHotkeysPage: async (shown: boolean) => {
+                calls.push(["hotkeys page", shown]);
+                if (refused) throw new Error("the main window did not answer");
+            } },
     });
     const page = runtime.render(SavedPhrases);
     const slots = nodesIn(page).filter(node => componentName(node) === "SavedPhraseSlot");
@@ -129,4 +133,22 @@ test("a slot's field waits only while its own phrase is being saved", async () =
     s.state.saveState = "save_failed";
     assert.equal(entry().props.state, undefined);
     s.runtime.unmount();
+});
+
+test("a pause or resume the main window refuses is logged, and the page stays usable", async () => {
+    const errors: unknown[][] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => { errors.push(args); });
+    const s = await setup(true, true);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(errors.map(([message, error]) => [message, error instanceof Error && error.message]),
+        [["The hotkeys could not be paused", "the main window did not answer"]]);
+    // The page is drawn whole: its slots still save and record hotkeys.
+    assert.equal(s.slots.length, 8);
+    assert.ok(find(s.slot(0), (node: TreeNode) => node.type === "entry"));
+    s.runtime.unmount();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(errors.map(([message]) => message), ["The hotkeys could not be paused", "The hotkeys could not be resumed"]);
+    assert.deepEqual(s.calls, [["hotkeys page", true], ["hotkeys page", false]]);
 });

@@ -4,7 +4,6 @@ import type { TestContext } from "vitest";
 import { eventTarget, find, findIn, hooks, loadModule, nodesIn, stubGlobals, treeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as voiceErrorText from "../../../../../../logics/voice/voiceErrorText.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 
 // The TTS page's voice form (VoiceSettings.tsx) drawn with the real settings draft, which makes the
@@ -81,7 +80,6 @@ async function voicePage(context: TestContext, given: Partial<Voice> = {}, optio
         "../device/VoiceRouteSettings": { VoiceRouteSummary: "route-summary" },
         "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },
         "./StopVoiceButton": { StopVoiceButton: "stop-voice" },
-        "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "./StatusLine": { StatusLine: "status" },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
@@ -201,6 +199,41 @@ test("a speech.cpp voice is chosen from the voices the server lists, keeping a s
     other.open();
     const kept = selectNamed(fieldsetNamed(other.draw(), "speech_servers.multilingual · voice.title"), "voice.multilingual_voice");
     assert.deepEqual([kept.props.value, optionsOf(kept)[0]], ["Ana", ["Ana", `voice_ui.voice_not_listed {"name":"Ana"}`, undefined]]);
+});
+
+test("a voice the server lists without its language is named alone, and a saved none it does not list is named as none", async context => {
+    const v = await voicePage(context, { settings: { ...saved, japanese_server: "bundled", japanese_voice: "none", multilingual_server: "bundled", multilingual_voice: "custom" },
+        modelOptions: { multilingual: { options: { model: "qwen", voices: [{ name: "custom" }, { name: "ryan", language: "en" }] } },
+            japanese: { options: { model: "irodori", voices: [{ name: "ono_anna", language: "ja" }] } } } });
+    v.open();
+    const voiceOf = (role: string) => selectNamed(fieldsetNamed(v.draw(), `speech_servers.${role} · voice.title`), `voice.${role}_voice`);
+    assert.deepEqual(optionsOf(voiceOf("multilingual")), [["custom", "custom", undefined], ["ryan", "ryan（English）", undefined]]);
+    // Nothing chosen and the model lists no "none": it stays chosen, and says it is not listed.
+    assert.deepEqual([voiceOf("japanese").props.value, optionsOf(voiceOf("japanese"))],
+        ["none", [["none", `voice_ui.voice_not_listed {"name":"voice_ui.voice_none"}`, undefined], ["ono_anna", "ono_anna（Japanese）", undefined]]]);
+});
+
+// #1111: every form of the page saves on Enter, the one with the external servers' addresses and
+// the one in 「詳細設定」 as the first one does.
+test("Enter in the external servers' form or in the advanced form saves what was changed there", async context => {
+    const page = async () => {
+        const v = await voicePage(context, { settings: { ...saved, multilingual_server: "external", multilingual_url: "http://x" } });
+        v.open();
+        const forms = ofType(v.draw(), "form");
+        assert.equal(forms.length, 3);
+        return v;
+    };
+    let prevented = 0;
+    const enter = (v: Awaited<ReturnType<typeof page>>, index: number) => ofType(v.draw(), "form")[index].props.onSubmit({ preventDefault: () => { prevented++; } });
+    const external = await page();
+    findIn(fieldsetNamed(external.draw(), "speech_servers.multilingual · speech_servers.external"), node => node.type === "input")
+        .props.onChange({ target: { value: "http://y" } });
+    enter(external, 1);
+    assert.deepEqual([prevented, external.sent.at(-1)], [1, ["/set/data/voice_settings", { multilingual_url: "http://y" }]]);
+    const advanced = await page();
+    choose(advanced.draw(), "voice.monitor", "on");
+    enter(advanced, 2);
+    assert.deepEqual([prevented, advanced.sent.at(-1)], [2, ["/set/data/voice_settings", { monitor: "on" }]]);
 });
 
 test("each language has its speech.cpp server and voice, and Japanese can come from an installed engine instead", async context => {

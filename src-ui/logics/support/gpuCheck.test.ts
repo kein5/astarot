@@ -31,6 +31,10 @@ test("a start waits for its answer: an earlier idle state does not end it", () =
     // Refused (the app is closing): back to idle; the next poll says why.
     assert.equal(gpuCheckAfterAnswer(pending, { state: "idle", run: 3 }).phase, "idle");
     assert.equal(gpuCheckAfterAnswer(pending, "odd"), pending);
+    // A stop's answer while the check runs: the view stays until the next poll says how it ended.
+    const running: GpuCheckView = { ...IDLE_GPU_CHECK, phase: "running", run: 4, step: "asr" };
+    assert.equal(gpuCheckAfterAnswer(running, { state: "idle", run: 4 }), running);
+    assert.equal(gpuCheckAfterAnswer(IDLE_GPU_CHECK, { state: "idle", run: 4 }), IDLE_GPU_CHECK);
 });
 
 test("the table has one row per device with its two runs", () => {
@@ -39,6 +43,8 @@ test("the table has one row per device with its two runs", () => {
         ["Vulkan0", "AMD Radeon RX 7800 XT", false, 0.05],
     ]);
     assert.deepEqual(deviceRows({ ...REPORT, tts: { skipped: "no_model" } }).map(row => row.tts), [null, null]);
+    // A step that did not run on every device: the others' rows have no result for it.
+    assert.deepEqual(deviceRows({ ...REPORT, tts: { runs: [{ device: "cpu", ok: true, rtfx: 0.1 }] } }).map(row => row.tts?.ok ?? null), [true, null]);
     assert.deepEqual(deviceRows(null), []);
 });
 

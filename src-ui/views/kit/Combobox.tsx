@@ -43,6 +43,8 @@ export type ComboboxProps = ComboboxBaseProps & (
 // Scrolls the list just enough to show the row: the first row of a group with its heading. The
 // list, not the page, scrolls: the panel lies outside the page's flow.
 const keepInSight = (list: HTMLElement, row: HTMLElement | null) => {
+    /* v8 ignore next -- the active choice is always one of the rows drawn in the list; querySelector's
+       type allows null. */
     if (!row) return;
     const group = row.parentElement;
     const first = group !== list && group?.querySelector("[data-slot='command-item']") === row;

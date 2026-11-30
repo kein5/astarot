@@ -10,7 +10,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton } from "../_components/page_pointer/PagePointer";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption } from "../../../../../kit/index.ts";

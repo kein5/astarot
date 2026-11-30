@@ -4,7 +4,8 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, unchecked, kitStandIns } from "../test/hookHarness.ts";
 import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
-import { loadBridgeRoutes } from "../test/bridgeHarness.ts";
+import { deferred, loadBridgeRoutes } from "../test/bridgeHarness.ts";
+import { receiverOf } from "../state/domainReceivers.ts";
 import * as polledState from "../common/polledState.ts";
 import * as languageNames from "../common/languageNames.ts";
 import * as modelCatalog from "./modelCatalog.ts";
@@ -94,6 +95,63 @@ test("an unanswered start or Apply is released when it times out", async t => {
 // #563: an Apply whose reply was lost kept every other download command blocked. The timeout
 // lets it go even while the polls show its job verifying; the core refuses a start or another
 // Apply that would overlap it (download_busy).
+// #403: the models the user registered under a name, and the answers to registering, removing and
+// using one.
+test("the user's models are kept as the core answers them; a late answer clears the unconfirmed error, not a refusal", async t => {
+    const s = await setup(t);
+    const answer = (endpoint: string, value: unknown) => receiverOf(s.runtime.store, endpoint)?.receive(value, endpoint);
+    assert.equal(s.render().userModels, null, "unknown until the first answer");
+    const one = { models: [{ id: "user:1", name: "Mine", target: "rvc" }] };
+    answer("/get/data/user_models", one);
+    assert.deepEqual(s.render().userModels, one);
+    for (const odd of [{ models: "none" }, {}, null]) {
+        answer("/get/data/user_models", odd);
+        assert.deepEqual(s.render().userModels, one, JSON.stringify(odd));
+    }
+    await s.render().send("/run/register_user_model", { id: "user:2" });
+    s.render().expireUnconfirmed();
+    const two = { models: [...one.models, { id: "user:2", name: "Other", target: "rvc" }] };
+    answer("/run/register_user_model", two);
+    assert.deepEqual([s.render().userModels, s.render().pending, s.render().error], [two, null, null]);
+    // A refusal stays said through the answer to another request.
+    await s.render().send("/run/remove_user_model", { id: "user:1" });
+    s.render().updateError("user_model_invalid", "/run/remove_user_model");
+    answer("/run/apply_user_model", two);
+    assert.deepEqual([s.render().pending, s.render().error], [null, "user_model_invalid"]);
+});
+
+test("a download's late answer clears the unconfirmed error", async t => {
+    const s = await setup(t);
+    await s.render().send("/run/start_model_download", { id: "model" });
+    s.render().expireUnconfirmed();
+    receiverOf(s.runtime.store, "/run/start_model_download")?.receive({ observation_id: "1", jobs: { model: { job_id: "j1", phase: "queued" } } },
+        "/run/start_model_download");
+    assert.deepEqual([s.render().error, s.render().state.jobs.model?.phase], [null, "queued"]);
+});
+
+test("a refused look at the hardware fails the probe with the core's code", async t => {
+    const s = await setup(t);
+    await s.render().send("/run/refresh_model_download_hardware", {});
+    assert.equal(s.render().hardware.phase, "probing");
+    s.render().updateError("hardware_invalid", "/run/refresh_model_download_hardware");
+    assert.deepEqual([s.render().hardware.phase, s.render().hardware.error_code, s.render().error], ["failed", "hardware_invalid", "hardware_invalid"]);
+    // A refusal of another request leaves the hardware as it is.
+    s.render().updateError("download_busy", "/run/start_model_download");
+    assert.equal(s.render().hardware.error_code, "hardware_invalid");
+});
+
+// The send is still on its way when the wait for its answer expires (expireUnconfirmed): the
+// request is released already, and its failure does not say the core is gone.
+test("a send that fails after its wait expired leaves the unconfirmed error", async t => {
+    const sent = deferred<boolean>();
+    const s = await setup(t, () => sent.promise);
+    const sending = s.render().send("/run/start_model_download", { id: "model" });
+    s.render().expireUnconfirmed();
+    sent.resolve(false);
+    await sending;
+    assert.deepEqual([s.render().pending, s.render().error], [null, "request_unconfirmed"]);
+});
+
 test("an unanswered Apply is released when it times out, even while its job is verifying", async t => {
     const s = await setup(t);
     s.render().updateState(downloadState({ observation_id: "1", jobs: { model: { ...request, phase: "ready" } } }));

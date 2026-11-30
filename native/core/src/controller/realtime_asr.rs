@@ -29,6 +29,10 @@ use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
 use crate::config::{Setting, keys};
 
+/// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
+/// (#1516): the energy listener's `phrase_threshold`, 0.3 s.
+const QUIET_SOUND_MS: u32 = 300;
+
 const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
@@ -1296,7 +1300,17 @@ impl Core {
                         Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, &*output))
                     })
                 };
-                Admission { publish, process, admitted }
+                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
+                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
+                // shown and not sent. A final the server did not place has no levels to tell.
+                let quiet = source == Source::Mic
+                    && update.is_final
+                    && !update.levels.is_empty()
+                    && core.as_ref().is_some_and(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
+                        astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
+                    });
+                Admission { publish, process, admitted, quiet }
             })
         };
         let on_error = {

@@ -23,7 +23,7 @@ type MessageContainerProps = MessageLogRow & {
 };
 
 // The realtime outcomes whose row says why the message was not sent.
-const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered"];
+const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered", "quiet"];
 
 // `speaker_names`: the names given to the voices of this row's session (#447). `continues`: the
 // row goes on with the voices of the row above, so who spoke is shown there only (read aloud

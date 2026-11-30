@@ -61,3 +61,22 @@ test("an input that uses the model says so and is not pressed, and a reason to w
     assert.deepEqual(m.items(waiting).map((item: TreeNode) => item.props.disabled), [true, true]);
     assert.equal(nodesIn(m.draw()).filter(node => node.type === "p").length, 0, "nothing to say otherwise");
 });
+
+test("the open menu is the panel the button controls; choosing an input closes it", async context => {
+    const m = await menu(context);
+    const trigger = (tree: unknown) => findIn(tree, node => node.type === kitStandIns.PopoverTrigger, "the popover's trigger").props;
+    const closed = m.draw();
+    assert.deepEqual([closed.type, closed.props.open], [kitStandIns.Popover, false]);
+    assert.deepEqual([trigger(closed)["aria-expanded"], trigger(closed)["aria-controls"], trigger(closed)["aria-haspopup"]], [false, undefined, "false"],
+        "the trigger names no popup it is not");
+    closed.props.onOpenChange(true);
+    const open = m.draw();
+    const panel = findIn(open, node => node.type === kitStandIns.PopoverContent).props.id;
+    assert.equal(open.props.open, true);
+    assert.deepEqual([trigger(open)["aria-expanded"], trigger(open)["aria-controls"]], [true, panel]);
+    assert.ok(panel);
+    m.items(open)[0].props.onClick();
+    assert.deepEqual(m.chosen, ["mic"]);
+    const after = m.draw();
+    assert.deepEqual([after.props.open, trigger(after)["aria-expanded"], trigger(after)["aria-controls"]], [false, false, undefined]);
+});

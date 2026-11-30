@@ -40,13 +40,22 @@ export const weightOfEntry = (id: string): string | null =>
 // its license restricts, acknowledged on its own before anything starts (modelRestrictions.ts).
 // null when the catalog has no such model or is not known yet: the setup then only points to the
 // Translation settings.
-export interface TranslationOffer {
+interface OfferedModel {
     weight: string;
     name: string;
-    entry: SetupEntry | null;
-    switches: boolean;
     restrictions: readonly string[];
 }
+// A model to download, then to select if another one is selected.
+export interface DownloadOffer extends OfferedModel {
+    entry: SetupEntry;
+    switches: boolean;
+}
+// A model on the PC already, where only the choice changes.
+export interface SwitchOffer extends OfferedModel {
+    entry: null;
+    switches: true;
+}
+export type TranslationOffer = DownloadOffer | SwitchOffer;
 export const translationOffer = (catalog: SetupCatalog, selected: unknown, downloaded: readonly string[],
     chosen?: SetupEntry | null): TranslationOffer | null => {
     const weight = chosen ? weightOfEntry(chosen.id) : DEFAULT_TRANSLATION_WEIGHT;
@@ -100,4 +109,17 @@ export const translationNext = ({ job, started, applied, ready, modelReady, swit
     // Asked and not answered yet, or applied and waiting for the model to count as downloaded.
     if (asked) return { kind: "wait" };
     return { kind: "start" };
+};
+
+// What a run of the offer does next (translationNext), a download's start and apply with the model
+// they are for. An offer of a model on the PC already has nothing to download: while the model is
+// not seen on the PC, its run waits.
+export type OfferAction =
+    | { kind: "start"; entry: SetupEntry }
+    | { kind: "apply"; entry: SetupEntry; jobId: string }
+    | Exclude<TranslationAction, { kind: "start" } | { kind: "apply" }>;
+export const offerNext = (offer: TranslationOffer, view: Omit<TranslationRunView, "switches">): OfferAction => {
+    const action = translationNext({ ...view, switches: offer.switches });
+    if (action.kind !== "start" && action.kind !== "apply") return action;
+    return offer.entry ? { ...action, entry: offer.entry } : { kind: "wait" };
 };

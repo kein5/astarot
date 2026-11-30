@@ -51,6 +51,24 @@ test("the recommended model follows the UI language, with English's as the fallb
     assert.equal(recommendedAsr(catalog, "tlh")?.id, "qwen-q8");
     assert.equal(recommendedAsr(null, "ja"), null);
     assert.equal(vadEntry(catalog)?.id, "silero");
+    // The UI language not known yet (i18n?.language): English's.
+    assert.equal(recommendedAsr(catalog, undefined)?.id, "qwen-q8");
+});
+
+test("a recognition model without a profile is never the one recommended", () => {
+    // Test data: a catalog row that says nothing about the languages it suits (profile is optional).
+    const bare = unchecked<SetupEntry>({ id: "bare", target: "asr", name: "bare", total_bytes: 5, speech: { name: "bare", detects: true } });
+    const withBare = unchecked<NonNullable<SetupCatalog>>({ models: [bare, ...(catalog.models ?? [])] });
+    assert.equal(recommendedAsr(withBare, "en")?.id, "qwen-q8");
+    assert.equal(recommendedAsr(unchecked<NonNullable<SetupCatalog>>({ models: [bare] }), "en"), null);
+    // Nor Listening's own: it tells the language, but is recommended for none.
+    const reazon = (catalog.models ?? [])[2];
+    assert.equal(recommendedListening(unchecked<NonNullable<SetupCatalog>>({ models: [bare, reazon] }), reazon), null);
+});
+
+test("no plan yet means nothing to download and no size", () => {
+    // setupPlan is null until the catalog and the saved paths have arrived.
+    assert.deepEqual([planModels(null), onPcModels(null), planBytes(null)], [[], [], 0]);
 });
 
 test("the plan keeps paths the user set and lists what it downloads", () => {
@@ -105,6 +123,9 @@ test("a download that fails or is cancelled stops the run at its step, and a new
     assert.equal(stepState(steps(), 0, failed, 0), "failed");
     const cancelled = view({ started: { "reazon-q8": null }, jobs: { "reazon-q8": { job_id: "j1", phase: "cancelled" } } });
     assert.deepEqual(nextAction(steps(), cancelled), { kind: "failed", step: 0, code: "cancelled" });
+    // A failure the core gave no code for.
+    const uncoded = view({ started: { "reazon-q8": null }, jobs: { "reazon-q8": { job_id: "j1", phase: "failed" } } });
+    assert.deepEqual(nextAction(steps(), uncoded), { kind: "failed", step: 0, code: "download_failed" });
     // "やり直す": a new run with nothing asked yet starts the same model again.
     assert.deepEqual(nextAction(steps(), view({ jobs: failed.jobs })), { kind: "start", entry: entryAt(0) });
     // A model already verified by an earlier run is applied without downloading again.
