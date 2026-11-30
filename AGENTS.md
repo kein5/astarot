@@ -11,7 +11,8 @@ This document is the starting point for work. For details, read the authoritativ
 - Within the purpose and scope of the request, you may decide on your own which design changes and refactoring are needed and carry them out. The project does not forbid changes to particular files or modules, and does not make approval in advance mandatory.
 - This permission does not extend to features the request did not ask for, a complete rebuild or external actions. Keep to the user's instructions, the policies on publishing, sending and distributing, and the license terms.
 - Before you start, check the branch, HEAD and uncommitted changes. Do not delete or revert changes you did not make.
-- When a document and the implementation disagree, do not decide mechanically that one of them is right. Find out whether the description is only out of date or the implementation breaks a policy it should follow. If you cannot decide, report it as unresolved.
+- When a repository's documentation and its existing code disagree, follow the conventions used in the existing code, and in your final reply point out each inconsistency you found between the documentation and the code.
+- Treat a policy differently from a convention. When the implementation seems to break a policy (for example one under "Important existing boundaries" or in an ADR), do not decide mechanically which of the two is right. Find out whether the description is only out of date or the implementation breaks the policy. If you cannot decide, report it as unresolved.
 - `docs/voice-stack/` still holds many dated verification records and proposals. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) refer to the state at the time of writing. Read these documents as distinct from the policies that have been adopted.
 
 ## What to read for each kind of change
@@ -160,7 +161,8 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 - 依頼の目的と範囲に沿って、必要な設計変更やリファクタリングは自分で判断して進めてよい。特定のファイルやモジュールを変更禁止にしたり、事前承認を必須にしたりはしていない。
 - ただし、依頼にない機能追加や全面的な作り直し、外部への操作まで許されているわけではない。ユーザーの指示、公開・送信・配布の方針、ライセンスの条件は守る。
 - 作業を始める前に、ブランチ、HEAD、未コミットの差分を確認する。自分が作っていない変更は消したり戻したりしない。
-- 文書と実装が食い違っていたら、どちらかを機械的に正しいと決めない。説明が古いだけなのか、実装が守るべき方針を破っているのかを確かめる。判断できないときは未決として報告する。
+- リポジトリのドキュメントと既存のコードが食い違っているときは、既存のコードの書き方に合わせる。最後の返事で、見つけたドキュメントとコードの食い違いをすべて挙げる。
+- 方針は書き方と分けて扱う。実装が方針（「既存の重要な境界」や ADR にあるものなど）を破っているように見えるときは、どちらかを機械的に正しいと決めない。説明が古いだけなのか、実装が方針を破っているのかを確かめる。判断できないときは未決として報告する。
 - `docs/voice-stack/` には、日付付きの検証記録や提案が多く残っている。「未公開」「次工程」「今回」などの言葉は、書いた時点の状態を指す。採用済みの方針と区別して読む。
 
 ## 変更の対象ごとに読む資料
