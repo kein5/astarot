@@ -279,7 +279,11 @@ npm run test:watch       # watch for changes and rerun
 npm run test:coverage    # coverage (HTML and json-summary in build/coverage/ui)
 ```
 
-- Coverage counts the source in `src-ui` minus the tests, the test infrastructure, type declarations and styles (`.css.ts`) (`coverage` in `vitest.config.js`). Styles are also left out of mutation testing.
+- Coverage counts the source in `src-ui` minus the files that no unit test is for (`coverage.exclude` in `vitest.config.js`). Mutation testing leaves the same files out (`mutator.config.mjs`); when you add a file to one list, add it to the other.
+  - The tests, the test infrastructure (`src-ui/logics/test/`), the test data (`src-ui/logics/_test_data.ts`) and type declarations.
+  - Styles (`.css.ts`), and the style functions that only `.css.ts` files call (`src-ui/views/common_css/mixins.ts`). They run once, in the build; the tests read the class names.
+  - Pages that are looked at, not tested: the component catalog (`src-ui/views/kit_catalog/`, Storybook's stories) and the kit's sample page (`src-ui/views/kit_lab/`, for `kit-lab.html`, which opens on the development server only).
+  - Icon components that take no decision: a fixed SVG drawing that passes its props on, like the `.svg` images (`src-ui/views/vr/VrLauncherIcons.tsx`). A component that decides what it draws is counted, such as `VrHandIcon.tsx`, which mirrors the right hand.
 - Assertions use `node:assert/strict`. Import `test` and `vi` from `vitest`.
 - Register cleanup with `context.onTestFinished(fn)`. `src-ui/logics/test/vitestSetup.ts` calls the callbacks in the order they were registered, as node:test's `after` does (Vitest's default is the reverse order).
 - Fake clocks use `vi.useFakeTimers({ toFake: [...] })` and `vi.advanceTimersByTime(ms)`. Real time comes back when the test ends. `vi.spyOn` is undone before the next test (`restoreMocks`).
@@ -342,7 +346,7 @@ npm run test:mutation -- --reporter agent > build/mutants.json         # list of
 npx mutator accept <key> --reason "<why it was judged equivalent>"     # record an equivalent mutant
 ```
 
-The targets are listed in `mutator.config.mjs`: `.ts` and `.tsx` in `src-ui/logics` and `src-ui/views`, excluding styles (`.css.ts`), type declarations, and the tests and their infrastructure. mutator inserts mutations during Vite's transform. Besides the source that the tests import, the hooks, bridges and components loaded through `loadModule` (`hookHarness.ts`) or `loadBridgeRoutes` (`bridgeHarness.ts`) also go through Vite, so they can be targets too. Mutations in source that no test runs count as NoCoverage and are included in the score.
+The targets are listed in `mutator.config.mjs`: `.ts` and `.tsx` in `src-ui/logics` and `src-ui/views`, excluding the files that coverage leaves out (`coverage.exclude` in `vitest.config.js`, listed under "UI tests (Vitest)"). mutator inserts mutations during Vite's transform. Besides the source that the tests import, the hooks, bridges and components loaded through `loadModule` (`hookHarness.ts`) or `loadBridgeRoutes` (`bridgeHarness.ts`) also go through Vite, so they can be targets too. Mutations in source that no test runs count as NoCoverage and are included in the score.
 
 How to read the results:
 
@@ -893,7 +897,11 @@ npm run test:watch       # 変更を監視して実行する
 npm run test:coverage    # カバレッジ（build/coverage/ui に HTML と json-summary）
 ```
 
-- カバレッジが数えるのは、`src-ui` のソースから、試験、試験の基盤、型の宣言、スタイル（`.css.ts`）を除いたものです（`vitest.config.js` の `coverage`）。スタイルは、ミューテーションテストの対象からも外しています。
+- カバレッジが数えるのは、`src-ui` のソースから、単体の試験の対象でないファイルを除いたものです（`vitest.config.js` の `coverage.exclude`）。ミューテーションテストも同じファイルを除きます（`mutator.config.mjs`）。片方の一覧にファイルを足すときは、もう片方にも足します。
+  - 試験、試験の基盤（`src-ui/logics/test/`）、試験用のデータ（`src-ui/logics/_test_data.ts`）、型の宣言。
+  - スタイル（`.css.ts`）と、`.css.ts` だけが呼ぶスタイルの関数（`src-ui/views/common_css/mixins.ts`）。ビルドのときに一度だけ動き、試験はクラス名を読みます。
+  - 試験でなく目で確かめるページ。部品カタログ（`src-ui/views/kit_catalog/`、Storybook の stories）と、kit の見本のページ（`src-ui/views/kit_lab/`。`kit-lab.html` は開発サーバーでだけ開きます）です。
+  - 判断を持たないアイコンの部品。決まった SVG を描き、props を渡すだけのもので、`.svg` の画像と同じ扱いです（`src-ui/views/vr/VrLauncherIcons.tsx`）。描くものを自分で決める部品は数えます。たとえば `VrHandIcon.tsx` は右手を左右反転します。
 - アサーションは `node:assert/strict` を使います。`test` と `vi` は `vitest` から import します。
 - 後片付けは `context.onTestFinished(fn)` で登録します。`src-ui/logics/test/vitestSetup.ts` が、node:test の `after` と同じく登録した順に呼びます（Vitest の既定は逆順）。
 - 時計の偽装は `vi.useFakeTimers({ toFake: [...] })` と `vi.advanceTimersByTime(ms)` です。テストが終わると実時間に戻ります。`vi.spyOn` は次のテストの前に元に戻ります（`restoreMocks`）。
@@ -956,7 +964,7 @@ npm run test:mutation -- --reporter agent > build/mutants.json         # 未検�
 npx mutator accept <キー> --reason "<等価と判断した理由>"               # 等価なミュータントを記録する
 ```
 
-対象は `mutator.config.mjs` に書いてあります。`src-ui/logics` と `src-ui/views` の `.ts` と `.tsx` で、スタイル（`.css.ts`）、型の宣言、試験とその基盤は除きます。mutator は Vite の変換の中で変異を入れます。試験が import するソースに加え、`loadModule`（`hookHarness.ts`）や `loadBridgeRoutes`（`bridgeHarness.ts`）で読むフック、橋渡し、部品も Vite を通るので、対象にできます。どの試験も実行しないソースの変異は NoCoverage として数え、スコアに入れます。
+対象は `mutator.config.mjs` に書いてあります。`src-ui/logics` と `src-ui/views` の `.ts` と `.tsx` で、カバレッジが除くファイル（`vitest.config.js` の `coverage.exclude`。「UIの試験（Vitest）」に一覧があります）は除きます。mutator は Vite の変換の中で変異を入れます。試験が import するソースに加え、`loadModule`（`hookHarness.ts`）や `loadBridgeRoutes`（`bridgeHarness.ts`）で読むフック、橋渡し、部品も Vite を通るので、対象にできます。どの試験も実行しないソースの変異は NoCoverage として数え、スコアに入れます。
 
 結果の読み方:
 
