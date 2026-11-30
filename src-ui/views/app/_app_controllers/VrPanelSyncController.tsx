@@ -15,7 +15,7 @@ import { isLanguageMutation, rejectLanguageMutation } from "../../../logics/main
 import { failureRun, windowFailureKey } from "../../../logics/common/windowFailures.ts";
 import type { FailureRun } from "../../../logics/common/windowFailures.ts";
 import { vrCustomTranslationModelNamesAtom } from "../../../logics/translation/translationCatalogState.ts";
-import type { LanguageMutationRequest } from "../../../logics/main/languageMutationCoordinator.ts";
+import { vrPanelRequest } from "../../../logics/ipc/codecs/index.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings.ts";
 import { closeSettingsWindow, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
 import { runVrVoiceAction } from "../../../logics/voice/useVoiceControls.ts";
@@ -42,15 +42,6 @@ const WINDOW_REQUEST_PATHS = [
     "/run/vr_panel_layout_rendered",
     "/run/vr_panel_tooltip",
 ];
-
-// A backend request that the VR panel asks this window to send (ipcClient.ts in the VR panel's
-// window). The path is checked against the relay list before anything is sent; the
-// value and the language request are declared as the panel sends them.
-interface VrPanelStdoutRequest {
-    path: unknown;
-    value?: unknown;
-    languageRequest?: LanguageMutationRequest;
-}
 
 // An atom of the registry with its name without "Atom_".
 type NamedAtom = readonly [string, Atom<unknown>];
@@ -162,8 +153,16 @@ export const VrPanelSyncController = () => {
     // The VR panel's events are heard only while it is on, by the latest render's handlers.
     const listening = { enabled: is_vr_panel_enabled };
     useTauriListener("vr-panel-ready", () => emitState(atomEntries(), true), listening);
-    useTauriListener<VrPanelStdoutRequest>("vr-panel-stdout", ({ payload }) => {
-        const { path, value, languageRequest } = payload;
+    // A backend request that the VR panel asks this window to send (ipcClient.ts in the VR panel's
+    // window), taken only in its shape (logics/ipc/codecs/vrPanel.ts); its path is checked against
+    // the relay list before anything is sent, and its value is the core's to check.
+    useTauriListener<unknown>("vr-panel-stdout", ({ payload }) => {
+        const request = vrPanelRequest.decode(payload);
+        if (!request.ok) {
+            console.warn("[vr-panel] a request of another shape from the VR panel was not sent:", request.error);
+            return;
+        }
+        const { path, value, languageRequest } = request.value;
         if (!isRelayAllowed(path)) {
             console.warn("[vr-panel] blocked request from the VR panel:", path);
             rejectLanguageMutation(languageRequest, "blocked");

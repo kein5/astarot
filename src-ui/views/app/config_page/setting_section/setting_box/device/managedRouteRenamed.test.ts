@@ -52,7 +52,7 @@ test("the route's close, mute and unmute are the kit's plain buttons and send th
             "../_components/lead/Lead": { Lead: "lead" },
             "../_components/form_row/FormRow": { FormRow: "row" },
             "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
-            "../../../../../../logics/voice/voiceErrorText.ts": { voiceErrorText: () => "" },
+            "../../../../../../logics/errors/errorText.ts": { voiceErrorText: () => "" },
         });
         const tree = runtime.render(VoiceRouteControls);
         const buttons = nodesIn(tree).filter(node => node.type === kitStandIns.Button);
@@ -129,7 +129,7 @@ test("the route is chosen with the kit's Select, which offers the managed route 
             "../_components/lead/Lead": { Lead: "lead" },
             "../_components/form_row/FormRow": { FormRow: "row" },
             "../_components/page_pointer/PagePointer": { PageLinkButton: "link" },
-            "../../../../../../logics/voice/voiceErrorText.ts": { voiceErrorText: () => "" },
+            "../../../../../../logics/errors/errorText.ts": { voiceErrorText: () => "" },
         });
         const tree = runtime.render(VoiceRouteSettings, {});
         const select = nodesIn(tree).find(node => node.type === kitStandIns.Select);

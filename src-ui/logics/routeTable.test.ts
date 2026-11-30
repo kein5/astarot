@@ -181,14 +181,15 @@ test("the answers of the start, the version, the LLM servers and the VR panel be
 
 test("the flow panel's map and the GPUs' memory are kept, and an unchanged one is not set again", async () => {
     const s = await loadBridgeRoutes();
-    const flow = { voice: { on: true }, chat: { on: false } };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const flow = coreAnswerOf("/get/data/io_flow") as { voice: unknown };
     s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: flow });
     const kept = s.runtime.store.get(s.stores.Atom_IoFlow);
     assert.deepEqual(kept, { state: "ok", data: flow });
-    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: { ...flow } });
+    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: structuredClone(flow) });
     assert.equal(s.runtime.store.get(s.stores.Atom_IoFlow), kept);
     // A map without both lanes is not one.
-    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: { voice: { on: false } } });
+    s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: { voice: flow.voice } });
     assert.equal(s.runtime.store.get(s.stores.Atom_IoFlow), kept);
 
     const gpu = { name: "Test GPU", total: 8 * 1024 ** 3, used: 3 * 1024 ** 3, app: { speech: 1024 ** 3, conversion: 0, other: 0 }, app_shared: 0 };
@@ -239,7 +240,7 @@ test("a filtered word is a system row of the log, and a stopped core leaves the 
 
 test("the main page's answers become its state", async () => {
     const s = await loadBridgeRoutes();
-    const languages = { 1: { 1: { language: "Japanese", country: "Japan", enable: true } } };
+    const languages = coreAnswerOf("/get/data/selected_your_languages");
     const cases: [string, unknown, Atom<{ data: unknown }>, unknown][] = [
         ["/set/enable/translation", true, s.stores.SWITCH_STATES.translation.atomInstance, true],
         ["/set/disable/translation", false, s.stores.SWITCH_STATES.translation.atomInstance, false],
@@ -261,7 +262,7 @@ test("the main page's answers become its state", async () => {
         assert.deepEqual(s.runtime.store.get(target), { state: "ok", data: expected }, endpoint);
     }
     // A swap answers both sides at once.
-    const swapped = { your: { 1: { 1: { language: "English", country: "US", enable: true } } }, target: languages };
+    const swapped = coreAnswerOf("/run/swap_your_language_and_target_language") as { your: unknown; target: unknown };
     s.receiveRoutes({ endpoint: "/run/swap_your_language_and_target_language", status: 200, result: swapped });
     assert.deepEqual([s.runtime.store.get(s.stores.Atom_SelectedYourLanguages).data, s.runtime.store.get(s.stores.Atom_SelectedTargetLanguages).data],
         [swapped.your, swapped.target]);

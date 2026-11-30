@@ -289,6 +289,9 @@ npm run test:coverage    # coverage (HTML and json-summary in build/coverage/ui)
   - Styles (`.css.ts`), and the style functions that only `.css.ts` files call (`src-ui/views/common_css/mixins.ts`). They run once, in the build; the tests read the class names.
   - Pages that are looked at, not tested: the component catalog (`src-ui/views/kit_catalog/`, Storybook's stories) and the kit's sample page (`src-ui/views/kit_lab/`, for `kit-lab.html`, which opens on the development server only).
   - Icon components that take no decision: a fixed SVG drawing that passes its props on, like the `.svg` images (`src-ui/views/vr/VrLauncherIcons.tsx`). A component that decides what it draws is counted, such as `VrHandIcon.tsx`, which mirrors the right hand.
+- A branch that the app never takes is left out with a `/* v8 ignore next -- <why> */` comment just above the statement, with the reason in the comment (decided 2026-11-30). This is for two kinds only: a check that a type from outside the UI asks for (a ref or `querySelector` that may be `null`) where the element is always there, and a branch that only React's StrictMode reaches in development. A defence that the UI's own types allow is not left out: make the type match the values and remove it. Search for `v8 ignore` to review them.
+  - For an `if` whose body runs but whose missing `else` never happens, write `/* v8 ignore else -- <why> */` above it instead: only the missing `else` is left out, and the body stays counted.
+  - Put the comment before a whole statement, such as an `if` guard. The TypeScript transform (oxc) drops a comment inside an expression, so a comment before a `??` or `?:` arm has no effect.
 - Assertions use `node:assert/strict`. Import `test` and `vi` from `vitest`.
 - Register cleanup with `context.onTestFinished(fn)`. `src-ui/logics/test/vitestSetup.ts` calls the callbacks in the order they were registered, as node:test's `after` does (Vitest's default is the reverse order).
 - Fake clocks use `vi.useFakeTimers({ toFake: [...] })` and `vi.advanceTimersByTime(ms)`. Real time comes back when the test ends. `vi.spyOn` is undone before the next test (`restoreMocks`).
@@ -919,6 +922,9 @@ npm run test:coverage    # カバレッジ（build/coverage/ui に HTML と json
   - スタイル（`.css.ts`）と、`.css.ts` だけが呼ぶスタイルの関数（`src-ui/views/common_css/mixins.ts`）。ビルドのときに一度だけ動き、試験はクラス名を読みます。
   - 試験でなく目で確かめるページ。部品カタログ（`src-ui/views/kit_catalog/`、Storybook の stories）と、kit の見本のページ（`src-ui/views/kit_lab/`。`kit-lab.html` は開発サーバーでだけ開きます）です。
   - 判断を持たないアイコンの部品。決まった SVG を描き、props を渡すだけのもので、`.svg` の画像と同じ扱いです（`src-ui/views/vr/VrLauncherIcons.tsx`）。描くものを自分で決める部品は数えます。たとえば `VrHandIcon.tsx` は右手を左右反転します。
+- アプリが通らない分岐は、その文のすぐ上に `/* v8 ignore next -- <理由> */` を書いて外し、理由をコメントに書きます（2026-11-30 の決定）。対象は2種類だけです。1つは、UI の外の型が求める確かめで、要素が必ずあるもの（`null` になりうる ref や `querySelector`）です。もう1つは、開発時の React の StrictMode だけが通る分岐です。UI 自身の型が許している防御は外さず、型を値に合わせて消します。見直すときは `v8 ignore` で探します。
+  - 中身は実行されるが、書かれていない `else` に当たる道を通らない `if` には、代わりにその上に `/* v8 ignore else -- <理由> */` を書きます。外れるのは書かれていない `else` だけで、中身は数えたままです。
+  - コメントは `if` の確かめなど、文の全体の前に置きます。TypeScript の変換（oxc）は式の中のコメントを消すので、`??` や `?:` の腕の前に書いても効きません。
 - アサーションは `node:assert/strict` を使います。`test` と `vi` は `vitest` から import します。
 - 後片付けは `context.onTestFinished(fn)` で登録します。`src-ui/logics/test/vitestSetup.ts` が、node:test の `after` と同じく登録した順に呼びます（Vitest の既定は逆順）。
 - 時計の偽装は `vi.useFakeTimers({ toFake: [...] })` と `vi.advanceTimersByTime(ms)` です。テストが終わると実時間に戻ります。`vi.spyOn` は次のテストの前に元に戻ります（`restoreMocks`）。

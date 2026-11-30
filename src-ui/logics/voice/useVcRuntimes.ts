@@ -25,7 +25,8 @@ export interface VcRuntimeEntry {
 
 // /get/data/vc_runtime_catalog.
 export interface VcRuntimeCatalog {
-    readonly runtimes?: readonly VcRuntimeEntry[];
+    readonly roles: { readonly onnx_cuda: string; readonly onnx_directml: string; readonly translation_llm: string };
+    readonly runtimes: readonly VcRuntimeEntry[];
     readonly [key: string]: unknown;
 }
 
