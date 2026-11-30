@@ -107,9 +107,9 @@ export const useMainFunction = () => {
             if (!windowContext.is_vr_panel && (!sessionRegistry.backend_subprocess || sessionRegistry.backend_stopped)) return;
             pendingFn();
             if (to_enable) {
-                sendCommand(`/set/enable/${endpointName}`, intent);
+                void sendCommand(`/set/enable/${endpointName}`, intent);
             } else {
-                sendCommand(`/set/disable/${endpointName}`, intent);
+                void sendCommand(`/set/disable/${endpointName}`, intent);
             }
         };
         const toggleFn = () => {
@@ -153,7 +153,7 @@ export const useMainFunction = () => {
             await windowToChange().setAlwaysOnTop(is_foreground_enabled);
             updateForegroundStatus(is_foreground_enabled);
             // The window is already changed; the sidecar only remembers it for the next start.
-            sendCommand(is_foreground_enabled ? "/set/enable/foreground" : "/set/disable/foreground");
+            void sendCommand(is_foreground_enabled ? "/set/enable/foreground" : "/set/disable/foreground");
         } catch (e) {
             updateForegroundStatus(currentForegroundStatus.data);
             console.error(e);

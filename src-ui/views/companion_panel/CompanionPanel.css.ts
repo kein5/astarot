@@ -35,6 +35,18 @@ export const dot = style({
 
 globalStyle(`${state}[data-state="active"] ${dot}`, { background: fallbackVar(vars.primary_400_color, "#a47af5") });
 
+// The top bar's Stop speech and Mute, side by side at the top (#1521).
+export const voice = style({ display: "flex", gap: ".6rem" });
+
+export const voiceButton = style({ flex: "1 1 0", minWidth: 0, gap: ".6rem" });
+
+// While muted, beside Mute's name, as the top bar has it.
+export const mutedBadge = style({
+    padding: ".1rem .6rem", borderRadius: ".4rem", fontSize: "1.2rem",
+    color: fallbackVar(vars.dark_1000_color, "#12081a"),
+    background: fallbackVar(vars.vox_state_warning, "#d4a162"),
+});
+
 // The switches and the saved phrases under them. The window is sized to hold the six switches; the
 // phrases (#445), or a font that needs more room, make this part scroll, and the buttons below stay
 // in sight.

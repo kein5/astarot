@@ -1,5 +1,5 @@
 import * as styles from "./SidebarSection.css.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ReactElement } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
@@ -24,6 +24,7 @@ import ChatTranscribeSvg from "@images/chat_transcribe.svg?react";
 import DocumentScannerSvg from "@images/mui_document_scanner.svg?react";
 import TalkAiSvg from "@images/talk_ai.svg?react";
 import SendMessageSvg from "@images/send_message.svg?react";
+import ArrowDownSvg from "@images/narrow_arrow_down.svg?react";
 
 import vrct_vox_icon from "@images/brand/icon-small.svg";
 
@@ -31,7 +32,8 @@ import { VersionLabel } from "../version_label/VersionLabel";
 import { splitFeatureLabel } from "../../../../logics/common/featureLabel.ts";
 import { isTabAvailable, visibleMenuGroups } from "../../../../logics/configs/settingsMenu.ts";
 import { isExperimentalFeatureEnabled } from "../../../../logics/configs/experimentalFeatures.ts";
-import { isTabShown, pickedPresets } from "../../../../logics/configs/usagePresets.ts";
+import { TUCKED_TABS, isTabShown, isTabTucked, pickedPresets } from "../../../../logics/configs/usagePresets.ts";
+import { surfacedPages } from "../../../../logics/configs/presetSurfaces.ts";
 import { UsagePresetSelector } from "./usage_presets/UsagePresetSelector.tsx";
 import type { SettingsMenuGroup } from "../../../../logics/configs/settingsMenu.ts";
 import { isSettingsPageId, type SettingsPageId } from "../../../../logics/catalog/index.ts";
@@ -72,7 +74,15 @@ export const SidebarSection = () => {
     // settingsMenu.ts, FEATURE_TABS, none now).
     const { data: features, state: featuresState } = useSettingValue("ExperimentalFeatures");
     const available = (tab: string) => isTabAvailable(tab, id => isExperimentalFeatureEnabled(features, id));
-    const groups = visibleMenuGroups(tab => available(tab) && isTabShown(picked, tab, tab === currentSelectedConfigTabId.data));
+    // Under specific purposes, Advanced and Experimental are behind 「ほかのページ」 at the menu's foot
+    // (#1570, ★4); one that holds a setting the user turned on or changed stays in the menu. Shown
+    // or not, it is not saved and changes no setting.
+    const surfaced = useSurfacedPages();
+    const [showMorePages, setShowMorePages] = useState(false);
+    const kept = (tab: string) => tab === currentSelectedConfigTabId.data || surfaced.includes(tab);
+    const groups = visibleMenuGroups(tab => available(tab)
+        && isTabShown(picked, tab, kept(tab) || (showMorePages && isTabTucked(picked, tab))));
+    const tuckedCount = TUCKED_TABS.filter(tab => available(tab) && isTabTucked(picked, tab) && !kept(tab)).length;
     // The page open now went away with its feature: the menu opens the page with the feature's switch.
     const gone = featuresState === "ok" && typeof currentSelectedConfigTabId.data === "string" && !available(currentSelectedConfigTabId.data);
     useEffect(() => { if (gone) updateSelectedConfigTabId("experimental_features"); }, [gone]);
@@ -93,11 +103,53 @@ export const SidebarSection = () => {
                         {groups.map(group => (
                             <TabGroup key={group.id} group={group} isSmall={currentIsBreakPoint.data} isHovered={isHovered} />
                         ))}
+                        {tuckedCount > 0 && (
+                            <MorePagesButton count={tuckedCount} expanded={showMorePages} isCompact={isCompact}
+                                onToggle={() => setShowMorePages(value => !value)} />
+                        )}
                     </nav>
                 </div>
                 <VersionLabel isCompact={isCompact} />
             </div>
         </div>
+    );
+};
+
+// The pages behind 「ほかのページ」 that hold a setting the user turned on or changed (presetSurfaces.ts).
+const useSurfacedPages = (): string[] => {
+    const websocket = useSettingValue("EnableWebsocket").data;
+    const obsBrowserSource = useSettingValue("EnableObsBrowserSource").data;
+    const autoExportLogs = useSettingValue("EnableAutoExportMessageLogs").data;
+    const oscIpAddress = useSettingValue("OscIpAddress").data;
+    const oscPort = useSettingValue("OscPort").data;
+    const oscQuery = useSettingValue("EnableOscQuery").data;
+    const rvcBlockMs = useSettingValue("RvcBlockMs").data;
+    const experimentalFeatures = useSettingValue("ExperimentalFeatures").data;
+    const vrPanel = useSettingValue("IsEnabledOverlayVrPanel").data;
+    return surfacedPages({ websocket, obsBrowserSource, autoExportLogs, oscIpAddress, oscPort, oscQuery, rvcBlockMs, experimentalFeatures, vrPanel });
+};
+
+// Shows or hides the pages the purposes picked leave behind it (Advanced and Experimental, ★4): a
+// quiet row at the menu's foot, shaped like a page's row so that the icon rail keeps its column.
+// The pages it shows come in their own group, in the menu's order. What it does is its tooltip and
+// its accessible description; the icon rail has no tooltip, as for the uses (D-21), since the rail
+// widens as soon as the pointer or the focus reaches it.
+export const MorePagesButton = ({ count, expanded, isCompact, onToggle }: { count: number; expanded: boolean; isCompact: boolean; onToggle: () => void }) => {
+    const { t } = useI18n();
+    const label = expanded ? t("config_page.more_pages_hide") : t("config_page.more_pages", { number: count });
+    const hint = t("config_page.more_pages_hint");
+    const hintId = useId();
+    return (
+        <Tooltip bare placement="right" title={isCompact ? undefined : hint}>
+            <button type="button" className={styles.more_pages} aria-expanded={expanded}
+                aria-label={label} aria-describedby={hintId} data-more-pages onClick={onToggle}>
+                <span className={styles.tab_icon_wrapper} aria-hidden="true">
+                    <ArrowDownSvg className={clsx(styles.more_pages_svg, { [styles.is_open]: expanded })} />
+                </span>
+                <span className={clsx(styles.tab_text, styles.more_pages_text, { [styles.hide]: isCompact })} aria-hidden="true">{label}</span>
+                <span id={hintId} hidden>{hint}</span>
+            </button>
+        </Tooltip>
     );
 };
 

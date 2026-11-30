@@ -98,7 +98,7 @@ export const VrApp = () => {
     // 起動時はランチャーだけを出す (ログは必要なときにランチャーから開く)
     const [windows, setWindows] = useState<VrWindows>({ log: false, popup: null });
     useEffect(() => {
-        sendCommand("/run/vr_panel_windows", { log: windows.log, popup: windows.popup !== null });
+        void sendCommand("/run/vr_panel_windows", { log: windows.log, popup: windows.popup !== null });
     }, [windows.log, windows.popup]);
 
     // VR設定ウィンドウを開いている間は、デスクトップで設定を開いたのと同じ扱いにする

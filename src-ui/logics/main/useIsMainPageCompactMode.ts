@@ -53,9 +53,9 @@ export const useIsMainPageCompactMode = () => {
             return;
         }
         if (currentIsMainPageCompactMode.data) {
-            sendCommand("/set/disable/main_window_sidebar_compact_mode");
+            void sendCommand("/set/disable/main_window_sidebar_compact_mode");
         } else {
-            sendCommand("/set/enable/main_window_sidebar_compact_mode");
+            void sendCommand("/set/enable/main_window_sidebar_compact_mode");
         }
     };
 
