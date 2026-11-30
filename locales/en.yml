@@ -111,9 +111,10 @@ voice:
     # What the user does, in view; how the microphone is prepared, as its hint (#614).
     managed_lead: "Select ASTAROT Managed Virtual Microphone in VRChat, then press \"Unmute\"."
     managed_details: "Saving automatically prepares the virtual microphone on Linux with PipeWire and systemd. It stays available when ASTAROT closes."
-    mute_scope_managed: "Mute applies to TTS and VC sent through this managed microphone."
-    mute_scope_external: "Mute applies to ASTAROT text-to-speech only."
-    mute_scope_device: "Mute applies to TTS and to the voice sent to the selected output device."
+    # Talk AI's answer played into the virtual microphone goes quiet with Mute too (PR #1497 ★5, #1499).
+    mute_scope_managed: "Mute applies to TTS and VC sent through this managed microphone, and to Talk AI's answer played into it."
+    mute_scope_external: "Mute applies to ASTAROT text-to-speech and to Talk AI's answer played into the virtual microphone."
+    mute_scope_device: "Mute applies to TTS, to Talk AI's answer played into the virtual microphone and to the voice sent to the selected output device."
     mute: "Mute now"
     resume: "Unmute"
     gate_pending: "Waiting for mute state confirmation…"
@@ -206,7 +207,6 @@ common_error:
         caption_overlay_no_monitor: "No monitor was found to show the desktop captions on. Check that a display is connected, then turn desktop captions off and on again."
         caption_overlay_unsupported: "Desktop captions cannot be shown on this desktop."
         vr_panel_open_failed: "The VR panel window could not be opened. Turn the VR panel off and on again in Settings."
-        vr_panel_surface_unavailable: "The VR panel could not prepare its drawing area. Restart ASTAROT, then turn the VR panel on again."
     request_404: "This operation is not available. Restart ASTAROT and try again."
     request_423: "The operation could not run because another one was still in progress. Wait for it to finish, then try again."
     request_send_failed: "The request could not be sent. Check the displayed value and try again. If this continues, restart ASTAROT."
@@ -260,12 +260,11 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "The Talk AI setting was not accepted. The server address must be a ws:// or wss:// address on your PC or in your LAN."
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "The selected speech recognition engine could not start. Check the engine settings, then turn transcription on again."
-    WEIGHT_DOWNLOAD_CONSENT_REQUIRED: "{{model}} was not downloaded. Review its license and size in Settings > Translation or Speech recognition (ASR) and agree before downloading. If the model version changed, review it again."
     OVERLAY_RUNTIME_FAILED: "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then turn the overlay on again."
-    OVERLAY_VR_PANEL_UNSUPPORTED: "The VR UI is not available in this environment. Subtitle overlays are not affected."
+    OVERLAY_VR_PANEL_UNSUPPORTED: "The VR UI is not available in this environment. Caption overlays are not affected."
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "Starting with SteamVR can be changed only while SteamVR is running."
     STEAMVR_AUTO_LAUNCH_FAILED: "SteamVR did not accept the change. The switch shows the setting SteamVR has now."
-    OVERLAY_FONT_NOT_FOUND: "That font is not installed on your PC. The subtitles keep the font they had."
+    OVERLAY_FONT_NOT_FOUND: "That font is not installed on your PC. The captions keep the font they had."
     MESSAGE_OUTPUT_FAILED: "The message could not be sent to {{output}}. It was sent to the other outputs. If you resend it, those outputs may receive it twice."
     TRANSLATION_VRAM_ENABLE: "Not enough GPU memory to start AI translation. Choose CPU as the device under Settings → Translation, or close other GPU apps."
     TRANSLATION_VRAM_CHAT: "Not enough GPU memory to translate your typed message. Choose CPU as the device under Settings → Translation, or close other GPU apps."
@@ -446,6 +445,8 @@ main_page:
         all: "All"
         sent: "Sent"
         sent_vrchat_off: "Not sent to VRChat (off in settings)"
+        # A message that left while no VRChat with OSC enabled was found on the PC (#1515): nothing received it.
+        sent_vrchat_not_found: "VRChat not found"
         sending: "Sending…"
         send_unconfirmed: "Send unconfirmed"
         not_sent: "Not sent"
@@ -547,6 +548,11 @@ config_page:
             type_template_low: "{{type_name}} (lower accuracy, faster processing)"
             type_template_high: "{{type_name}} (higher accuracy, slower processing)"
             after_restart: "{{device}} (after a restart)"
+        # A change that applies once ASTAROT starts again (#1533): its tag, the offer, and a refusal.
+        restart_offer:
+            badge: "Restart needed"
+            restart_now: "Restart now"
+            failed: "ASTAROT could not restart. Quit it from the tray icon and start it again."
         warning_labels:
             unable_to_use_osc_query: "OSC reception or OSCQuery advertisement is not ready. Check the local OSC settings."
             unable_to_use_osc_query_remote: "Not available while messages go to another machine. VRChat's mute state can be checked only when VRChat runs on the same PC."
@@ -567,28 +573,46 @@ config_page:
         hotkeys_one: "{{count}} has a key"
         hotkeys_other: "{{count}} have a key"
     # The usage presets at the top of the settings menu (src-ui/logics/configs/usagePresets.ts, #554).
-    # The names are provisional until users have tried them (Q-14).
+    # Reviewed in #1569 to #1574 (docs/design/information-architecture/usage-presets-review-2026-11-30.md).
     usage_presets:
         title: "Used for"
         button_label: "Used for: {{names}}. Choose the features the main page and this menu show"
         list_separator: ", "
+        # Both axes on the closed button: where the app is used, then what for (#1570).
+        summary: "{{environment}} · {{names}}"
+        environment_title: "Where"
+        purpose_title: "What for"
         help: "Shows only the features the chosen uses need: the main page's switches and this menu. Pick as many as you like. No feature is turned on or off, and no setting changes. The search above still finds hidden pages."
         items:
-            basic:
-                label: "Basic"
-                desc: "Your voice, recognized and translated, to the captions and the chatbox"
+            translation:
+                label: "Translation"
+                desc: "Speak and hear across languages with captions and chatbox"
             nonverbal:
-                label: "Nonverbal"
-                desc: "Talk in text without speaking; read others' voices and chat"
-            multilingual:
-                label: "Multilingual conversation"
-                desc: "Talk by voice with people of several languages"
+                label: "Silent (text and TTS)"
+                desc: "Talk by typing and text to speech; read others' voices and chat"
             voice_changer:
                 label: "Voice changer (RVC)"
-                desc: "Talk in a changed voice, with or without translation"
+                desc: "Speak in a changed voice through RVC"
+            accessibility:
+                label: "Captions and reading support"
+                desc: "Live captions, chat reading and larger text without translation"
             all:
                 label: "Everything"
-                desc: "Every feature and page"
+                desc: "Every switch, settings page and advanced section"
+        environments:
+            vr:
+                label: "VR"
+                desc: "Using a VR headset with SteamVR overlays"
+            desktop:
+                label: "Desktop"
+                desc: "Playing on a monitor without a VR headset"
+            both:
+                label: "VR and desktop"
+                desc: "Switching between VR and desktop"
+    # The settings menu's foot (#1570): the pages the purposes picked leave behind it.
+    more_pages: "More pages ({{number}})"
+    more_pages_hide: "Hide more pages"
+    more_pages_hint: "Advanced and Experimental, which the purposes picked under Used for leave out. Showing them here changes no setting."
     side_menu_label: "Settings pages"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
@@ -613,6 +637,7 @@ config_page:
         ocr: "Chat reading (OCR)"
         vr: "Captions and VR"
         talk_ai: "Talk AI"
+        saved_phrases: "Saved phrases"
 
     # A button that opens another settings page names the page and what is done there (#537).
     # page is the tab's name above; action says what is done there ("Change the audio route").
@@ -637,7 +662,7 @@ config_page:
             label: "Voice changer (RVC)"
             desc: "The model, microphone, pitch and index that change your voice."
     device:
-        section_label_mic: "Mic"
+        section_label_mic: "Microphone"
         # What a device choice shows when the core found no audio system or device (its NoHost, NoDevice; #1266).
         none_found: "None found"
         section_label_speaker: "Speaker"
@@ -649,21 +674,31 @@ config_page:
             label: "Realtime captions microphone"
             desc: "Speech recognition on your PC (speech.cpp) listens to the microphone chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", not to this one."
             action: "Change the microphone"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "Speech recognition listens to: {{device}}"
+            default: "the system default input"
+            missing: "the microphone chosen, which is not connected"
+            unset: "no microphone chosen yet"
         realtime_speaker_pointer:
             label: "Realtime captions listening"
             desc: "Speech recognition on your PC (speech.cpp) listens to the output chosen under \"Realtime captions\" in \"Speech recognition (ASR)\", not to this speaker."
             action: "Change the output"
+            # What speech recognition on your PC listens to now (#1510).
+            in_use: "Speech recognition listens to: {{device}}"
+            default: "the system default output"
+            missing: "the output chosen, which is not connected"
+            unset: "no output chosen yet"
         mute_sync_action: "Set up mute sync"
         check_volume: "Check volume"
         label_auto_select: "Auto select"
         label_host: "Host/driver"
         label_device: "Device"
         mic_host_device:
-            label: "Mic device"
+            label: "Microphone device"
             desc: "The mic used for standard transcription. The selected mic is also the default RVC input (Start RVC from the Voice changer (RVC) switch)."
             desc_pipewire: "On Linux this list shows PipeWire inputs. The selected mic is the default RVC input (Start RVC from the Voice changer (RVC) switch)."
         mic_dynamic_energy_threshold:
-            label: "Mic sensitivity settings"
+            label: "Microphone sensitivity mode"
             desc_for_automatic: "Adjusts the mic input sensitivity automatically."
             desc_for_manual: "Input sensitivity can be manually adjusted using the slider. Click the mic icon to test your voice input and adjust the level while monitoring the volume."
             option_vad: "VAD (auto)"
@@ -673,7 +708,7 @@ config_page:
         speaker_device:
             label: "Speaker device"
         speaker_dynamic_energy_threshold:
-            label: "Speaker input sensitivity adjustment"
+            label: "Speaker sensitivity mode"
             desc_for_automatic: "Adjusts the speaker input sensitivity automatically."
             desc_for_manual: "Input sensitivity can be manually adjusted using the slider. Click the headphone icon to listen to the audio and adjust the level while checking the volume."
             option_vad: "VAD (auto)"
@@ -684,7 +719,7 @@ config_page:
 
     appearance:
         section_label_display_more: "Text and opacity"
-        section_label_display: "Display"
+        section_label_display: "Appearance"
         section_label_send_buttons: "Send buttons"
         transparency:
             label: "Opacity"
@@ -726,6 +761,45 @@ config_page:
                 label: "Accent"
                 desc: "The hue of the main buttons, the item in use, the active state and the keyboard focus. Its lightness is set by the theme."
             accent_near_states: "This accent is close to the colors of warnings and errors, so the active state may be hard to tell from them."
+        # The system tray, where the app lives in every run, and the hexagram overlay with its switch
+        # (TRAY_COMPANION_HEXAGRAM): two sections of their own (#355).
+        tray_section_label: "System tray"
+        tray_section_desc: "ASTAROT stays in the system tray. It starts there without opening the main window, and stays there when the main window is closed. The control panel and the main window open from the tray icon."
+        hexagram_section_label: "Hexagram overlay"
+        tray_companion_hexagram:
+            label: "Show the hexagram at the screen edge"
+            desc: "Switch features from a hexagram hidden at the edge of the screen. Bring the mouse to the edge and half of the hexagram comes out. Press a triangle to switch its feature; rest on it to see its name. Turn the hexagram with the wheel or the arrows at the ends of its ring. Its middle opens the control panel."
+            unsupported: "On this desktop (a native Wayland session), ASTAROT cannot see the mouse at the screen edge, so the hexagram does not come out. It needs X11 or XWayland. The tray icon and the control panel work as usual."
+        tray_companion_edge:
+            label: "Screen edge for the hexagram"
+            desc: "Bring the mouse to this edge, where the hexagram is set to be, and it comes out."
+            right: "Right"
+            left: "Left"
+            top: "Top"
+            bottom: "Bottom"
+        tray_companion_monitor:
+            label: "Monitor for the hexagram"
+            desc: "Choose one when there are several monitors. While the chosen monitor is unplugged, the hexagram uses the primary one."
+            primary: "Primary monitor (default)"
+            display: "Display {{number}} ({{width}}×{{height}})"
+            is_primary: "(primary)"
+            missing: "Monitor not connected (chosen before)"
+            unknown: "Monitor chosen before (the monitor list cannot be read)"
+        # Where along its edge the hexagram is (#1502): named from the top of a side edge, or from
+        # the left of a top or bottom edge.
+        tray_companion_position:
+            label: "Place along the edge"
+            desc: "Move the hexagram away from a game's buttons or a window's edge."
+            start_side: "Upper part"
+            end_side: "Lower part"
+            start_along: "Left part"
+            end_along: "Right part"
+            center: "Middle (default)"
+        # Shows where the hexagram is: it comes out there for 2 seconds (#1502).
+        tray_companion_peek:
+            label: "Where the hexagram is"
+            desc: "The hexagram comes out for 2 seconds where it is set to be."
+            action: "Check position"
 
     translation:
         setup_title: "Model and device"
@@ -909,33 +983,33 @@ config_page:
                 transcription_catalog_model_invalid: "Check the model name."
                 transcription_catalog_protocol_unsupported: "This kind of API cannot be used in this version."
                 transcription_catalog_invalid: "Check what you entered."
-        section_label_mic: "Mic"
+        section_label_mic: "Mic input"
         section_label_speaker: "Listening"
-        section_label_transcription_engines: "Transcription engines"
+        section_label_transcription_engines: "Speech recognition engine"
         timing_title: "Segmenting and queue"
         timing_status: "recordings up to {{record}} s · a message ends after {{phrase}} s without speech · up to {{queue}} waiting"
         mic_record_timeout:
-            label: "Mic record timeout"
+            label: "Mic input record timeout"
             desc: "The longest single recording, in seconds. Longer speech is split at this length, and the pieces still become one message while you keep talking. 0 means no limit. It cannot be longer than the phrase timeout."
         mic_phrase_timeout:
-            label: "Mic phrase timeout"
+            label: "Mic input phrase timeout"
             desc: "How long to wait after your last speech before what was heard becomes one message, in seconds. A shorter time sends sooner. A longer time keeps short pauses inside one message. A message also ends after 15 seconds of speech."
         mic_max_phrase:
-            label: "Mic max queued messages"
+            label: "Mic input max queued messages"
             desc: "Maximum number of transcribed messages that can pile up before being sent. If more pile up, the oldest ones are discarded without being sent to VRChat."
         mic_word_filter:
             remove_word: "Remove {{word}}"
-            label: "Mic word filter"
+            label: "Mic input word filter"
             desc: "If a registered word is detected, the message will not be sent. To add multiple words at once, separate them with ',' (comma).\nDuplicate words will not be registered."
             add_button_label: "Add"
             list_one: "Registered words ({{count}})"
             list_other: "Registered words ({{count}})"
             list_empty: "No words are registered."
         speaker_record_timeout:
-            label: "Speaker record timeout"
+            label: "Listening record timeout"
             desc: "The longest single recording of the speaker audio, in seconds. Longer speech is split at this length, and the pieces still become one message while the speech goes on. 0 means no limit. It cannot be longer than the phrase timeout."
         speaker_phrase_timeout:
-            label: "Speaker phrase timeout"
+            label: "Listening phrase timeout"
             desc: "How long to wait after the last speech before what was heard becomes one message, in seconds. A shorter time shows it sooner. A longer time keeps short pauses inside one message. A message also ends after 15 seconds of speech."
         speaker_max_phrase:
             label: "Listening max queued messages"
@@ -943,6 +1017,9 @@ config_page:
         select_transcription_engine:
             label: "Transcription engine used for speech recognition"
             desc: "An API engine can be chosen after you register its API key under \"API (cloud or your own server)\" below. \"Local (speech.cpp)\" recognizes speech with a speech.cpp server on your PC; its server is chosen under \"ASR server\" below, each input's model under \"Mic input's model\" and \"Listening's model\", and the models are downloaded under \"Models and servers\"."
+            # Why an API engine cannot be chosen, its option's hint (#1532).
+            needs_key: "Register its API key under \"API (cloud or your own server)\" below to choose it."
+            needs_url: "Enter your server's URL under \"API (cloud or your own server)\" below to choose it."
             # The mark on the own Whisper server's fold: the user's connection, not a service the app provides (#414).
             badge_own: "Your server"
             engines:
@@ -951,6 +1028,8 @@ config_page:
                 openai_whisper: "OpenAI Whisper"
                 custom_whisper: "Custom Whisper server"
                 deepgram: "Deepgram"
+        # The line of speech.cpp's fold while an API engine is in use (#1532).
+        engine_not_in_use: "Not in use while an API engine is chosen"
         # The engines' two systems (#414), in the order the page shows them.
         speechcpp_section:
             label: "On your PC (speech.cpp)"
@@ -980,13 +1059,13 @@ config_page:
             label: "Deepgram model"
         whisper_filter:
             title: "Whisper result filtering"
-            status: "Mic {{mic_logprob}} / {{mic_no_speech}} · Listening {{speaker_logprob}} / {{speaker_no_speech}}"
+            status: "Mic input {{mic_logprob}} / {{mic_no_speech}} · Listening {{speaker_logprob}} / {{speaker_no_speech}}"
             desc: "Used by Groq Whisper, OpenAI Whisper (whisper-1) and a custom Whisper server. Each recognized segment is scored for confidence and for silence, and a segment outside the thresholds is dropped. Other engines ignore these settings."
             mic_avg_logprob:
-                label: "Mic minimum confidence"
+                label: "Mic input minimum confidence"
                 desc: "A segment whose average log probability is below this value is dropped. Closer to 0 is stricter. The default is -0.8."
             mic_no_speech_prob:
-                label: "Mic maximum silence"
+                label: "Mic input maximum silence"
                 desc: "A segment more likely than this to be silence is dropped. Lower is stricter. The default is 0.6."
             speaker_avg_logprob:
                 label: "Listening minimum confidence"
@@ -997,8 +1076,8 @@ config_page:
     vr:
         single_line: "Single line"
         multi_lines: "Multiple lines"
-        overlay_enable_single: "Show subtitles (single line)"
-        overlay_enable_multi: "Show subtitles (multiple lines)"
+        overlay_enable_single: "Show captions (single line)"
+        overlay_enable_multi: "Show captions (multiple lines)"
         restore_default_settings: "Reset to default settings"
         position: "Position"
         rotation: "Rotation"
@@ -1010,21 +1089,21 @@ config_page:
         z_rotation: "Z-axis rotation"
         position_rotation:
             label: "Position and rotation"
-            desc: "Move the subtitles along each axis with its slider or the buttons beside it."
+            desc: "Move the captions along each axis with its slider or the buttons beside it."
         sample_text_button:
             label: "Check how it looks"
-            desc: "While you adjust, sample text is sent to the subtitle overlay every second. It stops when settings close."
-            start: "Send sample text to the subtitle overlay"
+            desc: "While you adjust, sample text is sent to the caption overlay every second. It stops when settings close."
+            start: "Send sample text to the caption overlay"
             stop: "Stop sending"
             sample_text: "Sample text."
-            needs_overlay: "Turn on the single-line or multi-line subtitle overlay above to send sample text."
+            needs_overlay: "Turn on the single-line or multi-line caption overlay above to send sample text."
         opacity: "Opacity"
         ui_scaling: "UI scaling"
         display_duration: "Display duration"
         fadeout_duration: "Fade-out duration"
         common_settings: "Common settings"
-        section_label_overlay: "Subtitle overlay"
-        section_label_overlay_look: "Subtitle overlay position and look"
+        section_label_overlay: "Caption overlay"
+        section_label_overlay_look: "Caption overlay position and look"
         tracker: "Tracker"
         hmd: "HMD"
         left_hand: "Left hand"
@@ -1065,11 +1144,11 @@ config_page:
             label: "Voice typing mode"
             desc: "Automatically pastes transcribed text into the active input field.\nUses the clipboard. On Linux it pastes into X11/XWayland windows (such as VRChat under Proton), and the desktop may ask once whether the app may control input devices."
         overlay_font_family:
-            label: "Subtitle font"
-            desc: "The font of the subtitle overlays, chosen from the fonts on your PC. Characters it does not have use the usual font for their language."
+            label: "Caption font"
+            desc: "The font of the caption overlays, chosen from the fonts on your PC. Characters it does not have use the usual font for their language."
             auto: "Automatic (the system's usual fonts)"
             not_installed: "{{name}} (not installed)"
-            missing: "No installed font can show {{languages}}. Those characters are left out of the subtitles. Install a font for them, such as Noto Sans CJK, then restart the app."
+            missing: "No installed font can show {{languages}}. Those characters are left out of the captions. Install a font for them, such as Noto Sans CJK, then restart the app."
 
     others:
         section_label_message_formats: "Message formats"
@@ -1255,6 +1334,9 @@ config_page:
         section_label_quick_chat: "Quick Chat"
         section_label_toggles: "Window and feature toggles"
         section_label_stop: "Stop and mute"
+        # Talk AI's hotkeys (#1501): none starts a conversation, which always asks for consent first.
+        talk_ai_section_label: "Talk AI"
+        talk_ai_section_desc: "These act on an open conversation only. Starting one always asks for your consent on the Talk AI page."
         error_in_use: "The hotkey ({{hotkey}}) for \"{{action_name}}\" cannot be registered because it is already in use elsewhere."
         error_failed_to_register_at_launch: "The hotkey ({{hotkey}}) for \"{{action_name}}\" is unavailable because it is in use by another application."
         error_failed_to_register_all: "The hotkeys could not be registered, so none of them work. Open and close Settings to register them again."
@@ -1274,6 +1356,35 @@ config_page:
             label: "Mute or unmute"
         toggle_voice_switch:
             label: "Toggle {{name}}"
+        talk_ai_stop:
+            label: "End the Talk AI conversation"
+        talk_ai_interrupt:
+            label: "Stop the Talk AI answer"
+        talk_ai_end_turn:
+            label: "Done speaking (vLLM-Omni)"
+        # The keys of the saved phrases are on their page (#445); this row leads there.
+        saved_phrases_pointer:
+            label: "Saved phrases"
+            desc: "The key that sends a saved phrase is set beside the phrase."
+            action: "Set the keys"
+
+    # Saved phrases (#445): eight slots, each sent from its hotkey or the hexagram overlay's panel.
+    saved_phrases:
+        lead: "Send a phrase you saved with one key, or from the hexagram overlay's panel, as if you typed it."
+        lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters."
+        section_label: "Phrases and their keys"
+        # Each slot's two rows are named by its number, so each field has a name of its own.
+        slot:
+            label: "Saved phrase {{number}}"
+        hotkey:
+            label: "Key for saved phrase {{number}}"
+        errors:
+            too_long: "This phrase is too long. Keep it to {{max}} characters."
+            line_break: "A phrase is one line. Remove the line breaks and tabs."
+        # The hotkeys' name for a slot (in their notices), and what is said when a slot without a
+        # phrase is sent.
+        hotkey_action: "Send saved phrase {{number}}"
+        empty_notice: "Saved phrase {{number}} is empty. Write it under Settings → \"Saved phrases\"."
 
     experimental_features:
         notice: "These features are still being tried out. Each one is off until you turn it on here, and only the ones you turn on run. They may change or go away in a later version. If something goes wrong, turn the feature off again."
@@ -1282,33 +1393,13 @@ config_page:
         # One entry per feature in src-ui/logics/configs/experimentalFeatures.ts:
         # <id>: { label: "...", desc: "What it does. Experimental: ..." }
         items:
-            tray_companion:
-                label: "Hexagram overlay"
-                lead: "From the next start the app opens in the tray without its main window."
-                desc: "Use ASTAROT through a hexagram hidden at the edge of the screen and the desktop captions. Bring the mouse to the edge and half of the hexagram comes out. Turn it with the wheel, hover a triangle, and press the label that comes out to switch that feature. This feature is still being tested."
-                edge:
-                    label: "Screen edge for the hexagram"
-                    desc: "Bring the mouse to the middle of this edge and the hexagram comes out."
-                    right: "Right"
-                    left: "Left"
-                    top: "Top"
-                    bottom: "Bottom"
-                monitor:
-                    label: "Monitor for the hexagram"
-                    desc: "Choose one when there are several monitors. While the chosen monitor is unplugged, the hexagram uses the primary one."
-                    primary: "Primary monitor (default)"
-                    display: "Display {{number}} ({{width}}×{{height}})"
-                    is_primary: "(primary)"
-                    missing: "Monitor not connected (chosen before)"
-                    unknown: "Monitor chosen before (the monitor list cannot be read)"
-            talk_ai:
-                label: "Talk AI"
-                lead: "Settings gain a \"Talk AI\" page. Your voice and screen are sent only once you start a conversation there and agree."
-                desc: "Talk with an AI by voice while showing it your screen. The AI is an outside service: you need an OpenAI Realtime API key or a vLLM-Omni server you run yourself. This feature is still being tested."
-                # The row to the page it adds, while it is on (#1266 K-4).
+            saved_phrases:
+                label: "Saved phrases"
+                lead: "Settings gain a \"Saved phrases\" page, where you write up to 8 phrases and give each a hotkey."
+                desc: "Send a phrase you use often with one key, or from the hexagram overlay's panel. It is translated, sent to the chatbox and read aloud like text you type. This feature is still being tested."
                 page:
-                    label: "Talk AI page"
-                    desc: "The page added under \"Voice and reading\" in the menu, where you choose whom to talk with and start a conversation."
+                    label: "Saved phrases page"
+                    desc: "The page added under \"Voice and reading\" in the menu, where you write the phrases and their keys."
             # The avatar link (#382): its parts and the parameters' names, under its switch.
             avatar_parameters:
                 label: "Link with your avatar's parameters"
@@ -1352,16 +1443,19 @@ config_page:
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
-                desc: "Shows a wrist launcher and windows in VR for turning features on and off, reading the log, and changing languages and settings. Works independently of the subtitle overlays. This feature is still being tested."
+                desc: "Shows a wrist launcher and windows in VR for turning features on and off, reading the log, and changing languages and settings. Works independently of the caption overlays. This feature is still being tested."
                 reset_launcher:
                     label: "Reset the launcher position and size"
                     desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
-            # Not in experimentalFeatures.ts: the update channel keeps its own setting (SELECTED_RELEASE_CHANNEL, #466).
-            release_channel:
-                label: "Update channel"
-                desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out. This feature is still being tested."
-                stable: "Stable (stable releases only, default)"
-                beta: "Beta (beta releases too)"
+
+    # The Updater page (#466, #1537): its other texts are under app_update.
+    updater:
+        # The update channel keeps its own setting (SELECTED_RELEASE_CHANNEL).
+        release_channel:
+            label: "Update channel"
+            desc: "Which versions the in-app update gets. Stable gets only stable releases; Beta gets beta releases too. Beta releases let you try new features first, but may still have bugs. Going back from Beta to Stable does not install an older version: the app updates when the next stable release is out."
+            stable: "Stable (stable releases only, default)"
+            beta: "Beta (beta releases too)"
 
     advanced_settings:
         section_label_osc: "OSC"
@@ -1529,14 +1623,14 @@ vr_panel:
         windows: "Waiting for microphone permission. Allow it on the desktop."
         linux: "Waiting for the microphone to open. Check its connection and other apps."
     log_opacity: "Log opacity"
-    mic_threshold: "Mic sensitivity"
+    mic_threshold: "Microphone sensitivity"
     speaker_threshold: "Speaker sensitivity"
     automatic: "Auto"
     # #1371: shown in the VR settings window only where the settings are a page of the main window (a browser),
     # which pauses these. The app's settings window pauses nothing (#1236), so the window does not show it there.
-    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when you close this."
-    overlay_small_log: "Subtitles (single line)"
-    overlay_large_log: "Subtitles (multiple lines)"
+    paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
+    overlay_small_log: "Captions (single line)"
+    overlay_large_log: "Captions (multiple lines)"
     tooltip:
         translate: "Translate"
         microphone: "Mic input"
@@ -1595,13 +1689,15 @@ vr_panel:
         unavailable: "Unavailable. Check settings on your PC."
         speaker_values: "Record {{record}} s · Phrase {{phrase}} s · Queue {{max}}"
         ui_log: "VR UI log window"
-        subtitle_overlay: "Subtitle overlays (single / multiple lines)"
+        subtitle_overlay: "Caption overlays (single / multiple lines)"
         decrease: "Decrease {{label}}"
         increase: "Increase {{label}}"
         volume_check: "Check volume"
         collapse: "Less"
         expand: "More"
-        close: "Close settings and resume translation / transcription"
+        # #1397: closing this window only closes it. In the app nothing was paused (#1236); in a browser the
+        # settings page resumes the functions only when it closes too, which the strip above says.
+        close: "Close settings"
     language:
         preset_number: "Preset {{n}}"
         swap: "Swap"
@@ -1650,11 +1746,11 @@ realtime:
   unavailable: "Unavailable"
   refresh_models: "Refresh ASR models"
   refresh_devices: "Refresh audio devices"
-  mic: "Microphone captions"
+  mic: "Mic input captions"
   speaker: "Listening captions"
-  mic_input: "Microphone input"
+  mic_input: "Microphone"
   speaker_input: "Listening output"
-  mic_language: "Microphone language"
+  mic_language: "Mic input language"
   speaker_language: "Listening language"
   # #1242: Listening's own model on the bundled server.
   listening_model: "Listening's model"
@@ -2083,6 +2179,8 @@ voice_ui:
     rvc_running_gpu: "Converting on the GPU. The voice is about {{seconds}} s behind."
     rvc_running_cpu: "Converting on the CPU. The voice is about {{seconds}} s behind. A runtime that can use an NVIDIA GPU makes the delay smaller."
     applies_now: "Changes on this page apply at once"
+    # The same place while a change waits for ASTAROT to start again (#1533).
+    applies_after_restart: "A change waits for a restart. Other changes apply at once"
     leave_title: "Unsaved voice settings"
     leave_hint: "Discard unsaved changes and leave this page?"
     keep_editing: "Keep editing"
@@ -2155,6 +2253,7 @@ voice_ui:
     rvc_highpass_on: "on"
     rvc_highpass_off: "off"
     rvc_index_required: "A retrieval index is required when the blend is greater than 0."
+
 quick_chat:
     label: "Open quick chat"
     message: "Message"
@@ -2441,6 +2540,27 @@ model_downloads:
     validation_passed_translation: "Checked on:"
     scope_translation_onnx_cpu: "Checked on Windows 11 (ONNX Runtime 1.32, 4 CPU threads): it translates short English and Japanese sentences. GPUs, other languages and long text are not checked yet."
     scope_translation_onnx_cpu_linux: "Checked on Linux (ONNX Runtime 1.32, 4 CPU threads): it translates English and Japanese sentences. Windows, GPUs and other languages are not checked yet."
+
+# The mark of the option the app recommends (#1514), wherever a model, an engine, a server or a
+# file type is chosen. The names of the options stay as they are; why it is recommended is the
+# mark's hint (logics/voice/recommendedModels.ts says where each recommendation comes from).
+recommended:
+    badge: "Recommended"
+    # An option of a list, which cannot hold the badge: its name, then the mark.
+    option: "{{name}} (recommended)"
+    # A file type in a model's list of files.
+    file: "recommended"
+    # Under a list's label, while another option than the recommended one is set.
+    other: "Recommended: {{name}}"
+    reason:
+        language_screen: "speech.cpp recommends this model for {{language}}, the language of this screen."
+        language: "speech.cpp recommends this model for {{language}}."
+        detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
+        detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
+        setup: "What the setup prepares: it runs on your PC and needs no API key."
+    # After every reason.
+    advice: "This is a guide only. How well it runs depends on your PC."
 
 # The model catalog (where models are chosen): groups by use, one card per model.
 model_catalog:
@@ -2861,11 +2981,10 @@ legacy_model_downloads:
     translation_not_published: "No translation model can be downloaded yet. The models for the new translation engine have not been published."
     translation_own_model: "To use a model of your own, add it with \"Add a model of your own\" in the translation catalog under Settings > Translation. The model's folder can be anywhere. You are responsible for that model's license."
     close: "Close"
-    startup_skipped: "{{model}} was not downloaded at startup because consent for this model version is missing. Review its license and size in Settings > Translation or Speech recognition (ASR) to download it."
 message_outputs:
     osc: "VRChat chatbox"
-    overlay_small: "Subtitles (single line)"
-    overlay_large: "Subtitles (multiple lines)"
+    overlay_small: "Captions (single line)"
+    overlay_large: "Captions (multiple lines)"
     clipboard: "Clipboard"
     ui: "Conversation view"
     websocket: "WebSocket and OBS"
@@ -2919,8 +3038,13 @@ telemetry_contents:
 transcription_consent:
     title: "Choose speech recognition"
     cloud_notice: "To use a cloud engine (Groq, OpenAI, Deepgram or your own Whisper server), open the engine settings, register its API key and choose it there. Audio is then sent to that service."
-    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. If the recognition model or the VAD model is missing, review and download them in Settings → Speech recognition (ASR) → Models and servers."
+    speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC."
+    # #1365: Local on the bundled server without its models. The setup prepares them, as the
+    # switch's own refusal says (recognition_fix.models_body), and then chooses Local.
+    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. The setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
     speechcpp: "Start transcription with Local (speech.cpp)"
+    # The same words as the greyed switch's step (main_page.feature_settings.recognition_models).
+    get_models: "Get the recommended speech recognition models"
     cancel: "Cancel"
     settings: "Open engine settings"
     selected: "Selected engine: {{engine}}"
@@ -3120,6 +3244,9 @@ first_run_setup:
         label: "Model"
         option: "{{name}} · {{size}}"
         option_recommended: "{{name}} · {{size}} (recommended)"
+        # A model on the PC is used, not downloaded: no size (#1513).
+        option_on_pc: "{{name}} · On your PC"
+        option_on_pc_recommended: "{{name}} · On your PC (recommended)"
         skip: "Don't install"
     # The setup's end (#955): what to turn on on the main screen, for the features prepared.
     next:
@@ -3128,6 +3255,8 @@ first_run_setup:
         name_translation: "Translation"
         name_speech: "Text to speech"
         switch_recognition: "Mic input and Listening"
+        switch_recognition_mic: "Mic input"
+        switch_recognition_speaker: "Listening"
         switch_translation: "Translation"
         switch_speech: "Text to speech (TTS)"
         use: "Turn on {{switches}} on the left to use it."
@@ -3143,7 +3272,7 @@ first_run_setup:
     stop: "Stop"
     retry: "Try again"
     choose_other: "Choose another model"
-    dont_show: "Stop highlighting"
+    dont_show: "Stop highlighting \"Open setup\" on the first screen"
     dont_show_hint: "You can open the setup at any time from \"Open setup\" on the first screen."
     found:
         heading: "What was found"
@@ -3170,6 +3299,8 @@ first_run_setup:
         recognition_missing_mic: "Mic input has no speech recognition model yet."
         recognition_missing_speaker: "Listening has no speech recognition model yet."
         recognition_missing_vad: "The voice activity detection (VAD) model is not set yet."
+        # Every model it lacks is on the PC: nothing is downloaded (#1513).
+        recognition_on_pc: "The model is on your PC. Setup only selects it."
         recognition_unknown: "Checking…"
     translation:
         heading: "Prepare translation"
@@ -3222,45 +3353,68 @@ first_run_setup:
         state_stopped: "Stopped."
         kept: "Your settings are as they were. Fix the cause and press Try again: steps already done are skipped."
         finished: "Speech recognition is ready."
-        # #1308, ★13's rest: the switch to turn on for the inputs in use.
-        turn_on_both: "Turn Mic input and Listening on from the main screen."
-        turn_on_mic: "Turn Mic input on from the main screen."
-        turn_on_speaker: "Turn Listening on from the main screen."
         skipped: "Speech recognition is not used."
 
 # Experimental companion form (tray, captions, control panel); Issue #355.
 companion:
     state_starting: "Starting"
-    state_listening: "Listening"
-    state_idle: "Not listening"
+    # The panel's state (#1503): some of the six switches on, or none.
+    state_active: "In use ({{count}} on)"
+    state_idle: "All off"
     "on": "On"
     "off": "Off"
     # A switch whose main switch is greyed out (as the VR panel says it): pressing it shows why in the main window.
     unavailable: "Needs setup"
+    # A hexagram label of such a switch (#1500): pressing it brings ASTAROT forward, which says why.
+    unavailable_press: "Needs setup · Press to open ASTAROT"
     # A hexagram label pressed, until the main window answers (#536).
     switching: "Switching…"
     # A hexagram label whose request could not be sent to the main window (#536).
     failed: "Could not switch"
+    # The hexagram's name while switches turned away beyond the edge are on (#1502).
+    hidden_on: "ASTAROT. Turned away and on: {{names}}"
+    list_separator: ", "
+    # An end of the hexagram's ring, which turns it a point towards the next switch (#1502).
+    turn_to: "Turn to {{name}}"
+    turn_to_on: "Turn to {{name}} (on)"
     # Said for a moment the first time the hexagram ever comes out (#536).
     wheel_hint: "Turn the wheel to see the other three"
     open_main: "Open ASTAROT"
     # The settings window (#1236).
     open_settings: "Open settings"
-    close: "Close"
+    # It closes only the panel (#1538); the app goes on in the tray.
+    close: "Close panel"
+    # Ends the app, as the tray menu's Quit does (#1538).
+    quit: "Quit ASTAROT"
     handle: "Open the control panel"
+    # The saved phrases (#445) under the switches: each button sends its phrase.
+    saved_phrases: "Saved phrases"
+    saved_phrase_send: "Send saved phrase {{number}}: {{text}}"
     # The tray menu reads on its own (#1234): the main switch it turns on and off, by its name there.
     menu_start: "Turn on Mic input"
     menu_stop: "Turn off Mic input"
     # ASTAROT's own panel, not the system's Control Panel.
     menu_panel: "Open the ASTAROT control panel"
     menu_main: "Open ASTAROT"
-    menu_settings: "Open ASTAROT settings"
+    menu_settings: "Open settings"
     menu_quit: "Quit"
-    # The same words as the setting on the experimental features page.
+    # The same words as the setting on the Appearance page.
     menu_monitor: "Monitor for the hexagram"
     menu_monitor_primary: "Primary monitor"
     menu_monitor_display: "Display"
     menu_monitor_missing: "Monitor not connected"
+    # The tray menu's item that ends an open Talk AI conversation, there only while one is open (#1501).
+    menu_talk_ai_stop: "End Talk AI"
+    # Talk AI's open conversation, at the top of the control panel and in the pill shown while no
+    # ASTAROT window is on screen (#1501): what is sent and to which service, never what was said.
+    talk_ai:
+        connecting: "Connecting to {{name}}…"
+        talking: "Talking with {{name}}"
+        voice: "Sending voice"
+        screen: "Sending screen"
+        virtual_mic: "Playing to the virtual mic"
+        # The pill's name for screen readers, with the service.
+        pill: "Talk AI is sending to {{name}}"
     common:
         title: "Common settings"
         edge: "Hide at"
@@ -3284,15 +3438,25 @@ talk_ai:
         group_help:
             api: "Connects to an internet service. It needs an API key and is billed."
             local: "Connects to a vLLM-Omni server running on your PC or in your LAN. You set up the server and the model; ASTAROT downloads neither."
+        # The setup fold's line (#1499): the partner chosen, and what is set for it.
+        status: "{{name}} · {{state}}"
     badge:
         cloud: "Cloud"
         local: "Local"
         vision: "Sees the screen"
         voice_only: "Voice only"
+    # A card's state (#1524): no card says "Ready". A local server's says whether it answered only
+    # after the user checked it.
     state:
         in_use: "In use"
-        ready: "Ready"
+        key_set: "API key set"
+        address_set: "Address set (not checked)"
+        # After "Check connection" on the local card (#1524): only the user starts a check.
+        checking: "Checking…"
+        answered: "Server answered"
+        no_answer: "No answer"
         not_set: "No API key"
+        no_model: "No model named"
     fact:
         destination: "Address"
         input: "Takes"
@@ -3304,7 +3468,13 @@ talk_ai:
         key: "API key"
         cost: "Cost"
         cost_value: "Billed to the account of your API key"
-    use: "Talk with this"
+        # Gemini Live (#1504): the model the user named, and how it is reached (ADR-018, 4).
+        model_named: "Model"
+        connection: "Connection"
+        direct_client: "Straight from your PC with your key. Google intends this API for connections from a server."
+    use: "Choose this partner"
+    # Under the local card's buttons, after "Check connection" found the server (#1524).
+    check_answered: "{{name}} answered at this address."
     key:
         label: "OpenAI API key"
         desc: "The key for OpenAI Realtime. It is kept apart from the OpenAI key for translation. A saved key is not shown on screen."
@@ -3314,11 +3484,39 @@ talk_ai:
         remove: "Remove key"
         placeholder: "Paste the API key"
         placeholder_replace: "Replace with a new key"
+    # Gemini Live's key (#1504), kept apart from the OpenAI keys.
+    key_gemini:
+        label: "Gemini API key"
+        desc: "The key for Gemini Live, from your Google account. It is kept apart from the other keys. A saved key is not shown on screen."
+    # Gemini Live's model (#1504): ASTAROT names none; the user enters one from Google's list of Live API models.
+    gemini_model:
+        label: "Gemini Live model"
+        desc: "The name of a Gemini model that supports the Live API, as Google lists it (with or without \"models/\"). Gemini Live cannot start until one is entered."
+        none: "Not entered yet"
+    # The answer's voice and short instructions (#1504), folded.
+    behavior:
+        title: "Voice and behavior"
+        desc: "The voice the AI answers in and a few words on how it should answer. Both are optional."
+        status: "{{voice}} · {{instructions}}"
+    voice:
+        label: "Voice"
+        desc: "The name of one of the chosen service's voices, as the service lists it. Leave it empty for the service's own voice. Choosing another partner clears it."
+        default: "The service's voice"
+    instructions:
+        label: "Instructions"
+        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Leave it empty for none."
+        given: "Instructions given"
+        none: "No instructions"
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
     conversation:
         title: "Conversation"
+    # The partner chosen, beside Start (#1540); it is chosen in the "Who you talk with" fold below.
+    partner:
+        label: "Talk with"
+        desc: "Choose whom to talk with under \"Who you talk with\" below. The API key or the server's address is set there too."
+        none: "Not chosen yet"
     status:
         idle: "No conversation."
         starting: "Starting a conversation with {{name}}…"
@@ -3338,6 +3536,8 @@ talk_ai:
     interrupt: "Stop the answer"
     end_turn: "Done speaking"
     start_needs_key: "OpenAI Realtime needs an API key."
+    start_needs_gemini_key: "Gemini Live needs a Gemini API key."
+    start_needs_model: "Gemini Live needs a model name. Enter it under \"Gemini Live model\"."
     end_turn_help: "vLLM-Omni answers when you press \"Done speaking\" after you finish."
     screen:
         title: "Screen sharing"
@@ -3368,6 +3568,12 @@ talk_ai:
             auto: "Let the service choose (default)"
             low: "Low"
             high: "High"
+        # The values in use, on the line of the screen's "More settings" fold (#1499).
+        summary: "Every {{seconds}} s · {{px}} px · {{detail}}"
+        detail_short:
+            auto: "Auto"
+            low: "Low"
+            high: "High"
     consent:
         title: "Start a Talk AI conversation?"
         what: "Your microphone's voice goes to {{name}}, and the AI answers by voice."
@@ -3381,6 +3587,7 @@ talk_ai:
         stop_value: "Press \"End conversation\" on the band at the top of the window or on this page."
         transcription: "Microphone transcription is off during the conversation. You can turn it back on after it ends."
         cloud: "The cost is billed to the account of your API key. The service's own terms apply to the voice you send."
+        direct_client: "ASTAROT connects to Gemini Live straight from your PC with your own key. Google intends this API for connections from a server, so keep your key to yourself."
         share_check: "I understand that people around me hear the answer"
         cancel: "Cancel"
         agree: "Agree and start"
@@ -3398,16 +3605,22 @@ talk_ai:
         connecting: "Connecting to {{name}}…"
         voice: "Sending your microphone's voice to {{name}}"
         screen: "Also sending the screen ({{source}})"
+        # The answer goes into the virtual microphone: people around you in VRChat hear it (#1499).
+        virtual_mic: "Playing to the virtual mic: others hear it"
+        # From the main window, the Talk AI page in the settings.
+        settings: "Talk AI settings"
     ended_with_error: "The Talk AI conversation stopped. {{reason}}"
     errors:
         other: "It did not work ({{code}})."
         talk_request_failed: "It did not work. Try again."
         backend_unavailable: "The request did not reach ASTAROT's engine. Restart the app."
-        talk_disabled: "The experimental feature \"Talk AI\" is off."
+        # Only while the app is closing: no switch turns Talk AI on or off (#388).
+        talk_disabled: "Talk AI cannot start while the app is closing."
         talk_already_running: "A conversation is already on."
         talk_consent_required: "The consent could not be confirmed. Start again."
         talk_key_required: "There is no OpenAI API key. Enter it under \"OpenAI API key\"."
         talk_credential_unavailable: "The system's credential store could not be read. Restart the app."
+        talk_model_required: "There is no Gemini Live model. Enter it under \"Gemini Live model\"."
         talk_key_invalid: "The API key is not in the right form. Paste it without spaces or line breaks."
         talk_settings_invalid: "The value was not accepted."
         talk_not_ready: "The conversation is not ready. Start it again."
@@ -3418,6 +3631,8 @@ talk_ai:
         talk_output_failed: "The answer could not be played. Check the output device."
         talk_microphone_in_use: "Microphone transcription cannot be used while you talk with Talk AI. Turn it on after the conversation ends."
         talk_microphone_missing: "No microphone was found. Choose one on the Device page of the settings."
+        # #1402: the microphone records the cable the shared answer plays into (or, on Linux, the app's own virtual microphone).
+        talk_microphone_feedback: "The microphone is the virtual microphone the answer plays into, so Talk AI would hear its own answers. Choose your real microphone on the Device page of the settings, or set \"Where the answer plays\" to \"Your headphones\"."
         talk_microphone_failed: "Your voice could not be captured. Check the microphone on the Device page of the settings."
         talk_playback_overrun: "Playing the answer fell behind, so the conversation stopped."
         talk_audio_worker: "The microphone could not be started."
@@ -3444,3 +3659,7 @@ talk_ai:
         talk_event_not_json: "The service sent an answer that could not be read."
         talk_event_without_type: "The service sent an answer that could not be read."
         talk_event_bad_audio: "The service sent audio that could not be read."
+    # For a server of the user's own (#1524): an address that does not answer is more often a server
+    # that is not running than a network that is down.
+    errors_local:
+        talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."

@@ -98,6 +98,7 @@ const sidebarGroups = [
       { path: 'guide/requirements', en: 'System requirements', ja: '動作環境と推奨スペック' },
       { path: 'guide/support', en: 'Platform support', ja: '対応環境と検証の範囲' },
       { path: 'guide/privacy', en: 'Privacy', ja: 'プライバシー' },
+      { path: 'guide/code-signing', en: 'Code signing policy', ja: 'コード署名のポリシー' },
       { path: 'guide/license', en: 'License and credits', ja: 'ライセンスと謝辞' },
     ],
   },

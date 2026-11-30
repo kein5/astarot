@@ -6,40 +6,62 @@
 </h1>
 
 <!-- Badges read their values from GitHub (Actions, Releases, the repository, the `badges` branch
-     published by publish-badges.yml, or docs/testing/badges/ for milestone measurements), except
-     License and Platform: those follow LICENSE and the release files. Keep docs/readmes/README.ja.md the same.
-     UI mutation (docs/testing/badges/mutation-ui.json) and E2E tests (docs/testing/badges/tests-e2e.json)
-     are omitted until their initial measurements are recorded (see docs/testing/overview.md). -->
+     published by publish-badges.yml, or docs/testing/badges/ for milestone measurements) or from
+     SonarCloud (code quality and maintainability) and OpenSSF Scorecard (published by scorecard.yml),
+     except License, Platform, Discord and Conventional Commits: License and Platform follow LICENSE and
+     the release files, Discord links to the permanent invite, and Conventional Commits names the commit
+     message rules in CONTRIBUTING.md. Keep docs/readmes/README.ja.md the same.
+     E2E tests (docs/testing/badges/tests-e2e.json) are omitted until their initial measurement is
+     recorded (see docs/testing/overview.md).
+     The unit and integration test JSON on the `badges` branch (tests-unit.json, tests-integration.json)
+     is still published but not shown, because it overlaps the tests shield. -->
 <p align="center">
   <a href="https://github.com/kein5/astarot/actions/workflows/voice-tests.yml?query=branch%3Adevelop"><img alt="Tests on Linux and Windows (develop)" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/voice-tests.yml?branch=develop&event=push&label=tests"></a>
-  <a href="https://github.com/kein5/astarot/actions/workflows/build-linux.yml?query=branch%3Adevelop+event%3Aworkflow_dispatch"><img alt="Linux build of the latest release candidate" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/build-linux.yml?branch=develop&event=workflow_dispatch&label=Linux%20build"></a>
-  <a href="https://github.com/kein5/astarot/actions/workflows/release.yml?query=branch%3Adevelop+event%3Aworkflow_dispatch"><img alt="Windows build of the latest release candidate" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/release.yml?branch=develop&event=workflow_dispatch&label=Windows%20build"></a>
-  <a href="https://github.com/kein5/astarot/actions/workflows/github-code-scanning/codeql"><img alt="CodeQL analysis (develop)" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/github-code-scanning%2Fcodeql?branch=develop&label=CodeQL"></a>
+  <a href="https://github.com/kein5/astarot/actions/workflows/build-linux.yml?query=branch%3Adevelop+event%3Aworkflow_dispatch"><img alt="linux build of the latest release candidate" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/build-linux.yml?branch=develop&event=workflow_dispatch&label=linux%20build"></a>
+  <a href="https://github.com/kein5/astarot/actions/workflows/release.yml?query=branch%3Adevelop+event%3Aworkflow_dispatch"><img alt="windows build of the latest release candidate" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/release.yml?branch=develop&event=workflow_dispatch&label=windows%20build"></a>
+  <a href="https://github.com/kein5/astarot/actions/workflows/github-code-scanning/codeql"><img alt="codeql analysis (develop)" src="https://img.shields.io/github/actions/workflow/status/kein5/astarot/github-code-scanning%2Fcodeql?branch=develop&label=codeql"></a>
 </p>
 <p align="center">
-  <a href="/docs/testing/overview.md"><img alt="Unit tests status (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Ftests-unit.json"></a>
-  <a href="/docs/testing/overview.md"><img alt="Integration tests status (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Ftests-integration.json"></a>
-  <a href="/docs/testing/overview.md"><img alt="UI line coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-ui.json"></a>
-  <a href="/docs/testing/overview.md"><img alt="Rust line coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
-  <a href="/docs/testing/overview.md"><img alt="Rust mutation score for the fixed core files" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
+  <a href="/docs/testing/overview.md"><img alt="typescript coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-ui.json"></a>
+  <a href="/docs/testing/overview.md"><img alt="typescript mutation score for the whole UI" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-ui.json"></a>
+  <a href="/docs/testing/overview.md"><img alt="rust coverage (develop)" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fbadges%2Fcoverage-rust.json"></a>
+  <a href="/docs/testing/overview.md"><img alt="rust mutation score for the fixed core files" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fdocs%2Ftesting%2Fbadges%2Fmutation-rust.json"></a>
+</p>
+<p align="center">
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Code quality (SonarCloud)" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=alert_status"></a>
+  <a href="https://sonarcloud.io/project/overview?id=kein5_astarot"><img alt="Maintainability (SonarCloud)" src="https://sonarcloud.io/api/project_badges/measure?project=kein5_astarot&metric=sqale_rating"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kein5/astarot"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/kein5/astarot/badge"></a>
 </p>
 <p align="center">
   <a href="https://github.com/kein5/astarot/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/kein5/astarot?label=release"></a>
   <a href="https://github.com/kein5/astarot/releases"><img alt="Downloads from GitHub Releases" src="https://img.shields.io/github/downloads/kein5/astarot/total?label=downloads"></a>
   <a href="/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/kein5/astarot"><img alt="GitHub stars" src="https://img.shields.io/github/stars/kein5/astarot?label=stars&style=flat"></a>
+  <a href="https://discord.gg/2kd3MSTnbE"><img alt="Discord server" src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white"></a>
+  <a href="https://www.conventionalcommits.org/en/v1.0.0/"><img alt="Conventional Commits 1.0.0" src="https://img.shields.io/badge/conventional%20commits-1.0.0-fe5196?logo=conventionalcommits"></a>
 </p>
 <p align="center">
   <a href="https://kein5.github.io/astarot/en/guide/requirements"><img alt="Platforms: Windows and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue"></a>
-  <a href="/src-tauri/Cargo.toml"><img alt="Rust edition of the app" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fsrc-tauri%2FCargo.toml&query=%24.package.edition&label=Rust%20edition&color=blue"></a>
-  <a href="/mise.toml"><img alt="Rust toolchain pinned in mise.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fmise.toml&query=%24.tools.rust.version&label=Rust%20toolchain&color=blue"></a>
-  <a href="/pyproject.toml"><img alt="Python version for the development tools and tests" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=Python&color=blue"></a>
-  <a href="/mise.toml"><img alt="Node.js pinned in mise.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fmise.toml&query=%24.tools.node&label=Node.js&color=blue"></a>
+  <a href="/src-tauri/Cargo.toml"><img alt="rust edition of the app" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fsrc-tauri%2FCargo.toml&query=%24.package.edition&label=rust%20edition&color=blue"></a>
+  <a href="/mise.toml"><img alt="rust toolchain pinned in mise.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fmise.toml&query=%24.tools.rust.version&label=rust%20toolchain&color=blue"></a>
+  <a href="/pyproject.toml"><img alt="python version for the development tools and tests" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fpyproject.toml&query=%24.project%5B%27requires-python%27%5D&label=python&color=blue"></a>
+  <a href="/mise.toml"><img alt="node.js pinned in mise.toml" src="https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkein5%2Fastarot%2Fdevelop%2Fmise.toml&query=%24.tools.node&label=node.js&color=blue"></a>
 </p>
 
 [日本語](/docs/readmes/README.ja.md)
 
 ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. It is derived from [VRCT](https://github.com/misyaguziya/VRCT) and maintained by [kein5](https://github.com/kein5). **It is not an official VRCT release and is not endorsed by the VRCT authors or VRChat.**
+
+## Tech Stack
+
+Backend<br>
+[![rust](https://img.shields.io/badge/-rust-2b2b2b?style=flat-square)](https://github.com/rust-lang/rust) [![tauri](https://img.shields.io/badge/-tauri-2b2b2b?style=flat-square)](https://github.com/tauri-apps/tauri) [![speech.cpp](https://img.shields.io/badge/-speech.cpp-2b2b2b?style=flat-square)](https://github.com/nyosegawa/speech.cpp) [![llama.cpp](https://img.shields.io/badge/-llama.cpp-2b2b2b?style=flat-square)](https://github.com/ggml-org/llama.cpp) [![onnx runtime](https://img.shields.io/badge/-onnx%20runtime-2b2b2b?style=flat-square)](https://onnxruntime.ai/)
+
+Frontend<br>
+[![typescript](https://img.shields.io/badge/-typescript-2b2b2b?style=flat-square)](https://github.com/microsoft/TypeScript) [![react](https://img.shields.io/badge/-react-2b2b2b?style=flat-square)](https://github.com/react/react) [![vite](https://img.shields.io/badge/-vite-2b2b2b?style=flat-square)](https://github.com/vitejs/vite) [![vanilla-extract](https://img.shields.io/badge/-vanilla--extract-2b2b2b?style=flat-square)](https://github.com/vanilla-extract-css/vanilla-extract) [![radix ui](https://img.shields.io/badge/-radix%20ui-2b2b2b?style=flat-square)](https://github.com/radix-ui/primitives) [![jotai](https://img.shields.io/badge/-jotai-2b2b2b?style=flat-square)](https://github.com/pmndrs/jotai) [![motion](https://img.shields.io/badge/-motion-2b2b2b?style=flat-square)](https://github.com/motiondivision/motion) [![i18next](https://img.shields.io/badge/-i18next-2b2b2b?style=flat-square)](https://github.com/i18next/i18next)
+
+Development<br>
+[![mise](https://img.shields.io/badge/-mise-2b2b2b?style=flat-square)](https://github.com/jdx/mise) [![uv](https://img.shields.io/badge/-uv-2b2b2b?style=flat-square)](https://github.com/astral-sh/uv) [![python](https://img.shields.io/badge/-python-2b2b2b?style=flat-square)](https://github.com/python/cpython) [![biome](https://img.shields.io/badge/-biome-2b2b2b?style=flat-square)](https://github.com/biomejs/biome) [![clippy](https://img.shields.io/badge/-clippy-2b2b2b?style=flat-square)](https://github.com/rust-lang/rust-clippy) [![cocogitto](https://img.shields.io/badge/-cocogitto-2b2b2b?style=flat-square)](https://github.com/cocogitto/cocogitto) [![hk](https://img.shields.io/badge/-hk-2b2b2b?style=flat-square)](https://github.com/jdx/hk) [![vitest](https://img.shields.io/badge/-vitest-2b2b2b?style=flat-square)](https://github.com/vitest-dev/vitest) [![playwright](https://img.shields.io/badge/-playwright-2b2b2b?style=flat-square)](https://github.com/microsoft/playwright) [![storybook](https://img.shields.io/badge/-storybook-2b2b2b?style=flat-square)](https://github.com/storybookjs/storybook) [![cargo-nextest](https://img.shields.io/badge/-cargo--nextest-2b2b2b?style=flat-square)](https://github.com/nextest-rs/nextest) [![cargo-llvm-cov](https://img.shields.io/badge/-cargo--llvm--cov-2b2b2b?style=flat-square)](https://github.com/taiki-e/cargo-llvm-cov) [![cargo-mutants](https://img.shields.io/badge/-cargo--mutants-2b2b2b?style=flat-square)](https://github.com/sourcefrog/cargo-mutants) [![github actions](https://img.shields.io/badge/-github%20actions-2b2b2b?style=flat-square)](https://github.com/features/actions) [![actionlint](https://img.shields.io/badge/-actionlint-2b2b2b?style=flat-square)](https://github.com/rhysd/actionlint) [![zizmor](https://img.shields.io/badge/-zizmor-2b2b2b?style=flat-square)](https://github.com/zizmorcore/zizmor) [![cargo-deny](https://img.shields.io/badge/-cargo--deny-2b2b2b?style=flat-square)](https://github.com/EmbarkStudios/cargo-deny) [![gitleaks](https://img.shields.io/badge/-gitleaks-2b2b2b?style=flat-square)](https://github.com/gitleaks/gitleaks) [![osv-scanner](https://img.shields.io/badge/-osv--scanner-2b2b2b?style=flat-square)](https://github.com/google/osv-scanner) [![lychee](https://img.shields.io/badge/-lychee-2b2b2b?style=flat-square)](https://github.com/lycheeverse/lychee)
 
 ## Features
 
@@ -69,6 +91,8 @@ The latest release is on **[GitHub Releases](https://github.com/kein5/astarot/re
 What has been checked for the current version, per package and feature, and what CI covers versus a real PC, is on **[Platform support](https://kein5.github.io/astarot/en/guide/support)**.
 
 `SHA256SUMS-*` lists the SHA-256 of every download (Windows ZIP packages also carry an individual `.sha256` for the installer); these are not signatures. Installer and AppImage copies update themselves after checking the update's signature; ZIP and tar.gz copies are told about new versions; deb and rpm installs update through the package manager. An AUR package is planned but not submitted.
+
+Which release files are submitted for code signing, and who approves each signing, is in the **[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing)**.
 
 Known limitations:
 - Chat reading (OCR) needs its models, which are not shipped: download them in Settings → Chat reading (OCR) → Recognition models after agreeing to their terms. On Linux it reads the VRChat window through XWayland. A native Wayland window (VRChat inside gamescope, for example) is read after you share it: Settings → Chat reading (OCR) → "Share a window…" opens your desktop's own window dialog.

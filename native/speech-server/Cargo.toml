@@ -8,22 +8,22 @@ publish = false
 [dependencies]
 # The host's environment for the programs it starts under the AppImage (#924, item 22).
 astarot-app-identity = { path = "../app-identity" }
+# The HTTP requests to the servers it owns (#1343).
+astarot-net-transport = { path = "../net-transport" }
 # The servers and the commands it starts, owned so that none outlives its owner (#1348).
 astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+
+[dev-dependencies]
+# The state machine's definition (tools/state_machines/bundled-server.toml), which
+# tests/state_machine.rs checks against the code.
+toml = { workspace = true }
 
 # A stand-in for the speech.cpp executable that the integration tests start. It is
 # never part of an application build: a dependent crate does not build this target.
 [[bin]]
 name = "fake-speech"
 path = "tests/fixture/fake_speech.rs"
-test = false
-doc = false
-
-# A stand-in for llama.cpp's llama-server, for the same reason.
-[[bin]]
-name = "fake-llama"
-path = "tests/fixture/fake_llama.rs"
 test = false
 doc = false

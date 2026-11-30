@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readKey,
+    IDLE_STATUS, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readCheck, readKey,
     readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
 } from "./talkAi.ts";
-import { AUDIO, INITIAL_VIEW, SCREEN, START, answered, refused, withStatus } from "./talkView.ts";
+import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
 import { FEATURE_TABS, SETTINGS_MENU_TABS, isTabAvailable } from "../configs/settingsMenu.ts";
 import { ALWAYS_SHOWN_TABS, isTabShown } from "../configs/usagePresets.ts";
@@ -18,8 +18,13 @@ const VLLM = { id: "vllm_omni", name: "vLLM-Omni", vision: false, cloud: false, 
 test("a status the core did not send in its shape is no session, and nothing shows as sent", () => {
     assert.deepEqual(readStatus(null), IDLE_STATUS);
     assert.deepEqual(readStatus({ phase: "talking", session_id: "1", sending_audio: "yes" }), IDLE_STATUS);
-    const ready = readStatus({ session_id: 3, phase: "ready", error: null, sending_audio: true, sending_screen: false, screen_source: "window" });
-    assert.deepEqual(ready, { session_id: 3, phase: "ready", error: null, sending_audio: true, sending_screen: false, screen_source: "window" });
+    const ready = readStatus({ session_id: 3, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", error: null,
+        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false });
+    assert.deepEqual(ready, { session_id: 3, provider_id: "openai", provider_name: "OpenAI Realtime", phase: "ready", error: null,
+        sending_audio: true, sending_screen: false, screen_source: "window", share_output: true, manual_turns: false });
+    // A status from before the core named its partner: no name, and the answer is not shared.
+    const older = readStatus({ session_id: 3, phase: "ready", provider_name: 5, share_output: "yes", manual_turns: 1 });
+    assert.deepEqual([older.provider_id, older.provider_name, older.share_output, older.manual_turns], [null, null, false, false]);
     assert.equal(isActive(ready), true);
     assert.equal(isActive(readStatus({ session_id: 3, phase: "connecting" })), true);
     assert.equal(isActive(readStatus({ session_id: 3, phase: "failed", error: "talk_unreachable" })), false);
@@ -36,6 +41,10 @@ test("the catalog keeps the entries it can read, with the local entry's model an
     assert.equal(catalog[1].recommended_model, "Qwen3-Omni");
     assert.deepEqual([catalog[1].minimum_gpu_memory_gib, catalog[1].recommended_gpu_memory_gib], [24, 32]);
     assert.deepEqual(readCatalog({}), []);
+    // Gemini Live (#1504): the model the user named, and that it is reached straight from the PC.
+    const [gemini] = readCatalog([{ id: "gemini", name: "Gemini Live", vision: true, cloud: true, destination: "wss://g", model: "", direct_client: true }]);
+    assert.deepEqual([gemini.model, gemini.direct_client], ["", true]);
+    assert.deepEqual([catalog[0].model, catalog[0].direct_client], [null, false]);
 });
 
 test("the key's state never carries the key, and the sources keep the core's order of the known ones", () => {
@@ -113,7 +122,7 @@ test("a code without words of its own gets the general sentence", () => {
 test("every code the core and the connection send has words in both languages", async () => {
     const { load } = await import("js-yaml");
     const sources = ["native/core/src/controller/talk_ai.rs", "native/core/src/controller/talk_ai/audio.rs", "native/core/src/controller/talk_ai/screen.rs",
-        "native/talk-ai/src/connection.rs", "native/talk-ai/src/protocol.rs", "native/talk-ai/src/talk.rs"]
+        ...["connection", "conversation", "gemini", "openai", "session"].map(name => `native/talk-ai/src/${name}.rs`)]
         .map(path => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")).join("\n");
     const codes = new Set([...sources.matchAll(/"(talk_[a-z_]+)"/g)].map(match => match[1])
         .filter(code => !code.startsWith("talk_ai") && code !== "talk_settings_invalid"));
@@ -133,16 +142,36 @@ test("the screen settings offer their choices, and a value saved outside them as
     assert.deepEqual([seconds(500), seconds(1000), seconds(2500)], ["0.5", "1", "2.5"]);
 });
 
-test("the Talk AI page is in the menu only while its feature is on, whatever the usage presets", () => {
+// #388: Talk AI graduated from the experimental features with no switch. Its conversations ask for
+// consent each time; the page is in the menu whatever the usage presets, as it was for whoever had
+// turned the feature on.
+test("the Talk AI page is in the menu whatever the usage presets, with no switch before it", () => {
     assert.ok(SETTINGS_MENU_TABS.includes("talk_ai"));
-    assert.equal(FEATURE_TABS.talk_ai, "talk_ai");
-    assert.ok(EXPERIMENTAL_FEATURES.some(feature => feature.id === "talk_ai"));
-    // Turning it on adds a page: the switch says so in a sentence that stays on screen.
-    assert.equal(experimentalFeatureLeadKey("talk_ai"), "config_page.experimental_features.items.talk_ai.lead");
-    assert.equal(isTabAvailable("talk_ai", () => false), false);
-    assert.equal(isTabAvailable("talk_ai", id => id === "talk_ai"), true);
-    assert.equal(isTabAvailable("translation", () => false), true);
-    // The basic preset shows it too: the user added it by turning the feature on.
+    assert.equal(EXPERIMENTAL_FEATURES.some(feature => feature.id === "talk_ai"), false);
+    // No feature gates its page any more; the table stays for the next feature on trial.
+    assert.equal(FEATURE_TABS.talk_ai, undefined);
+    assert.equal(isTabAvailable("talk_ai", () => false), true);
+    assert.equal(isTabAvailable("talk_ai", () => false, { talk_ai: "first_trial" }), false);
+    assert.equal(isTabAvailable("talk_ai", id => id === "first_trial", { talk_ai: "first_trial" }), true);
+    assert.equal(experimentalFeatureLeadKey("talk_ai"), null);
     assert.ok(ALWAYS_SHOWN_TABS.includes("talk_ai"));
-    assert.equal(isTabShown(["basic"], "talk_ai"), true);
+    for (const picked of [["translation"], ["nonverbal", "voice_changer"], ["accessibility"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));
+});
+
+// #1524: the check's answer names the address it checked; the view keeps it for that address, and a
+// refused check leaves nothing said of the server.
+test("the check of the user's own server is kept for the address the core checked", () => {
+    const destination = "ws://127.0.0.1:8000/v1/realtime";
+    assert.deepEqual(readCheck({ destination, answered: true, error: null }), { destination, answered: true, error: null });
+    assert.deepEqual(readCheck({ destination, answered: false, error: "talk_unreachable" }), { destination, answered: false, error: "talk_unreachable" });
+    assert.equal(readCheck({ destination, answered: true, error: "talk_unreachable" })?.error, null, "an answer has no reason");
+    for (const value of [null, true, { answered: true }, { destination, answered: "yes" }]) assert.equal(readCheck(value), null);
+    const checking: TalkView = { ...INITIAL_VIEW, check: { destination, phase: "checking", error: null } };
+    assert.deepEqual(checked(checking, { destination, answered: true, error: null }).check, { destination, phase: "answered", error: null });
+    assert.deepEqual(checked(checking, { destination, answered: false, error: "talk_endpoint_not_found" }).check,
+        { destination, phase: "no_answer", error: "talk_endpoint_not_found" });
+    assert.equal(checked(checking, "nonsense").check, null);
+    const refusedCheck = refused(checking, "talk_already_running", CHECK);
+    assert.deepEqual([refusedCheck.check, refusedCheck.error], [null, { code: "talk_already_running", endpoint: CHECK }]);
+    assert.deepEqual(refused(checking, "talk_key_invalid", "/set/data/talk_ai_auth_key").check, checking.check, "another refusal keeps the check");
 });

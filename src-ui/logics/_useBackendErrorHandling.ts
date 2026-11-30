@@ -5,6 +5,7 @@ import { useTranslationSetup } from "./translation/useTranslationSetup";
 import { useOcrSetup } from "./ocr/useOcrSetup";
 import { createElement } from "react";
 import { translatorName } from "./main/translatorLabel";
+import { switchOfToggleEndpoint } from "./catalog/index.ts";
 import { useI18n } from "@useI18n";
 import { useStdoutToPython } from "@useStdoutToPython";
 
@@ -105,10 +106,14 @@ const RetiredWeightNotice = ({ retired, selected }: { retired: unknown; selected
     return t("config_page.translation.ctranslate2_weight_type.retired_reset", { weight_type: name(retired), selected: name(selected) });
 };
 
-export const _useBackendErrorHandling = () => {
+// `view`: the settings window's (#1325). It says what its own requests met, as the main window does,
+// and leaves to the main window what a refusal makes the UI do again: the reads that follow, and
+// sharing the window chat reading reads again (Wayland). The main window hears the same lines.
+export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = {}) => {
     const { t, i18n } = useI18n();
     const { showNotification_Error: notifyError, showNotification_Warning } = useNotificationStatus();
-    const { asyncStdoutToPython } = useStdoutToPython();
+    const { asyncStdoutToPython: send } = useStdoutToPython();
+    const asyncStdoutToPython: typeof send = view ? async () => true : send;
     const { updateIsSoftwareUpdating } = useIsSoftwareUpdating();
 
     const { updateMicThresholdCheckStatus, updateSpeakerThresholdCheckStatus } = useVolume();
@@ -127,7 +132,8 @@ export const _useBackendErrorHandling = () => {
         updateSpeakerMaxWords,
     } = transcription;
 
-    const { updateTranslationStatus, updateTranscriptionSendStatus, updateTranscriptionReceiveStatus, updateOcrCaptureStatus, setOcrCapture } = useMainFunction();
+    // The main switches by the catalog's id (#1580).
+    const { switches } = useMainFunction();
     const { updateOcrSourceLanguage } = useOcr();
     const { restore: restoreSharedWindow } = useOcrSharedWindow();
 
@@ -278,7 +284,7 @@ export const _useBackendErrorHandling = () => {
                 showNotification_Error(localized, { category_id: error_code });
                 return;
             case "TRANSLATION_MODEL_MISSING":
-                updateTranslationStatus(keptValue(data));
+                switches.translation.update(keptValue(data));
                 // The user pressed the switch: open the review that fetches the model,
                 // where they are (main window, as the mic's engine choice does).
                 // Any other request says what is missing.
@@ -287,7 +293,7 @@ export const _useBackendErrorHandling = () => {
                 return;
             case "TRANSLATION_DISABLED_VRAM":
             case "TRANSLATION_MODEL_LOAD_FAILED":
-                updateTranslationStatus(keptValue(data));
+                switches.translation.update(keptValue(data));
                 showNotification_Error(localized, { category_id: error_code });
                 return;
             case "TRANSLATION_LANGUAGE_UNSUPPORTED": {
@@ -306,8 +312,9 @@ export const _useBackendErrorHandling = () => {
             // ============================================================================
             case "TRANSCRIPTION_ENGINE_NOT_SELECTED":
             case "TRANSCRIPTION_ENGINE_UNAVAILABLE": {
-                if (endpoint === "/set/enable/transcription_send") updateTranscriptionSendStatus(false);
-                if (endpoint === "/set/enable/transcription_receive") updateTranscriptionReceiveStatus(false);
+                // The caption switch whose enable was refused stays off.
+                const refused = switchOfToggleEndpoint(endpoint);
+                if (refused?.on) switches[refused.feature.id].update(false);
                 const mode = error_code === "TRANSCRIPTION_ENGINE_NOT_SELECTED" ? "choose" : "settings";
                 transcriptionConsent.open(endpoint, mode);
                 if (mode !== "choose") showNotification_Error(localized, { category_id: error_code });
@@ -317,7 +324,7 @@ export const _useBackendErrorHandling = () => {
             // ASR, which is not configured or has stopped. details.reason names the next step.
             case "TRANSCRIPTION_SEND_NOT_READY":
             case "TRANSCRIPTION_RECEIVE_NOT_READY": {
-                (error_code === "TRANSCRIPTION_SEND_NOT_READY" ? updateTranscriptionSendStatus : updateTranscriptionReceiveStatus)(false);
+                switches[error_code === "TRANSCRIPTION_SEND_NOT_READY" ? "transcription_send" : "transcription_receive"].update(false);
                 // Missing models or a language the model does not take: the main screen offers the
                 // fix where the switch is, instead of a notice that names a settings page (#1225).
                 const fix = recognitionFixOf(endpoint, fieldOf(result, "details"));
@@ -347,7 +354,7 @@ export const _useBackendErrorHandling = () => {
                 if (endpoint === "/set/data/ocr_source_language") {
                     updateOcrSourceLanguage(keptValue(data));
                 } else {
-                    updateOcrCaptureStatus(keptValue(data));
+                    switches.ocr.update(keptValue(data));
                 }
                 // The user pressed the switch: say what is missing where they are and lead to
                 // the models section, whose review asks before downloading. A language change
@@ -364,9 +371,11 @@ export const _useBackendErrorHandling = () => {
                 // The user turned chat reading on and a window was shared before: share the window the
                 // desktop remembers, then turn chat reading on once more. A second failure is reported.
                 if (endpoint !== "/set/data/ocr_source_language" && ocrShouldRestoreSharedWindow(error_code)) {
+                    // The main window shares it again and says what came of it (#1325).
+                    if (view) return;
                     // The switch waits meanwhile (OcrSharedWindowController), so settle it when giving up.
-                    const giveUp = () => { updateOcrCaptureStatus(false); notify(); };
-                    Promise.resolve(restoreSharedWindow()).then(shared => shared === true ? setOcrCapture(true) : giveUp(), giveUp);
+                    const giveUp = () => { switches.ocr.update(false); notify(); };
+                    Promise.resolve(restoreSharedWindow()).then(shared => shared === true ? switches.ocr.set(true) : giveUp(), giveUp);
                     return;
                 }
                 notify();
@@ -376,10 +385,6 @@ export const _useBackendErrorHandling = () => {
             // ============================================================================
             // ウェイトダウンロード関連エラー (WEIGHT_*)
             // ============================================================================
-            case "WEIGHT_DOWNLOAD_CONSENT_REQUIRED":
-                showNotification_Warning(t(fieldOf(data, "startup") ? "legacy_model_downloads.startup_skipped" : "backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
-                    { model: fieldOf(data, "weight_type") }), { category_id: `${error_code}:${fieldOf(data, "kind")}:${fieldOf(data, "weight_type")}`, hide_duration: null });
-                return;
             case "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED":
                 // Normally unreachable: Config -> Translation asks before sending.
                 // Undo the optimistic UI state of whichever request was refused.

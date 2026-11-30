@@ -50,7 +50,7 @@ Components aligned with shadcn/ui. The sample page (`src-ui/kit-lab.html`) shows
 | `Empty`, `EmptyDescription` | "No results" | Settings search, the language list |
 | `CircularProgress` | Circular progress | Download buttons, the updating indicator |
 | `ResetButton`, `CloseButton` | Icon-only buttons | `ResetButton`: message formats and "Captions and VR"; `CloseButton`: notifications and the error screen |
-| `MarqueeText` | Scrolling text | None (no screen uses it) |
+| `MarqueeText` | Scrolling text | None (removed, #1583: no screen used it) |
 
 ### Settings components (`setting_box/_components/` and `_templates/`)
 
@@ -276,7 +276,7 @@ shadcn/ui に寄せた部品です。見本のページ（`src-ui/kit-lab.html`�
 | `Empty`、`EmptyDescription` | 「結果なし」 | 設定の検索、言語の一覧 |
 | `CircularProgress` | 丸い進み具合 | 取得のボタン、更新中の表示 |
 | `ResetButton`、`CloseButton` | アイコンだけのボタン | `ResetButton` はメッセージの形と「字幕とVR」、`CloseButton` は通知とエラーの画面 |
-| `MarqueeText` | 流れる文字 | なし（どの画面も使っていません） |
+| `MarqueeText` | 流れる文字 | なし（削除した、#1583。どの画面も使っていなかった） |
 
 ### 設定の部品（`setting_box/_components/` と `_templates/`）
 

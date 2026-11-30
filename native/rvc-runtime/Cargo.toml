@@ -44,6 +44,8 @@ libloading = { workspace = true }
 ort = { workspace = true, features = ["std", "api-17"] }
 # The ONNX Runtime library and environment, as the app's chat reading and translation make them.
 astarot-onnx-runtime = { path = "../onnx-runtime", default-features = false }
+# The diagnostic causes the worker logs (#1350).
+astarot-error-codes = { path = "../error-codes" }
 prost = "=0.14.6"
 rustfft = "=6.4.1"
 serde_json = { workspace = true }

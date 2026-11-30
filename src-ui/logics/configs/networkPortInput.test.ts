@@ -60,7 +60,7 @@ async function settingsHarness({ host = "127.0.0.1" } = {}) {
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: (saved: Record<string, unknown>, _error: unknown, _updateError: unknown, options: SettingsDraftOptions<unknown>) => {
             draftOptions = options;
             const draft = { ...saved };
-            return { draft, dirty: true, saving: false, navigationDialog: null,
+            return { draft, dirty: true, saving: false, failure: null, navigationDialog: null,
                 setDraft: (update: (draft: Record<string, unknown>) => Record<string, unknown>) => Object.assign(draft, update(draft)),
                 submit: (write: (draft: Record<string, unknown>) => unknown) => write(draft) };
         } },

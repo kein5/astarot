@@ -31,6 +31,10 @@ astarot-app-identity = { path = "../app-identity" }
 ort = { workspace = true, features = ["std", "api-17"] }
 # The process's one ONNX Runtime library and environment, shared with local translation.
 astarot-onnx-runtime = { path = "../onnx-runtime", default-features = false }
+# The codes a start that cannot read answers with, and the causes of the failure log (#1350).
+astarot-error-codes = { path = "../error-codes" }
+# The models chat reading reads, the entries the downloads offer them from (#1349).
+astarot-model-catalog = { path = "../model-catalog" }
 png = "=0.18.1"
 serde = { workspace = true, features = ["derive"] }
 # Only `ocr-read` writes JSON. The tests parse the reference floats exactly (below); the

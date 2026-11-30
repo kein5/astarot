@@ -305,7 +305,7 @@ impl Audition {
             }
             if let Some(previous) = state.current.take() {
                 // Its thread records its end under its own run, which is no longer current.
-                previous.token.cancel_with(REPLACED);
+                previous.token.cancel_reported(REPLACED);
             }
             state.run += 1;
             state.current = Some(Running { run: state.run, token: token.clone(), label, stage: stage.clone(), finished: finished.clone() });
@@ -334,7 +334,7 @@ impl Audition {
     fn ended(&self, run: u64, token: &CancelToken, result: Result<(), String>) {
         let (outcome, code) = match result {
             Ok(()) => ("completed", None),
-            Err(_) if token.is_set() && matches!(token.reason().as_str(), "cancelled" | REPLACED) => ("stopped", None),
+            Err(_) if token.is_set() && matches!(token.reason().code(), "cancelled" | REPLACED) => ("stopped", None),
             Err(code) => ("failed", Some(code)),
         };
         let mut state = self.state.lock().unwrap();
@@ -356,7 +356,7 @@ impl Timer {
         let flag = stopped.clone();
         let _ = thread::Builder::new().name("astarot-audition-timeout".into()).spawn(move || {
             if !flag.wait(Some(timeout)) {
-                token.cancel_with("voice_audition_timeout");
+                token.cancel_reported("voice_audition_timeout");
             }
         });
         Self(stopped)
@@ -436,11 +436,21 @@ fn play_tts(speech: &Speech, target: &Target, token: &CancelToken, stage: &Stage
 /// monitor only. The worker loads while the voice is recorded.
 fn play_rvc(prepared: &PreparedRvc, recording: &Recording, target: &Target, token: &CancelToken, stage: &Stage) -> Result<(), String> {
     let mut monitor = Monitor::new(target, token, stage);
-    let check = || token.check().map_err(|error| speech_code(&error));
-    let mut sample = || record(recording, token, stage);
-    let mut write = |pcm: &[u8], _state: &'static str| monitor.write(pcm, (RATE, 1));
+    let check = || token.check().map_err(|error| Failed(speech_code(&error)));
+    let mut sample = || record(recording, token, stage).map_err(Failed);
+    let mut write = |pcm: &[u8], _state: &'static str| monitor.write(pcm, (RATE, 1)).map_err(Failed);
     let result = astarot_voice_conversion::audition::convert_sample(prepared, &mut sample, &mut write, &check).and_then(|()| check());
-    monitor.close(result)
+    monitor.close(result.map_err(|Failed(code)| code))
+}
+
+/// Why an RVC audition ended: the audition's own code, the recording's, the speech's or the
+/// output's, or the voice changer's for its worker ([`astarot_voice_conversion::Error::code`]).
+struct Failed(String);
+
+impl From<astarot_voice_conversion::Error> for Failed {
+    fn from(error: astarot_voice_conversion::Error) -> Self {
+        Failed(error.code().to_owned())
+    }
 }
 
 /// What a recording has taken so far.
@@ -476,7 +486,7 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
     stage.set("recording");
     let mut capture = (recording.open)(&recording.input, callbacks);
     let result = (|| -> Result<(), String> {
-        capture.start().map_err(|error| astarot_audio_routing::windows_route::capture_code(&error.code).to_owned())?;
+        capture.start().map_err(|error| astarot_audio_routing::windows_route::capture_code(error.code()).to_owned())?;
         let started = Instant::now();
         loop {
             token.check().map_err(|error| speech_code(&error))?;
@@ -659,7 +669,9 @@ mod tests {
     impl Capture for Feed {
         fn start(&mut self) -> astarot_audio_routing::Result<()> {
             if let Some(code) = self.fails {
-                return Err(astarot_audio_routing::Error::runtime(code));
+                // A code of the route's table, or any text a capture might say.
+                let error = astarot_audio_routing::Code::from_wire(code).map_or_else(|| astarot_audio_routing::Error::reported_speech(code), astarot_audio_routing::Error::new);
+                return Err(error);
             }
             let (mut callbacks, part, stop) = (self.callbacks.take().unwrap(), self.part.clone(), self.stop.clone());
             self.thread = Some(thread::spawn(move || {
@@ -718,7 +730,7 @@ mod tests {
 
     #[test]
     fn the_monitor_must_be_on_and_never_the_voice_output_or_a_cable() {
-        let factory: MonitorFactory = Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::speech("unused")));
+        let factory: MonitorFactory = Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::reported_speech("unused")));
         let settings = |value: Value| astarot_tts::VoiceSettings::from_value_on(&value, astarot_tts::settings::Platform::Windows).unwrap();
         let off = settings(json!({ "output_device": "Cable In" }));
         assert_eq!(monitor_target(&off, Some(vec![]), factory.clone()).err(), Some("voice_audition_monitor_off"));

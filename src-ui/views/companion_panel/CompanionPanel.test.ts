@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
-import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn } from "../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn, componentName, componentOf, drawWith } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge } from "../../logics/companion/bridge.ts";
+import { FEATURE_SWITCHES } from "../../logics/catalog/index.ts";
 import * as themes from "../../logics/theme/themes.ts";
 import type { ThemeSetting } from "../../logics/theme/themes.ts";
 
@@ -21,6 +22,8 @@ const ready: {
     language: string;
     theme?: ThemeSetting | null;
     menu: { start: string; stop: string; panel: string; main: string; quit: string };
+    // The saved phrases with words in them (#445).
+    phrases?: { id: string; label: string }[];
 } = { ready: true, mic: { on: false, pending: false }, translation: { on: true, pending: false }, language: "ja", theme: null,
     menu: { start: "s", stop: "s", panel: "p", main: "m", quit: "q" } };
 
@@ -54,8 +57,12 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
         onOpened: async (callback: () => void) => { callbacks.opened = callback; return () => removals.push("opened"); },
     });
+    const strip = await loadModule<typeof import("./TalkAiStrip.tsx")>(new URL("./TalkAiStrip.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
+    });
     const { CompanionPanel } = await loadModule<typeof import("./CompanionPanel.tsx")>(new URL("./CompanionPanel.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
+        "./TalkAiStrip.tsx": strip,
         "../../logics/companion/bridge.ts": { companionBridge: bridge },
         "../../logics/companion/status.ts": status,
         "../../logics/theme/themes.ts": themes,
@@ -64,7 +71,7 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
     });
     const render = () => runtime.render(CompanionPanel, { bridge });
     render(); await flush(); render();
-    return { render, properties, requests, removals, callbacks, languages, window, unmount: () => runtime.unmount(),
+    return { runtime, render, properties, requests, removals, callbacks, languages, window, unmount: () => runtime.unmount(),
         set: (next: Status) => { current = next; }, get hides() { return hides; },
         row: (label: string) => find(render(), node => node.props?.label === label)?.props,
         stateText: () => findIn(render(), node => node.props?.role === "status").props.children[1] };
@@ -73,7 +80,8 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
 test("the panel shows the switches as the main window reports them, in its language", async context => {
     const s = await setup(context);
     assert.deepEqual(s.languages, ["ja"]);
-    assert.equal(s.stateText(), "companion.state_idle");
+    // Translation is on: the app is in use, though the microphone is off (#1503).
+    assert.equal(s.stateText(), "companion.state_active");
     assert.equal(s.row(MIC).value.on, false);
     assert.equal(s.row(TRANSLATION).value.on, true);
     assert.equal(s.row(MIC).disabled, false);
@@ -131,12 +139,13 @@ test("each row is the label of the kit's switch, named by the row's words; the f
     assert.deepEqual([stateWords(mic), stateWords(translation)], ["companion.off", "companion.on"]);
     assert.deepEqual([translationSwitch.checked, translationSwitch["aria-busy"], translationSwitch.disabled], [true, true, true]);
     assert.deepEqual([translation.props["data-checked"], translation.props["data-busy"], translation.props["data-disabled"]], [true, true, true]);
-    // The main window, the settings window (#1236), and closing the panel.
+    // The main window, the settings window (#1236), then closing the panel and quitting the app (#1538).
     const buttons: TreeNode[] = findIn(s.render(), node => node.type === "footer").props.children;
     assert.deepEqual(buttons.map(button => [button.type, button.props.size, button.props.tone, button.props.children]), [
         [kitStandIns.Button, "compact", undefined, "companion.open_main"],
         [kitStandIns.Button, "compact", undefined, "companion.open_settings"],
-        [kitStandIns.Button, "compact", undefined, "companion.close"]]);
+        [kitStandIns.Button, "compact", undefined, "companion.close"],
+        [kitStandIns.Button, "compact", undefined, "companion.quit"]]);
 });
 
 test("a switch asks the main window and changes only when the new state comes back", async context => {
@@ -150,7 +159,36 @@ test("a switch asks the main window and changes only when the new state comes ba
     assert.ok(changed);
     await changed();
     assert.equal(s.row(MIC).value.on, true);
-    assert.equal(s.stateText(), "companion.state_listening");
+    assert.equal(s.stateText(), "companion.state_active");
+});
+
+// #1503: the panel's state says whether any of the six switches is on, not only the microphone.
+test("the panel says in use while any switch is on, and all off only when none is", async context => {
+    const s = await setup(context, { ...ready, translation: { on: false, pending: false } });
+    assert.equal(s.stateText(), "companion.state_idle");
+    s.set({ ...ready, translation: { on: false, pending: false }, listening: { on: true, pending: false } } as Status);
+    const changed = s.callbacks.changed;
+    assert.ok(changed);
+    await changed();
+    assert.equal(s.stateText(), "companion.state_active", "listening alone is in use");
+    const state = findIn(s.render(), node => node.props?.role === "status");
+    assert.equal(state.props["data-state"], "active");
+});
+
+// #1503: where a theme token is missing, the panel falls back to the brand's Dark Plum and Lilac,
+// the values of variables.css, not the navy of the palette before the brand; its corners are a
+// dialog's (12px, DESIGN.md rounded.dialog).
+test("the panel's fallback colours are the theme's own values, and its corners a dialog's", () => {
+    const css = readFileSync(new URL("./CompanionPanel.css.ts", import.meta.url), "utf8");
+    const tokens = readFileSync(new URL("../app/_index_css/variables.css", import.meta.url), "utf8");
+    const fallbacks = [...css.matchAll(/fallbackVar\(vars\.(\w+), "([^"]+)"\)/g)];
+    assert.ok(fallbacks.length >= 10);
+    for (const [, name, value] of fallbacks) {
+        const declared = new RegExp(`--${name}:\\s*([^;]+);`).exec(tokens)?.[1].trim();
+        assert.equal(value.toLowerCase(), declared?.toLowerCase(), name);
+    }
+    assert.match(css, /borderRadius: "12px"/);
+    assert.doesNotMatch(css, /#0f1622|#5b92ff|#1a2333|#3a4a63|#edf3ff|#bccde2/i);
 });
 
 test("until the backend is ready the switches cannot be used", async context => {
@@ -216,8 +254,10 @@ test("a panel the shell gave the default theme sets nothing until the main windo
 // screen lists them, under its names, each asking for its own switch. The main screen's list is
 // read from its source, so a switch added there shows up here as missing.
 test("the panel lists the main screen's switches in its order and names, and each asks for its own", async context => {
+    // The main screen draws the catalog's switches in its order (#1580).
     const source = readFileSync(new URL("../app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), "utf8");
-    const listed = [...source.slice(source.indexOf("const switch_items")).matchAll(/switch_id: "([a-z_]+)"/g)].map(match => match[1]);
+    assert.match(source, /const switch_items: SwitchItem\[\] = FEATURE_SWITCHES\.map\(feature => \(\{\s*switch_id: feature\.id,/);
+    const listed = FEATURE_SWITCHES.map(feature => feature.id);
     assert.deepEqual(status.MAIN_SCREEN_ORDER.map(feature => status.SWITCH_IDS[feature]), listed);
     assert.deepEqual([...status.MAIN_SCREEN_ORDER].sort(), [...status.FEATURES].sort());
     const s = await setup(context, { ...ready, listening: { on: true, pending: false }, tts: { on: false, pending: false, blocked: true } } as Status);
@@ -274,4 +314,134 @@ test("opening focuses the first switch, a change does not, and an older read nev
     answers[2].resolve(ready);
     await flush();
     assert.equal(focused, 1);
+});
+
+// #445: under the switches, the saved phrases with words in them; each button sends its phrase.
+test("the saved phrases are offered under the switches, and each asks the main window to send its own", async context => {
+    const phrases = [{ id: "saved_phrase_2", label: "こんにちは" }, { id: "saved_phrase_5", label: "マイクないです、文字で話します" }];
+    const s = await setup(context, { ...ready, phrases });
+    const rows = () => nodesIn(s.render()).filter(node => componentName(node) === "PhraseRow");
+    assert.deepEqual(rows().map(node => [node.props.phrase.id, node.props.disabled]), [["saved_phrase_2", false], ["saved_phrase_5", false]]);
+    const heading = findIn(s.render(), node => node.type === "h2");
+    assert.equal(heading.props.children, "companion.saved_phrases");
+    rows()[1].props.onClick();
+    await flush();
+    assert.deepEqual(s.requests, ["saved_phrase_5"]);
+    // The button is named by what it does with the whole phrase, and shows its slot's number.
+    const named = (key: string, options?: Record<string, unknown>) => `${key}:${JSON.stringify(options ?? {})}`;
+    const button = findIn(hooks().render(componentOf(rows()[0]), { ...rows()[0].props, t: named }), node => node.type === kitStandIns.Button);
+    assert.equal(button.props["aria-label"], "companion.saved_phrase_send:{\"number\":2,\"text\":\"こんにちは\"}");
+    assert.equal(button.props.title, "こんにちは");
+    assert.equal(button.props.children[0].props.children, 2);
+});
+
+test("without a saved phrase there is no heading for them", async context => {
+    const s = await setup(context, ready);
+    assert.equal(find(s.render(), node => node.type === "h2"), null);
+});
+
+test("until the backend is ready a saved phrase cannot be sent", async context => {
+    const s = await setup(context, { ...ready, ready: false, phrases: [{ id: "saved_phrase_1", label: "hi" }] });
+    const row = findIn(s.render(), node => componentName(node) === "PhraseRow");
+    assert.equal(row.props.disabled, true);
+});
+
+// Talk AI's strip (#1501): there only while a conversation is open, it says what is sent in words and
+// ends it, stops its answer and, for a service that waits for it, ends the user's turn.
+test("while a Talk AI conversation is open the panel shows what is sent and its controls", async context => {
+    const s = await setup(context);
+    // The panel's strip, drawn: nothing without a conversation.
+    const strip = () => {
+        const node = findIn(s.render(), node => componentName(node) === "TalkAiStrip");
+        return drawWith(s.runtime, node);
+    };
+    assert.equal(strip(), null, "no conversation, no strip");
+    const talk = { ...status.NO_TALK_AI, active: true, ready: true, sending_audio: true, share_output: true, manual_turns: true,
+        provider_name: "vLLM-Omni" };
+    s.set({ ...ready, ...{ talk_ai: talk } });
+    s.callbacks.changed?.();
+    await flush();
+    const open = strip();
+    assert.equal(open?.props["data-talk-ai-strip"], "sending");
+    const words = componentOf(findIn(open, node => componentName(node) === "TalkAiSending"))({ talk });
+    assert.deepEqual(nodesIn(words).map(node => node.props?.["data-sent"]).filter(Boolean), ["voice", "virtual_mic"]);
+    const buttons = nodesIn(open).filter(node => node.type === kitStandIns.Button);
+    assert.deepEqual(buttons.map(node => node.props.children), ["talk_ai.stop", "talk_ai.interrupt", "talk_ai.end_turn"]);
+    for (const button of buttons) button.props.onClick();
+    await flush();
+    assert.deepEqual(s.requests.slice(-3), ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]);
+    // Still connecting: it says so, and only ending is offered.
+    s.set({ ...ready, ...{ talk_ai: { ...talk, ready: false, manual_turns: false } } });
+    s.callbacks.changed?.();
+    await flush();
+    const connecting = strip();
+    assert.equal(connecting?.props["data-talk-ai-strip"], "connecting");
+    assert.deepEqual(nodesIn(connecting).filter(node => node.type === kitStandIns.Button).map(node => node.props.children), ["talk_ai.stop"]);
+});
+
+// #1521: the top bar's Stop speech and Mute at the top of the panel, under its names, pressing the main
+// window's own presses; the panel shows them as the main window reports them.
+test("the panel's top has Stop speech and Mute, which the main window presses as the top bar does", async context => {
+    const s = await setup(context);
+    const drawn = () => drawWith(s.runtime, findIn(s.render(), node => componentName(node) === "VoiceActions"));
+    const parts = () => {
+        const group = drawn();
+        assert.ok(group);
+        return { group, stop: findIn(group, node => node.type === kitStandIns.Button), mute: findIn(group, node => node.type === kitStandIns.Toggle) };
+    };
+    // Before the main window says: nothing to stop, Mute a plain action.
+    const first = parts();
+    assert.equal(first.group.props["aria-label"], "voice_ui.stop_actions");
+    const panelParts = [findIn(s.render(), node => node.type === "main").props.children].flat().filter(Boolean).map(componentName);
+    assert.equal(panelParts.indexOf("VoiceActions"), 1, "right under the header, above Talk AI's strip and the switches");
+    assert.deepEqual([first.stop.props.tone, first.stop.props["aria-disabled"], [first.stop.props.children].flat()[0]], ["danger", true, "voice_ui.topbar_stop"]);
+    assert.deepEqual([first.mute.props.tone, first.mute.props.pressed, first.mute.props["aria-pressed"], first.mute.props["aria-label"], first.mute.props.disabled],
+        ["warning", false, undefined, "voice_ui.mute_row", false]);
+    first.stop.props.onClick();
+    first.mute.props.onClick();
+    await flush();
+    assert.deepEqual(s.requests, ["mute"], "nothing to stop: the press asks nothing");
+    // Speech plays and the route is muted.
+    s.set({ ...ready, ...{ voice: { ...status.NO_VOICE, stop_offered: true, mute_known: true, muted: true } } });
+    s.callbacks.changed?.();
+    await flush();
+    const playing = parts();
+    assert.equal(playing.stop.props["aria-disabled"], undefined);
+    assert.deepEqual([playing.mute.props.pressed, playing.mute.props["aria-pressed"]], [true, true]);
+    assert.ok(nodesIn(playing.mute).some(node => node.props?.children === "voice_ui.topbar_muted"), "says it is muted");
+    playing.stop.props.onClick();
+    playing.mute.props.onClick();
+    await flush();
+    assert.deepEqual(s.requests, ["mute", "stop_speech", "unmute"]);
+    // The press is answered; unmuting waits for the route.
+    s.set({ ...ready, ...{ voice: { ...status.NO_VOICE, stop_offered: true, stop_phase: "stopping", mute_known: true, muted: true, resume_blocked: true } } });
+    s.callbacks.changed?.();
+    await flush();
+    const answering = parts();
+    assert.deepEqual([[answering.stop.props.children].flat()[0], answering.stop.props["aria-disabled"], answering.stop.props["aria-busy"]],
+        ["voice_ui.topbar_stopping", true, true]);
+    assert.equal(answering.mute.props.disabled, true);
+    // Not ready: neither can be pressed.
+    s.set({ ...ready, ready: false, ...{ voice: { ...status.NO_VOICE, stop_offered: true } } });
+    s.callbacks.changed?.();
+    await flush();
+    assert.deepEqual([parts().stop.props["aria-disabled"], parts().mute.props.disabled], [true, true]);
+});
+
+// #1538: "Close panel" closes only the panel; "Quit ASTAROT" asks the shell to end the app as the
+// tray menu's Quit does.
+test("the panel's foot closes only the panel, and its Quit asks to end the app", async context => {
+    const s = await setup(context);
+    const button = (words: string) => {
+        const buttons: TreeNode[] = findIn(s.render(), node => node.type === "footer").props.children;
+        const found = buttons.find(node => node.props.children === words);
+        assert.ok(found, words);
+        return found;
+    };
+    button("companion.close").props.onClick();
+    await flush();
+    assert.deepEqual([s.hides, s.requests], [1, []], "closing asks the main window for nothing");
+    button("companion.quit").props.onClick();
+    await flush();
+    assert.deepEqual([s.hides, s.requests], [1, ["quit"]]);
 });

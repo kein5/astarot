@@ -8,7 +8,7 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 async function quickChat(platform: string, inSettingsWindow = false) {
     const runtime = hooks(), calls: unknown[] = [];
     const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
-        "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true,
+        "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true,
             openQuickChat: () => calls.push("open quick chat") }) },
         "@tauri-apps/api/core": { invoke: async (command: string) => { calls.push(command); return platform; } },
         "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: (open: boolean) => calls.push(["settings open", open]) }) },
@@ -16,6 +16,7 @@ async function quickChat(platform: string, inSettingsWindow = false) {
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
         "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
         "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => inSettingsWindow,
             handOverQuickChat: async () => { calls.push("hand over"); },
@@ -56,13 +57,14 @@ test("in the settings window the Hotkeys page pauses the hotkeys while it is sho
     for (const inSettingsWindow of [true, false]) {
         const runtime = hooks(), calls: unknown[] = [];
         const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
-            "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
+            "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
             "@tauri-apps/api/core": { invoke: async () => "native" },
             "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: () => {} }) },
             "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
             "../_components": { SectionLabelComponent: "heading" },
             "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
             "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
             "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
             "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => inSettingsWindow, handOverQuickChat: async () => {},
                 showingHotkeysPage: async (shown: boolean) => { calls.push(shown); } },
@@ -81,4 +83,26 @@ test("a platform whose Quick Chat key needs a note shows it above the button", a
         const note = findIn((await quickChat(platform)).tree, node => node.type === "readout");
         assert.equal(findIn(note, node => node.type === "p").props.children, words, platform);
     }
+});
+
+// #445: the saved phrases' keys are beside the phrases; the Hotkeys page's fold ends with the row
+// that leads there.
+test("the Hotkeys page leads to the saved phrases, where their keys are set", async () => {
+    const runtime = hooks();
+    const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
+        "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
+        "@tauri-apps/api/core": { invoke: async () => "native" },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage() {} }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components": { SectionLabelComponent: "heading" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+        "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
+        "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
+        "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => false, handOverQuickChat: async () => {}, showingHotkeysPage: async () => {} },
+    });
+    const pointer = findIn(runtime.render(Hotkeys), (node: TreeNode) => node.type === "pointer");
+    assert.deepEqual([pointer.props.tab, pointer.props.label, pointer.props.description, pointer.props.action], ["saved_phrases",
+        "config_page.hotkeys.saved_phrases_pointer.label", "config_page.hotkeys.saved_phrases_pointer.desc", "config_page.hotkeys.saved_phrases_pointer.action"]);
+    runtime.unmount();
 });

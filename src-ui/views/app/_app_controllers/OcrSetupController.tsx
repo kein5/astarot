@@ -3,7 +3,7 @@ import { useI18n } from "@useI18n";
 import { useNotificationStatus } from "@logics_common";
 import { useOcr } from "@logics_configs";
 import { useMainFunction } from "@logics_main";
-import { useOcrSetup, OCR_MODELS_SETTING_ID } from "../../../logics/ocr/useOcrSetup";
+import { useOcrSetup, OCR_MODELS_SETTING_ID, ocrWaitFor, ocrWaitOutcome } from "../../../logics/ocr/useOcrSetup";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings";
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
@@ -30,7 +30,7 @@ export const OcrSetupController = () => {
     const { open, setOpen, waiting, setWaiting } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
-    const { setOcrCapture } = useMainFunction();
+    const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
     const { showNotification_Success } = useNotificationStatus();
     // The settings: their window in the app (#1236), the page in a browser.
     const openSettingsAt = useOpenSettings();
@@ -58,9 +58,10 @@ export const OcrSetupController = () => {
     useEffect(() => { if (open) refresh(); }, [open, refresh]);
 
     // Every model started here is on the PC: chat reading is turned on, and the dialog, done, closes.
-    // A download that failed or was cancelled ends the wait; its card says why.
-    const arrived = !!waiting && waiting.every(here);
-    const abandoned = !!waiting && waiting.some(id => ["failed", "cancelled"].includes(String(phase(id))));
+    // A download started here that failed or was cancelled ends the wait; its card says why. Only
+    // a job newer than the one each model had when the wait began counts (ocrWaitOutcome, #1332).
+    const outcome = ocrWaitOutcome(waiting, downloads.jobs, missing);
+    const arrived = outcome === "arrived", abandoned = outcome === "abandoned";
     useEffect(() => {
         const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, t } = latest.current;
         if (arrived) {
@@ -87,7 +88,7 @@ export const OcrSetupController = () => {
         openSettingsAt({ page: "ocr", target: OCR_MODELS_SETTING_ID });
     };
     // The models the language needs, all missing ones in the wait as soon as one is started.
-    const started = () => setWaiting(missing.length > 0 ? [...missing] : null);
+    const started = () => setWaiting(ocrWaitFor(missing, waiting, downloads.jobs));
     // Named by its title, without a description, as before the kit (D-23, D-43).
     return <div className={`${styles.container} ${dialogStyles.host}`}>
         <Dialog ref={dialog} open={open} onOpenChange={cancel} aria-describedby={undefined}>

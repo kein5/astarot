@@ -102,7 +102,7 @@ test("a press waits for its own answer, plays, and ends with the outcome of its 
 async function hook(context: TestContext, sent: [string, unknown][] = []) {
     const runtime = hooks();
     const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
         "./voiceAudition.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());

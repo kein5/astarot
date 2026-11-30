@@ -14,7 +14,7 @@ use super::microphone::Ticket;
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
 use super::{Core, ok};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,8 +27,9 @@ use astarot_transcription::server_vad::{self, ServerVad};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
+use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: &str = "REALTIME_ASR_SETTINGS";
+const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
 const ASR_START_FAILURES: [&str; 5] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
@@ -163,7 +164,7 @@ pub(crate) struct Realtime {
 
 impl Realtime {
     pub(crate) fn new(config: &crate::config::Config) -> Realtime {
-        let settings = crate::voice_settings::normalize_realtime(&config.get(SETTINGS_KEY))
+        let settings = crate::voice_settings::normalize_realtime(&config.read_json(SETTINGS_KEY))
             .unwrap_or_else(|_| crate::voice_settings::normalize_realtime(&json!({})).unwrap_or_default());
         Realtime {
             state: Mutex::new(State {
@@ -267,10 +268,7 @@ impl Core {
     /// The bundled recognition server a source uses (#1242): Listening's own while Listening has a
     /// model of its own, another file than Mic input's; else Mic input's, for both.
     pub(crate) fn recognition_profile(&self, source: Source) -> Profile {
-        let apart = || {
-            astarot_speech_server::settings::normalize_settings(&self.config().get("SPEECH_SERVER_SETTINGS"))
-                .is_ok_and(|settings| settings.profile(Profile::Asr).listening_apart())
-        };
+        let apart = || self.config().read(keys::SPEECH_SERVER_SETTINGS).profile(Profile::Asr).listening_apart();
         if source == Source::Speaker && apart() { Profile::AsrListening } else { Profile::Asr }
     }
 
@@ -285,11 +283,11 @@ impl Core {
         }
         let settings = self.vad_server_settings();
         if settings["server"] == "bundled" {
-            let profile = &self.config().get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
-            let missing = |key: &str| profile[key].as_str().unwrap_or("").trim().is_empty();
-            return if missing("model") {
+            let servers = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+            let asr = servers.profile(Profile::Asr);
+            return if asr.model.trim().is_empty() {
                 Some("realtime_asr_model_missing")
-            } else if missing("vad_model") {
+            } else if asr.vad_model.trim().is_empty() {
                 Some("realtime_vad_model_missing")
             } else {
                 None
@@ -393,14 +391,14 @@ impl Core {
     /// The realtime settings as saved, normalized. Read from the settings, not the realtime
     /// state, so that a recorder's lock is never held while the realtime lock is taken.
     fn vad_server_settings(&self) -> Value {
-        crate::voice_settings::normalize_realtime(&self.config().get(SETTINGS_KEY))
+        crate::voice_settings::normalize_realtime(&self.config().read_json(SETTINGS_KEY))
             .or_else(|_| crate::voice_settings::normalize_realtime(&json!({})))
             .unwrap_or_default()
     }
 
     fn vad_unavailable(&self, source: Source, reason: &str) {
         self.step(&format!("{}: the VAD cannot use the speech.cpp server ({reason}); phrases are cut by volume", source.as_str()));
-        let error = ErrorReply::new("VAD_UNAVAILABLE", json!({ "source": source.as_str() })).details(json!({ "reason": reason }));
+        let error = ErrorReply::new(UiErrorCode::VadUnavailable, json!({ "source": source.as_str() })).details(json!({ "reason": reason }));
         self.notify_error(super::run_endpoint("vad_unavailable"), error);
     }
 
@@ -422,7 +420,7 @@ impl Core {
     /// Language to prepare for microphone speech. Auto detection uses the tab's language
     /// until the recognizer reports the language of a final.
     pub(super) fn mic_speech_language(&self, fallback: Option<&str>) -> Option<String> {
-        let settings = self.config().get(SETTINGS_KEY);
+        let settings = self.config().read_json(SETTINGS_KEY);
         match settings["mic"]["language"].as_str() {
             Some(code) if code != "auto" => Self::realtime_language(code),
             _ => fallback.map(str::to_owned),
@@ -432,8 +430,8 @@ impl Core {
     /// `_realtimeFallbackLanguage`: the language the settings have for this side.
     fn realtime_fallback_language(&self, source: Source) -> Option<String> {
         let config = self.config();
-        let key = if source == Source::Mic { "SELECTED_YOUR_LANGUAGES" } else { "SELECTED_TARGET_LANGUAGES" };
-        config.get(key)[config.get_str("SELECTED_TAB_NO")]["1"]["language"].as_str().map(str::to_string)
+        let key = if source == Source::Mic { keys::SELECTED_YOUR_LANGUAGES } else { keys::SELECTED_TARGET_LANGUAGES };
+        config.read(key)[config.read(keys::SELECTED_TAB_NO)]["1"]["language"].as_str().map(str::to_string)
     }
 
     fn realtime_active(state: &State, source: Source) -> bool {
@@ -542,7 +540,7 @@ impl Core {
                 }
                 state.settings = settings.clone();
             }
-            let _ = self.config().set(SETTINGS_KEY, settings);
+            let _ = self.config().write_json(SETTINGS_KEY, settings);
         }
         self.vad_available_since(vad);
         for source in [Source::Mic, Source::Speaker] {
@@ -829,11 +827,12 @@ impl Core {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
         // Listening's own model is there whenever its server is the one to start.
-        let settings = &self.config().get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
-        if profile == Profile::Asr && settings["model"].as_str().unwrap_or("").trim().is_empty() {
+        let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let asr = settings.profile(Profile::Asr);
+        if profile == Profile::Asr && asr.model.trim().is_empty() {
             return Err("realtime_asr_model_missing".into());
         }
-        if settings["vad_model"].as_str().unwrap_or("").trim().is_empty() {
+        if asr.vad_model.trim().is_empty() {
             return Err("realtime_vad_model_missing".into());
         }
         let Ok(options) = self.speech_servers().start_options(self, profile) else {
@@ -879,7 +878,7 @@ impl Core {
     pub(crate) fn asr_servers_at_launch(&self) -> Vec<Profile> {
         let bundled = self.vad_server_settings()["server"] == "bundled";
         let config = self.config();
-        let vad = [config.get_bool("MIC_ENABLE_VAD"), config.get_bool("SPEAKER_ENABLE_VAD")];
+        let vad = [config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)];
         let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
         launch_servers(bundled, self.realtime_toggles(), vad, profiles)
     }
@@ -1166,8 +1165,8 @@ impl Core {
         }
         // The recorder stops: realtime takes the source.
         let (transcript_key, energy_key) = flags(source);
-        let _ = self.config().set(transcript_key, json!(false));
-        let _ = self.config().set(energy_key, json!(false));
+        let _ = self.config().write_json(transcript_key, json!(false));
+        let _ = self.config().write_json(energy_key, json!(false));
         self.run(200, &format!("/set/disable/check_{}_threshold", source.as_str()), json!(false));
         if !self.transcription().stop_legacy(source) {
             return Err(fail_start("realtime_legacy_stop_failed"));
@@ -1326,7 +1325,7 @@ impl Core {
         if !valid() {
             return false;
         }
-        if self.config().get_bool("OVERLAY_LARGE_LOG") {
+        if self.config().read(keys::OVERLAY_LARGE_LOG) {
             let namespace = payload["namespace"].as_str().unwrap_or("").to_string();
             let state = payload["state"].as_str().unwrap_or("").to_string();
             let item = payload["item_id"].as_str().unwrap_or("").to_string();
@@ -1345,7 +1344,7 @@ impl Core {
                     // discard is drawn as it would have been at once, even when listening stopped
                     // meanwhile (the captions shown stay).
                     let still = || {
-                        core.config().get_bool("OVERLAY_LARGE_LOG")
+                        core.config().read(keys::OVERLAY_LARGE_LOG)
                             && (state != "partial" || (current() && admitted() && session.is_current(&namespace)))
                             && (state == "discarded"
                                 || astarot_transcription::realtime::delivery::monotonic_ns(Instant::now()) < expires)
@@ -1397,7 +1396,7 @@ impl Core {
 
 /// `_realtimeNotReady`: `details.reason` names the missing piece.
 fn not_ready(source: Source, reason: &str) -> ErrorReply {
-    let code = if source == Source::Mic { "TRANSCRIPTION_SEND_NOT_READY" } else { "TRANSCRIPTION_RECEIVE_NOT_READY" };
+    let code = if source == Source::Mic { UiErrorCode::TranscriptionSendNotReady } else { UiErrorCode::TranscriptionReceiveNotReady };
     ErrorReply::new(code, json!(false)).details(json!({ "reason": reason }))
 }
 

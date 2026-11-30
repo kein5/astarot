@@ -7,6 +7,7 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
 import * as wire from "../../../logics/common/vrPanelWire.ts";
 import * as windowFailures from "../../../logics/common/windowFailures.ts";
+import { mainSwitchesStandIn } from "../../../logics/test/mainSwitches.ts";
 
 interface SyncSetup {
     registry?: Record<string, unknown>;
@@ -22,7 +23,7 @@ interface InvokeArgs {
     open?: boolean;
     payload?: Record<string, unknown>;
 }
-type MainFunctionsMemory = { translation: boolean; transcription_send: boolean; transcription_receive: boolean };
+type MainFunctionsMemory = { translation?: boolean; transcription_send?: boolean; transcription_receive?: boolean };
 
 async function setup(context: TestContext, { registry = {}, values = {}, settings = [], openFailure = null, catalogStore = createStore(), windowed = false }: SyncSetup = {}) {
     const runtime = hooks(), lifecycle = hooks(), listeners = new Map<string, Listener>();
@@ -66,7 +67,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "../../../logics/main/languageMutations": { isLanguageMutation: () => false, rejectLanguageMutation: () => {} },
-        "../../../logics/voice/voiceActions.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
+        "../../../logics/voice/useVoiceControls.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
         ...(windowed ? {
             "../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => (place: unknown, options: unknown) => settingsWindow.push(["open", place, options]) },
             "../../../logics/common/settingsWindow.ts": { settingsHaveAWindow: () => true,
@@ -77,12 +78,14 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "@logics_common": common,
         "@store": { useStore_MainFunctionsStateMemory: () => ({ currentMainFunctionsStateMemory: { data: memory },
             updateMainFunctionsStateMemory: (value: MainFunctionsMemory) => { memory = value; } }) },
-        "@logics_main": { useMainFunction: () => ({
-            currentTranslationStatus: { data: false }, currentTranscriptionReceiveStatus: { data: false },
-            currentTranscriptionSendStatus: { data: state.mic },
-            setTranscriptionSend: (value: boolean, options: unknown) => { actions.push([value, options]); state.mic = value; },
-            pendingTranscriptionSendStatus: () => {},
-        }) },
+        // The main switches by the catalog's id (#1580): Mic input's press is the one noted.
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn({ transcription_send: { data: state.mic, state: "ok" } },
+            (id, press, ...args) => {
+                if (id !== "transcription_send" || press !== "set") return;
+                const [value, options] = args;
+                actions.push([value, options]);
+                state.mic = value === true;
+            }) }) },
     });
     context.onTestFinished(() => { runtime.unmount(); lifecycle.unmount(); });
     const render = () => { runtime.render(VrPanelSyncController); lifecycle.render(ConfigPageCloseTriggerController); };
@@ -258,9 +261,9 @@ test("while the settings window is open nothing pauses, and the VR panel's reque
 });
 
 test("a VR panel window that cannot be opened is said once, and turning it off says nothing", async context => {
-    const view = await setup(context, { openFailure: "vr_panel_surface_unavailable" });
+    const view = await setup(context, { openFailure: "vr_panel_surface_timeout" });
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(view.notices, [["common_error.window.vr_panel_surface_unavailable", { category_id: "vr_panel_open_failed" }]]);
+    assert.deepEqual(view.notices, [["common_error.window.vr_panel_open_failed", { category_id: "vr_panel_open_failed" }]]);
     view.state.enabled = false;
     view.render();
     await new Promise(resolve => setImmediate(resolve));

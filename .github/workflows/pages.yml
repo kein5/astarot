@@ -1,4 +1,4 @@
-name: ASTAROT user documentation (GitHub Pages)
+name: "Publish: user documentation"
 # Builds site/ on pull requests that touch it. Deploys to GitHub Pages from
 # develop, on a push that touches site/ or by hand. Pages must be enabled once in
 # the repository settings with "GitHub Actions" as the source.
@@ -38,6 +38,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: node
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       # The colour tokens are what DESIGN.md and the light table make, and keep their hue, chroma
       # and contrast rules (no packages needed).
       - run: node tools/site_tokens.mjs --check

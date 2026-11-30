@@ -14,6 +14,7 @@ use super::{Core, ok};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use crate::config::keys;
 
 /// The notice a user answers once before any usage event is sent. Raise it when what is sent
 /// changes, so that everyone is told again (`TELEMETRY_NOTICE_VERSION`).
@@ -41,12 +42,12 @@ impl Core {
     }
 
     fn telemetry_notice_answered(&self) -> bool {
-        self.config().get("TELEMETRY_NOTICE").as_i64().unwrap_or(0) >= NOTICE_VERSION
+        self.config().read_json(keys::TELEMETRY_NOTICE).as_i64().unwrap_or(0) >= NOTICE_VERSION
     }
 
     /// `_telemetryAllowed`: the setting is on, the notice answered, and not forced off.
     fn telemetry_allowed(&self) -> bool {
-        !self.telemetry_forced_off() && self.config().get("ENABLE_TELEMETRY") == json!(true) && self.telemetry_notice_answered()
+        !self.telemetry_forced_off() && self.config().read(keys::ENABLE_TELEMETRY) && self.telemetry_notice_answered()
     }
 
     /// `PATH_DATA/telemetry_state.json`: the daily record and what was sent.
@@ -58,7 +59,7 @@ impl Core {
     fn telemetry_init(&self) {
         let config = self.config();
         let path = self.telemetry_state_path();
-        self.ops().telemetry.init(true, &config.get_str("VERSION"), Some(&path), &config.get_str("UI_LANGUAGE"));
+        self.ops().telemetry.init(true, &config.read(keys::VERSION), Some(&path), &config.read(keys::UI_LANGUAGE));
     }
 
     /// The end of start-up: sending starts only when it is allowed ("Telemetry Init"). The
@@ -82,28 +83,28 @@ impl Core {
     fn telemetry_notice(&self) -> Value {
         json!({
             "pending": !self.telemetry_forced_off() && !self.telemetry_notice_answered(),
-            "enabled": self.config().get("ENABLE_TELEMETRY"),
+            "enabled": self.config().read_json(keys::ENABLE_TELEMETRY),
         })
     }
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/telemetry", OPEN, |core, _| {
-        let _ = core.config().set("ENABLE_TELEMETRY", json!(true));
+        let _ = core.config().write(keys::ENABLE_TELEMETRY, true);
         if core.telemetry_allowed() {
             core.telemetry_init();
         }
-        ok(core.config().get("ENABLE_TELEMETRY"))
+        ok(core.config().read_json(keys::ENABLE_TELEMETRY))
     });
     b.with("/set/disable/telemetry", OPEN, |core, _| {
         // Turning it off answers the notice too: an answer that sends nothing is safe from any
         // caller.
-        let _ = core.config().set("TELEMETRY_NOTICE", json!(NOTICE_VERSION));
-        if core.config().get("ENABLE_TELEMETRY") == json!(true) {
-            let _ = core.config().set("ENABLE_TELEMETRY", json!(false));
+        let _ = core.config().write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
+        if core.config().read(keys::ENABLE_TELEMETRY) {
+            let _ = core.config().write(keys::ENABLE_TELEMETRY, false);
         }
         core.ops().telemetry.shutdown();
-        ok(core.config().get("ENABLE_TELEMETRY"))
+        ok(core.config().read_json(keys::ENABLE_TELEMETRY))
     });
     b.with("/get/data/telemetry_notice", OPEN, |core, _| ok(core.telemetry_notice()));
     b.with("/set/data/telemetry_notice", OPEN, |core, data| {
@@ -111,8 +112,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let send = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("send")).and_then(Value::as_bool);
         let Some(send) = send else { return Reply::status(400, json!({ "error_code": "telemetry_notice_invalid" })) };
         let config = core.config();
-        let _ = config.set("ENABLE_TELEMETRY", json!(send));
-        let _ = config.set("TELEMETRY_NOTICE", json!(NOTICE_VERSION));
+        let _ = config.write_json(keys::ENABLE_TELEMETRY, json!(send));
+        let _ = config.write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
         if core.telemetry_allowed() {
             core.telemetry_init();
         } else {
@@ -128,7 +129,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             telemetry.state().set_storage_path(&core.telemetry_state_path());
         }
         let config = core.config();
-        let preview = telemetry.preview(&config.get_str("VERSION"), &config.get_str("UI_LANGUAGE"));
+        let preview = telemetry.preview(&config.read(keys::VERSION), &config.read(keys::UI_LANGUAGE));
         ok(serde_json::to_value(preview).expect("plain JSON converts"))
     });
 }

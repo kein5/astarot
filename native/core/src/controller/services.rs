@@ -151,7 +151,9 @@ pub struct VrPorts {
     /// SteamVR for the VR overlays and the clipboard: OpenVR, loaded when SteamVR runs
     /// ([`super::overlay`]). One connection serves both ([`astarot_vr_overlay::shared::SharedVr`]).
     pub runtime: Arc<dyn astarot_vr_overlay::runtime::Vr>,
-    /// Where the VR panel's page is captured; `None` where the VR panel cannot run.
+    /// Where the VR panel's page is captured. The app hands its page to it
+    /// ([`astarot_vr_overlay::surface::Native`], #1491) and gives it here; `None`, the default,
+    /// where nothing hands a page over and the VR panel cannot run.
     pub panel_surface: Option<Arc<dyn astarot_vr_overlay::surface::PanelSurface>>,
     /// The subtitle fonts, from the settings' environment ([`overlay::default_fonts`]).
     pub fonts: Arc<dyn Fn(&crate::config::Environment) -> Arc<astarot_vr_overlay::fonts::FontLibrary> + Send + Sync>,
@@ -181,6 +183,8 @@ pub struct TalkAiPorts {
     pub screen: talk_ai::ScreenFactory,
     /// OpenAI Realtime endpoint. Tests replace it with a loopback service.
     pub cloud_url: &'static str,
+    /// Gemini Live's endpoint (#1504). Tests replace it with a loopback service.
+    pub gemini_url: &'static str,
 }
 
 /// The captures of speech recognition for the settings' environment.
@@ -240,13 +244,13 @@ impl Default for Services {
             audio: Arc::new(astarot_audio_routing::platform::NativePlatform),
             vr: VrPorts {
                 runtime: vr,
-                panel_surface: Some(astarot_vr_overlay::surface::platform()),
+                panel_surface: None,
                 fonts: Arc::new(overlay::default_fonts),
                 steamvr_poll: Duration::from_secs(10),
                 steamvr_install: steamvr::this_install(),
             },
             ocr: OcrPorts { platform: ocr::real_platform(), delivery: Arc::new(ocr::pipeline_delivery) },
-            talk_ai: TalkAiPorts { screen: Arc::new(talk_ai::open_native_screen), cloud_url: talk_ai::OPENAI_URL },
+            talk_ai: TalkAiPorts { screen: Arc::new(talk_ai::open_native_screen), cloud_url: talk_ai::OPENAI_URL, gemini_url: astarot_talk_ai::gemini::URL },
             voice: Arc::new(voice::NativeVoice),
             software_updates: Arc::new(updates::Disabled),
             secret_store: Arc::new(crate::config::secrets::default_store),

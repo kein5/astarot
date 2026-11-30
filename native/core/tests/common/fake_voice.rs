@@ -193,7 +193,7 @@ impl Output for Recorder {
 impl FakeVoice {
     fn open(&self, device: &str, rate: u32, channels: u16) -> Result<Box<dyn Output>> {
         if self.0.output_fails.load(Ordering::SeqCst) {
-            return Err(Error::speech("output_missing"));
+            return Err(Error::new(astarot_audio_routing::Code::OutputMissing));
         }
         let played = Arc::new(Mutex::new(Played { device: device.into(), rate, channels, ..Played::default() }));
         self.0.played.lock().unwrap().push(played.clone());
@@ -210,7 +210,7 @@ struct FaultyOutput {
 impl Output for FaultyOutput {
     fn write(&mut self, pcm: &[u8], token: &dyn PlaybackToken) -> Result<()> {
         match &self.fault {
-            MonitorFault::Unplugged => return Err(Error::speech("output_disconnected")),
+            MonitorFault::Unplugged => return Err(Error::new(astarot_audio_routing::Code::OutputDisconnected)),
             MonitorFault::Stalled(release) => {
                 while !release.load(Ordering::SeqCst) {
                     token.check()?;
@@ -243,7 +243,7 @@ pub struct FakeGate {
 impl FakeGate {
     fn check(&self) -> Result<()> {
         if self.fail.load(Ordering::SeqCst) {
-            return Err(Error::runtime("managed_endpoint_missing_or_invalid"));
+            return Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid));
         }
         Ok(())
     }
@@ -295,9 +295,10 @@ struct ToneCapture {
 impl Capture for ToneCapture {
     fn start(&mut self) -> Result<()> {
         if let Some(code) = &self.fails {
-            return Err(Error::runtime(code));
+            // A code of the route's table, or any text a capture might say.
+            return Err(astarot_audio_routing::Code::from_wire(code).map_or_else(|| Error::reported_speech(code.as_str()), Error::new));
         }
-        let mut callbacks = self.callbacks.take().ok_or_else(|| Error::runtime("vc_capture_failed"))?;
+        let mut callbacks = self.callbacks.take().ok_or_else(|| Error::reported_speech("vc_capture_failed"))?;
         let stop = self.stop.clone();
         self.thread = Some(std::thread::spawn(move || {
             let block: Vec<u8> = (0..480).flat_map(|i: i32| (((i % 48) - 24) as i16 * 100).to_le_bytes()).collect();
@@ -356,7 +357,7 @@ struct FakeBridge {
 }
 
 impl DirectBackend for FakeBridge {
-    fn start(&self, _: Endpoint) -> std::result::Result<(), String> {
+    fn start(&self, _: Endpoint) -> astarot_voice_conversion::Result<()> {
         self.requested.store(true, Ordering::SeqCst);
         Ok(())
     }
@@ -394,14 +395,14 @@ impl Transport for FakeVoice {
 
 impl VoicePlatform for FakeVoice {
     fn direct_sources(&self) -> Result<Vec<Source>> {
-        self.0.sources.lock().unwrap().clone().ok_or_else(|| Error::runtime("wasapi_unavailable"))
+        self.0.sources.lock().unwrap().clone().ok_or_else(|| Error::new(astarot_audio_routing::Code::WasapiUnavailable))
     }
     fn default_microphone(&self) -> Option<String> {
         self.0.default_mic.lock().unwrap().clone()
     }
     fn speech_output(&self, device: &str, rate: u32, channels: u16) -> Result<Box<dyn Output>> {
         if device.is_empty() {
-            return Err(Error::speech("output_not_selected"));
+            return Err(Error::new(astarot_audio_routing::Code::OutputNotSelected));
         }
         self.open(device, rate, channels)
     }
@@ -410,7 +411,7 @@ impl VoicePlatform for FakeVoice {
         Arc::new(move |device: &str, rate: u32, channels: u16, _: &[String]| {
             let fault = fake.0.monitor_fault.lock().unwrap().clone();
             if let MonitorFault::Missing = fault {
-                return Err(Error::speech("output_missing"));
+                return Err(Error::new(astarot_audio_routing::Code::OutputMissing));
             }
             let output = fake.open(&format!("monitor:{device}"), rate, channels)?;
             Ok(Box::new(FaultyOutput { output, fault }) as Box<dyn Output>)
@@ -419,7 +420,7 @@ impl VoicePlatform for FakeVoice {
     fn gate(&self, _: &Path) -> Arc<dyn Gate> {
         self.0.gate.clone()
     }
-    fn passthrough(&self, _: &Path, output: Option<&str>) -> std::result::Result<Box<dyn DirectBackend>, String> {
+    fn passthrough(&self, _: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn DirectBackend>> {
         self.0.passthrough.lock().unwrap().push(output.map(str::to_owned));
         match output {
             Some(output) => Ok(Box::new(astarot_audio_routing::windows_route::WindowsBridge::new(output, Arc::new(self.clone()), astarot_audio_routing::report::reporter()))),

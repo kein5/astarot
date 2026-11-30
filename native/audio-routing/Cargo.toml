@@ -21,9 +21,16 @@ pipewire = ["dep:pipewire"]
 # The route's names, under the spelling written and the one read during 0.6.x (ADR-014, 2.8), and
 # the host's environment for the programs it starts under the AppImage (#924, item 22).
 astarot-app-identity = { path = "../app-identity" }
+# The diagnostic causes of the failures (#1350).
+astarot-error-codes = { path = "../error-codes" }
 # The helpers and system tools it runs, owned so that none outlives its owner (#1348).
 astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# The mute control's definition (tools/state_machines/voice-route.toml), which
+# src/voice_route/tests/conformance.rs checks against the code.
+toml = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }

@@ -45,7 +45,7 @@ flowchart LR
 | Feature code | `native/core/src/controller/` and the other crates in `native/` | Each feature (translation in `translation`, speech recognition in `transcription`, TTS in `tts`, voice conversion in `voice-conversion`, the audio route in `audio-routing`, OCR in `ocr-runtime`, the overlay in `vr-overlay`, OSC and others in `adapters`, the bundled servers in `speech-server`, model downloads and telemetry in `ops`) |
 | Settings | `native/core/src/config/` | Declaring, validating (`config/schema.rs`) and saving settings |
 | Errors | `native/core/src/errors/` | Error codes and their default messages |
-| Native helpers | `native/`, `build/` | `astarot-rvc-worker`; on Linux, `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (window sharing); the speech.cpp binaries |
+| Native helpers | `native/`, `build/` | `astarot-rvc-worker`, `astarot-voicevox-worker` (in-app VOICEVOX, ADR-019); on Linux, `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (window sharing); the speech.cpp binaries |
 | Python backend (up to 0.4) | `src-python/` (removed in 0.6.0) | Not in the 0.5.0 distribution, and not started. Removed from the repository as well in 0.6.0 (#285). The lists in `reference/` are built from the core (`tools/spec_core_catalog.json`). The mapping to the core is in `native/core/README.md` |
 
 ## Screens
@@ -62,14 +62,14 @@ flowchart LR
 
 ### Settings screen
 
-You choose a page in the rail on the left. Stop speech, Mute, the back button and, on every page but About, the note that the page's changes apply at once are always at the top. Every setting saves by itself (#1111).
+You choose a page in the rail on the left. Stop speech, Mute, the back button and, on every page but About, the note that the page's changes apply at once (or, while a change waits for a restart, that it does, #1533) are always at the top. Every setting saves by itself (#1111).
 
 An item that concerns several pages is placed on every page it concerns (VRC mic mute sync, the audio route, the TTS output destination). Changing it on any page changes the same setting, and settings search shows one result for each page.
 
 | Page | Main contents | How it is saved |
 |---|---|---|
 | Device | Audio route, choice of microphone and speakers, input sensitivity, VRC mic mute sync | At once |
-| Appearance | UI language, UI size, theme, log text size, transparency, font, send button, clearing the input field after sending, hiragana and romaji | At once |
+| Appearance | UI language, UI size, theme, the tray companion's hexagram (its switch, edge and monitor), log text size, transparency, font, send button, clearing the input field after sending, hiragana and romaji | At once |
 | Translation | The built-in translation model and its device, downloading the model at startup, keys and models of external APIs, local LLMs | Choices at once, keys and URLs on Enter or when focus leaves them |
 | Speech recognition | Silence time, queued messages, mic word filter, engine (local (speech.cpp), four cloud engines), cloud keys and models, realtime speech recognition, the bundled ASR server | Choices at once, keys, URLs and the server's paths on Enter or when focus leaves them |
 | VRChat | Sending to the chatbox (sending, translation only, notification sound, received messages, VRC mic mute sync), message formats, OSC, audio route, TTS output destination, chat reading (source language, recognition models, area to read, capture target) | Choices at once, text fields on Enter or when focus leaves them, model downloads through the consent step |
@@ -140,7 +140,7 @@ flowchart LR
 | 処理の本体 | `native/core/src/controller/`と、`native/`のほかのクレート | 各機能（翻訳は`translation`、音声認識は`transcription`、読み上げは`tts`、声質変換は`voice-conversion`、音声経路は`audio-routing`、OCRは`ocr-runtime`、オーバーレイは`vr-overlay`、OSCなどは`adapters`、同梱サーバーは`speech-server`、モデル取得とテレメトリは`ops`） |
 | 設定 | `native/core/src/config/` | 設定の宣言、検証（`config/schema.rs`）、保存 |
 | エラー | `native/core/src/errors/` | エラーコードと既定の文言 |
-| ネイティブの補助 | `native/`、`build/` | `astarot-rvc-worker`、Linuxの`astarot-voice-gate`・`astarot-source-bridge`・`astarot-screen-capture`（ウィンドウ共有）、speech.cppのバイナリ |
+| ネイティブの補助 | `native/`、`build/` | `astarot-rvc-worker`、`astarot-voicevox-worker`（アプリ内のVOICEVOX、ADR-019）、Linuxの`astarot-voice-gate`・`astarot-source-bridge`・`astarot-screen-capture`（ウィンドウ共有）、speech.cppのバイナリ |
 | Pythonバックエンド（0.4まで） | `src-python/`（0.6.0で消した） | 0.5.0の配布物には入らず、起動もしない。0.6.0でリポジトリからも消した（#285）。`reference/`の一覧は中核から作る（`tools/spec_core_catalog.json`）。中核との対応は`native/core/README.md`にある |
 
 ## 画面
@@ -157,14 +157,14 @@ flowchart LR
 
 ### 設定画面
 
-左のレールでページを選ぶ。上部に読み上げ停止、ミュート、戻るボタンと、About以外のページでは「このページの変更はすぐに反映されます」の注記が常にある。どの設定も自分で保存する（#1111）。
+左のレールでページを選ぶ。上部に読み上げ停止、ミュート、戻るボタンと、About以外のページでは「このページの変更はすぐに反映されます」の注記（再起動を待つ変更がある間はそのこと、#1533）が常にある。どの設定も自分で保存する（#1111）。
 
 複数のページに関係する項目は、関係するページすべてに置く（VRCマイクミュート同期、音声経路、読み上げの出力先）。どのページで変えても同じ設定を変え、設定検索ではページごとに結果が出る。
 
 | ページ | 主な内容 | 保存のしかた |
 |---|---|---|
 | デバイス | 音声経路、マイクとスピーカーの選択、入力の感度、VRCマイクミュート同期 | 即時 |
-| デザイン | UIの言語、UIの大きさ、テーマ、ログの文字の大きさ、透明度、フォント、送信ボタン、送信後に入力欄を空にする、ひらがな・ローマ字 | 即時 |
+| デザイン | UIの言語、UIの大きさ、テーマ、トレイのコンパニオンの六芒星（スイッチ、端、モニター）、ログの文字の大きさ、透明度、フォント、送信ボタン、送信後に入力欄を空にする、ひらがな・ローマ字 | 即時 |
 | 翻訳 | 内蔵翻訳のモデルと実行デバイス、起動時のモデル取得、外部APIのキーとモデル、ローカルLLM | 選択は即時、キーとURLはEnterか欄を離れたとき |
 | 音声認識 | 無音時間、待機数、ワードフィルター、エンジン（ローカル（speech.cpp）、クラウド4種）、クラウドのキーとモデル、リアルタイム音声認識、同梱ASRサーバー | 選択は即時、キーとURLとサーバーのパスはEnterか欄を離れたとき |
 | VRChat | チャットボックスへの送信（送信、訳だけ、通知音、受信したメッセージ、VRCマイクミュート同期）、メッセージフォーマット、OSC、音声経路、読み上げの出力先、チャット読み取り（読み取り言語、認識モデル、読み取る範囲、キャプチャの対象） | 選択は即時、文字の欄はEnterか欄を離れたとき、モデルの取得は同意の操作 |

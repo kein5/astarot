@@ -79,7 +79,7 @@ test("two outputs are one device when their names are the same, or one is cut at
 async function hook(context: TestContext, sent: [string, unknown][] = []) {
     const runtime = hooks();
     const { useVirtualMic } = await loadModule<typeof import("./useVirtualMic.ts")>(new URL("./useVirtualMic.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
         "./virtualMic.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());

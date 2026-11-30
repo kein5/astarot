@@ -1,6 +1,6 @@
 # The full candidate build runs on pull requests into main. This catches a change to
 # what the Windows package ships in _internal earlier, when the change is still small.
-name: Windows package resources
+name: "CI: Windows package resources"
 
 on:
   workflow_dispatch:
@@ -15,6 +15,7 @@ on:
       - 'tools/speechcpp_bundle.py'
       - 'tools/sudachi_dictionary.py'
       - 'tools/build_rvc_worker.py'
+      - 'tools/build_voicevox_worker.py'
       - 'tools/rust_licenses.py'
       - '.github/workflows/windows-package.yml'
 
@@ -39,6 +40,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: python rust
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - run: bat\build.bat
       - name: Inspect the shipped files
         shell: pwsh

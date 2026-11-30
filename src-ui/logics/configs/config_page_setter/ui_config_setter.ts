@@ -1,10 +1,11 @@
-import { useAtomValue } from "jotai";
+import { getDefaultStore, useAtomValue } from "jotai";
 import type { Atom } from "jotai";
 import { createAtomWithHook } from "@store";
-import type { AtomState } from "@store";
+import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
 import { DEFAULT_AVATAR_PARAMETERS } from "../../avatarParameters/avatarParameters.ts";
+import { EMPTY_SAVED_PHRASES } from "../../savedPhrases/savedPhrases.ts";
 
 import {
     ctranslate2_weight_type_status,
@@ -16,15 +17,22 @@ import {
     useConfigFunctions,
 } from "./useSettingsLogics";
 import type { SettingFields, SettingLogicsEntry } from "./useSettingsLogics";
+import { settingAnswers, settingRoutes } from "./settingAnswers.ts";
+import type { SettingAnswer, SettingUpdate } from "./settingAnswers.ts";
+import { registerReceivers } from "../../state/domainReceivers.ts";
 import type { AnySettingDefinition, CategoryApi, ConfigFunctions, SettingCategory, SettingName, SettingValues } from "./settingTypes.ts";
 
+// Talk AI's free-text settings (#1504: Gemini Live's model, the answer's voice, the instructions)
+// start empty and are typed in a field. Their entries take these two keys from here, in the place
+// the keys have in every entry, and still write out the keys the tests read as text.
+const TALK_AI_TEXT = { default_value: "", ui_template_id: "input" } as const;
 
 // Each entry's default_value is checked against its setting's type (SettingValues in settingTypes.ts).
 // It is what the page shows before the backend's first answer, and after a read at start-up that
 // failed: the core's default (tools/spec_core_catalog.json), or an empty value where the page waits
 // for the core (a device, a model, a path, a number shown only once known). settingDefaults.test.ts
 // checks it.
-// Tests and tools/spec_catalog.py read these entries as text, so keep their keys in the order written.
+// Tests read these entries as text, so keep their keys in the order written.
 export const SETTINGS_ARRAY = [
     {
         Category: "Device",
@@ -277,6 +285,66 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "slider",
         logics_template_id: "get_set",
         base_endpoint_name: "transparency",
+    },
+
+    // The tray companion (#355), on the appearance page. A category of its own: the VR panel is sent
+    // the appearance settings (vrPanelWire.ts), and it has no use for these.
+    {
+        // The hexagram at a screen edge (src-tauri/src/companion.rs), the one switch of the tray
+        // companion: the tray icon and the control panel are there in every run. Off by default.
+        // The tray companion used to be an experimental feature; the core carries a saved
+        // EXPERIMENTAL_FEATURES.tray_companion over to this switch.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionHexagram",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "tray_companion_hexagram",
+    },
+    {
+        // The screen edge the hexagram hides at.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionEdge",
+        default_value: "right",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_edge",
+    },
+    {
+        // The monitor the hexagram shows on; empty for the primary monitor.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionMonitor",
+        default_value: "",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_monitor",
+    },
+    {
+        // The hexagram has told, the first time it came out, that the wheel turns it (#536).
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionWheelHintShown",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_wheel_hint_shown",
+    },
+    {
+        // Where along its edge the hexagram is: start, center or end (#1502).
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionPosition",
+        default_value: "center",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_position",
+    },
+    {
+        // How far the hexagram was turned, in points of 60° (0 to 5, #1502); the hexagram keeps it.
+        Category: "TrayCompanion",
+        Base_Name: "TrayCompanionRotation",
+        default_value: 0,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tray_companion_rotation",
     },
 
     // Translation
@@ -1199,6 +1267,17 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "check_software_updates",
     },
     {
+        // The update channel (#466): "stable" or "beta", chosen on the Updater page (#1537). The
+        // backend keeps the one set there; until then it is the running build's, set again at every
+        // start.
+        Category: "Others",
+        Base_Name: "ReleaseChannel",
+        default_value: "stable",
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "release_channel",
+    },
+    {
         Category: "Others",
         Base_Name: "EnableSendOnlyTranslatedMessages",
         default_value: false,
@@ -1535,46 +1614,9 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "experimental_features",
     },
-    {
-        // The screen edge the tray companion's hexagram hides at (experimental feature tray_companion).
-        Category: "ExperimentalFeatures",
-        Base_Name: "TrayCompanionEdge",
-        default_value: "right",
-        ui_template_id: "select",
-        logics_template_id: "get_set",
-        base_endpoint_name: "tray_companion_edge",
-    },
-    {
-        // The monitor the hexagram shows on; empty for the primary monitor.
-        Category: "ExperimentalFeatures",
-        Base_Name: "TrayCompanionMonitor",
-        default_value: "",
-        ui_template_id: "select",
-        logics_template_id: "get_set",
-        base_endpoint_name: "tray_companion_monitor",
-    },
-    {
-        // The update channel (#466): "stable" or "beta". The backend keeps the one set here; until
-        // then it is the running build's, set again at every start.
-        Category: "ExperimentalFeatures",
-        Base_Name: "ReleaseChannel",
-        default_value: "stable",
-        ui_template_id: "select",
-        logics_template_id: "get_set",
-        base_endpoint_name: "release_channel",
-    },
-    {
-        // The hexagram has told, the first time it came out, that the wheel turns it (#536).
-        Category: "ExperimentalFeatures",
-        Base_Name: "TrayCompanionWheelHintShown",
-        default_value: false,
-        ui_template_id: "toggle",
-        logics_template_id: "get_set",
-        base_endpoint_name: "tray_companion_wheel_hint_shown",
-    },
 
-    // Talk AI (#388, experimental feature talk_ai). Changing one of these ends a conversation in
-    // progress (the core stops it), so the page offers them only while none runs.
+    // Talk AI (#388). Changing one of these ends a conversation in progress (the core stops it), so
+    // the page offers them only while none runs.
     {
         Category: "TalkAi",
         Base_Name: "TalkAiProvider",
@@ -1616,6 +1658,23 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_screen_detail",
     },
+    // Gemini Live's model, by Google's name for it (#1504); empty until the user names one.
+    { Category: "TalkAi", Base_Name: "TalkAiGeminiModel", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_gemini_model" },
+    // The answer's voice by the service's name for it; empty for the service's own (#1504).
+    { Category: "TalkAi", Base_Name: "TalkAiVoice", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_voice" },
+    // Short instructions for the AI; empty for none (#1504).
+    { Category: "TalkAi", Base_Name: "TalkAiInstructions", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_instructions" },
+
+    // The saved phrases (#445, logics/savedPhrases/savedPhrases.ts): eight slots, each sent from its
+    // hotkey or the tray companion's control panel. A set names the slots it changes.
+    {
+        Category: "SavedPhrases",
+        Base_Name: "SavedPhrases",
+        default_value: EMPTY_SAVED_PHRASES,
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "saved_phrases",
+    },
 
     // The usage presets the user picked (usagePresets.ts, #554). null until the engine answers:
     // nothing is hidden while it is not known.
@@ -1627,14 +1686,82 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "usage_presets",
     },
+    // Where the app is used (usagePresets.ts, #1569): "vr", "desktop" or "both". null until the
+    // engine answers: nothing is hidden while it is not known.
+    {
+        Category: "UsageEnvironment",
+        Base_Name: "UsageEnvironment",
+        default_value: null,
+        ui_template_id: "select",
+        logics_template_id: "get_set",
+        base_endpoint_name: "usage_environment",
+    },
 
 ] satisfies readonly AnySettingDefinition[];
 
 
+// A setting's update takes the value the core sent, as the routes always handed it on
+// (docs/spec/ipc-protocol.md): the entry's transform checks a list, and nothing checks the rest.
+// This overload is the one place that says so.
+function asSettingUpdate<T>(update: (payload: AtomPayload<T>, options?: UpdateOptions) => void): SettingUpdate;
+function asSettingUpdate(update: unknown): unknown {
+    return update;
+}
+
 const settingAtoms = new Map<SettingName, Atom<unknown>>();
+const settingUpdates = new Map<SettingName, SettingUpdate>();
 for (const setting_data of SETTINGS_ARRAY) {
-    const { atomInstance } = createAtomWithHook(setting_data.default_value, setting_data.Base_Name, { pending_control: settingPendingControl(setting_data) });
+    const { atomInstance, update } = createAtomWithHook(setting_data.default_value, setting_data.Base_Name, { pending_control: settingPendingControl(setting_data) });
     settingAtoms.set(setting_data.Base_Name, atomInstance);
+    settingUpdates.set(setting_data.Base_Name, asSettingUpdate(update));
+}
+
+// A setting's update outside React, by its name.
+const updateOf = (baseName: SettingName): SettingUpdate => {
+    const update = settingUpdates.get(baseName);
+    if (!update) throw new TypeError(`No setting is named ${baseName}`);
+    return update;
+};
+
+// The answers of the core each category's settings take (#1326), registered for the category as
+// its hook is named without "use" (useTranslation's are translation's, domainReceivers.ts): the
+// routes of each setting's template (settingAnswers.ts), and the answers that set two settings or
+// come from a button. A route whose function the setting's template does not have stops here, as
+// the settings are made.
+const answersOf = new Map<SettingName, Readonly<Record<string, SettingAnswer>>>();
+const answerOf = (baseName: SettingName, name: string): SettingAnswer => {
+    const answer = answersOf.get(baseName)?.[name];
+    if (!answer) throw new TypeError(`${baseName} has no ${name}`);
+    return answer;
+};
+const categoryAnswers = new Map<SettingCategory, Record<string, SettingAnswer>>();
+for (const setting of SETTINGS_ARRAY) {
+    answersOf.set(setting.Base_Name, settingAnswers(setting, updateOf(setting.Base_Name)));
+    const handlers = categoryAnswers.get(setting.Category) ?? {};
+    for (const [endpoint, name] of settingRoutes(setting)) handlers[endpoint] ??= answerOf(setting.Base_Name, name);
+    categoryAnswers.set(setting.Category, handlers);
+}
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
+const fieldOf = (value: unknown, name: string): unknown => isRecord(value) ? value[name] : undefined;
+// The URL of an OpenAI-compatible server or a custom Whisper server is saved with its auth key
+// (#413): the answer carries both, and each goes to its setting, the URL first.
+const saveWithUrl = { setSuccessOpenAICompatibleAuthKey: (value: unknown) => {
+    updateOf("OpenAICompatibleURL")(fieldOf(value, "url"));
+    updateOf("OpenAICompatibleAuthKey")(fieldOf(value, "auth_key"));
+}, setSuccessCustomWhisperAuthKey: (value: unknown) => {
+    updateOf("CustomWhisperURL")(fieldOf(value, "url"));
+    updateOf("CustomWhisperAuthKey")(fieldOf(value, "auth_key"));
+} };
+const otherAnswers: Partial<Record<SettingCategory, Readonly<Record<string, SettingAnswer>>>> = {
+    Translation: { "/set/data/openai_compatible_auth_key_and_url": saveWithUrl.setSuccessOpenAICompatibleAuthKey },
+    Transcription: { "/set/data/custom_whisper_auth_key_and_url": saveWithUrl.setSuccessCustomWhisperAuthKey },
+    // Saved after sharing a window, not from a settings control: no "saved" notice.
+    Ocr: { "/set/data/ocr_portal_restore_token": answerOf("OcrPortalRestoreToken", "updateFromBackendOcrPortalRestoreToken") },
+    // A new WebSocket and OBS token; the settings page says so where the button is.
+    AdvancedSettings: { "/run/regenerate_websocket_auth_token": answerOf("WebsocketAuthToken", "updateFromBackendWebsocketAuthToken") },
+};
+for (const [category, handlers] of categoryAnswers) {
+    registerReceivers(getDefaultStore(), `${category.charAt(0).toLowerCase()}${category.slice(1)}`, { ...otherAnswers[category], ...handlers });
 }
 
 // Read-only views subscribe to the setting they display, rather than every

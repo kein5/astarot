@@ -76,7 +76,7 @@ const ErrorContainer =({error, errorInfo, closes}: { error: unknown; errorInfo: 
             <CloseButton variant="active_error" aria-label={t("studio.close")} onClick={close} />
             <div className={styles.wrapper}>
                 <p className={styles.error_message}>{t("common_error.recovery_instructions")}</p>
-                <SafeActionButtons />
+                <ActionButtons />
                 {error ?
                     <div className={styles.error_detail_container}>
                         <div className={styles.error_stack_container}>
@@ -99,15 +99,6 @@ const ErrorContainer =({error, errorInfo, closes}: { error: unknown; errorInfo: 
     );
 };
 
-
-const SafeActionButtons = () => {
-    try {
-        return <ActionButtons />;
-    } catch {
-        return null;
-    }
-};
-
 const ActionButtons = () => {
     const { t } = useI18n();
     const { updateSoftware } = useUpdateSoftware();
@@ -123,13 +114,9 @@ const ActionButtons = () => {
     const is_updating = currentIsSoftwareUpdating?.data === true;
 
     const onClickUpdate = () => {
-        try {
-            updateIsSoftwareUpdating(true);
-            // One package for every PC (#288).
-            updateSoftware();
-        } catch (e) {
-            console.error("[AppErrorBoundary] Update failed:", e);
-        }
+        updateIsSoftwareUpdating(true);
+        // One package for every PC (#288).
+        updateSoftware();
     };
 
 

@@ -1,24 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { useI18n } from '@useI18n';
 import { useMessage } from '../../../logics/common/useMessage';
 import { useIsBackendReady, useIsOpenedConfigPage, useIsSoftwareUpdating } from '@logics_common';
-import { useAppearance, useOthers } from '@logics_configs';
 import type { QuickChatRequest } from '../../../logics/quickChat/bridge';
-import { themeSetting } from '../../../logics/theme/themes.ts';
 import type { StdoutResult } from '@useStdoutToPython';
 import { useTauriListener } from '../../../logics/common/useTauriListener.ts';
 
+// Sends what Quick Chat hands over, as the main window's own send does. What the Quick Chat page
+// shows of the settings (its language, size, font, theme and how it sends) and whether the core is
+// ready, the shell reads from the core (src-tauri/src/ui_state.rs, #1352); this window does not
+// report them.
 export const QuickChatController = () => {
     const { sendMessage } = useMessage();
-    const { i18n } = useI18n();
     const { currentIsBackendReady } = useIsBackendReady();
     const { currentIsSoftwareUpdating } = useIsSoftwareUpdating();
     const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
-    const { currentSendMessageButtonType, currentUiScaling, currentSelectedFontFamily, currentTheme } = useAppearance();
-    const { currentEnableAutoClearMessageInputBox } = useOthers();
     const ready = currentIsBackendReady.data && !currentIsSoftwareUpdating.data && !currentIsOpenedConfigPage.data;
-    const savedTheme = JSON.stringify(currentTheme?.data ?? null);
     // Read when the request has been taken, not when it was announced.
     const current = useRef({ ready, sendMessage });
     current.current = { ready, sendMessage };
@@ -37,13 +34,5 @@ export const QuickChatController = () => {
         onReady: () => { void receive(); },
         onError: error => console.error('Quick chat requests cannot be heard', error),
     });
-    useEffect(() => {
-        invoke('quick_chat_configure', { context: { ready: !!ready, language: i18n.language,
-            ui_scaling: currentUiScaling.data, font_family: currentSelectedFontFamily.data,
-            theme: themeSetting(JSON.parse(savedTheme)),
-            enter_to_send: currentSendMessageButtonType.data !== 'show_and_disable_enter_key',
-            clear_on_send: !!currentEnableAutoClearMessageInputBox.data } }).catch(console.error);
-    }, [ready, i18n.language, currentSendMessageButtonType.data, currentEnableAutoClearMessageInputBox.data,
-        currentUiScaling.data, currentSelectedFontFamily.data, savedTheme]);
     return null;
 };

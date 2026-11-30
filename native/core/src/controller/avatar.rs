@@ -22,6 +22,7 @@
 
 use super::Core;
 use super::adapters::AVATAR_CHANGE;
+use crate::config::keys;
 use crate::config::schema::AVATAR_PARAMETER_NAMES;
 use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg};
 use serde_json::{Value, json};
@@ -221,7 +222,7 @@ impl AvatarLink {
 
 impl Core {
     fn avatar_settings(&self) -> LinkSettings {
-        LinkSettings::read(&self.config().get("AVATAR_PARAMETERS"), &self.config().get("EXPERIMENTAL_FEATURES"))
+        LinkSettings::read(&self.config().read(keys::AVATAR_PARAMETERS), &self.config().read(keys::EXPERIMENTAL_FEATURES))
     }
 
     /// Text to speech became audible (the voice's first audio).
@@ -257,7 +258,7 @@ impl Core {
         let settings = self.avatar_settings();
         let Some(adapters) = self.adapters() else { return };
         let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
-        let translating = self.config().get_bool("ENABLE_TRANSLATION");
+        let translating = self.config().read(keys::ENABLE_TRANSLATION);
         let mut state = self.avatar.state();
         if !active {
             state.audible = false;

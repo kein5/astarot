@@ -2,9 +2,8 @@ import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "r
 import type { CloseRequestedEvent, Window as AppWindow } from "@tauri-apps/api/window";
 import { useStdoutToPython } from "@useStdoutToPython";
 import type { AsyncStdoutToPython } from "@useStdoutToPython";
-import { useStore_IsBreakPoint } from "@store";
+import { windowContext, useStore_IsBreakPoint } from "@store";
 import { useAppearance } from "@logics_configs";
-import { store } from "@store";
 import { isSettingsWindow } from "./settingsWindow.ts";
 import { isNarrowWidth } from "./breakPoint.ts";
 import { listenTauri, on, useTauriListener } from "./useTauriListener.ts";
@@ -23,14 +22,14 @@ let releaseCloseRequest: (() => void) | null = null;
 // (views/app/index.tsx), or the settings window (views/settings_window/index.tsx, #1236).
 // Without it each use fails where it did before, at the window's first call.
 const mainWindow = (appWindow: AppWindow | undefined): AppWindow => {
-    if (!appWindow) throw new TypeError("The main window is not set (store.appWindow).");
+    if (!appWindow) throw new TypeError("The main window is not set (windowContext.appWindow).");
     return appWindow;
 };
 
 // This page's window's events. Each is a function made once, so a listener to it is set up once.
-const windowResized = (handler: () => unknown) => mainWindow(store.appWindow).onResized(() => { handler(); });
-const windowMoved = (handler: () => unknown) => mainWindow(store.appWindow).onMoved(() => { handler(); });
-const closeRequested = (handler: (event: CloseRequestedEvent) => unknown) => mainWindow(store.appWindow).onCloseRequested(event => { handler(event); });
+const windowResized = (handler: () => unknown) => mainWindow(windowContext.appWindow).onResized(() => { handler(); });
+const windowMoved = (handler: () => unknown) => mainWindow(windowContext.appWindow).onMoved(() => { handler(); });
+const closeRequested = (handler: (event: CloseRequestedEvent) => unknown) => mainWindow(windowContext.appWindow).onCloseRequested(event => { handler(event); });
 
 // Where a window's position and size are saved: the main window's, or the settings window's own (#1236).
 const geometryEndpoint = () => isSettingsWindow() ? "/set/data/settings_window_geometry" : "/set/data/main_window_geometry";
@@ -72,7 +71,7 @@ export const useWindow = () => {
     const { currentUiScaling } = useAppearance();
     const { updateIsBreakPoint } = useStore_IsBreakPoint();
 
-    const appWindow = store.appWindow;
+    const appWindow = windowContext.appWindow;
 
     const asyncGetWindowGeometry = async (): Promise<WindowGeometry | undefined> => {
         try {
@@ -146,12 +145,12 @@ export const useWindow = () => {
     };
 
     // The app lives in the tray: closing the window only puts it away there, and the tray menu's Quit
-    // ends the app (asyncQuitApp). CompanionController sets store.companion_hide; it quits instead
+    // ends the app (asyncQuitApp). CompanionController sets windowContext.companion_hide; it quits instead
     // when there is no tray icon to bring the window back from.
     // The settings window's close button closes only it (#1236): nothing asks, as the settings save by
     // themselves (#1111).
     const asyncCloseApp = () => isSettingsWindow() ? mainWindow(appWindow).destroy()
-        : store.companion_hide ? store.companion_hide() : closeAfterShutdown(appWindow, asyncStdoutToPython);
+        : windowContext.companion_hide ? windowContext.companion_hide() : closeAfterShutdown(appWindow, asyncStdoutToPython);
     const asyncQuitApp = () => closeAfterShutdown(appWindow, asyncStdoutToPython);
 
     return {
@@ -171,7 +170,7 @@ export const useWindow = () => {
 // window cannot answer (it is closing) leaves the last answer, and of reads that cross, the last
 // one asked for has the last word.
 const readMaximized = (reads: LatestAsync, apply: (maximized: boolean) => void) =>
-    reads.run(() => mainWindow(store.appWindow).isMaximized(), apply, () => {});
+    reads.run(() => mainWindow(windowContext.appWindow).isMaximized(), apply, () => {});
 export const useWindowMaximized = (): boolean => {
     const [maximized, setMaximized] = useState(false);
     const reads = useLatestAsync();
@@ -236,11 +235,11 @@ export const WindowCloseController = () => {
     latest.current = asyncStdoutToPython;
 
     useEffect(() => {
-        const appWindow = mainWindow(store.appWindow);
+        const appWindow = mainWindow(windowContext.appWindow);
         // Outside React: the shutdown lets go of it before it closes the window the usual way.
         const release = listenTauri([on(closeRequested, event => {
             event.preventDefault();
-            if (store.companion_hide) store.companion_hide();
+            if (windowContext.companion_hide) windowContext.companion_hide();
             else closeAfterShutdown(appWindow, (...args: Parameters<AsyncStdoutToPython>) => latest.current(...args));
         })], { onError: error => console.error("Closing the window cannot be handled", error) });
         releaseCloseRequest = release;

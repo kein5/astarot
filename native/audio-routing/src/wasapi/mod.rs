@@ -23,7 +23,9 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToBSTR};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 
+use astarot_error_codes::{Detail, DiagnosticCause};
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::graph::Endpoint;
 use crate::identity::Device;
 use crate::manager::{DeviceBackend, Topology, Watch};
@@ -51,7 +53,7 @@ impl Com {
             return Ok(Self { owned: false, _thread_bound: PhantomData });
         }
         if result.is_err() {
-            return Err(Error::runtime("com_unavailable"));
+            return Err(Error::new(Code::ComUnavailable));
         }
         Ok(Self { owned: true, _thread_bound: PhantomData })
     }
@@ -75,7 +77,7 @@ unsafe impl Send for MtaUsage {}
 
 impl MtaUsage {
     pub fn new() -> Result<Self> {
-        unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.map(Self).map_err(|_| Error::runtime("com_unavailable"))
+        unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.map(Self).map_err(|_| Error::new(Code::ComUnavailable))
     }
 }
 
@@ -85,8 +87,10 @@ impl Drop for MtaUsage {
     }
 }
 
-fn failed(_: windows::core::Error) -> Error {
-    Error::runtime("wasapi_unavailable")
+/// A failed COM call: its `HRESULT` stays as the cause, its message (which may name a device)
+/// does not.
+fn failed(error: windows::core::Error) -> Error {
+    Error::caused(Code::WasapiUnavailable, DiagnosticCause::new("audio_routing.wasapi", "com_call_failed").with(Detail::OsError(error.code().0)))
 }
 
 pub(crate) fn enumerator() -> Result<IMMDeviceEnumerator> {
@@ -96,7 +100,7 @@ pub(crate) fn enumerator() -> Result<IMMDeviceEnumerator> {
 pub(crate) fn endpoint_id(device: &IMMDevice) -> Result<String> {
     unsafe {
         let id = device.GetId().map_err(failed)?;
-        let text = id.to_string().map_err(|_| Error::runtime("wasapi_unavailable"));
+        let text = id.to_string().map_err(|_| Error::new(Code::WasapiUnavailable));
         CoTaskMemFree(Some(id.0 as *const _));
         text
     }
@@ -210,7 +214,10 @@ impl WasapiBackend {
 impl DeviceBackend for WasapiBackend {
     fn enumerate(&self) -> RawLists {
         self.lists().unwrap_or_else(|error| {
-            self.reporter.error(&error.code);
+            match error.cause() {
+                Some(cause) => self.reporter.diagnostic(error.code(), cause),
+                None => self.reporter.error(error.code()),
+            }
             RawLists::none()
         })
     }
@@ -364,7 +371,7 @@ pub fn enumerate_endpoints(source: &str) -> Result<Vec<EndpointRow>> {
 /// transcribe or convert ASTAROT's own speech, so it is refused, except a cable that
 /// brings a headset's microphone (Steam Link, #1399).
 pub fn default_endpoint(source: &str) -> Result<Endpoint> {
-    let missing = || Error::value("realtime_default_endpoint_missing");
+    let missing = || Error::new(Code::RealtimeDefaultEndpointMissing);
     let identity = {
         let _com = Com::init().map_err(|_| missing())?;
         let _lock = audio_op_lock().lock();
@@ -373,7 +380,7 @@ pub fn default_endpoint(source: &str) -> Result<Endpoint> {
         output_identity(WASAPI_HOST, &friendly_name(&device).map_err(|_| missing())?)
     };
     if source == "mic" && refused_as_default_microphone(&identity) {
-        return Err(Error::value("realtime_default_endpoint_feedback"));
+        return Err(Error::new(Code::RealtimeDefaultEndpointFeedback));
     }
     Ok(endpoint_for(&identity, source))
 }
@@ -382,7 +389,7 @@ pub fn default_endpoint(source: &str) -> Result<Endpoint> {
 pub(crate) fn find_by_identity(enumerator: &IMMDeviceEnumerator, flow: EDataFlow, identity: &str) -> Result<IMMDevice> {
     let mut matches: Vec<IMMDevice> = named(enumerator, flow)?.into_iter().filter(|(_, name, _)| output_identity(WASAPI_HOST, name) == identity).map(|(_, _, device)| device).collect();
     if matches.len() != 1 {
-        return Err(Error::runtime("endpoint_missing"));
+        return Err(Error::new(Code::EndpointMissing));
     }
     Ok(matches.remove(0))
 }

@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use astarot_onnx_runtime::Build;
-use serde_json::Value;
+use crate::config::bootstrap::BootstrapConfig;
 use astarot_voice_conversion::runtime::{self as runtimes, InstalledLibraries, Target};
 
 /// ONNX Runtime 1.31.0, the official CPU build, inside `_internal`.
@@ -82,12 +82,11 @@ pub fn gpu_builds(state_dir: &Path) -> Vec<GpuBuild> {
     builds
 }
 
-/// The device the saved settings run the local translation on, as `config.json` holds it. The
-/// settings are checked later, against the devices of the library loaded here.
+/// The device the saved settings run the local translation on, as `config.json` holds it
+/// ([`BootstrapConfig`]). The settings are checked later, against the devices of the library
+/// loaded here.
 fn saved_device(state_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(state_dir.join("config.json")).ok()?;
-    let saved: Value = serde_json::from_str(&text).ok()?;
-    saved.get("SELECTED_TRANSLATION_COMPUTE_DEVICE")?.get("device")?.as_str().map(str::to_owned)
+    BootstrapConfig::load(state_dir).translation_compute_device().map(str::to_owned)
 }
 
 /// What a start loads.

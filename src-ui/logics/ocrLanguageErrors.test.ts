@@ -32,7 +32,7 @@ for (const [supported, key] of sharing) {
             result: { error_code: "OCR_DISABLED_WINDOW_NOT_FOUND", data: false } });
         assert.equal(s.notices.length, 1);
         assert.equal(s.notices[0].key, key);
-        assert.equal(s.stores.Atom_OcrCaptureStatus && s.runtime.store.get(s.stores.Atom_OcrCaptureStatus).data, false);
+        assert.equal(s.runtime.store.get(s.stores.SWITCH_STATES.ocr.atomInstance).data, false);
     });
 }
 
@@ -49,12 +49,12 @@ test("a capture failure keeps its own notice on Wayland", async () => {
 // remembers the window shared before. It is shared again and chat reading is turned on once more.
 const restoring = async (restored: unknown, wanted = true) => {
     const enabled: unknown[] = [], asked: unknown[] = [], settled: unknown[] = [];
-    const s = await loadBridgeRoutes(undefined, null, null, {
+    const s = await loadBridgeRoutes(undefined, null, {
         configs: {
             ocrShouldRestoreSharedWindow: (code: unknown) => { asked.push(code); return wanted; },
             useOcrSharedWindow: () => ({ restore: async () => { if (restored instanceof Error) throw restored; return restored; } }),
         },
-        main: { useMainFunction: () => ({ updateOcrCaptureStatus: (value: unknown) => settled.push(value), setOcrCapture: (value: unknown) => enabled.push(value) }) },
+        main: { useMainFunction: () => ({ switches: { ocr: { update: (value: unknown) => settled.push(value), set: (value: unknown) => enabled.push(value) } } }) },
     });
     return { s, enabled, asked, settled };
 };
@@ -107,7 +107,7 @@ test("turning chat reading on without its models opens the setup guide instead o
         result: { error_code: "OCR_DISABLED_MODEL_MISSING", data: false } });
     assert.equal(s.ocrSetup().open, true);
     assert.deepEqual(s.notices, []);
-    assert.equal(s.runtime.store.get(s.stores.Atom_OcrCaptureStatus).data, false, "the switch settles off");
+    assert.equal(s.runtime.store.get(s.stores.SWITCH_STATES.ocr.atomInstance).data, false, "the switch settles off");
     assert.deepEqual(s.reads, [], "nothing is downloaded or asked for");
 });
 

@@ -187,7 +187,7 @@ test('Quick Chat follows the selected preset and custom theme, and resets to the
 
 // #1259: the window starts in the theme the shell gave it, and keeps it until the main window's
 // answer carries the theme, which it then follows.
-test('Quick Chat keeps the shell\'s theme until the main window sends one', async t => {
+test('Quick Chat keeps the theme it started with until its context names one', async t => {
     const midnight = { preset: 'midnight', custom: { base: '#14203a', accent: '#6ea8fe' } };
     const subject = await setup(t, midnight);
     assert.equal(subject.properties.get('--vox_canvas'), themes.deriveTokens(midnight.custom)['--vox_canvas']);
@@ -196,39 +196,6 @@ test('Quick Chat keeps the shell\'s theme until the main window sends one', asyn
     subject.render();
     const forest = themes.deriveTokens(themes.PRESETS.find(preset => preset.id === 'forest')?.colors ?? themes.PRESETS[0].colors);
     assert.equal(subject.properties.get('--vox_canvas'), forest['--vox_canvas']);
-});
-
-test('main publishes saved appearance on initial configuration and later changes', async () => {
-    const runtime = hooks(), contexts: { ui_scaling: number; font_family: string; theme: ThemeSetting | null }[] = [];
-    let scale = 150, font = 'Noto Sans JP';
-    let theme: ThemeSetting = { preset: 'midnight', custom: { base: '#261633', accent: '#a47af5' } };
-    const { QuickChatController } = await loadModule<typeof import('../app/_app_controllers/QuickChatController.tsx')>(new URL('../app/_app_controllers/QuickChatController.tsx', import.meta.url), runtime, {
-        '@tauri-apps/api/core': { invoke: async (name: string, args: { context: { ui_scaling: number; font_family: string; theme: ThemeSetting | null } }) => { if (name === 'quick_chat_configure') contexts.push(args.context); } },
-        '@tauri-apps/api/event': { listen: async () => () => {} },
-        '@useI18n': { useI18n: () => ({ i18n: { language: 'ja' } }) },
-        '../../../logics/common/useMessage': { useMessage: () => ({ sendMessage() { assert.fail('configuration must not send'); } }) },
-        '../../../logics/theme/themes.ts': themes,
-        '@logics_common': {
-            useIsBackendReady: () => ({ currentIsBackendReady: { data: true } }),
-            useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: false } }),
-            useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: false } }),
-        },
-        '@logics_configs': {
-            useAppearance: () => ({ currentSendMessageButtonType: { data: 'show' }, currentUiScaling: { data: scale }, currentSelectedFontFamily: { data: font }, currentTheme: { data: theme } }),
-            useOthers: () => ({ currentEnableAutoClearMessageInputBox: { data: true } }),
-        },
-    });
-    runtime.render(QuickChatController); await flush();
-    assert.equal(contexts[0].ui_scaling, 150);
-    assert.equal(contexts[0].font_family, 'Noto Sans JP');
-    assert.deepEqual(contexts[0].theme, theme);
-    scale = 200; font = 'Local font';
-    theme = { preset: 'custom', custom: { base: '#15261c', accent: '#62c98c' } };
-    runtime.render(QuickChatController); await flush();
-    assert.equal(contexts.at(-1)?.ui_scaling, 200);
-    assert.equal(contexts.at(-1)?.font_family, 'Local font');
-    assert.deepEqual(contexts.at(-1)?.theme, theme);
-    runtime.unmount();
 });
 
 test("send is the kit's primary Button, which waits while the field is empty or a message is handed off", async t => {

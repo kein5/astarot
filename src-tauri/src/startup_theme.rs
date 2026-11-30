@@ -9,23 +9,24 @@
 //! which the page puts in place before its first render (`src-ui/logics/theme/startupTheme.ts`).
 //! Every window is made through `webview_environment`, which adds the script.
 //!
-//! The theme is the one the main window reported last (`companion_publish`): the core saves a
-//! change to `config.json` up to two seconds later. Before the main window's first report, which
-//! is the case for the main window itself, it is the one saved in `config.json`. The default theme
-//! sets nothing over the stylesheet, so a window on it starts as it always did.
+//! The theme is the core's (`ui_state`, #1352): the one it holds now while a run goes, and before
+//! the first run, which is the case for the main window itself, the one saved in `config.json`
+//! (the core saves a change there up to two seconds later). The default theme sets nothing over
+//! the stylesheet, so a window on it starts as it always did.
 
 use crate::quick_chat::ThemeSetting;
+#[cfg(test)]
+use astarot_core::config::bootstrap::BootstrapConfig;
 use tauri::{Manager, Runtime};
 
 /// The global the page reads. The same name is in `startupTheme.ts`; a test checks both.
 pub const GLOBAL: &str = "__ASTAROT_STARTUP_THEME__";
 
 /// The theme saved in the text of `config.json`, or None: none saved, a file that is not JSON,
-/// or a value that is not a theme.
+/// or a value that is not a theme ([`BootstrapConfig::theme`]).
+#[cfg(test)]
 fn saved(config: &str) -> Option<ThemeSetting> {
-    let value: serde_json::Value = serde_json::from_str(config).ok()?;
-    let theme: ThemeSetting = serde_json::from_value(value.get("THEME")?.clone()).ok()?;
-    theme.is_valid().then_some(theme)
+    BootstrapConfig::parse(config).theme().cloned()
 }
 
 /// The script that gives a page the theme: null for none, which the page reads as the default.
@@ -38,12 +39,7 @@ fn script_for(theme: Option<&ThemeSetting>) -> String {
 
 /// The script for a window made now.
 pub(crate) fn script<R: Runtime, M: Manager<R>>(manager: &M) -> String {
-    let theme = crate::companion::published_theme(manager).or_else(|| {
-        let executable = std::env::current_exe().ok()?;
-        let config = std::fs::read_to_string(crate::backend_host::state_dir(&executable).join("config.json")).ok()?;
-        saved(&config)
-    });
-    script_for(theme.as_ref())
+    script_for(crate::ui_state::slices(manager).appearance.theme.as_ref())
 }
 
 #[cfg(test)]

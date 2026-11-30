@@ -47,6 +47,10 @@ pub struct Setup {
     pub dir: Option<PathBuf>,
     /// Write process.log after what an earlier run left there (a run started again).
     pub continue_logs: bool,
+    /// Who hears each change the windows can see (`ui_snapshot`, #1352), and the generation the
+    /// run starts after.
+    pub ui_observer: Option<astarot_core::ui_snapshot::Observer>,
+    pub first_generation: u64,
 }
 
 impl Default for Setup {
@@ -83,6 +87,8 @@ impl Default for Setup {
             platform: Platform::current(),
             dir: None,
             continue_logs: false,
+            ui_observer: None,
+            first_generation: 0,
         }
     }
 }
@@ -159,6 +165,8 @@ impl Ui {
         options.startup_limit = setup.startup_limit;
         options.continue_logs = setup.continue_logs;
         options.services = setup.services;
+        options.ui_observer = setup.ui_observer;
+        options.first_generation = setup.first_generation;
         let backend = Backend::start(options, sink);
         Ui { backend, seen, dir, _temp: temp }
     }

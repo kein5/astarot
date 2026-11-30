@@ -5,12 +5,28 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read};
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::Error;
-use crate::net::{self, Abort};
+use astarot_net_transport::http::{self, read_response, send_request};
+use astarot_net_transport::{Cancel, ClientConfig, Stream};
 
-pub const HOSTS: [&str; 6] = ["huggingface.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co"];
+use super::Error;
+use crate::url;
+
+/// Hugging Face, and GitHub's release downloads for the VOICEVOX voice models (ADR-019):
+/// `github.com` answers a release asset with a redirect to `release-assets.githubusercontent.com`,
+/// which serves the file.
+pub const HOSTS: [&str; 8] = [
+    "huggingface.co",
+    "cdn-lfs.huggingface.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "cas-bridge.xethub.hf.co",
+    "us.aws.cdn.hf.co",
+    "github.com",
+    "release-assets.githubusercontent.com",
+];
 pub const USER_AGENT: &str = "ASTAROT-model-download/1";
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// As `PublicRedirect.max_redirections`.
@@ -23,7 +39,7 @@ const MAX_REPEATS: usize = 4;
 /// Python's did (`download_failed` in a job).
 pub fn validate_url(url: &str, hosts: &[&str]) -> Result<(), Error> {
     const REJECTED: Error = Error::Code("download_url_rejected");
-    let parts = net::urlsplit(url).map_err(|_| Error::Other("invalid url".into()))?;
+    let parts = url::urlsplit(url).map_err(|_| Error::Other("invalid url".into()))?;
     let port = parts.port().map_err(|_| Error::Other("invalid port".into()))?;
     let host_ok = parts.hostname().is_some_and(|h| hosts.contains(&h.as_str()));
     if parts.scheme != "https"
@@ -79,8 +95,8 @@ impl Body for io::Cursor<Vec<u8>> {}
 
 /// A body read from a live connection.
 pub struct PublicResponse {
-    body: net::Body,
-    abort: Abort,
+    body: http::Body,
+    cancel: Cancel,
 }
 
 impl Read for PublicResponse {
@@ -91,8 +107,8 @@ impl Read for PublicResponse {
 
 impl Body for PublicResponse {
     fn aborter(&self) -> Option<Aborter> {
-        let abort = self.abort.clone();
-        Some(Aborter::new(move || abort.abort()))
+        let cancel = self.cancel.clone();
+        Some(Aborter::new(move || cancel.cancel()))
     }
 }
 
@@ -120,10 +136,17 @@ impl Transport for Public {
 /// `download_url_rejected`. An HTTP error, a redirect loop or a broken redirect fails as
 /// `urllib`'s `HTTPError` did (`download_failed` in a job).
 pub fn open_public(url: &str, timeout: Duration, hosts: &[&str]) -> Result<PublicResponse, Error> {
-    open_via(url, hosts, &|host: &str, port: u16| net::connect(host, port, timeout, Some(net::tls_config())))
+    open_via(url, hosts, &|host: &str, port: u16| connect(host, port, timeout, Some(astarot_net_transport::client_config())))
 }
 
-type Connect<'a> = &'a dyn Fn(&str, u16) -> io::Result<(net::Stream, Abort)>;
+/// A connection to `host:port` with `timeout` for connecting and each read and write, and the
+/// [`Cancel`] that stops its reads from another thread.
+pub(crate) fn connect(host: &str, port: u16, timeout: Duration, tls: Option<Arc<ClientConfig>>) -> io::Result<(Stream, Cancel)> {
+    let cancel = Cancel::new();
+    Ok((astarot_net_transport::open(host, port, timeout, tls, cancel.clone())?, cancel))
+}
+
+type Connect<'a> = &'a dyn Fn(&str, u16) -> io::Result<(Stream, Cancel)>;
 
 /// [`open_public`] over a given way of connecting (the tests route it to a loopback server).
 pub(crate) fn open_via(url: &str, hosts: &[&str], connect: Connect) -> Result<PublicResponse, Error> {
@@ -131,28 +154,28 @@ pub(crate) fn open_via(url: &str, hosts: &[&str], connect: Connect) -> Result<Pu
     let mut current = url.to_string();
     let mut visited: HashMap<String, usize> = HashMap::new();
     loop {
-        let parts = net::urlsplit(&current).map_err(|_| Error::Other("invalid url".into()))?;
+        let parts = url::urlsplit(&current).map_err(|_| Error::Other("invalid url".into()))?;
         let host = parts.hostname().unwrap_or_default();
         let port = parts.port().ok().flatten().unwrap_or(443);
-        let (mut stream, abort) = connect(&host, port).map_err(Error::Io)?;
+        let (mut stream, cancel) = connect(&host, port).map_err(Error::Io)?;
         // urllib's headers, in urllib's order.
         let headers = [("Host", parts.hostinfo()), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
-        net::send_request(&mut stream, "GET", &parts.selector(), &headers, b"").map_err(Error::Io)?;
-        let response = net::read_response(stream, "GET").map_err(Error::Io)?;
+        send_request(&mut stream, "GET", &parts.selector(), &headers, b"").map_err(Error::Io)?;
+        let response = read_response(stream, "GET").map_err(Error::Io)?;
         match response.status {
-            200 => return Ok(PublicResponse { body: response.body, abort }),
+            200 => return Ok(PublicResponse { body: response.body, cancel }),
             201..=299 => return Err(Error::Code("download_http_error")),
             301 | 302 | 303 | 307 | 308 => {
                 let location = response.header("location").or_else(|| response.header("uri")).ok_or_else(|| Error::Other("redirect without location".into()))?;
-                let joined = net::urljoin(&current, location).map_err(|_| Error::Other("invalid redirect".into()))?;
-                let mut target = net::urlsplit(&joined).map_err(|_| Error::Other("invalid redirect".into()))?;
+                let joined = url::urljoin(&current, location).map_err(|_| Error::Other("invalid redirect".into()))?;
+                let mut target = url::urlsplit(&joined).map_err(|_| Error::Other("invalid redirect".into()))?;
                 if !["http", "https", "ftp", ""].contains(&target.scheme.as_str()) {
                     return Err(Error::Other("redirect to another scheme".into()));
                 }
                 if target.path.is_empty() && !target.netloc.is_empty() {
                     target.path = "/".into();
                 }
-                let next = net::quote_redirect(&target.unsplit()).ok_or_else(|| Error::Other("redirect not latin-1".into()))?;
+                let next = url::quote_redirect(&target.unsplit()).ok_or_else(|| Error::Other("redirect not latin-1".into()))?;
                 validate_url(&next, hosts)?;
                 // urllib checks from the second redirect on, before counting this one.
                 let seen = visited.get(&next).copied().unwrap_or(0);
@@ -170,10 +193,10 @@ pub(crate) fn open_via(url: &str, hosts: &[&str], connect: Connect) -> Result<Pu
 /// Whether huggingface.co answers a HEAD with 200: no body, credentials, proxy or redirect.
 pub fn probe_download_host(timeout: Duration) -> bool {
     let probe = || -> io::Result<bool> {
-        let (mut stream, _) = net::connect("huggingface.co", 443, timeout, Some(net::tls_config()))?;
+        let (mut stream, _) = connect("huggingface.co", 443, timeout, Some(astarot_net_transport::client_config()))?;
         let headers = [("Host", "huggingface.co"), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
-        net::send_request(&mut stream, "HEAD", "/", &headers, b"")?;
-        Ok(net::read_response(stream, "HEAD")?.status == 200)
+        send_request(&mut stream, "HEAD", "/", &headers, b"")?;
+        Ok(read_response(stream, "HEAD")?.status == 200)
     };
     probe().unwrap_or(false)
 }
@@ -182,11 +205,11 @@ pub fn probe_download_host(timeout: Duration) -> bool {
 /// hosts, so tests inject at the transport boundary, as the Python tests did.
 #[cfg(test)]
 pub(crate) fn open_loopback(url: &str) -> io::Result<PublicResponse> {
-    let parts = net::urlsplit(url).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let parts = url::urlsplit(url).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     let host = parts.hostname().unwrap_or_default();
     let port = parts.port().ok().flatten().unwrap_or(80);
-    let (mut stream, abort) = net::connect(&host, port, TIMEOUT, None)?;
+    let (mut stream, cancel) = connect(&host, port, TIMEOUT, None)?;
     let headers = [("Host", parts.hostinfo()), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
-    net::send_request(&mut stream, "GET", &parts.selector(), &headers, b"")?;
-    Ok(PublicResponse { body: net::read_response(stream, "GET")?.body, abort })
+    send_request(&mut stream, "GET", &parts.selector(), &headers, b"")?;
+    Ok(PublicResponse { body: read_response(stream, "GET")?.body, cancel })
 }

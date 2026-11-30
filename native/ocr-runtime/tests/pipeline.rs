@@ -95,7 +95,7 @@ fn words(texts: &[&str]) -> Vec<Word> {
 }
 
 fn broken() -> Failure {
-    Failure::new("RuntimeError", "broken reader")
+    Failure::new("RuntimeError", "broken_reader")
 }
 
 #[derive(Default)]
@@ -221,7 +221,7 @@ impl Harness {
                         Ok(true)
                     }
                     Delivery::Reject => Ok(false),
-                    Delivery::Fail => Err(Failure::new("RuntimeError", "callback failed")),
+                    Delivery::Fail => Err(Failure::new("RuntimeError", "callback_failed")),
                 }
             })
         };
@@ -629,7 +629,7 @@ fn callback_exception_does_not_mark_a_delivery() {
     let mut h = Harness::new();
     *h.delivery.lock().unwrap() = Delivery::Fail;
     let error = h.tick_now().unwrap_err();
-    assert_eq!(error.message, "callback failed");
+    assert_eq!(error.cause().reason(), "callback_failed");
     assert!(h.core.dedup.is_empty());
     *h.delivery.lock().unwrap() = Delivery::Accept;
     h.tick(0.75);
@@ -919,7 +919,7 @@ fn tick_failures_report_retrying_with_the_unknown_code() {
     let failure = h.tick_now().unwrap_err();
     h.core.stage_failure("tick", Some(&failure));
     let status = h.core.runtime_status();
-    assert_eq!((status.state, status.stage, status.error_code), ("retrying", Some("tick"), Some("OCR_DISABLED_UNKNOWN")));
+    assert_eq!((status.state, status.stage, status.error_code.map(|code| code.as_str())), ("retrying", Some("tick"), Some("OCR_DISABLED_UNKNOWN")));
     assert!(h.core.dedup.is_empty());
 }
 
@@ -928,7 +928,7 @@ fn tick_failures_report_retrying_with_the_unknown_code() {
 #[test]
 fn detector_run_failure_backs_off_logs_once_and_recovers() {
     let mut h = Harness::new();
-    h.detector.lock().unwrap().detect_failure = Some(Failure::new("OcrDetectorError", "RuntimeError: broken detector"));
+    h.detector.lock().unwrap().detect_failure = Some(Failure::new("OcrDetectorError", "broken_detector"));
     for _ in 0..3 {
         h.tick_now().unwrap();
         h.clock.set(h.core.detector_retry.retry_at);
@@ -936,7 +936,7 @@ fn detector_run_failure_backs_off_logs_once_and_recovers() {
     assert_eq!(h.logs.errors(), 1);
     assert_eq!(h.reader.calls(), 0); // a failed detection never widens to the region
     let status = h.core.runtime_status();
-    assert_eq!((status.state, status.stage, status.error_code), ("retrying", Some("detector"), Some("OCR_DISABLED_MODEL_LOAD_FAILED")));
+    assert_eq!((status.state, status.stage, status.error_code.map(|code| code.as_str())), ("retrying", Some("detector"), Some("OCR_DISABLED_MODEL_LOAD_FAILED")));
     h.detector.lock().unwrap().detect_failure = None;
     h.tick_now().unwrap();
     assert_eq!(h.logs.count("recovered"), 1);
@@ -953,7 +953,7 @@ fn capture_failures_back_off_and_missing_frames_do_not_claim_recovery() {
     }
     h.tick_now().unwrap();
     let status = h.core.runtime_status();
-    assert_eq!((status.state, status.stage, status.error_code), ("retrying", Some("capture"), Some("OCR_DISABLED_CAPTURE_UNAVAILABLE")));
+    assert_eq!((status.state, status.stage, status.error_code.map(|code| code.as_str())), ("retrying", Some("capture"), Some("OCR_DISABLED_CAPTURE_UNAVAILABLE")));
     let gets = h.capture.lock().unwrap().gets;
     h.tick(0.5); // inside the one-second cooldown
     assert_eq!(h.capture.lock().unwrap().gets, gets);
@@ -1145,7 +1145,7 @@ fn start_reports_why_it_cannot_read() {
     assert_eq!(p.start(), Err(StartError::ModelLoadFailed));
 
     let h = Harness::new();
-    h.detector.lock().unwrap().load_failure = Some(Failure::new("RuntimeError", "bad onnx"));
+    h.detector.lock().unwrap().load_failure = Some(Failure::new("RuntimeError", "bad_onnx"));
     let reader: Arc<dyn Reader> = h.reader.clone();
     let (mut p, _) = pipeline(h, Ok(reader), CaptureStatus::Ok);
     assert_eq!(p.start(), Err(StartError::ModelLoadFailed));
@@ -1163,7 +1163,7 @@ fn start_reports_why_it_cannot_read() {
     let reader: Arc<dyn Reader> = h.reader.clone();
     let (mut p, _) = pipeline(h, Ok(reader), CaptureStatus::Ok);
     assert_eq!(p.start(), Err(StartError::UnsupportedLanguage));
-    assert_eq!(StartError::UnsupportedLanguage.code(), "OCR_DISABLED_UNSUPPORTED_LANGUAGE");
+    assert_eq!(StartError::UnsupportedLanguage.code().as_str(), "OCR_DISABLED_UNSUPPORTED_LANGUAGE");
 }
 
 #[test]

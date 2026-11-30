@@ -3,6 +3,7 @@
 //!
 //! [`src-python/test/test_voice_route_monitor_mute.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_voice_route_monitor_mute.py
 
+use crate::code::Code;
 use std::time::Instant;
 
 use super::*;
@@ -41,7 +42,7 @@ impl MuteStore for Store {
     }
     fn write(&self, muted: bool) -> Result<()> {
         if *lock(&self.fail) {
-            return Err(Error::value("disk unavailable"));
+            return Err(Error::new(Code::MuteStateUnavailable));
         }
         *lock(&self.value) = muted;
         Ok(())
@@ -106,7 +107,7 @@ impl FakeGate {
     fn inspect(&self) -> Result<GateState> {
         let data = lock(&self.data);
         if data.missing {
-            return Err(Error::runtime("managed_endpoint_missing"));
+            return Err(Error::new(Code::ManagedEndpointMissing));
         }
         Ok(GateState { identity: data.identity, muted: data.muted })
     }
@@ -121,7 +122,7 @@ impl Gate for FakeGate {
             *lock(&self.retired) = true;
         }
         match lock(&self.prepare_fails).take() {
-            Some(code) => Err(Error::runtime(code)),
+            Some(code) => Err(Error::new(Code::from_wire(code).expect("a code of the table"))),
             None => Ok(()),
         }
     }
@@ -132,13 +133,13 @@ impl Gate for FakeGate {
         let source = self.inspect()?;
         let data = lock(&self.data);
         if data.direct_missing {
-            return Err(Error::runtime("direct_endpoint_missing"));
+            return Err(Error::new(Code::DirectEndpointMissing));
         }
         Ok(GatePair { source, direct: GateState { identity: data.direct_identity, muted: data.direct_muted } })
     }
     fn set_muted(&self, muted: bool, identity: (u64, u64)) -> Result<GateState> {
         if lock(&self.data).fail {
-            return Err(Error::runtime("gate_control_failed"));
+            return Err(Error::new(Code::GateControlFailed));
         }
         if !muted {
             self.resuming.set();
@@ -147,7 +148,7 @@ impl Gate for FakeGate {
         let after = {
             let mut data = lock(&self.data);
             if identity != data.identity {
-                return Err(Error::runtime("managed_endpoint_changed"));
+                return Err(Error::new(Code::ManagedEndpointChanged));
             }
             data.muted = muted;
             data.changes.push(("main", muted));
@@ -160,7 +161,7 @@ impl Gate for FakeGate {
         match after {
             Some("drift") => lock(&self.data).direct_muted = false,
             Some("replacement") => lock(&self.data).direct_identity = (123, 999),
-            Some("lost") => return Err(Error::runtime("confirmation_lost_after_unmute")),
+            Some("lost") => return Err(Error::new(Code::ConfirmationLostAfterUnmute)),
             _ => {}
         }
         self.inspect()
@@ -168,10 +169,10 @@ impl Gate for FakeGate {
     fn set_direct_muted(&self, muted: bool, identity: (u64, u64)) -> Result<GateState> {
         let mut data = lock(&self.data);
         if data.direct_fail {
-            return Err(Error::runtime("direct_gate_control_failed"));
+            return Err(Error::new(Code::DirectGateControlFailed));
         }
         if data.direct_missing || identity != data.direct_identity {
-            return Err(Error::runtime("direct_endpoint_changed"));
+            return Err(Error::new(Code::DirectEndpointChanged));
         }
         data.direct_muted = muted;
         data.changes.push(("direct", muted));
@@ -181,7 +182,7 @@ impl Gate for FakeGate {
         self.set_muted(false, identity)?;
         let pair = self.inspect_pair()?;
         if pair.direct.identity != direct_identity || pair.direct.muted != suppress_direct {
-            return Err(Error::runtime("direct_gate_change_unconfirmed"));
+            return Err(Error::new(Code::DirectGateChangeUnconfirmed));
         }
         Ok(pair)
     }
@@ -379,7 +380,7 @@ fn leaving_managed_route_requires_confirmed_mute() {
     f.control.resume().unwrap();
     ready(&f.control);
     f.gate.with(|d| d.fail = true);
-    assert_eq!(f.control.configure(false, Duration::from_millis(100), false).unwrap_err(), Error::runtime("managed_mute_unconfirmed"));
+    assert_eq!(f.control.configure(false, Duration::from_millis(100), false).unwrap_err(), Error::new(Code::ManagedMuteUnconfirmed));
     assert!(f.control.status().managed && f.bus.muted());
     f.gate.with(|d| d.fail = false);
     ready(&f.control);
@@ -525,7 +526,7 @@ fn unreadable_saved_state_starts_muted_and_not_ready() {
     struct Broken;
     impl MuteStore for Broken {
         fn read(&self) -> Result<bool> {
-            Err(Error::value("invalid_mute_state"))
+            Err(Error::new(Code::InvalidMuteState))
         }
         fn write(&self, _: bool) -> Result<()> {
             Ok(())
@@ -553,7 +554,7 @@ impl MuteStore for HeldStore {
     fn write(&self, _: bool) -> Result<()> {
         self.entered.set();
         if self.fail {
-            return Err(Error::value("disk unavailable"));
+            return Err(Error::new(Code::MuteStateUnavailable));
         }
         assert!(self.release.wait(Duration::from_secs(2)), "the write was never released");
         Ok(())
@@ -614,3 +615,5 @@ fn a_saved_unmute_reaches_the_monitor_without_a_gate_worker_and_closing_mutes_it
     assert!(control.close(LONG));
     assert_eq!(lock(&seen).last(), Some(&true));
 }
+
+mod conformance;

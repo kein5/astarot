@@ -1,4 +1,4 @@
-name: Bencher measures
+name: "Publish: Bencher measures"
 # The two measures pipeline-latency.yml sends, latency-p50 and latency-p95, in milliseconds
 # (#738; docs/voice-stack/pipeline-latency-tracking.md). Bencher's Console cannot create a measure,
 # and one Bencher makes from a first report has no units. Run this by hand on develop: it creates a

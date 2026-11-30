@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { createElement } from "react";
 import type { ReactNode } from "react";
-import { hooks, loadModule, find, unchecked, fieldOf } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, fieldOf, windowState } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as needsLogic from "../../../../../../logics/main/setupNeeds.ts";
 import * as setupLogic from "../../../../../../logics/setup/firstRunSetup.ts";
@@ -41,7 +41,7 @@ const VrchatLine = ({ className }: { className?: string }) => createElement("p",
 async function setup({ needs = [], hint = true, vr = false, startup = null, settings = {}, recognition = "ready", notice = true }: EmptySetup = {}) {
     const runtime = hooks(), started: string[] = [], read: string[] = [];
     const { EmptyState } = await loadModule<EmptyStateModule>(new URL("./EmptyState.tsx", import.meta.url), runtime, {
-        "@store": { store: { is_vr_panel: vr } },
+        "@store": { ...windowState({ is_vr_panel: vr }) },
         "@logics_configs": { useSettingValue: (name: string) => { read.push(name); return settings[name] ?? { data: undefined }; } },
         "../../../../../../logics/main/useSetupNeeds": { useSetupNeeds: () => ({ needs, start: (id: string) => started.push(id) }) },
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: recognition }) },
@@ -191,7 +191,7 @@ test("the greeting keeps its room but is drawn only once the saved UI size and l
 
 test("the greeting waits for the language and the narrow layout that the saved settings bring", async () => {
     const { greetingWaits } = await loadModule<EmptyStateModule>(new URL("./EmptyState.tsx", import.meta.url), hooks(), {
-        "@store": { store: {} },
+        "@store": { ...windowState({}) },
         "@logics_configs": { useSettingValue: () => null },
         "../../../../../../logics/main/useSetupNeeds": { useSetupNeeds: () => ({ needs: [] }) },
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready" }) },
@@ -221,7 +221,7 @@ test("a language or layout that does not follow holds the greeting back for a se
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks();
     const { EmptyState, GREETING_FOLLOW_MS } = await loadModule<EmptyStateModule>(new URL("./EmptyState.tsx", import.meta.url), runtime, {
-        "@store": { store: {} },
+        "@store": { ...windowState({}) },
         "@logics_configs": { useSettingValue: (name: string) => name === "UiScaling" ? { state: "ok", data: 120 }
             : name === "UiLanguage" ? { state: "ok", data: "ja" } : { data: undefined } },
         "../../../../../../logics/main/useSetupNeeds": { useSetupNeeds: () => ({ needs: [] }) },

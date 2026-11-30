@@ -1,0 +1,49 @@
+//! What only the table can get wrong: each id once, each license page at a pin the entry holds,
+//! and the lookups the download manager and chat reading make. The rules every catalog entry keeps
+//! are `validate_catalog`'s, in `native/ops`.
+
+use astarot_model_catalog::{find, models, of_target, AFTER_RECOGNIZERS, BEFORE_RECOGNIZERS, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, OCR_TARGET, TARGETS, TRANSLATION_TARGET};
+
+#[test]
+fn each_entry_is_listed_once_under_a_target_of_the_catalog() {
+    let ids: Vec<&str> = models().map(|m| m.id).collect();
+    assert_eq!(ids.len(), BEFORE_RECOGNIZERS.len() + AFTER_RECOGNIZERS.len());
+    let mut unique = ids.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), ids.len(), "{ids:?}");
+    for model in models() {
+        assert!(TARGETS.contains(&model.target) && model.target != TRANSLATION_TARGET, "{}", model.id);
+        assert_eq!(find(model.id), Some(model));
+    }
+    assert_eq!(find("not-an-entry"), None);
+}
+
+/// A license page on Hugging Face is the page of the entry's own pin or of one of its files' pins:
+/// the review shows the license of the files it fetches.
+#[test]
+fn each_license_page_is_at_a_pin_of_its_entry() {
+    for model in models() {
+        let mut pins = vec![(model.repo, model.revision)];
+        pins.extend(model.artifacts.iter().filter_map(|a| a.remote.map(|r| (r.repo, r.revision))));
+        assert!(!model.licenses.is_empty(), "{}", model.id);
+        for url in model.licenses {
+            let Some(page) = url.strip_prefix("https://huggingface.co/") else {
+                assert!(url.starts_with("https://creativecommons.org/") || url.starts_with("https://www.apache.org/licenses/"), "{url}");
+                continue;
+            };
+            assert!(pins.iter().any(|(repo, revision)| page.starts_with(&format!("{repo}/blob/{revision}/"))), "{}: {url}", model.id);
+        }
+    }
+}
+
+#[test]
+fn chat_reading_finds_its_entries_and_their_files_by_role() {
+    let ocr: Vec<&str> = of_target(OCR_TARGET).map(|m| m.id).collect();
+    assert_eq!(ocr, ["ppocrv6-small", "ppocrv5-korean", "ppocrv5-cyrillic", "ppocrv5-thai", "ppocrv5-arabic", "ppocrv5-devanagari", DETECTOR_MODEL_ID]);
+    let base = find("ppocrv6-small").unwrap();
+    assert_eq!(["det", "rec", "dict"].map(|role| base.artifact(role).map(|a| a.filename)), [Some("det.onnx"), Some("rec.onnx"), Some("rec.yml")]);
+    assert_eq!(base.artifact("detector"), None);
+    let detector = find(DETECTOR_MODEL_ID).unwrap();
+    assert_eq!(detector.artifact("detector").map(|a| a.filename), Some(DETECTOR_FILE_NAME));
+}

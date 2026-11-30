@@ -11,7 +11,7 @@ flowchart TD
     topic["Topic branch"] -->|"PR and required checks"| develop[("develop")]
 
     develop -->|"Set the version to X.Y.Z-beta.N"| betaBuild["Build the candidates<br>Linux and Windows"]
-    betaBuild --> betaDraft["Prepare the draft<br>Prepare verified ASTAROT release draft"]
+    betaBuild --> betaDraft["Prepare the draft<br>Release: verified draft"]
     betaDraft --> betaPublish["A person checks and publishes<br>pre-release vX.Y.Z-beta.N"]
     betaPublish -->|"Change freeze during the beta period<br>only fixes for problems found"| develop
 
@@ -19,7 +19,7 @@ flowchart TD
     main[("main")] -.->|"Urgent fixes only<br>cut from the published version"| release
     release -->|"PR and required checks<br>including the candidate builds"| main
     main -->|"Merge commit"| stableBuild["Build the candidates<br>Linux and Windows"]
-    stableBuild --> stableDraft["Prepare the draft<br>Prepare verified ASTAROT release draft"]
+    stableBuild --> stableDraft["Prepare the draft<br>Release: verified draft"]
     stableDraft --> stablePublish["A person checks and publishes<br>stable release vX.Y.Z"]
     stablePublish --> back["PR that merges main back into develop"]
     back --> develop
@@ -66,8 +66,8 @@ These are the steps for when a published version has a bug to fix urgently and d
 1. Set the version in `package.json` to the format of the branch you release from, and run `npm run update-version` to carry it into `src-tauri/tauri.conf.json`, `pyproject.toml` and `uv.lock`. The same command regenerates the spec list that shows the version (`docs/spec/reference/config-keys.md`).
    For a stable release only, then run `npm run changelog` to write this version's section in `CHANGELOG.md`. Commit it together with the version change as `chore(release): version X.Y.Z`. The grouping and the steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases).
    For a stable release, merging the `release/X.Y.Z` PR into `main` runs steps 2 to 4 below and [Make the draft](#make-the-draft) automatically. For a beta, or when the automatic run stopped and you continue by hand, go on from step 2.
-2. Run "ASTAROT Linux candidate (no publication)" in GitHub Actions by hand on `main` (stable) or `develop` (beta). From 0.5.0 it builds one candidate that holds both the CPU and the Vulkan builds of speech.cpp, so there is nothing to choose. The file names are `ASTAROT-<version>-linux-x64-release` followed by `.tar.gz`, `.AppImage`, `.deb` or `.rpm` (`VRCT-VOX-<version>-…` up to 0.6.x, and `linux-x64-vulkan` or `linux-x64-cpu` up to 0.4).
-3. Run "Validate ASTAROT distribution" by hand on the same commit to build the Windows candidate. This workflow also runs on PRs into main, but only the result of a manual run can be used for a draft.
+2. Run "Release: Linux candidate" in GitHub Actions by hand on `main` (stable) or `develop` (beta). From 0.5.0 it builds one candidate that holds both the CPU and the Vulkan builds of speech.cpp, so there is nothing to choose. The file names are `ASTAROT-<version>-linux-x64-release` followed by `.tar.gz`, `.AppImage`, `.deb` or `.rpm` (`VRCT-VOX-<version>-…` up to 0.6.x, and `linux-x64-vulkan` or `linux-x64-cpu` up to 0.4).
+3. Run "Release: Windows candidate" by hand on the same commit to build the Windows candidate. This workflow also runs on PRs into main, but only the result of a manual run can be used for a draft.
 4. When both runs succeed, note their run IDs. Candidates are kept for 7 days.
 
 A candidate is stored only after its checks pass: on Linux, the GUI tests of the relocated archive and of the AppImage; on Windows, the check for files that must not be distributed inside the ZIP and the NSIS installer. The Linux candidate has four files: tar.gz, AppImage, deb and rpm (eight for 0.7.x, with their copies under the names used up to 0.6.x; see "Copies under the old names" below). The deb and rpm put the same files as the tar.gz under `/opt/astarot` (`tools/linux_packages.py`). They are checked by installing each with its own package manager, without recommended packages, into Ubuntu 24.04, Debian 13 and Fedora 44 containers pinned by digest (`tools/ci/check_linux_package.sh`). The check confirms that the main executable's libraries resolve, that the bundled speech engine starts and that removal leaves nothing behind. From 0.5.0 the backend is inside the main executable, and nothing else is started separately. Whether the window displays is not checked. Each candidate's `candidate-manifest.json` records the repository, commit, version, file names, sizes and SHA-256. `SHA256SUMS` lists every release file; an individual `.sha256` sidecar is kept only for Windows ZIP packages (`ASTAROT.zip`, and `VRCT-VOX.zip` while legacy copies are carried), saved as 64 ASCII characters with no newline for the NSIS installer.
@@ -82,7 +82,7 @@ A successful candidate build does not mean that everything about the release fil
 
 ### Handling candidates
 
-- Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Validate ASTAROT distribution" run on a PR into main cannot be used ([Build the candidates](#build-the-candidates)).
+- Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Release: Windows candidate" run on a PR into main cannot be used ([Build the candidates](#build-the-candidates)).
 - Candidates are kept for 7 days. After that, build them again.
 - The Linux and Windows candidates are built from the same commit on the same branch. If the branch moves to a new commit, build both again ([Make the draft](#make-the-draft)).
 - The candidate build neither downloads nor bundles speech.cpp or RVC models. If OCR weights or Mia2026 material are in the release files, the checks stop the build. The Linux check looks at paths and file types, so it cannot recognize weights under a changed name ([Linux build](linux-build-pipeline.md#acceptance-and-exclusions), [AppImage](appimage.md#acceptance-and-limits)).
@@ -120,16 +120,16 @@ A successful candidate build does not mean that everything about the release fil
 
 ## Make the draft
 
-For a stable release, merging the `release/X.Y.Z` PR into `main` makes "Start ASTAROT release draft" (`release-draft-auto.yml`, `tools/release_automation.py`) do the following in order.
+For a stable release, merging the `release/X.Y.Z` PR into `main` makes "Release: automatic draft" (`release-draft-auto.yml`, `tools/release_automation.py`) do the following in order.
 
 1. For Linux and for Windows, it looks for a successful candidate from a manual run at the merge commit. If there is a successful run made within the last 6 days, it uses it; if one is in progress, it waits for it to finish. If there is neither, it starts the candidate workflow on `main` in the same way as a manual run. Because it is the same as a manual run, the candidates get build provenance.
-2. When both candidates succeed, it starts "Prepare verified ASTAROT release draft" with their run IDs and waits for it to finish.
+2. When both candidates succeed, it starts "Release: verified draft" with their run IDs and waits for it to finish.
 
-The verification stays in "Prepare verified ASTAROT release draft" as before (described in the second half of this section). If any candidate fails or does not finish within 5 hours, it stops there and makes no draft. If `main` has moved past the merge commit before the candidates start, it starts nothing, because the candidates would be for a different commit. If preparing the draft has already succeeded for the same commit, it does not make a second one. The progress and links to each run appear in the job summary (Summary).
+The verification stays in "Release: verified draft" as before (described in the second half of this section). If any candidate fails or does not finish within 5 hours, it stops there and makes no draft. If `main` has moved past the merge commit before the candidates start, it starts nothing, because the candidates would be for a different commit. If preparing the draft has already succeeded for the same commit, it does not make a second one. The progress and links to each run appear in the job summary (Summary).
 
-If the automatic run stops, fix the cause and run "Start ASTAROT release draft" by hand on `main`. It repeats the same steps and reuses the candidates that succeeded. A beta's draft can be prepared with the same steps by running this workflow by hand on `develop`.
+If the automatic run stops, fix the cause and run "Release: automatic draft" by hand on `main`. It repeats the same steps and reuses the candidates that succeeded. A beta's draft can be prepared with the same steps by running this workflow by hand on `develop`.
 
-To go on by hand, run "Prepare verified ASTAROT release draft" by hand on the same commit of the same branch and give it the Linux and Windows run IDs. If the branch has moved to another commit, build the candidates again at that commit.
+To go on by hand, run "Release: verified draft" by hand on the same commit of the same branch and give it the Linux and Windows run IDs. If the branch has moved to another commit, build the candidates again at that commit.
 
 This workflow accepts only successful manual builds, and checks the source repository, workflow, branch and commit, and that the branch matches the version format. For the downloaded candidates it also compares the version, the set of files, the sizes and SHA-256, and exits on any difference. It then checks the provenance of every file with `gh attestation verify`: that the signer is that platform's candidate workflow, that the commit and branch are the draft's, and that the files were built on a GitHub runner. If any of these cannot be confirmed, it makes no draft. It does not run any downloaded code.
 
@@ -154,9 +154,9 @@ Whoever could replace the package on the release page could replace that `.sha25
 
 Keep immutable releases turned on. A release published while the setting is off can have its assets replaced, and `/VERSION` for that version would install whatever is there.
 
-So "Prepare verified ASTAROT release draft" checks the setting before anything else, and makes no draft while it is off (`python -m tools.prepare_release immutable-releases`, decided on 2026-11-25 in #1156). Reading the setting needs admin read access to the repository, which a workflow's `GITHUB_TOKEN` cannot be given. The check therefore reads it with its own token, the repository secret `IMMUTABLE_RELEASES_READ_TOKEN`, and only that step gets the secret (`tests/voice/test_security_regressions.py` checks this).
+So "Release: verified draft" checks the setting before anything else, and makes no draft while it is off (`python -m tools.prepare_release immutable-releases`, decided on 2026-11-25 in #1156). Reading the setting needs admin read access to the repository, which a workflow's `GITHUB_TOKEN` cannot be given. The check therefore reads it with its own token, the repository secret `IMMUTABLE_RELEASES_READ_TOKEN`, and only that step gets the secret (`tests/voice/test_security_regressions.py` checks this).
 
-- The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it.
+- The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it. It is the secret `IMMUTABLE_RELEASES_READ_TOKEN` of the environment `release`, which only `main` and `develop` may use.
 - When the token is missing or has expired, or the setting is off, the step stops with a message that names the secret, and no draft is made. The API answers 404 both when the setting is off and when the token cannot read it, so check both.
 - Make a new token before the old one expires and replace the secret's value. The maintainer makes the token; it is never made in a session.
 
@@ -164,11 +164,11 @@ So "Prepare verified ASTAROT release draft" checks the setting before anything e
 
 For in-app updates (#330, [App updates](../spec/external-interfaces.md#アプリの更新)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe` and AppImage verified above (not to the copies under the old names). This signature is separate from code signing and is verified with the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, key ID `1178836E5C9F510B`).
 
-- The private key is the repository secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file), and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
+- The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `main` and `develop` may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
 - The signature is made with `tauri signer sign --app-version <version>`, which puts the version in the signature. The app does not install an update whose signed version differs from the version in `latest.json` (`requireSignedVersion`).
 - `tools/updater_manifest.py` checks each signature's key ID and version, verifies the Ed25519 signature with `cryptography`, and then adds `latest.json` to the draft. The `.sig` files go into `latest.json`, so they are not left in the draft. If `TAURI_SIGNING_PRIVATE_KEY` is not set, or does not match the app's public key, no draft is made.
 - The stable channel reads `latest.json` from the "latest" release. The beta channel reads `beta/latest.json` on the `updater-channels` branch, through the Worker's `/beta/latest.json`. Neither is read until the draft is published.
-- When a release is published, "Point the ASTAROT beta update channel" (`update-channels.yml`) writes the `latest.json` of the newest published version (betas and stable releases alike) to `beta/latest.json` on `updater-channels`. If a fix for an older line is published while a newer beta exists, the file stays as it is. It writes only this one file on this branch, and writes nothing if the contents are the same (#466).
+- When a release is published, "Release: beta update channel" (`update-channels.yml`) writes the `latest.json` of the newest published version (betas and stable releases alike) to `beta/latest.json` on `updater-channels`. If a fix for an older line is published while a newer beta exists, the file stays as it is. It writes only this one file on this branch, and writes nothing if the contents are the same (#466).
 - If the branch does not exist yet, run this workflow once by hand to create it. The Worker forwards `/beta/latest.json` to `https://raw.githubusercontent.com/kein5/astarot/updater-channels/beta/latest.json` (the Worker is outside this repository, and the maintainer sets it up). If the Worker does not forward yet, or the branch does not exist, apps on the beta channel read the stable `latest.json`.
 
 To change keys, release a version that carries the new public key in the app, signed with the old key, and switch to signing with the new key once that version has reached users. If the private key is lost, earlier versions can no longer update from inside the app. Keep the private key and its password in a safe place apart from the secrets as well.
@@ -337,7 +337,7 @@ When a beta is published, the user-facing pages do not change, because they show
 
 ## After publishing
 
-When a stable release is published, "Open ASTAROT back-merge pull request" (`release-back-merge.yml`, `tools/release_automation.py`) opens a PR that merges `main` back into `develop`. It creates the branch `chore/merge-main-back-X.Y.Z` at the commit of the release tag and opens a PR from it into `develop` titled `chore(release): merge main (X.Y.Z) back into develop`. When a beta is published, it does nothing. It also does nothing when `develop` already contains that commit or the same PR is already open. If a branch with the same name exists, it uses it as it is instead of creating it again.
+When a stable release is published, "Release: back-merge pull request" (`release-back-merge.yml`, `tools/release_automation.py`) opens a PR that merges `main` back into `develop`. It creates the branch `chore/merge-main-back-X.Y.Z` at the commit of the release tag and opens a PR from it into `develop` titled `chore(release): merge main (X.Y.Z) back into develop`. When a beta is published, it does nothing. It also does nothing when `develop` already contains that commit or the same PR is already open. If a branch with the same name exists, it uses it as it is instead of creating it again.
 
 It does not merge automatically. If there is a conflict, resolve it on that branch and merge with a merge commit. After merging, move develop on to the next `-beta.N`.
 
@@ -430,7 +430,7 @@ flowchart TD
     topic["トピックブランチ"] -->|"PR・必須のチェック"| develop[("develop")]
 
     develop -->|"版を X.Y.Z-beta.N にする"| betaBuild["候補をビルド<br>Linux・Windows"]
-    betaBuild --> betaDraft["下書きを準備<br>Prepare verified ASTAROT release draft"]
+    betaBuild --> betaDraft["下書きを準備<br>Release: verified draft"]
     betaDraft --> betaPublish["人が確かめて公開<br>プレリリース vX.Y.Z-beta.N"]
     betaPublish -->|"ベータ期間の変更凍結<br>見つかった問題の修正だけを入れる"| develop
 
@@ -438,7 +438,7 @@ flowchart TD
     main[("main")] -.->|"急ぎの修正だけ<br>公開済みの版から切る"| release
     release -->|"PR・必須のチェック<br>候補のビルドを含む"| main
     main -->|"マージのコミット"| stableBuild["候補をビルド<br>Linux・Windows"]
-    stableBuild --> stableDraft["下書きを準備<br>Prepare verified ASTAROT release draft"]
+    stableBuild --> stableDraft["下書きを準備<br>Release: verified draft"]
     stableDraft --> stablePublish["人が確かめて公開<br>正式版 vX.Y.Z"]
     stablePublish --> back["main を develop へ戻す PR"]
     back --> develop
@@ -485,8 +485,8 @@ flowchart TD
 1. `package.json`の版をリリースするブランチの形式にし、`npm run update-version`で`src-tauri/tauri.conf.json`、`pyproject.toml`、`uv.lock`へ反映します。版が載る仕様の一覧（`docs/spec/reference/config-keys.md`）も同じコマンドで作り直します。
    正式版のときだけ、続けて`npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。版の変更と一緒に`chore(release): version X.Y.Z`でコミットします。分類と手順は[CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases)にあります。
    正式版では`release/X.Y.Z`のPRを`main`へマージすると、次の2〜4と[下書きを作る](#下書きを作る)が自動で進みます。ベータ版のときと、自動の実行が止まって手で続けるときは、2から進めます。
-2. GitHub Actionsの「ASTAROT Linux candidate (no publication)」を`main`（正式版）または`develop`（ベータ版）で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
-3. 「Validate ASTAROT distribution」を同じコミットで手動実行し、Windows候補を作ります。このワークフローはmain宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
+2. GitHub Actionsの「Release: Linux candidate」を`main`（正式版）または`develop`（ベータ版）で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
+3. 「Release: Windows candidate」を同じコミットで手動実行し、Windows候補を作ります。このワークフローはmain宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
 4. 両方の実行が成功したら、run IDを控えます。候補の保存期間は7日です。
 
 Linuxでは再配置したアーカイブとAppImageのGUI試験、WindowsではZIP・NSIS内の配布禁止ファイル検査が成功した後に、候補を保存します。Linuxの候補は、tar.gz、AppImage、deb、rpmの4つです（0.7.xは、その0.6.xまでの名前の写しを合わせて8つ。下の「旧名の写し」）。debとrpmはtar.gzと同じファイルを`/opt/astarot`に入れるもので（`tools/linux_packages.py`）、ダイジェストで固定したUbuntu 24.04、Debian 13、Fedora 44のコンテナに、それぞれのパッケージマネージャーで推奨パッケージなしに入れて確かめます（`tools/ci/check_linux_package.sh`）。確かめるのは、メインの実行ファイルのライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないことです。0.5.0からバックエンドはメインの実行ファイルの中にあり、別に起動するものはありません。画面の表示は確かめません。各候補の`candidate-manifest.json`にはリポジトリ、コミット、版、ファイル名、容量、SHA-256を記録します。`SHA256SUMS`に全配布物を載せ、個別の`.sha256`ファイルはWindowsのZIP（`ASTAROT.zip`、旧名の写しがある間は`VRCT-VOX.zip`も）だけに同梱し、NSISインストーラー向けに改行なしの64 ASCII文字で保存します。
@@ -501,7 +501,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ### 候補の扱い
 
-- 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。main宛てのPRで動いた「Validate ASTAROT distribution」の結果は使えません（[候補を作る](#候補を作る)）。
+- 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。main宛てのPRで動いた「Release: Windows candidate」の結果は使えません（[候補を作る](#候補を作る)）。
 - 候補の保存期間は7日です。過ぎたら作り直します。
 - LinuxとWindowsの候補は、同じブランチの同じコミットから作ります。コミットが進んだら、両方を作り直します（[下書きを作る](#下書きを作る)）。
 - 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。Linuxの検査はパスとファイルの種類で調べるもので、名前を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#acceptance-and-exclusions)、[AppImage](appimage.md#acceptance-and-limits)）。
@@ -539,16 +539,16 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ## 下書きを作る
 
-正式版では`release/X.Y.Z`のPRを`main`へマージすると、「Start ASTAROT release draft」（`release-draft-auto.yml`、`tools/release_automation.py`）が次を順に進めます。
+正式版では`release/X.Y.Z`のPRを`main`へマージすると、「Release: automatic draft」（`release-draft-auto.yml`、`tools/release_automation.py`）が次を順に進めます。
 
 1. マージのコミットで成功した手動実行の候補を、LinuxとWindowsのそれぞれで探します。作成から6日以内の成功した実行があればそれを使い、実行中のものがあれば終わるまで待ちます。どちらもなければ、候補のワークフローを`main`で手動実行と同じ形で始めます。手動実行と同じなので、候補にはビルドの来歴が付きます。
-2. 両方の候補が成功したら、そのrun IDで「Prepare verified ASTAROT release draft」を始め、終わるまで待ちます。
+2. 両方の候補が成功したら、そのrun IDで「Release: verified draft」を始め、終わるまで待ちます。
 
-照合はこれまでどおり「Prepare verified ASTAROT release draft」の側で行います（中身はこの節の後半）。候補が1つでも失敗するか、5時間で終わらなければ、そこで止まって下書きを作りません。候補を始める前に`main`がマージのコミットから進んでいたら、別のコミットの候補ができてしまうので何も始めません。同じコミットで下書きの準備がすでに成功していれば、二重には作りません。経過と各実行へのリンクはジョブの概要（Summary）に出ます。
+照合はこれまでどおり「Release: verified draft」の側で行います（中身はこの節の後半）。候補が1つでも失敗するか、5時間で終わらなければ、そこで止まって下書きを作りません。候補を始める前に`main`がマージのコミットから進んでいたら、別のコミットの候補ができてしまうので何も始めません。同じコミットで下書きの準備がすでに成功していれば、二重には作りません。経過と各実行へのリンクはジョブの概要（Summary）に出ます。
 
-自動の実行が止まったときは、原因を直してから「Start ASTAROT release draft」を`main`で手動実行します。同じ手順をやり直し、成功した候補はそのまま使います。ベータ版の下書きもこのワークフローを`develop`で手動実行すれば同じ手順で準備できます。
+自動の実行が止まったときは、原因を直してから「Release: automatic draft」を`main`で手動実行します。同じ手順をやり直し、成功した候補はそのまま使います。ベータ版の下書きもこのワークフローを`develop`で手動実行すれば同じ手順で準備できます。
 
-手で進めるときは、「Prepare verified ASTAROT release draft」を同じブランチの同じコミットで手動実行し、Linux・Windowsのrun IDを指定します。別のコミットへ進んだ場合は、そのコミットで候補を作り直してください。
+手で進めるときは、「Release: verified draft」を同じブランチの同じコミットで手動実行し、Linux・Windowsのrun IDを指定します。別のコミットへ進んだ場合は、そのコミットで候補を作り直してください。
 
 この処理は成功した手動ビルドだけを受け付け、元のリポジトリ、ワークフロー、ブランチ、コミット、ブランチと版の形式の対応を確認します。取得した候補についても版・ファイル集合・容量・SHA-256を照合し、差異があれば終了します。続けて全ファイルの来歴を`gh attestation verify`で確かめます。署名したのがそのプラットフォームの候補のワークフローであること、コミットとブランチが下書きのものと同じこと、GitHubのランナーで作ったことです。1つでも確かめられなければ下書きを作りません。ダウンロードしたコードは実行しません。
 
@@ -573,9 +573,9 @@ Windowsのインストーラーは、自分の版のパッケージを、組み�
 
 immutable releasesは有効のままにします。設定を切っている間に公開したリリースは資産を差し替えられるので、その版への`/VERSION`は、差し替えたものをそのまま入れてしまいます。
 
-そのため「Prepare verified ASTAROT release draft」は、最初にこの設定を確かめ、無効なら下書きを作りません（`python -m tools.prepare_release immutable-releases`。2026-11-25に#1156で決定）。設定を読むにはリポジトリのadminの読み取りの権限が要り、ワークフローの`GITHUB_TOKEN`にはその権限を付けられません。そこでこの確認は専用のtokenで読みます。tokenはリポジトリのSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に置き、この手順だけに渡します（`tests/voice/test_security_regressions.py`が確かめます）。
+そのため「Release: verified draft」は、最初にこの設定を確かめ、無効なら下書きを作りません（`python -m tools.prepare_release immutable-releases`。2026-11-25に#1156で決定）。設定を読むにはリポジトリのadminの読み取りの権限が要り、ワークフローの`GITHUB_TOKEN`にはその権限を付けられません。そこでこの確認は専用のtokenで読みます。tokenはリポジトリのSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に置き、この手順だけに渡します（`tests/voice/test_security_regressions.py`が確かめます）。
 
-- tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。
+- tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。`main`と`develop`だけが使えるenvironment`release`のSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に入れます。
 - tokenがないとき、期限が切れたとき、設定が無効なときは、Secretsの名前を挙げて止まり、下書きを作りません。APIは、設定が無効なときもtokenが設定を読めないときも404を返すので、両方を確かめます。
 - 期限が切れる前に新しいtokenを作り、Secretsの値を差し替えます。tokenは保守担当者が作り、セッションでは作りません。
 
@@ -583,11 +583,11 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 アプリ内の更新（#330、[アプリの更新](../spec/external-interfaces.md#アプリの更新)）のために、下書きを作るジョブは、上で検証した`ASTAROT_setup.exe`とAppImageに、Tauriのupdaterの署名を付けます（旧名の写しには付けません）。この署名はコードサイニングとは別のもので、アプリに組み込んだ公開鍵（`src-tauri/tauri.conf.json`の`plugins.updater.pubkey`、鍵ID `1178836E5C9F510B`）で検証します。
 
-- 秘密鍵はリポジトリのSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
+- 秘密鍵は、`main`と`develop`だけが使えるenvironment`release`のSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは同じ場所の`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
 - 署名は`tauri signer sign --app-version <version>`で作り、署名に版を含めます。アプリは署名の版と`latest.json`の版が一致しないものを入れません（`requireSignedVersion`）。
 - `tools/updater_manifest.py`が、各署名の鍵IDと版を確かめ、`cryptography`でEd25519の署名を検証してから、`latest.json`を下書きに加えます。`.sig`ファイルは`latest.json`に入るので、下書きには残しません。`TAURI_SIGNING_PRIVATE_KEY`が設定されていないとき、またはアプリの公開鍵と合わないときは、下書きを作りません。
 - 安定版のチャンネルは「latest」のリリースの`latest.json`を読みます。ベータ版のチャンネルは、Workerの`/beta/latest.json`から、ブランチ`updater-channels`の`beta/latest.json`を読みます。どちらも、下書きを公開するまでは読まれません。
-- リリースを公開すると、「Point the ASTAROT beta update channel」（`update-channels.yml`）が、公開済みのリリースのうち最も新しい版（ベータ版と安定版の両方）の`latest.json`を`updater-channels`の`beta/latest.json`に書きます。古い系統の修正版を公開しても、それより新しいベータ版があればそのままです。書き込むのはこのブランチの1つのファイルだけで、同じ内容なら何も書きません（#466）。
+- リリースを公開すると、「Release: beta update channel」（`update-channels.yml`）が、公開済みのリリースのうち最も新しい版（ベータ版と安定版の両方）の`latest.json`を`updater-channels`の`beta/latest.json`に書きます。古い系統の修正版を公開しても、それより新しいベータ版があればそのままです。書き込むのはこのブランチの1つのファイルだけで、同じ内容なら何も書きません（#466）。
 - このブランチがまだないときは、このワークフローを手で1回実行して作ります。Workerの`/beta/latest.json`は`https://raw.githubusercontent.com/kein5/astarot/updater-channels/beta/latest.json`へ転送します（Workerはこのリポジトリの外にあり、保守担当者が設定します）。Workerがまだ転送しないか、ブランチがないときは、ベータ版のチャンネルのアプリは安定版の`latest.json`を読みます。
 
 鍵を替えるときは、新しい公開鍵をアプリに入れた版を古い鍵で署名して出し、その版が行き渡ってから新しい鍵での署名に切り替えます。秘密鍵をなくすと、それまでの版はアプリ内で更新できなくなります。秘密鍵とパスワードは、Secretsとは別の安全な場所にも保管してください。
@@ -756,7 +756,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ## 公開したあと
 
-正式版のリリースを公開すると、「Open ASTAROT back-merge pull request」（`release-back-merge.yml`、`tools/release_automation.py`）が`main`を`develop`へ戻すPRを開きます。リリースのタグのコミットに`chore/merge-main-back-X.Y.Z`のブランチを作り、そこから`develop`へのPRを`chore(release): merge main (X.Y.Z) back into develop`の題で開きます。ベータ版を公開したときは何もしません。`develop`がすでにそのコミットを含むときと、同じPRがすでに開いているときも、何もしません。同じ名前のブランチがあれば、作り直さずにそのまま使います。
+正式版のリリースを公開すると、「Release: back-merge pull request」（`release-back-merge.yml`、`tools/release_automation.py`）が`main`を`develop`へ戻すPRを開きます。リリースのタグのコミットに`chore/merge-main-back-X.Y.Z`のブランチを作り、そこから`develop`へのPRを`chore(release): merge main (X.Y.Z) back into develop`の題で開きます。ベータ版を公開したときは何もしません。`develop`がすでにそのコミットを含むときと、同じPRがすでに開いているときも、何もしません。同じ名前のブランチがあれば、作り直さずにそのまま使います。
 
 自動ではマージしません。競合したらそのブランチの上で解き、マージコミットで統合します。マージしたら、developを次の`-beta.N`へ進めます。
 

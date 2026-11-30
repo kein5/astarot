@@ -29,10 +29,12 @@ use astarot_ops::telemetry::hardware::{self, NAME_LIMIT, ascii_text, memory_step
 use astarot_speech_server::builds::{self, Builds};
 use astarot_speech_server::check::{self, Run, char_error_rate};
 use astarot_speech_server::devices::{self, Environment, not_a_compute_gpu};
+use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_speech_server::{Profile, bundle};
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::config::keys;
 
 /// The report's format, raised when a field changes meaning.
 pub const SCHEMA: u64 = 1;
@@ -139,7 +141,7 @@ pub(crate) struct Inputs {
     pub app_version: String,
     pub builds: Builds,
     pub environment: Environment,
-    pub speech_settings: Value,
+    pub speech_settings: SpeechServerSettings,
     /// The translation devices the settings offer (`SELECTABLE_COMPUTE_DEVICE_LIST`).
     pub translation_devices: Value,
     /// The profiles whose bundled server runs during the check.
@@ -344,20 +346,21 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
     }
 
     let scratch = Scratch::new().map_err(|_| FAILED)?;
-    let profiles = &inputs.speech_settings["profiles"];
-    let file = |profile: Profile, field: &str| {
-        profiles[profile.name()][field].as_str().filter(|path| !path.is_empty() && Path::new(path).is_file()).map(PathBuf::from)
+    // A profile's model, when it names a file on this PC.
+    let model_file = |profile: Profile| {
+        let path = &inputs.speech_settings.profile(profile).model;
+        (!path.is_empty() && Path::new(path).is_file()).then(|| PathBuf::from(path))
     };
 
     // TTS: the fixed sentence on every device; the first to speak gives ASR its audio.
     check.set_step("tts");
-    let tts_profile = [Profile::Japanese, Profile::Multilingual].into_iter().find(|profile| file(*profile, "model").is_some());
+    let tts_profile = Profile::ALL.into_iter().filter(|profile| !profile.recognizes()).find(|profile| model_file(*profile).is_some());
     let mut audio: Option<(PathBuf, &'static str, &'static str, String)> = None;
     let tts = match tts_profile {
         None => json!({ "skipped": "no_model" }),
         Some(profile) => {
-            let model = file(profile, "model").expect("found above");
-            let voice_file = profiles[profile.name()]["voice_file"].as_str().unwrap_or("").to_owned();
+            let voice_file = inputs.speech_settings.profile(profile).voice_file.clone();
+            let model = model_file(profile).expect("found above");
             match check::info(&listing, &inputs.environment, &model, &cancel) {
                 None => json!({ "skipped": "model_unreadable" }),
                 Some(info) => match (sentence(&languages(&info)), voice_args(&info, &voice_file)) {
@@ -402,7 +405,7 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
 
     // ASR: the same audio on every device, compared with the sentence and with the CPU's text.
     check.set_step("asr");
-    let asr = match (file(Profile::Asr, "model"), &audio) {
+    let asr = match (model_file(Profile::Asr), &audio) {
         (None, _) => json!({ "skipped": "no_model" }),
         (Some(_), None) => json!({ "skipped": "no_audio" }),
         (Some(model), Some((wave, language, text, from))) => match check::info(&listing, &inputs.environment, &model, &cancel) {
@@ -468,8 +471,8 @@ impl Core {
             app_version: self.config().environment().version.clone(),
             builds,
             environment,
-            speech_settings: self.config().get("SPEECH_SERVER_SETTINGS"),
-            translation_devices: self.config().get("SELECTABLE_COMPUTE_DEVICE_LIST"),
+            speech_settings: self.config().read(keys::SPEECH_SERVER_SETTINGS),
+            translation_devices: self.config().read_json(keys::SELECTABLE_COMPUTE_DEVICE_LIST),
             busy,
         }
     }

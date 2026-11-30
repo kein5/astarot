@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-11-21.1",
+      "catalog_version": "2026-11-30.1",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -4301,6 +4301,131 @@
           "restrictions": [
             "non_commercial"
           ]
+        },
+        {
+          "id": "voicevox-vvm-0",
+          "target": "voicevox",
+          "name": "VOICEVOX 0.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://zunko.jp/con_ongen_kiyaku.html",
+            "https://tsumugi-official.studio.site/rule",
+            "https://amehau.com/?page_id=225"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "0.vvm",
+              "size": 59308488,
+              "sha256": "ecd35374d4182cd883cba5040376f7f888cc6ba248b1c2f4cea07cdb34bb1318",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59308488,
+          "destination": "<state>/downloaded_models/voicevox-vvm-0/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "no_voice_conversion"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "7ffcb7ce-00ec-4bdc-82cd-45a8889e43ff",
+              "name": "四国めたん",
+              "credit": "VOICEVOX:四国めたん",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 2,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 0,
+                  "name": "あまあま"
+                },
+                {
+                  "id": 6,
+                  "name": "ツンツン"
+                },
+                {
+                  "id": 4,
+                  "name": "セクシー"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9",
+              "name": "ずんだもん",
+              "credit": "VOICEVOX:ずんだもん",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 3,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 1,
+                  "name": "あまあま"
+                },
+                {
+                  "id": 7,
+                  "name": "ツンツン"
+                },
+                {
+                  "id": 5,
+                  "name": "セクシー"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "35b2c544-660e-401e-b503-0e14c635303a",
+              "name": "春日部つむぎ",
+              "credit": "VOICEVOX:春日部つむぎ",
+              "terms": "https://tsumugi-official.studio.site/rule",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 8,
+                  "name": "ノーマル"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "3474ee95-c274-47f9-aa1a-8322163d96f1",
+              "name": "雨晴はう",
+              "credit": "VOICEVOX:雨晴はう",
+              "terms": "https://amehau.com/?page_id=225",
+              "restrictions": [
+                "no_voice_conversion"
+              ],
+              "styles": [
+                {
+                  "id": 10,
+                  "name": "ノーマル"
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -4436,6 +4561,39 @@
         "language": "auto",
         "endpoint": null,
         "follow_default": true
+      }
+    },
+    "/get/data/feature_readiness": {
+      "translation": {
+        "ready": false,
+        "reason": "translation_model",
+        "action": "translation"
+      },
+      "transcription_send": {
+        "ready": true
+      },
+      "transcription_receive": {
+        "ready": true
+      },
+      "ocr": {
+        "ready": false,
+        "reason": "ocr_models",
+        "action": "ocr_models"
+      },
+      "tts": {
+        "ready": false,
+        "reason": "tts_source",
+        "action": "tts",
+        "missing": [
+          "tts_source",
+          "tts_output_device",
+          "tts_model"
+        ]
+      },
+      "rvc": {
+        "ready": false,
+        "reason": "rvc_model",
+        "action": "rvc"
       }
     }
   }

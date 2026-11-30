@@ -119,7 +119,9 @@ pub fn resolve_device(device: &str, rows: Option<&[Value]>) -> String {
 /// before its own loader changed the library paths).
 pub type Environment = Option<Vec<(OsString, OsString)>>;
 
-pub(crate) fn command(binary: &Path, environment: &Environment) -> Command {
+/// The command that starts `binary` (a speech.cpp or llama.cpp server, or one of their listings) in
+/// `environment`.
+pub fn command(binary: &Path, environment: &Environment) -> Command {
     let mut command = Command::new(binary);
     match environment {
         Some(environment) => {

@@ -26,7 +26,7 @@ async function fixture(context: TestContext, readiness: FixtureState["readiness"
         "@logics_common": { useNotificationStatus: () => ({ showNotification_Success: (message: unknown) => events.push(["success", message]) }) },
         "@logics_configs": { useOcr: () => ({ currentOcrModelReadiness: { data: state.readiness },
             getOcrModelReadiness: () => events.push(["readiness"]) }) },
-        "@logics_main": { useMainFunction: () => ({ setOcrCapture: (on: unknown) => events.push(["chat reading", on]) }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { ocr: { set: (on: unknown) => events.push(["chat reading", on]) } } }) },
         "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs: state.jobs } }) },
         "../config_page/setting_section/setting_box/ocr/OcrModels": { OcrModels: "ocr-models" },
         "../../../logics/ocr/useOcrSetup": { ...setup, focusOcrModels: () => events.push(["focus_models"]) },
@@ -89,7 +89,7 @@ test("once every missing model started from the dialog is here, chat reading tur
     s.show();
     s.events.length = 0;
     s.models()?.onStart("base");
-    assert.deepEqual(s.waiting(), ["base", "korean"]);
+    assert.deepEqual(s.waiting(), [{ id: "base", before: null }, { id: "korean", before: null }]);
     s.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "downloading" } };
     s.render();
     assert.deepEqual(s.events, [], "one of them is still on its way");
@@ -114,6 +114,26 @@ test("a failed or cancelled download ends the wait and leaves chat reading off",
     }
 });
 
+// #1332: a download of the model that failed or was stopped before the wait began, or a job it had
+// then, says nothing of the download started now.
+test("a download that ended before the wait began neither ends it nor counts as here", async context => {
+    const s = await fixture(context);
+    s.state.jobs = { base: { job_id: "old", phase: "failed" }, korean: { job_id: "older", phase: "cancelled" } };
+    s.show();
+    s.models()?.onStart("base");
+    assert.deepEqual(s.waiting(), [{ id: "base", before: "old" }, { id: "korean", before: "older" }]);
+    s.render(); s.render();
+    assert.notEqual(s.waiting(), null, "the earlier failures are not this download's");
+    // Starting the second keeps the first one's job from when the wait began.
+    s.state.jobs = { base: { job_id: "new", phase: "downloading" }, korean: { job_id: "older", phase: "cancelled" } };
+    s.models()?.onStart("korean");
+    assert.deepEqual(s.waiting(), [{ id: "base", before: "old" }, { id: "korean", before: "older" }]);
+    s.state.jobs = { base: { job_id: "new", phase: "ready" }, korean: { job_id: "newer", phase: "ready" } };
+    s.render(); s.render();
+    assert.deepEqual(s.events.filter(event => event[0] === "chat reading"), [["chat reading", true]]);
+    assert.equal(s.waiting(), null);
+});
+
 test("closing waits on only while every missing model is on its way", async context => {
     // A model not started: closing ends the wait, so a download started later elsewhere does not turn chat reading on.
     const left = await fixture(context);
@@ -128,7 +148,7 @@ test("closing waits on only while every missing model is on its way", async cont
     both.models()?.onStart("base");
     both.state.jobs = { base: { job_id: "1", phase: "downloading" }, korean: { job_id: "2", phase: "queued" } };
     both.click("close");
-    assert.deepEqual(both.waiting(), ["base", "korean"]);
+    assert.deepEqual(both.waiting(), [{ id: "base", before: null }, { id: "korean", before: null }]);
     assert.equal(both.render(), null);
     both.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "ready" } };
     both.render();
@@ -198,4 +218,13 @@ for (const language of ["en", "ja"]) test(`${language}: the dialog says chat rea
     assert.doesNotMatch(next, language === "ja" ? /設定の「/ : /settings/i);
     assert.match(next, language === "ja" ? /同意したときだけ/ : /only when you agree/);
     assert.match(next, language === "ja" ? /オンにします/ : /turns on/);
+});
+
+test("nothing missing, nothing to wait for; a model not missing is here whatever its job", async () => {
+    const setup = await loadModule<OcrSetupModule>(new URL("../../../logics/ocr/useOcrSetup.ts", import.meta.url), hooks());
+    assert.equal(setup.ocrWaitFor([], null, {}), null);
+    assert.equal(setup.ocrWaitOutcome(null, {}, []), null);
+    const waiting = [{ id: "base", before: "old" }];
+    assert.equal(setup.ocrWaitOutcome(waiting, { base: { job_id: "old", phase: "failed" } }, []), "arrived", "on the PC already");
+    assert.equal(setup.ocrWaitOutcome(waiting, { base: { job_id: "old", phase: "ready" } }, ["base"]), null, "the job from before is not it");
 });

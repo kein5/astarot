@@ -6,10 +6,8 @@
 //! resolved, and only after their size and SHA-256 match the catalog. Nothing here
 //! downloads anything.
 //!
-//! The table below repeats the OCR block of [`src-python/models/model_downloads/catalog.py`]
-//! (the download manager still lives there); `tests/catalog.rs` checks that they agree.
-//!
-//! [`src-python/models/model_downloads/catalog.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/catalog.py
+//! The entries are the `ocr` entries of the model catalog (`native/model-catalog`), the table the
+//! download manager offers them from (#1349): chat reading keeps no copy of their pins.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -18,60 +16,23 @@ use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
+use astarot_model_catalog::{Artifact, Model, OCR_TARGET};
+
 use crate::error::{Error, Result};
 use crate::languages::{OcrModelSpec, BASE_MODEL_ID};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Artifact {
-    pub filename: &'static str,
-    pub size: u64,
-    pub sha256: &'static str,
-    /// "det", "rec", "dict" or "detector".
-    pub role: &'static str,
+pub use astarot_model_catalog::{DETECTOR_FILE_NAME, DETECTOR_MODEL_ID};
+
+/// The chat-reading entries of the model catalog (`target == "ocr"`), in its order.
+pub fn catalog() -> impl Iterator<Item = &'static Model> {
+    astarot_model_catalog::of_target(OCR_TARGET)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CatalogEntry {
-    pub id: &'static str,
-    pub revision: &'static str,
-    pub artifacts: &'static [Artifact],
+pub fn catalog_entry(model_id: &str) -> Option<&'static Model> {
+    catalog().find(|entry| entry.id == model_id)
 }
 
-pub const DETECTOR_MODEL_ID: &str = "vrct-vox-chatbox-detector";
-pub const DETECTOR_FILE_NAME: &str = "vrct_vox_chatbox_yolox_tiny.onnx";
-
-const fn rec(onnx: (u64, &'static str), yml: (u64, &'static str)) -> [Artifact; 2] {
-    [Artifact { filename: "rec.onnx", size: onnx.0, sha256: onnx.1, role: "rec" }, Artifact { filename: "rec.yml", size: yml.0, sha256: yml.1, role: "dict" }]
-}
-
-const PPOCRV6_SMALL: [Artifact; 3] = [
-    Artifact { filename: "det.onnx", size: 9880512, sha256: "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e", role: "det" },
-    Artifact { filename: "rec.onnx", size: 21159378, sha256: "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634", role: "rec" },
-    Artifact { filename: "rec.yml", size: 150579, sha256: "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1", role: "dict" },
-];
-const KOREAN: [Artifact; 2] = rec((13418787, "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08"), (96039, "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998"));
-const CYRILLIC: [Artifact; 2] = rec((8048799, "5371ee1ddaa7983cc62d0818d99e982b6804638c85e4f960d59a574094e172e5"), (6991, "5c76cc91fa98410178a09f498db10050d0ec1634a660053d3005ab7be581f501"));
-const THAI: [Artifact; 2] = rec((7891015, "27618be66018f8598ac0a526a593f9f1cebf794e7eded93428e8fb016e537f5f"), (4667, "f6ba7fefc38ca1ff398ddafa75d67d16e0b3757c4e6c833adffee98a981766c9"));
-const ARABIC: [Artifact; 2] = rec((7998947, "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110"), (6165, "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6"));
-const DEVANAGARI: [Artifact; 2] = rec((7912311, "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986"), (5027, "9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54"));
-const DETECTOR: [Artifact; 1] = [Artifact { filename: DETECTOR_FILE_NAME, size: 20184371, sha256: "160c4a505bee87d101564c569dff7f0bacd416b9006ec5aa70f8c9d221470ffd", role: "detector" }];
-
-/// The OCR entries of the download catalog (`target == "ocr"`).
-pub const CATALOG: &[CatalogEntry] = &[
-    CatalogEntry { id: BASE_MODEL_ID, revision: "b8f84f0b80c529de40b4fbb3544b84fa7233a513", artifacts: &PPOCRV6_SMALL },
-    CatalogEntry { id: "ppocrv5-korean", revision: "5c6f574b8e2230adf4287b33e736d71b9fabd28e", artifacts: &KOREAN },
-    CatalogEntry { id: "ppocrv5-cyrillic", revision: "2cef88145434beb8afa9dd82d77d799eb1ad7b29", artifacts: &CYRILLIC },
-    CatalogEntry { id: "ppocrv5-thai", revision: "1d4adbbafb1034a2fd6618498575b81ea7b69f69", artifacts: &THAI },
-    CatalogEntry { id: "ppocrv5-arabic", revision: "14aaedcd75825982689ecf5cd64ab33ee083215a", artifacts: &ARABIC },
-    CatalogEntry { id: "ppocrv5-devanagari", revision: "251aec19e36739540d35e2cc943f6aa7503b98e5", artifacts: &DEVANAGARI },
-    CatalogEntry { id: DETECTOR_MODEL_ID, revision: "3febea9f3ad213738730177c7907cc434dca2267", artifacts: &DETECTOR },
-];
-
-pub fn catalog_entry(model_id: &str) -> Option<&'static CatalogEntry> {
-    CATALOG.iter().find(|entry| entry.id == model_id)
-}
-
-fn artifact_path(root: &Path, entry: &CatalogEntry, artifact: &Artifact) -> PathBuf {
+fn artifact_path(root: &Path, entry: &Model, artifact: &Artifact) -> PathBuf {
     root.join(entry.id).join(entry.revision).join(artifact.filename)
 }
 

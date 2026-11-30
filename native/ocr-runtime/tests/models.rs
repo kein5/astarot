@@ -6,11 +6,28 @@ use std::path::PathBuf;
 
 use common::{fixture, reference_dir};
 use astarot_ocr_runtime::languages::{resolve_model_spec, selectable_languages, BASE_MODEL_ID};
-use astarot_ocr_runtime::models::{characters, is_installed, missing_models, resolve_artifact, resolve_model_files, CATALOG, DETECTOR_MODEL_ID};
+use astarot_ocr_runtime::models::{catalog, catalog_entry, characters, is_installed, missing_models, resolve_artifact, resolve_model_files, DETECTOR_MODEL_ID};
 use astarot_ocr_runtime::Error;
 
-// That `CATALOG` repeats the OCR entries of the download catalog is checked where both are
-// known: `native/core/tests/downloads.rs`.
+/// Chat reading reads the `ocr` entries of the model catalog, the ones the downloads offer (#1349):
+/// every model a language needs, and the chatbox detector, is one of them with the files chat
+/// reading resolves by role. `native/core/tests/downloads.rs` checks that the downloads list the
+/// same entries.
+#[test]
+fn each_language_s_models_are_catalog_entries_with_the_files_chat_reading_reads() {
+    let roles = |id: &str| -> Vec<&str> { catalog_entry(id).unwrap_or_else(|| panic!("{id} is a chat-reading entry")).artifacts.iter().map(|a| a.role).collect() };
+    assert_eq!(roles(BASE_MODEL_ID), ["det", "rec", "dict"]);
+    for language in selectable_languages() {
+        let spec = resolve_model_spec(language).unwrap();
+        if spec.rec_model_id != BASE_MODEL_ID {
+            assert_eq!(roles(spec.rec_model_id), ["rec", "dict"], "{language}");
+        }
+    }
+    assert_eq!(roles(DETECTOR_MODEL_ID), ["detector"]);
+    assert!(catalog().all(|entry| entry.target == "ocr"));
+    // An entry of another target is not one chat reading resolves.
+    assert_eq!(catalog_entry("qwen3-06b-q8"), None);
+}
 
 /// The character lists read from inference.yml match what PyYAML gave the Python code.
 #[test]
@@ -49,7 +66,7 @@ fn missing_and_invalid_downloads_are_reported() {
     }
 
     // Files of the right size but different content are invalid, not missing.
-    let entry = CATALOG.iter().find(|e| e.id == DETECTOR_MODEL_ID).unwrap();
+    let entry = catalog_entry(DETECTOR_MODEL_ID).unwrap();
     let dir = root.join(entry.id).join(entry.revision);
     std::fs::create_dir_all(&dir).unwrap();
     let artifact = entry.artifacts[0];

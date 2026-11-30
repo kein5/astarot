@@ -1,17 +1,15 @@
 import { useEffect, useRef } from "react";
+import { getDefaultStore } from "jotai";
 import { useLanguageSettings, useMainFunction } from "@logics_main";
 import { useVr } from "@logics_configs";
-import { voiceActions, voiceSwitchStates } from "../../../logics/voice/voiceActions.ts";
+import { ttsSwitchAtom, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
 import { avatarControlActions, followToggle, runAvatarControl, type AvatarControlActions } from "../../../logics/avatarParameters/avatarParameters.ts";
 
-// The text to speech switch as the main page publishes it when the toggle comes, set to `on`
-// through its own handler (with its checks and notices, as its hotkey uses); null before the page
-// has one.
+// The text to speech switch as it is when the toggle comes, set to `on` through the same press as
+// the main page's switch and its hotkey (useVoiceControls.ts, with their checks and notices).
 const ttsFollower = (): AvatarControlActions["setTts"] => {
-    const toggle = voiceActions.toggleTts;
-    if (!toggle) return null;
-    const tts = voiceSwitchStates.get().tts;
-    return followToggle({ state: tts.pending ? "pending" : "ok", data: tts.on }, toggle);
+    const tts = getDefaultStore().get(ttsSwitchAtom);
+    return followToggle({ state: tts.pending ? "pending" : "ok", data: tts.on }, voiceControls.toggleTts);
 };
 
 // What the main window does for a toggle of the user's avatar (#382): it sets the translation
@@ -20,11 +18,11 @@ const ttsFollower = (): AvatarControlActions["setTts"] => {
 // and says which (/run/avatar_parameter_control); only this window acts on it, with the state of
 // the moment it arrives.
 export const AvatarParametersController = () => {
-    const { currentTranslationStatus, toggleTranslation } = useMainFunction();
+    const { switches } = useMainFunction();
     const { currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog } = useVr();
     const { setSelectedYourLanguages, setSelectedTargetLanguages } = useLanguageSettings();
     const actions: AvatarControlActions = {
-        setTranslation: followToggle(currentTranslationStatus, toggleTranslation),
+        setTranslation: followToggle(switches.translation.current, switches.translation.toggle),
         setTts: null,
         setCaptions: followToggle(currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog),
         setYourLanguage: language => setSelectedYourLanguages(language),

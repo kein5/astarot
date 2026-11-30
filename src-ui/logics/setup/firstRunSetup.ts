@@ -43,6 +43,12 @@ export const recognitionState = ({ engine, server, paths }: { engine: unknown; s
     return "needs_setup";
 };
 
+// What the recognition would need with Local (speech.cpp) chosen, while no engine is: the screen
+// that asks for an engine (TranscriptionConsentController) offers this setup in place of Local when
+// it is "needs_setup", the bundled server without its models (#1365).
+export const localRecognitionState = ({ server, paths }: { server: unknown; paths: AsrPaths }): RecognitionState =>
+    recognitionState({ engine: LOCAL_ENGINE, server, paths });
+
 // The UI language's primary subtag ("ja-JP" → "ja").
 const primary = (language: unknown): string => typeof language === "string" ? language.split(/[-_]/)[0].toLowerCase() : "";
 
@@ -228,11 +234,6 @@ export const hasSetupWork = (work: SetupWork): boolean => work.recognition || wo
 // something left that it prepares. The setup never opens by itself (#935); the line is drawn to
 // stand out instead, and the user opens it.
 export const setupSuggested = (pending: unknown, work: SetupWork): boolean => pending === true && hasSetupWork(work);
-
-// Whether another start-up dialog (the virtual microphone guide) should still wait: the setup is
-// pending and its state for this run is not known yet, or it is open.
-export const setupComesFirst = ({ notice, settled }: { notice: unknown; settled: unknown }): boolean =>
-    notice === true && settled !== true;
 
 // What the recognition's line in the setup's findings says while it needs setting up (#1308 N-3):
 // which of the inputs in use has no recognition model, or else that the VAD is missing. Listening

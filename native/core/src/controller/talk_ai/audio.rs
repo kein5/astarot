@@ -1,12 +1,9 @@
 use super::{Core, State, invalid, ok};
 use crate::protocol::Reply;
 use astarot_audio_routing::router::{CancelToken, Output, PlaybackToken};
-use astarot_talk_ai::{
-    Talk,
-    protocol::{BYTES_PER_MS, RATE},
-};
+use astarot_talk_ai::{BYTES_PER_MS, RATE, Talk};
 use astarot_transcription::{
-    capture::{Source, Target},
+    capture::{CapturePlatform, Source, Target},
     pcm,
 };
 use serde_json::{Value, json};
@@ -34,6 +31,8 @@ struct Chunk {
 pub(super) struct Audio {
     stopped: AtomicBool,
     sending: AtomicBool,
+    /// The answer is played into the virtual microphone, where others hear it.
+    shares_output: bool,
     overrun: AtomicBool,
     playback: Mutex<Playback>,
     output: mpsc::SyncSender<Chunk>,
@@ -42,6 +41,11 @@ pub(super) struct Audio {
 impl Audio {
     pub(super) fn sending(&self) -> bool {
         self.sending.load(Ordering::Acquire) && !self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Whether the answer goes into the virtual microphone, while the audio runs.
+    pub(super) fn shares_output(&self) -> bool {
+        self.shares_output && !self.stopped.load(Ordering::Acquire)
     }
 
     pub(super) fn stop(&self) {
@@ -83,6 +87,10 @@ impl Audio {
 /// the end of the run nor another request waits behind it. The audio is placed under the session
 /// lock again, if the session is still the one that asked.
 pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
+    // The microphone the conversation would record, resolved once and outside the session lock:
+    // the system's default may have to be read from the device.
+    let capture = (core.services().transcription.capture)(core.config().environment());
+    let microphone = microphone(core, capture.as_ref());
     let (state, lease, destination) = {
         let session = core.talk_ai.lock().unwrap();
         let (Some(state), Some(_)) = (&session.state, &session.talk) else {
@@ -116,6 +124,14 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             }
             _ => return invalid("talk_output_invalid"),
         };
+        // The microphone is checked against where the answer goes before anything is taken or
+        // stopped (#1402).
+        if microphone
+            .as_ref()
+            .is_some_and(|microphone| hears_the_answer(microphone, &destination))
+        {
+            return invalid("talk_microphone_feedback");
+        }
         // Another start of this conversation's audio holds it already.
         let Ok(lease) = core.microphone.claim_for_talk() else {
             return Reply::conflict("talk_audio_already_running");
@@ -145,6 +161,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let audio = Arc::new(Audio {
         stopped: AtomicBool::new(false),
         sending: AtomicBool::new(false),
+        shares_output: matches!(destination, Destination::Virtual(_)),
         overrun: AtomicBool::new(false),
         playback: Mutex::default(),
         output,
@@ -162,7 +179,15 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let worker = std::thread::Builder::new()
         .name("talk-ai-audio".into())
         .spawn(move || {
-            let result = run(&core_ref, &talk_ref, &audio, destination, chunks);
+            let result = run(
+                &core_ref,
+                &talk_ref,
+                &audio,
+                destination,
+                &capture,
+                microphone,
+                chunks,
+            );
             if let Err(code) = result {
                 fail(&worker_state, code);
                 if let Some(talk) = talk_ref.upgrade() {
@@ -231,19 +256,10 @@ fn open_output(core: &Core, destination: &Destination) -> Result<Box<dyn Output>
     opened.map_err(|_| "talk_output_failed")
 }
 
-fn run(
-    core: &Weak<Core>,
-    talk: &Weak<Talk>,
-    audio: &Arc<Audio>,
-    destination: Destination,
-    chunks: mpsc::Receiver<Chunk>,
-) -> Result<(), &'static str> {
-    let Some(app) = core.upgrade() else {
-        return Ok(());
-    };
-    let capture = (app.services().transcription.capture)(app.config().environment());
-    let target = app
-        .audio_devices()
+/// The microphone the conversation records: the one of the Device page (the chosen one, or the
+/// default it follows), else the system's default endpoint. `None` when there is none.
+fn microphone(core: &Core, capture: &dyn CapturePlatform) -> Option<Target> {
+    core.audio_devices()
         .target(Source::Mic, true)
         .filter(|device| !device.is_no_device())
         .map(Target::Device)
@@ -253,7 +269,40 @@ fn run(
                 .ok()
                 .map(Target::Endpoint)
         })
-        .ok_or("talk_microphone_missing")?;
+}
+
+/// Whether `microphone` records what the answer is played into, so the conversation would hear
+/// its own answers (#1402). That is the other end of the virtual cable the answer goes into, by
+/// the naming rules the captions use (`carries_own_voice`: the Steam Streaming Microphone pair,
+/// VB-CABLE, Voicemeeter and the other cables they classify), or, on Linux, one of the app's own
+/// nodes such as the virtual microphone that the managed TTS input feeds. The answer reaches a
+/// cable only when it is shared: a cable's name is a `Virtual` destination, and the system's
+/// output is refused when it is a cable (`open_monitor_output`).
+fn hears_the_answer(microphone: &Target, destination: &Destination) -> bool {
+    let Destination::Virtual(output) = destination else {
+        return false;
+    };
+    let (name, node) = match microphone {
+        Target::Device(device) => (device.name.as_str(), device.node_name.as_deref()),
+        Target::Endpoint(endpoint) => (endpoint.name.as_str(), Some(endpoint.name.as_str())),
+    };
+    node.is_some_and(astarot_audio_routing::graph::is_own_name)
+        || astarot_audio_routing::naming::carries_own_voice(name, output)
+}
+
+fn run(
+    core: &Weak<Core>,
+    talk: &Weak<Talk>,
+    audio: &Arc<Audio>,
+    destination: Destination,
+    capture: &Arc<dyn CapturePlatform>,
+    microphone: Option<Target>,
+    chunks: mpsc::Receiver<Chunk>,
+) -> Result<(), &'static str> {
+    let Some(app) = core.upgrade() else {
+        return Ok(());
+    };
+    let target = microphone.ok_or("talk_microphone_missing")?;
     let mut output = Some(open_output(&app, &destination)?);
     drop(app);
     if audio.stopped.load(Ordering::Acquire) {
@@ -368,17 +417,25 @@ fn play(
             item = chunk.item;
             bytes = 0;
         }
-        if output.is_none() {
+        // Into the virtual microphone the answer follows the voice's Mute, as speech does (PR #1497
+        // ★5): a muted chunk is not played, and counts as played so the conversation goes on.
+        let muted = matches!(destination, Destination::Virtual(_))
+            && core
+                .upgrade()
+                .and_then(|core| core.voice().map(|voice| voice.muted()))
+                .unwrap_or(false);
+        if !muted && output.is_none() {
             let Some(core) = core.upgrade() else {
                 return Ok(());
             };
             *output = Some(open_output(&core, &destination)?);
         }
-        if output
-            .as_mut()
-            .unwrap()
-            .write(&chunk.bytes, token.as_ref())
-            .is_err()
+        if !muted
+            && output
+                .as_mut()
+                .unwrap()
+                .write(&chunk.bytes, token.as_ref())
+                .is_err()
         {
             if token.is_set() || audio.stopped.load(Ordering::Acquire) {
                 continue;

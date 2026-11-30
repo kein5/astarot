@@ -30,6 +30,7 @@ pub mod protocol;
 pub mod resources;
 pub mod shipped_libraries;
 pub mod storage;
+pub mod ui_snapshot;
 pub mod voice_settings;
 
 pub use backend::{Backend, Options, STARTUP_FAILED_EXIT, STARTUP_LIMIT, STARTUP_TIMEOUT_EXIT, Sink};

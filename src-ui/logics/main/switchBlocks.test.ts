@@ -1,118 +1,68 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { activeSwitchBlock, switchBlocks } from "./switchBlocks.ts";
-import type { SwitchBlocks, SwitchDirectSettings, SwitchDirectState, SwitchVoiceSettings } from "./switchBlocks.ts";
+import { activeSwitchBlock, switchBlocksOf } from "./switchBlocks.ts";
+import type { FeatureReadiness, SwitchBlocks, SwitchReadiness } from "./switchBlocks.ts";
+import { decodeAnswer } from "../ipc/codecs/index.ts";
+import { CORE_ANSWERS } from "../test/coreAnswers.ts";
 
-const reasons = (blocks: SwitchBlocks) => Object.fromEntries(Object.entries(blocks).map(([id, block]) => [id, block?.reason]));
-const rvc = (values?: SwitchDirectSettings): SwitchDirectSettings => ({ mode: "converted", engine: "rvc", rvc_runtime: "/r/python", rvc_model: "/m/voice.pth", ...values });
-const direct = (settings: SwitchDirectSettings, values?: SwitchDirectState): SwitchDirectState => ({ observation_id: "1", output_route: "managed", settings, ...values });
-const speech = (values?: SwitchVoiceSettings): SwitchVoiceSettings => ({ mode: "original", mic_mode: "off", routing: "managed", output_device: "", ...values });
+// The blocks the main switches show are the core's answer (/get/data/feature_readiness, #1333); the
+// rule itself is the core's (native/core/src/controller/readiness.rs, with its tests). Here: how the
+// UI reads the answer, and which block a switch shows now.
 
-test("nothing known blocks nothing", () => {
-    assert.deepEqual(switchBlocks(), {});
-    assert.deepEqual(switchBlocks({ needs: [], ocr: null, voiceSettings: null, directState: {} }), {});
+const READY: SwitchReadiness = { ready: true };
+const answer = (values: Partial<Record<keyof FeatureReadiness, SwitchReadiness>> = {}): FeatureReadiness => ({
+    translation: READY, transcription_send: READY, transcription_receive: READY, ocr: READY, tts: READY, rvc: READY, ...values,
 });
 
-test("the setup needs block translation and both speech recognition switches", () => {
-    const blocks = switchBlocks({ needs: [
-        { id: "translation", weight: { id: "small", is_downloaded: false }, action: "review" },
-        { id: "transcription", weight: null, action: "settings" },
-    ] });
-    assert.deepEqual(reasons(blocks), { translation: "translation_model", transcription_send: "asr_models",
-        transcription_receive: "asr_models" });
-    assert.equal(blocks.translation?.action, "translation");
-    // The speech recognition models are fixed where the switch is: the setup reviews them (#1225).
-    assert.equal(blocks.transcription_send?.action, "recognition_setup");
-    assert.equal(blocks.transcription_receive?.action, "recognition_setup");
+test("a switch the core finds ready blocks nothing", () => {
+    assert.deepEqual(switchBlocksOf(answer()), {});
 });
 
-test("a translation model on its way says so, with nothing to press", () => {
-    for (const weight of [{ id: "small", is_pending: true, progress: null }, { id: "small", is_pending: true, progress: 40 }]) {
-        assert.deepEqual(switchBlocks({ needs: [{ id: "translation", weight, action: "review" }] }).translation,
-            { reason: "translation_downloading", action: null });
-    }
+test("each held-off switch keeps its reason and where it is provided", () => {
+    const blocks = switchBlocksOf(answer({
+        translation: { ready: false, reason: "translation_downloading", action: null },
+        transcription_send: { ready: false, reason: "asr_models", action: "recognition_setup" },
+        transcription_receive: { ready: false, reason: "asr_models", action: "recognition_setup" },
+        ocr: { ready: false, reason: "ocr_models", action: "ocr_models" },
+        rvc: { ready: false, reason: "rvc_route", action: "device" },
+    }));
+    assert.deepEqual(blocks, {
+        translation: { reason: "translation_downloading", action: null },
+        transcription_send: { reason: "asr_models", action: "recognition_setup" },
+        transcription_receive: { reason: "asr_models", action: "recognition_setup" },
+        ocr: { reason: "ocr_models", action: "ocr_models" },
+        rvc: { reason: "rvc_route", action: "device" },
+    });
 });
 
-test("a translation model that cannot be downloaded points to the translator list", () => {
-    assert.deepEqual(switchBlocks({ needs: [{ id: "translation", weight: { id: "small", is_downloaded: false }, action: "choose" }] }).translation,
-        { reason: "translation_unavailable", action: "translator" });
+// #1314 (M-2): text to speech names everything it misses at once, and leads to the first.
+test("text to speech keeps the list of what it misses when more than one thing is", () => {
+    const all = switchBlocksOf(answer({ tts: { ready: false, reason: "tts_source", action: "tts", missing: ["tts_source", "tts_output_device", "tts_model"] } }));
+    assert.deepEqual(all.tts, { reason: "tts_source", action: "tts", missing: ["tts_source", "tts_output_device", "tts_model"] });
+    const one = switchBlocksOf(answer({ tts: { ready: false, reason: "tts_model", action: "tts_models", missing: ["tts_model"] } }));
+    assert.deepEqual(one.tts, { reason: "tts_model", action: "tts_models" });
 });
 
-test("chat reading follows the start: language first, then its models", () => {
-    const ocr = (values?: Record<string, unknown>) => {
-        const reply = { language: "Korean", language_supported: true, required_models: ["a", "b"], missing_models: [], ...values };
-        return switchBlocks({ ocr: reply }).ocr;
-    };
-    assert.equal(ocr(), undefined);
-    assert.deepEqual(ocr({ missing_models: ["b"] }), { reason: "ocr_models", action: "ocr_models" });
-    assert.deepEqual(ocr({ language_supported: false, required_models: [], missing_models: [] }), { reason: "ocr_language", action: "ocr" });
-    // A reply of another shape is not a reason.
-    assert.equal(ocr({ language_supported: undefined, missing_models: ["b"] }), undefined);
-    assert.equal(ocr({ missing_models: null }), undefined);
+test("the core's answer on a fresh configuration is read as the switches show it", () => {
+    const decoded = decodeAnswer("/get/data/feature_readiness", CORE_ANSWERS["/get/data/feature_readiness"]);
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.error);
+    const blocks = switchBlocksOf(decoded.value as FeatureReadiness);
+    // A new install has no translation model, no chat reading model, nothing to read aloud with no
+    // output device and no voice, and no voice changer model; speech recognition works out its own.
+    assert.deepEqual(Object.keys(blocks), ["translation", "ocr", "tts", "rvc"]);
+    assert.deepEqual(blocks.tts?.missing, ["tts_source", "tts_output_device", "tts_model"]);
 });
 
-test("speech is blocked only when nothing is chosen to read aloud", () => {
-    assert.deepEqual(switchBlocks({ voiceSettings: speech({ mode: "off" }) }).tts, { reason: "tts_source", action: "tts" });
-    for (const values of [{}, { mode: "translated" }, { mode: "off", mic_mode: "original" }, { mode: "off", mic_mode: "translated" }])
-        assert.equal(switchBlocks({ voiceSettings: speech(values) }).tts, undefined);
-});
-
-// #1266 (TT-3): a reading that has no voice to read with is blocked, and leads to the TTS page.
-test("speech is blocked when every voice it can read with is on the bundled server without its model", () => {
-    const profiles = (japanese = "", multilingual = "") => ({ profiles: { japanese: { model: japanese }, multilingual: { model: multilingual }, asr: { model: "" } } });
-    const block = (values: Record<string, unknown>, servers: ReturnType<typeof profiles> | null = profiles()) =>
-        switchBlocks({ voiceSettings: speech({ mode: "translated", ...values }), speechServers: servers }).tts;
-    // A new install: both voices on the bundled server, no model.
-    // The models are on the TTS page's part for this PC (#1314, M-2).
-    assert.deepEqual(block({}), { reason: "tts_model", action: "tts_models" });
-    assert.deepEqual(block({ japanese_server: "bundled", multilingual_server: "bundled" }), { reason: "tts_model", action: "tts_models" });
-    // One language with its model, a server of the user's own, or an installed engine for Japanese: it can read.
-    for (const [values, servers] of [[{}, profiles("/ja.gguf")], [{}, profiles("", "/multi.gguf")], [{ japanese_server: "external" }, profiles()],
-        [{ multilingual_server: "external" }, profiles()], [{ japanese_engine: "voicevox" }, profiles()]] as const)
-        assert.equal(block(values, servers), undefined, JSON.stringify([values, servers]));
-    // The speech servers not known yet: nothing blocks. Nothing to read: that reason first.
-    assert.equal(block({}, null), undefined);
-    assert.equal(switchBlocks({ voiceSettings: speech({ mode: "off" }), speechServers: profiles() }).tts?.reason, "tts_source");
-});
-
-// #1314 (M-2): text to speech names everything it misses at once, in the TTS page's order, and
-// leads to the first. One at a time, a choice the page refused for the next requirement read as if
-// it had not been made.
-test("speech names everything it misses at once, and leads to the first", () => {
-    const profiles = { profiles: { japanese: { model: "" }, multilingual: { model: "" }, asr: { model: "" } } };
-    const ready = { profiles: { japanese: { model: "/ja.gguf" }, multilingual: { model: "" }, asr: { model: "" } } };
-    const block = (values: SwitchVoiceSettings, servers: typeof profiles | null = profiles) =>
-        switchBlocks({ voiceSettings: speech(values), speechServers: servers }).tts;
-    // A new install on a route of its own: nothing to read, no output device, no voice.
-    assert.deepEqual(block({ mode: "off", routing: "direct" }),
-        { reason: "tts_source", action: "tts", missing: ["tts_source", "tts_output_device", "tts_model"] });
-    // Something to read, but no output device and no voice.
-    assert.deepEqual(block({ routing: "direct" }), { reason: "tts_output_device", action: "tts", missing: ["tts_output_device", "tts_model"] });
-    // Only the output device: its own reason, no list.
-    assert.deepEqual(block({ routing: "direct" }, ready), { reason: "tts_output_device", action: "tts" });
-    assert.equal(block({ routing: "direct", output_device: "Speakers" }, ready), undefined);
-    // The managed route needs no output device; a route not known yet says nothing about it.
-    assert.deepEqual(block({ mode: "off" }), { reason: "tts_source", action: "tts", missing: ["tts_source", "tts_model"] });
-    assert.deepEqual(block({ routing: undefined }), { reason: "tts_model", action: "tts_models" });
-});
-
-test("voice conversion needs its saved model and runtime, then its route", () => {
-    const block = (settings: SwitchDirectSettings, voiceSettings: SwitchVoiceSettings | null = speech(), values?: SwitchDirectState) => switchBlocks({ voiceSettings, directState: direct(settings, values) }).rvc;
-    assert.equal(block(rvc()), undefined);
-    for (const values of [{ rvc_model: "" }, { rvc_runtime: "" }, { engine: "seed-vc" }, { mode: "passthrough" }])
-        assert.deepEqual(block(rvc(values)), { reason: "rvc_model", action: "rvc" });
-    assert.deepEqual(block(rvc(), speech({ routing: "external" })), { reason: "rvc_route", action: "device" });
-    // Windows: the converted voice goes to the output device the speech settings choose.
-    assert.deepEqual(block(rvc(), speech({ routing: "external" }), { output_route: "device" }),
-        { reason: "rvc_output_device", action: "tts" });
-    assert.equal(block(rvc(), speech({ output_device: "Cable" }), { output_route: "device" }), undefined);
-    // Before the speech settings arrive, the route is not judged.
-    assert.equal(block(rvc(), null), undefined);
-});
-
-test("voice conversion is not judged before the engine has reported its state", () => {
-    assert.equal(switchBlocks({ voiceSettings: speech(), directState: { settings: rvc({ rvc_model: "" }) } }).rvc, undefined);
-    assert.equal(switchBlocks({ voiceSettings: speech(), directState: { observation_id: "1" } }).rvc, undefined);
+test("an answer the switches could not read is refused", () => {
+    const broken: [unknown, string][] = [
+        [{ ...answer(), tts: { ready: false, reason: "tts_voice", action: "tts" } }, "answer.tts.reason is not a reason a switch is held off for"],
+        [{ ...answer(), ocr: { ready: false, reason: "ocr_models", action: "ocr_page" } }, "answer.ocr.action is not a place that provides what a switch needs"],
+        [{ ...answer(), tts: { ready: false, reason: "tts_source", action: "tts", missing: ["tts_source", 1] } }, "answer.tts.missing[1] is not a reason a switch is held off for"],
+        [{ ...answer(), rvc: { ready: "no" } }, "answer.rvc.ready is not true or false"],
+        [{ translation: READY }, "answer.transcription_send is not an object"],
+    ];
+    for (const [value, error] of broken) assert.deepEqual(decodeAnswer("/get/data/feature_readiness", value), { ok: false, error });
+    assert.equal(decodeAnswer("/get/data/feature_readiness", null).ok, false);
 });
 
 test("only a switch that is off and waits for nothing is held off", () => {

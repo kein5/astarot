@@ -1,0 +1,76 @@
+# The parts of ASTAROT that are not packages of the Cargo workspace, for the crate dependency page
+# (docs/spec/reference/crate-dependencies.md). tools/spec_diagrams.py reads the crates and their
+# dependencies from the Cargo manifests themselves; this file holds only what the manifests cannot
+# tell: the C helper programs in native/ and the UI, and which crates start or show them.
+#
+# Every folder in native/ is either a member of the Cargo workspace or a part here: a new folder
+# fails `python tools/spec_diagrams.py --check` until it is one or the other.
+#
+# Fields of each part:
+#   id         the node's id in the diagram (lower case letters, digits and '_')
+#   path       its folder in the repository
+#   kind       "helper" (a C helper program) or "ui"
+#   role       what it does, in English; role_ja is the Japanese version
+# Fields of each link, a line from a Cargo package to a part:
+#   from       the Cargo package's name
+#   to         the part's id
+#   label      what the package does with it, in English (also inside the diagram); label_ja is the
+#              Japanese version, for the table
+
+[[part]]
+id = "voice_gate"
+path = "native/voice-gate"
+kind = "helper"
+role = "Mutes and unmutes the managed source on PipeWire, bound to its identity (Linux)"
+role_ja = "PipeWireの管理対象の音源を、その識別子に限ってミュートし、解除する（Linux）"
+
+[[part]]
+id = "source_bridge"
+path = "native/source-bridge"
+kind = "helper"
+role = "Runs the pw-loopback of the managed source and ends it with the thread that made it (Linux)"
+role_ja = "管理対象の音源のpw-loopbackを動かし、作ったスレッドが終わると一緒に終わる（Linux）"
+
+[[part]]
+id = "screen_capture"
+path = "native/screen-capture"
+kind = "helper"
+role = "Copies the newest frame of the window shared through the ScreenCast portal into a file, for chat reading (Linux)"
+role_ja = "ScreenCastのポータルで共有したウィンドウの最新のフレームを、チャットの読み取りのためにファイルへ写す（Linux）"
+
+[[part]]
+id = "src_ui"
+path = "src-ui"
+kind = "ui"
+role = "The screens (React and TypeScript), which talk to the core over IPC"
+role_ja = "画面（ReactとTypeScript）。IPCで中核とやり取りする"
+
+[[link]]
+from = "astarot-audio-routing"
+to = "voice_gate"
+label = "starts"
+label_ja = "起動する"
+
+[[link]]
+from = "astarot-audio-routing"
+to = "source_bridge"
+label = "starts"
+label_ja = "起動する"
+
+[[link]]
+from = "astarot"
+to = "screen_capture"
+label = "starts"
+label_ja = "起動する"
+
+[[link]]
+from = "astarot"
+to = "src_ui"
+label = "shows in its windows"
+label_ja = "ウィンドウに表示する"
+
+[[link]]
+from = "astarot-browser-core-bridge"
+to = "src_ui"
+label = "connects it to the core in tests"
+label_ja = "試験で中核につなぐ"

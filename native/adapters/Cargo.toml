@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 # The host's environment for the programs it starts under the AppImage (#924, item 22).
 astarot-app-identity = { path = "../app-identity" }
+# The sockets of the OBS browser source and of OSCQuery, which a stop ends on Windows too (#1343).
+astarot-net-transport = { path = "../net-transport" }
 if-addrs = "=0.15.0"
 rustls = { workspace = true, features = ["ring", "std", "tls12", "logging"] }
 serde_json = { workspace = true }

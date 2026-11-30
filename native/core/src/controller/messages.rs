@@ -18,7 +18,7 @@
 
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
+use crate::config::{Setting, keys};
 
 // ------------------------------------------------------------------------- readings
 
@@ -64,12 +65,12 @@ pub struct Spec {
     /// Readings of the original when the own language is Japanese (mic, chat); else when the
     /// detected language is.
     pub readings_by_own_language: bool,
-    pub vram_code: &'static str,
+    pub vram_code: UiErrorCode,
     pub vram_notification: &'static str,
     /// The switch that must be on for the outputs; `None` for always.
-    pub feature: Option<&'static str>,
+    pub feature: Option<Setting<bool>>,
     /// The switch that sends to the chatbox; `None` never sends (OCR, the other party).
-    pub chatbox: Option<&'static str>,
+    pub chatbox: Option<Setting<bool>>,
     /// "SEND" or "RECEIVED" (the format parts).
     pub format: &'static str,
     pub overlay_direction: &'static str,
@@ -94,10 +95,10 @@ pub const MIC: Spec = Spec {
     repeat_of_sent: Some(true),
     multi_target: true,
     readings_by_own_language: true,
-    vram_code: "TRANSLATION_VRAM_MIC",
+    vram_code: UiErrorCode::TranslationVramMic,
     vram_notification: "error_translation_mic_vram_overflow",
-    feature: Some("ENABLE_TRANSCRIPTION_SEND"),
-    chatbox: Some("SEND_MESSAGE_TO_VRC"),
+    feature: Some(keys::ENABLE_TRANSCRIPTION_SEND),
+    chatbox: Some(keys::SEND_MESSAGE_TO_VRC),
     format: "SEND",
     overlay_direction: "send",
     small_log: false,
@@ -116,10 +117,10 @@ pub const SPEAKER: Spec = Spec {
     repeat_of_sent: Some(false),
     multi_target: false,
     readings_by_own_language: false,
-    vram_code: "TRANSLATION_VRAM_SPEAKER",
+    vram_code: UiErrorCode::TranslationVramSpeaker,
     vram_notification: "error_translation_speaker_vram_overflow",
-    feature: Some("ENABLE_TRANSCRIPTION_RECEIVE"),
-    chatbox: Some("SEND_RECEIVED_MESSAGE_TO_VRC"),
+    feature: Some(keys::ENABLE_TRANSCRIPTION_RECEIVE),
+    chatbox: Some(keys::SEND_RECEIVED_MESSAGE_TO_VRC),
     format: "RECEIVED",
     overlay_direction: "receive",
     small_log: true,
@@ -160,7 +161,7 @@ pub const REALTIME_SPEAKER: Spec = Spec {
 pub const OCR: Spec = Spec {
     kind: "ocr",
     repeat_of_sent: None,
-    feature: Some("ENABLE_OCR_CAPTURE"),
+    feature: Some(keys::ENABLE_OCR_CAPTURE),
     chatbox: None,
     small_log: false,
     log_prefix: "[OCR]",
@@ -173,7 +174,7 @@ pub const CHAT: Spec = Spec {
     kind: "chat",
     word_filter: false,
     repeat_of_sent: None,
-    vram_code: "TRANSLATION_VRAM_CHAT",
+    vram_code: UiErrorCode::TranslationVramChat,
     vram_notification: "error_translation_chat_vram_overflow",
     feature: None,
     clipboard: false,
@@ -431,9 +432,9 @@ impl Snapshot {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let tab = config.get_str("SELECTED_TAB_NO");
-        let your = config.get("SELECTED_YOUR_LANGUAGES")[&tab].clone();
-        let target = config.get("SELECTED_TARGET_LANGUAGES")[&tab].clone();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let your = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab].clone();
+        let target = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab].clone();
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
@@ -443,20 +444,20 @@ impl Snapshot {
             language.map(str::to_string).or_else(|| source["1"]["language"].as_str().map(str::to_string))
         };
         let format_key =
-            if spec.format == "SEND" { "SEND_MESSAGE_FORMAT_PARTS" } else { "RECEIVED_MESSAGE_FORMAT_PARTS" };
+            if spec.format == "SEND" { keys::SEND_MESSAGE_FORMAT_PARTS } else { keys::RECEIVED_MESSAGE_FORMAT_PARTS };
         Snapshot {
             source_language,
-            engine: config.get("SELECTED_TRANSLATION_ENGINES")[&tab].as_str().unwrap_or("").to_string(),
+            engine: config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[&tab].as_str().unwrap_or("").to_string(),
             tab,
             your,
             target,
-            translation_enabled: config.get_bool("ENABLE_TRANSLATION"),
-            weight: config.get_str("CTRANSLATE2_WEIGHT_TYPE"),
-            hiragana: config.get_bool("CONVERT_MESSAGE_TO_HIRAGANA"),
-            romaji: config.get_bool("CONVERT_MESSAGE_TO_ROMAJI"),
-            send_only_translated: config.get_bool("SEND_ONLY_TRANSLATED_MESSAGES"),
-            overlay_only_translated: config.get_bool("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES"),
-            format_parts: config.get(format_key),
+            translation_enabled: config.read(keys::ENABLE_TRANSLATION),
+            weight: config.read(keys::CTRANSLATE2_WEIGHT_TYPE),
+            hiragana: config.read(keys::CONVERT_MESSAGE_TO_HIRAGANA),
+            romaji: config.read(keys::CONVERT_MESSAGE_TO_ROMAJI),
+            send_only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
+            overlay_only_translated: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
+            format_parts: config.read_json(format_key),
             multi_target: spec.multi_target,
             history_generation: generation,
         }
@@ -594,7 +595,7 @@ impl Core {
         if recognized.text.is_empty() {
             return false;
         }
-        if source == Source::Ocr && !self.config().get_bool("ENABLE_OCR_CAPTURE") {
+        if source == Source::Ocr && !self.config().read(keys::ENABLE_OCR_CAPTURE) {
             return false;
         }
         let language = recognized.language.as_deref().filter(|l| !l.is_empty());
@@ -703,12 +704,12 @@ impl Core {
             return None;
         }
         let config = self.config();
-        let feature_enabled = spec.feature.is_none_or(|key| config.get_bool(key));
+        let feature_enabled = spec.feature.is_none_or(|key| config.read(key));
         let Admitted { snapshot, sequence } = admitted.unwrap_or_else(|| self.admit_message(spec, language, true));
         let voice_generation = voice_generation.or_else(|| self.voice_generation());
         let mut failures: Vec<Value> = Vec::new();
 
-        if spec.word_filter && word_filtered(&config.get("MIC_WORD_FILTER"), message) {
+        if spec.word_filter && word_filtered(&config.read_json(keys::MIC_WORD_FILTER), message) {
             if current() {
                 self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
             }
@@ -776,7 +777,7 @@ impl Core {
                         self.fall_back_to_local(&snapshot);
                         self.notify_error(
                             super::run_endpoint("error_translation_engine"),
-                            ErrorReply::new("TRANSLATION_ENGINE_LIMIT", Value::Null),
+                            ErrorReply::new(UiErrorCode::TranslationEngineLimit, Value::Null),
                         );
                     }
                 }
@@ -786,10 +787,10 @@ impl Core {
                         super::run_endpoint(spec.vram_notification),
                         ErrorReply::new(spec.vram_code, json!(vram)),
                     );
-                    let _ = config.set("ENABLE_TRANSLATION", json!(false));
+                    let _ = config.write(keys::ENABLE_TRANSLATION, false);
                     self.notify_error(
                         super::run_endpoint("enable_translation"),
-                        ErrorReply::new("TRANSLATION_DISABLED_VRAM", json!(false)),
+                        ErrorReply::new(UiErrorCode::TranslationDisabledVram, json!(false)),
                     );
                     if spec.push.is_some() {
                         return None;
@@ -855,7 +856,7 @@ impl Core {
         if feature_enabled {
             // The chatbox
             if let (Some(gate), Some(sequence)) = (spec.chatbox, sequence) {
-                if !config.get_bool(gate) {
+                if !config.read(gate) {
                     Self::io_trace_chatbox(trace.as_ref(), None);
                     if spec.format == "SEND" {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
@@ -864,7 +865,7 @@ impl Core {
                     let original =
                         if snapshot.send_only_translated && snapshot.translation_enabled { "" } else { message };
                     let text = format_message(&snapshot.format_parts, &translations, original);
-                    let chatbox_current = || current() && self.config().get_bool(gate);
+                    let chatbox_current = || current() && self.config().read(gate);
                     let send = || self.messages().chatbox.lock().unwrap().send(sequence, || self.chatbox_send(&text, &chatbox_current));
                     // A realtime final that reached the chatbox is delivered even if it expires
                     // after (`output_progress`, decision 15).
@@ -937,8 +938,8 @@ impl Core {
             });
             let skip = snapshot.overlay_only_translated && translations.is_empty();
             for (log, on) in [
-                (OverlayLog::Small, spec.small_log && config.get_bool("OVERLAY_SMALL_LOG")),
-                (OverlayLog::Large, spec.large_log && config.get_bool("OVERLAY_LARGE_LOG")),
+                (OverlayLog::Small, spec.small_log && config.read(keys::OVERLAY_SMALL_LOG)),
+                (OverlayLog::Large, spec.large_log && config.read(keys::OVERLAY_LARGE_LOG)),
             ] {
                 if !on || skip || !current() {
                     continue;
@@ -993,9 +994,9 @@ impl Core {
             }
 
             // The clipboard (the microphone only)
-            if spec.clipboard && config.get_bool("ENABLE_CLIPBOARD") && current() {
+            if spec.clipboard && config.read(keys::ENABLE_CLIPBOARD) && current() {
                 let text = format_message(&snapshot.format_parts, &translations, message);
-                if current() && self.config().get_bool("ENABLE_CLIPBOARD") {
+                if current() && self.config().read(keys::ENABLE_CLIPBOARD) {
                     (self.services().messages.clipboard)(&text);
                 }
             }
@@ -1019,7 +1020,7 @@ impl Core {
                 // Who spoke (#1035), added to the fields above so that a receiver keeps working.
                 let speakers = voices.map(|v| v.speakers.as_slice()).unwrap_or(&[]);
                 event["speakers"] = json!(speakers);
-                if self.config().get_bool("WEBSOCKET_SPEAKER_NAMES") {
+                if self.config().read(keys::WEBSOCKET_SPEAKER_NAMES) {
                     let session = voices.map(|v| v.session.as_str()).unwrap_or("");
                     event["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
                 }
@@ -1029,7 +1030,7 @@ impl Core {
             }
 
             // The conversation log
-            if config.get_bool("LOGGER_FEATURE") && current() {
+            if config.read(keys::LOGGER_FEATURE) && current() {
                 let joined =
                     if translations.is_empty() { String::new() } else { format!(" ({})", translations.join("/")) };
                 let line = format!("{} {message}{joined}", spec.log_prefix);
@@ -1179,15 +1180,15 @@ impl Core {
         current: &dyn Fn() -> bool,
         failures: &mut Vec<Value>,
     ) {
-        let failure = json!({ "output": output, "error_code": "MESSAGE_OUTPUT_FAILED" });
+        let failure = json!({ "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
         failures.push(failure);
         self.step(&format!("Message output failed: {output}"));
         if current() {
             let data =
-                json!({ "id": id, "source": spec.kind, "output": output, "error_code": "MESSAGE_OUTPUT_FAILED" });
+                json!({ "id": id, "source": spec.kind, "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
             self.notify_error(
                 super::run_endpoint("message_output_error"),
-                ErrorReply::new("MESSAGE_OUTPUT_FAILED", data),
+                ErrorReply::new(UiErrorCode::MessageOutputFailed, data),
             );
         }
     }
@@ -1275,20 +1276,20 @@ impl Core {
     /// Resolves the destination while holding the writer lock, including when starting up.
     fn resolve_log_directory(&self, log: &mut ConversationLog) -> PathBuf {
         let config = self.config();
-        if let Some(path) = config.get("CONVERSATION_LOG_DIRECTORY").as_str() {
+        if let Some(path) = config.read_json(keys::CONVERSATION_LOG_DIRECTORY).as_str() {
             let path = PathBuf::from(path);
             match check_log_directory(&path) {
                 Ok(()) => return path,
                 Err(code) => self.reset_log_directory(log, code),
             }
         }
-        PathBuf::from(config.get_str("PATH_LOGS"))
+        PathBuf::from(config.read(keys::PATH_LOGS))
     }
 
     fn reset_log_directory(&self, log: &mut ConversationLog, code: &'static str) {
-        let _ = self.config().set("CONVERSATION_LOG_DIRECTORY", Value::Null);
+        let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, Value::Null);
         log.destination_error = Some(code);
-        let default = self.config().get_str("PATH_LOGS");
+        let default = self.config().read(keys::PATH_LOGS);
         if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(Path::new(&default))) {
             log.start(Path::new(&default));
         }
@@ -1311,13 +1312,13 @@ impl Core {
                 };
                 let path = match selected {
                     Ok(path) => {
-                        let _ = self.config().set("CONVERSATION_LOG_DIRECTORY", json!(path));
+                        let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, json!(path));
                         log.destination_error = None;
-                        path.map_or_else(|| PathBuf::from(self.config().get_str("PATH_LOGS")), PathBuf::from)
+                        path.map_or_else(|| PathBuf::from(self.config().read(keys::PATH_LOGS)), PathBuf::from)
                     }
                     Err(code) => {
                         self.reset_log_directory(&mut log, code);
-                        return Reply::status(400, json!({ "path": self.config().get("PATH_LOGS"), "error_code": code }));
+                        return Reply::status(400, json!({ "path": self.config().read_json(keys::PATH_LOGS), "error_code": code }));
                     }
                 };
                 if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(&path)) {
@@ -1331,15 +1332,15 @@ impl Core {
 
     fn write_conversation_log(&self, line: &str) -> std::io::Result<bool> {
         let mut log = self.messages().log.lock().unwrap();
-        let custom = !self.config().get("CONVERSATION_LOG_DIRECTORY").is_null();
+        let custom = !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null();
         if custom && log.file.as_ref().and_then(|(file, _)| file.parent()).is_some_and(|parent| !parent.is_dir()) {
             self.reset_log_directory(&mut log, "log_directory_missing");
         }
-        if self.config().get("CONVERSATION_LOG_DIRECTORY").is_null() && log.file.as_ref().is_some_and(|(_, file)| file.is_none()) {
-            std::fs::create_dir_all(self.config().get_str("PATH_LOGS"))?;
+        if self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null() && log.file.as_ref().is_some_and(|(_, file)| file.is_none()) {
+            std::fs::create_dir_all(self.config().read(keys::PATH_LOGS))?;
         }
         let result = log.write(line);
-        if result.is_err() && !self.config().get("CONVERSATION_LOG_DIRECTORY").is_null() {
+        if result.is_err() && !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null() {
             // A failed write might have appended part of the line. Resume at the default on
             // the next message so the line cannot be duplicated.
             self.reset_log_directory(&mut log, "log_directory_unwritable");
@@ -1350,7 +1351,7 @@ impl Core {
     /// Opens a new conversation log when the feature is on.
     pub(crate) fn start_conversation_log(&self) {
         let mut log = self.messages().log.lock().unwrap();
-        if self.config().get_bool("LOGGER_FEATURE") {
+        if self.config().read(keys::LOGGER_FEATURE) {
             let directory = self.resolve_log_directory(&mut log);
             log.start(&directory);
         }
@@ -1363,16 +1364,16 @@ impl Core {
     fn set_logger(&self, on: bool) -> Reply {
         let config = self.config();
         let mut log = self.messages().log.lock().unwrap();
-        if config.get_bool("LOGGER_FEATURE") != on {
+        if config.read(keys::LOGGER_FEATURE) != on {
             if on {
                 let path = self.resolve_log_directory(&mut log);
                 log.start(&path);
             } else {
                 log.stop();
             }
-            let _ = config.set("LOGGER_FEATURE", json!(on));
+            let _ = config.write(keys::LOGGER_FEATURE, on);
         }
-        ok(config.get("LOGGER_FEATURE"))
+        ok(config.read_json(keys::LOGGER_FEATURE))
     }
 
 }
@@ -1408,7 +1409,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/send_message_box", WAIT, |core, data| core.send_message_box(data));
     b.with("/get/data/path_logs", super::routes::OPEN, |core, _| core.log_directory_reply(None));
     b.with("/set/data/path_logs", super::routes::OPEN, |core, data| core.log_directory_reply(Some(data)));
-    b.get("/get/data/logger_feature", super::routes::OPEN, "LOGGER_FEATURE");
+    b.get("/get/data/logger_feature", super::routes::OPEN, keys::LOGGER_FEATURE);
     b.with("/set/enable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(true));
     b.with("/set/disable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(false));
 }
@@ -1453,7 +1454,7 @@ mod tests {
         // the small log as its messages do (#447).
         let logs = [SPEAKER, REALTIME_SPEAKER, MIC, REALTIME_MIC, CHAT, OCR].map(|spec| (spec.small_log, spec.large_log));
         assert_eq!(logs, [(true, true), (true, false), (false, true), (false, false), (false, true), (false, true)]);
-        assert_eq!((REALTIME_SPEAKER.chatbox, REALTIME_MIC.chatbox), (None, Some("SEND_MESSAGE_TO_VRC")));
+        assert_eq!((REALTIME_SPEAKER.chatbox, REALTIME_MIC.chatbox), (None, Some(keys::SEND_MESSAGE_TO_VRC)));
         let readings = [SPEAKER, MIC, REALTIME_MIC].map(|spec| spec.readings_by_own_language);
         assert_eq!(readings, [false, true, false]);
     }

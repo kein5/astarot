@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { createStore } from "jotai/vanilla";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
-import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
+import { hooks, loadModule, loaded, unchecked } from "../test/hookHarness.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 import * as polledState from "../common/polledState.ts";
 import * as routeState from "./routeState.ts";
@@ -16,10 +16,12 @@ type ServersModule = typeof import("./useSpeechServers.ts");
 // Loads a hook's module with the polled state it shares, and draws the hook that name picks.
 async function setup<M, R>(file: string, name: (module: M) => () => R) {
     const runtime = hooks();
-    const module = await loadModule<M>(new URL(file, import.meta.url), runtime, {
-        "../common/polledState.ts": polledState, "./routeState": routeState,
-        "./pendingVoiceRequest.ts": pendingVoiceRequest,
-    });
+    const dependencies = { "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
+        "../common/ipcClient.ts": { sendCommand: async () => true, sendOrRequest: async () => true } };
+    // The speech servers read the voice's status: one voice domain on the test's store.
+    const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
+    const module = file === "./useVoice.ts" ? loaded<M>(voice)
+        : await loadModule<M>(new URL(file, import.meta.url), runtime, { ...dependencies, "./useVoice.ts": voice });
     const useHook = name(module);
     const render = () => runtime.render(useHook);
     return { runtime, render, useHook };

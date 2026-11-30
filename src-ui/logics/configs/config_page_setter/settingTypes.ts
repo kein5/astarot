@@ -1,8 +1,7 @@
 // The types of the settings made from SETTINGS_ARRAY (ui_config_setter.ts): each setting's value,
 // how its entry is written, and the fields its category hook (useTranslation, useOcr, ...) returns.
 //
-// They live apart from SETTINGS_ARRAY because tests and tools/spec_catalog.py read that file's
-// entries as text.
+// They live apart from SETTINGS_ARRAY because tests read that file's entries as text.
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import type { CTranslate2WeightStatus, ui_configs } from "@ui_configs";
 import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
@@ -13,11 +12,12 @@ import type { TelemetryPreview } from "../../common/telemetryRows.ts";
 import type { ExperimentalFeatureValues } from "../experimentalFeatures.ts";
 import type { ThemeSetting } from "../../theme/themes.ts";
 import type { AvatarParameters } from "../../avatarParameters/avatarParameters.ts";
+import type { SavedPhrases } from "../../savedPhrases/savedPhrases.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "TalkAi";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "UsageEnvironment" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -134,6 +134,15 @@ export interface SettingValues {
     SelectedFontFamily: string;
     Transparency: number;
 
+    // TrayCompanion (#355): the hexagram's switch, its edge and monitor, and its wheel hint; where
+    // along its edge it is, and how far it was turned (#1502).
+    TrayCompanionHexagram: boolean;
+    TrayCompanionEdge: string;
+    TrayCompanionMonitor: string;
+    TrayCompanionWheelHintShown: boolean;
+    TrayCompanionPosition: string;
+    TrayCompanionRotation: number;
+
     // Translation
     CTranslate2WeightTypeStatus: WeightTypeStatus[];
     SelectedCTranslate2WeightType: string;
@@ -247,6 +256,8 @@ export interface SettingValues {
     // Others
     EnableAutoClearMessageInputBox: boolean;
     EnableCheckSoftwareUpdates: boolean;
+    // The update channel (#466): "stable" or "beta".
+    ReleaseChannel: string;
     EnableSendOnlyTranslatedMessages: boolean;
     EnableAutoExportMessageLogs: boolean;
     // "found", "not_found" or "unknown"; null until asked.
@@ -295,10 +306,6 @@ export interface SettingValues {
 
     // ExperimentalFeatures
     ExperimentalFeatures: ExperimentalFeatureValues;
-    TrayCompanionEdge: string;
-    TrayCompanionMonitor: string;
-    ReleaseChannel: string;
-    TrayCompanionWheelHintShown: boolean;
 
     // TalkAi (#388): the service to talk with, the local server's address, and how the screen is sent.
     TalkAiProvider: string;
@@ -306,9 +313,19 @@ export interface SettingValues {
     TalkAiScreenIntervalMs: number;
     TalkAiScreenLongEdge: number;
     TalkAiScreenDetail: string;
+    // #1504: Gemini Live's model, the answer's voice and short instructions.
+    TalkAiGeminiModel: string;
+    TalkAiVoice: string;
+    TalkAiInstructions: string;
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;
+    // UsageEnvironment (#1569): where the app is used, "vr", "desktop" or "both"; null until the
+    // backend answers.
+    UsageEnvironment: string | null;
+
+    // SavedPhrases (#445): every slot's phrase, "" for a slot without one.
+    SavedPhrases: SavedPhrases;
 }
 
 export type SettingName = keyof SettingValues;

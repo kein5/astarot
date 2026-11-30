@@ -105,7 +105,8 @@ class DownloadersUseTheRetryTests(unittest.TestCase):
             self.assertIn("retrying(", (ROOT / "tools" / name).read_text(encoding="utf-8"), name)
 
     def test_every_apt_get_update_and_install_in_ci_tries_a_failed_fetch_again(self):
-        files = [*sorted((ROOT / ".github/workflows").glob("*.yml")), ROOT / "tools/ci/check_linux_package.sh"]
+        files = [*sorted((ROOT / ".github/workflows").glob("*.yml")), ROOT / "tools/ci/check_linux_package.sh",
+                 ROOT / "tools/ci/apt_install.sh"]
         found = 0
         for path in files:
             for line in path.read_text(encoding="utf-8").splitlines():

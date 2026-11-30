@@ -21,18 +21,20 @@ use crate::config::Environment;
 use crate::errors;
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
-use astarot_speech_server::settings::{normalize_settings, start_options};
+use astarot_speech_server::settings::{Settings, normalize_settings};
 use astarot_speech_server::{Code, Profile, StartOptions, builds, codes, devices};
+use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: &str = "SPEECH_SERVER_SETTINGS";
+const SETTINGS_KEY: Setting<Settings> = keys::SPEECH_SERVER_SETTINGS;
 /// Whether the launch starts the bundled servers of the features set up to use them, before any
 /// switch is turned on (#1154, "B" of the model decided on 2026-11-28). Off by default: loading a
 /// model is heavy for a session that does not use the feature. It turns no switch on.
-pub(crate) const START_AT_LAUNCH: &str = "START_SPEECH_SERVERS_AT_LAUNCH";
+pub(crate) const START_AT_LAUNCH: Setting<bool> = keys::START_SPEECH_SERVERS_AT_LAUNCH;
 /// How long the launch waits for one server before it starts the next. A started server
 /// enforces its own start timeout; this only bounds the wait.
 const LAUNCH_WAIT: Duration = Duration::from_secs(120 + 5);
@@ -79,7 +81,7 @@ struct Subscribers {
     ended: Vec<EndListener>,
     listeners: Vec<ListenerHook>,
     /// The last run of each profile whose end was told.
-    told: [Option<u64>; 4],
+    told: HashMap<Profile, u64>,
 }
 
 /// The servers of the app and who hears of them.
@@ -99,11 +101,10 @@ fn tell_ended(subscribers: &Mutex<Subscribers>, ended: Ended) {
     let listeners = {
         let mut subscribers = subscribers.lock().unwrap();
         if let Some(run) = ended.run {
-            let told = &mut subscribers.told[profile_index(ended.profile)];
-            if told.is_some_and(|told| run <= told) {
+            if subscribers.told.get(&ended.profile).is_some_and(|told| run <= *told) {
                 return;
             }
-            *told = Some(run);
+            subscribers.told.insert(ended.profile, run);
         }
         subscribers.ended.clone()
     };
@@ -124,7 +125,7 @@ impl SpeechServers {
                 let heard = Arc::clone(&on_listener);
                 Hooks {
                     // A failure is reported as one fixed code; nothing the server printed.
-                    on_failure: Some(Box::new(|code| errors::report_failure("speech_server", code))),
+                    on_failure: Some(Box::new(|code| errors::report_failure(errors::Area::SpeechServer, code))),
                     on_listener: Some(Box::new(move |listener| {
                         let hooks = heard.lock().unwrap().listeners.clone();
                         for hook in hooks {
@@ -160,18 +161,19 @@ impl SpeechServers {
     /// Whether the profile's server is preparing, ready or still stopping. A model file in its
     /// settings may not be replaced then (`model_target_busy`).
     pub fn is_running(&self, profile: Profile) -> bool {
-        let state = &self.hub.state()[profile_index(profile)].1.health.state;
+        let state = self.hub.profile_state(profile).health.state;
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
     /// The options a start of `profile` would use, with its files checked.
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
-        start_options(&core.config().get(SETTINGS_KEY), profile)
+        core.config().read(SETTINGS_KEY).start_options(profile)
     }
 
     /// Puts a downloaded model file into a profile's settings (`applyModelDownload`): refused
     /// with `model_target_busy` while its server runs, and with `settings_changed` when the
-    /// field no longer holds `expected`.
+    /// field no longer holds `expected` (or holds no file of the profile's own row,
+    /// [`Settings::file_mut`]).
     pub fn replace_model_file(
         &self,
         core: &Core,
@@ -184,13 +186,12 @@ impl SpeechServers {
         if self.is_running(profile) {
             return Err("model_target_busy");
         }
-        let mut settings = core.config().get(SETTINGS_KEY);
-        let slot = &mut settings["profiles"][profile.name()][field];
-        if slot.as_str() != Some(expected) {
+        let mut settings = core.config().read(SETTINGS_KEY);
+        let Some(slot) = settings.file_mut(profile, field).filter(|slot| slot.as_str() == expected) else {
             return Err("settings_changed");
-        }
-        *slot = json!(path);
-        core.config().set(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+        };
+        *slot = path.to_owned();
+        core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
     }
 
     /// The state of each profile, as the Settings page polls it.
@@ -268,10 +269,6 @@ impl SpeechServers {
     }
 }
 
-fn profile_index(profile: Profile) -> usize {
-    Profile::ALL.iter().position(|listed| *listed == profile).expect("every profile is listed")
-}
-
 /// A 400 or 409 answer with only a code, as Python answered these endpoints.
 fn refused(status: u16, code: &str) -> Reply {
     Reply::status(status, json!({ "error_code": code }))
@@ -311,7 +308,7 @@ impl Core {
     /// switch that uses it, which takes it over when it is turned on; from then on the server
     /// stops with that switch, as one the switch started (#1396).
     pub(crate) fn start_speech_servers_at_launch(self: &Arc<Self>) {
-        if !self.config().get_bool(START_AT_LAUNCH) {
+        if !self.config().read(START_AT_LAUNCH) {
             return;
         }
         let core = Arc::clone(self);
@@ -362,7 +359,7 @@ impl Core {
         };
         let deadline = Instant::now() + LAUNCH_WAIT;
         while !self.shutdown_requested() && Instant::now() < deadline {
-            let (_, row) = &self.speech.hub.state()[profile_index(server)];
+            let row = self.speech.hub.profile_state(server);
             if row.generation != run || row.health.state != astarot_speech_server::State::Preparing {
                 return;
             }
@@ -372,7 +369,7 @@ impl Core {
 }
 
 fn get_settings(core: &Core) -> Reply {
-    ok(core.config().get(SETTINGS_KEY))
+    ok(core.config().read_json(SETTINGS_KEY))
 }
 
 fn set_settings(core: &Core, data: &Value) -> Reply {
@@ -382,7 +379,7 @@ fn set_settings(core: &Core, data: &Value) -> Reply {
     let vad = core.vad_available();
     {
         let _settings = core.speech.settings_lock.lock().unwrap();
-        if core.config().set(SETTINGS_KEY, settings.to_json()).is_err() {
+        if core.config().write(SETTINGS_KEY, settings).is_err() {
             return refused(400, codes::SETTINGS_INVALID);
         }
     }

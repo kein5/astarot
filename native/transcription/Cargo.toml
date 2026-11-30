@@ -17,8 +17,12 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 tungstenite = { workspace = true, features = ["handshake"] }
 # The device rows and endpoints, and the WASAPI capture on Windows.
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
+# The codes the engines and the recorder fail with, and the areas failures are reported under (#1350).
+astarot-error-codes = { path = "../error-codes" }
 # The HTTP client of the cloud engines (TLS with the Mozilla roots, no redirects, the system proxy).
 astarot-translation = { path = "../translation" }
+# The realtime recognition's WebSocket and its connection (#1343).
+astarot-net-transport = { path = "../net-transport" }
 
 [features]
 # Linux: list the PipeWire endpoints for realtime recognition and capture them, through

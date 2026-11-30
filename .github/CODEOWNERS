@@ -53,6 +53,7 @@
 /tools/linux_packages.py @kein5
 /tools/app_resources.py @kein5
 /tools/build_rvc_worker.py @kein5
+/tools/build_voicevox_worker.py @kein5
 /tools/speechcpp_bundle.py @kein5
 /tools/sudachi_dictionary.py @kein5
 /tools/runtime_libraries.py @kein5
@@ -70,6 +71,7 @@
 
 # The models the app offers for download, with their licenses, and the script that publishes the
 # translation models.
+/native/model-catalog/ @kein5
 /native/ops/src/downloads/catalog.rs @kein5
 /native/ocr-runtime/src/models.rs @kein5
 /tools/translation_onnx/publish.py @kein5

@@ -202,9 +202,17 @@ fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
         assert_eq!(row["total_bytes"], sizes);
         let destination = PathBuf::from(row["destination"].as_str().unwrap());
         assert_eq!(destination, root.join(row["id"].as_str().unwrap()).join(row["revision"].as_str().unwrap()));
-        assert!(row["source"].as_str().unwrap().starts_with("https://huggingface.co/"));
-        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with("https://huggingface.co/")));
+        // A VOICEVOX voice model comes from its GitHub release (ADR-019), the rest from Hugging Face.
+        let host = if row["target"] == "voicevox" { "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/" } else { "https://huggingface.co/" };
+        assert!(row["source"].as_str().unwrap().starts_with(host), "{row}");
+        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with(host)));
     }
+    let voicevox = models.iter().find(|row| row["id"] == "voicevox-vvm-0").expect("the representative pack");
+    assert_eq!(voicevox["restrictions"], json!(["no_voice_conversion"]));
+    let voices = voicevox["voices"].as_array().unwrap();
+    assert_eq!(voices.iter().map(|v| v["credit"].as_str().unwrap()).collect::<Vec<_>>(), ["VOICEVOX:四国めたん", "VOICEVOX:ずんだもん", "VOICEVOX:春日部つむぎ", "VOICEVOX:雨晴はう"]);
+    assert_eq!(voices[3]["restrictions"], json!(["no_voice_conversion"]));
+    assert_eq!(voices[1]["styles"][0], json!({ "id": 3, "name": "ノーマル" }));
     assert!(!root.exists(), "listing creates no folder");
     ui.stop();
 }
@@ -633,21 +641,13 @@ fn bad_user_model_requests_fail_with_a_code_and_write_nothing() {
     assert!(!ui.dir.join("user_models.json").exists());
     ui.stop();
 }
-/// Chat reading resolves its models from a table of its own (`astarot_ocr_runtime::models::CATALOG`),
-/// which repeats the OCR entries of the download catalog: the same models, revisions and files.
-/// Python's catalog was the reference until 0.6.0 (`ocr-runtime/tests/models.rs` compared them);
-/// the download catalog is now.
+/// Chat reading resolves its models from the `ocr` entries of the model catalog, which the download
+/// catalog offers (#1349; until then chat reading kept a copy of their pins, compared here). It
+/// finds every OCR entry the downloads list, and only those, under the same detector.
 #[test]
-fn chat_reading_s_table_repeats_the_ocr_entries_of_the_download_catalog() {
-    let downloads: Vec<Value> = astarot_ops::downloads::catalog::catalog()
-        .into_iter()
-        .filter(|m| m.target == "ocr")
-        .map(|m| json!([m.id, m.revision, m.artifacts.iter().map(|a| json!([a.filename, a.size, a.sha256, a.role])).collect::<Vec<_>>()]))
-        .collect();
-    let reading: Vec<Value> = astarot_ocr_runtime::models::CATALOG
-        .iter()
-        .map(|e| json!([e.id, e.revision, e.artifacts.iter().map(|a| json!([a.filename, a.size, a.sha256, a.role])).collect::<Vec<_>>()]))
-        .collect();
+fn chat_reading_finds_the_ocr_entries_the_download_catalog_offers() {
+    let downloads: Vec<(String, String)> = astarot_ops::downloads::catalog::catalog().into_iter().filter(|m| m.target == "ocr").map(|m| (m.id, m.revision)).collect();
+    let reading: Vec<(String, String)> = astarot_ocr_runtime::models::catalog().map(|e| (e.id.to_string(), e.revision.to_string())).collect();
     assert!(!reading.is_empty());
     assert_eq!(reading, downloads);
     assert_eq!(

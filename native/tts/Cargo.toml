@@ -13,6 +13,8 @@ name = "astarot_tts"
 [dependencies]
 # The names the app goes by outside its code (ADR-014): the timing record's variables.
 astarot-app-identity = { path = "../app-identity" }
+# The connections to the speech.cpp servers (#1343).
+astarot-net-transport = { path = "../net-transport" }
 serde = { workspace = true, features = ["derive"] }
 # arbitrary_precision keeps integer literals beyond u64 as integers, as Python's json does.
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
@@ -22,4 +24,4 @@ uuid = { workspace = true, features = ["v4"] }
 libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Performance"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_Performance"] }

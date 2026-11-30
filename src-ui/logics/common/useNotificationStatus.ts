@@ -1,23 +1,38 @@
 import type { ReactNode } from "react";
-import { useStore_NotificationStatus } from "@store";
-import type { NotificationOptions } from "@store";
+import { updateStore_NotificationStatus, useStore_NotificationStatus } from "@store";
+import type { NotificationOptions, NotificationStatus } from "@store";
 import { toast } from "react-toastify";
 import { noticesQuiet } from "./noticeScope.ts";
 
 export type NotificationKind = "warning" | "error" | "success";
+
+// The notice the snackbar shows next.
+const noticeOf = (status: NotificationKind, message: ReactNode, options: NotificationOptions): NotificationStatus => ({
+    status,
+    is_open: true,
+    category_id: options.category_id ?? null,
+    message,
+    options,
+});
+
+// The notices of a function outside React (a receive handler, #1326), as the hook's below.
+const showNotice = (status: NotificationKind, message: ReactNode, options: NotificationOptions = {}) => {
+    // A line that answers the other window's request: that window says it (#1236).
+    if (noticesQuiet()) return;
+    updateStore_NotificationStatus(noticeOf(status, message, options));
+};
+export const notices = {
+    warning: (message: ReactNode, options?: NotificationOptions) => showNotice("warning", message, options),
+    error: (message: ReactNode, options?: NotificationOptions) => showNotice("error", message, options),
+    success: (message: ReactNode, options?: NotificationOptions) => showNotice("success", message, options),
+};
 
 export const useNotificationStatus = () => {
     const { currentNotificationStatus, updateNotificationStatus } = useStore_NotificationStatus();
     const showNotification = (status: NotificationKind, message: ReactNode, options: NotificationOptions = {}) => {
         // A line that answers the other window's request: that window says it (#1236).
         if (noticesQuiet()) return;
-        updateNotificationStatus({
-            status,
-            is_open: true,
-            category_id: options.category_id ?? null,
-            message,
-            options,
-        });
+        updateNotificationStatus(noticeOf(status, message, options));
     };
 
     const showNotification_Warning = (message: ReactNode, options?: NotificationOptions) => showNotification("warning", message, options);

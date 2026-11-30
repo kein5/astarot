@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, nodesIn } from "../../../logics/test/hookHarness.ts";
 
-const ALWAYS = ["StartPythonController", "WindowCloseController", "GlobalHotKeyController", "QuickChatController", "AvatarParametersController", "CaptionOverlayController",
+const ALWAYS = ["StartPythonController", "WindowCloseController", "GlobalHotKeyController", "QuickChatController", "SavedPhrasesController", "AvatarParametersController", "CaptionOverlayController",
     "CompanionController", "IoFlowController", "ConfigPageCloseTriggerController", "VrPanelSyncController", "OcrSharedWindowController",
-    "SettingsWindowController", "AppUpdateController"];
-const SWITCHES = ["SwitchBlocksController", "MicCaptureWaitController", "VrVoiceControlsController"];
+    "SettingsWindowController", "AppUpdateController", "VoiceSwitchNoticesController"];
+const SWITCHES = ["MicCaptureWaitController", "VrVoiceControlsController"];
 
 // #1335: what runs the app in the main window, apart from the shell and from what the window shows.
-// From the first frame: the engine's process, the window's close, the hotkeys, the other windows and
-// the rest. Once the engine has sent its settings: Talk AI's status. While the pages are shown (not
+// From the first frame: the engine's process, the window's close, the hotkeys, the other windows, the
+// notices of the voice switches a hotkey presses (#1329) and the rest. Once the engine has sent its settings: Talk AI's status. While the pages are shown (not
 // while the app updates itself): what follows the main switches, as when it was drawn with them.
 test("what runs the app starts from the first frame, and what acts on the settings waits for them", async () => {
     const state = { updating: false };

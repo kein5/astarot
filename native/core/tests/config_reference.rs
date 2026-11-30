@@ -109,7 +109,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 
 /// What the core saves that Python never had (#277): the Ollama URL, Papago's Client ID, the subtitles' font and the
 /// keys of the official machine translation APIs. They are left out before comparing.
-// USAGE_PRESETS (#554) is also one: the Python backend has no usage presets. RVC_BLOCK_MS
+// USAGE_PRESETS (#554) and USAGE_ENVIRONMENT (#1569) are also ones: the Python backend has no
+// usage presets. RVC_BLOCK_MS
 // (#531) too: Python's RVC always cut 80 ms blocks.
 // OSC_QUERY (#559) too: the Python backend could not turn OSCQuery off. CATALOG_LAYOUT too: the
 // Python backend's UI had no layouts of the model catalogs. The AI translation's temperature and
@@ -120,13 +121,17 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // backend's UI had one look. SETTINGS_WINDOW_GEOMETRY (#1236) too: the Python backend's settings
 // were a page of the main window. WEBSOCKET_SPEAKER_NAMES (#1035) too: the Python backend's
 // WebSocket messages named no speaker. START_SPEECH_SERVERS_AT_LAUNCH (#1154) too: the Python
-// backend started a server only from Settings or a switch. AVATAR_PARAMETERS (#382) too: the
-// Python backend sent no avatar parameter.
-const CORE_ONLY_KEYS: [&str; 23] = [
+// backend started a server only from Settings or a switch. SAVED_PHRASES (#445) too, and the
+// hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
+// TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
+// edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
+// parameter.
+const CORE_ONLY_KEYS: [&str; 30] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
     "USAGE_PRESETS",
+    "USAGE_ENVIRONMENT",
     "RVC_BLOCK_MS",
     "OSC_QUERY",
     "CATALOG_LAYOUT",
@@ -142,10 +147,16 @@ const CORE_ONLY_KEYS: [&str; 23] = [
     "TALK_AI_SCREEN_INTERVAL_MS",
     "TALK_AI_SCREEN_LONG_EDGE",
     "TALK_AI_SCREEN_DETAIL",
+    "TALK_AI_GEMINI_MODEL",
+    "TALK_AI_VOICE",
+    "TALK_AI_INSTRUCTIONS",
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
     "AVATAR_PARAMETERS",
+    "SAVED_PHRASES",
+    "TRAY_COMPANION_POSITION",
+    "TRAY_COMPANION_ROTATION",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).
@@ -155,9 +166,27 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     for key in CORE_ONLY_KEYS {
         saved.shift_remove(key);
     }
+    // The tray companion graduated from the experimental features (#355): the core keeps its one
+    // switch, the hexagram's, as TRAY_COMPANION_HEXAGRAM, where Python kept the feature as
+    // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
+    let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        features.shift_remove("talk_ai");
+        // The saved phrases (#445) and the avatar link (#382) are the core's own features on trial;
+        // Talk AI graduated (#388).
+        features.shift_remove("saved_phrases");
         features.shift_remove("avatar_parameters");
+        if let Some(on) = tray_companion {
+            features.insert("tray_companion".into(), on);
+        }
+    }
+    if let Some(Value::Object(hotkeys)) = saved.get_mut("HOTKEYS") {
+        for slot in astarot_core::config::schema::SAVED_PHRASE_IDS {
+            hotkeys.shift_remove(slot);
+        }
+        // Talk AI's hotkeys are the core's own (#1501).
+        for action in astarot_core::config::schema::TALK_AI_HOTKEYS {
+            hotkeys.shift_remove(action);
+        }
     }
     if let Some(Value::Object(keys)) = saved.get_mut("AUTH_KEYS") {
         for engine in CORE_ONLY_AUTH_KEYS {

@@ -1,7 +1,8 @@
 """The npm groups of .github/dependabot.yml (the CI audit of 2026-11-22, item 6): the packages
 whose major versions move together are grouped before the group of every minor and patch update,
-and each package a group names exactly is one the project uses. Read without a YAML library, as
-the tooling tests use the standard library only."""
+and each package a group names exactly is one the project uses. The GitHub Actions entry covers
+the workflows and every composite action of the repository. Read without a YAML library, as the
+tooling tests use the standard library only."""
 import fnmatch
 import json
 from pathlib import Path
@@ -54,6 +55,30 @@ class DependabotGroupTests(unittest.TestCase):
                     self.assertTrue(any(fnmatch.fnmatchcase(p, pattern) for p in self.packages), f"{name}: {pattern} matches nothing")
                 else:
                     self.assertIn(pattern, self.packages, f"{name}: {pattern} is not in package.json")
+
+
+class DependabotDirectoryTests(unittest.TestCase):
+    def test_the_actions_entry_covers_the_workflows_and_every_composite_action(self):
+        # With "/" alone Dependabot reads .github/workflows only: #490 bumped jdx/mise-action in
+        # the workflows and left the composite action that builds the Windows package behind.
+        text = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+        entry = re.search(r"- package-ecosystem: github-actions\n(.*?)(?=\n  - package-ecosystem:|\Z)", text, re.S).group(1)
+        directories = items(re.search(r"^    directories: \[(.*?)\]", entry, re.M))
+        self.assertIn("/", directories)
+        actions = sorted((ROOT / ".github/actions").glob("*/action.yml"))
+        self.assertTrue(actions)
+        for action in actions:
+            folder = "/" + action.parent.relative_to(ROOT).as_posix()
+            with self.subTest(action=folder):
+                self.assertTrue(any(fnmatch.fnmatchcase(folder, pattern) for pattern in directories), folder)
+
+    def test_every_action_update_goes_to_one_group(self):
+        # A week's action updates come together (decision 16 of #1541).
+        text = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+        entry = re.search(r"- package-ecosystem: github-actions\n(.*?)(?=\n  - package-ecosystem:|\Z)", text, re.S).group(1)
+        groups = re.findall(r"^      ([\w-]+):\n        patterns: \[(.*?)\]", entry, re.M)
+        self.assertEqual([(name, [item.strip().strip('"') for item in patterns.split(",")]) for name, patterns in groups],
+                         [("github-actions", ["*"])])
 
 
 if __name__ == "__main__":

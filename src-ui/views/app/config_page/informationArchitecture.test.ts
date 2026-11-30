@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { hooks, loadModule, find, drawWith } from "../../../logics/test/hookHarness.ts";
 import { readLocale, localeAt, textAt } from "../../../logics/test/locales.ts";
 import type { LocaleBranch } from "../../../logics/test/locales.ts";
-import type { HookRuntime, TreeNode } from "../../../logics/test/hookHarness.ts";
-import * as searchTargets from "../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
+import type { TreeNode } from "../../../logics/test/hookHarness.ts";
+import { DECLARED_SETTINGS, FEATURE_SWITCHES } from "../../../logics/catalog/index.ts";
 import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 
 // Where each setting lives after the information architecture review (#554,
@@ -14,11 +14,6 @@ import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 const box = (path: string) => new URL(`./setting_section/setting_box/${path}`, import.meta.url);
 const read = (path: string) => readFileSync(box(path), "utf8");
 const locales: Record<string, LocaleBranch> = Object.fromEntries(["en", "ja"].map(language => [language, readLocale(language)]));
-const loadSearch = (runtime: HookRuntime) => loadModule<typeof import("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts")>(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), runtime, {
-    "@store": {}, "@logics_configs": {}, "@ui_configs": {}, "@root/locales/config.ts": {},
-    "../../../transcription/useRealtimeASR": {}, "../../../common/languageNames.ts": {}, 
-    "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
-});
 
 test("Q-06: the OSC address and port are under Advanced; the VRChat page leads there", async () => {
     const advanced = read("advanced_settings/AdvancedSettings.tsx");
@@ -52,9 +47,9 @@ test("Q-06: the OSC address and port are under Advanced; the VRChat page leads t
     assert.deepEqual(revealed, [{ setting_id: "vrc_mic_mute_sync" }], "a setting in a fold is opened and shown");
     assert.match(vrchat, /<PagePointer [^>]*tab="advanced_settings"/);
 
-    const search = await loadSearch(hooks());
-    // The OSCQuery switch (#559) sits with them.
-    for (const key of ["section_label_osc", "osc_ip_address", "osc_port", "osc_query"]) assert.deepEqual(search.settingTabs("advanced_settings", key), ["advanced_settings"]);
+    // The OSCQuery switch (#559) sits with them, and the search finds them there.
+    for (const key of ["section_label_osc", "osc_ip_address", "osc_port", "osc_query"])
+        assert.deepEqual(DECLARED_SETTINGS.filter(setting => setting.id === key).map(setting => setting.page), ["advanced_settings"], key);
     for (const language of ["en", "ja"]) {
         assert.equal(typeof localeAt(locales[language], "config_page.vrchat.osc_pointer.label"), "string");
         assert.equal(typeof localeAt(locales[language], "config_page.vrchat.osc_pointer.action"), "string");
@@ -93,8 +88,8 @@ test("Q-07: input forwarding is in the RVC page's 「詳細設定」, no longer 
     assert.equal(runtime.render(rvc.Rvc).props.children[1].props.status, "voice.passthrough_stopped");
 
     // The settings search still finds it, on the RVC page.
-    const source = readFileSync(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), "utf8");
-    assert.match(source, /tab: "rvc", setting_id: "direct_voice_settings", label: t\("voice\.input_title"\)/);
+    assert.deepEqual(DECLARED_SETTINGS.filter(setting => setting.id === "direct_voice_settings").map(setting => [setting.page, setting.label]),
+        [["rvc", "voice.input_title"]]);
     assert.match(read("advanced_settings/DirectVoiceSettings.tsx"), /data-setting-id=\{variant === "rvc" \? "rvc_settings" : "direct_voice_settings"\}/);
 });
 
@@ -144,7 +139,7 @@ const searchOver = async (language: string) => {
         "../../../common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (name: string) => name, searchText: () => "", uiOptions: () => [] }) },
         
         "@ui_configs": { ui_configs: { selectable_ui_languages: [] } },
-        "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
+        "../../revealSetting.ts": revealSettingModule,
         "@root/locales/config.ts": { getResource: (lng: string) => resources[lng] },
     });
     return (query: string) => {
@@ -161,7 +156,11 @@ test("the settings search finds the experimental features, the VR panel among th
     // A feature's own setting is shown while the feature is on; until then the search leads to its switch.
     assert.deepEqual(search("ランチャーの位置").filter(([tab]) => tab === "experimental_features"),
         [["experimental_features", "experimental_features.vr_panel.reset_launcher", "experimental_features.vr_panel"]]);
-    assert.ok(search("六芒星").some(([, id]) => id === "experimental_features.tray_companion"));
+    // The hexagram overlay graduated to the design page (#355); its edge and monitor show while it is on.
+    const hexagram = search("六芒星");
+    assert.ok(hexagram.some(([tab, id]) => tab === "appearance" && id === "tray_companion_hexagram"), JSON.stringify(hexagram));
+    assert.ok(hexagram.some(([tab, id, parent]) => tab === "appearance" && id === "tray_companion_edge" && parent === "tray_companion_hexagram"), JSON.stringify(hexagram));
+    assert.equal(hexagram.some(([, id]) => id === "experimental_features.tray_companion"), false, JSON.stringify(hexagram));
     // The page's notice and the buttons that open another page are not results; a button's
     // words lead to the row it sits on when they are in that row's group.
     assert.deepEqual(search("試験中の機能です。どれも最初はオフ"), []);
@@ -196,19 +195,26 @@ test("IA-03: the VRChat page keeps the chatbox in sight; what is set once, and t
 
 test("the design and hotkeys pages keep a first start's settings in sight and fold the rest", () => {
     const appearance = pageParts(read("appearance/Appearance.tsx"), "Appearance");
-    // The theme (#965) is drawn as its colours and stays in sight with the window's size.
-    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer"]);
+    // The theme (#965) is drawn as its colours and stays in sight with the window's size. The system
+    // tray and the hexagram overlay (#355) stay in sight too, as two sections of their own.
+    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer", "SystemTray", "TrayCompanion"]);
     assert.deepEqual(appearance.fold, ["MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer",
         "SendMessageButtonTypeContainer", "ShowResendButtonContainer", "AutoClearMessageInputBoxContainer",
         "ConvertMessageToHiraganaContainer", "ConvertMessageToRomajiContainer"]);
     const hotkeys = pageParts(read("hotkeys/Hotkeys.tsx"), "Hotkeys");
     // That hotkeys are paused while settings are open is said by a readout, before the rows (#614).
     assert.deepEqual(hotkeys.outside, ["EnvReadout", "StopHotkeysContainer"]);
-    assert.deepEqual(hotkeys.fold, ["QuickChatHotkeyContainer", "ToggleHotkeysContainer"]);
+    // The saved phrases' keys are beside the phrases; the fold ends with the row that leads there (#445).
+    // Talk AI's keys are set once, as the toggles are (#1501).
+    assert.deepEqual(hotkeys.fold, ["QuickChatHotkeyContainer", "ToggleHotkeysContainer", "TalkAiHotkeysContainer", "PagePointer"]);
     const source = read("hotkeys/Hotkeys.tsx");
-    // Every hotkey still has its row: stop and mute in sight, the others in the fold.
-    for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
-        "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"]) assert.match(source, new RegExp(`"${id}"`), id);
+    // Every hotkey still has its row: stop and mute in sight, the others in the fold. The main
+    // switches' rows are the catalog's hotkeys (#1580).
+    for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility",
+        "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]) assert.match(source, new RegExp(`"${id}"`), id);
+    assert.match(source, /\{SWITCH_HOTKEYS\.map\(\(\{ feature, hotkey \}\) => \{/);
+    assert.deepEqual(FEATURE_SWITCHES.flatMap(feature => feature.hotkey ? [feature.hotkey.id] : []),
+        ["toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"]);
 });
 
 test("each fold's line has its words in both languages", () => {
@@ -308,7 +314,7 @@ test("speech recognition shows its engine and the engine's two systems in sight;
     // with which server it uses (#1266), which left the captions' form.
     assert.deepEqual(outside, ["TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "SpeechServers", "EngineGroup", "CloudTranscription_Container"]);
     assert.deepEqual(fold, ["Mic_Container", "Speaker_Container", "RealtimeASRSettings"]);
-    assert.deepEqual([...source.matchAll(/<EngineGroup group="(\w+)">/g)].map(match => match[1]), ["speechcpp", "api"]);
+    assert.deepEqual([...source.matchAll(/<EngineGroup group="(\w+)"/g)].map(match => match[1]), ["speechcpp", "api"]);
     // The search finds both groups by their names, and leads to their headings.
     assert.match(source, /const ENGINE_GROUPS = \{ speechcpp: "speechcpp_section", api: "cloud_section" \};/);
     for (const language of ["en", "ja"]) {

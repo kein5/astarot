@@ -45,12 +45,13 @@ use astarot_tts::settings::{self as tts_settings, VoiceSettings};
 use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
-use astarot_voice_conversion::{DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
+use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
+use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: &str = "VOICE_SETTINGS";
-const DIRECT_KEY: &str = "DIRECT_VOICE_SETTINGS";
+const SETTINGS_KEY: Setting<VoiceSettings> = keys::VOICE_SETTINGS;
+const DIRECT_KEY: Setting<Value> = keys::DIRECT_VOICE_SETTINGS;
 /// The notice that the Linux virtual microphone has a new name (ADR-014, 2.8).
-const RENAME_NOTICE_KEY: &str = "MANAGED_ROUTE_RENAME_NOTICE_PENDING";
+const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDING;
 /// A started server enforces its own start timeout; this only bounds the toggle's wait.
 const TTS_SERVER_WAIT: Duration = Duration::from_secs(astarot_speech_server::server::START_TIMEOUT.as_secs() + 5);
 /// Server failures with their own next step; the rest share a generic code.
@@ -143,7 +144,7 @@ pub struct Voice {
 struct Token<'a>(&'a CancelToken);
 
 fn speech_error(error: SpeechError) -> astarot_audio_routing::Error {
-    astarot_audio_routing::Error::speech(error.code())
+    astarot_audio_routing::Error::reported_speech(error.code())
 }
 
 impl PlaybackToken for Token<'_> {
@@ -170,7 +171,7 @@ impl PlaybackToken for Token<'_> {
 }
 
 fn tts_error(error: astarot_audio_routing::Error) -> TtsError {
-    if error.kind == astarot_audio_routing::Kind::Speech { TtsError::Speech(SpeechError::from_code(&error.code)) } else { TtsError::Output }
+    if error.kind() == astarot_audio_routing::Kind::Speech { TtsError::Speech(SpeechError::from_code(error.code())) } else { TtsError::Output }
 }
 
 /// A device output as the speech bus's sink.
@@ -230,16 +231,16 @@ impl Voice {
         let windows = env.platform == Platform::Windows;
         let linux = env.platform == Platform::Linux;
         let tts_platform = if windows { tts_settings::Platform::Windows } else { tts_settings::Platform::Other };
-        let mut saved = config.get(SETTINGS_KEY);
-        if saved["routing"] == "managed" && !linux {
+        let mut saved = config.read(SETTINGS_KEY);
+        if saved.routing == "managed" && !linux {
             // Carried over from Linux. No such route exists here, and its mute could never be
             // confirmed, so the setting could not be left afterwards.
-            saved["routing"] = json!("external");
-            saved["mode"] = json!("off");
-            saved["mic_mode"] = json!("off");
-            let _ = config.set(SETTINGS_KEY, saved.clone());
+            saved.routing = "external".into();
+            saved.mode = "off".into();
+            saved.mic_mode = "off".into();
+            let _ = config.write(SETTINGS_KEY, saved.clone());
         }
-        let settings = VoiceSettings::from_value_on(&saved, tts_platform).unwrap_or_default();
+        let settings = VoiceSettings::from_value_on(&saved.to_value(), tts_platform).unwrap_or_default();
         // The settings load moved a saved Seed-VC engine to RVC (`voice_settings::load_direct`).
         // Only a conversion the user had chosen is worth a word: Seed-VC was also Python's default.
         let started_direct = config.saved_at_start(DIRECT_KEY);
@@ -263,21 +264,21 @@ impl Voice {
                 // Seed-VC ran on Python and ended with it; a start of it fails as one whose
                 // runtime is missing did.
                 if options.get("engine").and_then(Value::as_str) != Some("rvc") {
-                    return Err("vc_engine_unavailable".into());
+                    return Err(VcCode::VcEngineUnavailable.into());
                 }
                 let route: Arc<dyn VcRoute> = match output {
                     // Windows: the chosen output device.
                     Some(output) => {
-                        let devices = platform.route_devices().ok_or("vc_engine_unavailable")?;
+                        let devices = platform.route_devices().ok_or(VcCode::VcEngineUnavailable)?;
                         Arc::new(DeviceRoute::new(output, devices, platform.monitor_output()))
                     }
                     // Linux: the managed VC input, captured from PipeWire (decision 11).
                     None => {
-                        let devices = platform.managed_vc_devices().ok_or("vc_engine_unavailable")?;
+                        let devices = platform.managed_vc_devices().ok_or(VcCode::VcEngineUnavailable)?;
                         Arc::new(ManagedRoute::new(devices, platform.monitor_output()))
                     }
                 };
-                let options = with_block(options, settings.upgrade().map(|core| core.config().get("RVC_BLOCK_MS")));
+                let options = with_block(options, settings.upgrade().map(|core| core.config().read_json(keys::RVC_BLOCK_MS)));
                 // The DirectML runtime (shared with the translation), looked up at each start: it
                 // may have been set up since the app started.
                 let directml = astarot_voice_conversion::runtime::directml_libraries(&runtimes_root).map(|found| found.lib);
@@ -295,8 +296,8 @@ impl Voice {
         options.enabled = false;
         let servers = weak.clone();
         options.resolve_server = Some(Arc::new(move |role: &str| {
-            let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new("speech_server_not_ready")))?;
-            core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new("speech_server_not_ready")))
+            let core = servers.upgrade().ok_or(TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))?;
+            core.speech_servers().hub().binding(profile(role)).map_err(|_| TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))
         }));
         let monitor_platform = platform.clone();
         options.monitor_factory = Some(Arc::new(move |request: MonitorRequest| -> Result<Arc<dyn Monitor>, TtsError> {
@@ -322,7 +323,7 @@ impl Voice {
                 core.step(&format!("[voice] monitor output unavailable {code}"));
             }
         }));
-        options.on_failure = Some(Arc::new(|code: &str| crate::errors::report_failure("tts", code)));
+        options.on_failure = Some(Arc::new(|code: &str| crate::errors::report_failure(crate::errors::Area::Tts, code)));
         options.converted_router = Some(Arc::new(ConvertedSpeechRouter::new(Arc::new(Speaker(direct.clone())))));
         let started = weak.clone();
         options.on_first_audio = Some(Arc::new(move |event, timestamp, converted, asked| {
@@ -347,7 +348,7 @@ impl Voice {
         let renamed = weak.clone();
         let on_retired = Arc::new(move || {
             if let Some(core) = renamed.upgrade() {
-                let _ = core.config().set(RENAME_NOTICE_KEY, json!(true));
+                let _ = core.config().write_json(RENAME_NOTICE_KEY, json!(true));
                 core.step("[voice] the managed route retired its legacy units");
             }
         });
@@ -377,6 +378,7 @@ impl Voice {
                 Arc::new(move || platform.nvidia_driver())
             },
             worker: platform.rvc_worker(&app_dir),
+            voicevox_worker: platform.voicevox_worker(&app_dir),
             free_space: Arc::new(|path: &Path| astarot_ops::downloads::free_space(path).ok()),
             entries: platform.runtime_entries(),
             loaded: {
@@ -470,7 +472,7 @@ impl Voice {
             "observation_id": status.observation_id, "covers_direct": self.windows,
         });
         // The virtual microphone has a new name: VRChat has to be pointed at it once (ADR-014, 2.8).
-        if self.core().is_some_and(|core| core.config().get_bool(RENAME_NOTICE_KEY)) {
+        if self.core().is_some_and(|core| core.config().read(RENAME_NOTICE_KEY)) {
             reply["notice"] = json!("managed_route_renamed");
         }
         reply
@@ -478,8 +480,14 @@ impl Voice {
 
     /// The user closed the notice of the virtual microphone's new name.
     fn close_rename_notice(&self, core: &Core) -> Reply {
-        let _ = core.config().set(RENAME_NOTICE_KEY, json!(false));
+        let _ = core.config().write_json(RENAME_NOTICE_KEY, json!(false));
         ok(self.route_status())
+    }
+
+    /// Whether direct voice goes to the chosen output device (Windows) rather than the managed
+    /// route: `output_route` of the direct voice state.
+    pub(crate) fn output_route_is_device(&self) -> bool {
+        self.windows
     }
 
     fn direct_state(&self) -> Value {
@@ -495,9 +503,9 @@ impl Voice {
             *logged = health.monitor_error.clone();
         }
         let mut state = health.to_json();
-        let settings = self.core().map(|core| core.config().get(DIRECT_KEY)).unwrap_or(Value::Null);
+        let settings = self.core().map(|core| core.config().read_json(DIRECT_KEY)).unwrap_or(Value::Null);
         state.insert("settings".into(), settings);
-        state.insert("output_route".into(), json!(if self.windows { "device" } else { "managed" }));
+        state.insert("output_route".into(), json!(if self.output_route_is_device() { "device" } else { "managed" }));
         if self.seed_vc_moved.load(Ordering::SeqCst) {
             state.insert("notice".into(), json!("seed_vc_moved_to_rvc"));
         }
@@ -521,7 +529,7 @@ impl Voice {
         if state.muted && !allow_muted {
             return Err("voice_route_muted");
         }
-        Self::roles_of(core, &self.bus.settings(), core.config().get_bool("ENABLE_TRANSLATION"))
+        Self::roles_of(core, &self.bus.settings(), core.config().read(keys::ENABLE_TRANSLATION))
     }
 
     /// The roles TTS reads in with `settings`, `translating` or not: the languages of the
@@ -531,8 +539,8 @@ impl Voice {
             return Err("tts_source_not_selected");
         }
         let config = core.config();
-        let tab = config.get_str("SELECTED_TAB_NO");
-        let your_language = config.get("SELECTED_YOUR_LANGUAGES")[&tab]["1"]["language"].clone();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let your_language = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab]["1"]["language"].clone();
         let mut languages = Vec::new();
         if settings.mode == "original" {
             languages.push(your_language.as_str().ok_or("speech_server_or_settings_not_ready")?.to_owned());
@@ -541,7 +549,7 @@ impl Voice {
             languages.push(core.mic_speech_language(your_language.as_str()).ok_or("speech_server_or_settings_not_ready")?);
         }
         if settings.mode == "translated" || settings.mic_mode == "translated" {
-            let target = config.get("SELECTED_TARGET_LANGUAGES")[&tab][&settings.target_slot].clone();
+            let target = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab][&settings.target_slot].clone();
             if target.is_null() && settings.mic_mode != "original" {
                 return Err("speech_server_or_settings_not_ready");
             }
@@ -739,11 +747,11 @@ impl Voice {
     /// Starts the bundled TTS server `server` at launch, held until the toggle uses it
     /// (#1154). `Ok(None)`: it was up already, and is left to whoever started it.
     pub(crate) fn start_server_at_launch(&self, core: &Core, server: Profile) -> Result<Option<u64>, &'static str> {
-        let role = match server {
-            Profile::Japanese => "japanese",
-            Profile::Multilingual => "multilingual",
-            _ => return Ok(None),
-        };
+        // A speech server's role is its profile's name (`ROLES`).
+        if server.recognizes() {
+            return Ok(None);
+        }
+        let role = server.name();
         let options = core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
         let hub = core.speech_servers().hub();
         let mut owner = self.owner.lock().unwrap();
@@ -817,11 +825,10 @@ impl Voice {
     /// A speech server ended (a Stop from Settings, or by itself): TTS that used that run
     /// turns off, and servers the toggle started for it go too.
     fn server_ended(&self, core: &Core, ended: super::speech::Ended) {
-        let role: &'static str = match ended.profile {
-            Profile::Japanese => "japanese",
-            Profile::Multilingual => "multilingual",
-            _ => return,
-        };
+        if ended.profile.recognizes() {
+            return;
+        }
+        let role: &'static str = ended.profile.name();
         let Some(run) = ended.run else { return };
         let owned = {
             let mut owner = self.owner.lock().unwrap();
@@ -985,12 +992,12 @@ impl Voice {
             self.direct.stop();
         }
         if let Err(error) = self.route.configure(settings.routing == "managed", Duration::from_secs(3), self.gate_suppresses_direct(&settings)) {
-            return refused(409, &error.code);
+            return refused(409, error.code());
         }
         self.apply_direct_policy(&settings);
-        let _ = core.config().set(SETTINGS_KEY, settings.to_value());
+        let _ = core.config().write(SETTINGS_KEY, settings.clone());
         self.bus.configure(settings);
-        ok(core.config().get(SETTINGS_KEY))
+        ok(core.config().read_json(SETTINGS_KEY))
     }
 
     fn output_devices(&self, core: &Core) -> Reply {
@@ -1006,6 +1013,13 @@ impl Voice {
         self.audition.stop();
         core.audio_devices().stop_virtual_mic_check();
         ok(self.status())
+    }
+
+    /// Whether the voice is muted: the route's mute or the speech bus's. Talk AI's answer into the
+    /// virtual microphone goes quiet with it, as speech does (#1499, decided on 2026-11-29 in PR
+    /// #1497 ★5).
+    pub(crate) fn muted(&self) -> bool {
+        self.route.status().requested_muted || self.bus.status().muted
     }
 
     fn mute(&self, core: &Core) -> Reply {
@@ -1081,17 +1095,18 @@ impl Voice {
             return Err("voice_audition_conversion_running".into());
         }
         let (model, index) = core.rvc_model_files(&request.entry).ok_or("voice_audition_model_missing")?;
-        let direct = core.config().get(DIRECT_KEY);
+        let direct = core.config().read_json(DIRECT_KEY);
         // The runtime the live conversion uses, or else the one the app set up.
         let installed = self.runtimes.state()["installed"]["rvc"].as_str().unwrap_or_default().to_owned();
         let runtime = [direct["rvc_runtime"].as_str().unwrap_or_default().to_owned(), installed]
             .into_iter()
             .find(|path| !path.trim().is_empty() && astarot_voice_conversion::worker::runtime_complete(Path::new(path)))
-            .ok_or("vc_runtime_missing")?;
-        let options = with_block(&audition::rvc_start_options(request, &runtime, &model, &index, &direct), Some(core.config().get("RVC_BLOCK_MS")));
+            .ok_or(VcCode::VcRuntimeMissing.as_str())?;
+        let options = with_block(&audition::rvc_start_options(request, &runtime, &model, &index, &direct), Some(core.config().read_json(keys::RVC_BLOCK_MS)));
         let env = core.config().environment();
         let directml = astarot_voice_conversion::runtime::directml_libraries(&env.state_dir.join("vc_runtimes")).map(|found| found.lib);
-        astarot_voice_conversion::process::prepare_rvc(&options, &self.platform.rvc_worker(&env.app_dir), directml.as_deref())
+        // The audition's refusals are its own codes; the worker's are the voice changer's.
+        astarot_voice_conversion::process::prepare_rvc(&options, &self.platform.rvc_worker(&env.app_dir), directml.as_deref()).map_err(|error| error.code().to_owned())
     }
 
     fn stop_audition(&self) -> Reply {
@@ -1103,7 +1118,7 @@ impl Voice {
     fn resume(&self) -> Reply {
         match self.route.resume() {
             Ok(()) => ok(self.route_status()),
-            Err(error) => refused(409, &error.code),
+            Err(error) => refused(409, error.code()),
         }
     }
 }
@@ -1125,10 +1140,10 @@ impl Voice {
     /// the user has not picked another input on the RVC page.
     fn preferred_source(&self, core: &Core, sources: &[Source]) -> Option<SourceId> {
         let config = core.config();
-        let selected = config.get("SELECTED_MIC_DEVICE");
+        let selected = config.read_json(keys::SELECTED_MIC_DEVICE);
         let names = astarot_audio_routing::graph::microphone_names(sources);
         if !self.windows {
-            if config.get("SELECTED_MIC_HOST") != "PipeWire" {
+            if config.read_json(keys::SELECTED_MIC_HOST) != "PipeWire" {
                 return None;
             }
             return sources.iter().zip(&names).find(|(_, name)| selected == **name).map(|(s, _)| s.id.clone());
@@ -1145,18 +1160,18 @@ impl Voice {
     fn set_direct_settings(&self, core: &Core, data: &Value) -> Reply {
         if data.get("engine").and_then(Value::as_str) == Some(crate::voice_settings::RETIRED_ENGINE) {
             // Seed-VC ran on Python and ended with it (decision 10): nothing is saved.
-            return Reply::status(400, json!({ "error_code": "vc_engine_unavailable", "settings": core.config().get(DIRECT_KEY) }));
+            return Reply::status(400, json!({ "error_code": VcCode::VcEngineUnavailable.as_str(), "settings": core.config().read_json(DIRECT_KEY) }));
         }
-        let Some(settings) = crate::voice_settings::normalize_direct(data) else { return refused(400, "vc_settings_invalid") };
+        let Some(settings) = crate::voice_settings::normalize_direct(data) else { return refused(400, VcCode::VcSettingsInvalid.as_str()) };
         {
             let _settings = self.settings_lock.lock().unwrap();
             let state = self.direct.health();
             if self.direct_closed.load(Ordering::SeqCst) || state.requested || state.pending {
-                return refused(409, "vc_stop_required");
+                return refused(409, VcCode::VcStopRequired.as_str());
             }
             // Saving new intent invalidates any start queued before the change.
             self.direct.stop();
-            let _ = core.config().set(DIRECT_KEY, settings);
+            let _ = core.config().write_json(DIRECT_KEY, settings);
             self.seed_vc_moved.store(false, Ordering::SeqCst);
         }
         ok(self.direct_state())
@@ -1178,9 +1193,9 @@ impl Voice {
             Err(()) => return invalid(),
         };
         let _settings = self.settings_lock.lock().unwrap();
-        let outcome = (|| -> Result<(), String> {
+        let outcome = (|| -> astarot_voice_conversion::Result<()> {
             if self.direct_closed.load(Ordering::SeqCst) {
-                return Err("source_bridge_closed".into());
+                return Err(VcCode::SourceBridgeClosed.into());
             }
             let output = self.direct_output()?;
             if mode == "converted" {
@@ -1195,24 +1210,24 @@ impl Voice {
         })();
         match outcome {
             Ok(()) => ok(self.direct_state()),
-            Err(code) => refused(409, &code),
+            Err(error) => refused(409, error.code()),
         }
     }
 
     /// The device of a Windows start; `None` on Linux, where the managed route decides.
-    fn direct_output(&self) -> Result<Option<String>, String> {
+    fn direct_output(&self) -> astarot_voice_conversion::Result<Option<String>> {
         let settings = self.bus.settings();
         if !self.windows {
             if !self.linux {
-                return Err("source_bridge_linux_only".into());
+                return Err(astarot_audio_routing::Code::SourceBridgeLinuxOnly.into());
             }
             if settings.routing != "managed" {
-                return Err("source_bridge_managed_required".into());
+                return Err(VcCode::SourceBridgeManagedRequired.into());
             }
             return Ok(None);
         }
         if settings.output_device.is_empty() {
-            return Err("source_bridge_output_required".into());
+            return Err(VcCode::SourceBridgeOutputRequired.into());
         }
         Ok(Some(settings.output_device.clone()))
     }
@@ -1381,7 +1396,7 @@ impl Core {
         let voice = self.voice()?;
         let _settings = voice.settings_lock.lock().unwrap();
         let settings = voice.bus.settings();
-        if settings.mic_mode == "off" || (settings.mic_mode == "translated" && !self.config().get_bool("ENABLE_TRANSLATION")) {
+        if settings.mic_mode == "off" || (settings.mic_mode == "translated" && !self.config().read(keys::ENABLE_TRANSLATION)) {
             return None;
         }
         Some(MicVoiceSnapshot { generation: voice.bus.generation(), source_generation: voice.bus.source_generation(&astarot_tts::Source::Mic), settings })
@@ -1416,7 +1431,7 @@ impl Core {
         let Some(voice) = self.voice() else { return false };
         let _settings = voice.settings_lock.lock().unwrap();
         let config = self.config();
-        if !current() || *voice.bus.settings() != *snapshot.settings || config.get_str("SELECTED_TAB_NO") != tab {
+        if !current() || *voice.bus.settings() != *snapshot.settings || config.read(keys::SELECTED_TAB_NO) != tab {
             return false;
         }
         let event = if snapshot.speaks_original() {
@@ -1424,7 +1439,7 @@ impl Core {
         } else {
             // Text keeps its snapshot; translated speech also requires the target to remain current.
             let slot = &snapshot.settings.target_slot;
-            if !config.get_bool("ENABLE_TRANSLATION") || config.get("SELECTED_TARGET_LANGUAGES")[tab][slot] != targets[slot] {
+            if !config.read(keys::ENABLE_TRANSLATION) || config.read_json(keys::SELECTED_TARGET_LANGUAGES)[tab][slot] != targets[slot] {
                 return false;
             }
             let usable: Vec<bool> = success.iter().zip(provenance).map(|(ok, origin)| *ok && *origin == "translated").collect();
@@ -1464,7 +1479,7 @@ impl Core {
         if !voice.direct_idle() {
             return Err("model_target_busy");
         }
-        let mut settings = self.config().get(DIRECT_KEY);
+        let mut settings = self.config().read_json(DIRECT_KEY);
         if ["model", "index"].iter().any(|k| settings[format!("rvc_{k}")] != expected[*k]) {
             return Err("settings_changed");
         }
@@ -1473,7 +1488,7 @@ impl Core {
         let Some(settings) = crate::voice_settings::normalize_direct(&settings) else { return Err("download_apply_failed") };
         // Invalidate queued starts, as the settings setter does.
         voice.direct.stop();
-        self.config().set(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
+        self.config().write_json(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
     }
 
     /// Whether nothing runs on a model download's target, as far as speech and conversion go:
@@ -1563,30 +1578,30 @@ impl Core {
     fn io_flow(&self) -> Reply {
         let Some(voice) = self.voice() else { return ok(Value::Null) };
         let config = self.config();
-        let tab = config.get_str("SELECTED_TAB_NO");
-        let targets = config.get("SELECTED_TARGET_LANGUAGES")[&tab].clone();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let targets = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab].clone();
         let enabled: Vec<Value> = targets.as_object().map(|slots| slots.values().filter(|row| row["enable"] == true).map(|row| row["language"].clone()).collect()).unwrap_or_default();
         let settings = voice.bus.settings();
         let selected = &targets[&settings.target_slot];
         let status = voice.bus.status();
         let direct = voice.direct.health();
         let realtime_requested = voice.realtime_mic.lock().unwrap().clone().is_some_and(|probe| probe());
-        let realtime = !voice.windows || config.get("SELECTED_TRANSCRIPTION_ENGINE") == "SpeechCpp";
-        let source_language = config.get("SELECTED_YOUR_LANGUAGES")[&tab]["1"]["language"].clone();
+        let realtime = !voice.windows || config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE) == "SpeechCpp";
+        let source_language = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab]["1"]["language"].clone();
         let state = FlowState {
-            mic_on: config.get_bool("ENABLE_TRANSCRIPTION_SEND") || realtime_requested,
+            mic_on: config.read(keys::ENABLE_TRANSCRIPTION_SEND) || realtime_requested,
             realtime,
-            engine: config.get("SELECTED_TRANSCRIPTION_ENGINE"),
-            translation: config.get_bool("ENABLE_TRANSLATION"),
+            engine: config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
+            translation: config.read(keys::ENABLE_TRANSLATION),
             mic_language: json!(self.mic_speech_language(source_language.as_str())),
             source_language,
             targets: enabled,
             speech_language: if selected["enable"] == true { selected["language"].clone() } else { Value::Null },
-            send_to_vrc: config.get_bool("SEND_MESSAGE_TO_VRC"),
-            only_translated: config.get_bool("SEND_ONLY_TRANSLATED_MESSAGES"),
-            desktop: config.get_bool("OVERLAY_DESKTOP"),
-            large_log: config.get_bool("OVERLAY_LARGE_LOG"),
-            clipboard: config.get_bool("ENABLE_CLIPBOARD"),
+            send_to_vrc: config.read(keys::SEND_MESSAGE_TO_VRC),
+            only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
+            desktop: config.read(keys::OVERLAY_DESKTOP),
+            large_log: config.read(keys::OVERLAY_LARGE_LOG),
+            clipboard: config.read(keys::ENABLE_CLIPBOARD),
             websocket: self.websocket_alive(),
             voice: settings.to_value(),
             tts_enabled: status.tts_enabled,
@@ -1740,7 +1755,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/start_vc_runtime_setup", OPEN, |core, data| {
         with_voice(core, |voice| match voice.runtimes.start(data) {
             Ok(state) => ok(state),
-            Err(code) => refused(runtime_status(code), code),
+            Err(code) => runtime_refused(code),
         })
     });
     b.with("/run/cancel_vc_runtime_setup", OPEN, |core, data| {
@@ -1749,15 +1764,16 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             let Some((id, job)) = shaped else { return refused(400, "download_request_invalid") };
             match voice.runtimes.cancel(id, job) {
                 Ok(state) => ok(state),
-                Err(code) => refused(runtime_status(code), code),
+                Err(code) => runtime_refused(code),
             }
         })
     });
 }
 
-/// 409 for a conflict, 400 for the rest (`_vcRuntimeFailure`).
-fn runtime_status(code: &str) -> u16 {
-    if ["vc_runtime_busy", "vc_runtime_closed", "stale_job"].contains(&code) { 409 } else { 400 }
+/// A refused setup of a runtime (`_vcRuntimeFailure`): 409 for a refusal the table of codes holds
+/// (another setup runs, the app closes, a stale job), 400 for the rest.
+fn runtime_refused(code: VcCode) -> Reply {
+    refused(crate::errors::refusal_status(code.as_str()), code.as_str())
 }
 
 #[cfg(test)]
@@ -1769,6 +1785,16 @@ mod tests {
     /// A probe that must never run: an owned server's port is not probed.
     fn no_probe() -> Probe {
         Arc::new(|_: &Address, _: &Event| panic!("an owned server's port was probed"))
+    }
+
+    #[test]
+    fn each_speech_server_is_the_profile_of_the_role_of_its_name() {
+        // The roles TTS starts a bundled server for are the speech profiles, by name (#1349).
+        let speech: Vec<Profile> = Profile::ALL.into_iter().filter(|server| !server.recognizes()).collect();
+        assert_eq!(speech.iter().map(|server| server.name()).collect::<Vec<_>>(), ROLES);
+        for server in speech {
+            assert_eq!(profile(server.name()), server);
+        }
     }
 
     #[test]
@@ -1792,7 +1818,7 @@ mod tests {
         owners.heard(&registry, Profile::Japanese, None);
         for token in &tokens {
             assert!(token.wait(Duration::from_secs(2)), "the server's end did not reach the request");
-            assert_eq!(token.reason(), "server_unavailable");
+            assert_eq!(token.reason().code(), "server_unavailable");
         }
         assert!(owner.join(Duration::from_secs(2)), "the run's waiter is left behind");
         assert!(registry.owned(&address).is_none() && registry.external_count() == 0);

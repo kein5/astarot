@@ -285,8 +285,8 @@ pub mod env {
     /// `1` adds the `gc_pauses` field to the records of [`VOICE_TRACE`] (empty in Rust; Python
     /// filled it).
     pub const VOICE_GC_DIAGNOSTICS: &str = "ASTAROT_VOICE_GC_DIAGNOSTICS";
-    /// The folder through which the Linux app hands the VR panel's frames and the captured
-    /// screen to the VR overlay and chat reading in the same process tree.
+    /// The folder through which the Linux app's capture helper hands the shared window's frames
+    /// to chat reading. The VR panel's frames no longer go through it (#1491); the name stays.
     pub const VR_PANEL_DIR: &str = "ASTAROT_VR_PANEL_DIR";
 }
 
@@ -304,11 +304,10 @@ pub mod steamvr {
 }
 
 /// The first bytes of the files the app's processes hand each other on Linux. Both ends are in
-/// the same version, so these change together with no migration (`VRCTVRP1` and `VRCTSCR1` up to
-/// 0.5.x; eight bytes, so `ASTR` rather than `ASTAROT`).
+/// the same version, so these change together with no migration (`VRCTSCR1` up to 0.5.x; eight
+/// bytes, so `ASTR` rather than `ASTAROT`). The VR panel's frame (`ASTRVRP1`) is handed over in
+/// the app's process since #1491, with no file.
 pub mod handoff {
-    /// The VR panel's frame, from the app to the VR overlay.
-    pub const VR_PANEL_FRAME: &[u8; 8] = b"ASTRVRP1";
     /// The captured screen, from the capture helper (`native/screen-capture/main.c`, which
     /// writes the same eight bytes) to chat reading.
     pub const SCREEN_FRAME: &[u8; 8] = b"ASTRSCR1";
@@ -522,7 +521,6 @@ mod tests {
         assert_eq!(env::TELEMETRY_URL, "ASTAROT_TELEMETRY_URL");
         assert_eq!(env::VOICE_TRACE, "ASTAROT_VOICE_TRACE");
         assert_eq!(env::VOICE_GC_DIAGNOSTICS, "ASTAROT_VOICE_GC_DIAGNOSTICS");
-        assert_eq!(handoff::VR_PANEL_FRAME, b"ASTRVRP1");
         assert_eq!(handoff::SCREEN_FRAME, b"ASTRSCR1");
     }
 }

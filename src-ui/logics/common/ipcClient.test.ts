@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { hooks, loadModule } from "../test/hookHarness.ts";
+import { hooks, loadModule, windowState } from "../test/hookHarness.ts";
 import * as recovery from "./pendingRequestRecovery.ts";
 import * as exitExpectation from "./sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./sidecarExitExpectation.ts";
@@ -37,7 +37,7 @@ async function setup() {
     const store: StandInStore = { backend_subprocess: null, backend_session: { expectedExits: new Map() } };
     const events: unknown[][] = [], notices: Notice[] = [], languageRequests: LanguageMutationRequest[] = [];
     const client = await loadModule<typeof import("./ipcClient.ts")>(new URL("./ipcClient.ts", import.meta.url), hooks(), {
-        "@store": { store, Atom_NotificationStatus: "notification" },
+        "@store": { ...windowState(store), Atom_NotificationStatus: "notification" },
         jotai: { getDefaultStore: () => ({ set: (_atom: unknown, value: { data: Notice }) => notices.push(value.data) }) },
         i18next: { t: (key: string) => key },
         "./noticeScope.ts": { noticesQuiet: () => store.quiet === true },
@@ -61,7 +61,7 @@ async function setup() {
         },
     });
     const { asyncStdoutToPython, useStdoutToPython } = await loadModule<typeof import("./useStdoutToPython.ts")>(new URL("./useStdoutToPython.ts", import.meta.url), hooks(), {
-        "@store": { store },
+        "@store": windowState(store),
         "./ipcClient.ts": client,
     });
     let value = { state: "pending", data: 9000 };

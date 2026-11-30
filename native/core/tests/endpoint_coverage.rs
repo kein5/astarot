@@ -18,7 +18,8 @@ struct Spec {
 
 fn spec() -> Vec<Spec> {
     let text = include_str!("../../../docs/spec/reference/ipc-endpoints.md");
-    let requests = text.split("## 要求").nth(1).unwrap().split("\n## ").next().unwrap();
+    // The requests of the English version, which comes first.
+    let requests = text.split("## Requests").nth(1).unwrap().split("\n## ").next().unwrap();
     requests
         .lines()
         .filter(|line| line.starts_with("| `/"))
@@ -26,8 +27,8 @@ fn spec() -> Vec<Spec> {
             let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
             Spec {
                 endpoint: cells[0].trim_matches('`').to_string(),
-                waits: cells[2] == "待つ",
-                immediate: cells[4].contains("即時"),
+                waits: cells[2] == "waits",
+                immediate: cells[4].contains("immediate"),
             }
         })
         .collect()
@@ -112,11 +113,12 @@ fn the_vr_panel_list_is_the_uis_and_every_entry_is_wired() {
     }
 }
 
-/// The endpoints whose answers `src-ui/logics/useReceiveRoutes.ts` hands to a hook
-/// (`{ endpoint: "/...", ... }`).
+/// The endpoints the UI receives on: those of its route manifest (`src-ui/logics/ipc/route_manifest.json`),
+/// which the UI's test `routeManifest.test.ts` writes from the route table the receive routes run
+/// with, the domains' receivers among them (#1326).
 fn ui_received_endpoints() -> BTreeSet<String> {
-    let text = include_str!("../../../src-ui/logics/useReceiveRoutes.ts");
-    text.split("endpoint: \"").skip(1).map(|rest| rest.split('"').next().unwrap().to_string()).filter(|e| e.starts_with('/')).collect()
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../src-ui/logics/ipc/route_manifest.json")).unwrap();
+    manifest["routes"].as_object().expect("the manifest lists its routes").keys().cloned().collect()
 }
 
 /// The voice endpoints (speech settings and status, the managed route, mute, direct voice, the
@@ -132,12 +134,12 @@ fn the_ui_receives_the_answer_of_every_voice_endpoint_the_core_serves() {
     assert_eq!(
         core.difference(&ui).collect::<Vec<_>>(),
         Vec::<&String>::new(),
-        "the core serves these voice endpoints, but src-ui/logics/useReceiveRoutes.ts drops their answers"
+        "the core serves these voice endpoints, but the UI's routes (src-ui/logics/ipc/route_manifest.json) drop their answers"
     );
     assert_eq!(
         ui.difference(&core).collect::<Vec<_>>(),
         Vec::<&String>::new(),
-        "src-ui/logics/useReceiveRoutes.ts waits for these voice endpoints, but the core does not serve them"
+        "the UI's routes (src-ui/logics/ipc/route_manifest.json) wait for these voice endpoints, but the core does not serve them"
     );
 }
 

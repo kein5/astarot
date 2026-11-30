@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { hooks, loadModule, stubGlobals } from "../test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, windowState } from "../test/hookHarness.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 
 type CloseRequest = { preventDefault: () => void };
@@ -20,7 +20,7 @@ for (const [physical, ratio, scaling, narrow] of [
     } } });
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), hooks(), {
         "@tauri-apps/api/window": {},
-        "@store": { store: { appWindow: { innerSize: async () => ({ width: physical }) } },
+        "@store": { ...windowState({ appWindow: { innerSize: async () => ({ width: physical }) } }),
             useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },
     });
@@ -43,7 +43,7 @@ test("the narrow layout is drawn as a transition, so a flushSync elsewhere does 
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         react: { ...runtime.api, startTransition: (update: () => void) => { inTransition = true; update(); inTransition = false; } },
         "@tauri-apps/api/window": {},
-        "@store": { store: { appWindow: { innerSize: async () => ({ width: 700 }) } },
+        "@store": { ...windowState({ appWindow: { innerSize: async () => ({ width: 700 }) } }),
             useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push([value, inTransition]) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
@@ -70,7 +70,7 @@ test("a new UI size takes the narrow layout at once from the width last measured
     const appearance = { currentUiScaling: { data: 100 } };
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), hooks(), {
         "@tauri-apps/api/window": {},
-        "@store": { store: { appWindow: { innerSize: () => new Promise(resolve => answers.push(resolve)) } },
+        "@store": { ...windowState({ appWindow: { innerSize: () => new Promise(resolve => answers.push(resolve)) } }),
             useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => appearance },
     });
@@ -108,7 +108,7 @@ test("the controller decides the narrow layout for a new UI size before the brow
         react: { ...runtime.api, useEffect: () => {}, startTransition: (update: () => void) => update() },
         "@tauri-apps/api/window": {},
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
-        "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push(value) }) },
+        "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => appearance },
     });
     runtime.render(WindowGeometryController);
@@ -132,20 +132,22 @@ test("the window is placed before it shows, and the UI does not move it afterwar
     const setup = lib.split(".setup(move |app| {")[1].split("main_window.show()")[0];
     assert.match(setup, /window_placement::apply\(&main_window/);
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), hooks(), {
-        "@store": { store: { appWindow: {} }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+        "@store": { ...windowState({ appWindow: {} }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
     // A function the hook no longer has: read by name.
     assert.equal(Reflect.get(useWindow(), "restoreWindowGeometry"), undefined);
+    // The routes only take the saved place's answer (useReceiveRoutes.ts).
     const routes = await read("../useReceiveRoutes.ts");
-    assert.match(routes, /endpoint: "\/get\/data\/main_window_geometry", ns: null, hook_name: null, method_name: null/);
+    const answerOnly = routes.split("export const ANSWER_ONLY_ENDPOINTS")[1].split("];")[0];
+    assert.match(answerOnly, /^\s*"\/get\/data\/main_window_geometry",$/m);
 });
 
 const loadClosing = async (runtime: HookRuntime, appWindow: object, sent: unknown[]) =>
     loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
     "@tauri-apps/api/window": {},
     "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => sent.push(endpoint) }) },
-    "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+    "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
     "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
 });
 
@@ -210,7 +212,7 @@ test("the settings window saves its own place and closes alone", async context =
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         "@tauri-apps/api/window": {},
         "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => sent.push(args) }) },
-        "@store": { store: { appWindow, companion_hide: async () => { calls.push("tray"); } }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+        "@store": { ...windowState({ appWindow, companion_hide: async () => { calls.push("tray"); } }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
     const window = runtime.render(useWindow);
@@ -232,7 +234,7 @@ test("whether the window is maximized is read at the start and after each resize
     };
     const { useWindowMaximized } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         "@tauri-apps/api/window": {},
-        "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+        "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
     const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -266,7 +268,7 @@ test("of maximized reads that cross, the one asked for last has the last word", 
     };
     const { useWindowMaximized } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         "@tauri-apps/api/window": {},
-        "@store": { store: { appWindow }, useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+        "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
     const settle = () => new Promise(resolve => setImmediate(resolve));
