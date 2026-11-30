@@ -129,7 +129,6 @@ codes! {
     TranscriptionApiRateLimited = "TRANSCRIPTION_API_RATE_LIMITED" => reply(Transcription, Warning, action: false, reported: true, "Transcription API rate limit exceeded"),
     TranscriptionApiTimeout = "TRANSCRIPTION_API_TIMEOUT" => reply(Transcription, Warning, action: false, reported: true, "Transcription API request timed out"),
     TranscriptionApiServerError = "TRANSCRIPTION_API_SERVER_ERROR" => reply(Transcription, Warning, action: false, reported: true, "Transcription API returned a server error"),
-    WeightDownloadConsentRequired = "WEIGHT_DOWNLOAD_CONSENT_REQUIRED" => reply(Weight, Warning, action: true, reported: true, "Review the model license and size in Settings and consent to this exact model manifest before downloading"),
     WeightCtranslate2LicenseConsentRequired = "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" => reply(Weight, Warning, action: true, reported: true, "This translation model has a non-commercial license (CC-BY-NC-4.0) and must be confirmed explicitly"),
     WeightCtranslate2Retired = "WEIGHT_CTRANSLATE2_RETIRED" => reply(Weight, Warning, action: false, reported: false, "The selected translation model is no longer offered; the default model is used"),
     WeightCtranslate2NonCommercialNotice = "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE" => reply(Weight, Warning, action: false, reported: true, "The selected translation model has a non-commercial license (CC-BY-NC-4.0)"),

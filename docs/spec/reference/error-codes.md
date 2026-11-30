@@ -9,7 +9,7 @@ The codes that the core answers with a full error body, listed from the code tab
 - Default message: the English `message` that the core returns. In most cases the UI shows the text from `locales/` instead.
 - UI handling: `_useBackendErrorHandling.ts` has a branch of its own for the code (it rolls a value back or shows translated text). A code with this cell empty is handled on another path, such as audio or model downloads, or becomes a generic notice.
 
-## Codes (115)
+## Codes (114)
 
 | Code | Category | Default message | Severity | User action | UI handling |
 |---|---|---|---|---|---|
@@ -44,7 +44,6 @@ The codes that the core answers with a full error body, listed from the code tab
 | `TRANSCRIPTION_API_RATE_LIMITED` | transcription | Transcription API rate limit exceeded | warning |  |  |
 | `TRANSCRIPTION_API_TIMEOUT` | transcription | Transcription API request timed out | warning |  |  |
 | `TRANSCRIPTION_API_SERVER_ERROR` | transcription | Transcription API returned a server error | warning |  |  |
-| `WEIGHT_DOWNLOAD_CONSENT_REQUIRED` | weight | Review the model license and size in Settings and consent to this exact model manifest before downloading | warning | required | yes |
 | `WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED` | weight | This translation model has a non-commercial license (CC-BY-NC-4.0) and must be confirmed explicitly | warning | required | yes |
 | `WEIGHT_CTRANSLATE2_RETIRED` | weight | The selected translation model is no longer offered; the default model is used | warning |  | yes |
 | `WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE` | weight | The selected translation model has a non-commercial license (CC-BY-NC-4.0) | warning |  | yes |
@@ -138,7 +137,7 @@ The codes that the core answers with a full error body, listed from the code tab
 - 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。
 - UIの個別処理: `_useBackendErrorHandling.ts`に専用の分岐（値の巻き戻しや翻訳した文言の表示）がある。空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。
 
-## コード（115件）
+## コード（114件）
 
 | コード | 分類 | 既定メッセージ | 重大度 | 利用者の対処 | UIの個別処理 |
 |---|---|---|---|---|---|
@@ -173,7 +172,6 @@ The codes that the core answers with a full error body, listed from the code tab
 | `TRANSCRIPTION_API_RATE_LIMITED` | transcription | Transcription API rate limit exceeded | warning |  |  |
 | `TRANSCRIPTION_API_TIMEOUT` | transcription | Transcription API request timed out | warning |  |  |
 | `TRANSCRIPTION_API_SERVER_ERROR` | transcription | Transcription API returned a server error | warning |  |  |
-| `WEIGHT_DOWNLOAD_CONSENT_REQUIRED` | weight | Review the model license and size in Settings and consent to this exact model manifest before downloading | warning | 要 | あり |
 | `WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED` | weight | This translation model has a non-commercial license (CC-BY-NC-4.0) and must be confirmed explicitly | warning | 要 | あり |
 | `WEIGHT_CTRANSLATE2_RETIRED` | weight | The selected translation model is no longer offered; the default model is used | warning |  | あり |
 | `WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE` | weight | The selected translation model has a non-commercial license (CC-BY-NC-4.0) | warning |  | あり |
