@@ -489,7 +489,7 @@ test("every string it uses is in both languages", () => {
         keys.add(`first_run_setup.found.recognition_${state}`);
     }
     for (const step of ["server", "engine", "model_on_pc", "listening_model_on_pc"]) keys.add(`first_run_setup.recognition.step_${step}`);
-    for (const sources of ["both", "mic", "speaker"]) keys.add(`first_run_setup.recognition.turn_on_${sources}`);
+    for (const sources of ["mic", "speaker"]) keys.add(`first_run_setup.next.switch_recognition_${sources}`);
     for (const language of ["en", "ja"]) {
         const messages = readLocale(language);
         for (const key of keys) assert.equal(typeof localeAt(messages, key), "string", `${language}: ${key}`);
@@ -989,13 +989,30 @@ test("models on the PC are checked, not downloaded, and are not in the consent",
     assert.deepEqual<unknown>(w.sent, [["/run/check_model_download", { id: "reazonspeech-v2-q8", catalog_version: "2026-11-16.3" }]]);
 });
 
-test("a setup that ends says which switch to turn on for the inputs in use", async context => {
+// #1526: which switch to turn on is said once, in "Next, on the main screen", for the inputs in use;
+// the recognition's section only says that it is ready. "Done" leads to those inputs' switches only.
+test("a setup that ends says once which switch to turn on, for the inputs in use, and leads to those", async context => {
+    const leads = { both: ["transcription_send", "transcription_receive"], speaker: ["transcription_receive"] };
     for (const [presets, key] of [[null, "both"], [["translation"], "both"], [["accessibility"], "speaker"], [["nonverbal"], "speaker"]] as const) {
         const w = world({ presets: presets === null ? null : [...presets], engine: "SpeechCpp", server: "bundled", paths: { model: "/m.gguf", vad_model: "/v.gguf" } });
-        const s = await setup(context, w);
-        const finished = nodesIn(s.render()).find(node => [node.props?.children].flat().includes("first_run_setup.recognition.finished"));
+        const s = await setup(context, w), local = hooks();
+        context.onTestFinished(() => local.unmount());
+        const tree = s.render();
+        const finished = nodesIn(tree).find(node => [node.props?.children].flat().includes("first_run_setup.recognition.finished"));
         assert.ok(finished, key);
-        assert.ok([finished.props.children].flat().includes(`first_run_setup.recognition.turn_on_${key}`), key);
+        assert.deepEqual([finished.props.children].flat(), ["first_run_setup.recognition.finished"], `${key}: said once, below`);
+        // The translation is ready and the text to speech not installed: the setup is at its end.
+        const next = s.part(tree, "NextSteps");
+        const row = nodesIn(drawWith(local, next)).find(node => node.props?.id === "next-recognition");
+        assert.ok(row, key);
+        // The row names the switches of the inputs in use (switch_recognition, _mic or _speaker).
+        assert.equal(row.props.children, "first_run_setup.next.use");
+        // The uses here leave Mic input alone or both; none leaves Listening alone (Mic input only is
+        // checked in setupChoices.test.ts).
+        assert.deepEqual(next.props.sources, { mic: key === "both", speaker: true }, key);
+        assert.equal(choicesLogic.recognitionSwitches(next.props.sources), key);
+        s.button(s.render(), "first_run_setup.done").props.onClick();
+        assert.deepEqual(w.leads, [...leads[key], "translation"], key);
     }
 });
 
