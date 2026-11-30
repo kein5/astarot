@@ -1399,6 +1399,9 @@ config_page:
                 page:
                     label: "定型文のページ"
                     desc: "メニューの「声と読み取り」に加わるページです。文とそのホットキーを書きます。"
+            talk_ai_proxy:
+                label: "おしゃべりAIの代理会話"
+                desc: "離席中や手が離せないあいだ、VRChatで話しかけてきた人に、おしゃべりAIがあなたの声で代わりに答えます。始めるたびに同意を求めます。試験中の機能です。"
             # アバターとの連携（#382）: 部分と、パラメーターの名前。スイッチの下に出す。
             avatar_parameters:
                 label: "アバターのパラメーターと連携する"
@@ -2934,8 +2937,6 @@ studio:
     setup_translation_unavailable: "選んでいる翻訳モデルは、まだダウンロードできません。"
     setup_transcription: "ローカル（speech.cpp）の音声認識には、音声認識モデルとVADモデルが要ります。"
     setup_open_settings: "音声認識（ASR）の設定を開く"
-    setup_preparing: "取得を準備しています"
-    setup_downloading: "取得中 {{progress}}%"
     setup_first_run: "音声認識の準備ができていません。初期設定でまとめて準備できます。"
     setup_first_run_translation: "翻訳の準備ができていません。初期設定で準備できます。"
     setup_first_run_both: "音声認識と翻訳の準備ができていません。初期設定でまとめて準備できます。"
@@ -2943,7 +2944,6 @@ studio:
     startup_label: "起動の状況"
     startup_status: "ASTAROTを起動しています。準備ができると操作できます。"
     startup_step: "手順 {{step}}/{{total}}"
-    startup_download_translation: "翻訳モデル（{{id}}）を取得しています"
     setup_translation_ready: "翻訳モデルを取得しました。翻訳をオンにします。"
     setup_translation_resume: "ダウンロードが終わると翻訳をオンにします。モデルの選択やマイクのオン／オフは変わりません。"
     setup_other_translator: "ほかの翻訳エンジンを選ぶ"
@@ -2964,13 +2964,8 @@ studio:
     # The settings window while the main window's run of the engine has ended (#1236).
     settings_disconnected: "エンジンとの接続が切れました。メインのウィンドウでエンジンが起動すると、設定はまたつながります。それまでは変えられません。"
 
-legacy_model_downloads:
-    progress_name: "{{model}} のダウンロード"
-    progress_pending: "{{model}} のダウンロードを準備しています。"
-    progress_downloading: "{{model}} をダウンロード中です（{{progress}}%）。"
-    progress_finalizing: "{{model}} のダウンロード完了を待っています。"
-    progress_complete: "{{model}} のダウンロードが完了しました。"
-    progress_stopped: "{{model}} のダウンロードが停止しました。"
+# The review of a translation model (TranslationModelReviewDialog, #1015, #1052).
+translation_model_review:
     review_unavailable: "モデルの情報を読み込めませんでした。この画面を閉じてもう一度お試しください。"
     translation_not_published: "翻訳モデルはまだダウンロードできません。新しい翻訳エンジン用のモデルを公開していないためです。"
     translation_own_model: "自分で用意したモデルは、設定の「翻訳」にある翻訳のカタログの「自分のモデルを追加」で追加します。モデルのフォルダーはどこにあってもかまいません。そのモデルのライセンスは自分で確かめてください。"

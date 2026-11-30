@@ -84,8 +84,9 @@ impl Subsystem for lock_order::OrderedMutex<talk_ai::Session> {
         // Before the recognition: a conversation that sends audio holds the microphone.
         &[Users]
     }
-    fn shutdown(&self, _core: &Core, _phase: ShutdownPhase) {
+    fn shutdown(&self, core: &Core, _phase: ShutdownPhase) {
         self.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stop();
+        core.stop_talk_proxy();
     }
 }
 
@@ -295,6 +296,9 @@ impl Core {
             // A counter: the checks read `shutdown_requested` before they report.
             update_checks: _,
             talk_ai,
+            // Talk AI's stop ends its proxy session too, and the session's thread ends once the
+            // shutdown is asked for.
+            talk_proxy: _,
             // Who holds the microphone: stopping Talk AI lets it go.
             microphone: _,
             readiness,

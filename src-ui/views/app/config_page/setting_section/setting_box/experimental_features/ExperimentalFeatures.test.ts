@@ -115,18 +115,22 @@ test("every listed feature has a name and a description in English and Japanese"
     }
 });
 
-// #355 and #388: the tray companion and Talk AI graduated. The saved phrases (#445) and the avatar
-// link (#382) are the features on trial; the page keeps the VR panel too.
-test("the saved phrases and the avatar link are listed and stay off until the user turns them on; the graduated features are not", async context => {
+// #355 and #388: the tray companion and Talk AI graduated. The saved phrases (#445), the proxy
+// conversation (#1563) and the avatar link (#382) are the features on trial; the page keeps the VR
+// panel too.
+test("the saved phrases, the proxy conversation and the avatar link are listed and stay off until the user turns them on; the graduated features are not", async context => {
     const s = await load(context);
-    assert.deepEqual(registry.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }, { id: "avatar_parameters" }]);
+    assert.deepEqual(registry.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }, { id: "talk_ai_proxy" }, { id: "avatar_parameters" }]);
     const list = inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})));
     const switches = children(list).filter(item => item.type === "switch");
-    assert.deepEqual(switches.map(item => item.props.setting_id), ["experimental_features.saved_phrases", "experimental_features.avatar_parameters"]);
+    assert.deepEqual(switches.map(item => item.props.setting_id),
+        ["experimental_features.saved_phrases", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
     assert.equal(switches[0].props.label, "config_page.experimental_features.items.saved_phrases.label");
-    assert.equal(switches[1].props.label, "config_page.experimental_features.items.avatar_parameters.label");
-    assert.deepEqual(switches.map(item => item.props.variable.data), [false, false]);
-    for (const item of switches) item.props.toggleFunction();
+    assert.equal(switches[1].props.label, "config_page.experimental_features.items.talk_ai_proxy.label");
+    assert.equal(switches[2].props.label, "config_page.experimental_features.items.avatar_parameters.label");
+    assert.deepEqual(switches.map(item => item.props.variable.data), [false, false, false]);
+    switches[0].props.toggleFunction();
+    switches[2].props.toggleFunction();
     // Each switch asks for its own feature only; the core keeps the others as they are.
     assert.deepEqual(s.writes, [{ saved_phrases: true }, { avatar_parameters: true }]);
     const rows = flat(list).filter(node => typeof node.type === "function");
@@ -201,7 +205,7 @@ test("the update channel is not on this page", async context => {
     const s = await load(context);
     const rows = children(inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {}))));
     assert.deepEqual(rows.filter(row => typeof row.type === "string" && row.type !== "heading").map(row => row.props.setting_id),
-        ["experimental_features.saved_phrases", "experimental_features.avatar_parameters"]);
+        ["experimental_features.saved_phrases", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
     const source = readFileSync(new URL("./ExperimentalFeatures.tsx", import.meta.url), "utf8");
     assert.doesNotMatch(source, /ReleaseChannel|release_channel/);
 });
@@ -220,10 +224,12 @@ test("the page is not empty while the VR panel is listed", async context => {
 test("the features' descriptions are left to become hints; the saved phrases and the avatar link keep their sentence on screen", async context => {
     const real = await load(context);
     const phrases = "config_page.experimental_features.items.saved_phrases";
+    const proxy = "config_page.experimental_features.items.talk_ai_proxy";
     const avatar = "config_page.experimental_features.items.avatar_parameters";
     const rows = children(inside(draw(real.runtime.render(real.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
     assert.deepEqual(rows.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
         [["experimental_features.saved_phrases", `${phrases}.lead`, `${phrases}.desc`, undefined],
+            ["experimental_features.talk_ai_proxy", undefined, `${proxy}.desc`, undefined],
             ["experimental_features.avatar_parameters", `${avatar}.lead`, `${avatar}.desc`, undefined]]);
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))

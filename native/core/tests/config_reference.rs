@@ -126,7 +126,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
 // edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
 // parameter.
-const CORE_ONLY_KEYS: [&str; 30] = [
+const CORE_ONLY_KEYS: [&str; 37] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -150,6 +150,13 @@ const CORE_ONLY_KEYS: [&str; 30] = [
     "TALK_AI_GEMINI_MODEL",
     "TALK_AI_VOICE",
     "TALK_AI_INSTRUCTIONS",
+    "TALK_AI_PROXY_NAMES",
+    "TALK_AI_PROXY_INSTRUCTIONS",
+    "TALK_AI_PROXY_BACKEND",
+    "TALK_AI_PROXY_MODEL",
+    "TALK_AI_PROXY_LOCAL_URL",
+    "TALK_AI_PROXY_OPTIONS",
+    "TALK_AI_PROXY_NOTICE_ACK",
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
@@ -171,9 +178,10 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
     let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        // The saved phrases (#445) and the avatar link (#382) are the core's own features on trial;
-        // Talk AI graduated (#388).
+        // The saved phrases (#445), the proxy conversation (#1563) and the avatar link (#382) are the
+        // core's own features on trial; Talk AI graduated (#388).
         features.shift_remove("saved_phrases");
+        features.shift_remove("talk_ai_proxy");
         features.shift_remove("avatar_parameters");
         if let Some(on) = tray_companion {
             features.insert("tray_companion".into(), on);

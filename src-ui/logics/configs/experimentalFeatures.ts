@@ -26,6 +26,10 @@ export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.free
     // tray companion's control panel. On, settings gain its page (FEATURE_TABS), and its hotkeys
     // are bound; off, none of them is, and nothing is sent.
     { id: "saved_phrases" },
+    // The talk AI's proxy conversation (#980, #1563): it answers the people around the user on
+    // their behalf. On, the Talk AI page gains its section; nothing listens or speaks until the user
+    // starts a session there and consents to it.
+    { id: "talk_ai_proxy" },
     // The avatar link (#382): avatar parameters between ASTAROT and the user's own avatar in
     // VRChat, over OSC (native/core/src/controller/avatar.rs). On, its parts and the parameters'
     // names are set under its switch; off, nothing is sent and no toggle of the avatar is heard.

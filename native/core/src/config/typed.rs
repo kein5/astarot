@@ -588,6 +588,21 @@ groups! {
         screen_long_edge: i64 = TALK_AI_SCREEN_LONG_EDGE,
         /// `auto`, `low` or `high`.
         screen_detail: String = TALK_AI_SCREEN_DETAIL,
+        /// Proxy conversation's call names (#1563): at most five.
+        proxy_names: Value = TALK_AI_PROXY_NAMES,
+        /// The user's note about their situation for the proxy; empty for none.
+        proxy_instructions: String = TALK_AI_PROXY_INSTRUCTIONS,
+        /// `openai` or `local`.
+        proxy_backend: String = TALK_AI_PROXY_BACKEND,
+        /// The engine's model; empty until the user names one.
+        proxy_model: String = TALK_AI_PROXY_MODEL,
+        /// An OpenAI-compatible server on this PC or the LAN.
+        proxy_local_url: String = TALK_AI_PROXY_LOCAL_URL,
+        /// The return after a step-in, the budget, the unattended limit, the quiet greeting, the
+        /// chatbox.
+        proxy_options: Value = TALK_AI_PROXY_OPTIONS,
+        /// The version of the first-run notice the user acknowledged.
+        proxy_notice_ack: i64 = TALK_AI_PROXY_NOTICE_ACK,
     }
 
     /// The app itself: updates, usage events, model downloads and the notices still to show.

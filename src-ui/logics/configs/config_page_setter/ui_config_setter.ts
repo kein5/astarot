@@ -1799,17 +1799,11 @@ function buildCategoryApiFromSettings(settings: SettingFields, settingsArray: re
         });
 
         if (s.logics_template_id === "weight_download_status") {
-            const updateDownloadProgressKey = `updateDownloadProgress${base}`;
             const updateDownloadedKey = `updateDownloaded${base}`;
-            const pendingKey = `pending${base}`;
             const downloadedKey = `downloaded${base}`;
-            const downloadKey = `download${base}`;
 
-            if (typeof settings[updateDownloadProgressKey] === "function") api[updateDownloadProgressKey] = settings[updateDownloadProgressKey];
             if (typeof settings[updateDownloadedKey] === "function") api[updateDownloadedKey] = settings[updateDownloadedKey];
-            if (typeof settings[pendingKey] === "function") api[pendingKey] = settings[pendingKey];
             if (typeof settings[downloadedKey] === "function") api[downloadedKey] = settings[downloadedKey];
-            if (typeof settings[downloadKey] === "function") api[downloadKey] = settings[downloadKey];
 
             const updateFromBackendKey = `updateFromBackend${base}`;
             if (typeof settings[updateFromBackendKey] === "function") api[updateFromBackendKey] = settings[updateFromBackendKey];
