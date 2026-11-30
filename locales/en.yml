@@ -454,6 +454,8 @@ main_page:
         not_sent_revoked: "Not sent: cancelled"
         not_sent_superseded: "Not sent: newer message sent"
         not_sent_filtered: "Not sent: word filter"
+        # #1516: a microphone final whose sound did not last 0.3 s as loud as the mic threshold.
+        not_sent_quiet: "Not sent: too quiet"
         processing: "Processing…"
         processing_stopped: "Processing cancelled"
         processing_failed: "Processing failed"
@@ -1724,7 +1726,7 @@ vr_panel:
 
 realtime:
   title: "Realtime captions"
-  scope: "Captions appear in the message log and the large overlay when enabled. Captions stay off after restart. The main screen's microphone and speaker switches start and stop these captions. On Windows the switches use them only while \"Local (speech.cpp)\" is the speech recognition engine; with other engines the switches use the classic recorder and, with an external server, these captions run from the Start button below. Starting captions stops the level meter for that input."
+  scope: "Captions appear in the message log and the large overlay when enabled. Captions stay off after restart. The main screen's microphone and speaker switches start and stop these captions. On Windows the switches use them only while \"Local (speech.cpp)\" is the speech recognition engine; with other engines the switches use the classic recorder and, with an external server, these captions run from the Start button below. Starting captions stops the level meter for that input. While microphone captions run, Mic input shows a small level meter under its name instead."
   server_help: "Connect to a local speech.cpp server with an ASR model and Silero VAD already loaded."
   url: "ASR server URL"
   model: "ASR model"
@@ -1760,6 +1762,8 @@ realtime:
   state_failed: "Captions stopped after an error"
   # #1314 (M-5): under the caption switch's name, which has room for one short line.
   switch_failed: "Stopped on an error"
+  # #1516: under Mic input's name while its captions run, beside a small level meter.
+  state_hearing: "Hearing the microphone"
   # #1300: Mic input's microphone has taken 3 s to open, as when Windows asks on the desktop.
   # #1314 (M-4): only Windows asks there. On Linux the device, or another app holding it, keeps it closed.
   mic_wait:

@@ -302,3 +302,26 @@ test("session states: both sources update together, negative generations are ref
     const connecting = { mic: { ...owner, state: "connecting" } };
     assert.equal(captions.mergeRealtimeState(connecting, { mic: { ...owner, state: "starting" } }).mic?.state, "starting");
 });
+
+// #1516: Mic input says that its captions listen, and how loud the microphone is on the threshold
+// meter's scale; Listening, named for what it does, says neither.
+test("Mic input says that its captions listen, with how loud the microphone is", () => {
+    const ready: RealtimeSession = { generation: 1, state: "ready", level: 500 };
+    assert.equal(captions.captionSwitchStatus(ready, "mic"), "realtime.state_hearing");
+    assert.equal(captions.captionSwitchStatus(ready, "speaker"), null);
+    assert.equal(captions.captionSwitchStatus(ready), null);
+    assert.equal(captions.captionSwitchStatus({ generation: 1, state: "starting" }, "mic"), "realtime.state_starting");
+    assert.equal(captions.captionSwitchStatus({ generation: 1, state: "failed" }, "mic"), "realtime.switch_failed");
+    assert.equal(captions.captionSwitchStatus(undefined, "mic"), null);
+    assert.deepEqual(captions.MIC_SWITCH_STATUSES, [...captions.CAPTION_SWITCH_STATUSES, "realtime.state_hearing"]);
+    assert.equal(captions.listeningLevel(ready), 0.25, "on the 2000 of the threshold meter");
+    assert.equal(captions.listeningLevel(ready, 1000), 0.5);
+    assert.equal(captions.listeningLevel({ ...ready, level: 9000 }), 1);
+    assert.equal(captions.listeningLevel({ ...ready, level: -3 }), 0);
+    assert.equal(captions.listeningLevel({ ...ready, level: 0 }), 0);
+    for (const session of [undefined, { ...ready, state: "starting" }, { ...ready, level: null }, { ...ready, level: Number.NaN },
+        { ...ready, level: "500" }] as (RealtimeSession | undefined)[]) {
+        assert.equal(captions.listeningLevel(session), null, JSON.stringify(session));
+    }
+    assert.equal(captions.listeningLevel(ready, 0), null);
+});

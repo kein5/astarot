@@ -168,6 +168,8 @@ test("realtime outcomes render the same row and labels in desktop and VR log mir
             ["not_delivered", "revoked", "not_sent_revoked", "processing_stopped"],
             ["not_delivered", "superseded", "not_sent_superseded", "processing_stopped"],
             ["not_delivered", "filtered", "not_sent_filtered", "processing_stopped"],
+            // #1516: a microphone final too quiet to be speech.
+            ["not_delivered", "quiet", "not_sent_quiet", "processing_stopped"],
             ["failed", "processing_failed", "send_unconfirmed", "processing_failed"],
         ] as const) {
             const settled = applyRealtimeCaption(pending, { ...event, revision: 3, state: "outcome", outcome, reason }, {});
