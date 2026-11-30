@@ -206,29 +206,6 @@ export const getStoreHook = (baseName: string): RegisteredStoreHook | undefined 
     return typeof hook === "function" ? hook : undefined;
 };
 
-// A setting whose atom is made at run time.
-export interface StoreSetting {
-    Base_Name: string;
-    default_value?: unknown;
-    options?: AtomOptions;
-}
-
-export const registerMany = (settingsArray: readonly StoreSetting[] = []) => {
-    for (const s of settingsArray) {
-        try {
-            const hookName = `useStore_${s.Base_Name}`;
-            if (dynamicStoreRegistry[hookName]) {
-                continue;
-            }
-
-            createAtomWithHook(s.default_value, s.Base_Name, s.options || {});
-        } catch (e) {
-            console.warn("registerMany failed for", s.Base_Name, e);
-        }
-    }
-};
-
-
 // The notice the snackbar shows (SnackbarController). message is text or an element.
 export interface NotificationOptions {
     category_id?: string;

@@ -3,10 +3,6 @@
     "reason": "is_blocked is true only when a block is set and the page is not locked, and the locked case is answered first, so the block is set whenever this branch is reached either way.",
     "where": "src-ui/views/vr/VrLauncher.tsx:116:68 block && is_blocked -> (block || is_blocked)"
   },
-  "106m20fdv9u": {
-    "reason": "settingsWithoutRead is empty: no setting is named like the placeholder, and ignoring the set changes no setting.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:82:31 settingsWithoutRead.has(name) -> false"
-  },
   "10ris8sbz4w": {
     "reason": "The flag set at the start is cleared by the first layout effect that runs while the window is not busy, before any list can open, and the snapshot it takes is taken again by open().",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:102:40 false -> true"
@@ -478,10 +474,6 @@
   "1ya2j45ox91": {
     "reason": "registerShortcuts runs pauseShortcuts, which sets portalPaused to true, before it can add the only listeners that read it, so its first value is never read.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:67:20 true -> false"
-  },
-  "1ycrsi5wglg": {
-    "reason": "settingsWithoutRead is empty: no setting is named like the placeholder, and ignoring the set changes no setting.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:65:45 [] -> [\"Stryker was here!\"]"
   },
   "1ydmcgr5ysb": {
     "reason": "Registered is true only for the drawing that clears the form; every other run of the effect would clear a form already in its first state.",

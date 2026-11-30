@@ -251,12 +251,6 @@ export const useLanguageSettings = () => {
     };
 
 
-
-    const getSelectableLanguageList = () => {
-        asyncStdoutToPython("/get/data/selectable_language_list");
-    };
-
-
     return {
         currentLanguageMutation,
         canChangeLanguageSettings,
@@ -303,7 +297,6 @@ export const useLanguageSettings = () => {
         updateBothSelectedLanguages,
 
         currentSelectableLanguageList,
-        getSelectableLanguageList,
         updateSelectableLanguageList,
     };
 };
