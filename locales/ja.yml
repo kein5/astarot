@@ -604,6 +604,10 @@ config_page:
             both:
                 label: "VRとデスクトップ"
                 desc: "VRとデスクトップの両方で使う"
+    # The settings menu's foot (#1570): the pages the purposes picked leave behind it.
+    more_pages: "ほかのページ（{{number}}）"
+    more_pages_hide: "ほかのページを隠す"
+    more_pages_hint: "用途で選んだものでは出さない、高度な設定と実験的機能のページです。ここで出しても、設定は変わりません。"
     side_menu_label: "設定のページ"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:

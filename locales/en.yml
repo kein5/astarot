@@ -604,6 +604,10 @@ config_page:
             both:
                 label: "VR and desktop"
                 desc: "Switching between VR and desktop"
+    # The settings menu's foot (#1570): the pages the purposes picked leave behind it.
+    more_pages: "More pages ({{number}})"
+    more_pages_hide: "Hide more pages"
+    more_pages_hint: "Advanced and Experimental, which the purposes picked under Used for leave out. Showing them here changes no setting."
     side_menu_label: "Settings pages"
     # The settings menu's groups (src-ui/logics/configs/settingsMenu.ts).
     side_menu_groups:
