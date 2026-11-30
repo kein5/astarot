@@ -15,11 +15,13 @@ use astarot_audio_routing::monitor::MonitorSpec;
 use astarot_audio_routing::sync::monotonic_ns;
 use astarot_audio_routing::windows_route::WindowsBridge;
 
+use crate::code::Code;
+use crate::error::{self, Error};
 use crate::process::{Health, SpeakFailure, VcProcess};
 
 /// A started direct producer: the microphone passed through, or converted.
 pub trait DirectBackend: Send + Sync {
-    fn start(&self, source: Endpoint) -> Result<(), String>;
+    fn start(&self, source: Endpoint) -> error::Result<()>;
     fn stop(&self);
     fn close(&self, timeout: Duration) -> bool;
     fn health(&self) -> Health;
@@ -39,7 +41,7 @@ pub trait DirectBackend: Send + Sync {
 }
 
 impl DirectBackend for VcProcess {
-    fn start(&self, source: Endpoint) -> Result<(), String> {
+    fn start(&self, source: Endpoint) -> error::Result<()> {
         VcProcess::start(self, source)
     }
     fn stop(&self) {
@@ -71,8 +73,8 @@ impl DirectBackend for VcProcess {
 }
 
 impl DirectBackend for WindowsBridge {
-    fn start(&self, source: Endpoint) -> Result<(), String> {
-        WindowsBridge::start(self, source).map_err(|e| e.code().to_owned())
+    fn start(&self, source: Endpoint) -> error::Result<()> {
+        Ok(WindowsBridge::start(self, source)?)
     }
     fn stop(&self) {
         WindowsBridge::stop(self)
@@ -91,11 +93,11 @@ impl DirectBackend for WindowsBridge {
 
 /// Makes the passthrough backend: `Some(device)` writes to a device (Windows), `None` uses
 /// the managed route (Linux).
-pub type PassthroughFactory = Arc<dyn Fn(Option<&str>) -> Result<Box<dyn DirectBackend>, String> + Send + Sync>;
+pub type PassthroughFactory = Arc<dyn Fn(Option<&str>) -> error::Result<Box<dyn DirectBackend>> + Send + Sync>;
 
 /// Makes the converted backend from its start options, its monitor and its output device.
-/// An error is a refused start (`vc_start_failed`).
-pub type ConvertedFactory = Arc<dyn Fn(&Value, Option<MonitorSpec>, Option<&str>) -> Result<Box<dyn DirectBackend>, String> + Send + Sync>;
+/// An error is a refused start (`vc_start_failed`), its own code left in the diagnostic log.
+pub type ConvertedFactory = Arc<dyn Fn(&Value, Option<MonitorSpec>, Option<&str>) -> error::Result<Box<dyn DirectBackend>> + Send + Sync>;
 
 /// What `health()` returns (`DirectVoice.health`).
 #[derive(Debug, Clone, PartialEq)]
@@ -252,29 +254,30 @@ impl DirectVoice {
     }
 
     /// Start a producer. `monitor` applies to converted output only; `output` names the device
-    /// to write to when no managed route exists (then mute is this owner's job).
-    pub fn start(&self, source: Endpoint, expected_generation: u64, mode: &str, options: Value, monitor: Option<MonitorSpec>, output: Option<&str>) -> Result<(), String> {
+    /// to write to when no managed route exists (then mute is this owner's job). A backend that
+    /// cannot be made or started is `vc_start_failed`, its own code left in the diagnostic log.
+    pub fn start(&self, source: Endpoint, expected_generation: u64, mode: &str, options: Value, monitor: Option<MonitorSpec>, output: Option<&str>) -> error::Result<()> {
         let mut state = self.state();
         if state.closed {
-            return Err("source_bridge_closed".into());
+            return Err(Code::SourceBridgeClosed.into());
         }
         if expected_generation != state.generation {
-            return Err("source_bridge_stale_start".into());
+            return Err(astarot_audio_routing::Code::SourceBridgeStaleStart.into());
         }
         if state.requested {
             if state.source.as_ref() == Some(&source) && state.mode == mode && state.options == options {
                 return Ok(());
             }
-            return Err("vc_stop_required".into());
+            return Err(Code::VcStopRequired.into());
         }
         if mode == "converted" && self.converted.is_none() {
-            return Err("vc_engine_unavailable".into());
+            return Err(Code::VcEngineUnavailable.into());
         }
         if let Some(backend) = state.backend.take()
             && !backend.close(Duration::ZERO)
         {
             state.backend = Some(backend);
-            return Err("source_bridge_stopping".into());
+            return Err(astarot_audio_routing::Code::SourceBridgeStopping.into());
         }
         state.generation += 1;
         state.source = Some(source.clone());
@@ -285,23 +288,28 @@ impl DirectVoice {
         let made = if mode == "passthrough" { (self.passthrough)(output) } else { (self.converted.as_ref().expect("checked above"))(&options, monitor, output) };
         let backend: Arc<dyn DirectBackend> = match made {
             Ok(backend) => Arc::from(backend),
-            Err(_) => {
+            Err(error) => {
                 state.requested = false;
-                state.error = Some("vc_start_failed".into());
-                return Err("vc_start_failed".into());
+                return Err(Self::start_failed(&mut state, &error));
             }
         };
         state.backend = Some(backend.clone());
         state.requested = true;
         Self::send_mute(&state);
         backend.set_direct_suppressed(state.direct_suppressed);
-        if backend.start(source).is_err() {
+        if let Err(error) = backend.start(source) {
             state.requested = false;
-            state.error = Some("vc_start_failed".into());
             backend.stop();
-            return Err("vc_start_failed".into());
+            return Err(Self::start_failed(&mut state, &error));
         }
         Ok(())
+    }
+
+    /// `vc_start_failed`, shown in place of why the backend did not start; that goes to the log.
+    fn start_failed(state: &mut State, error: &Error) -> Error {
+        error::shown_as("voice_conversion.direct", Code::VcStartFailed, error);
+        state.error = Some(Code::VcStartFailed.as_str().into());
+        Code::VcStartFailed.into()
     }
 
     fn stop_locked(state: &mut State) {

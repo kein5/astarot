@@ -436,11 +436,21 @@ fn play_tts(speech: &Speech, target: &Target, token: &CancelToken, stage: &Stage
 /// monitor only. The worker loads while the voice is recorded.
 fn play_rvc(prepared: &PreparedRvc, recording: &Recording, target: &Target, token: &CancelToken, stage: &Stage) -> Result<(), String> {
     let mut monitor = Monitor::new(target, token, stage);
-    let check = || token.check().map_err(|error| speech_code(&error));
-    let mut sample = || record(recording, token, stage);
-    let mut write = |pcm: &[u8], _state: &'static str| monitor.write(pcm, (RATE, 1));
+    let check = || token.check().map_err(|error| Failed(speech_code(&error)));
+    let mut sample = || record(recording, token, stage).map_err(Failed);
+    let mut write = |pcm: &[u8], _state: &'static str| monitor.write(pcm, (RATE, 1)).map_err(Failed);
     let result = astarot_voice_conversion::audition::convert_sample(prepared, &mut sample, &mut write, &check).and_then(|()| check());
-    monitor.close(result)
+    monitor.close(result.map_err(|Failed(code)| code))
+}
+
+/// Why an RVC audition ended: the audition's own code, the recording's, the speech's or the
+/// output's, or the voice changer's for its worker ([`astarot_voice_conversion::Error::code`]).
+struct Failed(String);
+
+impl From<astarot_voice_conversion::Error> for Failed {
+    fn from(error: astarot_voice_conversion::Error) -> Self {
+        Failed(error.code().to_owned())
+    }
 }
 
 /// What a recording has taken so far.
