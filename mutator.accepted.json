@@ -167,6 +167,10 @@
     "reason": "weightLabel gives back a weight that names no model as it is, so a value that is no string (null before the first answer) shows the same.",
     "where": "src-ui/views/vr/VrSettingsWindow.tsx:386:49 typeof selected_weight.data === \"string\" -> true"
   },
+  "1dc0f0ftf4o": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> false"
+  },
   "1ddc8odmey": {
     "reason": "A region is an object, null or undefined (its type), and for null or undefined every side falls back to the full region's either way.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:18:30 typeof region === \"object\" -> true"
@@ -323,10 +327,6 @@
     "reason": "A model registered after the name was sent has a new id, which neither the same-name models nor all models had before.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/UserModels.tsx:127:42 (userModels?.models ?? []).filter(model => sameName(model, … -> (userModels?.models ?? [])"
   },
-  "1pouqqozbmh": {
-    "reason": "Download items always have a string id, so an undefined id matches none of them.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:28:22 id !== undefined -> true"
-  },
   "1r5ljzqc0ht": {
     "reason": "A character below U+3041 shifted by 0x60 stays below U+30A1, the first katakana in the table, so it finds no row either way.",
     "where": "src-ui/logics/common/languageJumpGroups.ts:37:17 code >= 0x3041 -> true"
@@ -362,6 +362,10 @@
   "1sgheu6hzfg": {
     "reason": "Only the order of the route table changes (the static routes come after the generated ones, each still once with its receiver), and the routes are looked up by endpoint.",
     "where": "src-ui/logics/useReceiveRoutes.ts:889:48 { if (!item?.endpoint) continue; const merged = mergedMap.g… -> {}"
+  },
+  "1sjajjp0oa9": {
+    "reason": "useSettingsLogics always makes both of these functions for a weight list, so the check is always true there.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1783:17 typeof settings[updateDownloadedKey] === \"function\" -> true"
   },
   "1skl2ef3rqc": {
     "reason": "A timer started for no target or for the dismissed target does nothing: show returns at once for a missing or dismissed target.",
@@ -434,6 +438,10 @@
   "1xwihe5liar": {
     "reason": "totals is a fresh array made in this render and read nowhere else, and median sorts its own filtered copy, so reversing it in place gives History and the median the same values.",
     "where": "src-ui/views/app/io_flow/IoFlowView.tsx:123:60 totals.slice() -> totals"
+  },
+  "1xzzgohgfmh": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> typeof settings[updateFromBackendKey] !== \"function\""
   },
   "1y6nn9jg4dj": {
     "reason": "isUsersWeight is false for both the empty string and the placeholder, so a model not chosen yet reads the same.",
@@ -538,6 +546,10 @@
   "29oq1f9r8wb": {
     "reason": "The review button sets the consent to false before it opens the dialog, the only place the consent is read.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:227:108 false -> true"
+  },
+  "2a58nlhf4ki": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1786:42 `updateFromBackend${base}` -> ``"
   },
   "2a5p3kvm66o": {
     "reason": "The review button empties the acknowledged restrictions before it opens the dialog, the only place they are read.",
@@ -998,6 +1010,10 @@
   "tsn1jh1yn3": {
     "reason": "portalLost runs only through portalLostHandler, which a bind sets after registerShortcuts paused and so cleared any reconnect timer, and the timer is set only after the handler is cleared, so none is pending here.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:193:9 clearTimeout(portalReconnectTimer); -> ;"
+  },
+  "uk5ol2ormk": {
+    "reason": "useSettingsLogics always makes both of these functions for a weight list, so the check is always true there.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1784:17 typeof settings[downloadedKey] === \"function\" -> true"
   },
   "usaqw9aqbx": {
     "reason": "normalizeRegion right after clamps the width to 1 - x and the height to 1 - y, the same bound this shrink sets, so the region comes out the same.",

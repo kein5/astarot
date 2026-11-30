@@ -1,22 +1,19 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { createPendingRequestRecovery, restorePendingValue, settingPendingControl, staticPendingControls, featureResyncReads, restoreDownloadPending, sendWithRecovery } from "./pendingRequestRecovery.ts";
-import type { PendingControlSpec, PendingDownloadRequest, PendingRestore } from "./pendingRequestRecovery.ts";
+import { createPendingRequestRecovery, restorePendingValue, settingPendingControl, staticPendingControls, featureResyncReads, sendWithRecovery } from "./pendingRequestRecovery.ts";
+import type { PendingControlSpec, PendingRestore } from "./pendingRequestRecovery.ts";
 import type { SettingDefinition, SettingLogicsTemplateId } from "./initializationFields.ts";
-import { isRecord, unchecked } from "../test/hookHarness.ts";
+import { unchecked } from "../test/hookHarness.ts";
 
 // The templates a setting can name; the type checker keeps this list whole.
 const TEMPLATES = { get_only: true, get_list: true, get_set: true, get_set_delete: true, toggle_enable_disable: true,
     weight_download_status: true } satisfies Record<SettingLogicsTemplateId, true>;
 const isTemplate = (value: string): value is SettingLogicsTemplateId => Object.keys(TEMPLATES).includes(value);
-// A weight download's request, as the store checks it before restoring.
-const isDownloadRequest = (request: unknown): request is PendingDownloadRequest => request === null || request === undefined
-    || typeof request === "string" || (isRecord(request) && (request.weight_type === undefined || typeof request.weight_type === "string"));
 
 // On purpose: a restore that reports nothing (undefined), as some of these tests' restores always
 // did; the recovery reads that as "nothing changed".
-const quietRestore = (restore: (request: PendingDownloadRequest) => void) => unchecked<PendingRestore>(restore);
+const quietRestore = (restore: () => void) => unchecked<PendingRestore>(restore);
 
 const setup = (spec: PendingControlSpec = settingPendingControl({ base_endpoint_name: "osc_port", logics_template_id: "get_set" })) => {
     const recovery = createPendingRequestRecovery(), reads: string[] = [];
@@ -128,9 +125,9 @@ test("process exit restores all pending atoms, preserving confirmed values and e
 });
 
 test("language, voice and download generations are not registered as generic settings", () => {
-    const download = settingPendingControl({ base_endpoint_name: "ctranslate2_weight", logics_template_id: "weight_download_status" });
-    assert.equal(download.download, true);
-    assert.equal(download.read, "/get/data/selectable_ctranslate2_weight_type_dict");
+    // A weight list is released by its own read only: no weight is downloaded through it (#1052).
+    const weights = settingPendingControl({ base_endpoint_name: "ctranslate2_weight", logics_template_id: "weight_download_status" });
+    assert.deepEqual(weights, { endpoints: ["/get/data/selectable_ctranslate2_weight_type_dict"], read: "/get/data/selectable_ctranslate2_weight_type_dict" });
     const subject = setup();
     for (const endpoint of ["/set/data/selected_target_languages", "/run/enable_tts", "/run/stop_direct_voice", "/run/start_model_download"])
         subject.recovery.receive({ endpoint, status: 500 }, subject.send);
@@ -192,36 +189,6 @@ test("late failed sends do not release a newer generic request", () => {
     assert.equal(subject.value.data, 9000);
 });
 
-test("legacy download failure restores only its item and resyncs the actual downloaded dictionary", () => {
-    const recovery = createPendingRequestRecovery(), reads: string[] = [];
-    let value = { state: "ok", data: [
-        { id: "small", is_pending: true, is_downloaded: false, progress: 12 },
-        { id: "large", is_pending: true, is_downloaded: true, progress: 5 },
-    ] };
-    recovery.register({ ...settingPendingControl({ base_endpoint_name: "whisper_weight", logics_template_id: "weight_download_status" }),
-        restore: quietRestore(request => { value = restoreDownloadPending(value, request); }),
-        stop: () => { value = restoreDownloadPending(value, undefined, true); } });
-    recovery.receive({ endpoint: "/run/download_whisper_weight", status: 500, result: { data: { weight_type: "small" } } },
-        (read: string) => { reads.push(read); return true; });
-    assert.deepEqual(value.data[0], { id: "small", is_pending: false, is_downloaded: false, progress: null });
-    assert.equal(value.data[1].is_pending, true);
-    assert.deepEqual(reads, ["/get/data/selectable_whisper_weight_type_dict"]);
-    recovery.stop();
-    assert.deepEqual(value.data[1], { id: "large", is_pending: false, is_downloaded: true, progress: null });
-});
-
-test("failed send identifies a legacy download even with another weight outstanding", () => {
-    const recovery = createPendingRequestRecovery();
-    let value = { state: "ok", data: ["small", "large"].map(id => ({ id, is_pending: true, is_downloaded: false, progress: null })) };
-    recovery.register({ ...settingPendingControl({ base_endpoint_name: "ctranslate2_weight", logics_template_id: "weight_download_status" }),
-        restore: quietRestore(request => { value = restoreDownloadPending(value, request); }) });
-    const first = recovery.beginSend("/run/download_ctranslate2_weight");
-    recovery.beginSend("/run/download_ctranslate2_weight");
-    recovery.failSend("/run/download_ctranslate2_weight", { weight_type: "small", accept_non_commercial_license: true }, first);
-    assert.equal(value.data[0].is_pending, false);
-    assert.equal(value.data[1].is_pending, true);
-});
-
 test("terminal failures republish confirmed atoms for a VR-only pending control", () => {
     const recovery = createPendingRequestRecovery(), publications: unknown[] = [];
     recovery.register({ ...staticPendingControls.TranslationStatus,
@@ -257,8 +224,8 @@ test("each kind of setting is released by its own writes and read back with its 
     assert.deepEqual(control("get_set"), { endpoints: ["/get/data/osc_port", "/set/data/osc_port"], read: "/get/data/osc_port" });
     assert.deepEqual(control("get_set_delete").endpoints, ["/get/data/osc_port", "/set/data/osc_port", "/delete/data/osc_port"]);
     assert.deepEqual(control("toggle_enable_disable").endpoints, ["/get/data/osc_port", "/set/enable/osc_port", "/set/disable/osc_port"]);
-    assert.deepEqual(control("weight_download_status"), { endpoints: ["/run/download_osc_port", "/get/data/selectable_osc_port_type_dict"],
-        read: "/get/data/selectable_osc_port_type_dict", download: true, parallel: true });
+    assert.deepEqual(control("weight_download_status"), { endpoints: ["/get/data/selectable_osc_port_type_dict"],
+        read: "/get/data/selectable_osc_port_type_dict" });
 });
 
 test("the fixed controls and resync reads name endpoints the backend has", () => {
@@ -278,17 +245,6 @@ test("the fixed controls and resync reads name endpoints the backend has", () =>
         assert.ok(mapped.has(write), write);
         assert.ok(mapped.has(read), `${write} reads ${read}`);
     }
-});
-
-test("a download is released only where it is pending, and nothing else is replaced", () => {
-    const idle = { id: "idle", is_pending: false, progress: null };
-    const value = { state: "ok", data: [idle, { id: "resumed", is_pending: false, progress: 40 }] };
-    const untouched = restoreDownloadPending(value, "idle");
-    assert.equal(untouched.data, value.data, "an idle item keeps the list as it is");
-    assert.equal(restoreDownloadPending(value, { weight_type: "missing" }), value);
-    const released = restoreDownloadPending(value, "resumed");
-    assert.deepEqual(released.data[1], { id: "resumed", is_pending: false, progress: null }, "progress alone counts as pending");
-    assert.equal(released.data[0], idle);
 });
 
 test("the recovery read itself does not count as a newer request", () => {
@@ -328,20 +284,4 @@ test("a recovery read that was sent waits for its answer", async () => {
     await Promise.resolve();
     subject.recovery.beginSend("/set/data/osc_port");
     assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), false, "a newer write keeps its own state");
-});
-
-test("a refused download releases that weight only, with the store's own restore", () => {
-    const recovery = createPendingRequestRecovery();
-    let value = { state: "ok", data: ["small", "large"].map(id => ({ id, is_pending: true, progress: 10 })) };
-    recovery.register({ ...settingPendingControl({ base_endpoint_name: "whisper_weight", logics_template_id: "weight_download_status" }),
-        // The request the recovery holds is the download's.
-        restore: (request, all) => {
-            assert.ok(isDownloadRequest(request));
-            value = restoreDownloadPending(value, request, all);
-            return true;
-        } });
-    recovery.failSend("/run/download_whisper_weight", { weight_type: "small" }, undefined);
-    assert.deepEqual(value.data.map(item => item.is_pending), [false, true]);
-    recovery.receive({ endpoint: "/run/download_whisper_weight", status: 404, result: { data: "medium" } }, () => true);
-    assert.deepEqual(value.data.map(item => item.is_pending), [false, true]);
 });

@@ -244,7 +244,7 @@ mod tests {
             assert_eq!(screen(echoed, None, HINT), Err(Refusal::VocabularyHint), "{echoed}");
         }
         // A sentence that uses a term is still speech.
-        for said in ["けいさん、インスタンスに行こう", "Kei, nice avatar today", "アバター変えた？", "けいちゃん、アバター、すごい"] {
+        for said in ["みおさん、インスタンスに行こう", "Mio, nice avatar today", "アバター変えた？", "みおちゃん、アバター、すごい"] {
             assert_eq!(screen(said, None, HINT), Ok(()), "{said}");
         }
         // No hint, no overlap.
@@ -264,25 +264,25 @@ mod tests {
 
     #[test]
     fn an_echo_is_measured_against_what_was_said() {
-        let said = "こんにちは、けいは少し席を外しています。戻ったら伝えますね。";
+        let said = "こんにちは、みおは少し席を外しています。戻ったら伝えますね。";
         assert_eq!(similarity(said, said), 1.0);
         // The listening device picked up part of the answer.
-        assert!(similarity("けいは少し席を外しています", said) >= ECHO_SIMILARITY);
-        assert!(similarity("Kei stepped away", "Hi, Kei stepped away for a bit.") >= ECHO_SIMILARITY);
+        assert!(similarity("みおは少し席を外しています", said) >= ECHO_SIMILARITY);
+        assert!(similarity("Mio stepped away", "Hi, Mio stepped away for a bit.") >= ECHO_SIMILARITY);
         // Someone answering it is not an echo.
         assert!(similarity("そうなんだ、じゃあまたあとで来るね", said) < ECHO_SIMILARITY);
         // Too short for a trigram: contained or not.
-        assert_eq!(similarity("けい", said), 1.0);
+        assert_eq!(similarity("みお", said), 1.0);
         assert_eq!(similarity("ねこ", said), 0.0);
         assert_eq!(similarity("", said), 0.0);
-        assert_eq!(similarity("けい", ""), 0.0);
+        assert_eq!(similarity("みお", ""), 0.0);
     }
 
     #[test]
     fn nothing_heard_is_taken_while_an_answer_plays_and_just_after() {
         let mut guard = EchoGuard::new();
-        assert_eq!(guard.check("Kei, are you there?", 0), Ok(()));
-        guard.playback_started("Kei stepped away for a bit.");
+        assert_eq!(guard.check("Mio, are you there?", 0), Ok(()));
+        guard.playback_started("Mio stepped away for a bit.");
         assert_eq!(guard.check("anything at all", 100), Err(Refusal::PlaybackTail));
         guard.playback_ended(1_000);
         assert_eq!(guard.check("anything at all", 1_000 + ECHO_TAIL_MS - 1), Err(Refusal::PlaybackTail));
@@ -295,19 +295,19 @@ mod tests {
     #[test]
     fn an_answer_coming_back_through_an_open_microphone_is_refused() {
         let mut guard = EchoGuard::new();
-        guard.playback_started("Hi, Kei stepped away for a bit. I can pass on a message.");
+        guard.playback_started("Hi, Mio stepped away for a bit. I can pass on a message.");
         guard.playback_ended(0);
-        guard.playback_started("Sorry, I cannot arrange plans for Kei.");
+        guard.playback_started("Sorry, I cannot arrange plans for Mio.");
         guard.playback_ended(10_000);
         let later = 60_000;
         // Both of the last two answers are remembered.
-        assert_eq!(guard.check("Kei stepped away for a bit", later), Err(Refusal::SelfEcho));
+        assert_eq!(guard.check("Mio stepped away for a bit", later), Err(Refusal::SelfEcho));
         assert_eq!(guard.check("I cannot arrange plans", later), Err(Refusal::SelfEcho));
-        assert_eq!(guard.check("Okay, tell Kei I said hi", later), Ok(()));
+        assert_eq!(guard.check("Okay, tell Mio I said hi", later), Ok(()));
         // A third answer pushes the first out.
         guard.playback_started("Thanks, I will pass that on.");
         guard.playback_ended(20_000);
-        assert_eq!(guard.check("Kei stepped away for a bit", later), Ok(()));
+        assert_eq!(guard.check("Mio stepped away for a bit", later), Ok(()));
         assert_eq!(guard.check("I will pass that on", later), Err(Refusal::SelfEcho));
         guard.clear();
         assert_eq!(guard.check("I will pass that on", later), Ok(()));

@@ -272,7 +272,7 @@ test("a store without an update function takes no answers, and the weights' chan
     run(settings, "setSuccessBare", 2);
     run(settings, "updateFromBackendBare", 3);
     assert.deepEqual(t.sent, [["/get/data/bare"], ["/set/data/bare", 2]]);
-    for (const [name, value] of [["pendingWeights", "w"], ["downloadedWeights", "w"], ["updateDownloadedWeights", {}], ["updateDownloadProgressWeights", { weight_type: "w", progress: 1 }]] as const) {
+    for (const [name, value] of [["downloadedWeights", "w"], ["updateDownloadedWeights", {}]] as const) {
         assert.throws(() => run(settings, name, value), { name: "TypeError", message: "[useSettingsLogics] updateWeights is not a function" }, name);
     }
 });
@@ -349,26 +349,24 @@ const weights = async () => {
     return { s, send, item, ids: ctranslate2_weight_type_status.map(entry => entry.id) };
 };
 
-test("a weight asked for waits, takes its progress in percent, and is ready once the backend says it is downloaded", async () => {
+// A weight comes from the model catalog's download (#1015): the core says so, and the setting sends
+// nothing of its own (#1052).
+test("a weight is on the PC once the backend says it is downloaded, and the list sends nothing", async () => {
     const w = await weights();
     const [first, second, third] = w.ids;
-    w.send("pending", first);
-    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_pending: true, job_id: null });
-    assert.deepEqual(w.item(second), ctranslate2_weight_type_status[1], "the others do not wait");
-    w.send("updateDownloadProgress", { weight_type: first, job_id: "job-1", progress: 0.25 });
-    w.send("updateDownloadProgress", { weight_type: second, job_id: "job-2", progress: 0.5 });
-    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_pending: true, job_id: "job-1", progress: 25 });
-    assert.deepEqual(w.item(second), ctranslate2_weight_type_status[1], "a weight that was not asked for takes no progress");
     w.send("downloaded", { weight_type: first, downloaded: false });
     w.send("downloaded", null);
-    assert.equal(fieldOf(w.item(first), "is_pending"), true, "a download that failed leaves the weight waiting for its notice");
+    assert.deepEqual(w.item(first), ctranslate2_weight_type_status[0], "a weight the core did not bring stays as it was");
     w.send("downloaded", { weight_type: first, downloaded: true });
-    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_pending: false, job_id: "job-1", progress: null, is_downloaded: true });
+    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_downloaded: true });
+    assert.deepEqual(w.item(second), ctranslate2_weight_type_status[1], "the others stay as they were");
     w.send("downloaded", third);
-    assert.deepEqual(w.item(third), { ...ctranslate2_weight_type_status[2], is_pending: false, progress: null, is_downloaded: true });
-    w.s.sent.length = 0;
-    w.send("download", { weight_type: second, consent: true });
-    assert.deepEqual(w.s.sent, [["/run/download_ctranslate2_weight", { weight_type: second, consent: true }]]);
+    assert.deepEqual(w.item(third), { ...ctranslate2_weight_type_status[2], is_downloaded: true });
+    const api = w.s.category("Translation");
+    for (const name of ["download", "pending", "updateDownloadProgress", "get", "set", "setSuccess"]) {
+        assert.equal(fieldOf(api, `${name}${WEIGHTS}`), undefined, name);
+    }
+    assert.deepEqual(w.s.sent, []);
 });
 
 test("the backend's list of downloaded weights marks the built-in ones and lists the user's own after them", async () => {

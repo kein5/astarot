@@ -1784,10 +1784,10 @@ function buildCategoryApiFromSettings(settings: SettingFields, settingsArray: re
             }
         });
 
-        // A downloadable weight's functions: its answers (settingAnswers.ts) and its download
-        // (useSettingsLogics.ts), which every such setting has. updateFromBackend is a common one.
+        // A downloadable weight's answers (settingAnswers.ts), which every such setting has.
+        // updateFromBackend is a common one.
         if (s.logics_template_id === "weight_download_status") {
-            for (const prop of ["updateDownloadProgress", "updateDownloaded", "pending", "downloaded", "download"]) {
+            for (const prop of ["updateDownloaded", "downloaded"]) {
                 api[`${prop}${base}`] = settings[`${prop}${base}`];
             }
         }

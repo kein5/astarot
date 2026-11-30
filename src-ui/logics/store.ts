@@ -13,10 +13,10 @@ import {
 } from "@ui_configs";
 import { keepNewestVrLayout } from "./common/vrPanelTooltip";
 
-import { pendingRequestRecovery, restorePendingValue, restoreDownloadPending, staticPendingControls } from "./common/pendingRequestRecovery.ts";
+import { pendingRequestRecovery, restorePendingValue, staticPendingControls } from "./common/pendingRequestRecovery.ts";
 import { updateMeterValue } from "./common/meterValue.ts";
 import { initialLanguages } from "./common/initializationFields.ts";
-import type { PendingControlSpec, PendingDownloadItem, PendingDownloadRequest, PendingRestore } from "./common/pendingRequestRecovery.ts";
+import type { PendingControlSpec, PendingRestore } from "./common/pendingRequestRecovery.ts";
 import type { BackendStartupState, StartupFailure } from "./common/startupPhase.ts";
 import type { SharedWindowState } from "./configs/ocrSharedWindow.ts";
 import type { GpuMemory } from "./flow/gpuMemory.ts";
@@ -101,21 +101,6 @@ const staticPendingControl = (base_name: string): Partial<PendingControlSpec> | 
     return controls[base_name];
 };
 
-// A list of weight downloads (selectable_*_type_dict), as restoreDownloadPending reads it.
-const isDownloadList = (value: unknown): value is PendingDownloadItem[] => Array.isArray(value)
-    && value.every((item: unknown) => typeof item === "object" && item !== null && "id" in item && typeof item.id === "string");
-
-const isDownloadRequest = (request: unknown): request is PendingDownloadRequest => request === null || request === undefined
-    || typeof request === "string"
-    || (typeof request === "object" && (!("weight_type" in request) || request.weight_type === undefined || typeof request.weight_type === "string"));
-
-// Releases the pending items of a download list. Any other request names no item.
-const restoreDownloadState = <T>(previous: AtomState<T>, request: unknown, all: boolean): AtomState<T> => {
-    const data = previous.data;
-    if (!isDownloadList(data)) return restorePendingValue(previous);
-    return restoreDownloadPending({ ...previous, data }, isDownloadRequest(request) ? request : undefined, all);
-};
-
 export const dynamicStoreRegistry: Record<string, RegisteredStoreHook | Atom<unknown>> = {};
 
 export const createAtomWithHook = <T, N extends string>(initialValue: T, base_name: N, options?: AtomOptions): AtomWithHook<T, N> => {
@@ -124,10 +109,10 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         data: initialValue,
     });
 
-    const restore: PendingRestore = (request, all = false, publish = false) => {
+    const restore: PendingRestore = (_request, _all = false, publish = false) => {
         const atoms = getDefaultStore();
         const previous = atoms.get(atomInstance);
-        const next = options?.pending_control?.download ? restoreDownloadState(previous, request, all) : restorePendingValue(previous);
+        const next = restorePendingValue(previous);
         if (next === previous && !publish) return false;
         // VR can be pending while the main atom is already confirmed. Publish
         // that value again so the existing mirror releases the VR control too.
