@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import i18next from "i18next";
 import { readLocale } from "../test/locales.ts";
+import { switchOfToggleEndpoint } from "../catalog/index.ts";
 import { planBackendError, sayerOf } from "./backendErrorRoutes.ts";
 import type { BackendErrorReport, ErrorPlan, PlanContext } from "./backendErrorRoutes.ts";
 import type { KeyExists, Translate } from "./errorText.ts";
@@ -18,6 +19,7 @@ const context: PlanContext = {
     ocrStartErrorKey: () => null,
     ocrShouldRestoreSharedWindow: () => false,
     recognitionFixOf: () => null,
+    switchTurnedOnBy: endpoint => { const toggled = switchOfToggleEndpoint(endpoint); return toggled?.on ? toggled.feature.id : null; },
 };
 const report = (error_code: string | undefined, endpoint = "/run/a_request", more: Partial<BackendErrorReport> = {}): BackendErrorReport =>
     ({ error_code, message: MESSAGE, data: null, endpoint, result: { error_code, message: MESSAGE }, ...more });
@@ -178,7 +180,9 @@ test("a code several fields share puts back only the field its endpoint names", 
     assert.deepEqual(restoreOf("VALIDATION_CANNOT_SET_IP", "/set/data/osc_ip_address"), { shown: "OscIpAddress", value: "kept" });
     assert.equal(restoreOf("VALIDATION_CANNOT_SET_IP", "/run/a_request"), null);
     // A recognition engine that could not start: the switch that asked goes back.
-    assert.deepEqual(restoreOf("TRANSCRIPTION_ENGINE_UNAVAILABLE", "/set/enable/transcription_receive"), { shown: "TranscriptionReceiveStatus", value: false });
+    assert.deepEqual(restoreOf("TRANSCRIPTION_ENGINE_UNAVAILABLE", "/set/enable/transcription_receive"), { switch: "transcription_receive", value: false });
+    assert.deepEqual(restoreOf("TRANSCRIPTION_ENGINE_NOT_SELECTED", "/set/enable/transcription_send"), { switch: "transcription_send", value: false });
+    assert.equal(restoreOf("TRANSCRIPTION_ENGINE_UNAVAILABLE", "/set/disable/transcription_receive"), null);
     assert.equal(restoreOf("TRANSCRIPTION_ENGINE_UNAVAILABLE", "/run/a_request"), null);
     // Only a setting's own write names the setting to read again, the key, or the model.
     const reads = (endpoint: string) => planBackendError(report("VALIDATION_CONFIG_VALUE_INVALID", endpoint), context).reads;

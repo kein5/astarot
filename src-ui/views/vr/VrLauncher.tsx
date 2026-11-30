@@ -11,6 +11,7 @@ import { micWaitSystem } from "../../logics/transcription/micCaptureWait";
 import { sendToMain } from "../../logics/common/vrPanelSend";
 import type { VoiceStopState } from "../../logics/voice/useVoiceControls.ts";
 import type { SwitchBlock, SwitchBlockId, SwitchStatus } from "../../logics/main/switchBlocks";
+import { FEATURE_SWITCHES } from "../../logics/catalog/index.ts";
 import TranslationSvg from "@images/translation.svg?react";
 import MicSvg from "@images/mic.svg?react";
 import HeadphonesSvg from "@images/headphones.svg?react";
@@ -27,6 +28,15 @@ import * as shared from "./VrSettingsWindow.css.ts";
 import * as styles from "./VrLauncher.css.ts";
 
 type Svg = ComponentType<SVGProps<SVGSVGElement>>;
+
+// The launcher's switches, in the main window's order: those the catalog gives a button (#1580).
+type LauncherFeature = Extract<(typeof FEATURE_SWITCHES)[number], { readonly launcher: string }>;
+const LAUNCHED = FEATURE_SWITCHES.filter((feature): feature is LauncherFeature => feature.launcher !== null);
+// Each one's icon, as the main window draws it: a switch given a button does not compile until it
+// has one.
+const LAUNCHER_ICONS: Readonly<Record<LauncherFeature["id"], Svg>> = {
+    translation: TranslationSvg, transcription_send: MicSvg, transcription_receive: HeadphonesSvg, ocr: ChatTranscribeSvg, tts: TtsSpeakerSvg,
+};
 
 // Which of the panel's windows are open (VrApp).
 export interface VrWindows {
@@ -45,8 +55,7 @@ const LONG_PRESS_MS = 600;
 export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLauncherProps) => {
     const { t } = useI18n();
     const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
-    const { toggleTranslation, currentTranslationStatus, toggleTranscriptionSend, currentTranscriptionSendStatus,
-        toggleTranscriptionReceive, currentTranscriptionReceiveStatus, toggleOcrCapture, currentOcrCaptureStatus } = useMainFunction();
+    const { switches } = useMainFunction();
     const { currentVrPanelLogOutOfView } = useVrPanelLogOutOfView();
     const { currentVrPanelLauncherIntro } = useVrPanelLauncherIntro();
     const intro = currentVrPanelLauncherIntro.data;
@@ -64,6 +73,10 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
     const voice = currentVrVoiceControls.data;
     const ttsState: SwitchStatus = { data: voice.tts.on, state: voice.tts.pending ? "pending" : "ok" };
     const askMain = (action: "toggle_tts" | "stop") => { sendToMain("vr-panel-voice", action).catch(console.error); };
+    // A switch the core turns presses its own; text to speech asks the main window to press its own.
+    const pressOf = (feature: LauncherFeature): { state: SwitchStatus; onClick: () => void } => feature.toggle !== null
+        ? { state: switches[feature.id].current, onClick: switches[feature.id].toggle }
+        : { state: ttsState, onClick: () => askMain("toggle_tts") };
     return <div className={styles.root} style={{ "--intro-logo": `url("${intro_logo}")` }}>
         {intro === "playing" && <>
             <img className={styles.intro_icon} src={intro_icon} alt="" aria-hidden="true" />
@@ -71,17 +84,13 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
         </>}
         <div className={clsx(styles.container, { [styles.is_intro_pending]: intro === "pending", [styles.is_intro_playing]: intro === "playing" })}>
             <div className={styles.group} role="group" aria-label={t("vr_panel.tooltip.functions_group")}>
-                <FunctionButton Svg={TranslationSvg} label={t("vr_panel.tooltip.translate")} name={t("main_page.translation")}
-                    state={currentTranslationStatus} block={blockOf("translation", currentTranslationStatus)} onClick={toggleTranslation} is_locked={is_locked} />
-                <FunctionButton Svg={MicSvg} label={t("vr_panel.tooltip.microphone")} name={t("main_page.transcription_send")}
-                    state={currentTranscriptionSendStatus} block={blockOf("transcription_send", currentTranscriptionSendStatus)} onClick={toggleTranscriptionSend} is_locked={is_locked}
-                    waiting={currentMicCaptureWaiting.data === true} />
-                <FunctionButton Svg={HeadphonesSvg} label={t("vr_panel.tooltip.listen")} name={t("main_page.transcription_receive")}
-                    state={currentTranscriptionReceiveStatus} block={blockOf("transcription_receive", currentTranscriptionReceiveStatus)} onClick={toggleTranscriptionReceive} is_locked={is_locked} />
-                <FunctionButton Svg={ChatTranscribeSvg} label={t("vr_panel.tooltip.chat_detect")} name={t("main_page.ocr")}
-                    state={currentOcrCaptureStatus} block={blockOf("ocr", currentOcrCaptureStatus)} onClick={toggleOcrCapture} is_locked={is_locked} />
-                <FunctionButton Svg={TtsSpeakerSvg} label={t("vr_panel.tooltip.tts")} name={t("main_page.tts")}
-                    state={ttsState} block={blockOf("tts", ttsState)} onClick={() => askMain("toggle_tts")} is_locked={is_locked} />
+                {LAUNCHED.map(feature => {
+                    const { state, onClick } = pressOf(feature);
+                    // Mic input's switch also says while its microphone waits to open.
+                    return <FunctionButton key={feature.id} Svg={LAUNCHER_ICONS[feature.id]} label={t(`vr_panel.tooltip.${feature.launcher}`)}
+                        name={t(`main_page.${feature.id}`)} state={state} block={blockOf(feature.id, state)} onClick={onClick} is_locked={is_locked}
+                        waiting={feature.id === "transcription_send" && currentMicCaptureWaiting.data === true} />;
+                })}
             </div>
             {/* The stop follows the switch it stops, with no divider: it is not a window (#1314, V-4). */}
             <div className={styles.group} role="group" aria-label={t("vr_panel.tooltip.stop_group")}>

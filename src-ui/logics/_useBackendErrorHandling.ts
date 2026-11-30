@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { translatorName } from "./main/translatorLabel";
 import { useI18n } from "@useI18n";
 import { sendCommand } from "./common/ipcClient.ts";
+import { switchOfToggleEndpoint } from "./catalog/index.ts";
 import { planBackendError, sayerOf } from "./errors/backendErrorRoutes.ts";
 import type { BackendErrorReport, PlanContext, PlannedNotice, Restore, ShownValue } from "./errors/backendErrorRoutes.ts";
 import type { Words } from "./errors/errorText.ts";
@@ -95,7 +96,8 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
         updateSpeakerMaxWords,
     } = transcription;
 
-    const { updateTranslationStatus, updateTranscriptionSendStatus, updateTranscriptionReceiveStatus, updateOcrCaptureStatus, setOcrCapture } = useMainFunction();
+    // The main switches by the catalog's id (#1580).
+    const { switches } = useMainFunction();
     const { updateOcrSourceLanguage } = useOcr();
     const { restore: restoreSharedWindow } = useOcrSharedWindow();
 
@@ -165,11 +167,12 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
     const shown: Readonly<Record<ShownValue, (value: unknown) => void>> = {
         MicThresholdCheckStatus: kept(updateMicThresholdCheckStatus),
         SpeakerThresholdCheckStatus: kept(updateSpeakerThresholdCheckStatus),
-        TranslationStatus: kept(updateTranslationStatus),
-        TranscriptionSendStatus: kept(updateTranscriptionSendStatus),
-        TranscriptionReceiveStatus: kept(updateTranscriptionReceiveStatus),
+        // The switches are read when a plan puts a value back, as each case read them before.
+        TranslationStatus: value => switches.translation.update(keptValue(value)),
+        TranscriptionSendStatus: value => switches.transcription_send.update(keptValue(value)),
+        TranscriptionReceiveStatus: value => switches.transcription_receive.update(keptValue(value)),
         OcrSourceLanguage: kept(updateOcrSourceLanguage),
-        OcrCaptureStatus: kept(updateOcrCaptureStatus),
+        OcrCaptureStatus: value => switches.ocr.update(keptValue(value)),
         SelectedCTranslate2WeightType: kept(updateSelectedCTranslate2WeightType),
         // Only the model the license stopped stops waiting.
         CTranslate2WeightDownloadStopped: weight => updateCTranslate2WeightTypeStatus((old_status) => old_status.data.map((item) =>
@@ -226,11 +229,14 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
 
     const restore = (what: Restore) => {
         if ("shown" in what) shown[what.shown](what.value);
+        else if ("switch" in what) switches[what.switch].update(keptValue(what.value));
         else if (what.field === "AuthKey") transcription[`update${what.engine}AuthKey`](keptValue(what.value));
         else transcription[`updateSelected${what.engine}Model`](keptValue(what.value));
     };
 
-    const context: PlanContext = { limits: ui_configs, cloudTranscriptionBase, translatorName, ocrStartErrorKey, ocrShouldRestoreSharedWindow, recognitionFixOf };
+    // The main switch an endpoint turns on, by the catalog (#1580).
+    const switchTurnedOnBy = (endpoint: string) => { const toggled = switchOfToggleEndpoint(endpoint); return toggled?.on ? toggled.feature.id : null; };
+    const context: PlanContext = { limits: ui_configs, cloudTranscriptionBase, translatorName, ocrStartErrorKey, ocrShouldRestoreSharedWindow, recognitionFixOf, switchTurnedOnBy };
 
     const show = ({ level, words, live, options }: PlannedNotice) => {
         const text = live ? createElement(LiveWords, { words }) : words(t, key => i18n.exists(key));
@@ -267,8 +273,8 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
                 // The main window shares it again and says what came of it (#1325).
                 if (view) return;
                 // The switch waits meanwhile (OcrSharedWindowController), so settle it when giving up.
-                const giveUp = () => { updateOcrCaptureStatus(false); say(); };
-                void Promise.resolve(restoreSharedWindow()).then(shared => shared === true ? setOcrCapture(true) : giveUp(), giveUp);
+                const giveUp = () => { switches.ocr.update(false); say(); };
+                void Promise.resolve(restoreSharedWindow()).then(shared => shared === true ? switches.ocr.set(true) : giveUp(), giveUp);
                 return;
             }
         }

@@ -62,7 +62,7 @@ test("URL errors restore the correct field and have actionable text in both loca
     // The routes of the core's errors (errors/backendErrorRoutes.ts) read nothing else for these codes.
     const context: PlanContext = { limits: { mic_threshold_min: 0, mic_threshold_max: 0, speaker_threshold_min: 0, speaker_threshold_max: 0, brand_color_hex: "" },
         cloudTranscriptionBase: () => undefined, translatorName: () => "", ocrStartErrorKey: () => null, ocrShouldRestoreSharedWindow: () => false,
-        recognitionFixOf: () => null };
+        recognitionFixOf: () => null, switchTurnedOnBy: () => null };
     for (const [code, shown] of [
         ["CONNECTION_LMSTUDIO_URL_INVALID", "LMStudioURL"],
         ["CONNECTION_OLLAMA_URL_INVALID", "OllamaURL"],

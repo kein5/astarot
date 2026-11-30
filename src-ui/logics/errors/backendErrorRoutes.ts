@@ -1,5 +1,6 @@
 import type { ErrorPolicy } from "../common/inFlightRequests.ts";
 import type { CloudTranscriptionBase } from "../configs/cloudTranscription.ts";
+import type { ToggledSwitchId } from "../catalog/index.ts";
 import type { RecognitionFix } from "../transcription/recognitionFix.ts";
 import { keyWords, noticeWords, unexpectedWords } from "./errorText.ts";
 import type { Translate, WordValues, Words } from "./errorText.ts";
@@ -79,6 +80,8 @@ export type ShownValue =
 
 export type Restore =
     | { shown: ShownValue; value: unknown }
+    // A main switch, by the catalog's id (#1580).
+    | { switch: ToggledSwitchId; value: unknown }
     // A cloud speech recognition engine's key or model: the endpoint names the engine.
     | { engine: CloudTranscriptionBase; field: "AuthKey" | "Model"; value: unknown };
 
@@ -125,6 +128,8 @@ export interface PlanContext {
     ocrShouldRestoreSharedWindow(code: string): boolean;
     // The fix the main screen offers for a recognition switch that is not ready (recognitionFix.ts).
     recognitionFixOf(endpoint: string, details: unknown): RecognitionFix | null;
+    // The main switch an endpoint turns on (catalog/features.ts, switchOfToggleEndpoint), if it is one.
+    switchTurnedOnBy(endpoint: string): ToggledSwitchId | null;
 }
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
@@ -253,8 +258,9 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
         // Speech recognition.
         case "TRANSCRIPTION_ENGINE_NOT_SELECTED":
         case "TRANSCRIPTION_ENGINE_UNAVAILABLE": {
-            const restore = endpoint === "/set/enable/transcription_send" ? put("TranscriptionSendStatus", false)
-                : endpoint === "/set/enable/transcription_receive" ? put("TranscriptionReceiveStatus", false) : null;
+            // The switch whose enable was refused stays off.
+            const refused = context.switchTurnedOnBy(endpoint);
+            const restore: Restore | null = refused ? { switch: refused, value: false } : null;
             // No engine chosen: the choice says it. An engine that could not start: its settings
             // open and the notice says why.
             const mode = code === "TRANSCRIPTION_ENGINE_NOT_SELECTED" ? "choose" : "settings";
