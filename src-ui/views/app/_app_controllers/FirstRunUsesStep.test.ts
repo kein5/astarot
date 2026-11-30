@@ -62,6 +62,11 @@ test("it asks the UI language, where and what for, and saves each choice as it i
         [["translation", true, true], ["nonverbal", false, false], ["voice_changer", false, false], ["accessibility", false, false], ["all", false, false]]);
     uses[1].props.onChange();
     assert.deepEqual(s.calls, [["language", "ja"], ["environment", "desktop"], ["presets", ["translation", "nonverbal"]]]);
+    // Each use is named by its name alone, and its line, on screen under it, is its description.
+    for (const use of uses.slice(0, 4)) {
+        const name = nodesIn(tree).find(node => node.props?.id === use.props["aria-labelledby"]);
+        assert.equal(name?.props.children, `config_page.usage_presets.items.${use.props["data-setup-use"]}.label`);
+    }
     // Each use says what it is for on screen, under its name.
     const lines = nodesIn(tree).filter(node => typeof node.props?.id === "string" && uses.some(use => use.props["aria-describedby"] === node.props.id));
     assert.equal(lines.length, 4);
