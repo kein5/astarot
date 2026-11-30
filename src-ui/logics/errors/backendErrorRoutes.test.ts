@@ -220,13 +220,6 @@ test("the words of the notices that put in what the core sent", () => {
     const shared = asked();
     planBackendError(report("OCR_DISABLED_WINDOW_NOT_FOUND", "/run/enable_ocr_capture", { data: false }), sharing).notice?.words(shared.t, () => true);
     assert.deepEqual(shared.calls, [["common_error.ocr_capture_unavailable", { defaultValue: MESSAGE }]]);
-    // A model download that needs consent names the model, and stays; one of its kind for each model.
-    const consent = say("WEIGHT_DOWNLOAD_CONSENT_REQUIRED", "/run/download", { data: { kind: "translation", weight_type: "nllb_600M" } });
-    assert.deepEqual(consent.calls, [["backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED", { model: "nllb_600M" }]]);
-    assert.deepEqual([consent.plan.notice?.level, consent.plan.notice?.options],
-        ["warning", { category_id: "WEIGHT_DOWNLOAD_CONSENT_REQUIRED:translation:nllb_600M", hide_duration: null }]);
-    assert.deepEqual(say("WEIGHT_DOWNLOAD_CONSENT_REQUIRED", "/run/download", { data: { startup: true, weight_type: "nllb_600M" } }).calls,
-        [["legacy_model_downloads.startup_skipped", { model: "nllb_600M" }]]);
     // A retired model without a name is named as no model, not as what the core sent.
     const retired: unknown[] = [];
     const naming: PlanContext = { ...context, translatorName: weight => { retired.push(weight); return weight; } };

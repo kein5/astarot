@@ -109,7 +109,6 @@ const NOTICE_KEYS: Readonly<Record<string, string>> = {
     DEVICE_NO_SPEAKER: "common_error.no_device_speaker",
     TRANSLATION_ENGINE_LIMIT: "common_error.translation_limit",
     TRANSLATION_LANGUAGE_UNSUPPORTED: "common_error.translation_language_unsupported",
-    WEIGHT_DOWNLOAD_CONSENT_REQUIRED: "backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
     WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED: "common_error.ctranslate2_license_consent_required",
     WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE: "config_page.translation.ctranslate2_weight_type.non_commercial_notice",
     WEIGHT_CTRANSLATE2_RETIRED: "config_page.translation.ctranslate2_weight_type.retired_reset",

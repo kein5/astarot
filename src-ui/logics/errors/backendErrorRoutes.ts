@@ -306,12 +306,6 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
         }
 
         // Model weights and their licenses.
-        case "WEIGHT_DOWNLOAD_CONSENT_REQUIRED": {
-            // At start-up the download was skipped; otherwise the request is refused until the user agrees.
-            const values: WordValues = () => ({ model: fieldOf(data, "weight_type") });
-            const words = fieldOf(data, "startup") ? keyWords("legacy_model_downloads.startup_skipped", values) : noticeWords(code, message, values);
-            return planOf({ notice: notice("warning", words, `${code}:${fieldOf(data, "kind")}:${fieldOf(data, "weight_type")}`, { sticky: true }) });
-        }
         case "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED":
             // Normally unreachable: Config -> Translation asks before sending. The optimistic state of
             // whichever request was refused goes back.
