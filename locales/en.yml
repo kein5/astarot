@@ -261,7 +261,6 @@ backend_errors:
     # Talk AI (#388): a setting the core did not take (an address outside the user's PC and LAN, a value out of range).
     talk_settings_invalid: "The Talk AI setting was not accepted. The server address must be a ws:// or wss:// address on your PC or in your LAN."
     TRANSCRIPTION_ENGINE_UNAVAILABLE: "The selected speech recognition engine could not start. Check the engine settings, then turn transcription on again."
-    WEIGHT_DOWNLOAD_CONSENT_REQUIRED: "{{model}} was not downloaded. Review its license and size in Settings > Translation or Speech recognition (ASR) and agree before downloading. If the model version changed, review it again."
     OVERLAY_RUNTIME_FAILED: "The VR overlay stopped after a rendering or capture failure. Check SteamVR and the VR window, then turn the overlay on again."
     OVERLAY_VR_PANEL_UNSUPPORTED: "The VR UI is not available in this environment. Subtitle overlays are not affected."
     STEAMVR_AUTO_LAUNCH_UNAVAILABLE: "Starting with SteamVR can be changed only while SteamVR is running."
@@ -2875,7 +2874,6 @@ legacy_model_downloads:
     translation_not_published: "No translation model can be downloaded yet. The models for the new translation engine have not been published."
     translation_own_model: "To use a model of your own, add it with \"Add a model of your own\" in the translation catalog under Settings > Translation. The model's folder can be anywhere. You are responsible for that model's license."
     close: "Close"
-    startup_skipped: "{{model}} was not downloaded at startup because consent for this model version is missing. Review its license and size in Settings > Translation or Speech recognition (ASR) to download it."
 message_outputs:
     osc: "VRChat chatbox"
     overlay_small: "Subtitles (single line)"
