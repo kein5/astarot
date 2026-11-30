@@ -18,7 +18,7 @@ async function flow(context: TestContext) {
     context.onTestFinished(() => runtime.unmount());
     const { IoFlowController } = await loadModule<typeof import("./IoFlowController.tsx")>(new URL("./IoFlowController.tsx", import.meta.url), runtime, {
         "@store": { sessionRegistry },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "../../../logics/common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { state: "ok", data: state.ready } }) },
         "@logics_configs": { useVr: () => ({ currentIsEnabledOverlayVrPanel: { state: "ok", data: state.vr },
             currentIoFlowOverlaySettings: { state: "ok", data: state.desktop === undefined ? null : { desktop: state.desktop } } }) },
