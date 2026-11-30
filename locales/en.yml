@@ -3200,6 +3200,8 @@ first_run_setup:
         name_translation: "Translation"
         name_speech: "Text to speech"
         switch_recognition: "Mic input and Listening"
+        switch_recognition_mic: "Mic input"
+        switch_recognition_speaker: "Listening"
         switch_translation: "Translation"
         switch_speech: "Text to speech (TTS)"
         use: "Turn on {{switches}} on the left to use it."
@@ -3296,10 +3298,6 @@ first_run_setup:
         state_stopped: "Stopped."
         kept: "Your settings are as they were. Fix the cause and press Try again: steps already done are skipped."
         finished: "Speech recognition is ready."
-        # #1308, ★13's rest: the switch to turn on for the inputs in use.
-        turn_on_both: "Turn Mic input and Listening on from the main screen."
-        turn_on_mic: "Turn Mic input on from the main screen."
-        turn_on_speaker: "Turn Listening on from the main screen."
         skipped: "Speech recognition is not used."
 
 # Experimental companion form (tray, captions, control panel); Issue #355.
