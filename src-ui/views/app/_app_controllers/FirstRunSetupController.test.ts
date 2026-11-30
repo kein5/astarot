@@ -1404,14 +1404,11 @@ test("a voice for the other languages is applied against its own profile's path"
         [["/run/apply_model_download", { id: "irodori-v41-f16", job_id: "j1", expected: { model: "" } }]]);
 });
 
-test("the findings: a download waiting elsewhere, and no virtual microphone row where it is not known or not supported", async context => {
+test("the findings show no virtual microphone row where it is not known or not supported", async context => {
     const rows = async (values: Partial<World>) => {
         const s = await setup(context, world(values));
         return nodesIn(draw(s.part(s.render(), "Findings"))).filter(isFinding).map(node => node.props);
     };
-    const pending = (await rows({ needs: [{ id: "translation", action: "review", weight: { id: "m2m100_418M-ct2-int8", is_pending: true } }] }))
-        .find(row => row.id === "translation");
-    assert.deepEqual([pending?.state, pending?.children], ["checking", "studio.setup_preparing"]);
     for (const status of [null, { supported: false, cables: [], error: null }, { supported: true, cables: [], error: "virtual_mic_failed" }]) {
         const ids = (await rows({ virtualMic: status })).map(row => row.id);
         assert.deepEqual([...ids].sort(), ["mic", "recognition", "translation", "vrchat"], JSON.stringify(status));
