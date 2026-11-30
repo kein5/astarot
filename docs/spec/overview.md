@@ -62,7 +62,7 @@ flowchart LR
 
 ### Settings screen
 
-You choose a page in the rail on the left. Stop speech, Mute, the back button and, on every page but About, the note that the page's changes apply at once are always at the top. Every setting saves by itself (#1111).
+You choose a page in the rail on the left. Stop speech, Mute, the back button and, on every page but About, the note that the page's changes apply at once (or, while a change waits for a restart, that it does, #1533) are always at the top. Every setting saves by itself (#1111).
 
 An item that concerns several pages is placed on every page it concerns (VRC mic mute sync, the audio route, the TTS output destination). Changing it on any page changes the same setting, and settings search shows one result for each page.
 
@@ -157,7 +157,7 @@ flowchart LR
 
 ### 設定画面
 
-左のレールでページを選ぶ。上部に読み上げ停止、ミュート、戻るボタンと、About以外のページでは「このページの変更はすぐに反映されます」の注記が常にある。どの設定も自分で保存する（#1111）。
+左のレールでページを選ぶ。上部に読み上げ停止、ミュート、戻るボタンと、About以外のページでは「このページの変更はすぐに反映されます」の注記（再起動を待つ変更がある間はそのこと、#1533）が常にある。どの設定も自分で保存する（#1111）。
 
 複数のページに関係する項目は、関係するページすべてに置く（VRCマイクミュート同期、音声経路、読み上げの出力先）。どのページで変えても同じ設定を変え、設定検索ではページごとに結果が出る。
 
