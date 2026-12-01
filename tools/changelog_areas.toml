@@ -121,7 +121,7 @@ label = "dev"
 "native/browser-core-bridge/" = "integration"
 "native/" = "native"
 "config/pipewire/" = "audio"
-"packaging/" = "linux"
+"tools/appimage/" = "linux"
 "src-python/" = "backend"
 "integrations/" = "backend"
 # CI, builds and releases

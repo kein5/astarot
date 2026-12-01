@@ -113,12 +113,12 @@ def install_launchers(appdir):
     if not os.path.lexists(appdir / '.DirIcon'):
         (appdir / '.DirIcon').symlink_to('astarot.png')
     target = appdir / 'AppRun'
-    shutil.copyfile(ROOT / 'packaging/appimage/AppRun', target)
+    shutil.copyfile(ROOT / 'tools/appimage/AppRun', target)
     target.chmod(0o755)
     # First in the GUI's PATH: the URL opener starts it, and it gives the host's environment back
     # before it runs the host's xdg-open (#1016).
     opener = appdir / 'usr/bin/xdg-open'
-    shutil.copyfile(ROOT / 'packaging/appimage/xdg-open', opener)
+    shutil.copyfile(ROOT / 'tools/appimage/xdg-open', opener)
     opener.chmod(0o755)
 
 
@@ -242,7 +242,7 @@ def main():
     icon = appdir / 'usr/share/icons/hicolor/256x256/apps/astarot.png'
     icon.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / 'src-tauri/icons/128x128@2x.png', icon)
-    desktop = ROOT / 'packaging/appimage/astarot.desktop'
+    desktop = ROOT / 'tools/appimage/astarot.desktop'
     run(['desktop-file-validate', desktop])
     webkit_helpers(appdir)
     env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN='1', DEPLOY_GTK_VERSION='3',

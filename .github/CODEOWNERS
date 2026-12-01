@@ -46,7 +46,7 @@
 /src-tauri/tauri.conf.json @kein5
 /src-tauri/src/app_update.rs @kein5
 /src-tauri/nsis/ @kein5
-/packaging/ @kein5
+/tools/appimage/ @kein5
 /tools/build_linux.py @kein5
 /tools/build_appimage.py @kein5
 /tools/linux_package.py @kein5
