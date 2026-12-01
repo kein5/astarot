@@ -159,6 +159,10 @@ export function VrLanguageWindow({ onClose }: { onClose: () => void }) {
             if (busy) return;
             pickerSnapshot.current = currentPickerSnapshot;
             recoveringOwnChange.current = false;
+            // The languages the backend restored may leave the open list nothing to change: a third
+            // recipient under the list that adds one, or none left in the slot being changed. The
+            // window goes back to the main screen, which still says the change was refused (#1676).
+            if ((view.kind === 'target-add' && targets.length >= 3) || (view.kind === 'target-replace' && !targets[view.index])) setView({ kind: 'main' });
             return;
         }
         if (view.kind === 'main' || action.current || pickerSnapshot.current === currentPickerSnapshot) return;
@@ -228,9 +232,9 @@ export function VrLanguageWindow({ onClose }: { onClose: () => void }) {
             if (same(source, entry)) return;
             save(() => settings.setSelectedYourLanguages(entry), { returnToMain: true });
         } else if (!targets.some(other => same(other, entry))) {
-            if (view.kind === 'target-replace' && !targets[view.index]) return;
+            // An open list always has something to change: the main screen offers no list that adds a
+            // fourth recipient, and a list goes back to it when the recipients change under it.
             const next = view.kind === 'target-add' ? [...targets, entry] : targets.map((old, index) => index === view.index ? entry : old);
-            if (next.length > 3) return;
             save(() => settings.setTargetLanguagesInOrder(next), { returnToMain: true });
         }
     };

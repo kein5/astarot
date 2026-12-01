@@ -547,7 +547,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         {error && <p role="alert">{resolveErrorText(t, error, "user_model")}</p>}
         {/* In a row of its own, so the kit's Button keeps its width in the section's grid. */}
         {!catalog && <div className={styles.actions}>
-            <Button onClick={() => send("/get/data/model_download_catalog")}>{t("voice.retry")}</Button>
+            <Button onClick={() => send("/get/data/model_download_catalog")}>{t("model_downloads.reload_catalog")}</Button>
         </div>}
     </section>;
 };

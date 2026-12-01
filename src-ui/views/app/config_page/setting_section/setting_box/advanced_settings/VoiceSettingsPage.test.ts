@@ -38,7 +38,8 @@ function closeWithTest(context: TestContext, runtime: HookRuntime) {
     context.onTestFinished(() => { for (const page of opened) page.unmount(); });
 }
 
-async function voicePage(context: TestContext, given: Partial<Voice> = {}, options: { hints?: boolean; known?: string[] } = {}) {
+// inAppVoicevox: whether the package ships the VOICEVOX worker (offered by default).
+async function voicePage(context: TestContext, given: Partial<Voice> = {}, options: { hints?: boolean; known?: string[]; inAppVoicevox?: boolean } = {}) {
     const runtime = hooks(), sent: unknown[][] = [];
     // Every page of the test is closed before the stand-in window goes: the settings draft guards
     // leaving a page with edits through it.
@@ -75,7 +76,8 @@ async function voicePage(context: TestContext, given: Partial<Voice> = {}, optio
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: {} }) },
         "../../../../../../logics/common/languageNames.ts": languageNames,
         "./EngineCatalog": { EngineCatalog: "engine-catalog" }, "./catalogLayout": { useCatalogLayout: () => "list" },
-        "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core" }, "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES, AUDIO_QUERY_ENGINES: ["voicevox"],
+        "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => options.inAppVoicevox ?? true },
+        "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES, AUDIO_QUERY_ENGINES: ["voicevox"],
             validCoeiroinkOptions: (draft: Settings) => draft.coeiroink_speed !== "bad", validAudioQueryOptions: (draft: Settings) => draft.voicevox_speed !== "bad" },
         "../device/VoiceRouteSettings": { VoiceRouteSummary: "route-summary" },
         "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },
@@ -290,6 +292,17 @@ test("each language has its speech.cpp server and voice, and Japanese can come f
     assert.deepEqual(ofType(tree, "generation-options").map(node => node.props.role), ["multilingual"]);
     engine.setDraft((draft: Settings) => ({ ...draft, japanese_engine: "speechcpp" }));
     assert.deepEqual(ofType(v.draw(), "generation-options").map(node => node.props.role), ["japanese", "multilingual"]);
+});
+
+// Decision ★5 (a) of 2026-11-29: a package without the VOICEVOX worker (the Microsoft Store version
+// until its handling is decided) sets up nothing of in-app VOICEVOX, even for a choice saved where
+// the worker shipped.
+test("in-app VOICEVOX's setup is with the models of this PC only where the package ships the worker", async context => {
+    const settings = { ...saved, japanese_engine: "voicevox_core" };
+    const shipped = await voicePage(context, { settings });
+    assert.ok(find(shipped.open(), node => node.type === "in-app-voicevox-setup"));
+    const without = await voicePage(context, { settings }, { inAppVoicevox: false });
+    assert.equal(find(without.open(), node => node.type === "in-app-voicevox-setup"), null);
 });
 
 // #1266 (decided on 2026-11-27, ★17): the page follows the speech recognition page's order. The rows

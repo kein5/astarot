@@ -419,7 +419,7 @@ for (const language of ["en", "ja"]) {
             await i18n.init({ lng: language, resources: { [language]: { translation } } });
             const s = await loadBridgeRoutes(undefined, i18n);
             // The registry keeps each setting's atom, which the setting's hook writes.
-            const atom = settingAtom(s.stores.dynamicStoreRegistry, `Atom_${field}`);
+            const atom = settingAtom(s.stores.dynamicStoreAtoms, `Atom_${field}`);
             s.runtime.store.set(atom, { state: "pending", data: previous });
             s.receiveRoutes({ endpoint: `/set/data/${endpoint}`, status: 400,
                 result: { error_code: code, data: previous } });

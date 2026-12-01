@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { nextAction } from "./firstRunSetup.ts";
 import type { RunView, SetupStep } from "./firstRunSetup.ts";
 import { offerNext } from "./translationSetup.ts";
-import { ACTIVE, failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns, UNDER_WAY } from "./setupRuns.ts";
+import { ACTIVE, failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns, stoppedBeforeStart, UNDER_WAY } from "./setupRuns.ts";
 import type { ModelRun, SetupRun, SetupWork } from "./setupRuns.ts";
 import { startRequest } from "../voice/modelRestrictions.ts";
 import { weightRequest } from "../configs/ctranslate2License.ts";
@@ -61,11 +61,18 @@ export const useSetupRuns = () => {
         if (entry && job && ACTIVE.includes(job.phase) && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: entry.id, job_id: job.job_id });
         else set(previous => previous && { ...previous, phase: "failed", failure: "stopped" });
     };
-    // Stop holds the runs still queued: "Try again" continues with them.
+    // Stop holds the runs still queued: "Try again" continues with them. Pressed after one run ended
+    // and before the effect above starts the next, it finds none running: it holds the one that
+    // effect would start, which then starts nothing (#1676).
     const stop = (downloads: Downloads, view: RunView) => {
         if (run?.phase === "running") stopRecognition(run, downloads, view);
         else if (translationRun?.phase === "running") stopModel(downloads, translationRun, setTranslationRun);
         else if (speechRun?.phase === "running") stopModel(downloads, speechRun, setSpeechRun);
+        else {
+            const next = runToStart({ recognition: run, translation: translationRun, speech: speechRun });
+            if (next === "translation") setTranslationRun(stoppedBeforeStart);
+            else if (next === "speech") setSpeechRun(stoppedBeforeStart);
+        }
     };
     return { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun, underWay, failed, running, begin, retry, stop };
 };
@@ -97,6 +104,9 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
     // A refused request (consent, catalog changed, busy, a server running) stops the run with its reason.
     const downloadError = useRunError(run?.id, running, downloads.error);
     const realtimeError = useRunError(run?.id, running && run.sentServer, realtime.error);
+    // The bundled server's request waits for the realtime settings: their arrival runs the effect
+    // again, so a run that reached the server step first sends it then (#1648).
+    const hasSettings = realtime.settings !== null;
     useEffect(() => {
         if (!running) { sent.current.clear(); return; }
         const failAt = (code: string) => setRun(previous => failedAt(previous, view, code));
@@ -128,7 +138,7 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
         } else if (action.kind === "engine") {
             Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
         }
-    }, [running, key, downloadError, realtimeError]);
+    }, [running, key, downloadError, realtimeError, hasSettings]);
 };
 
 // Sends a one-model run's next request, once each, and records how it ends (#936, #955).
