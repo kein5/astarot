@@ -138,10 +138,10 @@ fn a_new_destination_gets_every_value_again() {
     run.ui.stop();
 }
 
-// A change the handler could not make keeps the destination, and what the link sent there stays
-// sent: nothing goes again, and a reset still due would still go.
+// A change the handler could not make, or one to the same address and port, keeps the destination,
+// and what the link sent there stays sent: nothing goes again, and a reset still due would still go.
 #[test]
-fn a_destination_change_that_failed_sends_nothing_again() {
+fn a_destination_change_that_failed_or_kept_the_destination_sends_nothing_again() {
     let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
     let ui = &run.ui;
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 3);
@@ -149,6 +149,11 @@ fn a_destination_change_that_failed_sends_nothing_again() {
     run.opened.last().receive_fails.store(true, Ordering::SeqCst);
     assert_eq!(error_code(&ui.request("/set/data/osc_ip_address", Some(json!("127.0.0.1")))), "VALIDATION_CANNOT_SET_IP");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), Vec::new());
+    // The same port again is the same destination: nothing goes again either.
+    let port = run.vrchat.local_addr().unwrap().port();
+    run.opened.last().receive_fails.store(false, Ordering::SeqCst);
+    assert_eq!(ui.ok("/set/data/osc_port", Some(json!(port))), port);
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), Vec::new(), "the same port again");
     run.ui.stop();
 }
 
