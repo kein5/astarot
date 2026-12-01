@@ -181,6 +181,30 @@ test("a press not answered in time says so, and only while it still waits", asyn
     assert.deepEqual([use().audition.phase, use().audition.error], ["playing", null]);
 });
 
+// A press whose wait ran out is idle; the user presses again. The first press's late refusal is not
+// the second's.
+test("a late refusal ends only its own press, not one made after its wait ran out", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), replies: ((reply: unknown) => void)[] = [];
+    const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
+        "../common/ipcClient.ts": { requestCommand: () => new Promise(resolve => { replies.push(resolve); }) },
+        "./voiceAudition.ts": shapes,
+    });
+    context.onTestFinished(() => runtime.unmount());
+    const use = () => runtime.render(useVoiceAudition);
+    const refusal = (code: string) => replyOf("/run/start_voice_audition", { status: 409, result: { error_code: code } });
+    const first = use().start("japanese");
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_unconfirmed"]);
+    const second = use().start("multilingual");
+    replies[0](refusal("voice_audition_busy"));
+    assert.equal(await first, true);
+    assert.deepEqual([use().audition.phase, use().audition.profile, use().audition.error], ["pending", "multilingual", null]);
+    replies[1](refusal("voice_audition_monitor_off"));
+    await second;
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_monitor_off"], "its own refusal ends it");
+});
+
 test("a refusal without a code of its own gets the general one, and only a press that waits takes it", async context => {
     const use = await hook(context);
     await use().start("japanese");

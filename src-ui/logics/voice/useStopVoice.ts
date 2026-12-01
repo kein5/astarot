@@ -37,6 +37,10 @@ export const press = async () => {
     setTimeout(() => { if (stopVoice.get("stop") === pressed) failed(); }, STOP_ANSWER_MS);
     const reply = await requestCommand(STOP, undefined, SAYS_REFUSAL);
     const refusal = refusalOf(reply), sent = wasSent(reply);
+    // A reply that comes after its wait ran out and the stop was pressed again is the earlier
+    // press's: the press in flight says what came of it, so the earlier one changes nothing and
+    // says nothing.
+    if (stopVoice.get("stop").press !== pressed.press) return sent;
     if (refusal) {
         const code = refusal.code || "voice_request_failed";
         updateVoiceError(code);
