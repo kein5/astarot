@@ -34,6 +34,9 @@ export const fail = (code: string | null | undefined) => {
     transcriptionCatalog.set("error", code || "transcription_catalog_failed");
     transcriptionCatalog.set("pending", null);
 };
+// A reading of the entries that failed: it is said, and a change that waits for its answer (a newer
+// one than the change the reading came after, say) waits on, one change at a time.
+const failRead = (code: string | null | undefined) => transcriptionCatalog.set("error", code || "transcription_catalog_failed");
 const reset = () => transcriptionCatalog.reset();
 const CATALOG = "/get/data/transcription_catalog";
 // One change at a time: the buttons wait for the answer. The page says a refusal of any of these
@@ -46,11 +49,12 @@ export const send = async (endpoint: string, data?: { readonly id?: unknown; rea
     }
     const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
     const refusal = refusalOf(reply);
+    const failed = change ? fail : failRead;
     if (refusal) {
-        fail(refusal.code);
+        failed(refusal.code);
         // A change that failed in the core may have been made in part: the entries are read again.
         if (change && refusal.status === 500) void send(CATALOG);
-    } else if (!wasSent(reply)) fail("backend_unavailable");
+    } else if (!wasSent(reply)) failed("backend_unavailable");
 };
 // The core has started: the entries are asked for again.
 const ready = () => {

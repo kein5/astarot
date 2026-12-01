@@ -32,6 +32,9 @@ export const fail = (code: string | null | undefined) => {
     translationCatalog.set("error", code || "translation_catalog_failed");
     translationCatalog.set("pending", null);
 };
+// A reading of the catalog that failed: it is said, and a change that waits for its answer (a newer
+// one than the change the reading came after, say) waits on, one change at a time.
+const failRead = (code: string | null | undefined) => translationCatalog.set("error", code || "translation_catalog_failed");
 const reset = () => translationCatalog.reset();
 const CATALOG = "/get/data/translation_catalog";
 // One change at a time: the buttons wait for the answer. The catalog says a refusal of any of its
@@ -46,14 +49,15 @@ export const send = async (endpoint: string, data?: TranslationCatalogRequestDat
     }
     const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
     const refusal = refusalOf(reply);
+    const failed = change ? fail : failRead;
     if (refusal) {
-        fail(refusal.code);
+        failed(refusal.code);
         // A change that failed in the core may have been made in part: the catalog is read again.
         if (change && refusal.status === 500) void send(CATALOG);
     } else if (!wasSent(reply)) {
-        // A reading that did not go out is the catalog's own, not a group's.
-        if (!change) translationCatalog.set("changedGroup", null);
-        fail("backend_unavailable");
+        // A reading that did not go out is the catalog's own, not a group's, unless a change waits.
+        if (!change && !translationCatalog.get("pending")) translationCatalog.set("changedGroup", null);
+        failed("backend_unavailable");
     }
 };
 // The core has started: the catalog is asked for again.

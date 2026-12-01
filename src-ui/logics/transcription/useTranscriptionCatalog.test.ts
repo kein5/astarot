@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
+import { flush } from "../test/bridgeHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
 import * as shapes from "./transcriptionCatalog.ts";
 import { replyOf } from "../test/featureAnswers.ts";
@@ -62,6 +63,33 @@ test("a refusal from the core says why; a change it failed reads the entries aga
     assert.deepEqual(s.sent.map(([endpoint]) => endpoint).slice(1),
         ["/run/use_transcription_catalog_entry", "/get/data/transcription_catalog"]);
     assert.equal(s.catalog().error, "transcription_catalog_failed");
+});
+
+// A reading the core refuses, such as the one after a change it failed (500), says why, and a newer
+// change that waits for its answer waits on: one change at a time.
+test("a refused reading says why and leaves a newer change waiting for its own answer", async context => {
+    const runtime = hooks(), waiting = new Map<string, ((answer: FeatureAnswer) => void)[]>();
+    const { useTranscriptionCatalog } = await loadModule<typeof import("./useTranscriptionCatalog.ts")>(new URL("./useTranscriptionCatalog.ts", import.meta.url), runtime, {
+        "../common/ipcClient.ts": { requestCommand: (endpoint: string) => new Promise(resolve => {
+            waiting.set(endpoint, [...waiting.get(endpoint) ?? [], answer => { resolve(replyOf(endpoint, answer)); }]);
+        }) },
+        "./transcriptionCatalog.ts": shapes,
+    });
+    context.onTestFinished(() => runtime.unmount());
+    const use = () => runtime.render(useTranscriptionCatalog);
+    // The core's answer to the oldest request of the endpoint still waiting.
+    const answer = (endpoint: string, given: FeatureAnswer) => waiting.get(endpoint)?.shift()?.(given);
+    const failed = use().send("/run/use_transcription_catalog_entry", { id: "user:1" });
+    answer("/run/use_transcription_catalog_entry", { status: 500, result: "Internal error" });
+    await failed;
+    const registering = use().send("/run/register_transcription_catalog_entry", { name: "Home" });
+    const pending = { endpoint: "/run/register_transcription_catalog_entry", id: null };
+    answer("/get/data/transcription_catalog", { status: 423, result: { error_code: "transcription_catalog_busy" } });
+    await flush();
+    assert.deepEqual([use().pending, use().error], [pending, "transcription_catalog_busy"]);
+    answer("/run/register_transcription_catalog_entry", { status: 400, result: { error_code: "transcription_catalog_url_invalid" } });
+    await registering;
+    assert.deepEqual([use().pending, use().error], [null, "transcription_catalog_url_invalid"], "its own answer ends it");
 });
 
 test("a refused or unsent change says why, and the buttons work again", async () => {
