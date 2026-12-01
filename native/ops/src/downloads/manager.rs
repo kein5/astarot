@@ -130,6 +130,24 @@ impl State {
 }
 
 /// `str(time.monotonic_ns())`: distinct for every answer of one process.
+/// The characters of a VOICEVOX voice model as the catalog lists them: name, credit, terms page,
+/// restrictions and styles.
+fn voicevox_voices(pack: &catalog::voicevox::VoicePack) -> Vec<Json> {
+    pack.characters
+        .iter()
+        .map(|character| {
+            Object::new()
+                .with("speaker_uuid", character.speaker_uuid)
+                .with("name", character.name)
+                .with("credit", character.credit)
+                .with("terms", character.terms)
+                .with("restrictions", character.restrictions.iter().map(|kind| Json::from(*kind)).collect::<Vec<_>>())
+                .with("styles", character.styles.iter().map(|style| Object::new().with("id", u64::from(style.id)).with("name", style.name).into()).collect::<Vec<Json>>())
+                .into()
+        })
+        .collect()
+}
+
 fn observation_id() -> String {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_nanos().to_string()
@@ -235,7 +253,8 @@ impl Downloads {
     }
 
     /// What the backend answers for the catalog: every entry with its size, destination,
-    /// source pages and guidance.
+    /// source pages and guidance, and the kinds of model with what the app does with each
+    /// ([`kinds`]).
     pub fn catalog(&self) -> Json {
         let models = self
             .inner
@@ -245,6 +264,18 @@ impl Downloads {
                 let Json::Object(mut row) = Json::from_serialize(m) else { unreachable!("a model serializes as an object") };
                 row.insert("total_bytes", m.total_bytes());
                 row.insert("destination", self.destination(m).to_string_lossy().into_owned());
+                // A VOICEVOX voice model: its GitHub release, and the characters in it (ADR-019).
+                if let Some(pack) = (m.target == catalog::VOICEVOX_TARGET).then(|| catalog::voicevox::find_pack(&m.id)).flatten() {
+                    let release = format!("https://github.com/{}/releases/tag/{}", m.repo, pack.release);
+                    row.insert("source", release.clone());
+                    row.insert("sources", vec![Json::from(release)]);
+                    row.insert("guidance", model_guidance(&m.id));
+                    row.insert("speech", speech_model(&m.id));
+                    row.insert("profile", model_profile(&m.id));
+                    row.insert("restrictions", m.restrictions().into_iter().map(Json::from).collect::<Vec<_>>());
+                    row.insert("voices", voicevox_voices(pack));
+                    return Json::Object(row);
+                }
                 row.insert("source", format!("https://huggingface.co/{}/tree/{}", m.repo, m.revision));
                 row.insert("guidance", model_guidance(&m.id));
                 row.insert("speech", speech_model(&m.id));
@@ -265,7 +296,7 @@ impl Downloads {
                 Json::Object(row)
             })
             .collect::<Vec<_>>();
-        Object::new().with("catalog_version", CATALOG_VERSION).with("models", models).into()
+        Object::new().with("catalog_version", CATALOG_VERSION).with("models", models).with("kinds", kinds()).into()
     }
 
     /// `{observation_id, jobs: {id: {job_id, phase, received_bytes, total_bytes, paths, error_code}},
@@ -762,6 +793,18 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+/// The kinds of model as the catalog's answer sends them (`catalog::KINDS`, #1579):
+/// `{id, speech, user_files: [{role, suffix}], pathless}`, in the targets' order.
+fn kinds() -> Vec<Json> {
+    catalog::KINDS
+        .iter()
+        .map(|kind| {
+            let files: Vec<Json> = kind.user_files.iter().map(|(role, suffix)| Object::new().with("role", *role).with("suffix", *suffix).into()).collect();
+            Object::new().with("id", kind.id).with("speech", kind.speech).with("user_files", files).with("pathless", kind.pathless).into()
+        })
+        .collect()
 }
 
 /// The restrictions a start request acknowledges: a list of distinct known kinds, or `None`.

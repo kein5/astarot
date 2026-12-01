@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test, vi } from "vitest";
-import { hooks, loadModule, windowState } from "../../../test/hookHarness.ts";
+import { hooks, loadModule, unchecked, windowState } from "../../../test/hookHarness.ts";
 import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
 import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
+import type { IpcReply } from "../../../common/inFlightRequests.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
 type Handler = (event: { payload: unknown }) => void;
@@ -42,6 +43,8 @@ interface StubState {
     registerGate?: unknown;
     unregisterGate?: unknown;
     listenGate?: Promise<unknown> | null;
+    // The core's answer to a key write: true (or none) for one it took, false for one that could not
+    // be sent, or how the request ended (IpcReply).
     writeGate?: unknown;
     bind?: (args: unknown) => unknown;
     minimized?: boolean;
@@ -124,7 +127,7 @@ async function setup() {
             if (state.platformFails) throw "platform_unknown";
             return state.platformGate ?? "wayland";
         }
-        if (command === "portal_shortcuts_bind") return state.bind?.(args) ?? {};
+        if (command === "portal_shortcuts_bind") return state.bind ? state.bind(args) : {};
         if (command === "quick_chat_show") {
             if (state.showFails) throw "show_failed";
             state.actions.push("quick-chat");
@@ -159,17 +162,21 @@ async function setup() {
             useStore_Hotkeys: () => ({ currentHotkeys: { data: state.hotkeys },
                 updateHotkeys: (value: Record<string, string[] | null>) => { state.hotkeys = value; },
                 pendingHotkeys: () => { state.events.push("pending"); } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, hotkeys: Record<string, string[] | null>) => {
-            state.events.push(endpoint);
-            if (hotkeys === undefined) return true;
-            state.writes.push([endpoint, hotkeys]);
-            return state.writeGate ?? true;
-        } }) },
+        "../../../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string) => { state.events.push(endpoint); return true; },
+            requestCommand: async (endpoint: string, hotkeys: Record<string, string[] | null>): Promise<IpcReply> => {
+                state.events.push(endpoint);
+                state.writes.push([endpoint, hotkeys]);
+                const answer = await state.writeGate;
+                if (answer === undefined || answer === true) return { ok: true, endpoint, status: 200, result: hotkeys };
+                return answer === false ? { ok: false, reason: "not_sent" } : unchecked<IpcReply>(answer);
+            },
+        },
         "@logics_common": { useNotificationStatus: () => ({
             showNotification_SaveSuccess: () => { state.events.push("saved"); }, closeNotification: () => { state.events.push("notification closed"); },
             showNotification_Error: (...args: unknown[]) => state.notices.push(args), showNotification_Warning: (...args: unknown[]) => state.warnings.push(args) }) },
-        "@logics_main": { useMainFunction: () => ({ toggleTranslation: () => state.actions.push("translation"),
-            toggleTranscriptionSend: () => state.actions.push("send"), toggleTranscriptionReceive: () => state.actions.push("receive") }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { translation: { toggle: () => state.actions.push("translation") },
+            transcription_send: { toggle: () => state.actions.push("send") }, transcription_receive: { toggle: () => state.actions.push("receive") } } }) },
         "@tauri-apps/plugin-global-shortcut": {
             register: async (key: string, callback: (event: { state: string }) => unknown) => {
                 state.plugin.push(`register ${key}`);
@@ -1167,6 +1174,55 @@ test("keys other applications hold at launch are told with their actions, and th
     assert.deepEqual([...state.registered.keys()], ["Control+Enter"]);
 });
 
+test("the Talk AI keys and an action this copy does not know are named in the launch notices", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    // An action saved by a newer version is kept, and named as it is saved.
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"], future_action: ["Ctrl", "8"] };
+    state.refused = ["Control+5", "Control+6", "Control+7", "Control+8"];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.notices.map(([text]) => text), [
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_stop.label, hotkey=Ctrl + 5)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_interrupt.label, hotkey=Ctrl + 6)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_end_turn.label, hotkey=Ctrl + 7)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=future_action, hotkey=Ctrl + 8)",
+    ]);
+    // Each label the notices name is in the locales.
+    for (const id of ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]) {
+        assert.equal(typeof localeAt(english, `config_page.hotkeys.${id}.label`), "string", id);
+    }
+});
+
+test("outside Wayland a new key is tried with the plugin first; a key another application holds is refused and not saved", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    state.hotkeys = { open_quick_chat: ["Ctrl", "Q"], toggle_translation: null, toggle_tts: null };
+    const hook = await subject.load();
+    assert.equal(await hook.setHotkeys({ toggle_translation: ["Ctrl", "T"] }), true);
+    assert.deepEqual(state.plugin, ["register Control+T", "unregister Control+T"]);
+    assert.deepEqual(state.writes, [["/set/data/hotkeys", { toggle_translation: ["Ctrl", "T"] }]]);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    state.refused = ["Control+3"];
+    assert.equal(await hook.setHotkeys({ toggle_tts: ["Ctrl", "3"] }), false);
+    assert.deepEqual(state.notices, [[
+        "config_page.hotkeys.error_in_use(action_name=config_page.hotkeys.toggle_voice_switch.label(name=main_page.tts), hotkey=Ctrl + 3)"]]);
+    assert.equal(warned.mock.calls[0]?.[0], "Hotkey registration test failed:");
+    assert.equal(state.writes.length, 1, "the refused key is not saved");
+});
+
+test("a bind the desktop answers with nothing tells nothing, and the keys work", async () => {
+    const subject = await setup(), { state } = subject;
+    state.bind = () => null;
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.notices, []);
+    subject.press("open_quick_chat");
+    await flush();
+    assert.ok(state.actions.includes("quick-chat"));
+});
+
 test("a key refused after the registration was dropped is not told", async () => {
     const subject = await setup(), gate = deferred(), { state } = subject;
     state.platformGate = "native";
@@ -1348,11 +1404,11 @@ test("a key is written after the hotkeys are marked pending and the last notice 
 });
 
 for (const [write, answer, saved] of [
-    ["sent with no reply of its own", true, true],
-    ["that could not be sent", false, false],
-    ["answered with status 200", { endpoint: "/set/data/hotkeys", status: 200, result: { toggle_translation: ["Ctrl", "T"] } }, true],
-    ["answered with status 400", { endpoint: "/set/data/hotkeys", status: 400, result: "invalid" }, false],
-] satisfies [string, unknown, boolean][]) {
+    ["that could not be sent", { ok: false, reason: "not_sent" }, false],
+    ["whose answer did not come in time", { ok: false, reason: "unconfirmed" }, false],
+    ["answered with status 200", { ok: true, endpoint: "/set/data/hotkeys", status: 200, result: { toggle_translation: ["Ctrl", "T"] } }, true],
+    ["answered with status 400", { ok: false, reason: "refused", endpoint: "/set/data/hotkeys", status: 400, result: "invalid" }, false],
+] satisfies [string, IpcReply, boolean][]) {
     test(`a key write ${write} is ${saved ? "" : "not "}taken as saved`, async () => {
         const subject = await setup(), { state } = subject;
         state.hotkeys = { toggle_translation: null };

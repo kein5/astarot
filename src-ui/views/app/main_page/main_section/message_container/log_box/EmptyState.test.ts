@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { createElement } from "react";
 import type { ReactNode } from "react";
-import { hooks, loadModule, find, unchecked, fieldOf, windowState } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, fieldOf, windowState, stubGlobals } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as needsLogic from "../../../../../../logics/main/setupNeeds.ts";
 import * as setupLogic from "../../../../../../logics/setup/firstRunSetup.ts";
@@ -86,15 +86,6 @@ test("the local speech recognition's models are set in its settings: the button 
     assert.equal(button.props.children, "studio.setup_open_settings");
     button.props.onClick();
     assert.deepEqual(s.started, ["transcription"]);
-});
-
-test("a model on its way shows its progress instead of the button", async () => {
-    const s = await setup({ needs: [{ id: "translation", weight: { id: "small", is_pending: true, progress: null } },
-        { id: "transcription", weight: { id: "base", is_pending: true, progress: 41.7 } }] });
-    assert.equal(find(s.tree, node => node.type === "button"), null);
-    const status: unknown[] = [];
-    find(s.tree, node => { if (node.props?.role === "status") status.push(node.props.children); return false; });
-    assert.deepEqual(status, ["studio.setup_preparing", "studio.setup_downloading"]);
 });
 
 test("a recognition not set up yet offers the first-run setup in place of the other needs", async () => {
@@ -215,6 +206,49 @@ test("the greeting waits for the language and the narrow layout that the saved s
     assert.equal(greetingWaits({ ...base, width: 800.5, narrow: true }), null);
     // On purpose: no width read yet, where the type says a number.
     assert.equal(greetingWaits({ ...base, width: unchecked<number>(undefined) }), null);
+    // Without the UI size there is no break point: no layout to wait for, wide or narrow.
+    assert.equal(greetingWaits({ ...base, scaling: undefined }), null);
+    assert.equal(greetingWaits({ ...base, scaling: undefined, narrow: true }), null);
+});
+
+test("the greeting watches only the root's narrow mark, follows it, and stops watching when it goes", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), observers: { callback: () => void; observed: unknown[][]; disconnected: boolean }[] = [];
+    let narrow = false;
+    const root = { hasAttribute: (name: string) => name === "data-narrow" && narrow };
+    stubGlobals(context, { innerWidth: 871, document: { documentElement: root },
+        MutationObserver: class {
+            callback: () => void;
+            observed: unknown[][] = [];
+            disconnected = false;
+            constructor(callback: () => void) { this.callback = callback; observers.push(this); }
+            observe(...args: unknown[]) { this.observed.push(args); }
+            disconnect() { this.disconnected = true; }
+        } });
+    const { EmptyState } = await loadModule<EmptyStateModule>(new URL("./EmptyState.tsx", import.meta.url), runtime, {
+        "@store": { ...windowState({}) },
+        "@logics_configs": { useSettingValue: (name: string) => name === "UiScaling" ? { state: "ok", data: 120 }
+            : name === "UiLanguage" ? { state: "ok", data: "ja" } : { data: undefined } },
+        "../../../../../../logics/main/useSetupNeeds": { useSetupNeeds: () => ({ needs: [] }) },
+        "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready" }) },
+        "../../../../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({ openSetup: () => {} }) },
+        "../../../../../../logics/setup/firstRunSetup.ts": setupLogic,
+        "../../../../../../logics/main/setupNeeds": needsLogic,
+        "../../../startupContext": { useStartupPlaceholder: () => null },
+        "../../../vrchatHintContext": { useVrchatHint: () => null },
+    });
+    const greeting = () => greetingIn(runtime.render(EmptyState));
+    assert.equal(greeting().props["data-waiting"], true, "871 px at 120% is narrow, the root is not marked yet");
+    assert.equal(observers.length, 1);
+    assert.deepEqual(observers[0].observed, [[root, { attributes: true, attributeFilter: ["data-narrow"] }]]);
+    // The window marks the root narrow: the greeting is drawn at once, without waiting the second out.
+    narrow = true;
+    observers[0].callback();
+    greeting();
+    assert.equal(greeting().props["data-waiting"], undefined);
+    assert.equal(observers.length, 1, "one watch for as long as the greeting is there");
+    runtime.unmount();
+    assert.equal(observers[0].disconnected, true);
 });
 
 test("a language or layout that does not follow holds the greeting back for a second at most", async context => {

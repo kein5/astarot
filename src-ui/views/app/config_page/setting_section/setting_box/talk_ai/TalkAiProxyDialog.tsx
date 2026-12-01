@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useI18n } from "@useI18n";
 import { useTalkAi } from "@logics_configs";
+import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { useTalkAiProxy } from "../../../../../../logics/talk_ai/useTalkAiProxy.ts";
 import { NOTICE_VERSION, readOptions } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
 import type { ProxyReadiness } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
-import * as dialogStyles from "../_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
 import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
 import * as styles from "./TalkAi.css.ts";
@@ -33,7 +34,7 @@ export const TalkAiProxyDialog = ({ readiness, onClose }: { readiness: ProxyRead
         close();
         onClose();
         if (firstRun) {
-            const acknowledged = await setTalkAiProxyNoticeAck(NOTICE_VERSION);
+            const acknowledged = await setTalkAiProxyNoticeAck(NOTICE_VERSION, AWAIT_ANSWER);
             if (typeof acknowledged === "object" && acknowledged !== null && "status" in acknowledged && acknowledged.status !== 200) return;
         }
         void start(readiness);

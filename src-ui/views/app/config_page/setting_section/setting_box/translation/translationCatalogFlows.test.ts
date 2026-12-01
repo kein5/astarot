@@ -355,14 +355,41 @@ test("the catalog hook makes one change at a time, keeps the answer and the code
         "a second change waits for the first one's answer");
     const answered = catalogWith();
     use().acknowledge(answered);
-    assert.equal(use().catalog, answered);
+    assert.deepEqual(use().catalog, answered);
     assert.deepEqual([use().pending, use().error], [null, null]);
     await use().send(REGISTER, { group: "api" });
     use().fail("translation_catalog_url_invalid");
     assert.deepEqual([use().pending, use().error], [null, "translation_catalog_url_invalid"]);
+    use().updateCatalog({ engine: [], api: [] });
+    const normalized = { engine: [], api: [], runtimes: [], protocols: [] };
+    assert.deepEqual(use().catalog, normalized);
     // An answer without the two groups is not a catalog.
     use().updateCatalog(unchecked<TranslationCatalog>({ engine: [] }));
-    assert.equal(use().catalog, answered);
+    assert.deepEqual(use().catalog, normalized);
+});
+
+test("a change or a read that cannot be sent says the core is not there; only a change's refusal is its group's", async () => {
+    const runtime = hooks();
+    let answer = false;
+    const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
+        new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
+    const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
+        new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
+            "./translationCatalogState.ts": state, "../common/ipcClient.ts": { sendCommand: async () => answer },
+        });
+    const use = () => runtime.render(module.useTranslationCatalog);
+    await use().send(REGISTER, { group: "api" });
+    assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "backend_unavailable", "api"]);
+    // The catalog's own reading is no group's: the page says it at the top.
+    await use().send("/get/data/translation_catalog");
+    assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "backend_unavailable", null]);
+    // A refusal the core gave no code for gets the general one.
+    answer = true;
+    for (const code of [null, ""]) {
+        await use().send("/run/use_translation_catalog_entry", { id: "tr-1", group: "engine" });
+        use().fail(code);
+        assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_failed", "engine"], String(code));
+    }
 });
 
 test("an entry added, used or removed makes the page read the translation settings it may have changed", async () => {
@@ -504,4 +531,81 @@ test("the API form's protocol list and a card's confirmation work side by side",
     assert.deepEqual(sentTo("/run/remove_translation_catalog_entry").at(-1), { id: "tr-1" });
     hook.pending = { endpoint: "/run/remove_translation_catalog_entry", id: "tr-1", group: "api" };
     assert.deepEqual([protocol().props.value, protocol().props.disabled], ["other_kind", true], "the list waits while the removal is sent");
+});
+
+// The part of the page one group is drawn in, with what it says above its entries.
+const part = (tree: TreeNode, id: "engine" | "api") =>
+    findIn(tree, node => node.type === "section" && node.props["aria-label"] === `translation_catalog.group.${id}`, `the ${id} part`);
+
+// A refusal is said in the group whose change was refused (#1266): the core answered the last change.
+test("a refused change is said in the part of the group it was made in", async context => {
+    reset(catalogWith());
+    hook.error = "translation_catalog_url_invalid";
+    hook.errorGroup = "api";
+    let { tree } = await section(context);
+    assert.deepEqual(alerts(part(tree, "engine")), []);
+    const said = alerts(part(tree, "api"));
+    assert.equal(said.length, 1);
+    assert.ok(said[0].startsWith("translation_catalog.errors.translation_catalog_url_invalid"), said[0]);
+    hook.errorGroup = "engine";
+    ({ tree } = await section(context));
+    assert.deepEqual([alerts(part(tree, "engine")), alerts(part(tree, "api"))], [said, []]);
+});
+
+test("until the catalog comes each group says it is loading and offers nothing to add", async context => {
+    reset(catalogWith());
+    hook.catalog = null;
+    const { tree } = await section(context);
+    for (const id of ["engine", "api"] as const) {
+        const shown = part(tree, id);
+        assert.ok(find(shown, node => node.type === "p" && node.props.children === "translation_catalog.loading"), id);
+        assert.equal(find(shown, node => componentName(node) === "CatalogGroup"), null, id);
+    }
+    assert.deepEqual(sent, [], "the page asks for the catalog, not a group");
+});
+
+// Which translation LLMs can run follows the llama.cpp server builds set up on the PC (ADR-015).
+test("setting up a llama.cpp server reads the catalog again", async context => {
+    reset(catalogWith([], [], ["onnx", "llamacpp"]));
+    const { group } = await section(context);
+    const runtimes = findIn(group("engine"), node => node.type === "llama-runtimes", "the llama.cpp servers");
+    assert.deepEqual(sent, []);
+    runtimes.props.onInstalled();
+    assert.deepEqual(sent, [["/get/data/translation_catalog", undefined]]);
+});
+
+test("an added model that cannot be used says why, worded for a translation LLM's file", async context => {
+    const folder: EngineItem = { id: "tr-1", weight: "user:tr-1", origin: "user", name: "My NLLB", runtime: "onnx",
+        folder: "C:\\Models\\nllb", languages: [], available: false, in_use: false };
+    // llama.cpp's server is ready, but the file is not one it can translate with.
+    const file: EngineItem = { id: "tr-2", weight: "user:tr-2", origin: "user", name: "TranslateGemma 4B", runtime: "llamacpp",
+        file: "C:\\Models\\translategemma.gguf", device: "auto", languages: [], available: false, server_ready: true, in_use: false };
+    reset(catalogWith([folder, file], [], ["onnx", "llamacpp"]));
+    for (const [id, help] of [["tr-1", "translation_catalog.state_help.unavailable"], ["tr-2", "translation_catalog.state_help.unavailable_llamacpp"]]) {
+        const drawn = (await card(context, "engine", id))();
+        assert.equal(drawn.props["data-status"], "unavailable", id);
+        assert.deepEqual(alerts(drawn), [help], id);
+        assert.equal(button(drawn, "translation_catalog.use.engine").props.disabled, true, id);
+    }
+});
+
+// Enter in a field adds, as a form would; elsewhere in the form it is the control's own key.
+test("Enter adds only from a field of the form, and not while a change is on its way", async context => {
+    reset(catalogWith());
+    const draw = await form(context, "engine");
+    type(draw(), "translation_catalog.field.name", "My NLLB");
+    type(draw(), "translation_catalog.field.folder", "C:\\Models\\nllb");
+    let prevented = 0;
+    const key = (name: string, tagName: string) => findIn(draw(), node => node.props?.role === "group").props.onKeyDown(
+        { key: name, target: { tagName }, preventDefault: () => { prevented += 1; } });
+    key("Enter", "SELECT");
+    key("Enter", "BUTTON");
+    key("a", "INPUT");
+    assert.deepEqual([sentTo(REGISTER), prevented], [[], 0]);
+    hook.pending = { endpoint: "/run/use_translation_catalog_entry", id: "tr-1", group: "engine" };
+    key("Enter", "INPUT");
+    assert.deepEqual([sentTo(REGISTER), prevented], [[], 1], "the key is taken, and nothing is sent");
+    hook.pending = null;
+    key("Enter", "INPUT");
+    assert.equal(sentTo(REGISTER).length, 1);
 });

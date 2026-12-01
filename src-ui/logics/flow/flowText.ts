@@ -128,7 +128,7 @@ export const timelineRows = (trace: Trace | null | undefined, t: Translate): Tim
 // so an emoji at the limit is never cut in half. The native side refuses control characters in
 // the strip, and a line break from speech or a pasted message would take the whole snapshot with
 // it, so each run of them becomes one space. A lone surrogate is dropped: it cannot be sent.
-export const oneLine = (text: string, limit: number): string => [...String(text ?? "").replace(/\p{Cc}+/gu, " ").trim()]
+export const oneLine = (text: string, limit: number): string => [...text.replace(/\p{Cc}+/gu, " ").trim()]
     .filter(char => char.length > 1 || char < "\uD800" || char > "\uDFFF")
     .slice(0, limit).join("");
 

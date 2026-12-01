@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { useTalkAi, useSaveButtonLogic } from "@logics_configs";
-import type { WriteOptions } from "@useStdoutToPython";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import { useTalkAiProxy } from "../../../../../../logics/talk_ai/useTalkAiProxy.ts";
 import { errorKeys, isActive } from "../../../../../../logics/talk_ai/talkAi.ts";

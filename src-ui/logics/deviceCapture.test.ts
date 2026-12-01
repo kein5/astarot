@@ -43,7 +43,7 @@ for (const source of ["mic", "speaker"]) test(`${source}: terminal device error 
     const s = await loadBridgeRoutes(async subject => {
         const volume = await loadModule(new URL("./common/useVolume.ts", import.meta.url), subject.runtime, {
             "@store": subject.stores, jotai: subject.jotai,
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: () => {} }) },
+            "./ipcClient.ts": { sendCommand: () => {} },
             "./meterValue.ts": meterValue,
         });
         return volume;

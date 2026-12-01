@@ -33,16 +33,22 @@ export const SETTINGS_PAGES = Object.freeze([
     { id: "transcription", group: "conversation", always: false },
     { id: "vrchat", group: "conversation", always: false },
     { id: "vr", group: "conversation", always: false },
-    // The features that speak, change the voice or read the chatbox, the phrases saved to send with
-    // one key (#445), and Talk AI, which listens, answers by voice and can be shown the screen (#388).
+    // Talk AI, a conversation of its own by voice with an AI, which can be shown the screen (#388).
+    // It was shown whatever the presets while it was an experimental feature the user turned on; it
+    // graduated with no switch, and stays shown so that nobody who used it loses its page. It ends
+    // the conversation's group: in "Voice and reading" it was alone there whenever the presets hid
+    // the pages that speak, change the voice and read the chatbox (#1539, U-26).
+    { id: "talk_ai", group: "conversation", always: true },
+    // The phrases saved to send with one key (#445), a page the user added by turning its
+    // experimental feature on: shown whatever the presets. They follow Talk AI at the end of the
+    // conversation's group, as they are sent into it: in "Voice and reading" they were alone there
+    // whenever the presets hid the pages that speak, change the voice and read the chatbox (#1539,
+    // decided on 2026-11-30, ★2 (b)).
+    { id: "saved_phrases", group: "conversation", always: true, feature: "saved_phrases" },
+    // The features that speak, change the voice or read the chatbox.
     { id: "tts", group: "voice_and_reading", always: false },
     { id: "rvc", group: "voice_and_reading", always: false },
     { id: "ocr", group: "voice_and_reading", always: false },
-    // A page the user added by turning its experimental feature on: shown whatever the presets.
-    { id: "saved_phrases", group: "voice_and_reading", always: true, feature: "saved_phrases" },
-    // Talk AI was shown whatever the presets while it was an experimental feature the user turned
-    // on; it graduated with no switch, and stays shown so that nobody who used it loses its page.
-    { id: "talk_ai", group: "voice_and_reading", always: true },
     // Set once and seldom changed. The devices are chosen at the first start (#557); the design and
     // the hotkeys are shown whatever the presets.
     { id: "device", group: "comfort", always: false },

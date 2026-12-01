@@ -26,11 +26,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
-use astarot_speech_server::settings::{normalize_settings, start_options};
-use astarot_speech_server::{Code, Profile, StartOptions, builds, codes, devices};
+use astarot_speech_server::settings::{Settings, normalize_settings};
+use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, codes, devices};
 use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: Setting<Value> = keys::SPEECH_SERVER_SETTINGS;
+const SETTINGS_KEY: Setting<Settings> = keys::SPEECH_SERVER_SETTINGS;
 /// Whether the launch starts the bundled servers of the features set up to use them, before any
 /// switch is turned on (#1154, "B" of the model decided on 2026-11-28). Off by default: loading a
 /// model is heavy for a session that does not use the feature. It turns no switch on.
@@ -50,6 +50,18 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// [`runtime.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py
 pub fn bundled_launch(env: &Environment) -> Launch {
     Launch::bundles(bundle_folders(env))
+}
+
+/// [`SpeechServers::wait_stage`] of the awaited servers' states and stages (None for a server the
+/// hub does not know).
+fn wait_stage(rows: impl Iterator<Item = Option<(State, Option<Stage>)>>) -> &'static str {
+    let stage = |row: Option<(State, Option<Stage>)>| match row {
+        Some((State::Ready, _)) => None,
+        Some((State::Preparing, Some(stage))) => Some(stage),
+        // Not started yet, or on its way to fail or stop, which the switch reports next.
+        _ => Some(Stage::Launching),
+    };
+    rows.filter_map(stage).min().map_or("connecting", Stage::name)
 }
 
 /// The folders of the bundled speech.cpp builds, for the servers and for the hardware probe:
@@ -167,12 +179,13 @@ impl SpeechServers {
 
     /// The options a start of `profile` would use, with its files checked.
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
-        start_options(&core.config().read_json(SETTINGS_KEY), profile)
+        core.config().read(SETTINGS_KEY).start_options(profile)
     }
 
     /// Puts a downloaded model file into a profile's settings (`applyModelDownload`): refused
     /// with `model_target_busy` while its server runs, and with `settings_changed` when the
-    /// field no longer holds `expected`.
+    /// field no longer holds `expected` (or holds no file of the profile's own row,
+    /// [`Settings::file_mut`]).
     pub fn replace_model_file(
         &self,
         core: &Core,
@@ -185,13 +198,21 @@ impl SpeechServers {
         if self.is_running(profile) {
             return Err("model_target_busy");
         }
-        let mut settings = core.config().read_json(SETTINGS_KEY);
-        let slot = &mut settings["profiles"][profile.name()][field];
-        if slot.as_str() != Some(expected) {
+        let mut settings = core.config().read(SETTINGS_KEY);
+        let Some(slot) = settings.file_mut(profile, field).filter(|slot| slot.as_str() == expected) else {
             return Err("settings_changed");
-        }
-        *slot = json!(path);
-        core.config().write_json(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+        };
+        *slot = path.to_owned();
+        core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+    }
+
+    /// What a main switch that waits for the bundled servers of `profiles` says of its wait
+    /// (#1393): the stage of the least advanced of them, `launching` while one is not up yet or
+    /// its process does not run, `loading` while one loads its model, and `connecting` once all
+    /// are ready and the switch is about to use them.
+    pub fn wait_stage(&self, profiles: &[Profile]) -> &'static str {
+        let rows = self.hub.state();
+        wait_stage(profiles.iter().map(|profile| rows.iter().find(|(p, _)| p == profile).map(|(_, row)| (row.health.state, row.health.stage))))
     }
 
     /// The state of each profile, as the Settings page polls it.
@@ -369,17 +390,23 @@ impl Core {
 }
 
 fn get_settings(core: &Core) -> Reply {
-    ok(core.config().read_json(SETTINGS_KEY))
+    let mut settings = core.config().read_json(SETTINGS_KEY);
+    settings["profile_order"] = json!(Profile::SETTINGS.map(Profile::name));
+    ok(settings)
 }
 
 fn set_settings(core: &Core, data: &Value) -> Reply {
-    let Ok(settings) = normalize_settings(data) else {
+    let mut fields = data.clone();
+    if let Some(object) = fields.as_object_mut() {
+        object.remove("profile_order");
+    }
+    let Ok(settings) = normalize_settings(&fields) else {
         return refused(400, codes::SETTINGS_INVALID);
     };
     let vad = core.vad_available();
     {
         let _settings = core.speech.settings_lock.lock().unwrap();
-        if core.config().write_json(SETTINGS_KEY, settings.to_json()).is_err() {
+        if core.config().write(SETTINGS_KEY, settings).is_err() {
             return refused(400, codes::SETTINGS_INVALID);
         }
     }
@@ -423,4 +450,25 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`): it never waits behind a busy worker.
     b.with("/run/stop_speech_server", OPEN, |core, data| stop(core, data));
     b.switch("start_speech_servers_at_launch", START_AT_LAUNCH, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_says_the_stage_of_its_least_advanced_server() {
+        let stage = |rows: &[Option<(State, Option<Stage>)>]| wait_stage(rows.iter().copied());
+        let (launching, loading, ready) =
+            (Some((State::Preparing, Some(Stage::Launching))), Some((State::Preparing, Some(Stage::Loading))), Some((State::Ready, None)));
+        assert_eq!(stage(&[launching]), "launching");
+        assert_eq!(stage(&[loading]), "loading");
+        assert_eq!(stage(&[ready]), "connecting");
+        assert_eq!(stage(&[loading, launching]), "launching");
+        assert_eq!(stage(&[ready, loading]), "loading");
+        // A server not started yet, or failing or stopping, has not come far.
+        for row in [None, Some((State::Stopped, None)), Some((State::Failed, None)), Some((State::Stopping, None))] {
+            assert_eq!(stage(&[loading, row]), "launching", "{row:?}");
+        }
+    }
 }

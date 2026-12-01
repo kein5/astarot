@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { readFileSync } from "node:fs";
 import i18next from "i18next";
 import type { Resource } from "i18next";
 import { createElement, Fragment } from "react";
@@ -12,6 +11,7 @@ import { translatorName } from "./main/translatorLabel.ts";
 import { flush, loadBridgeRoutes, noticeText, settingAtom } from "./test/bridgeHarness.ts";
 import type { Notice } from "./test/bridgeHarness.ts";
 import { hooks, loadModule } from "./test/hookHarness.ts";
+import { recordedSwitches } from "./test/mainSwitches.ts";
 import { branchAt, localeAt, readLocale, textAt } from "./test/locales.ts";
 import type { AtomState, NotificationOptions } from "./store.ts";
 
@@ -23,21 +23,7 @@ test("credential reentry notices and field hints exist in every supported locale
     }
 });
 
-// A branch that shows `localized` falls back to the backend's English message when the code has
-// no text, so a Japanese UI would show English (the GPU memory notices once did).
-test("every code shown with its backend_errors text has one in every supported locale", () => {
-    const source = readFileSync(new URL("./_useBackendErrorHandling.ts", import.meta.url), "utf8");
-    const codes = new Set<string>();
-    for (const [, labels, body] of source.matchAll(/((?:case "[A-Z0-9_]+":\s*)+)([\s\S]*?)(?=case "|default:)/g)) {
-        if (/\blocalized\b/.test(body)) for (const [, code] of labels.matchAll(/case "([A-Z0-9_]+)"/g)) codes.add(code);
-    }
-    for (const code of ["TRANSLATION_VRAM_CHAT", "TRANSLATION_VRAM_MIC", "TRANSLATION_VRAM_SPEAKER"]) assert.ok(codes.has(code), code);
-    for (const language of ["en", "ja"]) {
-        const errors = branchAt(readLocale(language), "backend_errors");
-        const missing = [...codes].filter(code => typeof errors[code] !== "string");
-        assert.deepEqual(missing, [], `${language}: backend_errors has no text for these codes`);
-    }
-});
+// That every code with a route is said in each locale's words is errors/backendErrorRoutes.test.ts's.
 
 for (const [base, provider] of [["OpenAICompatible", "openai_compatible"], ["CustomWhisper", "custom_whisper"]] as const) {
     test(`${provider}: credential reentry settles only the URL and explains the rejection`, async () => {
@@ -151,6 +137,20 @@ test("a field's own save says the refusal itself; any other refusal on the endpo
     assert.equal(s.notices.length, before + 2, "a refusal that names no waiting save keeps its notice");
     refused("waiting");
     assert.equal(s.notices.length, before + 2, "the field's save is still the field's to say");
+});
+
+// #1328: who says a refusal is the request's, whatever kind of notice its code has. A warning is not
+// shown either when the caller says it; the kept value still goes back.
+test("a caller that says its refusal gets no warning either, and the kept value still goes back", async () => {
+    const s = await loadBridgeRoutes();
+    const host = settingAtom(s.stores.dynamicStoreRegistry, "Atom_WebsocketHost");
+    s.runtime.store.set(host, { state: "pending", data: "192.168.0.2" });
+    s.requests.begin("host-field", "/set/data/websocket_host", undefined, "inline");
+    s.receiveRoutes({ status: 400, endpoint: "/set/data/websocket_host", request_id: "host-field", result: {
+        error_code: "WEBSOCKET_HOST_RESET_WITHOUT_TLS", message: "The host went back to this PC", data: "127.0.0.1",
+    } });
+    assert.deepEqual(s.notices, []);
+    assert.deepEqual(s.runtime.store.get(host), { state: "ok", data: "127.0.0.1" });
 });
 
 test("other backend notifications still resolve their message when received", async () => {
@@ -318,8 +318,8 @@ const loadEnglishRoutes = async (resources: Resource = { en: { translation: read
         useVolume: recorder("updateMicThresholdCheckStatus", "updateSpeakerThresholdCheckStatus"),
         useLLMConnection: recorder("updateIsLMStudioConnected", "updateIsOllamaConnected"),
     }), i18n, {
-        main: { useMainFunction: recorder("updateTranslationStatus", "updateTranscriptionSendStatus", "updateTranscriptionReceiveStatus",
-            "updateOcrCaptureStatus", "setOcrCapture") },
+        // The main switches by the catalog's id (#1580), each press noted under its atom's name.
+        main: { useMainFunction: () => ({ switches: recordedSwitches((name, value) => calls.push([name, value])) }) },
         errors: { "./configs/cloudTranscription": cloudTranscription, "./ui_configs": uiConfigs },
     });
     // A 400 answer: the code, the core's English message (never shown where the UI has its own words)
@@ -615,24 +615,21 @@ test("a model whose language was reset names the model and the languages, and st
 
 test("a local translation model's license: the refused choice goes back, and the notices name the model", async () => {
     const { s, t, refuse, setting } = await loadEnglishRoutes();
+    // The weights have no download of their own to undo since #1052: their list stays as it was.
+    const weights = [{ id: "nllb_600M", is_downloaded: false }, { id: "m2m100_1_2B", is_downloaded: true }];
+    s.runtime.store.set(setting("CTranslate2WeightTypeStatus"), { state: "ok", data: weights });
     s.runtime.store.set(setting("SelectedCTranslate2WeightType"), { state: "pending", data: "nllb_600M" });
     refuse("/set/data/selected_ctranslate2_weight_type", "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED", { weight_type: "nllb_600M", selected: "m2m100_418M" });
     assert.deepEqual(s.runtime.store.get(setting("SelectedCTranslate2WeightType")), { state: "ok", data: "m2m100_418M" });
-    // A download refused for its license: only that model stops waiting.
-    const waiting = { is_pending: true, progress: 40 };
-    s.runtime.store.set(setting("CTranslate2WeightTypeStatus"), { state: "ok", data: [{ id: "nllb_600M", ...waiting }, { id: "m2m100_1_2B", ...waiting }] });
-    refuse("/run/download_ctranslate2_weight", "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED", { weight_type: "nllb_600M" });
-    assert.deepEqual(s.runtime.store.get(setting("CTranslate2WeightTypeStatus")).data,
-        [{ id: "nllb_600M", is_pending: false, progress: null }, { id: "m2m100_1_2B", ...waiting }]);
+    assert.deepEqual(s.runtime.store.get(setting("CTranslate2WeightTypeStatus")), { state: "ok", data: weights });
     refuse("/run/ctranslate2_license_notice", "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", { weight_type: "nllb_600M", license: "CC-BY-NC-4.0" });
     const name = translatorName("nllb_600M", null, t);
     assert.deepEqual(s.notices, [
         { type: "warning", key: t("common_error.ctranslate2_license_consent_required", { weight_type: name }), options: { category_id: "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" } },
-        { type: "warning", key: t("common_error.ctranslate2_license_consent_required", { weight_type: name }), options: { category_id: "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED" } },
         { type: "warning", key: t("config_page.translation.ctranslate2_weight_type.non_commercial_notice", { weight_type: name, license: "CC-BY-NC-4.0" }),
             options: { category_id: "WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", hide_duration: null } },
     ]);
-    assert.match(String(s.notices[2]?.key), /CC-BY-NC-4\.0/);
+    assert.match(String(s.notices[1]?.key), /CC-BY-NC-4\.0/);
 });
 
 for (const language of ["en", "ja"]) test(`${language}: a retired translation model names the old and the new model when the notice is drawn`, async () => {
@@ -685,12 +682,12 @@ const loadWindowErrors = async (view: boolean | undefined) => {
     const record = (name: string) => (value: unknown) => calls.push([name, value]);
     const module = await loadModule<typeof import("./_useBackendErrorHandling.ts")>(new URL("./_useBackendErrorHandling.ts", import.meta.url), hooks(), {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { exists: () => true } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); return true; } }) },
+        "./common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
         "@logics_common": { useNotificationStatus: hook({
             showNotification_Error: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "error", key, options }),
             showNotification_Warning: (key: ReactNode, options?: NotificationOptions) => notices.push({ type: "warning", key, options }) }),
             useVolume: hook(), useLLMConnection: hook(), useIsSoftwareUpdating: hook() },
-        "@logics_main": { useMainFunction: hook({ updateOcrCaptureStatus: record("updateOcrCaptureStatus"), setOcrCapture: record("setOcrCapture") }) },
+        "@logics_main": { useMainFunction: hook({ switches: recordedSwitches((name, value) => record(name)(value)) }) },
         "@logics_configs": { useTranscription: hook(), useTranslation: hook(), useOthers: hook(), useOcr: hook(), useAdvancedSettings: hook(),
             useOcrSharedWindow: hook({ restore: async () => { calls.push(["restore", null]); return true; } }),
             ocrStartErrorKey: () => null, ocrShouldRestoreSharedWindow: (code: unknown) => code === "OCR_DISABLED_WINDOW_NOT_FOUND" },

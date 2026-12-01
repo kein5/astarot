@@ -13,6 +13,7 @@ import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import * as catalogStyles from "./TranslationCatalog.css.ts";
 import * as cardPress from "../advanced_settings/catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
@@ -29,10 +30,11 @@ import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, 
 type CatalogGroupId = "engine" | "api";
 type CatalogEntry = { group: "engine"; item: EngineItem } | { group: "api"; item: ApiItem };
 
-// The entries of one group, each with its group, so the cards know which fields it has.
+// The entries of one group, each with its group, so the cards know which fields it has. A catalog
+// is kept only with both groups (useTranslationCatalog.ts, hasGroups).
 const entriesOf = (catalog: TranslationCatalog, group: CatalogGroupId): CatalogEntry[] => group === "engine"
-    ? (catalog.engine ?? []).map(item => ({ group, item }))
-    : (catalog.api ?? []).map(item => ({ group, item }));
+    ? catalog.engine.map(item => ({ group, item }))
+    : catalog.api.map(item => ({ group, item }));
 
 // The translation catalog (#413): what translates, in two groups. The entries the app ships
 // are folded away under each group; the entries the user added are cards with their actions.
@@ -96,8 +98,8 @@ const CatalogGroup = ({ group, catalog, layout, chooseWeight, reviewWeight }: { 
                 <CatalogList layout={layout}>{shipped.map(entry => entry.group === "engine" && <ShippedCard key={entry.item.id} item={entry.item}
                     layout={layout} chooseWeight={chooseWeight} reviewWeight={reviewWeight} />)}</CatalogList>
             </Fold>}
-            {group === "engine" && (catalog.runtimes ?? []).includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
-            {group === "engine" ? <EngineForm runtimes={catalog.runtimes ?? []} /> : <ApiForm protocols={catalog.protocols ?? []} />}
+            {group === "engine" && catalog.runtimes.includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
+            {group === "engine" ? <EngineForm runtimes={catalog.runtimes} /> : <ApiForm protocols={catalog.protocols} />}
         </CatalogSection>
     );
 };
@@ -176,8 +178,8 @@ const EntryCard = ({ group, item, layout }: CatalogEntry & { layout: CatalogLayo
         <CatalogFacts layout={layout}><dl className={styles.facts}>
             {group === "engine" ? <>
                 <div><dt>{t("translation_catalog.fact.runtime")}</dt><dd>{t(`translation_catalog.runtime.${item.runtime}`, { defaultValue: item.runtime })}</dd></div>
-                {item.file && <div><dt>{t("translation_catalog.fact.file")}</dt><dd><code>{item.file}</code></dd></div>}
-                {item.folder && <div><dt>{t("translation_catalog.fact.folder")}</dt><dd><code>{item.folder}</code></dd></div>}
+                {item.file && <div><dt>{t("translation_catalog.fact.file")}</dt><dd><PathText path={item.file} /></dd></div>}
+                {item.folder && <div><dt>{t("translation_catalog.fact.folder")}</dt><dd><PathText path={item.folder} /></dd></div>}
                 {item.runtime === LLAMACPP && item.device && <div><dt>{t("translation_catalog.fact.device")}</dt>
                     <dd>{t(`translation_catalog.device.${item.device}`, { defaultValue: item.device })}</dd></div>}
                 <div><dt>{t("translation_catalog.fact.languages")}</dt>

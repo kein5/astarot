@@ -2,6 +2,7 @@ import { createLanguageNames } from "../../../../../../logics/common/languageNam
 import { useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useRealtimeASR } from "../../../../../../logics/transcription/useRealtimeASR";
+import { followsDevices } from "../../../../../../logics/transcription/realtimeSourceInUse";
 import { languageSettingId } from "../../../../../../logics/transcription/recognitionFix";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
@@ -26,6 +27,8 @@ import { FieldProblem } from "../_components/field_problem/FieldProblem";
 const key = (endpoint: RealtimeAsrEndpointId | null | undefined) => endpoint ? JSON.stringify([endpoint.cookie, endpoint.serial, endpoint.name, endpoint.media_class]) : "";
 // Select value for "follow the system default"; never a JSON endpoint key.
 const FOLLOW = "follow-default";
+// Select value for "the Device page's choice", the default (#1510); never a JSON endpoint key.
+const DEVICES = "follow-devices";
 // The silences that may end an utterance (ms); none chosen follows the core's default of 400 ms
 // (#556). 500 ms, the default before, stays a choice; a saved value off this list is shown too.
 const SILENCES = [300, 500, 700, 1000];
@@ -142,8 +145,10 @@ export const RealtimeASRSettings = () => {
             <button type="button" onClick={refreshDevices}>{t("realtime.refresh_devices")}</button>
             {SOURCES.map(source => {
                 const choices = endpoints[source]?.endpoints ?? [];
-                const follow = !draft[source].endpoint && draft[source].follow_default !== false;
-                const selected = follow || choices.find(row => key(row.endpoint) === key(draft[source].endpoint));
+                // The Device page's choice, unless one here overrides it (#1510).
+                const devices = followsDevices(draft[source]);
+                const follow = !devices && !draft[source].endpoint && draft[source].follow_default !== false;
+                const selected = devices || follow || choices.find(row => key(row.endpoint) === key(draft[source].endpoint));
                 // "auto" only for a model that detects the language (Qwen3-ASR). On the bundled server
                 // an input's languages are those of the model it uses, as the catalog lists them
                 // (#1298; Mic input's too, decided on 2026-11-28): Mic input's model, and Listening's
@@ -156,15 +161,20 @@ export const RealtimeASRSettings = () => {
                 const owner = state[source];
                 const failure = endpoints[source]?.error_code || owner?.error_code;
                 // Which output to choose for the game audio, and what following the system's default does.
-                const inputHelp = [source === "speaker" && t("realtime.speaker_help"), follow && t("realtime.follow_default_help")].filter(Boolean).join("\n");
+                const inputHelp = [source === "speaker" && t("realtime.speaker_help"), devices && t(`realtime.follow_devices_help_${source}`),
+                    follow && t("realtime.follow_default_help")].filter(Boolean).join("\n");
                 // Where the Device page's rows lead (#1266 ★3).
                 return <fieldset key={source} data-setting-id={`realtime_${source}`}>
                     <legend>{t(`realtime.${source}`)}</legend>
                     <FormRow label={t(`realtime.${source}_input`)} description={inputHelp || undefined}>
-                        <select aria-label={t(`realtime.${source}_input`)} value={follow ? FOLLOW : key(draft[source].endpoint)}
-                            onChange={event => updateSource(source, event.target.value === FOLLOW ? { endpoint: null, follow_default: true }
-                                : { endpoint: choices.find(row => key(row.endpoint) === event.target.value)?.endpoint ?? null, follow_default: false })}>
+                        <select aria-label={t(`realtime.${source}_input`)} value={devices ? DEVICES : follow ? FOLLOW : key(draft[source].endpoint)}
+                            onChange={event => updateSource(source, event.target.value === DEVICES ? { endpoint: null, follow_default: true, follow_devices: true }
+                                : event.target.value === FOLLOW ? { endpoint: null, follow_default: true, follow_devices: false }
+                                : { endpoint: choices.find(row => key(row.endpoint) === event.target.value)?.endpoint ?? null, follow_default: false,
+                                    follow_devices: false })}>
                             <option value="">{t("realtime.select_device")}</option>
+                            {/* The Device page's choice first, the default; the others override it (#1510). */}
+                            <option value={DEVICES}>{t(`realtime.follow_devices_${source}`)}</option>
                             <option value={FOLLOW}>{t(`realtime.follow_default_${source}`)}</option>
                             {draft[source].endpoint && !selected && <option value={key(draft[source].endpoint)}>{t("realtime.disconnected")}</option>}
                             {choices.map(row => <option key={key(row.endpoint)} value={key(row.endpoint)}>{row.label}</option>)}

@@ -4,7 +4,7 @@ import { getDefaultStore } from "jotai";
 import type { Atom } from "jotai";
 
 import { dynamicStoreRegistry, useStore_IsOpenedSettingsWindow } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../../logics/common/ipcClient.ts";
 import { useIsOpenedConfigPage, useNotificationStatus } from "@logics_common";
 import { useI18n } from "@useI18n";
 import { useVr } from "@logics_configs";
@@ -15,7 +15,7 @@ import { isLanguageMutation, rejectLanguageMutation } from "../../../logics/main
 import { failureRun, windowFailureKey } from "../../../logics/common/windowFailures.ts";
 import type { FailureRun } from "../../../logics/common/windowFailures.ts";
 import { vrCustomTranslationModelNamesAtom } from "../../../logics/translation/translationCatalogState.ts";
-import type { LanguageMutationRequest } from "../../../logics/main/languageMutationCoordinator.ts";
+import { vrPanelRequest } from "../../../logics/ipc/codecs/index.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings.ts";
 import { closeSettingsWindow, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
 import { runVrVoiceAction } from "../../../logics/voice/useVoiceControls.ts";
@@ -43,26 +43,16 @@ const WINDOW_REQUEST_PATHS = [
     "/run/vr_panel_tooltip",
 ];
 
-// A backend request that the VR panel asks this window to send (useStdoutToPython in the VR
-// panel's window). The path is checked against the relay list before anything is sent; the
-// value and the language request are declared as the panel sends them.
-interface VrPanelStdoutRequest {
-    path: unknown;
-    value?: unknown;
-    languageRequest?: LanguageMutationRequest;
-}
-
 // An atom of the registry with its name without "Atom_".
 type NamedAtom = readonly [string, Atom<unknown>];
 
 let allowedNames: Set<string> | null = null;
-// The registry also holds the store hooks, which are functions; its "Atom_" entries are atoms.
+// The registry's atoms, each under its "Atom_" name.
 const atomEntries = (): NamedAtom[] => {
     allowedNames ??= vrPanelStateNames(SETTINGS_ARRAY);
     const allowed = allowedNames;
     return Object.entries(dynamicStoreRegistry)
-        .flatMap(([key, atom]): NamedAtom[] => key.startsWith("Atom_") && typeof atom !== "function"
-            ? [[key.slice("Atom_".length), atom]] : [])
+        .map(([key, atom]): NamedAtom => [key.slice("Atom_".length), atom])
         .filter(([name]) => allowed.has(name))
         .map(([name, atom]): NamedAtom => [name, name === "VrCustomTranslationModelNames" ? vrCustomTranslationModelNamesAtom : atom]);
 };
@@ -99,7 +89,6 @@ const emitState = (entries: readonly NamedAtom[], full = false) => {
 };
 
 export const VrPanelSyncController = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentIsOpenedConfigPage, setIsOpenedConfigPage } = useIsOpenedConfigPage();
     // The settings window (#1236): nothing pauses while it is open, but the VR panel's settings
     // follow it, as they followed the settings page.
@@ -163,8 +152,16 @@ export const VrPanelSyncController = () => {
     // The VR panel's events are heard only while it is on, by the latest render's handlers.
     const listening = { enabled: is_vr_panel_enabled };
     useTauriListener("vr-panel-ready", () => emitState(atomEntries(), true), listening);
-    useTauriListener<VrPanelStdoutRequest>("vr-panel-stdout", ({ payload }) => {
-        const { path, value, languageRequest } = payload;
+    // A backend request that the VR panel asks this window to send (ipcClient.ts in the VR panel's
+    // window), taken only in its shape (logics/ipc/codecs/vrPanel.ts); its path is checked against
+    // the relay list before anything is sent, and its value is the core's to check.
+    useTauriListener<unknown>("vr-panel-stdout", ({ payload }) => {
+        const request = vrPanelRequest.decode(payload);
+        if (!request.ok) {
+            console.warn("[vr-panel] a request of another shape from the VR panel was not sent:", request.error);
+            return;
+        }
+        const { path, value, languageRequest } = request.value;
         if (!isRelayAllowed(path)) {
             console.warn("[vr-panel] blocked request from the VR panel:", path);
             rejectLanguageMutation(languageRequest, "blocked");
@@ -180,7 +177,7 @@ export const VrPanelSyncController = () => {
             emitState(atomEntries());
             return;
         }
-        asyncStdoutToPython(path, value, languageRequest, "vr_panel").then(sent => {
+        sendCommand(path, value, { origin: "vr_panel", language: languageRequest }).then(sent => {
             if (sent === false && isLanguageMutation(path)) emitState(atomEntries());
         }).catch(console.error);
     }, listening);

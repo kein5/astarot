@@ -40,6 +40,15 @@ pub trait VoicePlatform: Send + Sync {
     }
     /// The RVC worker the app ships (`build/astarot-rvc-worker`).
     fn rvc_worker(&self, app_dir: &Path) -> PathBuf;
+    /// The VOICEVOX worker the app ships (`build/astarot-voicevox-worker`, ADR-019), or `None` in a
+    /// package without it: in-app VOICEVOX is then not offered.
+    fn voicevox_worker(&self, _app_dir: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// How in-app VOICEVOX starts its worker: the owned child processes of the app.
+    fn voicevox_launcher(&self) -> Arc<dyn astarot_tts::in_app_voicevox::Launcher> {
+        Arc::new(astarot_tts::in_app_voicevox::OwnedLauncher)
+    }
     /// How the worker's runtime is downloaded.
     fn runtime_transport(&self) -> Arc<dyn Transport>;
     fn nvidia_driver(&self) -> bool;
@@ -173,6 +182,10 @@ impl VoicePlatform for NativeVoice {
 
     fn rvc_worker(&self, app_dir: &Path) -> PathBuf {
         crate::resources::locate(app_dir, &format!("build/{}", astarot_voice_conversion::worker::worker_name()))
+    }
+
+    fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
+        Some(crate::resources::locate(app_dir, &format!("build/{}", astarot_voicevox::files::worker_name()))).filter(|path| path.is_file())
     }
 
     fn runtime_transport(&self) -> Arc<dyn Transport> {

@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (561: get 249, set 145, delete 13, enable 49, disable 51, run 54)
+## Requests (563: get 250, set 145, delete 13, enable 49, disable 52, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -180,6 +180,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/virtual_mic_notice` | disable | accepted | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | get | accepted | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | disable | accepted | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | get | accepted | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | disable | accepted | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | get | accepted | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | get | accepted | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | get | accepted | useVr.updateFromBackendOverlayVrPanelLocked |  |
@@ -682,7 +684,7 @@ Messages that the core sends on its own, apart from the answers to requests. The
 
 ## Endpoints with no receiver in the UI (16)
 
-If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend`, and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
+If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
@@ -701,15 +703,11 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (65)
+## Routes only in the UI (60)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -719,7 +717,6 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
 - `/set/data/mic_vad_filter`
@@ -783,7 +780,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（561件: 取得 249、設定 145、削除 13、有効化 49、無効化 51、実行 54）
+## 要求（563件: 取得 250、設定 145、削除 13、有効化 49、無効化 52、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -951,6 +948,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/virtual_mic_notice` | 無効化 | 可 | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | 取得 | 可 | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | 無効化 | 可 | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | 取得 | 可 | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | 無効化 | 可 | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelLocked |  |
@@ -1453,7 +1452,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 
 ## UIに受信先がないエンドポイント（16件）
 
-200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
+200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
@@ -1472,15 +1471,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（65件）
+## UIだけにあるルート（60件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -1490,7 +1485,6 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
 - `/set/data/mic_vad_filter`

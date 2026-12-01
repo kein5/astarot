@@ -15,12 +15,12 @@ const REPORT = {
 const labelled = (key: string) => (node: TreeNode) => node.type === kitStandIns.Button && node.props.children === key;
 
 // #288: the user starts the check, reads all of the report, and opens a GitHub issue with it.
-async function setup(check: shapes.GpuCheckView, isCopied = false) {
+async function setup(check: shapes.GpuCheckView, isCopied = false, platform: { tauri?: boolean; refuse?: boolean } = {}) {
     const runtime = hooks(), calls: string[] = [], copied: string[] = [], opened: string[] = [];
     const { GpuCheck } = await loadModule<typeof import("./GpuCheck.tsx")>(new URL("./GpuCheck.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: object) => options ? `${key}:${JSON.stringify(options)}` : key }) },
-        "@tauri-apps/api/core": { isTauri: () => true },
-        "@tauri-apps/plugin-opener": { openUrl: async (url: string) => { opened.push(url); } },
+        "@tauri-apps/api/core": { isTauri: () => platform.tauri ?? true },
+        "@tauri-apps/plugin-opener": { openUrl: async (url: string) => { opened.push(url); if (platform.refuse) throw new Error("no browser"); } },
         "@logics_common": { useCopyToClipboard: () => ({ is_copied: isCopied, copyToClipboard: async (text: string) => { copied.push(text); } }) },
         "../../../../../../logics/support/useGpuCheck.ts": { useGpuCheck: () => ({
             check, start: async () => { calls.push("start"); }, stop: async () => { calls.push("stop"); } }) },
@@ -101,4 +101,66 @@ test("a check that did not complete says why", async () => {
         assert.ok(find(tree, node => node.type === "p" && node.props.children === expected), code);
         assert.equal(find(tree, node => node.type === "pre"), null, "no report");
     }
+});
+
+// A device that ran one step only has a dash for the other; a failure with no code, a run with no
+// speed and a GPU with no name still read as what they are.
+test("each cell says what ran, with a dash where a step did not run on that device", async () => {
+    const report = {
+        devices: [{ device: "cpu", kind: "cpu", name: null }, { device: "Vulkan1", kind: "gpu", name: null }],
+        tts: { runs: [{ device: "cpu", ok: true }, { device: "Vulkan1", ok: false }] },
+        asr: { runs: [{ device: "cpu", ok: true, rtfx: 2 }] },
+    };
+    const s = await setup({ ...shapes.IDLE_GPU_CHECK, run: 1, outcome: "done", report, text: JSON.stringify(report) });
+    const cells: unknown[] = [];
+    find(find(s.render(), node => node.type === "tbody"), node => { if (node.type === "td" || node.type === "th") cells.push(node.props.children); return false; });
+    assert.deepEqual(cells, [
+        key("cpu"), key("run_ok"), `${key("run_ok")}${key("separator")}${key("run_speed")}:{"rtfx":2}`,
+        "Vulkan1", `${key("run_failed")}:{"code":"-"}`, "—",
+    ]);
+});
+
+// Before the core names its first step, the check says it is looking at the environment; a check
+// the user stopped says so once it has stopped.
+test("a check says it is reading the environment before its first step, and that it was stopped", async () => {
+    const waiting = await setup({ ...shapes.IDLE_GPU_CHECK, phase: "pending" });
+    let status = findIn(waiting.render(), node => node.props?.role === "status", "status");
+    assert.ok(find(status, node => node.type === "p" && node.props.children === key("step_environment")));
+    const stopped = await setup({ ...shapes.IDLE_GPU_CHECK, run: 2, outcome: "cancelled" });
+    const tree = stopped.render();
+    status = findIn(tree, node => node.props?.role === "status", "status");
+    assert.ok(find(status, node => node.type === "p" && node.props.children === key("cancelled")));
+    assert.equal(find(tree, node => node.type === "pre"), null, "no report");
+});
+
+// In a browser the report goes to the clipboard and the app opens nothing; in the app an address
+// the system cannot open is shown, so it can be copied by hand.
+test("the issue opens only in the app, and an address the app cannot open is shown", async () => {
+    const text = JSON.stringify(REPORT, null, 2);
+    const done = { ...shapes.IDLE_GPU_CHECK, run: 1, outcome: "done", report: REPORT, text };
+    const browser = await setup(done, false, { tauri: false });
+    await browser.button(browser.render(), key("open_issue")).props.onClick();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual([browser.copied, browser.opened], [[text], []]);
+    assert.equal(find(browser.render(), node => node.props?.role === "alert"), null);
+
+    const refused = await setup(done, false, { refuse: true });
+    await refused.button(refused.render(), key("open_issue")).props.onClick();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const alert = findIn(refused.render(), node => node.props?.role === "alert", "alert");
+    assert.equal(alert.props.children[0], key("link_failed"));
+    assert.equal(findIn(alert, node => node.type === "code").props.children, refused.opened[0]);
+});
+
+// A report too long for an address opens the empty form, and the note says to paste it.
+test("a report too long for the address opens the form without it and says to paste it", async () => {
+    const text = "x".repeat(shapes.ISSUE_URL_LIMIT);
+    const s = await setup({ ...shapes.IDLE_GPU_CHECK, run: 1, outcome: "done", report: REPORT, text });
+    const tree = s.render();
+    assert.ok(find(tree, node => node.type === "p" && node.props.children === key("issue_note_paste")));
+    assert.equal(find(tree, node => node.type === "p" && node.props.children === key("issue_note")), null);
+    await s.button(tree, key("open_issue")).props.onClick();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(s.copied, [text]);
+    assert.equal(new URL(s.opened[0]).searchParams.get("report"), null);
 });

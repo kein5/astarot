@@ -15,6 +15,8 @@ export const ACTIVE: readonly unknown[] = ["queued", "downloading", "verifying",
 // How far a run has come. queued: started with the others under the one consent, waiting for the
 // run before it to be done; the runners leave it alone.
 export type RunPhase = "queued" | "running" | "done" | "failed";
+// The recognition's run goes first, so it never waits.
+export type RecognitionPhase = Exclude<RunPhase, "queued">;
 export const UNDER_WAY: readonly unknown[] = ["queued", "running"];
 
 // One run of the recognition's preparation: the plan fixed at the consent with the catalog version
@@ -22,7 +24,7 @@ export const UNDER_WAY: readonly unknown[] = ["queued", "running"];
 // running, "Try again" included.
 export interface SetupRun {
     id: number;
-    phase: RunPhase;
+    phase: RecognitionPhase;
     plan: SetupStep[];
     version: unknown;
     started: Readonly<Record<string, string | null>>;
@@ -68,23 +70,23 @@ export const newRunId = () => ++runCount;
 
 // The runs the one consent starts: the first one runs, the others wait for it.
 export const startedRuns = ({ version, recognition, translation, speech }: SetupWork): SetupRuns => {
-    let first = true;
+    let first = !recognition;
     const phase = (): RunPhase => { const value = first ? "running" : "queued"; first = false; return value; };
     const modelRun = (offer: TranslationOffer, acknowledged: readonly string[]): ModelRun => ({ id: newRunId(), phase: phase(), offer, version,
         acknowledged, started: undefined, applied: [], switched: false, failure: null });
     return {
-        recognition: recognition ? { id: newRunId(), phase: phase(), plan: recognition, version, started: {}, applied: [], sentServer: false, failure: null } : null,
+        recognition: recognition ? { id: newRunId(), phase: "running", plan: recognition, version, started: {}, applied: [], sentServer: false, failure: null } : null,
         translation: translation ? modelRun(translation.offer, translation.acknowledged) : null,
         speech: speech ? modelRun(speech.offer, speech.acknowledged) : null,
     };
 };
 
 // Which run starts now: the first one queued, once none is running, unless one failed or was
-// stopped, which holds the rest until "Try again".
-export const runToStart = (runs: SetupRuns): keyof SetupRuns | null => {
+// stopped, which holds the rest until "Try again". The recognition's run is never queued.
+export const runToStart = (runs: SetupRuns): "translation" | "speech" | null => {
     const order: (keyof SetupRuns)[] = ["recognition", "translation", "speech"];
     if (order.some(name => runs[name]?.phase === "running" || runs[name]?.phase === "failed")) return null;
-    return order.find(name => runs[name]?.phase === "queued") ?? null;
+    return (["translation", "speech"] as const).find(name => runs[name]?.phase === "queued") ?? null;
 };
 
 // A queued run that starts, and a failed run that starts again, each with a new id.

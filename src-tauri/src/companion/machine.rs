@@ -278,6 +278,9 @@ impl Watch {
 }
 
 #[cfg(test)]
+mod conformance;
+
+#[cfg(test)]
 mod tests {
     use super::super::{Along, Edge, Rect, COME_OUT_AFTER, PEEK_FOR, WATCH_EVERY};
     use super::*;
