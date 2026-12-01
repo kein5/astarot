@@ -137,7 +137,7 @@ const ensurePortalListener = () => {
         listener.ready = Promise.allSettled([
             listen<PortalActivation>("portal-shortcut", ({ payload }) => {
                 if (portalListener === listener && !portalPaused && shortcutsEnabled() && portalHandler) {
-                    portalHandler(payload.id, payload.activation_token ?? null);
+                    void portalHandler(payload.id, payload.activation_token ?? null);
                 }
             }),
             listen("portal-shortcuts-lost", () => {
