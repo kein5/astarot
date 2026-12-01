@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (566: get 251, set 145, delete 13, enable 50, disable 53, run 54)
+## Requests (567: get 252, set 145, delete 13, enable 50, disable 53, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -544,6 +544,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/transcription_receive` | disable | waits | useMainFunction.updateTranscriptionReceiveStatus |  |
 | `/set/enable/check_speaker_threshold` | enable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/set/disable/check_speaker_threshold` | disable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
+| `/get/data/recorder_level` | get | accepted | useRealtimeASR.updateRecorderLevel |  |
 | `/set/data/groq_whisper_auth_key` | set | accepted | useTranscription.setSuccessGroqWhisperAuthKey | masked in the log |
 | `/set/data/openai_whisper_auth_key` | set | accepted | useTranscription.setSuccessOpenAIWhisperAuthKey | masked in the log |
 | `/set/data/custom_whisper_auth_key` | set | accepted | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
@@ -806,7 +807,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（566件: 取得 251、設定 145、削除 13、有効化 50、無効化 53、実行 54）
+## 要求（567件: 取得 252、設定 145、削除 13、有効化 50、無効化 53、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1338,6 +1339,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/transcription_receive` | 無効化 | 待つ | useMainFunction.updateTranscriptionReceiveStatus |  |
 | `/set/enable/check_speaker_threshold` | 有効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/set/disable/check_speaker_threshold` | 無効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
+| `/get/data/recorder_level` | 取得 | 可 | useRealtimeASR.updateRecorderLevel |  |
 | `/set/data/groq_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessGroqWhisperAuthKey | ログで伏せる |
 | `/set/data/openai_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessOpenAIWhisperAuthKey | ログで伏せる |
 | `/set/data/custom_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |

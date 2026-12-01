@@ -103,7 +103,7 @@ const staticPendingControl = (base_name: string): Partial<PendingControlSpec> | 
 
 // Each atom made with createAtomWithHook under its Atom_ name, for the settings and the windows that
 // know an atom only by its name (the VR panel's mirror, the saved restore token and theme).
-export const dynamicStoreRegistry: Record<string, Atom<unknown>> = {};
+export const dynamicStoreAtoms: Record<string, Atom<unknown>> = {};
 // Each atom's hook under its useStore_ name, for the settings whose names are known only at run time
 // (getStoreHook).
 export const dynamicStoreHooks: Record<string, RegisteredStoreHook> = {};
@@ -180,7 +180,7 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
     };
 
     dynamicStoreHooks[`useStore_${base_name}`] = useHook;
-    dynamicStoreRegistry[`Atom_${base_name}`] = atomInstance;
+    dynamicStoreAtoms[`Atom_${base_name}`] = atomInstance;
 
     return { atomInstance, useHook, update };
 };

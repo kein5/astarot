@@ -11,7 +11,7 @@ import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton } from "../_components/page_pointer/PagePointer";
 import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
-import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
+import type { DraftPatch } from "../../../../../../logics/voice/useSettingsDraft";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import { Button, Select, SelectOption } from "astarot-segal";
 
@@ -67,10 +67,10 @@ export const VoiceRouteSettings = ({ subheading = false }: { subheading?: boolea
     const { settings, directState, directPending, error, updateError, send } = useVoice();
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping || !directState.observation_id;
     // With patch, a write sends the changed fields, never an empty draft.
-    const write = (value: DraftWriteValue<VoiceSettings>, answer: WriteOptions) => send("/set/data/voice_settings", value, answer);
+    const write = (value: DraftPatch, answer: WriteOptions) => send("/set/data/voice_settings", value, answer);
     // The route is a choice: it saves at once (#1111, decided 3).
     const form = useSettingsDraft(settings, error, updateError, {
-        write, canSave: !busy, patch: true });
+        patch: write, canSave: !busy });
     useEffect(() => { send("/get/data/voice_settings"); }, [send]);
     return <section className={styles.container} aria-label={t("voice.routing")} data-setting-id="voice_route">
         {/* What the route is shared by and when it can change: the heading's line, or its hint on a page reviewed against #614. */}

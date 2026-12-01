@@ -41,6 +41,9 @@ export const SourceModels = () => {
     const bundled = realtime?.server === "bundled";
     const asr = speech?.profiles?.asr;
     const choice = listeningChoice(catalog, downloads.downloaded, asr);
+    // The catalog and which of its models are on the PC, once both have come (#1676). Until then a
+    // model on the PC cannot be told from a file of one's own, and none is known to be on the PC.
+    const known = !!catalog && !!downloads.downloaded;
     const [asked, setAsked] = useState<SourceAsk | null>(null);
     // The check's end: its apply once it is ready, or nothing once it failed or was stopped (the
     // catalog's card says why), so the fields do not wait for good.
@@ -90,16 +93,19 @@ export const SourceModels = () => {
     const named = (id: string) => catalog?.models.find(row => row.id === id)?.name ?? id;
     const option = (recommended: string | undefined) => (row: { id: string; name: string }) => <option key={row.id} value={row.id}>
         {row.id === recommended ? t("recommended.option", { name: row.name }) : row.name}</option>;
-    // What the two fields are, and where more models come from; while a server runs, why they wait.
-    const help = [t("source_models.help"), !choice.choices.length && t("source_models.none_on_pc"), running && t("source_models.running")]
-        .filter(Boolean).join("\n");
+    // What the two fields are, and where more models come from (or that the catalog is still read);
+    // while a server runs, why they wait.
+    const help = [t("source_models.help"), known ? !choice.choices.length && t("source_models.none_on_pc") : t("model_downloads.loading"),
+        running && t("source_models.running")].filter(Boolean).join("\n");
+    // The model set that is not one of the catalog's on the PC: a file of one's own, once that is known.
+    const unlisted = () => known ? t("realtime.listening_own_file") : t("model_downloads.loading");
     return <section data-setting-id="source_models" data-settings-group className={styles.container} aria-label={t("source_models.title")}>
         <div data-setting-id="source_model_mic">
             <FormRow label={t("source_models.mic")} description={help} status={micRecommended &&
                 <RecommendedStatus reason={micRecommended.reason} name={named(micRecommended.id)} current={choice.mic?.id === micRecommended.id} />}>
                 <select aria-label={t("source_models.mic")} value={micValue} disabled={busy} onChange={event => choose("mic", event.target.value)}>
                     {!profile.model.trim() && <option value={UNSET}>{t("source_models.unset")}</option>}
-                    {profile.model.trim() && !choice.mic && <option value={profile.model}>{t("realtime.listening_own_file")}</option>}
+                    {profile.model.trim() && !choice.mic && <option value={profile.model}>{unlisted()}</option>}
                     {choice.choices.map(option(micRecommended?.id))}
                 </select>
             </FormRow>
@@ -109,7 +115,7 @@ export const SourceModels = () => {
                 <RecommendedStatus reason={listeningRecommended.reason} name={named(listeningRecommended.id)} current={(choice.apart ? listeningValue : choice.mic?.id) === listeningRecommended.id} />}>
                 <select aria-label={t("realtime.listening_model")} value={listeningValue} disabled={busy} onChange={event => choose("speaker", event.target.value)}>
                     <option value={SAME}>{choice.mic ? t("realtime.listening_same_named", { model: familyLabel(choice.mic) }) : t("realtime.listening_same")}</option>
-                    {choice.apart && !choice.current && <option value={choice.path}>{t("realtime.listening_own_file")}</option>}
+                    {choice.apart && !choice.current && <option value={choice.path}>{unlisted()}</option>}
                     {choice.choices.filter(row => row.id !== choice.mic?.id || choice.apart).map(option(listeningRecommended?.id))}
                 </select>
             </FormRow>
