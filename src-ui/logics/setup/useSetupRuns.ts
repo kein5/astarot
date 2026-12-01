@@ -97,6 +97,9 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
     // A refused request (consent, catalog changed, busy, a server running) stops the run with its reason.
     const downloadError = useRunError(run?.id, running, downloads.error);
     const realtimeError = useRunError(run?.id, running && run.sentServer, realtime.error);
+    // The bundled server's request waits for the realtime settings: their arrival runs the effect
+    // again, so a run that reached the server step first sends it then (#1648).
+    const hasSettings = realtime.settings !== null;
     useEffect(() => {
         if (!running) { sent.current.clear(); return; }
         const failAt = (code: string) => setRun(previous => failedAt(previous, view, code));
@@ -128,7 +131,7 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
         } else if (action.kind === "engine") {
             Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
         }
-    }, [running, key, downloadError, realtimeError]);
+    }, [running, key, downloadError, realtimeError, hasSettings]);
 };
 
 // Sends a one-model run's next request, once each, and records how it ends (#936, #955).
