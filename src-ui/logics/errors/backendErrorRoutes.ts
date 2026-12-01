@@ -269,6 +269,7 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
         case "TRANSCRIPTION_SEND_NOT_READY":
         case "TRANSCRIPTION_RECEIVE_NOT_READY": {
             const restore = put(code === "TRANSCRIPTION_SEND_NOT_READY" ? "TranscriptionSendStatus" : "TranscriptionReceiveStatus", false);
+            if (fieldOf(fieldOf(result, "details"), "reason") === "realtime_stale_start") return planOf({ restore });
             // Missing models or a language the model does not take: the main screen offers the fix
             // where the switch is, instead of a notice that names a settings page (#1225).
             const fix = context.recognitionFixOf(endpoint, fieldOf(result, "details"));

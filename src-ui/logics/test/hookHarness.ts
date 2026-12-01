@@ -12,6 +12,7 @@ import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
 import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
+import * as serverWaitModule from "../main/serverWait.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
@@ -310,12 +311,13 @@ type Built = Awaited<ReturnType<typeof buildModule>>;
 // built again for each module that imports it, as store.ts does: each test's store module has its own.
 const WINDOW_STATE = ["sessionRegistry", "windowContext", "uiRefs"] as const;
 let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built; useSaveMachine: Built;
-    windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
+    useServerWait: Built; windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
 const windowHooks = () => windowHooksBuilt ??= (async () => ({
     useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
     useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
     createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
     useSaveMachine: await buildModule(new URL("../configs/useSaveMachine.ts", import.meta.url)),
+    useServerWait: await buildModule(new URL("../main/useServerWait.ts", import.meta.url)),
     windowState: {
         sessionRegistry: await buildModule(new URL("../state/sessionRegistry.ts", import.meta.url)),
         windowContext: await buildModule(new URL("../state/windowContext.ts", import.meta.url)),
@@ -364,6 +366,14 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "useSaveMachine")) return run(hooksOfWindows.useSaveMachine, dependency => {
         if (dependency === "react") return dependencies.react;
         if (named(dependency, "saveMachine")) return saveMachineModule;
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    });
+    // A main switch's wait for its server (#1393): the words are pure, and the time of the wait runs
+    // on the test's React, so every switch a test loads waits as the app's do.
+    if (named(name, "serverWait")) return serverWaitModule;
+    if (named(name, "useServerWait")) return run(hooksOfWindows.useServerWait, dependency => {
+        if (dependency === "react") return dependencies.react;
+        if (named(dependency, "serverWait")) return serverWaitModule;
         throw new Error(`Unexpected dependency: ${dependency}`);
     });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.

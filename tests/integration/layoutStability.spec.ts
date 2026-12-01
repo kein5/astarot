@@ -158,6 +158,63 @@ test.describe("the main window's rail", () => {
     });
 });
 
+// A switch that waits for the bundled server it starts says how far the start has come and how long
+// it usually takes, on two lines under its name, then how long a first start may take, and after a
+// long wait that pressing it stops the start (#1393). The rows keep the room of the longest of those
+// words, Text to speech's too, so nothing on the main window moves while they come, change and go.
+// The page's clock is faked to reach the later words; what the core sends is played to the page.
+test.describe("the main window's rail while a switch waits for its server", () => {
+    test.use({ settings: { USAGE_PRESETS: ["all"] } });
+
+    test("the words of the wait move nothing on the main window", async ({ app }) => {
+        const page = app.page;
+        await page.clock.install();
+        await app.restart();
+        const reports = await observe(page);
+        await page.waitForTimeout(SETTLE_MS);
+        const shown = (words: string) => page.getByText(words).filter({ visible: true });
+        const off = await places(page);
+        const session = (state: string, stage: string | null, generation = 1) => ({ generation, requested: false, state, server_stage: stage });
+        const wait = (mic: string | null, speaker: string | null) =>
+            coreLine(page, "/get/data/realtime_asr_state", { mic: session("idle", mic), speaker: session("idle", speaker) });
+        const steps: [string, () => Promise<void>][] = [
+            ["both servers launching", async () => {
+                await wait("launching", "launching");
+                await expect(shown("Starting the server…")).toHaveCount(2);
+                await expect(shown("Usually about 10 s")).toHaveCount(2);
+            }],
+            ["the models loading", async () => {
+                await wait("loading", "loading");
+                await expect(shown("Loading the model…")).toHaveCount(2);
+            }],
+            ["past the usual time", async () => {
+                await page.clock.fastForward(15_000);
+                await wait("loading", "connecting");
+                await expect(shown("First start: about 1 min")).toHaveCount(2);
+                await expect(shown("Connecting…")).toHaveCount(1);
+            }],
+            ["much longer than usual", async () => {
+                await page.clock.fastForward(75_000);
+                await expect(shown("Slower than usual")).toHaveCount(2);
+                await expect(shown("Press to stop")).toHaveCount(2);
+            }],
+            ["the sessions take over", async () => {
+                await coreLine(page, "/get/data/realtime_asr_state", { mic: session("starting", null, 2), speaker: session("idle", null, 2) });
+                await expect(shown("Starting captions")).toHaveCount(1);
+                await expect(shown("Slower than usual")).toHaveCount(0);
+            }],
+        ];
+        await shiftsOf(page, steps[0][0]);
+        for (const [i, [step, run]] of steps.entries()) {
+            await run();
+            await page.waitForTimeout(150);
+            expect.soft(moved(off, await places(page)), `${step}: parts that moved`).toEqual([]);
+            const shifts = await shiftsOf(page, steps[i + 1]?.[0] ?? "done");
+            if (reports) expect.soft(shifts, `${step}: layout shifts`).toEqual([]);
+        }
+    });
+});
+
 /** Opens every settings page in turn, the core's answers held until the page has been seen, and
  *  checks that nothing on it moves once they come. With `unfold`, every fold of the page is opened
  *  as soon as it shows, before its answers, as a user who opens one at once sees it. A fold whose

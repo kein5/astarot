@@ -23,6 +23,8 @@ export interface VoiceStatus extends RouteSnapshot {
     queued?: number;
     tts_enabled?: unknown;
     tts_server_starting?: unknown;
+    // How far that server's start has come (serverWait.ts, #1393).
+    tts_server_stage?: unknown;
 }
 
 // The saved direct voice settings in its state. The RVC fields are what the main switch

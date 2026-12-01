@@ -41,7 +41,7 @@ interface State {
     talkAsked: string[];
     // The text to speech and voice changer switches as the logic works them out (useVoiceControls.ts),
     // and the top bar's stop and mute (#1521).
-    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStarting: boolean }>
+    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStage: string | null }>
         & { stop?: { offered: boolean; phase: string }; mute?: { known: boolean; muted: boolean; resumeBlocked: boolean } };
 }
 
@@ -62,7 +62,7 @@ async function setup(context: TestContext, { on = false, fail = () => null, list
         startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [], rotationSaved: [],
         // Whether the app has a tray icon to put the main window away in.
         tray: true, talk: null, talkAsked: [],
-        voice: { tts: { on: false, pending: false, known: true, serverStarting: false }, rvc: { on: false, pending: false, known: true, serverStarting: false } } };
+        voice: { tts: { on: false, pending: false, known: true, serverStage: null }, rvc: { on: false, pending: false, known: true, serverStage: null } } };
     const store: { companion_hide?: () => Promise<void> } = {};
     const invoke = async (command: string, args?: InvokeArgs) => {
         calls.push([command, args]);

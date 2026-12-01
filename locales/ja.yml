@@ -378,6 +378,18 @@ main_page:
     more_features_hide: "ほかの機能を隠す"
     more_features_hint: "設定の「用途」で隠している機能です。ここで出しても、設定は変わりません。"
 
+    # A main switch that waits for the bundled server it started (#1393), on two lines under its
+    # name: what the start does now, then how long it usually takes; past that, how long a first
+    # start may take. A wait much longer than usual says so, and that pressing the switch stops it.
+    server_wait:
+        launching: "サーバーを起動中…"
+        loading: "モデルを読み込み中…"
+        connecting: "接続中…"
+        usual: "通常は{{seconds}}秒ほど"
+        first: "初回は{{minutes}}分ほど"
+        long: "通常より遅れています"
+        long_action: "押すと止めます"
+
     # The icon button beside each main switch: its name and tooltip.
     # A switch whose setup is missing sends the icon to the place that provides it.
     feature_settings:
@@ -2149,7 +2161,6 @@ voice_ui:
     output_required: "読み上げるには出力デバイスを選んでください。"
     stop_actions: "停止"
     tts_description: "チャット入力とマイク音声の確定した翻訳を読み上げます。メイン画面で「テキスト読み上げ（TTS）」をオンにします。同梱サーバーを選んでいると、TTSのオンとオフに合わせてサーバーも起動・停止します。自分で起動したサーバーはそのまま動きます。"
-    tts_server_starting: "サーバー起動中…"
     output_hint: "自分で聞く場合はイヤホン、VRChatへ送る場合は仮想ケーブルを選びます。管理された経路では直接音声と出力先を共有します。"
     edit_route: "音声経路を変更"
     route_current: "いまの経路: {{route}}"

@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
 use astarot_speech_server::settings::{Settings, normalize_settings};
-use astarot_speech_server::{Code, Profile, StartOptions, builds, codes, devices};
+use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, codes, devices};
 use crate::config::{Setting, keys};
 
 const SETTINGS_KEY: Setting<Settings> = keys::SPEECH_SERVER_SETTINGS;
@@ -50,6 +50,18 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// [`runtime.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py
 pub fn bundled_launch(env: &Environment) -> Launch {
     Launch::bundles(bundle_folders(env))
+}
+
+/// [`SpeechServers::wait_stage`] of the awaited servers' states and stages (None for a server the
+/// hub does not know).
+fn wait_stage(rows: impl Iterator<Item = Option<(State, Option<Stage>)>>) -> &'static str {
+    let stage = |row: Option<(State, Option<Stage>)>| match row {
+        Some((State::Ready, _)) => None,
+        Some((State::Preparing, Some(stage))) => Some(stage),
+        // Not started yet, or on its way to fail or stop, which the switch reports next.
+        _ => Some(Stage::Launching),
+    };
+    rows.filter_map(stage).min().map_or("connecting", Stage::name)
 }
 
 /// The folders of the bundled speech.cpp builds, for the servers and for the hardware probe:
@@ -192,6 +204,15 @@ impl SpeechServers {
         };
         *slot = path.to_owned();
         core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+    }
+
+    /// What a main switch that waits for the bundled servers of `profiles` says of its wait
+    /// (#1393): the stage of the least advanced of them, `launching` while one is not up yet or
+    /// its process does not run, `loading` while one loads its model, and `connecting` once all
+    /// are ready and the switch is about to use them.
+    pub fn wait_stage(&self, profiles: &[Profile]) -> &'static str {
+        let rows = self.hub.state();
+        wait_stage(profiles.iter().map(|profile| rows.iter().find(|(p, _)| p == profile).map(|(_, row)| (row.health.state, row.health.stage))))
     }
 
     /// The state of each profile, as the Settings page polls it.
@@ -429,4 +450,25 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`): it never waits behind a busy worker.
     b.with("/run/stop_speech_server", OPEN, |core, data| stop(core, data));
     b.switch("start_speech_servers_at_launch", START_AT_LAUNCH, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_says_the_stage_of_its_least_advanced_server() {
+        let stage = |rows: &[Option<(State, Option<Stage>)>]| wait_stage(rows.iter().copied());
+        let (launching, loading, ready) =
+            (Some((State::Preparing, Some(Stage::Launching))), Some((State::Preparing, Some(Stage::Loading))), Some((State::Ready, None)));
+        assert_eq!(stage(&[launching]), "launching");
+        assert_eq!(stage(&[loading]), "loading");
+        assert_eq!(stage(&[ready]), "connecting");
+        assert_eq!(stage(&[loading, launching]), "launching");
+        assert_eq!(stage(&[ready, loading]), "loading");
+        // A server not started yet, or failing or stopping, has not come far.
+        for row in [None, Some((State::Stopped, None)), Some((State::Failed, None)), Some((State::Stopping, None))] {
+            assert_eq!(stage(&[loading, row]), "launching", "{row:?}");
+        }
+    }
 }
