@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useI18n } from "@useI18n";
-import { useTalkAi } from "@logics_configs";
+import { useExperimentalFeature, useSettingValue, useTalkAi } from "@logics_configs";
 import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { useTalkAiProxy } from "../../../../../../logics/talk_ai/useTalkAiProxy.ts";
 import { NOTICE_VERSION, readOptions } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
+import { proxyBadgeName } from "../../../../../../logics/avatarParameters/avatarParameters.ts";
 import type { ProxyReadiness } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
 import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
@@ -27,7 +28,12 @@ export const TalkAiProxyDialog = ({ readiness, onClose }: { readiness: ProxyRead
     const firstRun = !readiness.noticeAcknowledged;
     const [checked, setChecked] = useState<readonly string[]>([]);
     const ready = !firstRun || FIRST_RUN_CHECKS.every(check => checked.includes(check));
-    const chatbox = readOptions(currentTalkAiProxyOptions.data).chatbox;
+    const { chatbox } = readOptions(currentTalkAiProxyOptions.data);
+    // How the people around are told (★1 (a)): the spoken notice, the chatbox prefix when that is on,
+    // and the avatar's badge when the avatar link sends it (#1566), under the name it goes by.
+    const badge = proxyBadgeName(useExperimentalFeature("avatar_parameters"), useSettingValue("AvatarParameters").data);
+    const told = t(chatbox ? "talk_ai.proxy.consent.disclosure_chatbox" : "talk_ai.proxy.consent.disclosure_value");
+    const disclosure = badge === null ? told : t("talk_ai.proxy.consent.disclosure_avatar", { told, name: badge });
     const toggle = (check: string, on: boolean) => setChecked(list => on ? [...list, check] : list.filter(item => item !== check));
     const cancel = () => { close(); onClose(); };
     const agree = async () => {
@@ -51,7 +57,7 @@ export const TalkAiProxyDialog = ({ readiness, onClose }: { readiness: ProxyRead
                     <dd><code className={dialogStyles.path}>{readiness.destination}</code></dd></div>
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.proxy.consent.answer")}</dt><dd>{t("talk_ai.proxy.consent.answer_value")}</dd></div>
                 <div className={dialogStyles.fact} data-fact="disclosure"><dt>{t("talk_ai.proxy.consent.disclosure")}</dt>
-                    <dd>{t(chatbox ? "talk_ai.proxy.consent.disclosure_chatbox" : "talk_ai.proxy.consent.disclosure_value")}</dd></div>
+                    <dd>{disclosure}</dd></div>
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.proxy.consent.records")}</dt><dd>{t("talk_ai.proxy.consent.records_value")}</dd></div>
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.proxy.consent.stop")}</dt><dd>{t("talk_ai.proxy.consent.stop_value")}</dd></div>
             </dl>

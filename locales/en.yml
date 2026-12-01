@@ -1456,13 +1456,16 @@ config_page:
             avatar_parameters:
                 label: "Link with your avatar's parameters"
                 lead: "Your avatar needs parameters made for ASTAROT, under the names below."
-                desc: "ASTAROT sends your avatar whether speech is being read aloud and whether translation and the voice changer are on. The toggles of your avatar's menu can turn translation, text to speech and the single-line captions on and off, and choose the languages. Values go to the OSC destination. The toggles work only while VRChat runs on your PC and OSCQuery is on."
+                desc: "ASTAROT sends your avatar whether speech is being read aloud, whether translation and the voice changer are on, and whether the Talk AI proxy conversation answers for you. The toggles of your avatar's menu can turn translation, text to speech and the single-line captions on and off, and choose the languages. Values go to the OSC destination. The toggles work only while VRChat runs on your PC and OSCQuery is on."
                 state:
                     label: "Send the app's state"
                     desc: "Whether text to speech is being heard, whether translation is on and whether the voice changer (RVC) is running."
                 controls:
                     label: "Let the avatar's toggles work ASTAROT"
                     desc: "A switch follows its toggle: on turns it on, off turns it off. When your avatar loads, its toggles set the switches as they are on the avatar."
+                proxy:
+                    label: "Show the proxy conversation on your avatar"
+                    desc: "While the Talk AI proxy conversation answers for you, so that an avatar made to show it tells the people around you that an AI answers. An avatar without the parameter does not change."
                 names:
                     speaking:
                         label: "Speaking"
@@ -1488,10 +1491,14 @@ config_page:
                     target_language:
                         label: "Toggles: their language"
                         desc: "The start of the name. A toggle named this, a slash and a language tag chooses the other person's language when it turns on, such as \"ASTAROT/Lang/Theirs/en-US\" for English."
+                    proxy:
+                        label: "Proxy conversation"
+                        desc: "Bool. On while the Talk AI proxy conversation answers for you."
                 errors:
                     too_long: "This name is too long. Keep it to {{max}} characters."
                     characters: "A name may have letters, digits, _, -, . and / only."
                     slash: "A name cannot start or end with /, or have two / in a row."
+                    taken: "Another value already uses this name. Give each value a name of its own."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"
@@ -3880,6 +3887,7 @@ talk_ai:
             disclosure: "Telling people"
             disclosure_value: "The first answer of a conversation starts by saying that an AI answers for you."
             disclosure_chatbox: "The first answer of a conversation starts by saying that an AI answers for you. Each answer also goes to the chatbox after \"[AI Proxy]\"."
+            disclosure_avatar: "{{told}} An avatar made to show the parameter {{name}} shows it too."
             records: "Records"
             records_value: "What was heard and answered stays in memory for this session. No audio is kept, and nothing goes to the logs."
             stop: "How to stop"

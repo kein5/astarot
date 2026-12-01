@@ -26,7 +26,7 @@ use crate::config::Config;
 use crate::dispatch::Output;
 use serde_json::Value;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg, OscError, OscHandler, Target};
@@ -195,9 +195,6 @@ pub(crate) struct Adapters {
     startup: Mutex<StartupNotices>,
     /// The avatar link's ear (#382), set once the core has made it.
     avatar: RwLock<Option<AvatarHook>>,
-    /// How many times the destination was changed: the avatar link sends every value to a new one
-    /// (#382).
-    destination: AtomicU64,
 }
 
 impl Adapters {
@@ -241,7 +238,6 @@ impl Adapters {
             obs: Mutex::new(None),
             startup: Mutex::new(StartupNotices::default()),
             avatar: RwLock::new(None),
-            destination: AtomicU64::new(0),
         })
     }
 
@@ -268,11 +264,6 @@ impl Adapters {
         if let Some(hook) = hook {
             hook(address, args);
         }
-    }
-
-    /// The destination the messages go to, as the number of times it was changed (#382).
-    pub(crate) fn osc_destination(&self) -> u64 {
-        self.destination.load(Ordering::SeqCst)
     }
 
     /// Sends one avatar parameter, `name` below `/avatar/parameters/` (#382). False when there is

@@ -27,6 +27,12 @@
 //!   nothing waits to burst out on unmute.
 //! - **Checks each second.** The listening device against the voices' output (#1561): the session
 //!   fails on a loop. Listening that stopped for good fails it too.
+//! - **The avatar (★1 (a), #1566).** While a session is open and past connecting
+//!   ([`Core::talk_proxy_active`]), the avatar link (`controller::avatar`) sets the synced
+//!   avatar parameter `ASTAROT/Proxy` to true, so that an avatar made to show it tells the people
+//!   around that an AI answers. Its switch and name are the link's (`AVATAR_PARAMETERS`); the link
+//!   sends it again after an avatar change and resets it when the session ends. A proxy session
+//!   works the same without it.
 //! - **Records (★7 (a)).** The transcript stays in memory, readable after the session ended until
 //!   the user clears it or the app closes. It is never written to disk or to `process.log`, and
 //!   never goes to the tray companion.
@@ -243,6 +249,13 @@ impl Runtime {
         self.shared.lock().unwrap().state.open()
     }
 
+    /// Open and past connecting: it listens, thinks, answers or waits for the user (the states
+    /// `proxy_state` names).
+    fn active(&self) -> bool {
+        let state = self.shared.lock().unwrap().state;
+        state.open() && state != State::Connecting
+    }
+
     fn send(&self, input: Input) {
         let _ = self.sender.send(input);
     }
@@ -300,6 +313,12 @@ impl Core {
     /// Whether a proxy session is open: a conversation with the talk AI cannot start meanwhile.
     pub(super) fn talk_proxy_open(&self) -> bool {
         self.talk_proxy.open().is_some()
+    }
+
+    /// Whether a proxy session answers for the user now (open and past connecting): the avatar
+    /// link shows it on the avatar then (#1566).
+    pub(crate) fn talk_proxy_active(&self) -> bool {
+        self.talk_proxy.open().is_some_and(|runtime| runtime.active())
     }
 
     /// The status of the last proxy session, if any.

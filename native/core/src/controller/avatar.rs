@@ -5,6 +5,10 @@
 //!
 //! - State (`state`): `speaking` is true while text to speech is heard; `translating` follows the
 //!   translation switch; `rvc` is true while the voice changer runs.
+//! - The proxy's badge (`proxy`, #1566): true while the talk AI's proxy conversation answers for
+//!   the user ([`Core::talk_proxy_active`]), so that an avatar made to show it tells the people
+//!   around that an AI answers. On by default (PR #1649, ★2 (a)); a proxy session works the same
+//!   without it.
 //! - Controls (`controls`): a toggle of the avatar's menu (a bool, int or float parameter) sets the
 //!   translation, text to speech or single-line captions switch to its value, on or off, or, when
 //!   it turns on, picks the language of the user or of the other person (the name's prefix, `/`
@@ -13,11 +17,11 @@
 //!   that loads with a toggle on sets that switch, as a toggle does.
 //!
 //! What is sent: a value only when it changes, and every value again after an avatar change, as
-//! VRChat sets a new avatar's parameters to their defaults, and after a change of the OSC
-//! destination, which has none of them yet. A part turned off, a renamed parameter and the whole
-//! link turned off reset what they had sent (false) once, so the avatar does not keep showing an
-//! old state. Receiving needs VRChat on the same PC and OSCQuery on, as mic mute sync does; sending
-//! goes to the OSC destination.
+//! VRChat sets a new avatar's parameters to their defaults, and after the OSC destination changes,
+//! as the new one has none of them (the old one keeps what it last got). A part turned off, a renamed
+//! parameter and the whole link turned off reset what they had sent (false) once, so the avatar
+//! does not keep showing an old state. Receiving needs VRChat on the same PC and OSCQuery on, as mic
+//! mute sync does; sending goes to the OSC destination.
 //!
 //! Nothing here logs text, names or values.
 
@@ -44,6 +48,8 @@ pub struct LinkSettings {
     pub enabled: bool,
     pub state: bool,
     pub controls: bool,
+    /// The proxy conversation's badge (#1566).
+    pub proxy: bool,
     /// Each part's parameter name; an empty one sends and hears nothing.
     pub names: HashMap<&'static str, String>,
 }
@@ -64,7 +70,7 @@ impl LinkSettings {
             })
             .collect();
         let enabled = features.get(FEATURE_ID).and_then(Value::as_bool) == Some(true);
-        Self { enabled, state: switch("state", true), controls: switch("controls", true), names }
+        Self { enabled, state: switch("state", true), controls: switch("controls", true), proxy: switch("proxy", true), names }
     }
 
     fn name(&self, part: &str) -> Option<&str> {
@@ -79,6 +85,8 @@ pub struct Observed {
     pub speaking: bool,
     pub translating: bool,
     pub rvc: bool,
+    /// A proxy session of the talk AI answers for the user (#1566).
+    pub proxy: bool,
 }
 
 /// The values the avatar should have now, by parameter name.
@@ -96,6 +104,9 @@ pub fn desired(settings: &LinkSettings, observed: Observed) -> Vec<(String, OscA
         put("speaking", OscArg::Bool(observed.speaking));
         put("translating", OscArg::Bool(observed.translating));
         put("rvc", OscArg::Bool(observed.rvc));
+    }
+    if settings.proxy {
+        put("proxy", OscArg::Bool(observed.proxy));
     }
     values
 }
@@ -195,16 +206,15 @@ pub fn toggled(value: Option<&OscArg>) -> Option<bool> {
 struct LinkState {
     /// What the avatar was last sent, by parameter name.
     sent: HashMap<String, OscArg>,
-    /// The OSC destination `sent` went to (`Adapters::osc_destination`): a new one gets every
-    /// value again, as no avatar change is heard from a destination on another PC.
-    destination: u64,
-    /// How many avatar changes were heard: a send that was under way at one is not taken as sent
-    /// to the new avatar.
-    avatars: u64,
     /// What the avatar's toggles last said, by parameter name, while the controls work.
     heard: HashMap<String, bool>,
     /// Text to speech became audible in the speech in progress.
     audible: bool,
+    /// The OSC destination (`OSC_IP_ADDRESS`, `OSC_PORT`) the values in `sent` went to.
+    destination: Option<(String, Value)>,
+    /// How many avatar changes were heard: a send that was under way at one is not taken as sent
+    /// to the new avatar.
+    avatars: u64,
 }
 
 /// The link's thread and the right to stop it.
@@ -261,6 +271,11 @@ impl Core {
         }
     }
 
+    /// The OSC destination messages go to, as the settings name it.
+    fn avatar_destination(&self) -> (String, Value) {
+        (self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT))
+    }
+
     /// One look: what the avatar should have now, sent where it changed. What to send is decided
     /// under the state's lock and sent without it: a send waits while the OSC handler changes its
     /// destination, and that change waits for VRChat's receive thread, which may be waiting for
@@ -270,9 +285,15 @@ impl Core {
         let Some(adapters) = self.adapters() else { return };
         let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = self.config().read(keys::ENABLE_TRANSLATION);
-        let destination = adapters.osc_destination();
+        let proxy = self.talk_proxy_active();
+        let destination = self.avatar_destination();
         let (avatars, wanted, sends) = {
             let mut state = self.avatar.state();
+            // A new destination has none of the values: every one goes again.
+            if state.destination.as_ref() != Some(&destination) {
+                state.sent.clear();
+                state.destination = Some(destination.clone());
+            }
             if !active {
                 state.audible = false;
             }
@@ -281,12 +302,7 @@ impl Core {
             if !settings.enabled || !settings.controls {
                 state.heard.clear();
             }
-            // A new destination has none of the values yet.
-            if state.destination != destination {
-                state.sent.clear();
-                state.destination = destination;
-            }
-            let observed = Observed { speaking: active && state.audible, translating, rvc };
+            let observed = Observed { speaking: active && state.audible, translating, rvc, proxy };
             let wanted = desired(&settings, observed);
             let sends = plan(&state.sent, &wanted);
             (state.avatars, wanted, sends)
@@ -299,7 +315,7 @@ impl Core {
         let mut state = self.avatar.state();
         // The avatar or the destination changed while sending: the next look sends everything.
         // A send that failed is not recorded, so the next look tries it again.
-        if state.avatars != avatars || adapters.osc_destination() != destination {
+        if state.avatars != avatars || self.avatar_destination() != destination {
             return;
         }
         for (name, value) in delivered {
@@ -391,8 +407,9 @@ mod tests {
     #[test]
     fn the_settings_read_their_defaults_and_names() {
         let settings = LinkSettings::read(&json!({}), &json!({}));
-        assert!(!settings.enabled && settings.state && settings.controls);
+        assert!(!settings.enabled && settings.state && settings.controls && settings.proxy, "the parts start on");
         assert_eq!(settings.names["speaking"], "ASTAROT/Speaking");
+        assert_eq!(settings.names["proxy"], "ASTAROT/Proxy");
         assert!(!LinkSettings::read(&json!({}), &json!({ "avatar_parameters": "yes" })).enabled, "only a true turns it on");
         let renamed = with(json!({ "names": { "speaking": "Talking", "rvc": "" } }));
         assert_eq!(renamed.name("speaking"), Some("Talking"));
@@ -401,16 +418,22 @@ mod tests {
 
     #[test]
     fn the_avatar_gets_what_the_switches_and_names_ask_for() {
-        let seen = Observed { speaking: true, translating: true, rvc: false };
+        let seen = Observed { speaking: true, translating: true, rvc: false, proxy: true };
         assert_eq!(desired(&LinkSettings::read(&json!({}), &json!({})), seen), Vec::new(), "off by default");
         assert_eq!(desired(&on(), seen), vec![
             ("ASTAROT/Speaking".to_string(), OscArg::Bool(true)),
             ("ASTAROT/Translating".to_string(), OscArg::Bool(true)),
             ("ASTAROT/RVC".to_string(), OscArg::Bool(false)),
+            ("ASTAROT/Proxy".to_string(), OscArg::Bool(true)),
         ]);
-        let renamed = with(json!({ "names": { "speaking": "", "rvc": "" } }));
-        assert_eq!(desired(&renamed, seen), vec![("ASTAROT/Translating".to_string(), OscArg::Bool(true))]);
-        assert_eq!(desired(&with(json!({ "state": false })), seen), Vec::new(), "the state turned off");
+        let renamed = with(json!({ "names": { "speaking": "", "rvc": "", "proxy": "Badge/AI" } }));
+        assert_eq!(desired(&renamed, seen), vec![
+            ("ASTAROT/Translating".to_string(), OscArg::Bool(true)),
+            ("Badge/AI".to_string(), OscArg::Bool(true)),
+        ]);
+        let proxy = ("ASTAROT/Proxy".to_string(), OscArg::Bool(false));
+        assert_eq!(desired(&with(json!({ "state": false })), Observed::default()), vec![proxy], "the state turned off");
+        assert_eq!(desired(&with(json!({ "state": false, "proxy": false })), seen), Vec::new(), "the badge turned off too");
     }
 
     #[test]
