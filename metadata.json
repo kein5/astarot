@@ -1,12 +1,12 @@
 {
-  "updated_at": "2026-12-01T02:45:02Z",
-  "commit": "9af335f6e9c52bcd62944bd40af54d42c63eb664",
-  "workflow_run_id": 46559261664,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46559261664",
+  "updated_at": "2026-12-01T02:59:26Z",
+  "commit": "023366785e5d8dfeba822c60f9f2bf99531e86a5",
+  "workflow_run_id": 46563831257,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46563831257",
   "ui": {
     "lines": {
-      "covered": 17618,
-      "total": 17721,
+      "covered": 17609,
+      "total": 17712,
       "pct": 99.41
     },
     "unit": {
@@ -17,8 +17,8 @@
     },
     "integration": {
       "passed": true,
-      "files": 239,
-      "tests": 1976,
+      "files": 241,
+      "tests": 1984,
       "failed": 0
     },
     "other": {
@@ -29,29 +29,26 @@
     }
   },
   "rust_coverage": {
-    "covered": 38669,
+    "covered": 38671,
     "count": 49447,
-    "pct": 78.2,
+    "pct": 78.21,
     "measured_crates": 22
   },
   "status": {
-    "unit_passed": false,
-    "integration_passed": false,
+    "unit_passed": true,
+    "integration_passed": true,
     "jobs": {
-      "headless (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "integration (windows-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "headless (ubuntu-latest)": "success",
       "integration (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "failure",
-      "rust-coverage": "success"
+      "headless (ubuntu-latest)": "success",
+      "crates (windows-latest)": "success",
+      "headless (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "crates (ubuntu-latest)": "success",
+      "rust-coverage": "success",
+      "integration (windows-latest)": "success",
+      "core-integration (windows-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": [
-      "native/core integration tests failed",
-      "core-integration (ubuntu-latest): failure"
-    ]
+    "reasons": []
   }
 }
