@@ -1,7 +1,8 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ENGINE_FORM_SETTING_ID, apiRequest, builtinWeightName, engineRequest, entryState, isUsersWeight, languageCodes, weightLabel } from "./translationCatalog.ts";
+import { ENGINE_FORM_SETTING_ID, TRANSLATION_PROTOCOLS, TRANSLATION_RUNTIMES, apiRequest, builtinWeightName, engineRequest, entryState, isUsersWeight, languageCodes,
+    weightLabel } from "./translationCatalog.ts";
 import type { ApiForm, ApiItem, EngineForm, EngineItem, TranslationCatalog } from "./translationCatalog.ts";
 import { unchecked } from "../test/hookHarness.ts";
 import { isRelayAllowed } from "../common/vrPanelWire.ts";
@@ -122,4 +123,17 @@ test("the note about the translation-models folder follows the core's flag and l
     assert.doesNotMatch(catalog, /origin === "folder"|folder_help|badge\.folder/);
     // The note is placed above the model list.
     assert.ok(page.indexOf("<RetiredModelsFolderNote />") < page.indexOf("<CTranslate2WeightType_Box />"));
+});
+
+// #1655 ★5: the forms' runtime and protocol are typed as the names the core knows. The lists are
+// the core's own (native/ops/src/downloads/translation_catalog.rs), in its order.
+test("the runtimes and protocols the forms are typed with are the core's", () => {
+    const core = readFileSync(new URL("../../../native/ops/src/downloads/translation_catalog.rs", import.meta.url), "utf8");
+    const listed = (name: string) => {
+        const list = new RegExp(`pub const ${name}: \\[&str; \\d+\\] = \\[([^\\]]*)\\];`).exec(core);
+        assert.ok(list, name);
+        return [...list[1].matchAll(/"([^"]+)"/g)].map(match => match[1]);
+    };
+    assert.deepEqual([...TRANSLATION_RUNTIMES], listed("RUNTIMES"));
+    assert.deepEqual([...TRANSLATION_PROTOCOLS], listed("PROTOCOLS"));
 });

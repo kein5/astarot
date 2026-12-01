@@ -19,6 +19,12 @@ export type RunPhase = "queued" | "running" | "done" | "failed";
 export type RecognitionPhase = Exclude<RunPhase, "queued">;
 export const UNDER_WAY: readonly unknown[] = ["queued", "running"];
 
+// The version of the model catalog the consent was given with (SetupCatalog's catalog_version).
+// undefined when the dialog had no catalog yet: a translation that only switches to a model already
+// on the PC can start without one, and asks for no download. A run that downloads has a version,
+// since its models come from the catalog.
+export type CatalogVersion = string | undefined;
+
 // How far a run has come, with why it failed: every way a run fails records why, and a run that
 // has not failed has no failure (#1648).
 type Outcome<Phase extends RunPhase, Failure> = { phase: Exclude<Phase, "failed">; failure: null } | { phase: "failed"; failure: Failure };
@@ -29,7 +35,7 @@ type Outcome<Phase extends RunPhase, Failure> = { phase: Exclude<Phase, "failed"
 export type SetupRun = {
     id: number;
     plan: SetupStep[];
-    version: unknown;
+    version: CatalogVersion;
     started: Readonly<Record<string, string | null>>;
     applied: readonly string[];
     sentServer: boolean;
@@ -42,7 +48,7 @@ export type SetupRun = {
 export type ModelRun = {
     id: number;
     offer: TranslationOffer;
-    version: unknown;
+    version: CatalogVersion;
     acknowledged: readonly string[];
     started: string | null | undefined;
     applied: readonly string[];
@@ -52,7 +58,7 @@ export type ModelRun = {
 // What the one "Start preparation" starts: each feature with something chosen and not started,
 // with what the consent was given for.
 export interface SetupWork {
-    version: unknown;
+    version: CatalogVersion;
     recognition: SetupStep[] | null;
     translation: { offer: TranslationOffer; acknowledged: readonly string[] } | null;
     speech: { offer: TranslationOffer; acknowledged: readonly string[] } | null;
