@@ -1,18 +1,44 @@
 // In-app VOICEVOX (ADR-019) through the core. The core's host ships no VOICEVOX worker unless a
 // test puts a file in its place under the app folder (native/core/tests/common/fake_voice.rs); no
 // test here starts it, sets up its runtime or downloads a voice pack.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "./fixtures";
 import type { App } from "./fixtures";
 
 const IN_APP = "VOICEVOX (in the app)";
+// The representative voice pack (native/model-catalog/src/voicevox.rs): its catalog id, the
+// release commit its files are kept under, and the pages of its terms.
+const PACK = "voicevox-vvm-0", REVISION = "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d";
+const TERMS = {
+    vvm: `https://github.com/VOICEVOX/voicevox_vvm/blob/${REVISION}/TERMS.txt`,
+    zunko: "https://zunko.jp/con_ongen_kiyaku.html",
+    tsumugi: "https://tsumugi-official.studio.site/rule",
+    hau: "https://amehau.com/?page_id=225",
+};
 
 /** The package ships the VOICEVOX worker from the next start of the core. */
 function shipWorker(app: App) {
     const build = path.join(app.state, "app", "build");
     mkdirSync(build, { recursive: true });
     writeFileSync(path.join(build, process.platform === "win32" ? "astarot-voicevox-worker.exe" : "astarot-voicevox-worker"), "");
+}
+
+/** The voice pack is on the PC, as its download leaves it. The core lists its voices from the
+ *  catalog and never reads the file, so a placeholder does. */
+function placePack(app: App) {
+    const folder = path.join(app.state, "downloaded_models", PACK, REVISION);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, "0.vvm"), "");
+}
+
+/** The TTS page with in-app VOICEVOX chosen in a package that ships the worker. */
+async function chooseInApp(app: App) {
+    shipWorker(app);
+    await app.restart();
+    await app.openSettings("Text to speech (TTS)");
+    await app.page.getByLabel("Engine that reads Japanese", { exact: true }).selectOption({ label: IN_APP });
+    await expect.poll(() => (app.settings().VOICE_SETTINGS as Record<string, unknown> | undefined)?.japanese_engine).toBe("voicevox_core");
 }
 
 // Decision ★5 (a) of 2026-11-29: a package without the worker, such as the Microsoft Store version
@@ -37,4 +63,80 @@ test("in-app VOICEVOX is offered only by a package that ships its worker", async
     // Its setup is with the models of this PC: the VOICEVOX runtime, then the voice packs.
     const setup = page.getByRole("region", { name: "VOICEVOX in the app", exact: true });
     await app.unfold(setup.getByRole("region", { name: "VOICEVOX CORE runtime", exact: true }));
+});
+
+// ADR-019 (Decision, item 6 (b), and 5, "Consent and credits"); decisions ★3 (a) of 2026-11-29 and
+// ★1 (a) of #1643: the review of the voice pack names its characters and the pages of their terms,
+// says that it connects to GitHub and that the voice needs a credit, and asks, apart from the
+// consent, to accept that one character's speech skips the voice changer. Nothing is downloaded
+// before both are ticked, and Back starts nothing.
+test("the voice pack's review names each character's terms and the credit, and asks for the voice changer's exception", async ({ app }) => {
+    const page = app.page;
+    await chooseInApp(app);
+    const setup = page.getByRole("region", { name: "VOICEVOX in the app", exact: true });
+    // The voice packs' group of the catalog opens by its heading; its cards are drawn then.
+    await setup.getByRole("heading", { name: "VOICEVOX voice packs", exact: true }).click();
+    const card = setup.getByRole("group", { name: "VOICEVOX 0.vvm", exact: true });
+    await app.unfold(card);
+    await expect(card).toContainText("Voices: 四国めたん, ずんだもん, 春日部つむぎ, 雨晴はう");
+    await card.getByRole("button", { name: /^Review download \(/ }).click();
+
+    const review = page.getByRole("dialog", { name: "Model download and terms" });
+    await expect(review).toContainText("VOICEVOX:ずんだもん");
+    await expect(review).toContainText("This connects to GitHub");
+    await expect(review).toContainText("One voice does not go through the voice changer.");
+    await review.locator("summary").filter({ hasText: "Breakdown" }).click();
+    const terms = review.getByRole("link");
+    // The catalog lists the pack's own terms first, and the review names the first page its usage terms.
+    await expect(terms.filter({ hasText: "Model card and usage terms" })).toHaveAttribute("href", TERMS.vvm);
+    await expect(terms.filter({ hasText: "四国めたん, ずんだもん: terms" })).toHaveAttribute("href", TERMS.zunko);
+    await expect(terms.filter({ hasText: "春日部つむぎ: terms" })).toHaveAttribute("href", TERMS.tsumugi);
+    await expect(terms.filter({ hasText: "雨晴はう: terms" })).toHaveAttribute("href", TERMS.hau);
+
+    const start = review.getByRole("button", { name: "Agree and download", exact: true });
+    const exception = review.getByRole("checkbox", { name: "I understand that this character's speech does not go through the voice changer." });
+    await expect(start).toBeDisabled();
+    await review.getByRole("checkbox", { name: "I have checked the license and the size, and I agree to the download." }).check();
+    await expect(start).toBeDisabled();
+    await exception.check();
+    await expect(start).toBeEnabled();
+    // Back, not the download: nothing is fetched in these tests.
+    await review.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(existsSync(path.join(app.state, "downloaded_models", PACK))).toBe(false);
+});
+
+// ADR-019 (Decision, item 6 (a)); decisions ★2 (a), ★3 (a) and ★4 (a) of 2026-11-29: under the
+// chosen voice, its exact credit and the link to its character's terms, the hint to put the credit
+// where people in VRChat can see it, and for Amehare Hau her own terms' conditions and why her
+// speech skips the voice changer.
+test("the chosen voice shows its credit, its terms, the VRChat hint, and Amehare Hau's conditions", async ({ app }) => {
+    const page = app.page;
+    placePack(app);
+    await chooseInApp(app);
+    const voice = page.getByLabel("Voice", { exact: true });
+    // The pack's characters, as groups of their styles; names stay in Japanese in the English UI.
+    await expect(voice.locator("optgroup")).toHaveCount(4);
+    await voice.selectOption("3");
+    await expect.poll(() => (app.settings().VOICE_SETTINGS as Record<string, unknown> | undefined)?.engine_voice_id).toBe("3");
+    const credit = page.getByRole("group", { name: "Credit: VOICEVOX:ずんだもん", exact: true });
+    await expect(credit).toContainText("Credit: VOICEVOX:ずんだもん");
+    await expect(credit.getByRole("link", { name: "ずんだもん's terms" })).toHaveAttribute("href", TERMS.zunko);
+    await expect(credit).toContainText("put the credit (for example VOICEVOX:ずんだもん) in your VRChat profile");
+    await expect(credit.getByRole("note")).toHaveCount(0);
+
+    await voice.selectOption("10");
+    const hau = page.getByRole("group", { name: "Credit: VOICEVOX:雨晴はう", exact: true });
+    await expect(hau.getByRole("link", { name: "雨晴はう's terms" })).toHaveAttribute("href", TERMS.hau);
+    await expect(hau.getByRole("note")).toContainText("forbid R18 use");
+    await expect(hau).toContainText("its speech does not go through the voice changer (RVC)");
+});
+
+// ADR-019 (Decision, item 6 (c)): "About ASTAROT" carries VOICEVOX's attribution, with every
+// character's credit, in every package.
+test("About ASTAROT carries VOICEVOX's attribution and the characters' credits", async ({ app }) => {
+    const page = app.page;
+    await app.openSettings("About ASTAROT");
+    const about = page.getByText(/^In-app VOICEVOX uses VOICEVOX CORE \(MIT\)/);
+    await expect(about).toContainText("VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう");
 });
