@@ -11,6 +11,7 @@ vrchat_presence:
     unknown: "VRChatの状態を確認できません。送信先が別のマシンのとき、またはOSCの受信を開始できていないときは確認できません。"
     osc_query_off: "OSCQueryをオフにしているので、VRChatの状態を確認できません。メッセージは送ります。"
     sending_off: "VRChatへのメッセージ送信はオフです。"
+    check_off: "VRChatの確認はオフです。メッセージは送ります。"
 
 voice:
     direct_mode: "直接音声のモード"
@@ -1224,6 +1225,9 @@ config_page:
         send_received_message_to_vrc:
             label: "受信したメッセージをVRChatに送信する"
             desc: "スピーカーから聞き取り、文字起こしされたメッセージをVRChatに送信します。"
+        vrchat_presence_check:
+            label: "お使いのPCのVRChatを確認する"
+            desc: "OSCが有効なVRChatがお使いのPCにあるかを表示し、見つからない間に送ったメッセージには「VRChatが見つかりません」と表示します。Discordの通話など、VRChatを使わないときはオフにしてください。オフの間もメッセージは送ります。"
         message_format_common:
             example_view:
                 title: "プレビュー"

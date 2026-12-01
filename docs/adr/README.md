@@ -181,7 +181,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [016](adr-016-user-guide-site-on-rspress.md) | Build the user-facing site on Rspress (React) instead of VitePress | 2026-11-20 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [017](adr-017-integration-tests-through-the-core.md) | Write tests from the screen through the core as Playwright integration tests, and call only tests on the distributed app E2E | 2026-11-20 | 採用 | 実装済み | 有効 | Rust の中核 |
 | [018](adr-018-talk-ai-through-external-services.md) | Talk AI connects to external conversation services, and the app does not run conversation models | 2026-11-22 | 採用 | 一部 | 有効 | Rust の中核 |
-| [019](adr-019-voicevox-core-tts-runtime-exception.md) | Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012) | 2026-11-23 | 採用 | 未着手 | 有効 | Rust の中核 |
+| [019](adr-019-voicevox-core-tts-runtime-exception.md) | Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012) | 2026-11-23 | 採用 | 実装済み | 有効 | Rust の中核 |
 
 <!-- adr-index:end -->
 
