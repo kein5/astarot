@@ -12,6 +12,7 @@ import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
 import { companionReport, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { useVoiceControls, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
+import { micMuted } from "../../../logics/voice/micMuted.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
@@ -154,12 +155,14 @@ export const CompanionController = () => {
 
     const { transcription_send: { current: mic }, translation: { current: translation },
         transcription_receive: { current: listening }, ocr: { current: ocr } } = main.switches;
+    // Mic input says that it still recognizes while Mute is on, as on the main page (#1529).
+    const micIsMuted = micMuted(mute, mic);
     useEffect(() => {
         invoke("companion_publish", { report: companionReport({
-            mic, translation, listening, ocr, tts, rvc, blocked, talkAi, stop, mute, t,
+            mic, translation, listening, ocr, tts, rvc, blocked, micMuted: micIsMuted, talkAi, stop, mute, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, tts, rvc, stop, mute, blockedKey, talkAiKey, i18n.language, t]);
+        ocr?.data, ocr?.state, tts, rvc, stop, mute, blockedKey, micIsMuted, talkAiKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

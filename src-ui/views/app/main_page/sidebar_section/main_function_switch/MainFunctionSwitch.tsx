@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import type { AtomStatus } from "@store";
 import type { SwitchBlockAction, SwitchBlockId } from "../../../../../logics/main/switchBlocks";
 import { useVoiceControls } from "../../../../../logics/voice/useVoiceControls.ts";
+import { MIC_MUTED_KEY, micMuted } from "../../../../../logics/voice/micMuted.ts";
 import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeASR";
 import { CAPTION_SWITCH_STATUSES, MIC_SWITCH_STATUSES, captionSwitchStatus, micInputLevel, micInputStatus } from "../../../../../logics/transcription/realtimeCaptionState";
 import type { CaptionSource } from "../../../../../logics/transcription/realtimeCaptionState";
@@ -102,6 +103,12 @@ export const MainFunctionSwitch = () => {
     const micStage = serverStageOf(realtime.mic?.server_stage), speakerStage = serverStageOf(realtime.speaker?.server_stage);
     const ttsWait = useServerWaitPhase(ttsStage), micWait = useServerWaitPhase(micStage), speakerWait = useServerWaitPhase(speakerStage);
     const waitText = (stage: ServerStage | null, phase: ServerWaitPhase | null) => stage && phase ? serverWaitWords(stage, phase, t) : null;
+    // Mute silences the app's voice, not the microphone's recognition: while it is on, Mic input
+    // that is on says that it still recognizes, so neither switch reads as the other's (#1529). Its
+    // own state comes first, but not that it hears the microphone (#1516, #1622): the mute's words
+    // say that too.
+    const micMutedWords = micMuted(voice.mute, switches.transcription_send.current) ? t(MIC_MUTED_KEY) : null;
+    const micStatus = micKey && micKey !== "realtime.state_hearing" ? t(micKey) : micMutedWords ?? (micKey ? t(micKey) : null);
     const { blocks, prepare } = useSwitchBlocks();
     // The voice switches are the voice controls', which a press may cancel. Text to speech says how
     // far the start of its server has come (#1393).
@@ -116,7 +123,8 @@ export const MainFunctionSwitch = () => {
     // come. Pressed while it waits for its server, a caption switch stops the start, as text to
     // speech's does (useRealtimeASR.ts, cancelCaptionStart).
     const captionRows: Partial<Record<FeatureSwitchId, Partial<Pick<SwitchItem, "statusText" | "statusWords" | "toggleFunction" | "cancellable" | "level">>>> = {
-        transcription_send: { statusText: waitText(micStage, micWait) ?? (micKey ? t(micKey) : null), statusWords: micStatusWords, level: micInputLevel(realtime.mic, recorderMic),
+        // Mic input also says that it stays on while Mute is on (#1529).
+        transcription_send: { statusText: waitText(micStage, micWait) ?? micStatus, statusWords: [...micStatusWords, t(MIC_MUTED_KEY)], level: micInputLevel(realtime.mic, recorderMic),
             cancellable: !!micStage, ...(micStage ? { toggleFunction: () => cancelStart("mic") } : {}) },
         transcription_receive: { statusText: waitText(speakerStage, speakerWait) ?? captionStatus("speaker"), statusWords: captionStatusWords,
             cancellable: !!speakerStage, ...(speakerStage ? { toggleFunction: () => cancelStart("speaker") } : {}) },

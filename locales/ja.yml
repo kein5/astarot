@@ -113,9 +113,9 @@ voice:
     managed_lead: "VRChatの入力にASTAROT Managed Virtual Microphoneを選び、「ミュートを解除」を押してください。"
     managed_details: "PipeWireとsystemdを使うLinuxでは、保存時に仮想マイクを自動で準備します。ASTAROT終了後も残ります。"
     # 仮想マイクへ流すおしゃべりAIの応答も、ミュートで止まる（PR #1497 の ★5、#1499）。
-    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。"
-    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。"
-    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。"
+    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。マイク入力の認識は続きます。"
+    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。マイク入力の認識は続きます。"
+    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。マイク入力の認識は続きます。"
     mute: "ミュートする"
     resume: "ミュートを解除"
     gate_pending: "ミュート状態を確認しています…"
@@ -365,6 +365,8 @@ main_page:
     backend_disconnected: "エンジンとの接続が切れました"
     translation: "翻訳"
     transcription_send: "マイク入力"
+    # ミュート中のマイク入力の下（#1529）。ミュートはASTAROTの声を止めるだけで、認識は続く。
+    mic_input_muted: "ミュート中もオン"
     transcription_receive: "聞き取り"
     ocr: "チャット読み取り（OCR）"
     tts: "テキスト読み上げ（TTS）"
@@ -1396,7 +1398,7 @@ config_page:
         stop_voice:
             label: "読み上げを停止"
         toggle_voice_mute:
-            label: "ミュートの切り替え"
+            label: "「ASTAROTの音声出力をミュート」の切り替え"
         toggle_voice_switch:
             label: "「{{name}}」オン/オフの切り替え"
         talk_ai_stop:
@@ -2151,8 +2153,11 @@ voice_ui:
     start_waiting_route: "音声経路の状態を確認しています"
     start_input_unavailable: "入力の一覧を取得できません。入力一覧を更新してください"
     start_running: "転送中です"
-    mute_row: "ミュート"
-    mute_row_description: "{{scope}}画面上部の「ミュート」と同じ操作です。"
+    # ミュートの1つの名前（2026-12-01 の PR #1600 の決定）。止まるものを言う。認識、翻訳、文字の送信は続く。
+    # 短い言葉は名前が入らない上のバーのためのもので、アクセシブルな名前は名前のまま（StopActions.tsx）。
+    mute_row: "ASTAROTの音声出力をミュート"
+    mute_short: "ミュート"
+    mute_row_description: "{{scope}}画面上部の「ASTAROTの音声出力をミュート」と同じ操作です。"
     monitor_heading: "モニター"
     generation_heading: "生成の設定"
     topbar_stop: "読み上げを停止"
@@ -3288,7 +3293,7 @@ virtual_mic:
         not_heard: "テスト音が「{{recording}}」に届きませんでした。"
         hint_volume: "Windowsのサウンドの設定で「{{playback}}」と「{{recording}}」がミュートや音量0になっていないか確かめてください。"
         hint_restart: "入れたばかりなら、Windowsを再起動してからもう一度試してください。"
-        stopped: "停止かミュートの操作でテストを止めました。"
+        stopped: "「読み上げを停止」か「ASTAROTの音声出力をミュート」でテストを止めました。"
         error:
             virtual_mic_voice_muted: "ミュート中なのでテスト音を流しません。メイン画面のミュートを解除してから試してください。"
             virtual_mic_recording_unavailable: "「{{recording}}」を開けませんでした。Windowsの設定の「プライバシーとセキュリティ」→「マイク」で、デスクトップアプリにマイクへのアクセスを許可しているか確かめてください。"

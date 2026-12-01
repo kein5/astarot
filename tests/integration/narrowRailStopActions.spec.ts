@@ -14,7 +14,9 @@ const reachable = (control: Locator) => control.evaluate(element => {
 });
 
 const WINDOWS = [{ width: 700, height: 700 }, { width: 420, height: 600 }];
-const LANGUAGES = [{ language: "en", stop: "Stop speech", mute: "Mute" }, { language: "ja", stop: "読み上げを停止", mute: "ミュート" }];
+// Their accessible names: the rail shows mute's short words, and its name stays the full one.
+const LANGUAGES = [{ language: "en", stop: "Stop speech", mute: "Mute ASTAROT's audio output" },
+    { language: "ja", stop: "読み上げを停止", mute: "ASTAROTの音声出力をミュート" }];
 
 for (const size of WINDOWS) for (const words of LANGUAGES) {
     test.describe(`${words.language}, ${size.width} × ${size.height}`, () => {

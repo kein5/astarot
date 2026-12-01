@@ -319,8 +319,9 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
         tiny: 'voice_ui.topbar_stop_tiny_count:{"count":2}' });
     assert.equal(stop.props["aria-label"], 'voice_ui.topbar_stop_count:{"count":2}', "the name stays the full words");
     assert.equal(stop.props["aria-disabled"], undefined, "offered while something is spoken");
-    // One name at every width and on every route (#436); the tooltip says what it silences.
-    assert.deepEqual(words(mute), { long: "voice_ui.mute_row", short: "voice_ui.mute_row", tiny: "voice_ui.topbar_muted",
+    // One name on every route (#436), the full one where the bar has room and the short words where
+    // it has not (decided on 2026-12-01 in PR #1600); the tooltip says what it silences.
+    assert.deepEqual(words(mute), { long: "voice_ui.mute_row", short: "voice_ui.mute_short", tiny: "voice_ui.topbar_muted",
         muted_badge: "voice_ui.topbar_muted" });
     assert.equal(mute.props["aria-label"], "voice_ui.mute_row");
     // Both tooltips open under the bar, on the pointer and on keyboard focus (Tooltip); their
@@ -385,15 +386,19 @@ test("stop reads as disabled with nothing to stop, and answers its press with st
         stop_status: "stop_status" };
     const draw = () => {
         const group = runtime.render(StopActions, { classes });
-        const [stop] = kitControls(group);
+        const [stop, mute] = kitControls(group);
         const status = find(group, node => node.props?.role === "status");
         assert.ok(status);
-        return { stop, tip: tipped(all(group, node => node.type === "tooltip")[0]), status: status.props.children };
+        return { stop, mute, tip: tipped(all(group, node => node.type === "tooltip")[0]), status: status.props.children };
     };
     // Nothing runs: disabled to the eye (the kit draws an aria-disabled button at half strength) and
     // to a screen reader, still focusable, and its tooltip says when it can be pressed. Neither the
     // button nor the hotkey sends anything. The bar gives it only its place.
     const idle = draw();
+    // Mute, not muted: its name where the bar has room, the short words where it has not, and its
+    // name for a screen reader at every width (decided on 2026-12-01 in PR #1600).
+    assert.deepEqual(words(idle.mute), { long: "voice_ui.mute_row", short: "voice_ui.mute_short", tiny: "voice_ui.mute_short" });
+    assert.equal(idle.mute.props["aria-label"], "voice_ui.mute_row");
     assert.equal(idle.stop.props["aria-disabled"], true);
     assert.equal(idle.stop.props.disabled, undefined, "it keeps its place in the tab order and its tooltip");
     assert.deepEqual([idle.stop.props.tone, idle.stop.props.className], ["danger", "stop"]);
@@ -471,13 +476,16 @@ test("the settings bar draws the same actions without the shortest words", async
     assert.ok("aria-pressed" in mute.props, "the toggle's own aria-pressed is replaced, not left to the kit");
 });
 
-test("the main bar's stylesheet hides the long words and swaps to the shortest when narrow; strings exist in en and ja", () => {
+test("the main bar's stylesheet shows the long words only in a wide column and swaps to the shortest when narrow; strings exist in en and ja", () => {
     const css = readFileSync(new URL("./TopBar.css.ts", import.meta.url), "utf8");
-    assert.match(styleOf(css, "long"), /display: "none"/);
+    // Mute's full name only in a wide column; the short words elsewhere (decided on 2026-12-01 in
+    // PR #1600).
+    assert.match(styleOf(css, "long"), /display: "none",\s*"@container": \{ \[WIDE_STOP\]: \{ display: "inline" \} \}/);
+    assert.match(css, /const WIDE_STOP = `\$\{MAIN_SECTION_CONTAINER\} \(min-width: \$\{WIDE_STOP_COLUMN\}\)`;/);
     // The stop and mute's words have their own, narrower threshold, so the default window's column
     // (63rem) says "Stop speech", not "Stop" (#1314, M-9).
     assert.match(styleOf(css, "tiny"), /display: "none",\s*"@container": \{ \[TINY_STOP\]: \{ display: "inline" \} \}/);
-    assert.match(styleOf(css, "short"), /"@container": \{ \[TINY_STOP\]: \{ display: "none" \} \}/);
+    assert.match(styleOf(css, "short"), /"@container": \{ \[TINY_STOP\]: \{ display: "none" \}, \[WIDE_STOP\]: \{ display: "none" \} \}/);
     assert.match(styleOf(css, "muted_badge"), /"@container": \{ \[TINY_STOP\]: \{ display: "none" \} \}/);
     assert.match(css, /const TINY_STOP = `\$\{MAIN_SECTION_CONTAINER\} \(max-width: \$\{TINY_STOP_COLUMN\}\)`;/);
     // The conversation column's width decides, not the window's (a wide rail leaves less room).
@@ -488,6 +496,10 @@ test("the main bar's stylesheet hides the long words and swaps to the shortest w
     // Narrower than the default window's column: 870px less the 240px rail is 63rem.
     assert.match(layout.TINY_STOP_COLUMN, /^\d+rem$/);
     assert.ok(Number.parseFloat(layout.TINY_STOP_COLUMN) < 63, "the default window keeps the stop's words");
+    // In Chromium the bar held mute's name and its "Muted" badge on one line from 87rem (English)
+    // and 86rem (Japanese); a narrower threshold would wrap the bar when mute is pressed.
+    assert.match(layout.WIDE_STOP_COLUMN, /^\d+rem$/);
+    assert.ok(Number.parseFloat(layout.WIDE_STOP_COLUMN) >= 87, "the bar keeps one line with the name");
     assert.doesNotMatch(css, /max-width: 800px|data-narrow/);
     const menu = readFileSync(new URL("./right_side_components/RightSideComponents.css.ts", import.meta.url), "utf8");
     assert.match(menu, narrowColumn);
@@ -495,7 +507,7 @@ test("the main bar's stylesheet hides the long words and swaps to the shortest w
     for (const language of ["en", "ja"]) {
         const strings = readLocale(language);
         for (const key of ["quick_settings", "quick_settings_on", "quick_settings_all_off"]) assert.equal(typeof localeAt(strings, `main_page.${key}`), "string");
-        for (const key of ["topbar_stop_tiny", "topbar_stop_tiny_count"]) assert.equal(typeof localeAt(strings, `voice_ui.${key}`), "string");
+        for (const key of ["topbar_stop_tiny", "topbar_stop_tiny_count", "mute_row", "mute_short"]) assert.equal(typeof localeAt(strings, `voice_ui.${key}`), "string");
     }
 });
 
