@@ -8,7 +8,7 @@ import { useStore_IsOpenedMicWordFilterList } from "@store";
 import { Fold } from "../fold/Fold";
 import { useTranscription } from "@logics_configs";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { FieldProblem } from "../field_problem/FieldProblem";
 import { saveInline } from "../../../../../../../logics/errors/inlineSave.ts";
 import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";

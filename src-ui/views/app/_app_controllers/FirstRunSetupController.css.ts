@@ -3,7 +3,7 @@ import type { GlobalStyleRule } from "@vanilla-extract/css";
 import { vars } from "../../theme/vars.css.ts";
 
 // The first-run setup (#557): the kit's Dialog with its parts (Header, Title, Description, Footer),
-// and its findings as the kit's Item list (views/kit/Item.tsx), which draws the rows itself
+// and its findings as the kit's Item list (packages/segal/src/Item.tsx), which draws the rows itself
 // (DESIGN.md "Components"). The kit draws the dialog's frame and parts, and the forms
 // (VoiceSettings.css.ts) its native controls; these rules lay out what is inside it. Each part is
 // scoped under the dialog (`${dialog} &`), so the forms' rules for every p and heading do not

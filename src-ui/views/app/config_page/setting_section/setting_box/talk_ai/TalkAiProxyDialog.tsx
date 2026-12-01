@@ -8,7 +8,7 @@ import { NOTICE_VERSION, readOptions } from "../../../../../../logics/talk_ai/ta
 import type { ProxyReadiness } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
 import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import * as styles from "./TalkAi.css.ts";
 
 // The checks of the first-run notice (★8 (a)): each one ticked before the first start.

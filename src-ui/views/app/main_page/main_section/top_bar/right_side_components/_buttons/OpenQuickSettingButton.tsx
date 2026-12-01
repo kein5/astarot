@@ -3,7 +3,7 @@ import clsx from "clsx";
 import * as styles from "./OpenQuickSettingButton.css.ts";
 import WarningSvg from "@images/warning.svg?react";
 import type { AtomStatus } from "@store";
-import { Toggle } from "../../../../../../kit/index.ts";
+import { Toggle } from "astarot-segal";
 
 type OpenQuickSettingButtonProps = {
     label: string;

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useI18n } from "@useI18n";
 import { restartApp } from "../../../../../../../logics/common/useRestartNeeded";
-import { Badge, Button } from "../../../../../../kit/index.ts";
+import { Badge, Button } from "astarot-segal";
 import * as styles from "./RestartOffer.css.ts";
 
 // Where a change waits for ASTAROT to start again (#1533): the "Restart needed" tag, what waits in

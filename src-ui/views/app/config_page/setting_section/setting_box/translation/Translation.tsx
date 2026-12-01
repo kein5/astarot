@@ -56,7 +56,7 @@ import { AdvancedSection } from "../_components/advanced_section/AdvancedSection
 import { TranslationModelReviewDialog } from "../_components/download_models/TranslationModelReviewDialog";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
 import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 import {
     deepl_auth_key_url,

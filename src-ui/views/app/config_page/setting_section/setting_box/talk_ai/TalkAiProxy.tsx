@@ -19,7 +19,7 @@ import { SetupSection } from "../_components/setup_section/SetupSection";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Select, SelectOption, Switch } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, Switch } from "astarot-segal";
 import { TalkAiProxyDialog } from "./TalkAiProxyDialog";
 import * as styles from "./TalkAi.css.ts";
 

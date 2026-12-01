@@ -3,7 +3,7 @@ import { useI18n } from "@useI18n";
 import { Fold } from "../fold/Fold";
 import { SetupSection } from "../setup_section/SetupSection";
 import { FormRow } from "../form_row/FormRow";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { revealSetting } from "../../../../../../../logics/configs/revealSetting.ts";
 
 // The parts of a page the usage presets change (#1571; 3.2 and 3.4 of

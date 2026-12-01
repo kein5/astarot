@@ -11,7 +11,7 @@ import { startupTheme } from "../../logics/theme/startupTheme.ts";
 import { on, useTauriListeners } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
-import { Button, Switch, Toggle } from "../kit/index.ts";
+import { Button, Switch, Toggle } from "astarot-segal";
 import { TalkAiStrip } from "./TalkAiStrip.tsx";
 
 // The tray companion's control panel (Issue #355), there in every run: the main

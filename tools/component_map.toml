@@ -105,7 +105,7 @@ name = "Segal"
 kind = "internal"
 role = "UI design system (kit)"
 role_ja = "UIのデザインシステム（kit）"
-path = "src-ui/views/kit"
+path = "packages/segal"
 
 [[component]]
 id = "sergulath"
