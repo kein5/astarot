@@ -171,7 +171,7 @@ test.describe("a new install", () => {
 
     test("the setup opens by itself on the language and the uses, in the language chosen, and only once", async ({ app }) => {
         const page = app.page;
-        const dialog = page.getByRole("dialog", { name: "Setup" });
+        const dialog = page.getByRole("dialog", { name: "First-run setup" });
         await expect(dialog).toBeVisible();
         await expect(dialog.getByRole("heading", { name: "Language and uses" })).toBeVisible();
         const language = dialog.getByRole("group", { name: "UI Language / 言語" });

@@ -14,10 +14,12 @@ interface Options {
     // In the app (Tauri), where links open through the opener; a browser otherwise.
     tauri?: boolean;
     openUrl?: (url: string) => Promise<void>;
+    // Whether the package ships the VOICEVOX worker (in-app VOICEVOX is offered).
+    inAppVoicevox?: boolean;
 }
 
 // The engine part of the TTS page (ADR-008), with the voice hook and the readout stubbed.
-async function setup({ draft, saved = draft, engineVoices = null, translate, tauri = false, openUrl = async () => {} }: Options) {
+async function setup({ draft, saved = draft, engineVoices = null, translate, tauri = false, openUrl = async () => {}, inAppVoicevox = true }: Options) {
     const runtime = hooks();
     const sent: [string, unknown][] = [];
     const state: { draft: VoiceSettings } = { draft: { ...draft } };
@@ -30,7 +32,7 @@ async function setup({ draft, saved = draft, engineVoices = null, translate, tau
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
-        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core" },
+        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => inAppVoicevox },
     });
     // Every edit of the page spreads the draft into a new one, so the draft it sets is always there.
     const setDraft: TtsDraftSetter = update => {
@@ -285,10 +287,25 @@ test("in-app VOICEVOX is offered apart from the VOICEVOX installed on the PC, wi
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices: null, send: () => {} }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" }, "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" }, "../_components/setup_section/SetupSection": { SetupSection: "setup" },
-        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core" },
+        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => true },
     })).TtsEngine, { draft: details.state.draft, setDraft: () => {}, saved: null, part: "details" });
     assert.equal(find(shown, node => node.type === "in-app-voicevox"), null);
     details.runtime.unmount();
+});
+
+// Decision ★5 (a) of 2026-11-29: a package without the VOICEVOX worker (the Microsoft Store version
+// until its handling is decided) leaves in-app VOICEVOX out and offers the engines the user installs.
+test("a package without the VOICEVOX worker leaves in-app VOICEVOX out of the choice, but keeps a saved choice", async () => {
+    const s = await setup({ draft: { japanese_engine: "speechcpp" }, inAppVoicevox: false });
+    assert.deepEqual(options(selects(s.render())[0]).map(option => option.props.value), ["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox"]);
+    s.runtime.unmount();
+    // A choice saved where the worker shipped stays in the list, and its voice part says that this
+    // package does not include it.
+    const kept = await setup({ draft: { japanese_engine: "voicevox_core" }, inAppVoicevox: false });
+    const tree = kept.render();
+    assert.deepEqual(options(selects(tree)[0]).map(option => option.props.value), ["speechcpp", "voicevox_core", "voicevox", "coeiroink", "aivis", "sharevox"]);
+    assert.ok(find(tree, node => node.type === "in-app-voicevox"));
+    kept.runtime.unmount();
 });
 
 // The engine's pages: in the app they open in the browser through the opener, and a link that

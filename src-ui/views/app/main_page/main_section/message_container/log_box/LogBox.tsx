@@ -39,9 +39,6 @@ type LogBoxProps = {
 // An empty row where a row was removed while the user reads above it (nextLogView).
 const isGone = (row: MessageLogRow | GoneRow<string>): row is GoneRow<string> => !!row.gone;
 
-// The keys are read from the window's keydown events only.
-const isKeyboardEvent = (event: Event): event is KeyboardEvent => "key" in event;
-
 // Only the rows in view (plus a margin) are in the DOM, so a full log no longer
 // slows down typing, layout or the style recalculation when settings open.
 export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
@@ -86,8 +83,7 @@ export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
         // <body>, so listen on the window. Keys another control handled, keys aimed
         // elsewhere and keys while settings cover the log (inert) are not for it.
         const log: TargetHolder = element;
-        const onKeyDown = (event: Event) => {
-            if (!isKeyboardEvent(event)) return;
+        const onKeyDown = (event: KeyboardEvent) => {
             if (!SCROLL_KEYS.has(event.key) || event.defaultPrevented || element.closest("[inert]")
                 || !(log.contains(event.target) || event.target === document.body)) return;
             onInput();
@@ -116,13 +112,15 @@ export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
             follow();
         });
         const listeners: [EventTarget, string, EventListener][] = [[element, "scroll", onScroll], [element, "wheel", onInput], [element, "touchmove", onInput],
-            [window, "keydown", onKeyDown], [element, "pointerdown", onPointerDown],
-            [window, "pointerup", onPointerUp], [window, "pointercancel", onPointerUp]];
+            [element, "pointerdown", onPointerDown], [window, "pointerup", onPointerUp], [window, "pointercancel", onPointerUp]];
+        // The keys apart from the list, so their listener takes the keyboard's events by their type.
+        window.addEventListener("keydown", onKeyDown, { passive: true });
         listeners.forEach(([target, type, listener]) => { target.addEventListener(type, listener, { passive: true }); });
         observer.observe(element);
         return () => {
             if (savedView) savedView.current = { ...latestView.current, follow: followRef.current,
                 scrollTop: element.scrollTop, cache: virtualizerRef.current?.cache };
+            window.removeEventListener("keydown", onKeyDown);
             listeners.forEach(([target, type, listener]) => { target.removeEventListener(type, listener); });
             observer.disconnect();
             uiRefs.scroll_log_to_bottom = null;

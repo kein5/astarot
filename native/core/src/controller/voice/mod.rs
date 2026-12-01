@@ -76,13 +76,69 @@ fn refused(status: u16, code: &str) -> Reply {
     Reply::status(status, json!({ "error_code": code }))
 }
 
-/// A voice audition's speech (#415): the sentence of `role`, read by that profile's running
-/// bundled server with its saved voice. `None` while that server does not run; none is started.
-fn audition_speech(core: &Core, settings: &VoiceSettings, role: &'static str) -> Option<audition::Speech> {
-    let client = core.speech_servers().hub().binding(profile(role)).ok().and_then(|url| SpeechCppTts::new(&url).ok())?;
-    let (voice, options) = audition::speech_options(settings, role);
-    let (language, text) = audition::sentence_of(role);
-    Some(audition::Speech { client, voice, options, language, text })
+/// The bundled server a TTS voice audition reads with (#415): run `run` of `role`'s profile, ready
+/// at the press or not, and the audition's hold on it when an audition started it (#1398 ★2).
+struct AuditionServer {
+    role: &'static str,
+    run: u64,
+    ready: bool,
+    lease: Option<AuditionLease>,
+}
+
+impl AuditionServer {
+    /// The server's address once its run is ready, waited for on the audition's thread. A start
+    /// that fails gives the start's code, as the switch's ON does; a server stopped meanwhile
+    /// `voice_audition_server_not_ready`; an audition that ends first its token's reason.
+    fn ready_url(&self, core: &Weak<Core>, token: &CancelToken) -> Result<String, String> {
+        let deadline = Instant::now() + TTS_SERVER_WAIT;
+        loop {
+            let core = core.upgrade().ok_or("voice_audition_closed")?;
+            let hub = core.speech_servers().hub();
+            // The run, unlike the public generation, stays when a server ends by itself.
+            if hub.current_run(profile(self.role)) != Some(self.run) {
+                return Err("voice_audition_server_not_ready".into());
+            }
+            let row = hub.profile_state(profile(self.role));
+            match row.health.state {
+                astarot_speech_server::State::Failed => {
+                    let code = row.health.error_code.unwrap_or("speech_server_start_failed");
+                    return Err((if TTS_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }).into());
+                }
+                astarot_speech_server::State::Ready => {
+                    return hub.binding(profile(self.role)).map_err(|_| "voice_audition_server_not_ready".into());
+                }
+                astarot_speech_server::State::Preparing => {}
+                // Stopped meanwhile, by the switch's OFF.
+                _ => return Err("voice_audition_server_not_ready".into()),
+            }
+            drop(core);
+            if Instant::now() >= deadline {
+                return Err("speech_server_start_timeout".into());
+            }
+            if token.wait(Duration::from_millis(50)) {
+                return Err(token.reason().code().to_owned());
+            }
+        }
+    }
+}
+
+/// An audition's hold on the bundled server it started (#1398 ★2), let go of as the audition
+/// ends: the server stops then, unless TTS uses it or a newer press holds it.
+struct AuditionLease {
+    core: Weak<Core>,
+    role: &'static str,
+    run: u64,
+    lease: u64,
+}
+
+impl Drop for AuditionLease {
+    fn drop(&mut self) {
+        if let Some(core) = self.core.upgrade()
+            && let Some(voice) = core.voice()
+        {
+            voice.release_audition_server(&core, self.role, self.run, self.lease);
+        }
+    }
 }
 
 /// A request id the UI echoes: `[A-Za-z0-9_-]{1,64}`.
@@ -90,13 +146,18 @@ fn request_id(value: &Value) -> Option<&str> {
     value.as_str().filter(|id| (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
 }
 
-/// The TTS servers the main toggle started, as role → run; a server the user started from
-/// Settings is never adopted or stopped by the toggle. A server the launch started for the
-/// toggle (#1154) is `held` until the toggle first uses it and takes it over.
+/// The TTS servers the main toggle started, as role → run; a server started by
+/// `/run/start_speech_server` is never adopted or stopped by the toggle. A server the launch
+/// started for the toggle (#1154) is `held` until the toggle first uses it and takes it over.
+/// A server a voice audition started (#1398 ★2) is `auditioned`, as role → (run, the hold of the
+/// last press that uses it): an ON shares it, and the last of the two to let go stops it.
 #[derive(Default)]
 struct TtsOwner {
     owned: HashMap<&'static str, u64>,
     held: HashMap<&'static str, u64>,
+    auditioned: HashMap<&'static str, (u64, u64)>,
+    /// The last hold given to an audition.
+    leases: u64,
     released: HashMap<&'static str, u64>,
     ended: HashMap<&'static str, u64>,
     attempts: Vec<Arc<AtomicBool>>,
@@ -796,10 +857,15 @@ impl Voice {
     }
 
     /// The toggle takes over run `run` of `role` when the launch started it for the toggle
-    /// (#1154): it stops with the toggle from now on, and with an ON that fails.
+    /// (#1154): it stops with the toggle from now on, and with an ON that fails. One a voice
+    /// audition started is shared (#1398 ★2): it stops once both the toggle and the audition have
+    /// let go of it.
     fn take_held(owner: &mut TtsOwner, role: &'static str, run: u64, started: &mut HashMap<&'static str, u64>) {
         if owner.held.get(role) == Some(&run) {
             owner.held.remove(role);
+            owner.owned.insert(role, run);
+            started.insert(role, run);
+        } else if owner.auditioned.get(role).is_some_and(|(held, _)| *held == run) {
             owner.owned.insert(role, run);
             started.insert(role, run);
         }
@@ -845,13 +911,19 @@ impl Voice {
                 }
             }
             let owned: Vec<(&'static str, u64)> = owner.owned.iter().filter(|(role, run)| only.is_none_or(|only| only.get(*role) == Some(*run))).map(|(role, run)| (*role, *run)).collect();
-            for (role, run) in &owned {
+            let mut stopped = Vec::new();
+            for (role, run) in owned {
                 owner.owned.remove(role);
+                // A voice audition still reads with it (#1398 ★2): the audition stops it as it ends.
+                if owner.auditioned.get(role).is_some_and(|(held, _)| *held == run) {
+                    continue;
+                }
                 // Match the run, not the public generation: its late end must not
                 // invalidate a quick OFF then ON.
-                owner.released.insert(role, *run);
+                owner.released.insert(role, run);
+                stopped.push((role, run));
             }
-            owned
+            stopped
         };
         for (role, run) in owned {
             // Not joined, as a Stop from Settings; a newer run is left alone.
@@ -912,6 +984,10 @@ impl Voice {
             if owner.held.get(role) == Some(&run) {
                 // A run the launch started, before the toggle used it.
                 owner.held.remove(role);
+            }
+            if owner.auditioned.get(role).is_some_and(|(held, _)| *held == run) {
+                // A run a voice audition started: the audition fails on its own.
+                owner.auditioned.remove(role);
             }
             if owner.released.get(role) == Some(&run) {
                 // The end of a run the toggle's own OFF stopped.
@@ -1171,9 +1247,11 @@ impl Voice {
     }
 
     /// A voice audition (#415), on the monitor output only: the fixed sentence by the profile's
-    /// running bundled server (TTS), or the user's voice recorded on the press and converted by a
-    /// voice model (RVC). Refused while muted or without a monitor; a TTS one also without its
-    /// server, an RVC one while a conversion runs and without the runtime or the model's files.
+    /// bundled server (TTS), or the user's voice recorded on the press and converted by a voice
+    /// model (RVC). Refused while muted or without a monitor; a TTS one also while its server
+    /// stops or without its model, an RVC one while a conversion runs and without the runtime or
+    /// the model's files. A TTS press starts its server when it does not run (#1398 ★2, decided on
+    /// 2026-11-28): Settings has no start of its own for the TTS servers.
     fn start_audition(&self, core: &Core, data: &Value) -> Reply {
         let Some(request) = audition::parse(data) else { return refused(400, "voice_audition_request_invalid") };
         if self.audition.closed() || self.bus.status().closed {
@@ -1190,8 +1268,23 @@ impl Voice {
         };
         let started = match request {
             audition::Request::Tts(request) => {
-                let Some(speech) = audition_speech(core, &settings, request.profile) else { return refused(409, "voice_audition_server_not_ready") };
-                self.audition.start_tts(request.profile, speech, target)
+                let role = request.profile;
+                let server = match self.audition_server(core, role) {
+                    Ok(server) => server,
+                    Err(code) => return refused(409, code),
+                };
+                let wait = (!server.ready).then_some(TTS_SERVER_WAIT);
+                // The sentence of `role`, with that profile's saved voice (#415).
+                let (voice, options) = audition::speech_options(&settings, role);
+                let (language, text) = audition::sentence_of(role);
+                let core = self.core.clone();
+                let prepare: audition::Prepare = Box::new(move |token| {
+                    let url = server.ready_url(&core, token)?;
+                    let client = SpeechCppTts::new(&url).map_err(|_| "voice_audition_server_not_ready".to_owned())?;
+                    let _hold = server.lease.map(|lease| Box::new(lease) as Box<dyn Send>);
+                    Ok(audition::Speech { client, voice, options, language, text, _hold })
+                });
+                self.audition.start_tts(role, prepare, wait, target)
             }
             audition::Request::Rvc(request) => {
                 let prepared = match self.rvc_audition_worker(core, &request) {
@@ -1244,6 +1337,74 @@ impl Voice {
         let directml = astarot_voice_conversion::runtime::directml_libraries(&env.state_dir.join("vc_runtimes")).map(|found| found.lib);
         // The audition's refusals are its own codes; the worker's are the voice changer's.
         astarot_voice_conversion::process::prepare_rvc(&options, &self.platform.rvc_worker(&env.app_dir), directml.as_deref()).map_err(|error| error.code().to_owned())
+    }
+
+    /// The bundled server of `role` for a TTS audition (#1398 ★2, decided on 2026-11-28): the one
+    /// that runs or prepares, whoever started it, or one started now. A server an audition started
+    /// is the audition's (`auditioned`) until it ends, and the last press of that profile holds
+    /// it. The model is checked before anything starts, as the switch's ON does.
+    fn audition_server(&self, core: &Core, role: &'static str) -> Result<AuditionServer, &'static str> {
+        let server = profile(role);
+        let hub = core.speech_servers().hub();
+        let row = || hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
+        let startable = |state: astarot_speech_server::State| matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed);
+        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" });
+        let mut options = if startable(row().health.state) { Some(start_options()?) } else { None };
+        // The switch's ON and the launch start servers under this lock too: read the server again.
+        let mut owner = self.owner.lock().unwrap();
+        let current = row();
+        let (run, ready, held) = match current.health.state {
+            astarot_speech_server::State::Ready | astarot_speech_server::State::Preparing => {
+                // One an earlier press started is this press's to let go of from now on.
+                let held = owner.auditioned.get(role).is_some_and(|(held, _)| *held == current.generation);
+                (current.generation, current.health.state == astarot_speech_server::State::Ready, held)
+            }
+            astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
+            _ => {
+                let options = match options.take() {
+                    Some(options) => options,
+                    None => start_options()?,
+                };
+                hub.start(server, options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+                // A start succeeds only from this generation and takes the next one.
+                (current.generation + 1, false, true)
+            }
+        };
+        let lease = held.then(|| {
+            owner.leases += 1;
+            let lease = owner.leases;
+            owner.auditioned.insert(role, (run, lease));
+            AuditionLease { core: self.core.clone(), role, run, lease }
+        });
+        drop(owner);
+        Ok(AuditionServer { role, run, ready, lease })
+    }
+
+    /// An audition that held run `run` of `role` ended (#1398 ★2). Unless a newer press holds it,
+    /// it stops, except while TTS uses it: the switch shares it or reads with it, and it stops with
+    /// the switch from then on.
+    fn release_audition_server(&self, core: &Core, role: &'static str, run: u64, lease: u64) {
+        {
+            let mut owner = self.owner.lock().unwrap();
+            if owner.auditioned.get(role) != Some(&(run, lease)) {
+                return;
+            }
+            owner.auditioned.remove(role);
+            if owner.owned.get(role) == Some(&run) {
+                return;
+            }
+            if self.tts_dependency(core, role, run).is_some() {
+                owner.owned.insert(role, run);
+                return;
+            }
+            owner.released.insert(role, run);
+        }
+        if !core.speech_servers().hub().stop(profile(role), Some(run), None) {
+            let mut owner = self.owner.lock().unwrap();
+            if owner.released.get(role) == Some(&run) {
+                owner.released.remove(role);
+            }
+        }
     }
 
     fn stop_audition(&self) -> Reply {
