@@ -176,7 +176,7 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
             });
         } else if (action.kind === "start") {
             setRun(previous => previous && { ...previous, started: job?.job_id ?? null });
-            void downloads.send("/run/start_model_download", startRequest({ id: action.entry.id, catalog_version: String(run.version ?? ""),
+            void downloads.send("/run/start_model_download", startRequest({ id: action.entry.id, catalog_version: run.version ?? "",
                 restrictions: action.entry.restrictions }, run.acknowledged));
         } else {
             setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });

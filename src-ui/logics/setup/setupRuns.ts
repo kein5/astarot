@@ -19,6 +19,12 @@ export type RunPhase = "queued" | "running" | "done" | "failed";
 export type RecognitionPhase = Exclude<RunPhase, "queued">;
 export const UNDER_WAY: readonly unknown[] = ["queued", "running"];
 
+// The version of the model catalog the consent was given with (SetupCatalog's catalog_version).
+// undefined when the dialog had no catalog yet: a translation that only switches to a model already
+// on the PC can start without one, and asks for no download. A run that downloads has a version,
+// since its models come from the catalog.
+export type CatalogVersion = string | undefined;
+
 // One run of the recognition's preparation: the plan fixed at the consent with the catalog version
 // it was shown for, what it has asked for so far, and how it ended. A new id each time it starts
 // running, "Try again" included.
@@ -26,7 +32,7 @@ export interface SetupRun {
     id: number;
     phase: RecognitionPhase;
     plan: SetupStep[];
-    version: unknown;
+    version: CatalogVersion;
     started: Readonly<Record<string, string | null>>;
     applied: readonly string[];
     sentServer: boolean;
@@ -41,7 +47,7 @@ export interface ModelRun {
     id: number;
     phase: RunPhase;
     offer: TranslationOffer;
-    version: unknown;
+    version: CatalogVersion;
     acknowledged: readonly string[];
     started: string | null | undefined;
     applied: readonly string[];
@@ -52,7 +58,7 @@ export interface ModelRun {
 // What the one "Start preparation" starts: each feature with something chosen and not started,
 // with what the consent was given for.
 export interface SetupWork {
-    version: unknown;
+    version: CatalogVersion;
     recognition: SetupStep[] | null;
     translation: { offer: TranslationOffer; acknowledged: readonly string[] } | null;
     speech: { offer: TranslationOffer; acknowledged: readonly string[] } | null;
