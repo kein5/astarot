@@ -28,8 +28,8 @@ test("credential reentry notices and field hints exist in every supported locale
 for (const [base, provider] of [["OpenAICompatible", "openai_compatible"], ["CustomWhisper", "custom_whisper"]] as const) {
     test(`${provider}: credential reentry settles only the URL and explains the rejection`, async () => {
         const s = await loadBridgeRoutes();
-        const url = settingAtom(s.stores.dynamicStoreRegistry, `Atom_${base}URL`);
-        const key = settingAtom(s.stores.dynamicStoreRegistry, `Atom_${base}AuthKey`);
+        const url = settingAtom(s.stores.dynamicStoreAtoms, `Atom_${base}URL`);
+        const key = settingAtom(s.stores.dynamicStoreAtoms, `Atom_${base}AuthKey`);
         const savedURL = "https://previous.invalid/v1";
         const savedKey: AtomState<unknown> = { state: "pending", data: "synthetic-saved-key" };
         s.runtime.store.set(url, { state: "pending", data: savedURL });
@@ -47,8 +47,8 @@ for (const [base, provider] of [["OpenAICompatible", "openai_compatible"], ["Cus
 
 test("compatible URL rejection restores the URL and settles only its pending request", async () => {
     const s = await loadBridgeRoutes();
-    const url = settingAtom(s.stores.dynamicStoreRegistry, "Atom_OpenAICompatibleURL");
-    const key = settingAtom(s.stores.dynamicStoreRegistry, "Atom_OpenAICompatibleAuthKey");
+    const url = settingAtom(s.stores.dynamicStoreAtoms, "Atom_OpenAICompatibleURL");
+    const key = settingAtom(s.stores.dynamicStoreAtoms, "Atom_OpenAICompatibleAuthKey");
     const previousURL = "https://previous.invalid/v1";
     const previousKey: AtomState<unknown> = { state: "pending", data: "synthetic-saved-key" };
     s.runtime.store.set(url, { state: "pending", data: previousURL });
@@ -68,8 +68,8 @@ test("compatible URL rejection restores the URL and settles only its pending req
 
 test("compatible key rejection still settles the key without altering the URL", async () => {
     const s = await loadBridgeRoutes();
-    const url = settingAtom(s.stores.dynamicStoreRegistry, "Atom_OpenAICompatibleURL");
-    const key = settingAtom(s.stores.dynamicStoreRegistry, "Atom_OpenAICompatibleAuthKey");
+    const url = settingAtom(s.stores.dynamicStoreAtoms, "Atom_OpenAICompatibleURL");
+    const key = settingAtom(s.stores.dynamicStoreAtoms, "Atom_OpenAICompatibleAuthKey");
     const previousURL: AtomState<unknown> = { state: "pending", data: "https://previous.invalid/v1" };
     s.runtime.store.set(url, previousURL);
     s.runtime.store.set(key, { state: "pending", data: "synthetic-saved-key" });
@@ -143,7 +143,7 @@ test("a field's own save says the refusal itself; any other refusal on the endpo
 // shown either when the caller says it; the kept value still goes back.
 test("a caller that says its refusal gets no warning either, and the kept value still goes back", async () => {
     const s = await loadBridgeRoutes();
-    const host = settingAtom(s.stores.dynamicStoreRegistry, "Atom_WebsocketHost");
+    const host = settingAtom(s.stores.dynamicStoreAtoms, "Atom_WebsocketHost");
     s.runtime.store.set(host, { state: "pending", data: "192.168.0.2" });
     s.requests.begin("host-field", "/set/data/websocket_host", undefined, "inline");
     s.receiveRoutes({ status: 400, endpoint: "/set/data/websocket_host", request_id: "host-field", result: {
@@ -327,7 +327,7 @@ const loadEnglishRoutes = async (resources: Resource = { en: { translation: read
     const refuse = (endpoint: string, error_code: string | undefined, data: unknown, more: Record<string, unknown> = {}) =>
         s.receiveRoutes({ status: 400, endpoint, result: { error_code, message: "The core's English message", data, ...more } });
     const t = i18n.t.bind(i18n);
-    return { s, i18n, t, calls, refuse, setting: (name: string) => settingAtom(s.stores.dynamicStoreRegistry, `Atom_${name}`) };
+    return { s, i18n, t, calls, refuse, setting: (name: string) => settingAtom(s.stores.dynamicStoreAtoms, `Atom_${name}`) };
 };
 // What a notice says, as the page draws it: a text, or an element that finds its words when drawn.
 const drawn = (node: ReactNode) => renderToStaticMarkup(createElement(Fragment, null, node));

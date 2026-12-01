@@ -7,7 +7,7 @@ import type { SharedWindowState } from "./configs/ocrSharedWindow.ts";
 for (const error_code of ["OCR_DISABLED_MODEL_MISSING", "OCR_DISABLED_MODEL_LOAD_FAILED"]) {
     test(`OCR language ${error_code} settles the previous language`, async () => {
         const s = await loadBridgeRoutes();
-        const language = settingAtom(s.stores.dynamicStoreRegistry, "Atom_OcrSourceLanguage");
+        const language = settingAtom(s.stores.dynamicStoreAtoms, "Atom_OcrSourceLanguage");
         s.runtime.store.set(language, { state: "pending", data: "auto" });
         s.receiveRoutes({ endpoint: "/set/data/ocr_source_language", status: 400,
             result: { error_code, data: "auto" } });

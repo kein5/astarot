@@ -324,7 +324,7 @@ for (const [base, provider, section] of providers) {
             result: { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" } });
         // The settings' atoms, which the registry keeps by name.
         const atomAt = (name: string) => {
-            const target = s.stores.dynamicStoreRegistry[name];
+            const target = s.stores.dynamicStoreAtoms[name];
             assert.ok(target, name);
             return target;
         };

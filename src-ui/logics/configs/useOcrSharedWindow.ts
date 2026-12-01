@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { getDefaultStore } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
-import { Atom_OcrSharedWindow, dynamicStoreRegistry, useStore_OcrSharedWindow } from "@store";
+import { Atom_OcrSharedWindow, dynamicStoreAtoms, useStore_OcrSharedWindow } from "@store";
 import { sendCommand } from "../common/ipcClient.ts";
 import { createSharedWindowActions, shouldRestoreSharing, startErrorKey } from "./ocrSharedWindow.ts";
 
@@ -11,7 +11,7 @@ const atoms = getDefaultStore();
 // (ui_config_setter.ts) and read here through the registry, which does not know its
 // type; anything but text counts as none.
 const savedRestoreToken = (): string => {
-    const tokenAtom = dynamicStoreRegistry.Atom_OcrPortalRestoreToken;
+    const tokenAtom = dynamicStoreAtoms.Atom_OcrPortalRestoreToken;
     if (!tokenAtom) return "";
     const state = atoms.get(tokenAtom);
     const token = typeof state === "object" && state !== null && "data" in state ? state.data : undefined;
