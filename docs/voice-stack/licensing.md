@@ -712,6 +712,14 @@ On 2026-12-01, osv.dev published GHSA-qxr8-q827-836c for `glob` from 13.0.5 up t
 - With it, `minimatch` 10.2.6 becomes 11.0.9 (2026-11-16), `path-scurry` 2.0.2 becomes 3.0.0 (2026-10-27), and minimatch 11 adds `@isaacs/nonrecursive-glob-match` 1.1.0 (2026-11-05). All four are BlueOak-1.0.0, the same as the glob, minimatch and path-scurry they replace.
 - The two exceptions of the section above are removed from `osv-scanner.toml`: glob 14.0.6 and minimatch 11.0.9 have both fixes. osv.dev has also narrowed GHSA-3g3m-2fjr-6pw4 since 2026-11-25 (its record was last changed on 2026-11-30), and it no longer covers glob 13.0.7.
 
+## cross-spawn 7.1.2 (2026-12-01)
+
+On 2026-12-01, osv.dev published GHSA-ghv9-86vm-4v8m (Critical) for `cross-spawn` before 7.1.0: on Windows, an argument passed to a batch file could run other commands. The indirect `cross-spawn` 7.0.6 in two lock files then failed the check of known vulnerabilities: in `package-lock.json` through `npm-run-all2` 9.0.4, and in `site/motion/package-lock.json` through `execa` 5.1.1, which `@remotion/renderer` asks for. Both are development dependencies, so the release packages and NOTICE do not change.
+
+- `package.json` overrides `cross-spawn` to 7.1.2 for `npm-run-all2`, and `site/motion/package.json` does the same for `execa`. 7.1.2 is MIT, the same as 7.0.6, and asks for the same `which`, `path-key` and `shebang-command`, so no other package changes.
+- 7.1.2 came out on 2026-11-29, so it was public for 2 days on 2026-12-01. No release with the fix had been public for 14 days ([development guide](../development.md)): the first, 7.1.0, came out on 2026-11-28. Taking it is an exception to that rule.
+- 7.1.2 is the newest 7.x release. It also has the fix for GHSA-w3gc-668g-rf8f (fixed in 7.1.1), which osv.dev did not list yet on 2026-12-01, and a fix for 7.1.1's regression with batch files found on `PATH`. The package on npm has the same files as the `v7.1.2` tag of the source, apart from the tests.
+
 ## libpipewire in the AppImage (2026-11-25, #1205)
 
 The AppImage now carries `libpipewire-0.3.so.0`, the PipeWire client library, so that it starts on a system without PipeWire. The launcher uses this copy only when the host has no libpipewire of its own ([AppImage notes](appimage.md#run)). No other package format changes.
@@ -1481,6 +1489,14 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - `package.json`の`overrides`で、`@joshwooding/vite-plugin-react-docgen-typescript` 0.7.0の`glob`を14.0.6にした。このプラグインは`@storybook/react-vite` 10.6.7が求めるもので、プラグインは`glob` ^13を求める。glob 13には直った版がない。glob 14.0.6は2026-11-12に出ていて、2026-12-01の時点で公開から19日たっている（[開発の手引き](../development.md)）。14.0.7は2026-11-29に出た。
 - これにともない、`minimatch`が10.2.6から11.0.9（2026-11-16）に、`path-scurry`が2.0.2から3.0.0（2026-10-27）に変わり、minimatch 11の依存の`@isaacs/nonrecursive-glob-match` 1.1.0（2026-11-05）が増えた。4つともBlueOak-1.0.0で、置き換える前のglob、minimatch、path-scurryと同じ。
 - 上の節の例外2件を`osv-scanner.toml`から外した。glob 14.0.6とminimatch 11.0.9は、どちらも直っている。なお、osv.devはGHSA-3g3m-2fjr-6pw4の範囲を2026-11-25より後に狭めていて（記録の最後の更新は2026-11-30）、glob 13.0.7はもう対象でない。
+
+## cross-spawn 7.1.2（2026-12-01）
+
+2026-12-01に、osv.devが`cross-spawn`の7.1.0の前までにGHSA-ghv9-86vm-4v8m（Critical）を公開した。Windowsで、バッチファイルに渡す引数がほかのコマンドを動かせる、というもの。これで、2つのlockファイルの間接の依存の`cross-spawn` 7.0.6が、既知の脆弱性の検査で落ちるようになった。`package-lock.json`では`npm-run-all2` 9.0.4から、`site/motion/package-lock.json`では`@remotion/renderer`が求める`execa` 5.1.1から入っている。どちらも開発の依存なので、配布物とNOTICEは変わらない。
+
+- `package.json`の`overrides`で`npm-run-all2`の`cross-spawn`を7.1.2にし、`site/motion/package.json`でも`execa`の`cross-spawn`を同じく7.1.2にした。7.1.2は7.0.6と同じMITで、求める`which`、`path-key`、`shebang-command`も同じなので、ほかの依存は変わらない。
+- 7.1.2は2026-11-29に出ていて、2026-12-01の時点で公開から2日。直った版で公開から14日たったものはなく（[開発の手引き](../development.md)）、最初の7.1.0も2026-11-28に出た。この決まりの例外として取り込む。
+- 7.1.2は7.xでいちばん新しい版。2026-12-01の時点でosv.devにまだ載っていないGHSA-w3gc-668g-rf8f（7.1.1で直った）の修正と、`PATH`で見つかるバッチファイルについての7.1.1の不具合の修正も入っている。npmのパッケージのファイルは、試験を除いて、ソースの`v7.1.2`のタグと同じ。
 
 ## AppImageのlibpipewire（2026-11-25、#1205）
 
