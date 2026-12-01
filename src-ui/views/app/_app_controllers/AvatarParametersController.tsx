@@ -5,6 +5,7 @@ import { Atom_SwitchStates, dynamicStoreAtoms } from "@store";
 import { useLanguageSettings, useMainFunction } from "@logics_main";
 import { useExperimentalFeature, useOthers, useVr } from "@logics_configs";
 import { ttsSwitchAtom, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
+import { isExperimentalFeatureEnabled } from "../../../logics/configs/experimentalFeatures.ts";
 import { avatarControlActions, avatarParameters, createToggleFollower, runAvatarControl, type AvatarControlActions, type SwitchStatus, type ToggleFollower }
     from "../../../logics/avatarParameters/avatarParameters.ts";
 
@@ -17,6 +18,14 @@ const statusNow = (read: () => unknown, drawn: SwitchStatus): SwitchStatus => {
         ? { state: value.state, data: value.data } : drawn;
 };
 const readAtom = (atom: Atom<unknown> | undefined) => atom === undefined ? undefined : getDefaultStore().get(atom);
+const dataOf = (value: unknown): { data: unknown } | null => typeof value === "object" && value !== null && "data" in value ? { data: value.data } : null;
+
+// Whether the avatar's toggles work the app now: the link's experimental feature and its controls
+// are on, as the store holds the two settings, or as the window drew them when the store has none.
+const controlsNow = (drawn: boolean): boolean => {
+    const features = dataOf(readAtom(dynamicStoreAtoms.Atom_ExperimentalFeatures)), link = dataOf(readAtom(dynamicStoreAtoms.Atom_AvatarParameters));
+    return features && link ? isExperimentalFeatureEnabled(features.data, "avatar_parameters") && avatarParameters(link.data).controls : drawn;
+};
 
 // The text to speech switch as it is now, read from the store: the same switch as the main page's
 // and its hotkey's, pressed through the same press (useVoiceControls.ts, with their checks and
@@ -54,6 +63,8 @@ export const AvatarParametersController = () => {
     };
     const latest = useRef(actions);
     latest.current = actions;
+    const drawnControls = useRef(controls);
+    drawnControls.current = controls;
     // Drawn again when the translation switch or the captions change: one that has settled gets the
     // value that waited. With the toggles off, nothing that waited is applied.
     useEffect(() => {
@@ -66,8 +77,12 @@ export const AvatarParametersController = () => {
     });
     useEffect(() => {
         avatarControlActions.run = payload => runAvatarControl(payload, { ...latest.current, setTts: tts.follow(ttsStatus(), voiceControls.toggleTts) });
-        // The text to speech switch is read from the store, so its settling is heard there.
-        const unsubscribe = getDefaultStore().sub(ttsSwitchAtom, () => tts.settle(ttsStatus(), voiceControls.toggleTts));
+        // The text to speech switch is read from the store, so its settling is heard there, which may
+        // be before the window draws the toggles turned off: they are read from the store too.
+        const unsubscribe = getDefaultStore().sub(ttsSwitchAtom, () => {
+            if (controlsNow(drawnControls.current)) tts.settle(ttsStatus(), voiceControls.toggleTts);
+            else tts.forget();
+        });
         return () => {
             avatarControlActions.run = null;
             unsubscribe();

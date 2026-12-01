@@ -3,6 +3,7 @@ import { test } from "vitest";
 import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
 import { flush } from "../../../logics/test/bridgeHarness.ts";
 import { avatarControlActions } from "../../../logics/avatarParameters/avatarParameters.ts";
+import * as experimentalFeatures from "../../../logics/configs/experimentalFeatures.ts";
 
 type Status = { state: string; data: boolean };
 
@@ -18,11 +19,18 @@ async function controller() {
     const link = { on: true, controls: true };
     // Who listens to the text to speech switch in the store.
     const listeners = new Set<() => void>();
+    // The settings as the store holds them now; the window draws them through useExperimentalFeature
+    // and useOthers, which read `link` when it draws.
+    const storedLink: { on?: boolean; controls?: boolean } = {};
     const read = (atom: unknown) => atom === "tts-switch" ? tts
         : atom === "switch-states" ? { translation: stored.translation ?? switches.translation }
-        : atom === "small-log" ? stored.captions ?? switches.captions : undefined;
+        : atom === "small-log" ? stored.captions ?? switches.captions
+        : atom === "features" ? { state: "ok", data: { avatar_parameters: storedLink.on ?? link.on } }
+        : atom === "avatar-parameters" ? { state: "ok", data: { controls: storedLink.controls ?? link.controls } } : undefined;
     const { AvatarParametersController } = await loadModule<typeof import("./AvatarParametersController.tsx")>(new URL("./AvatarParametersController.tsx", import.meta.url), runtime, {
-        "@store": { Atom_SwitchStates: "switch-states", dynamicStoreAtoms: { Atom_IsEnabledOverlaySmallLog: "small-log" } },
+        "@store": { Atom_SwitchStates: "switch-states", dynamicStoreAtoms: { Atom_IsEnabledOverlaySmallLog: "small-log",
+            Atom_ExperimentalFeatures: "features", Atom_AvatarParameters: "avatar-parameters" } },
+        "../../../logics/configs/experimentalFeatures.ts": experimentalFeatures,
         "@logics_main": {
             useMainFunction: () => ({ switches: { translation: { current: switches.translation, toggle: () => done.push("translation") } } }),
             useLanguageSettings: () => ({ setSelectedYourLanguages: (value: unknown) => done.push(["yours", value]),
@@ -47,7 +55,7 @@ async function controller() {
     draw(); await flush();
     const run = avatarControlActions.run;
     assert.ok(run, "the main window publishes its handler");
-    return { runtime, done, tts, switches, stored, link, listeners, draw, run };
+    return { runtime, done, tts, switches, stored, link, storedLink, listeners, draw, run };
 }
 
 // #382: the main window sets its own switches to what a toggle of the avatar says, and chooses the
@@ -131,4 +139,22 @@ test("a value that waits is dropped when the avatar's toggles stop working", asy
     draw();
     run({ action: "toggle_translation", on: true });
     assert.deepEqual(done, ["translation"]);
+});
+
+// The text to speech switch settles as the store says, which may be before the window draws the
+// toggles turned off: the store's settings say so then.
+test("text to speech settling before the window draws the toggles off applies nothing", async context => {
+    const { runtime, done, tts, storedLink, listeners, draw, run } = await controller();
+    context.onTestFinished(() => runtime.unmount());
+    tts.pending = true;
+    draw();
+    run({ action: "toggle_tts", on: true });
+    storedLink.controls = false;
+    tts.pending = false;
+    for (const listener of listeners) listener();
+    assert.deepEqual(done, []);
+    // The toggles work again: the value that waited was dropped, and nothing is applied later.
+    storedLink.controls = true;
+    for (const listener of listeners) listener();
+    assert.deepEqual(done, []);
 });
