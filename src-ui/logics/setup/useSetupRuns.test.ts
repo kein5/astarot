@@ -114,11 +114,18 @@ test("Listening's own model is applied for the speaker", async context => {
     assert.deepEqual(s.run.box.value?.applied, ["job-7"]);
 });
 
-test("the bundled server waits for the realtime settings: nothing is sent without them", async context => {
+test("the bundled server waits for the realtime settings: nothing is sent without them, and the request goes when they arrive", async context => {
     const w = world({ realtimeSettings: null });
     const s = await recognition(context, [{ kind: "server" }, { kind: "engine" }], w);
     s.render();
     assert.deepEqual([w.sent, s.run.box.value?.sentServer, s.run.box.value?.phase], [[], false, "running"]);
+    // The run is already at the server step when the settings arrive (#1648): it sends the request then, once.
+    w.realtimeSettings = { version: 1, server: "external" };
+    s.render();
+    assert.deepEqual(w.sent, [["/set/data/realtime_asr_settings", { version: 1, server: "bundled" }]]);
+    assert.equal(s.run.box.value?.sentServer, true);
+    s.render();
+    assert.equal(w.sent.length, 1, "the request is sent once");
 });
 
 // A one-model run: the translation's, as the setup's section starts it.
