@@ -210,8 +210,30 @@ export const captionSwitchStatus = (session: RealtimeSession | undefined, source
 // How full Mic input's small meter is while its captions listen (#1516): the level on the scale of
 // the threshold meter (0 to mic_threshold_max, as the device page draws it), 0 to 1. null while the
 // captions do not run or the core reports no level.
-export const listeningLevel = (session: RealtimeSession | undefined, max: number = ui_configs.mic_threshold_max): number | null => {
-    const level = session?.state === "ready" ? session.level : null;
-    if (typeof level !== "number" || !Number.isFinite(level) || !(max > 0)) return null;
-    return Math.min(1, Math.max(0, level / max));
+export const listeningLevel = (session: RealtimeSession | undefined, max: number = ui_configs.mic_threshold_max): number | null =>
+    onMeter(session?.state === "ready" ? session.level : null, max);
+
+const isLevel = (level: unknown): level is number => typeof level === "number" && Number.isFinite(level);
+// A level on the threshold meter's scale, 0 to 1; null for what is not a level.
+const onMeter = (level: unknown, max: number): number | null => isLevel(level) && max > 0 ? Math.min(1, Math.max(0, level / max)) : null;
+
+// What the recorder hears while it recognises in place of realtime captions (#1622: Windows with a
+// cloud engine), as /get/data/recorder_level reports it: each source's loudest audio of the last
+// 500 ms on the threshold meter's scale, null while its recorder does not recognise.
+export type RecorderLevels = Partial<Record<CaptionSource, number | null>>;
+export const recorderLevelsOf = (value: unknown): RecorderLevels => {
+    const levels: RecorderLevels = {};
+    for (const source of ["mic", "speaker"] as const) {
+        const level: unknown = value && typeof value === "object" ? Reflect.get(value, source) : undefined;
+        if (isLevel(level) && level >= 0) levels[source] = level;
+    }
+    return levels;
 };
+
+// Mic input's words and meter, from realtime captions while they run and otherwise from the
+// recorder while it recognises the microphone (#1622): the same words, and the same meter on the
+// same scale, whichever of the two listens.
+export const micInputStatus = (session: RealtimeSession | undefined, recorder: number | null | undefined): typeof MIC_SWITCH_STATUSES[number] | null =>
+    captionSwitchStatus(session, "mic") ?? (isLevel(recorder) ? "realtime.state_hearing" : null);
+export const micInputLevel = (session: RealtimeSession | undefined, recorder: number | null | undefined, max: number = ui_configs.mic_threshold_max): number | null =>
+    micInputStatus(session, recorder) === "realtime.state_hearing" ? listeningLevel(session, max) ?? onMeter(recorder, max) : null;

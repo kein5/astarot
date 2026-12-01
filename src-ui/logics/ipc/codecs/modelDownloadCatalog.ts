@@ -18,7 +18,7 @@ const row = object({
         memory_bytes: nullable(number), memory_measured_on: nullable(string), tier: nullable(string), cpu: string, gpu: string,
     }))),
     speech: optional(nullable(object({
-        name: string, label: string, type: string, default: boolean, languages: optional(listOf(string)), detects: optional(boolean),
+        name: string, label: string, type: string, default: boolean, languages: listOf(string), detects: boolean,
     }))),
     guidance: optional(nullable(object({ tier: optional(string), reference_memory_bytes: nullable(number), validation }))),
     restrictions: anything,

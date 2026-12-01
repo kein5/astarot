@@ -18,7 +18,7 @@ export interface ModelCatalogGuidance extends ModelGuidance {
 
 // The speech.cpp model a catalog row is a file of, with the languages it reads.
 export interface CatalogSpeech extends NonNullable<CatalogEntry["speech"]> {
-    readonly languages?: readonly string[];
+    readonly languages: readonly string[];
 }
 
 // One downloadable file of a model in the catalog (native/ops/src/downloads/catalog.rs), as the

@@ -31,7 +31,7 @@ const load = async (options: Options = {}) => {
             invoked.push([command, args]);
             return command === "screencast_start" ? { restore_token: "new-token" } : { supported: true, active: true };
         } },
-        "@store": { Atom_OcrSharedWindow: windowAtom, dynamicStoreRegistry: registry,
+        "@store": { Atom_OcrSharedWindow: windowAtom, dynamicStoreAtoms: registry,
             useStore_OcrSharedWindow: () => ({ currentOcrSharedWindow: store.get(windowAtom) }) },
         "../common/ipcClient.ts": { sendCommand: async (endpoint: string, value: unknown) => { sent.push([endpoint, value]); return true; } },
         "./ocrSharedWindow.ts": sharedWindow,

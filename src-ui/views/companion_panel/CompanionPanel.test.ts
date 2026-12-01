@@ -30,9 +30,10 @@ const ready: {
 type Status = typeof ready;
 
 // How the test answers the panel's reads and language changes, when it holds them back itself, and
-// its requests and hiding, when it answers them itself.
+// its requests and hiding, when it answers them itself; listen is the error the shell refuses the
+// panel's listeners with.
 type Held = { status?: () => Promise<Status>; changeLanguage?: (language: string) => Promise<void>;
-    request?: (action: string) => Promise<void>; hide?: () => Promise<void> };
+    request?: (action: string) => Promise<void>; hide?: () => Promise<void>; listen?: Error };
 
 async function setup(context: TestContext, initial: Status = ready, startup?: ThemeSetting | null, held: Held = {}) {
     const runtime = hooks(), properties = new Map<string, string>(), requests: string[] = [], removals: string[] = [], languages: string[] = [];
@@ -56,8 +57,14 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
         status: async () => unchecked<CompanionStatus>(await (held.status?.() ?? current)),
         request: async (action: string) => { requests.push(action); await held.request?.(action); },
         hide: async () => { hides++; await held.hide?.(); },
-        onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
-        onOpened: async (callback: () => void) => { callbacks.opened = callback; return () => removals.push("opened"); },
+        onChanged: async (callback: () => void) => {
+            if (held.listen) throw held.listen;
+            callbacks.changed = callback; return () => removals.push("changed");
+        },
+        onOpened: async (callback: () => void) => {
+            if (held.listen) throw held.listen;
+            callbacks.opened = callback; return () => removals.push("opened");
+        },
     });
     const strip = await loadModule<typeof import("./TalkAiStrip.tsx")>(new URL("./TalkAiStrip.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
@@ -393,6 +400,19 @@ test("a read of the state that fails only warns; the panel keeps what it shows",
     await flush();
     assert.deepEqual(warn.mock.calls, [["Companion panel could not read the state", refused]]);
     assert.equal(s.row(MIC)?.value.on, true);
+});
+
+// #1645 ★2: a panel the shell gives no listeners never reads the state. It says so in the console
+// and shows what it shows before its first read.
+test("listeners the shell does not set up are warned about; the panel reads nothing and stays starting", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the shell refused the subscription");
+    let reads = 0;
+    const s = await setup(context, ready, undefined, { listen: refused, status: async () => { reads++; return ready; } });
+    assert.deepEqual(warn.mock.calls, [["Companion panel could not listen for changes to the state", refused]]);
+    assert.equal(reads, 0, "the state is not read");
+    assert.equal(s.stateText(), "companion.state_starting");
+    assert.equal(s.row(MIC).disabled, true);
 });
 
 test("keys other than Escape leave the panel open", async context => {

@@ -36,7 +36,7 @@ export const LanguageSelector = ({ title, hint, onClickFunction }: LanguageSelec
     const [query, setQuery] = useState("");
     const filter = useRef<HTMLInputElement>(null);
     useEffect(() => { filter.current?.focus({ preventScroll: true }); }, []);
-    const shown = useMemo(() => names.search(currentSelectableLanguageList.data ?? [], query),
+    const shown = useMemo(() => names.search(currentSelectableLanguageList.data, query),
         [names, currentSelectableLanguageList.data, query]);
 
     return (

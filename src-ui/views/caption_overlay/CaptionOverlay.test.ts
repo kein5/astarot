@@ -22,7 +22,8 @@ const findAll = (tree: unknown, match: (node: TreeNode) => boolean, found: TreeN
     return found;
 };
 
-async function setup(context: TestContext, snapshot: unknown) {
+// listen: the error the shell refuses the overlay's listener with.
+async function setup(context: TestContext, snapshot: unknown, { listen }: { listen?: Error } = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), properties = new Map<string, string>(), removed: string[] = [];
     // The overlay's own callback once it listens; calling it before that stops with a TypeError.
@@ -34,7 +35,10 @@ async function setup(context: TestContext, snapshot: unknown) {
     const bridge = unchecked<CaptionOverlayBridge>({
         // A read that fails (the command refused it) is set as an Error.
         snapshot: async () => { reads++; if (current instanceof Error) throw current; return current; },
-        onChanged: async (callback: (event?: unknown) => void) => { callbacks.changed = callback; return () => removed.push("changed"); },
+        onChanged: async (callback: (event?: unknown) => void) => {
+            if (listen) throw listen;
+            callbacks.changed = callback; return () => removed.push("changed");
+        },
     });
     const { CaptionOverlay } = await loadModule<typeof import("./CaptionOverlay.tsx")>(new URL("./CaptionOverlay.tsx", import.meta.url), runtime, {
         "../../logics/captionOverlay/bridge": { captionOverlayBridge: bridge },
@@ -230,6 +234,18 @@ const chips = (tree: TreeNode) => findAll(tree, node => typeof node.props?.class
         return Array.isArray(words) ? [chip.props.className, words[0], words[1].props.children] : [chip.props.className, words];
     });
 const arrows = (tree: TreeNode) => findAll(tree, node => node.props?.className === "flow_arrow").length;
+
+// #1645 ★2: an overlay the shell gives no listener never reads its captions. It says so in the
+// console and draws nothing, as it does before its first read.
+test("a listener the shell does not set up is warned about; the overlay reads nothing and draws no caption", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the shell refused the subscription");
+    const s = await setup(context, { ...base, lines: [{ id: "a", kind: "sent", text: "こんにちは", translations: [], pending: false, until: 7000 }] },
+        { listen: refused });
+    assert.deepEqual(warn.mock.calls, [["Caption overlay could not listen for changes to its captions", refused]]);
+    assert.equal(s.reads, 0, "the captions are not read");
+    assert.deepEqual(s.texts(), []);
+});
 
 test("beside the captions, the flow strip draws each input's path: its steps, then the outputs it reached, the voice changer after speech", async context => {
     const s = await setup(context, { ...base, position: "top", lines: [], flow, flow_note: "Measured on this PC" });
