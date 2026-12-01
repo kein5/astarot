@@ -130,7 +130,7 @@ export const HotkeysEntry = (props: HotkeysEntryProps) => {
                 (key) => !["Ctrl", "Shift", "Alt", "Super"].includes(key)
             );
             if (hasNonModifierKeys) {
-                updateHotkeys(keysRef.current);
+                void updateHotkeys(keysRef.current);
             } else {
                 const saved = props.value[props.hotkey_id];
                 const display_value = saved ? saved.join(" + ") : "";
@@ -159,7 +159,7 @@ export const HotkeysEntry = (props: HotkeysEntryProps) => {
     };
 
     const handleDelete = () => {
-        updateHotkeys(null);
+        void updateHotkeys(null);
         setDisplayValue("");
     };
 

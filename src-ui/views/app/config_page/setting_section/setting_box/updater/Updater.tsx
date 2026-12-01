@@ -60,7 +60,7 @@ export const Updater = () => {
     const { currentEnableCheckSoftwareUpdates, toggleEnableCheckSoftwareUpdates, currentReleaseChannel, setReleaseChannel } = useOthers();
     const { appUpdate, loadAppUpdateInfo, checkAppUpdate, installAppUpdate } = useAppUpdate();
 
-    useEffect(() => { loadAppUpdateInfo(); }, []);
+    useEffect(() => { void loadAppUpdateInfo(); }, []);
 
     const info = appUpdate.info;
     const policy = policyKey(info);

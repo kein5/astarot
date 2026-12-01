@@ -61,7 +61,7 @@ const MicComponent = (props: ThresholdComponentProps) => {
         setUiThreshold(payload_ui_threshold);
     };
     const setThresholdFunction = (payload_threshold: UiThreshold) => {
-        setMicThreshold(payload_threshold);
+        void setMicThreshold(payload_threshold);
     };
 
     const is_disable = currentEnableAutomaticMicThreshold.data === true || props.is_vad_active === true ? true : false;
@@ -122,7 +122,7 @@ const SpeakerComponent = (props: ThresholdComponentProps) => {
         setUiThreshold(payload_ui_threshold);
     };
     const setThresholdFunction = (payload_threshold: UiThreshold) => {
-        setSpeakerThreshold(payload_threshold);
+        void setSpeakerThreshold(payload_threshold);
     };
 
     const is_disable = currentEnableAutomaticSpeakerThreshold.data === true || props.is_vad_active === true ? true : false;
