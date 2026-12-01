@@ -404,7 +404,7 @@ main_page:
         translation_model: "The translation model is not downloaded yet. Download it in Settings → Translation, or pick another engine under Translator."
         translation_unavailable: "The selected translation model cannot be downloaded yet. Pick another engine under Translator."
         translation_downloading: "The translation model is downloading. You can turn translation on when it finishes."
-        asr_models: "Local speech recognition has no models yet. The setup shows the recommended models and their size, and downloads them when you agree."
+        asr_models: "Local speech recognition has no models yet. First-run setup shows the recommended models and their size, and downloads them when you agree."
         ocr_models: "The chat reading models are not downloaded yet. Download them in Settings → Chat reading (OCR) → Recognition models."
         ocr_language: "Chat reading does not support the selected language. Choose another language in Settings → Chat reading (OCR)."
         tts_source: "Nothing is chosen to read aloud. In Settings → Text to speech (TTS), set Chat voice or Realtime microphone speech to something other than Off."
@@ -1909,7 +1909,7 @@ realtime_toggle:
 # the dialog that fixes it where the switch is (#1225).
 recognition_fix:
   title: "{{name}} cannot turn on yet"
-  models_body: "Speech recognition on your PC needs a recognition model. The setup shows which models it downloads and how large they are, and downloads them only when you agree."
+  models_body: "Speech recognition on your PC needs a recognition model. First-run setup shows which models it downloads and how large they are, and downloads them only when you agree."
   get_models: "Get the recommended models"
   language_auto_body: "The current speech recognition model cannot tell which language is spoken. Choose the language that is spoken, or get a model that can tell."
   language_body: "The current speech recognition model does not recognize the chosen language. Choose a language it recognizes."
@@ -2633,7 +2633,7 @@ recommended:
         detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
         detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
-        setup: "What the setup prepares: it runs on your PC and needs no API key."
+        setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
     advice: "This is a guide only. How well it runs depends on your PC."
 
@@ -3019,10 +3019,10 @@ studio:
     setup_translation_unavailable: "The selected translation model cannot be downloaded yet."
     setup_transcription: "Local speech recognition (speech.cpp) needs a speech recognition model and a VAD model."
     setup_open_settings: "Open Speech recognition (ASR) settings"
-    setup_first_run: "Speech recognition is not ready yet. The setup can prepare it in one go."
-    setup_first_run_translation: "Translation is not ready yet. The setup can prepare it."
-    setup_first_run_both: "Speech recognition and translation are not ready yet. The setup can prepare them in one go."
-    setup_first_run_open: "Open setup"
+    setup_first_run: "Speech recognition is not ready yet. First-run setup can prepare it in one go."
+    setup_first_run_translation: "Translation is not ready yet. First-run setup can prepare it."
+    setup_first_run_both: "Speech recognition and translation are not ready yet. First-run setup can prepare them in one go."
+    setup_first_run_open: "Open First-run setup"
     startup_label: "Starting up"
     startup_status: "Starting ASTAROT. You can use it once it is ready."
     startup_step: "Step {{step}} of {{total}}"
@@ -3112,7 +3112,7 @@ transcription_consent:
     speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC."
     # #1365: Local on the bundled server without its models. The setup prepares them, as the
     # switch's own refusal says (recognition_fix.models_body), and then chooses Local.
-    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. The setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
+    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. First-run setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
     speechcpp: "Start transcription with Local (speech.cpp)"
     # The same words as the greyed switch's step (main_page.feature_settings.recognition_models).
     get_models: "Get the recommended speech recognition models"
@@ -3309,7 +3309,7 @@ virtual_mic:
 
 # The first-run setup (#557). It opens once at start-up and from the first screen at any time.
 first_run_setup:
-    title: "Setup"
+    title: "First-run setup"
     # The first step (#1572): the UI language, where the app is used and what for. They are the
     # same choices as "Used for" at the top of Settings.
     uses:
@@ -3368,8 +3368,8 @@ first_run_setup:
     stop: "Stop"
     retry: "Try again"
     choose_other: "Choose another model"
-    dont_show: "Stop highlighting \"Open setup\" on the first screen"
-    dont_show_hint: "You can open the setup at any time from \"Open setup\" on the first screen."
+    dont_show: "Stop highlighting \"Open First-run setup\" on the first screen"
+    dont_show_hint: "You can open First-run setup at any time from \"Open First-run setup\" on the first screen."
     found:
         heading: "What was found"
         mic: "Microphone"
@@ -3396,7 +3396,7 @@ first_run_setup:
         recognition_missing_speaker: "Listening has no speech recognition model yet."
         recognition_missing_vad: "The voice activity detection (VAD) model is not set yet."
         # Every model it lacks is on the PC: nothing is downloaded (#1513).
-        recognition_on_pc: "The model is on your PC. Setup only selects it."
+        recognition_on_pc: "The model is on your PC. First-run setup only selects it."
         recognition_unknown: "Checking…"
     translation:
         heading: "Prepare translation"
