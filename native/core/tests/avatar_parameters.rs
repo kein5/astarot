@@ -66,11 +66,14 @@ fn the_link_is_off_by_default_and_its_setting_is_checked() {
     let saved = ui.ok("/get/data/avatar_parameters", None);
     assert_eq!(ui.ok("/get/data/experimental_features", None)["avatar_parameters"], false, "the experimental feature starts off");
     assert_eq!((saved["state"].clone(), saved["names"]["speaking"].clone()), (json!(true), json!("ASTAROT/Speaking")));
+    // The proxy conversation's badge (#1566): its own switch, on by default (PR #1649, ★2 (a)).
+    assert_eq!((saved["proxy"].clone(), saved["names"]["proxy"].clone()), (json!(true), json!("ASTAROT/Proxy")));
     assert!(saved.get("speech").is_none() && saved["names"].get("emotion").is_none(), "no emotion is sent");
     assert!(saved.get("enabled").is_none(), "the link is switched by its experimental feature");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)), Vec::new(), "nothing is sent while it is off");
     for bad in [
         json!({ "state": "yes" }),
+        json!({ "proxy": 1 }),
         json!({ "speech": true }),
         json!({ "names": { "emotion": "ASTAROT/Emotion" } }),
         json!({ "enabled": true }),
@@ -80,6 +83,9 @@ fn the_link_is_off_by_default_and_its_setting_is_checked() {
         json!({ "names": { "unknown": "X" } }),
         json!({ "other": true }),
         json!({ "names": { "speaking": "x".repeat(65) } }),
+        // Two parts under one name, even when only one of them changes.
+        json!({ "names": { "proxy": "ASTAROT/Speaking" } }),
+        json!({ "names": { "rvc": "Badge/X", "translating": "Badge/X" } }),
     ] {
         let answer = ui.request("/set/data/avatar_parameters", Some(bad.clone()));
         assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
@@ -97,7 +103,12 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
     let ui = &run.ui;
     ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": true })));
     let first = arrived(&run.vrchat, Duration::from_millis(700));
-    assert_eq!(first, vec![bool_of("ASTAROT/Speaking", false), bool_of("ASTAROT/Translating", false), bool_of("ASTAROT/RVC", false)]);
+    assert_eq!(first, vec![
+        bool_of("ASTAROT/Speaking", false),
+        bool_of("ASTAROT/Translating", false),
+        bool_of("ASTAROT/RVC", false),
+        bool_of("ASTAROT/Proxy", false),
+    ], "the proxy's badge is off while no proxy conversation answers");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(400)), Vec::new(), "nothing changed: nothing is sent again");
 
     // A renamed part: the old name is reset, the new one gets the value.
@@ -107,9 +118,9 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
 
     // A new avatar starts at its defaults: everything again.
     run.opened.last().vrchat_sends("/avatar/change", vec![OscArg::String("avtr".into())]);
-    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)).len(), 3);
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)).len(), 4);
 
-    // The state part off: its values are reset once.
+    // The state part off: its values are reset once; the badge has its own switch.
     ui.ok("/set/data/avatar_parameters", Some(json!({ "state": false })));
     let all_off = vec![bool_of("ASTAROT/Speaking", false), bool_of("ASTAROT/Translating", false), bool_of("Badge/RVC", false)];
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), all_off);
@@ -117,8 +128,42 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
     ui.ok("/set/data/avatar_parameters", Some(json!({ "state": true })));
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), all_off, "sent again");
     ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": false })));
-    assert_eq!(arrived(&run.vrchat, Duration::from_millis(900)), all_off, "reset");
+    let reset = [vec![bool_of("ASTAROT/Proxy", false)], all_off].concat();
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(900)), reset, "reset");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(600)), Vec::new());
+    run.ui.stop();
+}
+
+#[test]
+fn two_parts_never_share_a_name() {
+    // A file saved before the proxy's badge (#1566) that already gave its default name to another
+    // part keeps that part's name; the badge, later in the list, loses it and is off.
+    let run = start(json!({ "AVATAR_PARAMETERS": { "names": { "rvc": "ASTAROT/Proxy", "translating": "" } } }));
+    let ui = &run.ui;
+    let saved = ui.ok("/get/data/avatar_parameters", None);
+    assert_eq!((saved["names"]["rvc"].clone(), saved["names"]["proxy"].clone()), (json!("ASTAROT/Proxy"), json!("")));
+    // Empty names may repeat; a swap in one request is fine.
+    let swapped = ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "rvc": "ASTAROT/Speaking", "speaking": "ASTAROT/Proxy" } })));
+    assert_eq!((swapped["names"]["speaking"].clone(), swapped["names"]["rvc"].clone()), (json!("ASTAROT/Proxy"), json!("ASTAROT/Speaking")));
+    run.ui.stop();
+}
+
+#[test]
+fn a_new_osc_destination_gets_every_value_again() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    let all = vec![
+        bool_of("ASTAROT/Speaking", false),
+        bool_of("ASTAROT/Translating", false),
+        bool_of("ASTAROT/RVC", false),
+        bool_of("ASTAROT/Proxy", false),
+    ];
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)), all);
+    let other = UdpSocket::bind((DESTINATION, 0)).unwrap();
+    let port = other.local_addr().unwrap().port();
+    assert_eq!(ui.ok("/set/data/osc_port", Some(json!(port))), json!(port));
+    assert_eq!(arrived(&other, Duration::from_millis(700)), all, "the new destination has none of them");
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(300)), Vec::new(), "the old one gets nothing more");
     run.ui.stop();
 }
 

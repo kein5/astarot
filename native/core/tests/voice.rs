@@ -2235,7 +2235,7 @@ fn the_avatar_hears_speech_while_it_is_heard() {
     let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
     vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
     let port = vrchat.local_addr().unwrap().port();
-    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "" } } });
+    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "", "proxy": "" } } });
     let run = start(saved, Platform::Windows);
     let server = FakeTts::speechcpp(8.0);
     speaking(&run, &server);

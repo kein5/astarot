@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
     AVATAR_PARAMETER_DEFAULT_NAMES, AVATAR_PARAMETER_GROUPS, AVATAR_PARAMETER_MAX_CHARS, AVATAR_PARAMETER_PARTS, DEFAULT_AVATAR_PARAMETERS,
-    avatarControlActions, avatarControlOf, avatarParameterNameProblem, avatarParameters, followToggle, languageOfTag, runAvatarControl,
+    avatarControlActions, avatarControlOf, avatarParameterNameProblem, avatarParameters, followToggle, languageOfTag, proxyBadgeName, runAvatarControl,
     type AvatarControlActions,
 } from "./avatarParameters.ts";
 import { useAvatarParameterControl } from "./useAvatarParameterControl.ts";
@@ -16,18 +16,28 @@ test("the parts, their default names and the longest name are the core's", () =>
     const core = [...table.matchAll(/\("(\w+)", "([^"]+)"\)/g)].map(([, part, name]) => [part, name]);
     assert.deepEqual(core, AVATAR_PARAMETER_PARTS.map(part => [part, AVATAR_PARAMETER_DEFAULT_NAMES[part]]));
     assert.match(schema, new RegExp(`pub const AVATAR_PARAMETER_MAX_CHARS: usize = ${AVATAR_PARAMETER_MAX_CHARS};`));
-    assert.match(schema, /AVATAR_PARAMETER_SWITCHES: \[\(&str, bool\); 2\] = \[\("state", true\), \("controls", true\)\]/);
+    assert.match(schema, /AVATAR_PARAMETER_SWITCHES: \[\(&str, bool\); 3\] = \[\("state", true\), \("controls", true\), \("proxy", true\)\]/);
     assert.ok(!(AVATAR_PARAMETER_PARTS as readonly string[]).includes("emotion"), "no emotion is sent");
     assert.deepEqual(Object.values(AVATAR_PARAMETER_GROUPS).flat().sort(), [...AVATAR_PARAMETER_PARTS].sort(), "every part is under one switch");
 });
 
 test("the setting is read with the defaults where the core said nothing", () => {
     assert.deepEqual(avatarParameters(null), DEFAULT_AVATAR_PARAMETERS);
-    const read = avatarParameters({ state: false, controls: "yes", names: { rvc: "", speaking: 3 } });
-    assert.deepEqual([read.state, read.controls], [false, true]);
+    const read = avatarParameters({ state: false, controls: "yes", proxy: false, names: { rvc: "", speaking: 3 } });
+    assert.deepEqual([read.state, read.controls, read.proxy], [false, true, false]);
+    assert.equal(avatarParameters({}).proxy, true, "the proxy's badge is on unless turned off (#1566)");
     assert.equal(read.names.rvc, "");
     assert.equal(read.names.speaking, "ASTAROT/Speaking");
     assert.deepEqual(avatarParameters({ names: null }).names, DEFAULT_AVATAR_PARAMETERS.names);
+});
+
+// #1566: the proxy's consent names the badge only when the link sends it.
+test("the proxy's badge goes under its name only while the link, its switch and its name are there", () => {
+    assert.equal(proxyBadgeName(true, null), "ASTAROT/Proxy");
+    assert.equal(proxyBadgeName(true, { names: { proxy: "Badge/AI" } }), "Badge/AI");
+    assert.equal(proxyBadgeName(false, null), null, "the link off");
+    assert.equal(proxyBadgeName(true, { proxy: false }), null, "the badge's switch off");
+    assert.equal(proxyBadgeName(true, { names: { proxy: "" } }), null, "no name");
 });
 
 test("a name the core would refuse is said before it is sent", () => {
@@ -37,6 +47,10 @@ test("a name the core would refuse is said before it is sent", () => {
     assert.equal(avatarParameterNameProblem("a".repeat(AVATAR_PARAMETER_MAX_CHARS + 1)), "too_long");
     for (const odd of ["with space", "ASTAROT/*", "日本語", "a#b"]) assert.equal(avatarParameterNameProblem(odd), "characters", odd);
     for (const odd of ["/ASTAROT", "ASTAROT/", "A//B"]) assert.equal(avatarParameterNameProblem(odd), "slash", odd);
+    // Two parts under one name: the link would send it both values in turn. Empty may repeat.
+    assert.equal(avatarParameterNameProblem("ASTAROT/Speaking", ["ASTAROT/Speaking", ""]), "taken");
+    assert.equal(avatarParameterNameProblem("", ["", "ASTAROT/RVC"]), null);
+    assert.equal(avatarParameterNameProblem("Badge/AI", ["ASTAROT/Speaking"]), null);
 });
 
 test("a toggle's request names a switch and its value, or a language by its tag", () => {

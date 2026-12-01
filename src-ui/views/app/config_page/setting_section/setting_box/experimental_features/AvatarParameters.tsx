@@ -3,7 +3,7 @@ import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts"
 import { useOthers, useSaveButtonLogic } from "@logics_configs";
 import { EntryWithSaveButtonContainer, SwitchContainer } from "../_templates/Templates";
 import {
-    AVATAR_PARAMETER_GROUPS, AVATAR_PARAMETER_MAX_CHARS, AVATAR_PARAMETER_SWITCHES, avatarParameterNameProblem, avatarParameters,
+    AVATAR_PARAMETER_GROUPS, AVATAR_PARAMETER_MAX_CHARS, AVATAR_PARAMETER_PARTS, AVATAR_PARAMETER_SWITCHES, avatarParameterNameProblem, avatarParameters,
     type AvatarParameterPart, type AvatarParameterSwitch,
 } from "../../../../../../logics/avatarParameters/avatarParameters.ts";
 
@@ -35,7 +35,9 @@ const entryValue = (value: unknown) => typeof value === "string" ? value : "";
 const AvatarParameterName = ({ part }: { part: AvatarParameterPart }) => {
     const { t } = useI18n();
     const { currentAvatarParameters, setAvatarParameters } = useOthers();
-    const name = avatarParameters(currentAvatarParameters.data).names[part];
+    const { names } = avatarParameters(currentAvatarParameters.data);
+    const name = names[part];
+    const others = AVATAR_PARAMETER_PARTS.filter(other => other !== part).map(other => names[other]);
     // The core answers a set with the whole setting; this field holds its own name. The write the
     // field gives goes on with the set, so the field alone says a refusal (#1328).
     const saveOwn = async (value: unknown, write: WriteOptions) => {
@@ -47,7 +49,7 @@ const AvatarParameterName = ({ part }: { part: AvatarParameterPart }) => {
         variable: name,
         setFunction: (value: unknown, write: WriteOptions) => saveOwn(value, write),
         validate: value => {
-            const problem = avatarParameterNameProblem(value);
+            const problem = avatarParameterNameProblem(value, others);
             return problem ? t(`${KEY}.errors.${problem}`, { max: AVATAR_PARAMETER_MAX_CHARS }) : null;
         },
     });

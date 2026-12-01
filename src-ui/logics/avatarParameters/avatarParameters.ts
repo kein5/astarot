@@ -12,10 +12,12 @@ import { languageCodes, type LanguageCodes } from "../common/languageCodes.ts";
 // read the same helpers.
 
 // Each part's parameter, below /avatar/parameters/. The two languages are prefixes: a language's
-// toggle is the prefix, "/" and its BCP-47 tag ("ASTAROT/Lang/Mine/ja-JP").
+// toggle is the prefix, "/" and its BCP-47 tag ("ASTAROT/Lang/Mine/ja-JP"). "proxy" is the badge of
+// the talk AI's proxy conversation (#1566), on while it answers for the user.
 export const AVATAR_PARAMETER_PARTS = Object.freeze([
     "speaking", "translating", "rvc",
     "toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language",
+    "proxy",
 ] as const);
 export type AvatarParameterPart = (typeof AVATAR_PARAMETER_PARTS)[number];
 
@@ -28,27 +30,31 @@ export const AVATAR_PARAMETER_DEFAULT_NAMES: Readonly<Record<AvatarParameterPart
     toggle_captions: "ASTAROT/Toggle/Captions",
     your_language: "ASTAROT/Lang/Mine",
     target_language: "ASTAROT/Lang/Theirs",
+    proxy: "ASTAROT/Proxy",
 });
 
-// The link's parts: what it sends of the app's state, and whether the avatar's toggles work the
-// app. The link itself is switched by its experimental feature.
-export const AVATAR_PARAMETER_SWITCHES = Object.freeze(["state", "controls"] as const);
+// The link's parts: what it sends of the app's state, whether the avatar's toggles work the app,
+// and whether it shows the proxy conversation's badge (#1566, on by default as decided in PR #1649,
+// ★2 (a)). The link itself is switched by its experimental feature.
+export const AVATAR_PARAMETER_SWITCHES = Object.freeze(["state", "controls", "proxy"] as const);
 export type AvatarParameterSwitch = (typeof AVATAR_PARAMETER_SWITCHES)[number];
 
 // Which switch each part belongs to.
 export const AVATAR_PARAMETER_GROUPS: Readonly<Record<AvatarParameterSwitch, readonly AvatarParameterPart[]>> = Object.freeze({
     state: Object.freeze(["speaking", "translating", "rvc"] as const),
     controls: Object.freeze(["toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"] as const),
+    proxy: Object.freeze(["proxy"] as const),
 });
 
 export type AvatarParameters = {
     readonly state: boolean;
     readonly controls: boolean;
+    readonly proxy: boolean;
     readonly names: Readonly<Record<AvatarParameterPart, string>>;
 };
 
 export const DEFAULT_AVATAR_PARAMETERS: AvatarParameters = Object.freeze({
-    state: true, controls: true, names: AVATAR_PARAMETER_DEFAULT_NAMES,
+    state: true, controls: true, proxy: true, names: AVATAR_PARAMETER_DEFAULT_NAMES,
 });
 
 // The longest parameter name the core keeps (AVATAR_PARAMETER_MAX_CHARS).
@@ -60,19 +66,31 @@ export const avatarParameters = (value: unknown): AvatarParameters => {
     const names = record.names !== null && typeof record.names === "object" ? record.names as Record<string, unknown> : {};
     const flag = (name: AvatarParameterSwitch) => typeof record[name] === "boolean" ? record[name] as boolean : DEFAULT_AVATAR_PARAMETERS[name];
     return {
-        state: flag("state"), controls: flag("controls"),
+        state: flag("state"), controls: flag("controls"), proxy: flag("proxy"),
         names: Object.fromEntries(AVATAR_PARAMETER_PARTS.map(part =>
             [part, typeof names[part] === "string" ? names[part] : AVATAR_PARAMETER_DEFAULT_NAMES[part]])) as Record<AvatarParameterPart, string>,
     };
 };
 
-// Why the core would refuse a name, or null. Empty is a part that sends or hears nothing.
-export type AvatarParameterNameProblem = "too_long" | "characters" | "slash";
-export const avatarParameterNameProblem = (name: string): AvatarParameterNameProblem | null => {
+// The name the proxy conversation's badge goes to the avatar under (#1566), or null when it does
+// not go: the link (its experimental feature) off, the badge's switch off or its name empty. The
+// proxy's consent says it when it goes.
+export const proxyBadgeName = (linkOn: boolean, value: unknown): string | null => {
+    if (!linkOn) return null;
+    const settings = avatarParameters(value);
+    return settings.proxy && settings.names.proxy !== "" ? settings.names.proxy : null;
+};
+
+// Why the core would refuse a name, or null. Empty is a part that sends or hears nothing. `others`
+// are the other parts' names: two parts under one name are refused, as the link would send that
+// parameter both values in turn; empty names may repeat.
+export type AvatarParameterNameProblem = "too_long" | "characters" | "slash" | "taken";
+export const avatarParameterNameProblem = (name: string, others: readonly string[] = []): AvatarParameterNameProblem | null => {
     if (name === "") return null;
     if (name.length > AVATAR_PARAMETER_MAX_CHARS) return "too_long";
     if (!/^[A-Za-z0-9_\-./]+$/.test(name)) return "characters";
     if (name.startsWith("/") || name.endsWith("/") || name.includes("//")) return "slash";
+    if (others.includes(name)) return "taken";
     return null;
 };
 

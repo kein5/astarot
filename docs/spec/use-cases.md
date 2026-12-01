@@ -244,7 +244,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 ## UC-22 Show the app's state on your avatar and work it from the avatar
 
 - Trigger: The user turns on the experimental feature "Link with your avatar's parameters" on the Experimental page of Settings (#382, off by default), with an avatar that has parameters made for ASTAROT.
-- Main flow: While text to speech is heard, the avatar's speaking parameter is on. The avatar also gets whether translation is on and whether the voice changer runs. A toggle of the avatar's menu turns translation, text to speech or the single-line captions on and off, as the main window's own controls do; a language's toggle chooses the user's or the other person's language as it turns on. An avatar that loads with a toggle on sets that switch.
+- Main flow: While text to speech is heard, the avatar's speaking parameter is on. The avatar also gets whether translation is on and whether the voice changer runs, and, while the talk AI's proxy conversation answers for the user, its proxy parameter is on (#1566). A toggle of the avatar's menu turns translation, text to speech or the single-line captions on and off, as the main window's own controls do; a language's toggle chooses the user's or the other person's language as it turns on. An avatar that loads with a toggle on sets that switch.
 - When it goes wrong: An avatar without the parameters ignores them. Receiving needs VRChat on the same PC and OSCQuery on; without it the toggles do nothing, while sending goes on. A language tag no language has does nothing.
 - Not sent: the emotion of the speech, which was decided on 2026-11-29 to wait: making an avatar's expressions follow such a value is the hard part.
 - Not here: the avatar's side (the parameters, the menu, the badges, a Prefab for them), which is to be made apart from ASTAROT. The defaults are the names such a Prefab would use.
@@ -496,7 +496,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 ## UC-22 アバターのパラメーターで状態を見せ、操作する
 
 - きっかけ: ASTAROT用のパラメーターを持つアバターで、設定の「実験的機能」のページの実験的機能「アバターのパラメーターと連携する」をオンにする（#382、既定はオフ）。
-- 主な流れ: 読み上げが聞こえている間、アバターの読み上げ中のパラメーターがオンになる。翻訳がオンかどうかと、ボイスチェンジャーが動いているかどうかもアバターに送る。アバターのメニューのトグルで、メイン画面の操作と同じように、翻訳、テキスト読み上げ、一行の字幕をオンとオフにする。言語のトグルは、オンになると自分か相手の言語を選ぶ。トグルがオンのまま読み込まれたアバターは、そのスイッチをオンにする。
+- 主な流れ: 読み上げが聞こえている間、アバターの読み上げ中のパラメーターがオンになる。翻訳がオンかどうかと、ボイスチェンジャーが動いているかどうかもアバターに送る。おしゃべりAIの代理会話が代わりに答えている間は、代理会話のパラメーターがオンになる（#1566）。アバターのメニューのトグルで、メイン画面の操作と同じように、翻訳、テキスト読み上げ、一行の字幕をオンとオフにする。言語のトグルは、オンになると自分か相手の言語を選ぶ。トグルがオンのまま読み込まれたアバターは、そのスイッチをオンにする。
 - うまくいかないとき: パラメーターのないアバターは値を無視する。受信には同じPCで動くVRChatとオンのOSCQueryが要り、ないとトグルは働かないが、送信は続く。どの言語にもない言語タグでは何もしない。
 - 送らないもの: 読み上げの感情。2026-11-29の決定で見送った。アバターの表情をその値に合わせるのが難しいためである。
 - ここにないもの: アバターの側（パラメーター、メニュー、バッジ、それらのPrefab）。ASTAROTとは別に作る。既定の名前は、そのPrefabが使う名前とする。
