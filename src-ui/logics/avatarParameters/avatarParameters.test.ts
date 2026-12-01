@@ -47,6 +47,10 @@ test("a name the core would refuse is said before it is sent", () => {
     assert.equal(avatarParameterNameProblem("a".repeat(AVATAR_PARAMETER_MAX_CHARS + 1)), "too_long");
     for (const odd of ["with space", "ASTAROT/*", "日本語", "a#b"]) assert.equal(avatarParameterNameProblem(odd), "characters", odd);
     for (const odd of ["/ASTAROT", "ASTAROT/", "A//B"]) assert.equal(avatarParameterNameProblem(odd), "slash", odd);
+    // Two parts under one name: the link would send it both values in turn. Empty may repeat.
+    assert.equal(avatarParameterNameProblem("ASTAROT/Speaking", ["ASTAROT/Speaking", ""]), "taken");
+    assert.equal(avatarParameterNameProblem("", ["", "ASTAROT/RVC"]), null);
+    assert.equal(avatarParameterNameProblem("Badge/AI", ["ASTAROT/Speaking"]), null);
 });
 
 test("a toggle's request names a switch and its value, or a language by its tag", () => {

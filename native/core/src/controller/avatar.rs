@@ -17,7 +17,8 @@
 //!   that loads with a toggle on sets that switch, as a toggle does.
 //!
 //! What is sent: a value only when it changes, and every value again after an avatar change, as
-//! VRChat sets a new avatar's parameters to their defaults. A part turned off, a renamed
+//! VRChat sets a new avatar's parameters to their defaults, and after the OSC destination changes,
+//! as the new one has none of them (the old one keeps what it last got). A part turned off, a renamed
 //! parameter and the whole link turned off reset what they had sent (false) once, so the avatar
 //! does not keep showing an old state. Receiving needs VRChat on the same PC and OSCQuery on, as mic
 //! mute sync does; sending goes to the OSC destination.
@@ -209,6 +210,8 @@ struct LinkState {
     heard: HashMap<String, bool>,
     /// Text to speech became audible in the speech in progress.
     audible: bool,
+    /// The OSC destination (`OSC_IP_ADDRESS`, `OSC_PORT`) the values in `sent` went to.
+    destination: Option<(String, Value)>,
 }
 
 /// The link's thread and the right to stop it.
@@ -271,7 +274,13 @@ impl Core {
         let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = self.config().read(keys::ENABLE_TRANSLATION);
         let proxy = self.talk_proxy_active();
+        let destination = (self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT));
         let mut state = self.avatar.state();
+        // A new destination has none of the values: every one goes again.
+        if state.destination.as_ref() != Some(&destination) {
+            state.sent.clear();
+            state.destination = Some(destination);
+        }
         if !active {
             state.audible = false;
         }

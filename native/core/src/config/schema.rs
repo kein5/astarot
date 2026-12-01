@@ -610,7 +610,10 @@ fn avatar_parameters_default() -> Value {
 /// `AVATAR_PARAMETERS` (#382): `{state, controls, proxy, names: {part: name}}`. A request
 /// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
 /// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
-/// A saved file keeps what it can read.
+/// So does a name that two parts would have after it: the link would send that parameter both
+/// values in turn. A saved file keeps what it can read, and a name that an earlier part has (in the
+/// order of [`AVATAR_PARAMETER_NAMES`]) is emptied there, which turns that part off. Empty names
+/// may repeat.
 fn avatar_parameters() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
@@ -648,6 +651,21 @@ fn avatar_parameters() -> Check {
                 new.insert(field.clone(), given.clone());
             } else if !ctx.loading {
                 return None;
+            }
+        }
+        let mut taken: Vec<String> = Vec::new();
+        for (part, _) in AVATAR_PARAMETER_NAMES {
+            let name = names.get(part).and_then(Value::as_str).unwrap_or_default().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            if taken.contains(&name) {
+                if !ctx.loading {
+                    return None;
+                }
+                names.insert(part.to_string(), json!(""));
+            } else {
+                taken.push(name);
             }
         }
         new.insert("names".into(), Value::Object(names));

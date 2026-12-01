@@ -1498,6 +1498,7 @@ config_page:
                     too_long: "This name is too long. Keep it to {{max}} characters."
                     characters: "A name may have letters, digits, _, -, . and / only."
                     slash: "A name cannot start or end with /, or have two / in a row."
+                    taken: "Another value already uses this name. Give each value a name of its own."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"

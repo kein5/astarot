@@ -81,13 +81,16 @@ export const proxyBadgeName = (linkOn: boolean, value: unknown): string | null =
     return settings.proxy && settings.names.proxy !== "" ? settings.names.proxy : null;
 };
 
-// Why the core would refuse a name, or null. Empty is a part that sends or hears nothing.
-export type AvatarParameterNameProblem = "too_long" | "characters" | "slash";
-export const avatarParameterNameProblem = (name: string): AvatarParameterNameProblem | null => {
+// Why the core would refuse a name, or null. Empty is a part that sends or hears nothing. `others`
+// are the other parts' names: two parts under one name are refused, as the link would send that
+// parameter both values in turn; empty names may repeat.
+export type AvatarParameterNameProblem = "too_long" | "characters" | "slash" | "taken";
+export const avatarParameterNameProblem = (name: string, others: readonly string[] = []): AvatarParameterNameProblem | null => {
     if (name === "") return null;
     if (name.length > AVATAR_PARAMETER_MAX_CHARS) return "too_long";
     if (!/^[A-Za-z0-9_\-./]+$/.test(name)) return "characters";
     if (name.startsWith("/") || name.endsWith("/") || name.includes("//")) return "slash";
+    if (others.includes(name)) return "taken";
     return null;
 };
 

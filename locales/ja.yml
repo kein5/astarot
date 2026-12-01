@@ -1497,6 +1497,7 @@ config_page:
                     too_long: "名前が長すぎます。{{max}}文字までにしてください。"
                     characters: "名前に使えるのは、英字、数字、_、-、.、/だけです。"
                     slash: "名前の最初と最後に/は使えません。/を2つ続けることもできません。"
+                    taken: "この名前はほかの値が使っています。値ごとに別の名前にしてください。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "VR UIを表示する"

@@ -70,6 +70,7 @@ test("a name saves only itself and keeps its own value from the core's answer", 
     assert.deepEqual(s.sets, [{ names: { speaking: "Talking2" } }]);
     assert.equal(s.writes.at(-1), write);
     assert.equal(options.validate("ASTAROT/*"), `${KEY}.errors.characters:{"max":64}`);
+    assert.equal(options.validate("ASTAROT/Proxy"), `${KEY}.errors.taken:{"max":64}`, "another part's name");
     assert.equal(options.validate(""), null, "empty turns the value off");
     // A value that is not text saves an empty name; a refusal goes back to the field as it came.
     const refused = { status: 400, result: { error_code: "VALIDATION_CONFIG_VALUE_INVALID" } };
