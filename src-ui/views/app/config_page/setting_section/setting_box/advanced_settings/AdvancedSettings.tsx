@@ -317,8 +317,10 @@ export const LogDestinationContainer = () => {
         await save(null);
     };
 
+    // Escape puts the saved folder back, except while a save waits: that save goes on and its answer
+    // is still said (#1676), as in every field.
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !busy) {
             setEdited(null);
             setLocalError(null);
             tracker.reset();

@@ -414,6 +414,21 @@ test("LogDestinationContainer says a save that got no answer as not saved, not a
     assert.deepEqual([alerts(), input().props.ui_variable, input().props.readOnly], [["config_page.auto_save.save_failed"], "/unanswered", false]);
 });
 
+// #1676: Escape while the folder's save waits puts nothing back, as in every field: the save goes
+// on, and its refusal is said under the row.
+test("LogDestinationContainer keeps a waiting save on Escape and says how it ended", async () => {
+    const answers: ((value: unknown) => void)[] = [];
+    const env = await mountDestinationRows({ setPathLogs: () => new Promise(resolve => answers.push(resolve)) });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    input().props.onChange({ target: { value: "/waiting" } });
+    const saving = input().props.onEnterPressed();
+    input().props.onKeyDown({ key: "Escape" });
+    assert.deepEqual([input().props.ui_variable, input().props.readOnly], ["/waiting", true]);
+    answers[0]({ status: 400, result: { error_code: "log_directory_missing" } }); await saving;
+    assert.deepEqual([alerts(), input().props.ui_variable], [["config_page.others.auto_export_message_logs.errors.log_directory_missing"], "/waiting"]);
+});
+
 test("LogDestinationContainer takes no edit while the setting itself is being saved", async () => {
     const env = await mountDestinationRows({ pathLogs: { path: "/state/logs", error_code: null }, logsState: "pending" });
     const input = findIn(env.renderLog(), node => node.type === "entry-input");
