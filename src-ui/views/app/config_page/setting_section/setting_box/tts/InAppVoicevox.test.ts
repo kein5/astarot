@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice.ts";
+import type { VcRuntimeCatalog } from "../../../../../../logics/voice/useVcRuntimes.ts";
 import type { TtsDraftSetter } from "./TtsEngine.tsx";
 
-// In-app VOICEVOX's voice part (ADR-019), with the voice hook and the readout stubbed.
-async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null) {
+// In-app VOICEVOX's voice part (ADR-019), with the voice hook and the readout stubbed. `runtimes`:
+// the runtime catalog the page holds (none by default).
+async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null, runtimes: VcRuntimeCatalog | null = null) {
     const runtime = hooks();
     const sent: [string, unknown][] = [];
     const state: { draft: VoiceSettings } = { draft: { ...draft } };
@@ -13,6 +15,7 @@ async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null) {
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": { openUrl: async () => {} },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices, send: (endpoint: string, data: unknown) => sent.push([endpoint, data]) }) },
+        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: runtimes, send: (endpoint: string) => sent.push([endpoint, undefined]) }) },
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { catalog_version: "v", models: [{ id: "voicevox-vvm-0", target: "voicevox" }, { id: "irodori-v41-f16", target: "japanese" }] } }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/form_row/FormRow": { FormRow: "row" },
@@ -28,7 +31,9 @@ async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null) {
     const render = () => runtime.render(module.InAppVoicevoxVoice, { draft: state.draft, setDraft });
     const setup = hooks();
     const renderSetup = () => setup.render(module.InAppVoicevoxSetup, {});
-    return { sent, state, render, renderSetup, module, unmount: () => { runtime.unmount(); setup.unmount(); } };
+    // The hook runs on the runtime the module's hooks are bound to: a setup that renders nothing else.
+    const renderOffered = () => runtime.render(() => String(module.useInAppVoicevoxOffered()));
+    return { sent, state, render, renderSetup, renderOffered, module, unmount: () => { runtime.unmount(); setup.unmount(); } };
 }
 
 const voice = (id: string, speaker: string, style: string, extra: object = {}) => ({ id, speaker, style, model: "voicevox-vvm-0", ...extra });
@@ -110,4 +115,25 @@ test("the setup part is the VOICEVOX runtime, then the voice packs, every downlo
     const downloads = findIn(tree, node => node.type === "model-downloads");
     assert.deepEqual([downloads.props.targets, downloads.props.usable], [["voicevox"], ["voicevox-vvm-0"]]);
     s.unmount();
+});
+
+// Decision ★5 (a) of 2026-11-29: a package without the worker, such as the Microsoft Store version
+// until its handling is decided, leaves in-app VOICEVOX out. The core offers the VOICEVOX runtime
+// only where the worker ships.
+test("in-app VOICEVOX is offered only where the core offers its runtime, which it does only with the worker", async () => {
+    const entry = (id: string) => ({ id, name: id, version: "1", license: "MIT", licenses: [], notice: id, download_bytes: 1, disk_bytes: 1, destination: id, gpu_ready: false, requires_gpu: false, device: "cpu" });
+    const catalog = (...ids: string[]): VcRuntimeCatalog => ({ roles: { onnx_cuda: "", onnx_directml: "", translation_llm: "" }, runtimes: ids.map(entry) });
+    const s = await setup({}, null);
+    const { offersInAppVoicevox } = s.module;
+    assert.equal(offersInAppVoicevox(catalog("rvc", "voicevox")), true);
+    assert.equal(offersInAppVoicevox(catalog("rvc", "llamacpp")), false, "a package without the worker");
+    assert.equal(offersInAppVoicevox(null), false, "not before the core answers");
+    // Without a catalog the page asks the core for one, and offers nothing until it answers.
+    assert.equal(s.renderOffered(), "false");
+    assert.deepEqual(s.sent, [["/get/data/vc_runtime_catalog", undefined]]);
+    s.unmount();
+    const held = await setup({}, null, catalog("voicevox"));
+    assert.equal(held.renderOffered(), "true");
+    assert.deepEqual(held.sent, [], "a catalog the page holds is not asked for again");
+    held.unmount();
 });
