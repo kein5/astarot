@@ -213,6 +213,22 @@ test("the conversation and the screen come first, and the partners' fold opens w
     assert.equal(local.tree().find(node => node.type === "setup")?.props.needed, false);
 });
 
+// #1328: the page's reads say their own refusal. A refused read of the catalog leaves no card to
+// show: the partners' fold says why in place of "loading", and opens for it.
+test("a refused read of the catalog is said where the cards would be", async context => {
+    const refused = (await talkPage(context, { catalog: null, error: { code: "talk_request_failed", endpoint: "/get/data/talk_ai_catalog" } })).tree();
+    const providers = sectionOf(refused, "talk_ai_providers");
+    assert.deepEqual(alertIn(providers), talkAi.errorKeys("talk_request_failed"));
+    assert.equal(says(providers, "talk_ai.providers.loading"), false);
+    assert.equal(refused.find(node => node.type === "setup")?.props.needed, true);
+    // While the read waits, the fold says it is loading and says no refusal.
+    const loading = (await talkPage(context, { catalog: null })).tree();
+    assert.deepEqual([says(sectionOf(loading, "talk_ai_providers"), "talk_ai.providers.loading"), alertIn(sectionOf(loading, "talk_ai_providers"))], [true, null]);
+    // Another request's refusal is said where that request is, not here.
+    const other = (await talkPage(context, { catalog: null, error: { code: "talk_request_failed", endpoint: "/get/data/talk_ai_status" } })).tree();
+    assert.equal(alertIn(sectionOf(other, "talk_ai_providers")), null);
+});
+
 // #1524: nothing is checked before a start, so no card says "Ready". An API with its key says the key
 // is set; a server of one's own says its address is set and not checked. #1540: a card is chosen with
 // "Choose this partner", and the chosen card offers Start, which asks for the same consent.
