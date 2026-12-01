@@ -136,7 +136,8 @@ fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Prof
 struct Toggle {
     shown: [bool; 2],
     /// A session that starts again on the Device page's new choice (#1510): the switch shows on
-    /// until the new one has started or failed, so the end of the old one changes nothing.
+    /// until the new one has started or failed, so the end of the old one changes nothing. The
+    /// restart lifts it under the same lock as it tells the switch its outcome.
     restarting: [bool; 2],
     /// Each bundled ASR server's run the core started, and who holds it ([`ASR_SERVERS`]).
     asr_owned: [Option<AsrHold>; 2],
@@ -747,29 +748,39 @@ impl Core {
     /// `_publishRealtimeToggle`: shows the realtime state on the main switch; `reason` says why
     /// a session stopped that nobody asked to stop.
     pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<String>) {
-        let i = index(source);
-        if self.realtime().toggle().restarting[i] {
-            return;
+        let toggles = self.realtime_toggles();
+        let told = {
+            let mut toggle = self.realtime().toggle();
+            // A restart tells the switch itself, once its new session has started or failed.
+            !toggle.restarting[index(source)] && self.tell_realtime_toggle(&mut toggle, toggles, source, reason)
+        };
+        if told {
+            self.release_asr_server();
         }
-        if !self.realtime_toggles() && !self.realtime().toggle().shown[i] {
-            return;
+    }
+
+    /// Shows the switch of `source` on or off as the state now is, if that changed since it was
+    /// last shown, with `reason` for one that turned off. `toggles` is [`Self::realtime_toggles`],
+    /// read before the lock. `false` when nothing was looked at: the switches are not shown and
+    /// this one is not on.
+    fn tell_realtime_toggle(&self, toggle: &mut Toggle, toggles: bool, source: Source, reason: Option<String>) -> bool {
+        let i = index(source);
+        if !toggles && !toggle.shown[i] {
+            return false;
         }
         let dir = direction(source);
-        {
-            let mut toggle = self.realtime().toggle();
-            let active = Self::realtime_active(&self.realtime().state(), source);
-            if active != toggle.shown[i] {
-                toggle.shown[i] = active;
-                match reason.filter(|_| !active) {
-                    Some(reason) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
-                    None => {
-                        let state = if active { "enable" } else { "disable" };
-                        self.run(200, &format!("/set/{state}/transcription_{dir}"), json!(active));
-                    }
+        let active = Self::realtime_active(&self.realtime().state(), source);
+        if active != toggle.shown[i] {
+            toggle.shown[i] = active;
+            match reason.filter(|_| !active) {
+                Some(reason) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
+                None => {
+                    let state = if active { "enable" } else { "disable" };
+                    self.run(200, &format!("/set/{state}/transcription_{dir}"), json!(active));
                 }
             }
         }
-        self.release_asr_server();
+        true
     }
 
     /// `_realtimeEnded`: a session's delivery stopped; if it was still wanted, it failed.
@@ -1208,15 +1219,20 @@ impl Core {
                 Err(refusal) => Some(refusal),
             }
         });
+        // The outcome is told as the mark is lifted, under the same lock. The session this one
+        // replaced ends on a thread of its own at about the same time, and a start that fails at
+        // once, on a device that is gone, is as quick: told first, that end would turn the
+        // switch off without the reason, and this one would find nothing left to tell.
+        let toggles = self.realtime_toggles();
         {
             let mut toggle = self.realtime().toggle();
             toggle.starting -= 1;
             toggle.restarting[i] = false;
+            if expected.is_some() {
+                self.tell_realtime_toggle(&mut toggle, toggles, source, refused.map(|refusal| refusal.code));
+            }
         }
         self.release_asr_server();
-        if expected.is_some() {
-            self.publish_realtime_toggle(source, refused.map(|refusal| refusal.code));
-        }
     }
 
     /// `startRealtimeASR`. The model list is asked for before the session is placed (decision
