@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { hooks, loadModule } from "../test/hookHarness.ts";
+import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 import { flush } from "../test/bridgeHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
@@ -10,6 +10,7 @@ import * as polledState from "../common/polledState.ts";
 import * as routeState from "../voice/routeState.ts";
 import * as pendingVoiceRequest from "../voice/pendingVoiceRequest.ts";
 import * as realtimeCaptionState from "../transcription/realtimeCaptionState.ts";
+import type { RealtimeAsrSettings } from "../transcription/useRealtimeASR.ts";
 import { FEATURE_REPLY_WAIT_MS, QUIET_REFUSAL, SAYS_REFUSAL, refusalOf, wasSent } from "./featureRefusal.ts";
 
 // #1328 (decided on 2026-12-01 in #1658): the features' requests say their own refusal. Each sends
@@ -115,6 +116,28 @@ test("a refused speech server request reads the servers' state again, unless it 
     s.asked.length = 0;
     await s.speech().send("/set/data/speech_server_settings", {});
     assert.deepEqual(s.after("/set/data/speech_server_settings").sort(), ["/get/data/speech_server_settings", "/get/data/speech_server_state"]);
+});
+
+// The read after a save the core failed (500) is not the user's request: the save's refusal stays on
+// the page while the read's answer shows the settings (the routes give it to updateSettings). A
+// request of the user's, such as the read when the page opens, clears it.
+test("a save the core failed keeps its refusal while the settings are read again", async () => {
+    const s = await domain(endpoint => endpoint.startsWith("/get/") ? true : { status: 500, result: { error_code: "settings_save_failed" } });
+    await s.speech().send("/set/data/speech_server_settings", {});
+    await flush();
+    s.speech().updateSettings(null);
+    assert.deepEqual([s.speech().error, s.after("/set/data/speech_server_settings").sort()],
+        ["settings_save_failed", ["/get/data/speech_server_settings", "/get/data/speech_server_state"]]);
+    await s.speech().send("/get/data/speech_server_settings");
+    assert.equal(s.speech().error, null);
+
+    await s.realtime().send("/set/data/realtime_asr_settings", {});
+    await flush();
+    // Test data: settings with only what the hook compares.
+    s.realtime().updateSettings(unchecked<RealtimeAsrSettings>({ server: "bundled", model: "first", mic: {}, speaker: {} }));
+    assert.deepEqual([s.realtime().error, s.after("/set/data/realtime_asr_settings")], ["settings_save_failed", ["/get/data/realtime_asr_settings"]]);
+    await s.realtime().send("/get/data/realtime_asr_settings");
+    assert.equal(s.realtime().error, null);
 });
 
 test("a refused TTS switch reads the voice status again, and a cancelled ON is not reported", async () => {

@@ -324,7 +324,7 @@ test("a start before the state knows its server waits on no generation yet, and 
     assert.deepEqual([render().state.japanese?.state, render().state.asr?.state], ["preparing", "preparing"]);
 });
 
-test("the settings are kept as the core answers them; an error ends every wait, and its clearing does not", async () => {
+test("the settings are kept as the core answers them; an error ends every wait, and neither its clearing nor the settings' answer does", async () => {
     const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
     await render().send("/run/start_speech_server", { profile: "japanese" });
     render().updateError(null);
@@ -334,7 +334,9 @@ test("the settings are kept as the core answers them; an error ends every wait, 
     // Test data: settings with one profile's fields; the hook keeps the answer as it is.
     const settings = unchecked<NonNullable<ReturnType<typeof render>["settings"]>>({ profiles: { japanese: { model: "/m/irodori.gguf" } } });
     render().updateSettings(settings);
-    assert.deepEqual([render().settings, render().error], [settings, null]);
+    // The answer leaves the error: the read after a save the core failed (500) keeps that save's
+    // refusal on the page (#1328), and a request of the user's clears it when it is sent.
+    assert.deepEqual([render().settings, render().error], [settings, "speech_server_failed"]);
 });
 
 test("a start that cannot be sent says the core is not there and waits for nothing", async () => {

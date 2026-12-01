@@ -103,7 +103,9 @@ export const updateError = (value: string | null) => {
     speechServers.set("error", value);
     if (value) speechServers.set("pending", {});
 };
-const updateSettings = (value: SpeechServerSettings | null) => { speechServers.set("settings", value); speechServers.set("error", null); };
+// The error stays as it is: a request of the user's cleared it when it was sent, and the read after a
+// save the core failed keeps that save's refusal on the page.
+const updateSettings = (value: SpeechServerSettings | null) => { speechServers.set("settings", value); };
 const updateDevices = (value: SpeechServerDevices | null | undefined) => {
     if (!value || !Array.isArray(value.devices)) return;
     speechServers.set("devices", value.devices);
@@ -153,6 +155,11 @@ export function send(endpoint: string, data?: SpeechServerRequestData | null): P
 export function send(endpoint: string, data: SpeechServerRequestData | null | undefined, write: WriteOptions): Promise<Answer>;
 export async function send(endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
     if (![STATE, "/get/data/speech_server_devices"].includes(endpoint)) speechServers.set("error", null);
+    return deliver(endpoint, data, write);
+}
+// A request sent without clearing the error: what send does after it, and the reads after a refusal,
+// which are not the user's and leave the refusal on the page.
+async function deliver(endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
     if (["/run/start_speech_server", "/run/stop_speech_server"].includes(endpoint)) {
         const known = servers.find(name => name === data?.profile);
         const generation = (known ? speechServers.get("state")[known]?.generation : undefined) ?? -1;
@@ -162,8 +169,8 @@ export async function send(endpoint: string, data?: SpeechServerRequestData | nu
     const refusal = refusalOf(reply);
     if (refusal) {
         updateError(refusal.code || "speech_server_request_failed");
-        if (endpoint !== STATE) void send(STATE);
-        if (endpoint === "/set/data/speech_server_settings" && refusal.status === 500) void send(SETTINGS);
+        if (endpoint !== STATE) void deliver(STATE);
+        if (endpoint === "/set/data/speech_server_settings" && refusal.status === 500) void deliver(SETTINGS);
     } else if (!wasSent(reply)) updateError("backend_unavailable");
     return write ? lineOf(reply) : wasSent(reply);
 }
