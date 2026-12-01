@@ -598,7 +598,7 @@ mise run build:voice-gate
 mise run check:voice
 ```
 
-To use RVC in the app started from source, also build the RVC worker into `build/` (this needs Rust, and it is the same on Windows and Linux). The worker does not carry ONNX Runtime; it loads it from the runtime that the app downloaded with the user's consent, so this build downloads nothing. The release builds (`tools/build_linux.py`, `bat/build.bat`) run it automatically.
+To use RVC in the app started from source, also build the RVC worker into `build/` (this needs Rust, and it is the same on Windows and Linux). The worker does not carry ONNX Runtime; it loads it from the runtime that the app downloaded with the user's consent, so this build downloads nothing. The release builds (`tools/build_linux.py`, `tools/build.bat`) run it automatically.
 
 ```sh
 mise run build:rvc-worker
@@ -1232,7 +1232,7 @@ mise run build:voice-gate
 mise run check:voice
 ```
 
-ソースから起動したアプリでRVCを使うときは、RVCのワーカーも `build/` にビルドします（Rustが必要です。WindowsとLinuxのどちらでも同じです）。ワーカーはONNX Runtimeを持たず、アプリが同意のうえで取得した実行環境から読み込むので、このビルドは何もダウンロードしません。配布物のビルド（`tools/build_linux.py`、`bat/build.bat`）はこれを自動で実行します。
+ソースから起動したアプリでRVCを使うときは、RVCのワーカーも `build/` にビルドします（Rustが必要です。WindowsとLinuxのどちらでも同じです）。ワーカーはONNX Runtimeを持たず、アプリが同意のうえで取得した実行環境から読み込むので、このビルドは何もダウンロードしません。配布物のビルド（`tools/build_linux.py`、`tools/build.bat`）はこれを自動で実行します。
 
 ```sh
 mise run build:rvc-worker

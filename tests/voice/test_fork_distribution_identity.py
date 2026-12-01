@@ -82,7 +82,7 @@ def test_installer_downloads_belong_to_fork():
 # release (Issue #534), so GitHub no longer forwards it. Shipped code and the release workflow
 # must name the current repository, or downloads newer than 0.5.0 return 404.
 OLD_REPOSITORY = re.compile(r"(github\.com|repos)/kein5/VRCT-VOX\b", re.IGNORECASE)
-SHIPPED = ("src-tauri", "native", "src-ui", "spec", "bat")
+SHIPPED = ("src-tauri", "native", "src-ui", "spec", "tools/build.bat")
 RELEASE_FILES = (".github/workflows/prepare-release.yml", ".github/workflows/release-draft-auto.yml",
                  ".github/workflows/release-back-merge.yml", "tools/release_candidate.py",
                  "tools/release_automation.py", "tools/updater_manifest.py", "tools/linux_packages.py")
