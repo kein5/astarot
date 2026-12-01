@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { talkAiSession } from "./useTalkAiSession.ts";
 import { withStatus } from "./talkView.ts";
@@ -24,11 +25,23 @@ export const talkAiProxy = createDomainStore<{ view: ProxyView }>("talkAiProxy",
 
 const set = (next: (view: ProxyView) => ProxyView) => talkAiProxy.set("view", next);
 const current = () => talkAiProxy.get("view");
+// The proxy says a refusal of its requests in its section, the reads too, as Talk AI does
+// (errors/featureRefusal.ts, #1328). Its settings are not among them: a refused setting is said
+// under its field or as a notice.
+const request = async (endpoint: string, data?: unknown) => {
+    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    const refusal = refusalOf(reply);
+    if (refusal) fail(refusal.code || "talk_request_failed", endpoint);
+    return reply;
+};
+// A press: one that could not be sent is said in the section as well.
 const send = async (endpoint: string, data?: unknown) => {
-    const sent = await sendCommand(endpoint, data);
-    if (sent === false) fail("backend_unavailable", endpoint);
+    const sent = wasSent(await request(endpoint, data));
+    if (!sent) fail("backend_unavailable", endpoint);
     return sent;
 };
+// A read of what the section shows: what a start still needs, and the transcript.
+export const read = async (endpoint: string) => wasSent(await request(endpoint));
 
 // A refused request, said on the page beside what was pressed.
 export const fail = (code: string, endpoint: string) => set(view => ({ ...view, pending: null, error: { code, endpoint } }));
@@ -39,14 +52,14 @@ const updateTranscript = (value: unknown) => set(view => ({ ...view, transcript:
 const answerSession = (value: unknown) => {
     set(view => ({ ...view, pending: null, error: null }));
     talkAiSession.set("view", view => withStatus({ ...view, pending: null }, value));
-    void sendCommand(READINESS);
+    void read(READINESS);
 };
 const answered = () => set(view => ({ ...view, pending: null, error: null }));
 
 // What the page reads when it opens, and after a setting changed.
 const refresh = () => {
-    void sendCommand(READINESS);
-    void sendCommand(TRANSCRIPT);
+    void read(READINESS);
+    void read(TRANSCRIPT);
 };
 
 // Starts a session the user consented to just now.
@@ -72,7 +85,7 @@ const resume = () => control(RESUME);
 
 const clearTranscript = () => {
     set(view => ({ ...view, pending: "clear", error: null }));
-    return send(CLEAR).then(sent => { if (sent) void sendCommand(TRANSCRIPT); return sent; });
+    return send(CLEAR).then(sent => { if (sent) void read(TRANSCRIPT); return sent; });
 };
 
 const reset = () => talkAiProxy.reset();
@@ -94,6 +107,6 @@ talkAiActions.resume = () => { void resume(); };
 talkAiProxy.lifecycle({ backendStopped: () => set(view => ({ ...view, pending: null })), backendReady: reset });
 
 export const useTalkAiProxy = () => ({
-    view: talkAiProxy.useValue("view"), refresh, start, stop, stopAnswer, resume, clearTranscript, fail, reset,
+    view: talkAiProxy.useValue("view"), refresh, read, start, stop, stopAnswer, resume, clearTranscript, fail, reset,
     updateReadiness, updateTranscript, answerSession,
 });
