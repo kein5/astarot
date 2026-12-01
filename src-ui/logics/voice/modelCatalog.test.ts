@@ -12,7 +12,7 @@ const profile = (summary: string, extra: Partial<CatalogProfile> = {}): CatalogP
 const tts = (id: string, name: string, summary: string, extra?: Partial<CatalogProfile>): CatalogEntry =>
     ({ id, target: "japanese", name, total_bytes: 1, profile: profile(summary, extra), speech: null });
 const asr = (id: string, type: string, isDefault: boolean): CatalogEntry => ({ id, target: "asr", name: `Haas-ja v1.0 · ${type.toUpperCase()}`, total_bytes: 1,
-    profile: profile("haas"), speech: { name: "haas-ja-v1.0", label: "Haas-ja v1.0", type, default: isDefault } });
+    profile: profile("haas"), speech: { name: "haas-ja-v1.0", label: "Haas-ja v1.0", type, default: isDefault, languages: ["ja"], detects: false } });
 
 test("rows of one model become one card, in catalog order", () => {
     const rows = [tts("irodori-v41-f16", "Irodori-TTS v4.1 Small MF · F16", "irodori_mf", { recommended_for: ["ja"] }),

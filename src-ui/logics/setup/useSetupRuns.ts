@@ -113,7 +113,7 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
         if (downloadError) return failAt(downloadError);
         if (realtimeError) return failAt(realtimeError);
         if (!action || action.kind === "wait") return;
-        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
+        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done", failure: null }); return; }
         if (action.kind === "failed") {
             setRun(previous => previous && { ...previous, phase: "failed", failure: { step: action.step, code: action.code } });
             return;
@@ -135,7 +135,7 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
             if (!realtime.settings) { sent.current.delete(key); return; }
             setRun(previous => previous && { ...previous, sentServer: true });
             realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
-        } else if (action.kind === "engine") {
+        } else {
             Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
         }
     }, [running, key, downloadError, realtimeError, hasSettings]);
@@ -170,7 +170,7 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
         if (!running || !run) { sent.current.clear(); return; }
         if (downloadError) { setRun(previous => previous && { ...previous, phase: "failed", failure: downloadError }); return; }
         if (!action || action.kind === "wait") return;
-        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
+        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done", failure: null }); return; }
         if (action.kind === "failed") { setRun(previous => previous && { ...previous, phase: "failed", failure: action.code }); return; }
         /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
            with the same key; the app runs it once per key. */

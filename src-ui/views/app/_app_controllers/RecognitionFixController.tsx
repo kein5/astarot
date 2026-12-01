@@ -114,7 +114,7 @@ export const RecognitionFixController = () => {
     const sharing = useRef<RecognitionFix | null>(null);
     useEffect(() => {
         const fix = sharing.current;
-        if (!fix || (asr?.listening_model ?? "") !== "") return;
+        if (!fix || asr?.listening_model !== "") return;
         sharing.current = null;
         turnOn(fix);
     }, [asr?.listening_model]);
@@ -181,7 +181,7 @@ export const RecognitionFixController = () => {
                 are shown and agreed to before anything is downloaded. */}
             {detecting && <section data-recognition-fix-model aria-label={t("recognition_fix.detect_heading")}>
                 <h3>{t("recognition_fix.detect_heading")}</h3>
-                <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech?.languages?.length ?? 0 })}</p>
+                <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech.languages.length })}</p>
                 <ModelDownloads targets={["asr"]} only={[detecting.id]} expected={{ asr: { model: saved } }}
                     onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: saved })} />
             </section>}

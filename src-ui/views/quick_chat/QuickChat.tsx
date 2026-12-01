@@ -50,7 +50,7 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
     };
     useLayoutEffect(() => {
         const height = isOverflowing && warning.current && container.current
-            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap || '0') : 0;
+            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap) : 0;
         const delta = height - grown.current;
         wanted.current = height;
         if (!delta || !bridge.growBy) return;

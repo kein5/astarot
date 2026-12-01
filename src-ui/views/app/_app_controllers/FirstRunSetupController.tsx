@@ -489,7 +489,9 @@ const ModelSetup = ({ words, choice, offer, run, modelReady, alreadyReady = fals
     const job = entry ? jobs[entry.id] : undefined;
     const active = !!job && ACTIVE.includes(job.phase);
     const running = run?.phase === "running";
-    const failed = run?.phase === "failed";
+    // Why the run failed, in words: a failed run always says why (setupRuns.ts).
+    const failure = run?.phase === "failed" ? failureText(t, run.failure) : null;
+    const failed = failure !== null;
     // The model's name without its file's kind (Q8_0, int8), as the choice shows it.
     const name = shown ? shown.entry ? familyLabel(shown.entry) : shown.name.split(" · ")[0] : "";
     const what = !shown ? "" : !entry ? t(key("what_switch_only"), { name }) : t(key(switches ? "what_switch" : "what"));
@@ -498,7 +500,7 @@ const ModelSetup = ({ words, choice, offer, run, modelReady, alreadyReady = fals
     const modelLabel = entry ? t(key("step_model"), { name: familyLabel(entry) }) : "";
     const modelState = modelReady ? "done" : failed ? "failed" : running ? "working" : "waiting";
     const switchState = !modelReady ? "waiting" : failed ? "failed" : "working";
-    const stateText = (state: string) => state === "failed" ? failureText(t, run?.failure ?? undefined) : t(`first_run_setup.recognition.state_${state}`);
+    const stateText = (state: string) => state === "failed" ? failure : t(`first_run_setup.recognition.state_${state}`);
     return <section className={ui.section} aria-labelledby={`first-run-${words}`}>
         <h4 id={`first-run-${words}`} className={ui.sectionTitle}>{t(key("heading"))}</h4>
         {run?.phase === "done" || (alreadyReady && !run)
@@ -576,7 +578,8 @@ const StartPreparation = ({ models, restrictions }: StartPreparationProps) => {
         event.preventDefault();
         try { await openUrl(url); setLinkFailed(null); } catch { setLinkFailed(url); }
     };
-    const bytes = models.reduce((sum, entry) => sum + (finiteNumber(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    // Each size is a number the catalog's reading checked (modelDownloadCatalog.ts).
+    const bytes = models.reduce((sum, entry) => sum + entry.total_bytes, 0);
     if (models.length === 0 && restrictions.length === 0) return null;
     return <div className={ui.section}>
         {models.length > 0 && <>
@@ -754,7 +757,7 @@ const RecognitionSetup = ({ plan, view, run, catalogReady }: RecognitionSetupPro
     if (!catalogReady || !plan) return <p role="status" className={ui.text}>{t("first_run_setup.recognition.loading")}</p>;
     const models = planModels(plan), onPc = onPcModels(plan);
     const listening = plan.find((step): step is Extract<SetupStep, { kind: "model" }> => step.kind === "model" && step.target === "listening");
-    const failedAt = run?.phase === "failed" ? run.failure?.step ?? null : null;
+    const failedAt = run?.phase === "failed" ? run.failure.step : null;
     return <>
         {(models.length > 0 || onPc.length > 0) && <p className={ui.text}>{t("first_run_setup.recognition.what")}</p>}
         {/* Why a second recognition model comes along (#1242): the first cannot tell the language. */}
