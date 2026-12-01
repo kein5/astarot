@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-01T13:20:34Z",
-  "commit": "b1f9633a12ffe9f1e22ab4cca468590b70702a2f",
-  "workflow_run_id": 46629589925,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46629589925",
+  "updated_at": "2026-12-01T13:42:57Z",
+  "commit": "d2eb29a4207a7b2f3393fa2992988d4b8eff67c4",
+  "workflow_run_id": 46637788020,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46637788020",
   "ui": {
     "lines": {
-      "covered": 17654,
-      "total": 17758,
-      "pct": 99.41
+      "covered": 17891,
+      "total": 18027,
+      "pct": 99.24
     },
     "unit": {
       "passed": true,
-      "files": 204,
-      "tests": 2017,
+      "files": 205,
+      "tests": 2024,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 241,
-      "tests": 1997,
+      "files": 243,
+      "tests": 2009,
       "failed": 0
     },
     "other": {
@@ -29,28 +29,26 @@
     }
   },
   "rust_coverage": {
-    "covered": 59707,
-    "count": 72561,
-    "pct": 82.29,
-    "measured_crates": 23
+    "covered": 38667,
+    "count": 49468,
+    "pct": 78.17,
+    "measured_crates": 22
   },
   "status": {
-    "unit_passed": false,
-    "integration_passed": false,
+    "unit_passed": true,
+    "integration_passed": true,
     "jobs": {
-      "rust-coverage": "success",
-      "core-integration (windows-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
+      "crates (ubuntu-latest)": "success",
       "integration (windows-latest)": "success",
-      "headless (windows-latest)": "success",
-      "crates (ubuntu-latest)": "failure",
-      "crates (windows-latest)": "success",
+      "rust-coverage": "success",
       "headless (ubuntu-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "headless (windows-latest)": "success",
+      "crates (windows-latest)": "success",
       "integration (ubuntu-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": [
-      "crates (ubuntu-latest): failure"
-    ]
+    "reasons": []
   }
 }
