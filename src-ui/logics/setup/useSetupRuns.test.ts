@@ -135,7 +135,7 @@ async function model(context: TestContext, offer: TranslationOffer, w: World, va
     return { run, state, render };
 }
 const offer = (values: Partial<TranslationOffer> = {}): TranslationOffer =>
-    ({ weight: "nllb-200-distilled-600M-ct2-int8", name: TRANSLATION.name, entry: TRANSLATION, switches: true, restrictions: ["non_commercial"], ...values });
+    ({ weight: "nllb-200-distilled-600M-ct2-int8", name: TRANSLATION.name, license: "", entry: TRANSLATION, switches: true, restrictions: ["non_commercial"], ...values });
 
 test("a refused download ends the translation's run with the refusal", async context => {
     const w = world();
