@@ -118,10 +118,33 @@ export type AvatarControlActions = {
     setTargetLanguage: (language: TaggedLanguage) => unknown;
 };
 
-// A switch set to `on` through its own toggle, so its checks and notices apply: it is pressed only
-// when it is not already there and not still changing.
-export const followToggle = (status: { readonly state: string; readonly data: unknown }, toggle: () => unknown) => (on: boolean) => {
-    if (status.state !== "pending" && status.data !== on) toggle();
+// A switch as a toggle reads it: whether it is still changing ("pending"), and its value.
+export type SwitchStatus = { readonly state: string; readonly data: unknown };
+export type ToggleFollower = {
+    follow: (status: SwitchStatus, toggle: () => unknown) => (on: boolean) => void;
+    settle: (status: SwitchStatus, toggle: () => unknown) => void;
+};
+
+// One switch set to its toggle's value through its own toggle, so its checks and notices apply: it
+// is pressed only when it is not already there (follow). A value that comes while the switch is
+// still changing waits, and the last one is applied once the switch has settled (settle): the core
+// says a toggle's value once, so a value dropped here would leave the switch off its toggle until
+// the toggle moved again.
+export const createToggleFollower = (): ToggleFollower => {
+    let waiting: boolean | null = null;
+    const reach = (status: SwitchStatus, toggle: () => unknown, on: boolean) => {
+        waiting = null;
+        if (status.data !== on) toggle();
+    };
+    return {
+        follow: (status, toggle) => on => {
+            if (status.state === "pending") waiting = on;
+            else reach(status, toggle, on);
+        },
+        settle: (status, toggle) => {
+            if (waiting !== null && status.state !== "pending") reach(status, toggle, waiting);
+        },
+    };
 };
 
 // Runs a toggle's request: false when it asks for nothing this app knows (a language no choice

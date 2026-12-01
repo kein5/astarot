@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
     AVATAR_PARAMETER_DEFAULT_NAMES, AVATAR_PARAMETER_GROUPS, AVATAR_PARAMETER_MAX_CHARS, AVATAR_PARAMETER_PARTS, DEFAULT_AVATAR_PARAMETERS,
-    avatarControlActions, avatarControlOf, avatarParameterNameProblem, avatarParameters, followToggle, languageOfTag, runAvatarControl,
+    avatarControlActions, avatarControlOf, avatarParameterNameProblem, avatarParameters, createToggleFollower, languageOfTag, runAvatarControl,
     type AvatarControlActions,
 } from "./avatarParameters.ts";
 import { useAvatarParameterControl } from "./useAvatarParameterControl.ts";
@@ -77,11 +77,37 @@ test("a toggle sets the switch to its value or picks the language it asks for, a
 test("a switch is pressed only when it is not already at the toggle's value and not changing", () => {
     const pressed: string[] = [];
     const press = () => pressed.push("pressed");
-    followToggle({ state: "ok", data: false }, press)(true);
-    followToggle({ state: "ok", data: true }, press)(true);
-    followToggle({ state: "pending", data: false }, press)(true);
-    followToggle({ state: "error", data: true }, press)(false);
+    const { follow } = createToggleFollower();
+    follow({ state: "ok", data: false }, press)(true);
+    follow({ state: "ok", data: true }, press)(true);
+    follow({ state: "pending", data: false }, press)(true);
+    follow({ state: "error", data: true }, press)(false);
     assert.deepEqual(pressed, ["pressed", "pressed"], "off to on, and on to off after an error; not when it is there or changing");
+});
+
+// The core says a toggle's value once (native/core/src/controller/avatar.rs): one that came while the
+// switch was changing is applied when it settles, the last one only.
+test("a toggle's value that comes while its switch changes is applied once the switch settles", () => {
+    const pressed: string[] = [];
+    const press = () => pressed.push("pressed");
+    const { follow, settle } = createToggleFollower();
+    follow({ state: "pending", data: false }, press)(true);
+    follow({ state: "pending", data: false }, press)(false);
+    settle({ state: "pending", data: true }, press);
+    assert.deepEqual(pressed, [], "nothing while it changes");
+    settle({ state: "ok", data: true }, press);
+    assert.deepEqual(pressed, ["pressed"], "the last value, off, once it is on");
+    settle({ state: "ok", data: true }, press);
+    assert.deepEqual(pressed, ["pressed"], "applied once");
+    // A value that arrives once it has settled replaces the one that waited.
+    follow({ state: "pending", data: false }, press)(true);
+    follow({ state: "ok", data: false }, press)(false);
+    settle({ state: "ok", data: false }, press);
+    assert.deepEqual(pressed, ["pressed"], "the switch is already at the newer value");
+    // A switch already at the value that waited is not pressed.
+    follow({ state: "pending", data: true }, press)(true);
+    settle({ state: "ok", data: true }, press);
+    assert.deepEqual(pressed, ["pressed"]);
 });
 
 test("the route runs the main window's handler, and nothing in a window without one", () => {
