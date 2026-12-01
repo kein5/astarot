@@ -3,8 +3,8 @@ import { Atom_MessageLogs, Atom_SwitchStates } from "@store";
 import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
 import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
-import { mergeRealtimeState, pruneRealtimeCaptions } from "./realtimeCaptionState";
-import type { CaptionSource, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
+import { mergeRealtimeState, pruneRealtimeCaptions, recorderLevelsOf } from "./realtimeCaptionState";
+import type { CaptionSource, RecorderLevels, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
 
 // A capture endpoint as the core names it: the four fields together say which one.
 export interface RealtimeAsrEndpointId {
@@ -98,11 +98,15 @@ const isSource = (value: unknown): value is CaptionSource => value === "mic" || 
 export const realtimeASR = createDomainStore<{
     state: RealtimeSessions; retired: string[]; settings: RealtimeAsrSettings | null; endpoints: RealtimeAsrEndpoints;
     models: RealtimeAsrModels; error: string | null; builtinVocabulary: readonly string[] | null;
+    recorderLevel: RecorderLevels;
 }>("realtimeASR", {
     state: {}, retired: [], settings: null, endpoints: {}, models: { models: [] }, error: null,
     // /get/data/builtin_vocabulary: the built-in VRChat terms as the app ships them (#792). null until
     // the core answers.
     builtinVocabulary: null,
+    // /get/data/recorder_level: how loud the recorder hears each source while it recognises in place
+    // of these captions (#1622), for Mic input's meter.
+    recorderLevel: {},
 });
 export const realtimeStateAtom = realtimeASR.atoms.state;
 export const realtimeRetiredAtom = realtimeASR.atoms.retired;
@@ -126,8 +130,10 @@ const updateState = (value: RealtimeStateUpdate | null | undefined) => {
     if (pruned.rows !== logs.data) messageLogs().set(Atom_MessageLogs, { ...logs, data: pruned.rows });
     realtimeASR.set("retired", pruned.retired);
 };
+const updateRecorderLevel = (value: unknown) => realtimeASR.set("recorderLevel", recorderLevelsOf(value));
 const backendStopped = () => {
     updateError("backend_unavailable");
+    realtimeASR.set("recorderLevel", {});
     const failed: RealtimeStateUpdate = {}, state = realtimeASR.get("state");
     for (const source of SOURCES) {
         const row = state[source];
@@ -209,6 +215,7 @@ realtimeASR.receive({
     "/get/data/realtime_asr_models": updateModels,
     "/get/data/builtin_vocabulary": updateBuiltinVocabulary,
     "/get/data/realtime_asr_state": updateState,
+    "/get/data/recorder_level": updateRecorderLevel,
     "/run/start_realtime_asr": updateState,
     "/run/stop_realtime_asr": updateState,
 });
@@ -222,10 +229,15 @@ const CAPTION_SWITCHES = ["transcription_send", "transcription_receive"] as cons
 realtimeASR.poll({ every: 500, fields: ["state"], watch: [Atom_SwitchStates], ask: () => send("/get/data/realtime_asr_state"),
     busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping"))
         || CAPTION_SWITCHES.some(id => getDefaultStore().get(Atom_SwitchStates)[id].state === "pending") });
+// Mic input on the recorder, in place of these captions (#1622: Windows with a cloud engine): how
+// loud it hears the microphone, read as often as the captions' level, at once when it comes on.
+realtimeASR.poll({ every: 500, now: true, fields: ["state"], watch: [Atom_SwitchStates], ask: () => sendCommand("/get/data/recorder_level"),
+    busy: () => getDefaultStore().get(Atom_SwitchStates).transcription_send.data === true && !realtimeASR.get("state").mic?.requested });
 
 export const useRealtimeASR = () => ({
     settings: realtimeASR.useValue("settings"), state: realtimeASR.useValue("state"), endpoints: realtimeASR.useValue("endpoints"),
     models: realtimeASR.useValue("models"), error: realtimeASR.useValue("error"), builtinVocabulary: realtimeASR.useValue("builtinVocabulary"),
+    recorderLevel: realtimeASR.useValue("recorderLevel"),
     send, updateSettings, updateState, updateEndpoints, updateModels, updateBuiltinVocabulary, updateError, reset, backendStopped,
     cancelStart: cancelCaptionStart,
 });

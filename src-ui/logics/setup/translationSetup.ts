@@ -38,11 +38,14 @@ export const weightOfEntry = (id: string): string | null =>
 // download (null when it is on the PC already and only the choice changes). switches: the selected
 // model is another one, so the run selects the chosen one once it is on the PC. restrictions: what
 // its license restricts, acknowledged on its own before anything starts (modelRestrictions.ts).
+// license: the license's name as the catalog gives it ("" without one), which each restriction
+// says, also when only the choice changes and there is no entry to read it from (#1648).
 // null when the catalog has no such model or is not known yet: the setup then only points to the
 // Translation settings.
 interface OfferedModel {
     weight: string;
     name: string;
+    license: string;
     restrictions: readonly string[];
 }
 // A model to download, then to select if another one is selected.
@@ -65,8 +68,9 @@ export const translationOffer = (catalog: SetupCatalog, selected: unknown, downl
     const restrictions = restrictionsOf(entry ?? null);
     // weight is the default or one of the built-in models (weightOfEntry), so it has a name.
     const name = entry?.name ?? WEIGHT_NAMES[weight];
-    if (downloaded.includes(weight)) return switches ? { weight, name, entry: null, switches, restrictions } : null;
-    return entry ? { weight, name, entry, switches, restrictions } : null;
+    const license = entry?.license ?? "";
+    if (downloaded.includes(weight)) return switches ? { weight, name, license, entry: null, switches, restrictions } : null;
+    return entry ? { weight, name, license, entry, switches, restrictions } : null;
 };
 
 // One run of the translation's preparation. started: the job id the state showed when the run

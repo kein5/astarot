@@ -48,7 +48,7 @@ test("the main, settings and VR windows start with the shell's theme as the sett
                 sets.push(target);
                 value = update(value);
             } }) },
-            "@store": { dynamicStoreRegistry: { Atom_Theme: atom } },
+            "@store": { dynamicStoreAtoms: { Atom_Theme: atom } },
             "../configs/config_page_setter/ui_config_setter": {},
             "./startupTheme.ts": { applyStartupTheme: () => shell },
         });

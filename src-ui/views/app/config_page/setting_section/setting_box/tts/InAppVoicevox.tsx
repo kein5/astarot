@@ -5,7 +5,9 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
+import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice";
+import type { VcRuntimeCatalog } from "../../../../../../logics/voice/useVcRuntimes";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { FormRow } from "../_components/form_row/FormRow";
 import { Description } from "../_components/description/Description";
@@ -22,6 +24,22 @@ import type { TtsDraftSetter } from "./TtsEngine";
 export const VOICEVOX_CORE = "voicevox_core";
 // The target of the voice packs in the model catalog (native/model-catalog/src/voicevox.rs).
 export const VOICEVOX_TARGET = "voicevox";
+// The runtime of in-app VOICEVOX in the runtime setup (native/voice-conversion/src/runtime.rs).
+export const VOICEVOX_RUNTIME = "voicevox";
+
+// Whether this package offers in-app VOICEVOX. The core offers its runtime only where the worker
+// ships, so a package without the worker, such as the Microsoft Store version until its handling
+// is decided, leaves in-app VOICEVOX out and offers only the engines the user installs (decision
+// ★5 (a) of 2026-11-29).
+export const offersInAppVoicevox = (catalog: VcRuntimeCatalog | null) => !!catalog?.runtimes?.some(entry => entry.id === VOICEVOX_RUNTIME);
+
+// The same, with the runtime catalog asked of the core while the page has none. Until the core
+// answers, in-app VOICEVOX is not offered.
+export const useInAppVoicevoxOffered = () => {
+    const { catalog, send } = useVcRuntimes();
+    useEffect(() => { if (!catalog) void send("/get/data/vc_runtime_catalog"); }, [catalog, send]);
+    return offersInAppVoicevox(catalog);
+};
 // The catalog restriction of a character whose terms forbid voice conversion.
 export const NO_VOICE_CONVERSION = "no_voice_conversion";
 // Characters whose own terms add conditions the voice choice says (decision ★2 (a) of 2026-11-29):
@@ -156,7 +174,7 @@ export const InAppVoicevoxSetup = () => {
     return <section aria-label={t("voice_ui.voicevox.title")} data-setting-id="voicevox_setup">
         <h3>{t("voice_ui.voicevox.title")}</h3>
         <Description text={t("voice_ui.voicevox.help")} />
-        <VcRuntimeSetup engine="voicevox" />
+        <VcRuntimeSetup engine={VOICEVOX_RUNTIME} />
         <ModelDownloads targets={[VOICEVOX_TARGET]} usable={usable} />
     </section>;
 };

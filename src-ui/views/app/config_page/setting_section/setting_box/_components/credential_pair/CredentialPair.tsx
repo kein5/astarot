@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
 import { lineOf, requestCommand } from "../../../../../../../logics/common/ipcClient.ts";
 import { ifDrafted, useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
 import { AuthKeyContainer, EntryWithSaveButtonContainer } from "../../_templates/Templates";
 import { useHintDescriptions } from "../hint/Hint";
@@ -32,9 +31,6 @@ export interface CredentialPairProps<B extends string> {
     keepUrlDescription?: boolean;
 }
 
-const isCredential = (value: DraftWriteValue<Credential>): value is Credential =>
-    typeof value === "object" && value !== null && typeof value.url === "string" && typeof value.auth_key === "string";
-
 export const CredentialPair = <B extends string>({ settings, base, provider, section, keepUrlDescription = false }: CredentialPairProps<B>) => {
     const { t } = useI18n();
     const hints = useHintDescriptions() && !keepUrlDescription;
@@ -49,9 +45,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     const canSave = (value: Credential) => ready && !requiresKey(value);
     // Sent only for a pair that can be saved: the form's commit and the fields' save check canSave
     // first, on the same draft.
-    const write = async (value: DraftWriteValue<Credential>) => {
-        // The form sends its draft, the pair.
-        if (!isCredential(value)) throw new TypeError("There is no pair of an endpoint and a key to save.");
+    const write = async (value: Credential) => {
         const submittedKey = enteredKey.current;
         const urlChanged = value.url.trim() !== saved.url.trim(), keyChanged = value.auth_key !== saved.auth_key;
         const pairChanged = urlChanged && (keyChanged || !!value.auth_key);

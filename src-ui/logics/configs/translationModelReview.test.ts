@@ -17,7 +17,7 @@ interface WeightRow {
 }
 // The registry keeps each setting's atom, which the setting's hook writes.
 const weightsAtom = (subject: Awaited<ReturnType<typeof loadBridgeRoutes>>, name: string) =>
-    settingAtom<WeightRow[]>(subject.stores.dynamicStoreRegistry, name);
+    settingAtom<WeightRow[]>(subject.stores.dynamicStoreAtoms, name);
 
 const componentURL = new URL("../../views/app/config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog.tsx", import.meta.url);
 // The model the review is opened for.

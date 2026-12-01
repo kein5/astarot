@@ -165,12 +165,13 @@ test("while the catalog is on its way the page says so and offers to ask again; 
     assert.equal(heading[5].type, "catalog-layout-switch");
     assert.deepEqual(texts(tree, "p"), ["model_downloads.loading"]);
     assert.equal(findIn(tree, node => node.type === "p").props["aria-busy"], "true");
-    // The retry is the kit's plain Button, as the form's other buttons (#1667 ★1).
-    const retry = buttonNamed(tree, "voice.retry");
+    // The retry is the kit's plain Button, as the form's other buttons (#1667 ★1), with words of its own: it
+    // asks for the model list, not the voice settings (#1674 ★2).
+    const retry = buttonNamed(tree, "model_downloads.reload_catalog");
     assert.deepEqual([retry.type, retry.props.tone, retry.props.type], [kitStandIns.Button, undefined, undefined]);
     // In a row of actions, so it keeps its own width in the section's grid.
     const row = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button
-        && textOf(child) === "voice.retry"));
+        && textOf(child) === "model_downloads.reload_catalog"));
     assert.equal(classesOf(row).length, 1, "the retry's row");
     retry.props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/get/data/model_download_catalog"]);

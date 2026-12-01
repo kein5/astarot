@@ -5,7 +5,7 @@ import type { AtomStatus } from "@store";
 import type { SwitchBlockAction, SwitchBlockId } from "../../../../../logics/main/switchBlocks";
 import { useVoiceControls } from "../../../../../logics/voice/useVoiceControls.ts";
 import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeASR";
-import { CAPTION_SWITCH_STATUSES, MIC_SWITCH_STATUSES, captionSwitchStatus, listeningLevel } from "../../../../../logics/transcription/realtimeCaptionState";
+import { CAPTION_SWITCH_STATUSES, MIC_SWITCH_STATUSES, captionSwitchStatus, micInputLevel, micInputStatus } from "../../../../../logics/transcription/realtimeCaptionState";
 import type { CaptionSource } from "../../../../../logics/transcription/realtimeCaptionState";
 import { serverStageOf, serverWaitAllWords, serverWaitWords } from "../../../../../logics/main/serverWait.ts";
 import type { ServerStage, ServerWaitPhase } from "../../../../../logics/main/serverWait.ts";
@@ -85,8 +85,12 @@ export const MainFunctionSwitch = () => {
     // hotkeys, the tray and the VR panel (useVoiceControls.ts, #1329).
     const voice = useVoiceControls();
     // Starting and failure of the caption switches, said under each (#1314, M-5).
-    const { state: realtime, cancelStart } = useRealtimeASR();
+    const { state: realtime, recorderLevel, cancelStart } = useRealtimeASR();
     const captionStatus = (source: CaptionSource) => { const key = captionSwitchStatus(realtime[source], source); return key ? t(key) : null; };
+    // Mic input hears the microphone through its captions, or through the recorder in their place
+    // (#1622: Windows with a cloud engine), which is heard only while the switch is on.
+    const recorderMic = switches.transcription_send.current.data === true ? recorderLevel.mic : null;
+    const micKey = micInputStatus(realtime.mic, recorderMic);
     // A switch that waits for the bundled server it started says how far the start has come and how
     // long it usually takes (#1393). Its row keeps the room of the longest of those words too, so
     // nothing moves as they come, change and go: text to speech's row keeps it as the caption
@@ -112,7 +116,7 @@ export const MainFunctionSwitch = () => {
     // come. Pressed while it waits for its server, a caption switch stops the start, as text to
     // speech's does (useRealtimeASR.ts, cancelCaptionStart).
     const captionRows: Partial<Record<FeatureSwitchId, Partial<Pick<SwitchItem, "statusText" | "statusWords" | "toggleFunction" | "cancellable" | "level">>>> = {
-        transcription_send: { statusText: waitText(micStage, micWait) ?? captionStatus("mic"), statusWords: micStatusWords, level: listeningLevel(realtime.mic),
+        transcription_send: { statusText: waitText(micStage, micWait) ?? (micKey ? t(micKey) : null), statusWords: micStatusWords, level: micInputLevel(realtime.mic, recorderMic),
             cancellable: !!micStage, ...(micStage ? { toggleFunction: () => cancelStart("mic") } : {}) },
         transcription_receive: { statusText: waitText(speakerStage, speakerWait) ?? captionStatus("speaker"), statusWords: captionStatusWords,
             cancellable: !!speakerStage, ...(speakerStage ? { toggleFunction: () => cancelStart("speaker") } : {}) },

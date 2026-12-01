@@ -423,7 +423,7 @@ for (const language of ["en", "ja"]) test(`${language}: the chooser names no VAD
         assert.doesNotMatch(chooser(key), /VAD/);
     // Local's models are no longer looked for on a settings page.
     for (const key of ["speechcpp_notice", "speechcpp_setup_notice"]) assert.doesNotMatch(chooser(key), /→/);
-    // The setup is called by its own title, the name of the first screen's button ("初期設定" / "Setup").
+    // The setup is called by its own title, the name of the first screen's button ("初期設定" / "First-run setup").
     assert.match(chooser("speechcpp_setup_notice"), new RegExp(textAt(messages, "first_run_setup.title"), "i"));
     assert.doesNotMatch(chooser("speechcpp_setup_notice"), /セットアップ/);
     // What the setup does is said as the switch's refusal says it (recognition_fix.models_body), and

@@ -127,6 +127,7 @@
     "/get/data/realtime_asr_settings": "useRealtimeASR.updateSettings",
     "/get/data/realtime_asr_state": "useRealtimeASR.updateState",
     "/get/data/received_message_format_parts": "useOthers.updateFromBackendReceivedMessageFormatParts",
+    "/get/data/recorder_level": "useRealtimeASR.updateRecorderLevel",
     "/get/data/release_channel": "useOthers.updateFromBackendReleaseChannel",
     "/get/data/rvc_block_ms": "useAdvancedSettings.updateFromBackendRvcBlockMs",
     "/get/data/saved_phrases": "useSavedPhrases.updateFromBackendSavedPhrases",

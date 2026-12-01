@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getDefaultStore } from "jotai";
 import type { Atom } from "jotai";
 
-import { dynamicStoreRegistry, useStore_IsOpenedSettingsWindow } from "@store";
+import { dynamicStoreAtoms, useStore_IsOpenedSettingsWindow } from "@store";
 import { sendCommand } from "../../../logics/common/ipcClient.ts";
 import { useIsOpenedConfigPage, useNotificationStatus } from "@logics_common";
 import { useI18n } from "@useI18n";
@@ -51,7 +51,7 @@ let allowedNames: Set<string> | null = null;
 const atomEntries = (): NamedAtom[] => {
     allowedNames ??= vrPanelStateNames(SETTINGS_ARRAY);
     const allowed = allowedNames;
-    return Object.entries(dynamicStoreRegistry)
+    return Object.entries(dynamicStoreAtoms)
         .map(([key, atom]): NamedAtom => [key.slice("Atom_".length), atom])
         .filter(([name]) => allowed.has(name))
         .map(([name, atom]): NamedAtom => [name, name === "VrCustomTranslationModelNames" ? vrCustomTranslationModelNamesAtom : atom]);

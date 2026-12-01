@@ -9,8 +9,8 @@ test.use({ settings: { FIRST_RUN_SETUP_PENDING: true } });
 test("the consent and the setup's buttons stay at the dialog's foot while the sections scroll", async ({ app }) => {
     const page = app.page;
     await page.setViewportSize({ width: 870, height: 654 });
-    await page.getByRole("button", { name: "Open setup" }).first().click();
-    const dialog = page.getByRole("dialog", { name: "Setup" });
+    await page.getByRole("button", { name: "Open First-run setup" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "First-run setup" });
     // It opens on the language and the uses (#1572), whose Later and Next are at the foot too.
     const next = dialog.getByRole("button", { name: "Next" });
     await expect(next).toBeInViewport();
@@ -18,7 +18,7 @@ test("the consent and the setup's buttons stay at the dialog's foot while the se
     const consent = dialog.getByRole("checkbox", { name: /I have checked the licenses and sizes/ });
     const later = dialog.getByRole("button", { name: "Later" });
     const start = dialog.getByRole("button", { name: "Start setup" });
-    const dontShow = dialog.getByRole("button", { name: /^Stop highlighting "Open setup" on the first screen$/ });
+    const dontShow = dialog.getByRole("button", { name: /^Stop highlighting "Open First-run setup" on the first screen$/ });
     await expect(start).toBeDisabled();
     // The setup is taller than the window here, or the test would prove nothing.
     expect(await dialog.evaluate(element => element.scrollHeight > element.clientHeight + 100)).toBe(true);
