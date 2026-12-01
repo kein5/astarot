@@ -20,12 +20,14 @@ export const GlobalHotKeyController = () => {
         const is_backend_ready = currentIsBackendReady.data;
         const is_software_updating = currentIsSoftwareUpdating.data;
 
+        // Both take their own failures (useHotkeys.ts): a registration tells what it could not
+        // bind, and a failed unregistration is logged.
         if (is_backend_ready && !is_software_updating && !currentIsOpenedConfigPage.data && !currentIsHotkeysPageOpen.data) {
-            registerShortcuts();
+            void registerShortcuts();
         } else {
-            unregisterAll();
+            void unregisterAll();
         }
-        return () => { unregisterAll(); };
+        return () => { void unregisterAll(); };
     }, [currentIsBackendReady.data, currentIsSoftwareUpdating.data, currentIsOpenedConfigPage.data, currentIsHotkeysPageOpen.data, hotkeys, savedPhrasesOn]);
 
     return null;
