@@ -135,7 +135,7 @@ async function model(context: TestContext, offer: TranslationOffer, w: World, va
     return { run, state, render };
 }
 const offer = (values: Partial<TranslationOffer> = {}): TranslationOffer =>
-    ({ weight: "nllb-200-distilled-600M-ct2-int8", name: TRANSLATION.name, entry: TRANSLATION, switches: true, restrictions: ["non_commercial"], ...values });
+    ({ weight: "nllb-200-distilled-600M-ct2-int8", name: TRANSLATION.name, license: "", entry: TRANSLATION, switches: true, restrictions: ["non_commercial"], ...values });
 
 test("a refused download ends the translation's run with the refusal", async context => {
     const w = world();
@@ -175,4 +175,25 @@ test("a selection that could not be sent ends the run", async context => {
     s.render();
     await settle();
     assert.deepEqual([s.run.box.value?.phase, s.run.box.value?.failure], ["failed", "backend_unavailable"]);
+});
+
+// #1676: one run ends, and the effect that starts the next runs after that drawing. Stop pressed on
+// the drawing in between finds no run going; it holds the next one, which then asks for nothing,
+// and "Try again" goes on with it.
+test("Stop pressed between two runs holds the next one before it starts", async context => {
+    const { runtime, module } = await load(context);
+    const w = world();
+    const view: RunView = { engine: null, server: "bundled", paths: {}, jobs: {}, started: {}, applied: [] };
+    const render = () => runtime.render(module.useSetupRuns);
+    render().begin({ version: "2026-11-16.3", recognition: [{ kind: "engine" }], translation: { offer: offer(), acknowledged: [] }, speech: null });
+    assert.deepEqual([render().run?.phase, render().translationRun?.phase], ["running", "queued"]);
+    render().setRun(previous => previous && { ...previous, phase: "done" });
+    // The drawing where the recognition's run is done; its effect has started the translation's run.
+    const between = render();
+    assert.deepEqual([between.run?.phase, between.translationRun?.phase, between.underWay], ["done", "queued", true]);
+    between.stop(downloadsOf(w), view);
+    const stopped = render();
+    assert.deepEqual([stopped.translationRun?.phase, stopped.translationRun?.failure, stopped.failed, w.sent], ["failed", "stopped", true, []]);
+    stopped.retry();
+    assert.equal(render().translationRun?.phase, "running");
 });

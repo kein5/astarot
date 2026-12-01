@@ -113,6 +113,24 @@ test("a file of one's own is named so, and no model set says so", async context 
     assert.deepEqual([s.select(tree, MIC).props.value, s.options(s.select(tree, MIC))[0]], ["", ["", "source_models.unset"]]);
 });
 
+// #1676: until the catalog and the models on the PC have come, a model on the PC cannot be told from
+// a file of one's own. The lists do not call it one, and the help says the catalog is being read,
+// not that no model is on the PC.
+test("while the catalog or the models on the PC are read, a model set is not called a file of one's own", async context => {
+    for (const reading of [{ catalog: null }, { downloaded: undefined }]) {
+        const s = await fixture(context);
+        Object.assign(s.state, reading);
+        s.state.asr = { ...s.state.asr, listening_model: "/m/qwen.gguf" };
+        const tree = s.draw();
+        const mic = s.select(tree, MIC), listening = s.select(tree, LISTENING);
+        assert.deepEqual([mic.props.value, s.options(mic)], ["/m/reazon.gguf", [["/m/reazon.gguf", "model_downloads.loading"]]], JSON.stringify(reading));
+        assert.deepEqual([listening.props.value, s.options(listening)],
+            ["/m/qwen.gguf", [["", "realtime.listening_same"], ["/m/qwen.gguf", "model_downloads.loading"]]], JSON.stringify(reading));
+        assert.equal(findIn(tree, node => node.type === "form-row" && node.props.label === MIC).props.description,
+            "source_models.help\nmodel_downloads.loading", JSON.stringify(reading));
+    }
+});
+
 test("a choice is checked, then applied for its input alone", async context => {
     const s = await fixture(context);
     s.select(s.draw(), MIC).props.onChange({ target: { value: "qwen" } });

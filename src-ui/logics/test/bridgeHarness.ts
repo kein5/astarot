@@ -99,7 +99,7 @@ export function noticeText(notice: Notice | undefined): string {
     return typeof notice.key === "string" ? notice.key : "";
 }
 
-// A setting's atom in the store's registry of atoms (dynamicStoreRegistry), under its Atom_ name.
+// A setting's atom in the store's registry of atoms (dynamicStoreAtoms), under its Atom_ name.
 // The settings list makes each one a primitive atom of the setting's state, which the setting's hook
 // writes; the registry keeps them as atoms of unknown values. This overload is the one place that
 // says so.

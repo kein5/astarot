@@ -24,7 +24,6 @@ import { saveFailureText } from "../../../../../../logics/configs/saveMachine.ts
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
-import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 
@@ -249,7 +248,8 @@ export const LogDestinationContainer = () => {
         : failure ? saveFailureText(t, failure)
         : edited === null && backendError ? resolveErrorText(t, backendError, "log_directory") : null;
 
-    // A refused path stays in the field to be fixed (a typed or picked one; null, the default, does not).
+    // A path that was not saved stays in the field to be fixed or sent again (a typed or picked one;
+    // null, the default, does not).
     const save = async (path: string | null) => {
         if (tracker.get().request) return;
         setLocalError(null);
@@ -265,7 +265,10 @@ export const LogDestinationContainer = () => {
                 return;
             }
             if (path !== null) setEdited(path);
-            tracker.answered(id, false, reply?.result);
+            // Without an answer (the save was not sent, its wait ran out or the core stopped) the core
+            // did not refuse the folder: the row says so as every field does, not as an invalid path (#1676).
+            if (reply) tracker.answered(id, false, reply.result);
+            else tracker.unsent(id);
         } catch {
             tracker.unsent(id);
         }
@@ -313,8 +316,10 @@ export const LogDestinationContainer = () => {
         await save(null);
     };
 
+    // Escape puts the saved folder back, except while a save waits: that save goes on and its answer
+    // is still said (#1676), as in every field.
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !busy) {
             setEdited(null);
             setLocalError(null);
             tracker.reset();
@@ -539,7 +544,7 @@ const WebsocketTlsContainer = () => {
     }), [currentWebsocketTls.data]);
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
     // The refusal of this save is said under the pair, not as a notice too (#1328).
-    const write = (value: DraftWriteValue<TlsPaths>) => setWebsocketTls(value, INLINE);
+    const write = (value: TlsPaths) => setWebsocketTls(value, INLINE);
     // Saves by itself as a pair (#1111, decided 3): when focus leaves the pair (both fields and
     // their pickers, #1231), or on Enter, once both paths are given or both are empty. The core
     // takes the two only together.

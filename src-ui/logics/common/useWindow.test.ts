@@ -296,7 +296,7 @@ const loadWindow = async (runtime: HookRuntime, appWindow: object, sent: unknown
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
 
-test("a minimized window's place is not saved, and a place that cannot be read is logged", async () => {
+test("a minimized window's place is not saved, and a place that cannot be read is logged and not sent", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const runtime = hooks(), sent: unknown[] = [];
     let minimized = true;
@@ -313,6 +313,8 @@ test("a minimized window's place is not saved, and a place that cannot be read i
     await hook.asyncSaveWindowGeometry();
     assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]),
         [["Error getting window position and size:", "Error: the window is closing"]]);
+    // #1676: without its place the save is not sent; the core would refuse it.
+    assert.deepEqual(sent, []);
 });
 
 test("the title bar maximizes or restores the window as it is now, and minimizes it", async () => {

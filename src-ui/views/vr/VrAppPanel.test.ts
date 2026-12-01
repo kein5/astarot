@@ -48,7 +48,7 @@ async function panel(context: TestContext, { layout = LAYOUT, configOpen = false
             return Promise.resolve(() => { unlistened.push(name); listeners.delete(name); });
         } },
         jotai: { getDefaultStore: () => ({ set: (atom: unknown, update: (previous: unknown) => unknown) => { atoms.set(atom, update(atoms.get(atom))); } }) },
-        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom" },
+        "@store": { dynamicStoreAtoms: { Atom_MessageLogs: "logs-atom", Atom_VrPanelLayout: "layout-atom", Atom_SelectableFontFamilyList: "fonts-atom" },
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: current.settingsWindowOpen } }) },
         "../../logics/common/ipcClient.ts": { sendCommand: (...args: unknown[]) => { sent.push(args); } },
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: current.configOpen } }),

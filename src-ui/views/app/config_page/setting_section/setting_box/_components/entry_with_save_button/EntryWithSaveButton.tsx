@@ -20,7 +20,8 @@ export interface EntryWithSaveButtonProps {
     saveFunction: () => unknown;
     "aria-describedby"?: string;
     // Saves by itself (#1111): leaving the field saves it as Enter does, and Escape puts the saved
-    // value back (onRevert).
+    // value back (onRevert). While a save waits, neither does anything (#1676): the save is not put
+    // back, and its answer is still said.
     onRevert?: () => void;
     // What leaving the field does, when it is not what Enter does (an API key, a field of a pair,
     // #1111). It gets the blur, which says where focus goes. saveFunction otherwise.
@@ -50,7 +51,7 @@ export const EntryWithSaveButton = (props: EntryWithSaveButtonProps) => {
             <_Entry label={props.label} width={props.width} type={props.type} min={props.min} max={props.max} step={props.step} onChange={onChangeFunction} onEnterPressed={saveFunction} ui_variable={props.variable} readOnly={is_disabled} aria-busy={is_disabled} aria-disabled={is_disabled} aria-describedby={describedBy}
                 aria-invalid={error ? true : undefined}
                 onBlur={(event: FocusEvent<HTMLInputElement>) => { if (is_disabled) return; if (props.leaveFunction) props.leaveFunction(event); else props.saveFunction(); }}
-                onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape") props.onRevert?.(); }} />
+                onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape" && !is_disabled) props.onRevert?.(); }} />
             {props.trailing}
         </div>
     );

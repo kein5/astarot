@@ -72,7 +72,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
                 return () => { subscribers.get(atom)?.delete(listener); };
             },
         }) },
-        "@store": { dynamicStoreRegistry: registry,
+        "@store": { dynamicStoreAtoms: registry,
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: state.settingsWindowOpen } }) },
         "../../../logics/translation/translationCatalogState.ts": translationCatalog,
         "../../../logics/configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },
