@@ -48,7 +48,7 @@ export const TranslationSetupController = () => {
     useEffect(() => {
         if (!ready || !waiting || applied.current === ready) return;
         applied.current = ready;
-        sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} });
+        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} });
     }, [ready]);
     useEffect(() => {
         if (!waiting) return;
