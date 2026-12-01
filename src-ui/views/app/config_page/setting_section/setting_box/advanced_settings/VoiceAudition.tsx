@@ -63,7 +63,7 @@ export const AuditionButton = ({ target, status, entry, values, input }: Auditio
             aria-disabled={pending || undefined} aria-busy={pending || undefined} aria-describedby={aboutId}
             onClick={() => {
                 if (pending) return;
-                if (playing) card.stop(); else card.play();
+                if (playing) void card.stop(); else card.play();
             }}>
             {t(pending ? "voice_audition.pending" : playing ? "voice_audition.stop" : "voice_audition.play")}
             <span id={aboutId} hidden>{about}</span>
