@@ -37,14 +37,24 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
         applyThemeTokens(document.documentElement.style, themeTokens(themeSetting(JSON.parse(savedTheme))));
     }, [savedTheme]);
     // The warning gets room below the field: grow the window by its height and
-    // shrink back when it goes, so the field itself never gets smaller.
+    // shrink back when it goes, so the field itself never gets smaller. grown counts a resize only
+    // once it succeeds (#1648): after a failed one, the warning going away asks for nothing. One
+    // resize at a time; when it ends, the next starts from what the window has grown by.
+    const wanted = useRef(0), resizing = useRef(false);
+    const resize = (growBy: NonNullable<QuickChatBridge['growBy']>) => {
+        const height = wanted.current, delta = height - grown.current;
+        if (!delta || resizing.current) return;
+        resizing.current = true;
+        growBy(delta).then(() => { grown.current = height; resizing.current = false; resize(growBy); },
+            error => { resizing.current = false; console.warn('Quick chat window could not be resized', error); });
+    };
     useLayoutEffect(() => {
         const height = isOverflowing && warning.current && container.current
-            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap || '0') : 0;
+            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap) : 0;
         const delta = height - grown.current;
+        wanted.current = height;
         if (!delta || !bridge.growBy) return;
-        grown.current = height;
-        bridge.growBy(delta).catch(error => console.warn('Quick chat window could not be resized', error));
+        resize(bridge.growBy);
     }, [isOverflowing, bridge, context.ui_scaling, context.font_family]);
     // Of context reads that cross, the newest has the last word. A focus asked for by any of them
     // waits for the newest one's answer.

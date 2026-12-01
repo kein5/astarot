@@ -7,7 +7,7 @@ import { languageSettingId } from "../../../../../../logics/transcription/recogn
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
 import { catalogLanguages, listeningChoice, listeningRow } from "../../../../../../logics/transcription/listeningModel";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Description } from "../_components/description/Description";
@@ -86,22 +86,21 @@ export const RealtimeASRSettings = () => {
             models.server_generation === servers.asr.generation : models.base_url === settings?.base_url);
     const knownModels = modelsCurrent ? models.models ?? [] : [];
     const selectedModel = knownModels.find(row => row.id === draft?.model);
-    // The form is drawn only with a draft, so these never change a missing one.
+    // The form is drawn with the saved value until the hook makes the draft, a render later; these
+    // edit the draft the hook holds, and leave a missing one as it is (ifDrafted, #1655 ★4).
     const updateSource = (source: CaptionSource, values: Partial<RealtimeAsrSourceSettings>) =>
-        setDraft(previous => previous && { ...previous, [source]: { ...previous[source], ...values } });
+        setDraft(ifDrafted(previous => ({ ...previous, [source]: { ...previous[source], ...values } })));
     // Left out unless chosen, as the backend saves it.
-    const updateSilence = (value: string) => setDraft(draftNow => {
-        if (!draftNow) return draftNow;
+    const updateSilence = (value: string) => setDraft(ifDrafted(draftNow => {
         const { silence_duration_ms: _, ...previous } = draftNow;
         return value ? { ...previous, silence_duration_ms: Number(value) } : previous;
-    });
-    const updateThreshold = (value: string) => setDraft(draftNow => {
-        if (!draftNow) return draftNow;
+    }));
+    const updateThreshold = (value: string) => setDraft(ifDrafted(draftNow => {
         const { vad_threshold: _, ...previous } = draftNow;
         return value ? { ...previous, vad_threshold: Number(value) } : previous;
-    });
+    }));
     const vocabulary: RealtimeAsrVocabulary = draft?.vocabulary ?? { builtin: true, terms: [] };
-    const updateVocabulary = (values: Partial<RealtimeAsrVocabulary>) => setDraft(previous => previous && { ...previous, vocabulary: { ...vocabulary, ...values } });
+    const updateVocabulary = (values: Partial<RealtimeAsrVocabulary>) => setDraft(ifDrafted(previous => ({ ...previous, vocabulary: { ...vocabulary, ...values } })));
     // On a page that keeps descriptions out of sight (#614) what the captions are is the heading's
     // hint, and each field's words are its label's. What to do before
     // Start (save) and every state stay in sight.
@@ -212,10 +211,10 @@ export const RealtimeASRSettings = () => {
                     Each edit goes to the draft; one term or many, the user's terms are canonical
                     as the core makes them, and the core checks them again on save. */}
                 <VocabularyList builtin={builtinVocabulary} vocabulary={vocabulary} disabled={false}
-                    onVocabulary={next => setDraft(previous => previous && { ...previous, vocabulary: next })} />
+                    onVocabulary={next => setDraft(ifDrafted(previous => ({ ...previous, vocabulary: next })))} />
                 {/* The dictionary in and out of a file, under the list (#792). */}
                 <VocabularyFiles builtin={builtinVocabulary} vocabulary={vocabulary} disabled={false} send={send}
-                    onVocabulary={next => setDraft(previous => previous && { ...previous, vocabulary: next })} />
+                    onVocabulary={next => setDraft(ifDrafted(previous => ({ ...previous, vocabulary: next })))} />
             </fieldset>
             {/* What a change stops: a choice saves at once (#1111). */}
             <Description text={t("realtime.save_help")} />

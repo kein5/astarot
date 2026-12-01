@@ -6,8 +6,13 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { SpeechProfile } from "../../../../../../logics/voice/useSpeechServers.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
+import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
 
 const all = (tree: unknown, predicate: (node: TreeNode) => boolean) => nodesIn(tree).filter(predicate);
+// The tests stand in for the form's hook; the page's edits go through the draft's own updater
+// (ifDrafted, #1655 ★4), taken from the hook's module.
+const draftUpdater = async () => (await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(
+    new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), hooks(), { "./draftRebase": { rebaseDraft } })).ifDrafted;
 // The elements straight inside a node, as React keeps them (no false or null).
 const childrenOf = (node: TreeNode) => Children.toArray(node.props.children).map(child => treeNode(child)).filter(child => child !== null);
 // The box under a server group's legend, which holds everything else of the group (#1403).
@@ -36,7 +41,8 @@ async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ 
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: unloaded ? null : settings, state: {}, devices,
             builds: { cpu_build: cpuBuild, gpu_build: gpuBuild }, pending: {}, error: null, send() {}, updateError() {} }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
+        "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(),
+            useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
         // The kinds the core sends with the catalog (#1579): its voices are the TTS servers.
         "../../../../../../logics/voice/useModelDownloads": { useModelKinds: () => CORE_MODEL_KINDS },
@@ -109,7 +115,7 @@ async function server({ state = {}, pending = {}, dirty = false, saving = false,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state, devices: [],
             builds: { cpu_build: "separate", gpu_build: "ready" }, pending, error: null,
             send: (endpoint: string, body?: unknown) => sent.push([endpoint, body]), updateError() {} }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft: (next: unknown) => edits.push(next),
+        "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: () => ({ draft: settings, setDraft: (next: unknown) => edits.push(next),
             saving, dirty, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
         // The kinds the core sends with the catalog (#1579): its voices are the TTS servers.
@@ -180,32 +186,20 @@ test("each server group offers the default models first and keeps the paths of o
     assert.equal(all(s.tree, node => node.type === "custom-model").length, 2);
 });
 
-test("a TTS server's start, stop and reload are the kit's primary, quiet and plain buttons and wait as before", async () => {
+// #1398 ★2 (decided on 2026-11-28): no server has a start or a stop in Settings; the reload of the
+// whole fold stays, and waits for an unsaved edit or a save as before.
+test("the fold's reload is the kit's plain button and waits for an edit or a save", async () => {
     const stopped = { japanese: { state: "stopped", generation: 7 }, asr: { state: "stopped", generation: 8 } };
     const s = await server({ state: stopped });
-    const [start] = s.named("speech_servers.start"), [stop] = s.named("speech_servers.stop"), [reload] = s.named("speech_servers.reload");
-    assert.deepEqual([start.props.tone, stop.props.tone, reload.props.tone], ["primary", "quiet", undefined]);
-    assert.deepEqual([start.props.disabled, stop.props.disabled, reload.props.disabled], [false, true, false]);
-    start.props.onClick();
+    const [reload] = s.named("speech_servers.reload");
+    assert.deepEqual([reload.props.tone, reload.props.disabled], [undefined, false]);
     reload.props.onClick();
-    assert.deepEqual(s.sent.slice(-3), [["/run/start_speech_server", { profile: "japanese", generation: 7 }],
-        ["/get/data/speech_server_settings", undefined], ["/get/data/speech_server_state", undefined]]);
-    // Running: stop can be pressed and start cannot.
-    const running = await server({ state: { japanese: { state: "ready" }, asr: { state: "ready" } } });
-    assert.deepEqual([running.named("speech_servers.start")[0].props.disabled, running.named("speech_servers.stop")[0].props.disabled], [true, false]);
-    running.named("speech_servers.stop")[0].props.onClick();
-    assert.deepEqual(running.sent.at(-1), ["/run/stop_speech_server", { profile: "japanese" }]);
-    // A start on its way can be stopped.
-    assert.equal((await server({ state: stopped, pending: { japanese: true } })).named("speech_servers.stop")[0].props.disabled, false);
-    // An unsaved edit or a save holds start and reload back.
+    assert.deepEqual(s.sent.slice(-2), [["/get/data/speech_server_settings", undefined], ["/get/data/speech_server_state", undefined]]);
+    assert.ok(!s.sent.some(([endpoint]) => endpoint === "/run/start_speech_server" || endpoint === "/run/stop_speech_server"), "the page started or stopped a server");
     for (const held of [{ dirty: true }, { saving: true }]) {
         const h = await server({ ...held, state: stopped });
-        assert.deepEqual([h.named("speech_servers.start")[0].props.disabled, h.named("speech_servers.reload")[0].props.disabled], [true, true], JSON.stringify(held));
+        assert.equal(h.named("speech_servers.reload")[0].props.disabled, true, JSON.stringify(held));
     }
-    // No model, or a cleanup not confirmed: no start.
-    assert.equal((await server({ state: stopped, model: " " })).named("speech_servers.start")[0].props.disabled, true);
-    const cleanup = { ...stopped, japanese: { ...stopped.japanese, error_code: "speech_server_cleanup_unconfirmed" } };
-    assert.equal((await server({ state: cleanup })).named("speech_servers.start")[0].props.disabled, true);
 });
 
 // #1396 (decided on 2026-11-28): with a model of Listening's own, the ASR + VAD row runs two servers,
@@ -290,26 +284,25 @@ test("a server group holds its legend and one box, whatever its servers do", asy
 });
 
 // #1396 (decided on 2026-11-28): the main switches start and stop the speech recognition servers,
-// and nothing else does. The ASR + VAD row has no Start or Stop, whatever its servers do; the TTS
-// rows keep theirs, as before. Reload stays for the whole fold.
-test("the ASR + VAD row has no start or stop; the TTS row keeps them", async () => {
+// and nothing else does. #1398 ★2 (decided on the same day): the TTS rows lose theirs too, since a
+// TTS model's sample starts its server. No row has a Start or a Stop, whatever its servers do.
+// Reload stays for the whole fold.
+test("no row has a start or a stop, whatever its servers do", async () => {
     const states = [{ japanese: { state: "stopped", generation: 7 }, asr: { state: "stopped", generation: 8 } },
-        { japanese: { state: "stopped", generation: 7 }, asr: { state: "ready", generation: 9 }, asr_listening: { state: "failed", generation: 3 } }];
+        { japanese: { state: "ready", generation: 7 }, asr: { state: "ready", generation: 9 }, asr_listening: { state: "failed", generation: 3 } }];
     for (const state of states) {
         for (const listening of ["", "l.gguf"]) {
             const s = await server({ state, listening });
             const groups = all(s.tree, node => node.type === "fieldset");
             const named = (group: TreeNode) => all(group, node => node.type === kitStandIns.Button).map(node => node.props.children);
-            assert.deepEqual([named(groups[0]), named(groups[1])], [["speech_servers.start", "speech_servers.stop"], []], JSON.stringify({ state, listening }));
+            assert.deepEqual([named(groups[0]), named(groups[1])], [[], []], JSON.stringify({ state, listening }));
             assert.deepEqual(s.named("speech_servers.reload").length, 1);
         }
     }
-    // A TTS server's failure keeps the server's own words; its stop waits while it stops.
+    // A TTS server's failure keeps the server's own words.
     const tts = await server({ state: { japanese: { state: "failed", generation: 7, error_code: "speech_server_exited" }, asr: { state: "stopped", generation: 8 } } });
     const japanese = all(tts.tree, node => node.type === "fieldset")[0];
     assert.deepEqual(all(japanese, node => node.props?.role === "alert").map(node => node.props.children), [["speech_servers.errors.speech_server_exited"]]);
-    const stopping = await server({ state: { japanese: { state: "stopping", generation: 7 }, asr: { state: "stopped", generation: 8 } } });
-    assert.equal(stopping.named("speech_servers.stop")[0].props.disabled, true);
 });
 
 // #1334: the page stays when the saved settings are gone under a draft (it stopped with a
@@ -360,7 +353,7 @@ async function form({ profiles = ["japanese", "asr"], devices = [], device = "au
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state: voice.state, devices,
             builds: { cpu_build: "separate", gpu_build: "ready" }, pending: voice.pending, error,
             send: (...args: unknown[]) => { sent.push(args); return "sent"; }, updateError }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
+        "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
             options = given;
             return { draft, setDraft: (next: unknown) => edits.push(next), saving: false, dirty: false,
                 commit: () => commits.push(true), groupProps: { onBlur() {} } };

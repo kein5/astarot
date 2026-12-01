@@ -25,35 +25,35 @@ export const UNDER_WAY: readonly unknown[] = ["queued", "running"];
 // since its models come from the catalog.
 export type CatalogVersion = string | undefined;
 
+// How far a run has come, with why it failed: every way a run fails records why, and a run that
+// has not failed has no failure (#1648).
+type Outcome<Phase extends RunPhase, Failure> = { phase: Exclude<Phase, "failed">; failure: null } | { phase: "failed"; failure: Failure };
+
 // One run of the recognition's preparation: the plan fixed at the consent with the catalog version
 // it was shown for, what it has asked for so far, and how it ended. A new id each time it starts
 // running, "Try again" included.
-export interface SetupRun {
+export type SetupRun = {
     id: number;
-    phase: RecognitionPhase;
     plan: SetupStep[];
     version: CatalogVersion;
     started: Readonly<Record<string, string | null>>;
     applied: readonly string[];
     sentServer: boolean;
-    failure: { step: number; code: string } | null;
-}
+} & Outcome<RecognitionPhase, { step: number; code: string }>;
 
 // One run of a one-model section's preparation (the translation's and the text to speech's,
 // translationSetup.ts): what the consent was given for (the model, whether the choice changes)
 // with the catalog version and the restrictions acknowledged, and how far it has come.
 // switched: it has asked to select the model.
-export interface ModelRun {
+export type ModelRun = {
     id: number;
-    phase: RunPhase;
     offer: TranslationOffer;
     version: CatalogVersion;
     acknowledged: readonly string[];
     started: string | null | undefined;
     applied: readonly string[];
     switched: boolean;
-    failure: string | null;
-}
+} & Outcome<RunPhase, string>;
 
 // What the one "Start preparation" starts: each feature with something chosen and not started,
 // with what the consent was given for.
@@ -77,7 +77,7 @@ export const newRunId = () => ++runCount;
 // The runs the one consent starts: the first one runs, the others wait for it.
 export const startedRuns = ({ version, recognition, translation, speech }: SetupWork): SetupRuns => {
     let first = !recognition;
-    const phase = (): RunPhase => { const value = first ? "running" : "queued"; first = false; return value; };
+    const phase = (): "running" | "queued" => { const value = first ? "running" : "queued"; first = false; return value; };
     const modelRun = (offer: TranslationOffer, acknowledged: readonly string[]): ModelRun => ({ id: newRunId(), phase: phase(), offer, version,
         acknowledged, started: undefined, applied: [], switched: false, failure: null });
     return {

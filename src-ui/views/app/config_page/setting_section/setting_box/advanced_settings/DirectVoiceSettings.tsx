@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import { VoiceRouteSummary, VoiceRouteControls } from "../device/VoiceRouteSettings";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
 import * as styles from "./VoiceSettings.css.ts";
@@ -238,7 +238,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                         onFiles={paths => {
                             const model = paths.find(path => extensionOf(path) === ".pth");
                             const index = paths.find(path => extensionOf(path) === ".index");
-                            form.change(current => current && ({ ...current, ...(model && { rvc_model: model }), ...(index && { rvc_index: index }) }));
+                            form.change(ifDrafted(current => ({ ...current, ...(model && { rvc_model: model }), ...(index && { rvc_index: index }) })));
                         }} />}
                     {/* Each path is typed, pasted or picked (#1231): a picked one fills the field as typing does. */}
                     {(rvc ? (["rvc_runtime", "rvc_model", "rvc_index"] as const) : (["runtime", "reference"] as const)).map(name =>

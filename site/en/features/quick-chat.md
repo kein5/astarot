@@ -43,7 +43,7 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 
 ### Hotkeys
 
-Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute" are at the top of the page; the others are in "More settings". None has a key assigned at first.
+Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings". None has a key assigned at first.
 
 | Action | What it does |
 |---|---|
@@ -51,7 +51,7 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Toggle ASTAROT visibility | Minimizes the main window; the same key brings it back |
 | Toggle Translation, Mic input, Listening | Flips the switch of the same name on the main screen |
 | Stop speech | The same as "Stop speech" at the top of the main screen |
-| Mute or unmute | The same as "Mute" at the top of the main screen |
+| Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
 
 The keys that send saved phrases are not assigned on this page, but beside each phrase under Settings → "Saved phrases".

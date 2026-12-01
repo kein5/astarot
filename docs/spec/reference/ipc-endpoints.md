@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (564: get 251, set 145, delete 13, enable 49, disable 52, run 54)
+## Requests (567: get 252, set 145, delete 13, enable 50, disable 53, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -299,6 +299,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/enable/send_message_to_vrc` | enable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/set/disable/send_message_to_vrc` | disable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/get/data/vrchat_osc_presence` | get | accepted | useOthers.updateFromBackendVrchatOscPresence |  |
+| `/get/data/vrchat_presence_check` | get | accepted | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
+| `/set/enable/vrchat_presence_check` | enable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
+| `/set/disable/vrchat_presence_check` | disable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
 | `/set/data/osc_ip_address` | set | accepted | useAdvancedSettings.setSuccessOscIpAddress |  |
 | `/set/data/osc_port` | set | accepted | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | enable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
@@ -396,27 +399,27 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/talk_ai_end_turn` | set | accepted | (receive only) |  |
 | `/set/enable/talk_ai` | enable | accepted | useTalkAiSession.answer |  |
 | `/set/disable/talk_ai` | disable | accepted | useTalkAiSession.answer |  |
-| `/get/data/talk_ai_proxy_names` | get | accepted | — | masked in the log |
-| `/set/data/talk_ai_proxy_names` | set | accepted | — | masked in the log |
-| `/get/data/talk_ai_proxy_options` | get | accepted | — |  |
-| `/set/data/talk_ai_proxy_options` | set | accepted | — |  |
-| `/get/data/talk_ai_proxy_instructions` | get | accepted | — | masked in the log |
-| `/set/data/talk_ai_proxy_instructions` | set | accepted | — | masked in the log |
-| `/get/data/talk_ai_proxy_backend` | get | accepted | — |  |
-| `/set/data/talk_ai_proxy_backend` | set | accepted | — |  |
-| `/get/data/talk_ai_proxy_model` | get | accepted | — |  |
-| `/set/data/talk_ai_proxy_model` | set | accepted | — |  |
-| `/get/data/talk_ai_proxy_local_url` | get | accepted | — |  |
-| `/set/data/talk_ai_proxy_local_url` | set | accepted | — |  |
-| `/get/data/talk_ai_proxy_notice_ack` | get | accepted | — |  |
-| `/set/data/talk_ai_proxy_notice_ack` | set | accepted | — |  |
-| `/get/data/talk_ai_proxy_readiness` | get | accepted | — |  |
-| `/set/enable/talk_ai_proxy` | enable | accepted | — |  |
-| `/set/disable/talk_ai_proxy` | disable | accepted | — |  |
-| `/set/data/talk_ai_proxy_stop_answer` | set | accepted | — |  |
-| `/set/data/talk_ai_proxy_resume` | set | accepted | — |  |
-| `/get/data/talk_ai_proxy_transcript` | get | accepted | — | masked in the log |
-| `/set/data/talk_ai_proxy_clear_transcript` | set | accepted | — |  |
+| `/get/data/talk_ai_proxy_names` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyNames | masked in the log |
+| `/set/data/talk_ai_proxy_names` | set | accepted | useTalkAi.setSuccessTalkAiProxyNames | masked in the log |
+| `/get/data/talk_ai_proxy_options` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyOptions |  |
+| `/set/data/talk_ai_proxy_options` | set | accepted | useTalkAi.setSuccessTalkAiProxyOptions |  |
+| `/get/data/talk_ai_proxy_instructions` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyInstructions | masked in the log |
+| `/set/data/talk_ai_proxy_instructions` | set | accepted | useTalkAi.setSuccessTalkAiProxyInstructions | masked in the log |
+| `/get/data/talk_ai_proxy_backend` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyBackend |  |
+| `/set/data/talk_ai_proxy_backend` | set | accepted | useTalkAi.setSuccessTalkAiProxyBackend |  |
+| `/get/data/talk_ai_proxy_model` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyModel |  |
+| `/set/data/talk_ai_proxy_model` | set | accepted | useTalkAi.setSuccessTalkAiProxyModel |  |
+| `/get/data/talk_ai_proxy_local_url` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyLocalUrl |  |
+| `/set/data/talk_ai_proxy_local_url` | set | accepted | useTalkAi.setSuccessTalkAiProxyLocalUrl |  |
+| `/get/data/talk_ai_proxy_notice_ack` | get | accepted | useTalkAi.updateFromBackendTalkAiProxyNoticeAck |  |
+| `/set/data/talk_ai_proxy_notice_ack` | set | accepted | useTalkAi.setSuccessTalkAiProxyNoticeAck |  |
+| `/get/data/talk_ai_proxy_readiness` | get | accepted | useTalkAiProxy.updateReadiness |  |
+| `/set/enable/talk_ai_proxy` | enable | accepted | useTalkAiProxy.answerSession |  |
+| `/set/disable/talk_ai_proxy` | disable | accepted | useTalkAiProxy.answerSession |  |
+| `/set/data/talk_ai_proxy_stop_answer` | set | accepted | useTalkAiProxy.answered |  |
+| `/set/data/talk_ai_proxy_resume` | set | accepted | useTalkAiProxy.answered |  |
+| `/get/data/talk_ai_proxy_transcript` | get | accepted | useTalkAiProxy.updateTranscript | masked in the log |
+| `/set/data/talk_ai_proxy_clear_transcript` | set | accepted | useTalkAiProxy.answered |  |
 | `/set/data/ocr_window_title` | set | accepted | useOcr.setSuccessOcrWindowTitle |  |
 | `/set/data/ocr_poll_interval_ms` | set | accepted | useOcr.setSuccessOcrPollIntervalMs |  |
 | `/set/data/ocr_min_confidence` | set | accepted | useOcr.setSuccessOcrMinConfidence |  |
@@ -679,23 +682,14 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `config_save_recovered` | `/run/config_save_recovered` | (receive only) |
 | `secret_store_failed` | `/run/secret_store_failed` | (receive only) |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
-| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | — |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 
-## Endpoints with no receiver in the UI (38)
+## Endpoints with no receiver in the UI (16)
 
 If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
-- `/get/data/talk_ai_proxy_backend`
-- `/get/data/talk_ai_proxy_instructions`
-- `/get/data/talk_ai_proxy_local_url`
-- `/get/data/talk_ai_proxy_model`
-- `/get/data/talk_ai_proxy_names`
-- `/get/data/talk_ai_proxy_notice_ack`
-- `/get/data/talk_ai_proxy_options`
-- `/get/data/talk_ai_proxy_readiness`
-- `/get/data/talk_ai_proxy_transcript`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -709,24 +703,11 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/error_translation_speaker_vram_overflow`
 - `/run/initialization_complete`
 - `/run/message_output_error`
-- `/run/talk_ai_proxy_transcript`
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
-- `/set/data/talk_ai_proxy_backend`
-- `/set/data/talk_ai_proxy_clear_transcript`
-- `/set/data/talk_ai_proxy_instructions`
-- `/set/data/talk_ai_proxy_local_url`
-- `/set/data/talk_ai_proxy_model`
-- `/set/data/talk_ai_proxy_names`
-- `/set/data/talk_ai_proxy_notice_ack`
-- `/set/data/talk_ai_proxy_options`
-- `/set/data/talk_ai_proxy_resume`
-- `/set/data/talk_ai_proxy_stop_answer`
-- `/set/disable/talk_ai_proxy`
-- `/set/enable/talk_ai_proxy`
 
-## Routes only in the UI (60)
+## Routes only in the UI (61)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
@@ -786,6 +767,7 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
+- `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
 - `/set/disable/tray_companion_wheel_hint_shown`
@@ -803,7 +785,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（564件: 取得 251、設定 145、削除 13、有効化 49、無効化 52、実行 54）
+## 要求（567件: 取得 252、設定 145、削除 13、有効化 50、無効化 53、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1090,6 +1072,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/enable/send_message_to_vrc` | 有効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/set/disable/send_message_to_vrc` | 無効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/get/data/vrchat_osc_presence` | 取得 | 可 | useOthers.updateFromBackendVrchatOscPresence |  |
+| `/get/data/vrchat_presence_check` | 取得 | 可 | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
+| `/set/enable/vrchat_presence_check` | 有効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
+| `/set/disable/vrchat_presence_check` | 無効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
 | `/set/data/osc_ip_address` | 設定 | 可 | useAdvancedSettings.setSuccessOscIpAddress |  |
 | `/set/data/osc_port` | 設定 | 可 | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
@@ -1187,27 +1172,27 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/talk_ai_end_turn` | 設定 | 可 | （受け取るだけ） |  |
 | `/set/enable/talk_ai` | 有効化 | 可 | useTalkAiSession.answer |  |
 | `/set/disable/talk_ai` | 無効化 | 可 | useTalkAiSession.answer |  |
-| `/get/data/talk_ai_proxy_names` | 取得 | 可 | — | ログで伏せる |
-| `/set/data/talk_ai_proxy_names` | 設定 | 可 | — | ログで伏せる |
-| `/get/data/talk_ai_proxy_options` | 取得 | 可 | — |  |
-| `/set/data/talk_ai_proxy_options` | 設定 | 可 | — |  |
-| `/get/data/talk_ai_proxy_instructions` | 取得 | 可 | — | ログで伏せる |
-| `/set/data/talk_ai_proxy_instructions` | 設定 | 可 | — | ログで伏せる |
-| `/get/data/talk_ai_proxy_backend` | 取得 | 可 | — |  |
-| `/set/data/talk_ai_proxy_backend` | 設定 | 可 | — |  |
-| `/get/data/talk_ai_proxy_model` | 取得 | 可 | — |  |
-| `/set/data/talk_ai_proxy_model` | 設定 | 可 | — |  |
-| `/get/data/talk_ai_proxy_local_url` | 取得 | 可 | — |  |
-| `/set/data/talk_ai_proxy_local_url` | 設定 | 可 | — |  |
-| `/get/data/talk_ai_proxy_notice_ack` | 取得 | 可 | — |  |
-| `/set/data/talk_ai_proxy_notice_ack` | 設定 | 可 | — |  |
-| `/get/data/talk_ai_proxy_readiness` | 取得 | 可 | — |  |
-| `/set/enable/talk_ai_proxy` | 有効化 | 可 | — |  |
-| `/set/disable/talk_ai_proxy` | 無効化 | 可 | — |  |
-| `/set/data/talk_ai_proxy_stop_answer` | 設定 | 可 | — |  |
-| `/set/data/talk_ai_proxy_resume` | 設定 | 可 | — |  |
-| `/get/data/talk_ai_proxy_transcript` | 取得 | 可 | — | ログで伏せる |
-| `/set/data/talk_ai_proxy_clear_transcript` | 設定 | 可 | — |  |
+| `/get/data/talk_ai_proxy_names` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyNames | ログで伏せる |
+| `/set/data/talk_ai_proxy_names` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyNames | ログで伏せる |
+| `/get/data/talk_ai_proxy_options` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyOptions |  |
+| `/set/data/talk_ai_proxy_options` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyOptions |  |
+| `/get/data/talk_ai_proxy_instructions` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyInstructions | ログで伏せる |
+| `/set/data/talk_ai_proxy_instructions` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyInstructions | ログで伏せる |
+| `/get/data/talk_ai_proxy_backend` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyBackend |  |
+| `/set/data/talk_ai_proxy_backend` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyBackend |  |
+| `/get/data/talk_ai_proxy_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyModel |  |
+| `/set/data/talk_ai_proxy_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyModel |  |
+| `/get/data/talk_ai_proxy_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyLocalUrl |  |
+| `/set/data/talk_ai_proxy_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyLocalUrl |  |
+| `/get/data/talk_ai_proxy_notice_ack` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProxyNoticeAck |  |
+| `/set/data/talk_ai_proxy_notice_ack` | 設定 | 可 | useTalkAi.setSuccessTalkAiProxyNoticeAck |  |
+| `/get/data/talk_ai_proxy_readiness` | 取得 | 可 | useTalkAiProxy.updateReadiness |  |
+| `/set/enable/talk_ai_proxy` | 有効化 | 可 | useTalkAiProxy.answerSession |  |
+| `/set/disable/talk_ai_proxy` | 無効化 | 可 | useTalkAiProxy.answerSession |  |
+| `/set/data/talk_ai_proxy_stop_answer` | 設定 | 可 | useTalkAiProxy.answered |  |
+| `/set/data/talk_ai_proxy_resume` | 設定 | 可 | useTalkAiProxy.answered |  |
+| `/get/data/talk_ai_proxy_transcript` | 取得 | 可 | useTalkAiProxy.updateTranscript | ログで伏せる |
+| `/set/data/talk_ai_proxy_clear_transcript` | 設定 | 可 | useTalkAiProxy.answered |  |
 | `/set/data/ocr_window_title` | 設定 | 可 | useOcr.setSuccessOcrWindowTitle |  |
 | `/set/data/ocr_poll_interval_ms` | 設定 | 可 | useOcr.setSuccessOcrPollIntervalMs |  |
 | `/set/data/ocr_min_confidence` | 設定 | 可 | useOcr.setSuccessOcrMinConfidence |  |
@@ -1470,23 +1455,14 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `config_save_recovered` | `/run/config_save_recovered` | （受け取るだけ） |
 | `secret_store_failed` | `/run/secret_store_failed` | （受け取るだけ） |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
-| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | — |
+| `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 
-## UIに受信先がないエンドポイント（38件）
+## UIに受信先がないエンドポイント（16件）
 
 200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
-- `/get/data/talk_ai_proxy_backend`
-- `/get/data/talk_ai_proxy_instructions`
-- `/get/data/talk_ai_proxy_local_url`
-- `/get/data/talk_ai_proxy_model`
-- `/get/data/talk_ai_proxy_names`
-- `/get/data/talk_ai_proxy_notice_ack`
-- `/get/data/talk_ai_proxy_options`
-- `/get/data/talk_ai_proxy_readiness`
-- `/get/data/talk_ai_proxy_transcript`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -1500,24 +1476,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/error_translation_speaker_vram_overflow`
 - `/run/initialization_complete`
 - `/run/message_output_error`
-- `/run/talk_ai_proxy_transcript`
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
-- `/set/data/talk_ai_proxy_backend`
-- `/set/data/talk_ai_proxy_clear_transcript`
-- `/set/data/talk_ai_proxy_instructions`
-- `/set/data/talk_ai_proxy_local_url`
-- `/set/data/talk_ai_proxy_model`
-- `/set/data/talk_ai_proxy_names`
-- `/set/data/talk_ai_proxy_notice_ack`
-- `/set/data/talk_ai_proxy_options`
-- `/set/data/talk_ai_proxy_resume`
-- `/set/data/talk_ai_proxy_stop_answer`
-- `/set/disable/talk_ai_proxy`
-- `/set/enable/talk_ai_proxy`
 
-## UIだけにあるルート（60件）
+## UIだけにあるルート（61件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -1577,6 +1540,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
+- `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
 - `/set/disable/tray_companion_wheel_hint_shown`

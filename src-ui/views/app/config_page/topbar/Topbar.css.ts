@@ -71,8 +71,9 @@ export const stop_actions = style({
 // as search and back beside them (StopActions). The bar gives them only their place: a queue count
 // and the muted badge may go under the words.
 export const stop = style({ flexWrap: "wrap", minWidth: 0 });
-// The stop's words of two lengths: the long ones, and the short ones in a narrower window. Their
-// digits are as wide as each other, so a queue count keeps the room its words keep (#912).
+// The stop's and mute's words of two lengths: the long ones, and the short ones in a narrower window
+// (mute's full name and 「ミュート」 / "Mute"; the stop's are the same words). Their digits are as
+// wide as each other, so a queue count keeps the room its words keep (#912).
 export const long = style({
     fontVariantNumeric: "tabular-nums",
     selectors: { [`${NARROW_PAGE} ${stop} &`]: { display: "none" } },

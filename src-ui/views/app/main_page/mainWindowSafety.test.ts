@@ -479,6 +479,40 @@ test("the caption switches say when their captions start and when they stopped o
     delete realtimeState.speaker;
 });
 
+// #1529: Mute silences the app's voice, not the microphone's recognition. While it is on, Mic input
+// that is on says that it still recognizes; a caption's own state comes first, and Mic input that
+// is off, Listening and the other switches say nothing of it.
+test("Mic input says that it still recognizes while Mute is on", async () => {
+    const b = await loadBridgeStore();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
+    b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
+    const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {},
+        route: { requested_muted: true, ready: true, pending: false } });
+    const status = () => {
+        const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+        return Object.fromEntries(rows.map(node => [node.props.switch_id, node.props.statusText ?? null]));
+    };
+    const others = { translation: null, transcription_receive: null, ocr: null, tts: null, rvc: null };
+    assert.deepEqual(status(), { ...others, transcription_send: null }, "Mic input is off");
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_send.atomInstance, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_receive.atomInstance, { data: true, state: "ok" });
+    assert.deepEqual(status(), { ...others, transcription_send: "main_page.mic_input_muted" });
+    // Its captions running: the mute's words, which say that it still recognizes (#1516's words say less).
+    realtimeState.mic = { generation: 1, state: "ready" };
+    assert.deepEqual(status(), { ...others, transcription_send: "main_page.mic_input_muted" });
+    realtimeState.mic = { generation: 1, state: "failed" };
+    assert.deepEqual(status(), { ...others, transcription_send: "realtime.switch_failed" }, "a caption's own state first");
+    delete realtimeState.mic;
+    // The recorder hearing the microphone in place of the captions (#1622): the mute's words as
+    // well, and its meter stays.
+    recorderLevel.mic = 1000;
+    const mic = () => (b.runtime.render(s.MainFunctionSwitch).props.children as TreeNode[]).find(node => node.props.switch_id === "transcription_send") as TreeNode;
+    assert.deepEqual({ status: mic().props.statusText, level: mic().props.level }, { status: "main_page.mic_input_muted", level: 0.5 });
+    delete recorderLevel.mic;
+    s.voiceControls.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    assert.deepEqual(status(), { ...others, transcription_send: null }, "unmuted");
+});
+
 // #1393: a switch that waits for the bundled server it started says how far the start has come and
 // how long it usually takes, past that how long a first start may take, and after a long wait that a
 // press stops it. A press during the wait stops the start: text to speech's OFF, and a caption
@@ -543,9 +577,10 @@ test("the caption switches keep the room for their state while it is empty", asy
     // Text to speech keeps the room of what it says while it waits for its server (#1393).
     const none = { translation: null, ocr: null, tts: { shown: "", kept: waitWords }, rvc: null };
     // Every state the caption switches may say, in the order captionSwitchStatus names them, then
-    // what they say while they wait for their server.
+    // what they say while they wait for their server; Mic input also says that it still recognizes
+    // while Mute is on (#1529).
     const kept = ["realtime.state_starting", "realtime.switch_failed", ...waitWords];
-    const micKept = ["realtime.state_starting", "realtime.switch_failed", "realtime.state_hearing", ...waitWords];
+    const micKept = ["realtime.state_starting", "realtime.switch_failed", "realtime.state_hearing", ...waitWords, "main_page.mic_input_muted"];
     assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept: micKept }, transcription_receive: { shown: "", kept } });
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };

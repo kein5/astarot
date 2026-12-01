@@ -154,6 +154,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("send_message_to_vrc", { namespace: "others" }),
         group("notification_vrc_sfx", { namespace: "others" }),
         group("send_received_message_to_vrc", { namespace: "others" }),
+        group("vrchat_presence_check", { namespace: "others" }),
         group("send_message_format", { namespace: "others" }),
         group("received_message_format", { namespace: "others" }),
     ]),
@@ -230,6 +231,14 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         setting({ id: "talk_ai_screen", label: "talk_ai.screen.title", desc: "talk_ai.screen.intro", texts: ["talk_ai.screen.title", "talk_ai.screen.start", "talk_ai.screen.source.label", "talk_ai.screen.interval.label", "talk_ai.screen.long_edge.label", "talk_ai.screen.detail.label"] }),
         setting({ id: "talk_ai_providers", label: "talk_ai.providers.title", desc: "talk_ai.providers.intro", texts: ["talk_ai.providers.title", "talk_ai.key.label", "talk_ai.local_url.label", "talk_ai.providers.group.api", "talk_ai.providers.group.local"], names: ["OpenAI Realtime", "vLLM-Omni", "Gemini Live"] }),
         setting({ id: "talk_ai_behavior", label: "talk_ai.behavior.title", desc: "talk_ai.behavior.desc", texts: ["talk_ai.behavior.title", "talk_ai.voice.label", "talk_ai.instructions.label"] }),
+        // The proxy conversation (#1564): shown while its experimental feature is on (TalkAi.tsx).
+        setting({ id: "talk_ai_proxy", label: "talk_ai.proxy.title", desc: "talk_ai.proxy.intro",
+            texts: ["talk_ai.proxy.title", "talk_ai.proxy.start", "talk_ai.proxy.names.label", "talk_ai.proxy.instructions.label"] }),
+        setting({ id: "talk_ai_proxy_engine", label: "talk_ai.proxy.engine.title", desc: "talk_ai.proxy.engine.desc",
+            texts: ["talk_ai.proxy.engine.title", "talk_ai.proxy.backend.label", "talk_ai.proxy.model.label", "talk_ai.proxy.local_url.label"],
+            names: ["Ollama", "LM Studio"] }),
+        setting({ id: "talk_ai_proxy_transcript", label: "talk_ai.proxy.transcript.title", desc: "talk_ai.proxy.transcript.desc",
+            texts: ["talk_ai.proxy.transcript.title"] }),
     ]),
     ...onPage("device", [
         text("section_label_mic"),

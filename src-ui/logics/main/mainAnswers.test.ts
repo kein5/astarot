@@ -131,4 +131,11 @@ test("the composer's share is saved rounded and within 1 to 99, but not without 
     const save = runtime.render(subject.useMessageInputBoxRatio).asyncSetMessageInputBoxRatio;
     for (const ratio of [33.456, 0.2, 150]) await save(ratio);
     assert.deepEqual(sent, [["/set/data/message_box_ratio", 33.46], ["/set/data/message_box_ratio", 1], ["/set/data/message_box_ratio", 99]]);
+    // A window that cannot say (it is closing) is logged and not saved; the drag's save does not reject.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    stores.windowContext.appWindow = unchecked({ isMinimized: async () => { throw new Error("the window is closing"); } });
+    await runtime.render(subject.useMessageInputBoxRatio).asyncSetMessageInputBoxRatio(50);
+    assert.equal(sent.length, 3);
+    assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]),
+        [["Error getting whether the window is minimized:", "Error: the window is closing"]]);
 });
