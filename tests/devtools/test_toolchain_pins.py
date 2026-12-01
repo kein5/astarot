@@ -43,7 +43,7 @@ class ToolchainPinTests(unittest.TestCase):
     def test_uv_is_never_handed_a_python_version_of_its_own(self):
         # uv takes the interpreter mise put on PATH (UV_PYTHON_PREFERENCE=only-system); a literal
         # `--python 3.x` in a workflow, a task or a script would be a second place to update.
-        scripts = [*ci_files(), ROOT / "mise.toml", *ROOT.glob("bat/*.bat"), ROOT / "tools/dev.py"]
+        scripts = [*ci_files(), ROOT / "mise.toml", *ROOT.glob("tools/*.bat"), ROOT / "tools/dev.py"]
         for path in scripts:
             text = path.read_text(encoding="utf-8")
             self.assertNotRegex(text, r"--python[ =]\"?\d", path.relative_to(ROOT))
