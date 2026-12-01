@@ -204,7 +204,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const section = useRef<HTMLElement>(null);
     const { dialog, close: closeDialog } = useConsentDialog(!!selected, section);
     useEffect(() => {
-        send("/get/data/model_download_catalog"); send("/get/data/model_download_state"); send("/get/data/user_models");
+        void send("/get/data/model_download_catalog"); void send("/get/data/model_download_state"); void send("/get/data/user_models");
     }, [send]);
     // Every catalog reads the probe: the per-model warnings need it, not only the TTS advice.
     useEffect(() => { ensureHardware(); }, [hardware.phase, ensureHardware]);
@@ -276,7 +276,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const use = (entry: ModelCatalogRow, version: string) => {
         const savedPaths = expected?.[entry.target];
         if (!onStart && savedPaths) follow({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, target: entry.target, apply: savedPaths });
-        send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        void send("/run/check_model_download", { id: entry.id, catalog_version: version });
         onStart?.(entry.id);
     };
     // A model chosen for an input is applied for it once its check is ready, with the saved file
@@ -285,11 +285,11 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     useEffect(() => {
         if (!assigned) return;
         setAssigning(null);
-        if (assigned !== "ended") send("/run/apply_model_download", assigned);
+        if (assigned !== "ended") void send("/run/apply_model_download", assigned);
     }, [assigned === "ended" ? "ended" : assigned?.job_id]);
     const assign = (entry: ModelCatalogRow, version: string, source: CaptionSource) => {
         setAssigning({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, source });
-        send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        void send("/run/check_model_download", { id: entry.id, catalog_version: version });
     };
     // Why no input can take a model now, said in the card's menu: a recognition server keeps its
     // model (the fields above wait for it too), or the page holds the paths it would replace.
@@ -535,7 +535,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             consent, setConsent, acknowledged, acknowledge, restrictionId, linkError, openLink, busy,
             onStart: () => {
                 const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
-                send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
+                void send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
                 if (askedReview.current) askedReview.current = "started";
                 // Applied once ready, and the VAD follows with the same consent (#1266).
                 const apply = appliesOnceReady(selected) ? savedPaths : undefined;

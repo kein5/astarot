@@ -84,7 +84,7 @@ export const CatalogLayoutSwitch = () => {
     const chosen = useCatalogLayout();
     const choose = (value: string) => {
         const layout = LAYOUTS.find(each => each === value);
-        if (layout && layout !== chosen) setCatalogLayout(layout);
+        if (layout && layout !== chosen) void setCatalogLayout(layout);
     };
     return <ToggleGroup type="single" rovingFocus={false} value={chosen} onValueChange={choose} aria-label={t("model_catalog.layout.label")}>
         {LAYOUTS.map(layout => <ToggleGroupItem key={layout} value={layout}>
