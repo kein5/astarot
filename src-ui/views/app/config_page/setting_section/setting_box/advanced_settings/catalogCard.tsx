@@ -51,7 +51,7 @@ export const useLanguageList = () => {
     catch { list = null; }
     return (codes: readonly string[], limit = Infinity) => {
         // A code is its own fallback, so every label is a string.
-        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code) ?? code);
+        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code));
         const more = codes.length - labels.length;
         const text = list ? list.format(labels) : labels.join(", ");
         return more > 0 ? t("model_catalog.languages_more", { languages: text, count: more }) : text;

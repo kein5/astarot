@@ -527,7 +527,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
 
             case 500:
                 console.error("Unexpected sidecar error", parsed_data);
-                showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint ?? "500" }), { hide_duration: null });
+                showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint }), { hide_duration: null });
                 break;
 
             default:

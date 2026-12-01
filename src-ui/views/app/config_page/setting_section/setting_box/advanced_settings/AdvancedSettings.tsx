@@ -57,10 +57,8 @@ import CopyThinSvg from "@images/copy_thin.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
 import RefreshSvg from "@images/refresh.svg?react";
 
-// The value in a field as the entry shows it: the saved value (a string or a number), what was
-// typed, or the value the backend answered a save with, written as React writes it into the field.
-const fieldValue = (value: unknown): string | number | null | undefined =>
-    typeof value === "string" || typeof value === "number" || value === null || value === undefined ? value : String(value);
+// The value in a color field: the saved color, what was typed, or the color the backend answered a
+// save with.
 const fieldText = (value: unknown): string | null | undefined => value === null || value === undefined ? value : String(value);
 
 // The backend's answer to a request, when it answered with one (not false).
@@ -158,7 +156,7 @@ export const OscIpAddressContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.osc_ip_address.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -188,7 +186,7 @@ export const OscPortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.osc_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -515,7 +513,7 @@ const WebsocketHostContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.websocket_host.label")}
             desc={t("config_page.advanced_settings.websocket_host.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -608,7 +606,7 @@ const WebsocketPortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.websocket_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -771,7 +769,7 @@ const ObsBrowserSourcePortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -804,7 +802,7 @@ const ObsBrowserSourceMaxMessagesContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_max_messages.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_max_messages.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -837,7 +835,7 @@ const ObsBrowserSourceDisplayDurationContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_display_duration.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_display_duration.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -870,7 +868,7 @@ const ObsBrowserSourceFadeoutDurationContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_fadeout_duration.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_fadeout_duration.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -903,7 +901,7 @@ const ObsBrowserSourceFontSizeContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_font_size.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_font_size.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -961,7 +959,7 @@ const ObsBrowserSourceFontOutlineThicknessContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_font_outline_thickness.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_font_outline_thickness.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}

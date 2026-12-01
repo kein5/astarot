@@ -485,7 +485,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         </>}
         {catalog && targets.map(target => {
             const families = catalogFamilies(matching.filter(entry => entry.target === target));
-            const own = userModelFiles(kinds, target).length > 0;
+            const roles = userModelFiles(kinds, target);
+            const own = roles.length > 0;
             if (!families.length && !own) return null;
             const hint = advice[target], tts = ttsTargets.includes(target);
             const heading = `model-catalog-${target}`;
@@ -514,7 +515,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {/* The models of one's own sit in the same list, after the reviewed ones (#403). */}
                 <CatalogList layout={layout}>
                     {families.map(family => card(target, family, catalog.catalog_version))}
-                    {own && <UserModelCards target={target} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
+                    {own && <UserModelCards target={target} roles={roles} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
                 </CatalogList>
                 {own && <UserModelRegistration target={target} busy={busy} />}
             </CatalogSection>;

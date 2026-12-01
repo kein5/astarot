@@ -22,9 +22,11 @@ export const translationEntry = (catalog: SetupCatalog, weightType: unknown): Se
     return null;
 };
 
-// The model the setup recommends: the built-in default (M2M100 418M).
-const DEFAULT_WEIGHT = ctranslate2_weight_type_status.find(item => item.is_default) ?? ctranslate2_weight_type_status[0];
+// The model the setup recommends: the built-in default (M2M100 418M), the one the list marks.
+const [DEFAULT_WEIGHT] = ctranslate2_weight_type_status.filter(item => item.is_default);
 export const DEFAULT_TRANSLATION_WEIGHT = DEFAULT_WEIGHT.id;
+// The built-in models' names, by id.
+const WEIGHT_NAMES: Readonly<Record<string, string>> = Object.fromEntries(ctranslate2_weight_type_status.map(item => [item.id, item.name]));
 
 // The built-in translation model a catalog entry is a file of (its CTRANSLATE2_WEIGHT_TYPE), or
 // null for an entry no built-in model has.
@@ -61,7 +63,8 @@ export const translationOffer = (catalog: SetupCatalog, selected: unknown, downl
     const switches = selected !== weight;
     const entry = chosen ?? translationEntry(catalog, weight);
     const restrictions = restrictionsOf(entry ?? null);
-    const name = entry?.name ?? ctranslate2_weight_type_status.find(item => item.id === weight)?.name ?? weight;
+    // weight is the default or one of the built-in models (weightOfEntry), so it has a name.
+    const name = entry?.name ?? WEIGHT_NAMES[weight];
     if (downloaded.includes(weight)) return switches ? { weight, name, entry: null, switches, restrictions } : null;
     return entry ? { weight, name, entry, switches, restrictions } : null;
 };
@@ -96,12 +99,12 @@ export type TranslationAction =
 export const translationNext = ({ job, started, applied, ready, modelReady, switches, switched }: TranslationRunView): TranslationAction => {
     if (ready) return { kind: "done" };
     if (modelReady) return switches && !switched ? { kind: "switch" } : { kind: "wait" };
-    if (job && ACTIVE.includes(job.phase ?? "")) return { kind: "wait" };
+    if (job && ACTIVE.includes(job.phase)) return { kind: "wait" };
     if (job?.phase === "ready" && job.job_id) return applied.includes(job.job_id) ? { kind: "wait" } : { kind: "apply", jobId: job.job_id };
     const asked = started !== undefined;
     const ours = asked && !!job?.job_id && job.job_id !== started;
-    if (ours && ["failed", "cancelled"].includes(job?.phase ?? "")) {
-        return { kind: "failed", code: job?.error_code || (job?.phase === "cancelled" ? "cancelled" : "download_failed") };
+    if (ours && ["failed", "cancelled"].includes(job.phase)) {
+        return { kind: "failed", code: job.error_code || (job.phase === "cancelled" ? "cancelled" : "download_failed") };
     }
     // Asked and not answered yet, or applied and waiting for the model to count as downloaded.
     if (asked) return { kind: "wait" };

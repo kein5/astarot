@@ -82,7 +82,7 @@ export function createLanguageNames(uiLanguage?: string | null, intl: typeof Int
     const tagFor = (entry: LanguageEntry | null | undefined): string | undefined => {
         const code = codeFor(entry);
         if (!code) return undefined;
-        try { return (intl.getCanonicalLocales(code)[0] ?? code).toLowerCase(); }
+        try { return intl.getCanonicalLocales(code)[0].toLowerCase(); }
         catch { return code.toLowerCase(); }
     };
     // A code query is the beginning of a tag, so the list narrows while it is typed:
@@ -115,8 +115,11 @@ export function createLanguageNames(uiLanguage?: string | null, intl: typeof Int
         const code = Object.values(languageCodes[english as string] ?? {})[0];
         return display(languages, parts(code).language, english ?? "");
     };
-    // Realtime ASR and UI-language settings already use BCP-47 codes as IDs.
-    const fromCode = (code: string | undefined, fallback?: string | null) => {
+    // Realtime ASR and UI-language settings already use BCP-47 codes as IDs. With a fallback of
+    // its own the name is always a string.
+    function fromCode(code: string | undefined, fallback: string): string;
+    function fromCode(code: string | undefined, fallback?: string | null): string | null | undefined;
+    function fromCode(code: string | undefined, fallback?: string | null) {
         const tag = parts(code);
         const english = tag.language && Object.keys(languageCodes).find(key =>
             Object.values(languageCodes[key]).some(value => parts(value).language === tag.language));
@@ -124,7 +127,7 @@ export function createLanguageNames(uiLanguage?: string | null, intl: typeof Int
         const label = display(languages, tag.language, fallback);
         const region = display(regions, tag.region, "");
         return region ? `${label} (${region})` : label;
-    };
+    }
     const uiOptions = <T extends LanguageOption>(options: readonly T[]) => options.map(option => {
         const label = fromCode(option.id, option.label);
         // Keep autonyms so users can recover from choosing an unfamiliar UI language.

@@ -102,22 +102,21 @@ const ThresholdEntryInput = (props: ThresholdEntryProps) => {
             return;
         }
 
+        // Only digits are left, so this is a number.
         const num = parseInt(val, 10);
-        if (!Number.isNaN(num)) {
-            const clampedUi = props.max !== undefined && num > props.max
-                ? props.max
-                : (props.min !== undefined && num < props.min ? props.min : num);
-            props.setUiThresholdFunction?.(clampedUi);
-        }
+        const clampedUi = props.max !== undefined && num > props.max
+            ? props.max
+            : (props.min !== undefined && num < props.min ? props.min : num);
+        props.setUiThresholdFunction?.(clampedUi);
 
         // max値を超えている場合は自動保存タイマーをセットしない（blur/Enterでの意図的な確定時にmax値へ丸めて保存）
-        if (props.max !== undefined && !Number.isNaN(num) && num > props.max) {
+        if (props.max !== undefined && num > props.max) {
             return;
         }
 
+        // Not above max (returned above): only the minimum is applied.
         debounceTimerRef.current = setTimeout(() => {
-            let sendNum = parseInt(val, 10);
-            if (props.max !== undefined && sendNum > props.max) sendNum = props.max;
+            let sendNum = num;
             if (props.min !== undefined && sendNum < props.min) sendNum = props.min;
             const sendVal = String(sendNum);
             props.setThresholdFunction(sendVal);

@@ -60,20 +60,22 @@ test("long text is cut by characters, and at most three translations are kept", 
 test("the log's history is not shown when the overlay is turned on; new and changed lines get their time", () => {
     const first = captionLines([row(1, "sent", "前からあった行")]);
     const baseline = stampLines(null, first, 1000, 6000);
-    assert.equal(baseline.get("1")?.until, 0);
+    assert.equal(baseline.stamps.get("1")?.until, 0);
 
     const second = captionLines([row(1, "sent", "前からあった行"), row(2, "received", "新しい行")]);
-    const stamped = stampLines(baseline, second, 5000, 6000);
-    assert.equal(stamped.get("1")?.until, 0);
-    assert.equal(stamped.get("2")?.until, 11000);
+    const stamped = stampLines(baseline.stamps, second, 5000, 6000);
+    assert.equal(stamped.stamps.get("1")?.until, 0);
+    assert.equal(stamped.stamps.get("2")?.until, 11000);
+    // Each line comes back with its time, in its place.
+    assert.deepEqual(stamped.lines, second.map((line, index) => ({ ...line, until: [0, 11000][index] })));
 
     // The same words keep their time; rewritten words (a caption still being recognized) start again.
-    const unchanged = stampLines(stamped, second, 8000, 6000);
-    assert.equal(unchanged.get("2")?.until, 11000);
+    const unchanged = stampLines(stamped.stamps, second, 8000, 6000);
+    assert.equal(unchanged.stamps.get("2")?.until, 11000);
     const rewritten = captionLines([row(2, "received", "新しい行が伸びた")]);
-    const again = stampLines(unchanged, rewritten, 9000, 6000);
-    assert.equal(again.get("2")?.until, 15000);
-    assert.equal(again.has("1"), false);
+    const again = stampLines(unchanged.stamps, rewritten, 9000, 6000);
+    assert.equal(again.stamps.get("2")?.until, 15000);
+    assert.equal(again.stamps.has("1"), false);
 });
 
 test("a line fades just before its time and is gone after it", () => {

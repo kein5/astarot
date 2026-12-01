@@ -56,6 +56,7 @@ test("a file is not read before the built-in terms are known", async () => {
     const s = await setup(undefined, null);
     assert.equal(s.button("realtime.vocabulary_import").disabled, true);
     assert.equal(s.button("realtime.vocabulary_export").disabled, false);
+    assert.equal(findIn(s.render(), node => node.type === "input").props.onChange, undefined, "the picker takes no file without them");
 });
 
 test("import opens the browser's file picker behind the button, which keyboard focus skips", async () => {

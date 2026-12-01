@@ -30,10 +30,11 @@ import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, 
 type CatalogGroupId = "engine" | "api";
 type CatalogEntry = { group: "engine"; item: EngineItem } | { group: "api"; item: ApiItem };
 
-// The entries of one group, each with its group, so the cards know which fields it has.
+// The entries of one group, each with its group, so the cards know which fields it has. A catalog
+// is kept only with both groups (useTranslationCatalog.ts, hasGroups).
 const entriesOf = (catalog: TranslationCatalog, group: CatalogGroupId): CatalogEntry[] => group === "engine"
-    ? (catalog.engine ?? []).map(item => ({ group, item }))
-    : (catalog.api ?? []).map(item => ({ group, item }));
+    ? catalog.engine.map(item => ({ group, item }))
+    : catalog.api.map(item => ({ group, item }));
 
 // The translation catalog (#413): what translates, in two groups. The entries the app ships
 // are folded away under each group; the entries the user added are cards with their actions.
@@ -97,8 +98,8 @@ const CatalogGroup = ({ group, catalog, layout, chooseWeight, reviewWeight }: { 
                 <CatalogList layout={layout}>{shipped.map(entry => entry.group === "engine" && <ShippedCard key={entry.item.id} item={entry.item}
                     layout={layout} chooseWeight={chooseWeight} reviewWeight={reviewWeight} />)}</CatalogList>
             </Fold>}
-            {group === "engine" && (catalog.runtimes ?? []).includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
-            {group === "engine" ? <EngineForm runtimes={catalog.runtimes ?? []} /> : <ApiForm protocols={catalog.protocols ?? []} />}
+            {group === "engine" && catalog.runtimes.includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
+            {group === "engine" ? <EngineForm runtimes={catalog.runtimes} /> : <ApiForm protocols={catalog.protocols} />}
         </CatalogSection>
     );
 };

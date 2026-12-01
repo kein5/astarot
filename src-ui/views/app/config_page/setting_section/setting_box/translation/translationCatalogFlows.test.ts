@@ -355,14 +355,17 @@ test("the catalog hook makes one change at a time, keeps the answer and the code
         "a second change waits for the first one's answer");
     const answered = catalogWith();
     use().acknowledge(answered);
-    assert.equal(use().catalog, answered);
+    assert.deepEqual(use().catalog, answered);
     assert.deepEqual([use().pending, use().error], [null, null]);
     await use().send(REGISTER, { group: "api" });
     use().fail("translation_catalog_url_invalid");
     assert.deepEqual([use().pending, use().error], [null, "translation_catalog_url_invalid"]);
+    use().updateCatalog({ engine: [], api: [] });
+    const normalized = { engine: [], api: [], runtimes: [], protocols: [] };
+    assert.deepEqual(use().catalog, normalized);
     // An answer without the two groups is not a catalog.
     use().updateCatalog(unchecked<TranslationCatalog>({ engine: [] }));
-    assert.equal(use().catalog, answered);
+    assert.deepEqual(use().catalog, normalized);
 });
 
 test("a change or a read that cannot be sent says the core is not there; only a change's refusal is its group's", async () => {

@@ -47,8 +47,8 @@ export const ColorEntryWithSaveButton = (props: ColorEntryWithSaveButtonProps) =
     const swatch_color = is_valid_color ? current_color : "transparent";
     const picker_color = is_valid_color ? current_color : "#FFFFFF";
 
+    // _Entry calls neither this nor onEnterPressed while a save waits: it is read-only then.
     const onChangeFunction = (e: ChangeEvent<HTMLInputElement>) => {
-        if (props.state === "pending") return;
         props.onChangeFunction?.(e.target.value);
     };
 
@@ -75,18 +75,13 @@ export const ColorEntryWithSaveButton = (props: ColorEntryWithSaveButtonProps) =
         [styles.is_disabled]: is_disabled,
     });
 
-    const handleEnterPressed = () => {
-        if (is_disabled) return;
-        saveFunction();
-    };
-
     const field = (
         <div className={styles.container}>
             <_Entry
                 label={props.label}
                 width={props.width}
                 onChange={onChangeFunction}
-                onEnterPressed={handleEnterPressed}
+                onEnterPressed={saveFunction}
                 ui_variable={props.variable}
                 readOnly={is_disabled} aria-busy={is_disabled} aria-disabled={is_disabled}
                 aria-describedby={[props["aria-describedby"], error ? errorId : null].filter(Boolean).join(" ") || undefined}

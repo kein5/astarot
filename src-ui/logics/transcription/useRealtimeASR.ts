@@ -123,9 +123,10 @@ const updateState = (value: RealtimeStateUpdate | null | undefined) => {
 };
 const backendStopped = () => {
     updateError("backend_unavailable");
-    const failed: RealtimeStateUpdate = {};
-    for (const [source, row] of Object.entries(realtimeASR.get("state"))) {
-        if (isSource(source) && row) failed[source] = { ...row, requested: false, state: "failed", error_code: "backend_unavailable" };
+    const failed: RealtimeStateUpdate = {}, state = realtimeASR.get("state");
+    for (const source of SOURCES) {
+        const row = state[source];
+        if (row) failed[source] = { ...row, requested: false, state: "failed", error_code: "backend_unavailable" };
     }
     updateState(failed);
     // A lost sidecar cannot confirm delivery. Keep recognized text, and

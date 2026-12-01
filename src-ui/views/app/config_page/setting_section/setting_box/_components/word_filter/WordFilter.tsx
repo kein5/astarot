@@ -83,12 +83,11 @@ export const WordFilter = (props: { "aria-labelledby"?: string; "aria-describedb
     };
 
     const handleEnterPressed = () => {
-        if (!input_value?.trim()) return;
+        if (!input_value.trim()) return;
         addWords();
     };
 
     const addWords = () => {
-        if (input_value === undefined) return;
         const updated_list = [...words];
         for (const word of input_value.split(",").map(value => value.trim())) {
             if (word && !updated_list.includes(word)) updated_list.push(word);
