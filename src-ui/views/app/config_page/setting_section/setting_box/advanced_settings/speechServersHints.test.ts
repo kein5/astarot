@@ -6,8 +6,13 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { SpeechProfile } from "../../../../../../logics/voice/useSpeechServers.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
+import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
 
 const all = (tree: unknown, predicate: (node: TreeNode) => boolean) => nodesIn(tree).filter(predicate);
+// The tests stand in for the form's hook; the page's edits go through the draft's own updater
+// (ifDrafted, #1655 ★4), taken from the hook's module.
+const draftUpdater = async () => (await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(
+    new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), hooks(), { "./draftRebase": { rebaseDraft } })).ifDrafted;
 // The elements straight inside a node, as React keeps them (no false or null).
 const childrenOf = (node: TreeNode) => Children.toArray(node.props.children).map(child => treeNode(child)).filter(child => child !== null);
 // The box under a server group's legend, which holds everything else of the group (#1403).
@@ -36,7 +41,8 @@ async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ 
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: unloaded ? null : settings, state: {}, devices,
             builds: { cpu_build: cpuBuild, gpu_build: gpuBuild }, pending: {}, error: null, send() {}, updateError() {} }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
+        "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(),
+            useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
         // The kinds the core sends with the catalog (#1579): its voices are the TTS servers.
         "../../../../../../logics/voice/useModelDownloads": { useModelKinds: () => CORE_MODEL_KINDS },
@@ -109,7 +115,7 @@ async function server({ state = {}, pending = {}, dirty = false, saving = false,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state, devices: [],
             builds: { cpu_build: "separate", gpu_build: "ready" }, pending, error: null,
             send: (endpoint: string, body?: unknown) => sent.push([endpoint, body]), updateError() {} }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({ draft: settings, setDraft: (next: unknown) => edits.push(next),
+        "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: () => ({ draft: settings, setDraft: (next: unknown) => edits.push(next),
             saving, dirty, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
         // The kinds the core sends with the catalog (#1579): its voices are the TTS servers.
@@ -360,7 +366,7 @@ async function form({ profiles = ["japanese", "asr"], devices = [], device = "au
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state: voice.state, devices,
             builds: { cpu_build: "separate", gpu_build: "ready" }, pending: voice.pending, error,
             send: (...args: unknown[]) => { sent.push(args); return "sent"; }, updateError }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
+        "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
             options = given;
             return { draft, setDraft: (next: unknown) => edits.push(next), saving: false, dirty: false,
                 commit: () => commits.push(true), groupProps: { onBlur() {} } };

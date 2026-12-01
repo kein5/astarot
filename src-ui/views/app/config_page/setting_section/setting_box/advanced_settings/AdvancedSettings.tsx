@@ -16,7 +16,7 @@ import { rvcBlockChoiceId, rvcBlockChoices } from "../../../../../../logics/conf
 import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
 import { pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
 import { errorCodeOf, resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { useSaveMachine } from "../../../../../../logics/configs/useSaveMachine.ts";
@@ -557,7 +557,7 @@ const WebsocketTlsContainer = () => {
     const pending = form.saving || currentWebsocketTls.state === "pending";
     const change = (name: TlsField) => (value: string) => {
         setProblem(null);
-        form.setDraft(previous => previous && ({ ...previous, [name]: value }));
+        form.setDraft(ifDrafted(previous => ({ ...previous, [name]: value })));
     };
     const field = (name: TlsField) => ({
         setting_id: `websocket_tls_${name}`,
