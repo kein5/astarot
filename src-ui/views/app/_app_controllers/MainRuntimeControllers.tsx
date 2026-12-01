@@ -4,6 +4,7 @@ import { StartPythonController } from "./StartPythonController";
 import { GlobalHotKeyController } from "./GlobalHotKeyController";
 import { QuickChatController } from "./QuickChatController";
 import { SavedPhrasesController } from "./SavedPhrasesController";
+import { AvatarParametersController } from "./AvatarParametersController";
 import { CaptionOverlayController } from "./CaptionOverlayController";
 import { CompanionController } from "./CompanionController";
 import { IoFlowController } from "./IoFlowController";
@@ -40,6 +41,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <GlobalHotKeyController />
             <QuickChatController />
             <SavedPhrasesController />
+            <AvatarParametersController />
             <CaptionOverlayController />
             <CompanionController />
             <IoFlowController />

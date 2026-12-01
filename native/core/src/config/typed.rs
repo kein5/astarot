@@ -376,10 +376,12 @@ groups! {
         saved_phrases: Value = SAVED_PHRASES,
     }
 
-    /// The experimental features the user turned on.
+    /// The experimental features the user turned on, and the avatar link's own settings (#382).
     Saved ExperimentalConfig, fn experimental {
         /// `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`.
         features: Value = EXPERIMENTAL_FEATURES,
+        /// The avatar link's parts and the avatar's parameter names (#382).
+        avatar_parameters: Value = AVATAR_PARAMETERS,
     }
 
     /// The microphone and the speaker: which devices, and how loud speech must be.

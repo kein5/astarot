@@ -14,6 +14,7 @@ import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as serverWaitModule from "../main/serverWait.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
+import * as avatarParametersModule from "../avatarParameters/avatarParameters.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
 import * as micMutedModule from "../voice/micMuted.ts";
@@ -383,6 +384,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
+    // The avatar link's parts and helpers (#382): pure, but for the main window's handler
+    // (avatarControlActions), which a test sets itself.
+    if (named(name, "avatarParameters")) return avatarParametersModule;
     // What the UI declares once (#1333): the switches, the settings pages, the speech servers. Pure,
     // so every module a test loads uses the real ones.
     if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;

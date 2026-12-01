@@ -139,6 +139,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./common/useMessage", "../common/useMessage.ts", { "@store": {}, i18next: {}, "../transcription/useRealtimeASR": {},
         "../transcription/realtimeCaptionState": {}, "./messageLogLimit": {} }],
     ["./common/useVolume", "../common/useVolume.ts", { "@store": {} }],
+    ["./avatarParameters/useAvatarParameterControl", "../avatarParameters/useAvatarParameterControl.ts", { "./avatarParameters.ts": { avatarControlActions: {} } }],
     ["./main/useMainFunction", "../main/useMainFunction.ts", { "@store": {} }],
     ["./main/useSwitchBlocks", "../main/useSwitchBlocks.ts", { "@store": {}, "./switchBlocks.ts": switchBlocksModule,
         "../translation/useTranslationSetup": {}, "../ocr/useOcrSetup": {}, "../setup/useFirstRunSetup": {} }],

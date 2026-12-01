@@ -265,6 +265,7 @@ export const loadBridgeRoutes = async (
         ["./common/useMessage", { i18next: translator, "../transcription/useRealtimeASR": realtime,
             "../transcription/realtimeCaptionState": realtimeCaptionStateModule, "./messageLogLimit": messageLogLimit }],
         ["./common/useVolume", {}],
+        ["./avatarParameters/useAvatarParameterControl", { "./avatarParameters.ts": { avatarControlActions: {} } }],
         ["./main/useMainFunction", {}], ["./main/useIsMainPageCompactMode", {}], ["./main/useMessageInputBoxRatio", { "@utils": utils }],
         // Why each main switch cannot be turned on yet, as the core answers it (#1333).
         ["./main/useSwitchBlocks", { "./switchBlocks.ts": switchBlocksModule, "../translation/useTranslationSetup": {}, "../ocr/useOcrSetup": {},

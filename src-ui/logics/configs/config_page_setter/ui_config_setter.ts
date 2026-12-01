@@ -4,6 +4,7 @@ import { createAtomWithHook } from "@store";
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
+import { DEFAULT_AVATAR_PARAMETERS } from "../../avatarParameters/avatarParameters.ts";
 import { EMPTY_SAVED_PHRASES } from "../../savedPhrases/savedPhrases.ts";
 
 import {
@@ -1300,6 +1301,16 @@ export const SETTINGS_ARRAY = [
         ui_template_id: "custom",
         logics_template_id: "get_only",
         base_endpoint_name: "vrchat_osc_presence",
+    },
+    // The avatar link (#382, logics/avatarParameters/avatarParameters.ts): what goes to the user's
+    // own avatar and what its toggles do. A set names what it changes.
+    {
+        Category: "Others",
+        Base_Name: "AvatarParameters",
+        default_value: DEFAULT_AVATAR_PARAMETERS,
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "avatar_parameters",
     },
     {
         // Whether the app looks for VRChat on this PC (#1662). Off, for uses outside VRChat, the

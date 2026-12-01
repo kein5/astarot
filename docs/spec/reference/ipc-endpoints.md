@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (567: get 252, set 145, delete 13, enable 50, disable 53, run 54)
+## Requests (569: get 253, set 146, delete 13, enable 50, disable 53, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -119,6 +119,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/mic_max_phrases` | set | accepted | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | get | accepted | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | set | accepted | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/avatar_parameters` | get | accepted | useOthers.updateFromBackendAvatarParameters |  |
+| `/set/data/avatar_parameters` | set | accepted | useOthers.setSuccessAvatarParameters |  |
 | `/get/data/saved_phrases` | get | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
 | `/set/data/saved_phrases` | set | accepted | useSavedPhrases.setSuccessSavedPhrases | masked in the log |
 | `/get/data/experimental_features` | get | accepted | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
@@ -586,7 +588,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
-## Notifications (core to UI, 93)
+## Notifications (core to UI, 94)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `tests/run_mapping.rs`).
 
@@ -685,6 +687,7 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
 ## Endpoints with no receiver in the UI (16)
 
@@ -785,7 +788,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（567件: 取得 252、設定 145、削除 13、有効化 50、無効化 53、実行 54）
+## 要求（569件: 取得 253、設定 146、削除 13、有効化 50、無効化 53、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -892,6 +895,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | 取得 | 可 | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | 設定 | 可 | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/avatar_parameters` | 取得 | 可 | useOthers.updateFromBackendAvatarParameters |  |
+| `/set/data/avatar_parameters` | 設定 | 可 | useOthers.setSuccessAvatarParameters |  |
 | `/get/data/saved_phrases` | 取得 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
 | `/set/data/saved_phrases` | 設定 | 可 | useSavedPhrases.setSuccessSavedPhrases | ログで伏せる |
 | `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
@@ -1359,7 +1364,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
-## 通知（中核からUIへ、93件）
+## 通知（中核からUIへ、94件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。
 
@@ -1458,6 +1463,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
 ## UIに受信先がないエンドポイント（16件）
 

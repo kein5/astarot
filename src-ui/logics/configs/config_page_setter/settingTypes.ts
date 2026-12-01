@@ -11,6 +11,7 @@ import type { SettingLogicsTemplateId } from "../../common/initializationFields.
 import type { TelemetryPreview } from "../../common/telemetryRows.ts";
 import type { ExperimentalFeatureValues } from "../experimentalFeatures.ts";
 import type { ThemeSetting } from "../../theme/themes.ts";
+import type { AvatarParameters } from "../../avatarParameters/avatarParameters.ts";
 import type { SavedPhrases } from "../../savedPhrases/savedPhrases.ts";
 import type { ProxyOptions } from "../../talk_ai/talkAiProxy.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
@@ -251,6 +252,8 @@ export interface SettingValues {
     // Whether the app looks for VRChat on this PC (#1662).
     EnableVrchatPresenceCheck: boolean;
     EnableVrcMicMuteSync: boolean;
+    // The avatar link (#382): its switches and each part's parameter name.
+    AvatarParameters: AvatarParameters;
     EnableSendMessageToVrc: boolean;
     EnableNotificationVrcSfx: boolean;
     EnableSendReceivedMessageToVrc: boolean;

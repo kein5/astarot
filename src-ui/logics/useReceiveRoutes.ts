@@ -29,6 +29,8 @@ import "./common/useVrPanelPointer";
 import "./common/useSpeakerNames";
 import "./flow/useIoFlow";
 import "./flow/useGpuMemory";
+// A toggle of the user's avatar (#382): the main window sets the switch or chooses the language it names.
+import "./avatarParameters/useAvatarParameterControl";
 // The log's messages and notices, and the meters.
 import { failSentMessageLog } from "./common/useMessage";
 import "./common/useVolume";
@@ -156,6 +158,7 @@ export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
     "/run/stop_typing_message_box",
 
     // Not implemented.
+
     "/run/shutdown", // Not implemented on UI.
     // The update channels are the two the settings offer (#466); the list adds nothing.
     "/get/data/selectable_release_channels",

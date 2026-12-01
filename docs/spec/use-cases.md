@@ -27,6 +27,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-19 | Listen to a sample of the text-to-speech voice | — |
 | UC-20 | Listen to a sample of the voice changer voice | — |
 | UC-21 | Send a saved phrase with one key | [Sending a chat message](sequences.md#チャットの送信) |
+| UC-22 | Show the app's state on your avatar and work it from the avatar | — |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -240,6 +241,15 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - Not there yet: The playback deck's file slots (a recorded or prepared audio file played as it is) and recording a phrase's speech into such a file, from the extended plan of #445. The VR UI does not offer the phrases.
 - Related: `/get/data/saved_phrases`, `/set/data/saved_phrases`, `/set/data/hotkeys` (`saved_phrase_1` to `saved_phrase_8`), `/run/send_message_box`, `src-ui/logics/savedPhrases/savedPhrases.ts`, `src-ui/views/app/_app_controllers/SavedPhrasesController.tsx`, `src-ui/views/app/config_page/setting_section/setting_box/saved_phrases/SavedPhrases.tsx`.
 
+## UC-22 Show the app's state on your avatar and work it from the avatar
+
+- Trigger: The user turns on the experimental feature "Link with your avatar's parameters" on the Experimental page of Settings (#382, off by default), with an avatar that has parameters made for ASTAROT.
+- Main flow: While text to speech is heard, the avatar's speaking parameter is on. The avatar also gets whether translation is on and whether the voice changer runs. A toggle of the avatar's menu turns translation, text to speech or the single-line captions on and off, as the main window's own controls do; a language's toggle chooses the user's or the other person's language as it turns on. An avatar that loads with a toggle on sets that switch.
+- When it goes wrong: An avatar without the parameters ignores them. Receiving needs VRChat on the same PC and OSCQuery on; without it the toggles do nothing, while sending goes on. A language tag no language has does nothing.
+- Not sent: the emotion of the speech, which was decided on 2026-11-29 to wait: making an avatar's expressions follow such a value is the hard part.
+- Not here: the avatar's side (the parameters, the menu, the badges, a Prefab for them), which is to be made apart from ASTAROT. The defaults are the names such a Prefab would use.
+- Related: `/get/data/avatar_parameters`, `/set/data/avatar_parameters`, `/run/avatar_parameter_control`, OSC `/avatar/parameters/*` ([External interfaces](external-interfaces.md#アバターとの連携382)), `native/core/src/controller/avatar.rs`, `src-ui/logics/avatarParameters/avatarParameters.ts`.
+
 ---
 
 # ユースケース（日本語版）
@@ -269,6 +279,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-19 | 読み上げの声を試聴する | — |
 | UC-20 | ボイスチェンジャーの声を試聴する | — |
 | UC-21 | 定型文をキー1つで送る | [チャットの送信](sequences.md#チャットの送信) |
+| UC-22 | アバターのパラメーターで状態を見せ、操作する | — |
 
 ## UC-01 起動して使える状態にする
 
@@ -481,3 +492,12 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - 送れないとき: 機能がオフの間は、定型文のホットキーを登録せず、ページはメニューになく、パネルにも出さず、何も送らない。文とキーは保つ。文のない枠は送らず、どの枠かとどこで書くかをお知らせで伝える。メイン画面が入力を送れない間（中核の準備ができる前、アプリの更新中、設定がメイン画面のページになっている間）は何も送らない。コントロールパネルは文のある定型文だけを出し、六芒星のオーバーレイ（実験的機能）がオンの間だけ使える。
 - まだないこと: #445の拡張仕様にある再生デッキのファイルの枠（録った音声ファイルや用意した音声ファイルをそのまま鳴らす）と、定型文の読み上げをそのファイルに録ること。VR UIには定型文を出さない。
 - 関係: `/get/data/saved_phrases`、`/set/data/saved_phrases`、`/set/data/hotkeys`（`saved_phrase_1`〜`saved_phrase_8`）、`/run/send_message_box`、`src-ui/logics/savedPhrases/savedPhrases.ts`、`src-ui/views/app/_app_controllers/SavedPhrasesController.tsx`、`src-ui/views/app/config_page/setting_section/setting_box/saved_phrases/SavedPhrases.tsx`。
+
+## UC-22 アバターのパラメーターで状態を見せ、操作する
+
+- きっかけ: ASTAROT用のパラメーターを持つアバターで、設定の「実験的機能」のページの実験的機能「アバターのパラメーターと連携する」をオンにする（#382、既定はオフ）。
+- 主な流れ: 読み上げが聞こえている間、アバターの読み上げ中のパラメーターがオンになる。翻訳がオンかどうかと、ボイスチェンジャーが動いているかどうかもアバターに送る。アバターのメニューのトグルで、メイン画面の操作と同じように、翻訳、テキスト読み上げ、一行の字幕をオンとオフにする。言語のトグルは、オンになると自分か相手の言語を選ぶ。トグルがオンのまま読み込まれたアバターは、そのスイッチをオンにする。
+- うまくいかないとき: パラメーターのないアバターは値を無視する。受信には同じPCで動くVRChatとオンのOSCQueryが要り、ないとトグルは働かないが、送信は続く。どの言語にもない言語タグでは何もしない。
+- 送らないもの: 読み上げの感情。2026-11-29の決定で見送った。アバターの表情をその値に合わせるのが難しいためである。
+- ここにないもの: アバターの側（パラメーター、メニュー、バッジ、それらのPrefab）。ASTAROTとは別に作る。既定の名前は、そのPrefabが使う名前とする。
+- 関係: `/get/data/avatar_parameters`、`/set/data/avatar_parameters`、`/run/avatar_parameter_control`、OSCの`/avatar/parameters/*`（[外部インターフェース](external-interfaces.md#アバターとの連携382)）、`native/core/src/controller/avatar.rs`、`src-ui/logics/avatarParameters/avatarParameters.ts`。
