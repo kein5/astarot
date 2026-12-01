@@ -17,8 +17,8 @@ async function controller() {
     const switches: { translation: Status; captions: Status } = { translation: { state: "ok", data: false }, captions: { state: "ok", data: true } };
     const stored: { translation?: Status; captions?: Status } = {};
     const link = { on: true, controls: true };
-    // Who listens to the text to speech switch in the store.
-    const listeners = new Set<() => void>();
+    // Who listens to the text to speech switch in the store, and to the link's settings there.
+    const listeners = new Set<() => void>(), settingListeners = new Map<string, () => void>();
     // The settings as the store holds them now; the window draws them through useExperimentalFeature
     // and useOthers, which read `link` when it draws.
     const storedLink: { on?: boolean; controls?: boolean } = {};
@@ -46,16 +46,22 @@ async function controller() {
         // it changes.
         jotai: { getDefaultStore: () => ({ get: read,
             sub: (atom: unknown, listener: () => void) => {
-                assert.equal(atom, "tts-switch");
-                listeners.add(listener);
-                return () => { listeners.delete(listener); };
+                if (atom === "tts-switch") {
+                    listeners.add(listener);
+                    return () => { listeners.delete(listener); };
+                }
+                assert.ok(atom === "features" || atom === "avatar-parameters", String(atom));
+                settingListeners.set(atom, listener);
+                return () => { settingListeners.delete(atom); };
             } }) },
     });
     const draw = () => runtime.render(AvatarParametersController);
     draw(); await flush();
     const run = avatarControlActions.run;
     assert.ok(run, "the main window publishes its handler");
-    return { runtime, done, tts, switches, stored, link, storedLink, listeners, draw, run };
+    // The link's settings change in the store, as a save's answer writes them.
+    const settingsChange = () => { for (const listener of settingListeners.values()) listener(); };
+    return { runtime, done, tts, switches, stored, link, storedLink, listeners, settingListeners, settingsChange, draw, run };
 }
 
 // #382: the main window sets its own switches to what a toggle of the avatar says, and chooses the
@@ -97,6 +103,26 @@ test("a toggle of the avatar sets the main window's switches to its value and pi
     runtime.unmount();
     assert.equal(avatarControlActions.run, null, "the handler goes with the main window");
     assert.equal(listeners.size, 0, "and it no longer listens to the store");
+});
+
+// The toggles turned off and on again before the window draws either: the core forgot what they
+// said, and the value that waited goes with the turning off, as the store says it.
+test("a value that waits is dropped when the toggles turn off, even if they turn on again before a drawing", async context => {
+    const { runtime, done, tts, storedLink, listeners, settingListeners, settingsChange, draw, run } = await controller();
+    context.onTestFinished(() => runtime.unmount());
+    assert.deepEqual([...settingListeners.keys()].sort(), ["avatar-parameters", "features"], "the feature and the link's setting");
+    tts.pending = true;
+    draw();
+    run({ action: "toggle_tts", on: true });
+    storedLink.controls = false;
+    settingsChange();
+    storedLink.controls = true;
+    settingsChange();
+    tts.pending = false;
+    for (const listener of listeners) listener();
+    assert.deepEqual(done, []);
+    runtime.unmount();
+    assert.equal(settingListeners.size, 0);
 });
 
 // A press since the window last drew the switch has made it pending in the store already: a toggle

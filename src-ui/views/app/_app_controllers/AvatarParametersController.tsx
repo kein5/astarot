@@ -77,16 +77,27 @@ export const AvatarParametersController = () => {
     });
     useEffect(() => {
         avatarControlActions.run = payload => runAvatarControl(payload, { ...latest.current, setTts: tts.follow(ttsStatus(), voiceControls.toggleTts) });
+        const store = getDefaultStore();
+        // The toggles turned off in the store drop every waiting value at once, also when they are
+        // turned on again before the window draws either.
+        const forgetWhenOff = () => {
+            if (!controlsNow(drawnControls.current)) for (const follower of [translation, tts, captions]) follower.forget();
+        };
+        const settings = [dynamicStoreAtoms.Atom_ExperimentalFeatures, dynamicStoreAtoms.Atom_AvatarParameters]
+            .filter((atom): atom is Atom<unknown> => atom !== undefined);
         // The text to speech switch is read from the store, so its settling is heard there, which may
         // be before the window draws the toggles turned off: they are read from the store too.
-        const unsubscribe = getDefaultStore().sub(ttsSwitchAtom, () => {
-            if (controlsNow(drawnControls.current)) tts.settle(ttsStatus(), voiceControls.toggleTts);
-            else tts.forget();
-        });
+        const unsubscribe = [
+            ...settings.map(atom => store.sub(atom, forgetWhenOff)),
+            store.sub(ttsSwitchAtom, () => {
+                if (controlsNow(drawnControls.current)) tts.settle(ttsStatus(), voiceControls.toggleTts);
+                else tts.forget();
+            }),
+        ];
         return () => {
             avatarControlActions.run = null;
-            unsubscribe();
+            for (const stop of unsubscribe) stop();
         };
-    }, [tts]);
+    }, [translation, tts, captions]);
     return null;
 };
