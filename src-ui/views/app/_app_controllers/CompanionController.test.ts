@@ -355,7 +355,7 @@ test("an open Talk AI conversation reaches the tray, which can end it, stop the 
         sending_screen: false, share_output: true, manual_turns: true, error: null, screen_source: null, mode: "direct", proxy_state: null };
     await s.render();
     assert.deepEqual(s.published().talk_ai, { active: true, ready: true, sending_audio: true, sending_screen: false, share_output: true,
-        manual_turns: true, provider_name: "vLLM-Omni" });
+        manual_turns: true, provider_name: "vLLM-Omni", proxy: false, proxy_state: null });
     assert.equal(s.published().menu.talk_ai_stop, "companion.menu_talk_ai_stop");
     s.state.queue.push("talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_stop");
     await s.listener("companion-requested")();

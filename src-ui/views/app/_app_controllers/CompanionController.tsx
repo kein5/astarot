@@ -143,7 +143,8 @@ export const CompanionController = () => {
                     setHinted: () => latest.current.setTrayCompanionWheelHintShown(true), setTurns: turns => latest.current.setTrayCompanionRotation(turns),
                     refuse: latest.current.refuse,
                     sendSavedPhrase: id => savedPhraseActions.send?.(id) === true,
-                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn },
+                    talkAi: { talk_ai_stop: talkAiActions.stop, talk_ai_interrupt: talkAiActions.interrupt, talk_ai_end_turn: talkAiActions.endTurn,
+                        talk_ai_resume: talkAiActions.resume },
                     voice: { stop_speech: voiceControls.pressStop, mute: voiceControls.pressMute, unmute: voiceControls.pressUnmute } });
                 if (ran && feature) asked.current = { at: Date.now(), feature, was };
             }
