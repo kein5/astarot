@@ -505,8 +505,6 @@ impl Adapters {
 
     /// An avatar loaded: hold back and ask again (VRChat resends its parameters then).
     fn on_avatar_change(self: &Arc<Self>) {
-        // Counted whatever mute sync does: the parameters the app holds go again (#1566).
-        self.avatar_changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.with_mute(|state| {
             if !self.current(state, state.generation) {
                 return;

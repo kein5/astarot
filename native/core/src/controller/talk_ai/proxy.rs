@@ -27,10 +27,12 @@
 //!   nothing waits to burst out on unmute.
 //! - **Checks each second.** The listening device against the voices' output (#1561): the session
 //!   fails on a loop. Listening that stopped for good fails it too.
-//! - **The avatar (★1 (a), #1566).** With the option on (the default), the session sets the
-//!   synced avatar parameter `ASTAROT/Proxy` to true while it is open, again after VRChat says an
-//!   avatar loaded, and to false once when it ends, so that an avatar with ASTAROT's Avatar Link
-//!   shows that an AI answers. A proxy session works the same without it.
+//! - **The avatar (★1 (a), #1566).** While a session is open and past connecting
+//!   ([`Core::talk_proxy_active`]), the avatar link (`controller::avatar`) sets the synced
+//!   avatar parameter `ASTAROT/Proxy` to true, so that an avatar made to show it tells the people
+//!   around that an AI answers. Its switch and name are the link's (`AVATAR_PARAMETERS`); the link
+//!   sends it again after an avatar change and resets it when the session ends. A proxy session
+//!   works the same without it.
 //! - **Records (★7 (a)).** The transcript stays in memory, readable after the session ended until
 //!   the user clears it or the app closes. It is never written to disk or to `process.log`, and
 //!   never goes to the tray companion.
@@ -43,11 +45,10 @@ use astarot_talk_ai::proxy::address::{MAX_NAMES, valid_name};
 use astarot_talk_ai::proxy::{
     Cancel, Effect, Entry, Heard, Input, Machine, Outcome, ProxyEngine, Role, Settings, State, Transcript, prompt,
 };
-use astarot_adapters::osc::OscArg;
 use astarot_transcription::capture::{Source, Target};
 use astarot_transcription::{pcm, speechcpp};
 use serde_json::{Map, Value, json};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -57,9 +58,6 @@ pub(crate) const FEATURE: &str = "talk_ai_proxy";
 pub(crate) const NOTICE_VERSION: i64 = 1;
 /// The OpenAI base the cloud engine posts to.
 pub(crate) const OPENAI_BASE: &str = "https://api.openai.com/v1";
-/// The synced avatar parameter that says an AI answers for the user (★1 (a), #1566): the name
-/// ASTAROT's Avatar Link gives its badge.
-pub(crate) const AVATAR_PARAMETER: &str = "ASTAROT/Proxy";
 /// The talk AI's OpenAI key, which the cloud engine uses too (ADR-013).
 const OPENAI_SECRET: &str = "TALK_AI/openai";
 
@@ -147,7 +145,7 @@ pub(crate) fn valid_note(note: &str) -> bool {
 /// The fields of `TALK_AI_PROXY_OPTIONS`, their defaults and their ranges.
 const INT_OPTIONS: [(&str, i64, i64, i64); 4] =
     [("resume_seconds", 20, 5, 300), ("per_minute", 6, 1, 20), ("per_ten_minutes", 30, 1, 100), ("auto_stop_minutes", 60, 0, 480)];
-const BOOL_OPTIONS: [(&str, bool); 3] = [("quiet_greeting", false), ("chatbox", false), ("avatar_parameter", true)];
+const BOOL_OPTIONS: [(&str, bool); 2] = [("quiet_greeting", false), ("chatbox", false)];
 
 /// The default of `TALK_AI_PROXY_OPTIONS`.
 pub(crate) fn options_default() -> Value {
@@ -238,8 +236,6 @@ pub(crate) struct Runtime {
     shared: Mutex<Shared>,
     /// The wall clock at the session's start, in milliseconds: the transcript's times.
     started_wall_ms: u64,
-    /// `ASTAROT/Proxy` was set to true and not back to false yet.
-    avatar_on: AtomicBool,
 }
 
 struct Shared {
@@ -251,6 +247,13 @@ struct Shared {
 impl Runtime {
     fn open(&self) -> bool {
         self.shared.lock().unwrap().state.open()
+    }
+
+    /// Open and past connecting: it listens, thinks, answers or waits for the user (the states
+    /// `proxy_state` names).
+    fn active(&self) -> bool {
+        let state = self.shared.lock().unwrap().state;
+        state.open() && state != State::Connecting
     }
 
     fn send(&self, input: Input) {
@@ -312,25 +315,22 @@ impl Core {
         self.talk_proxy.open().is_some()
     }
 
+    /// Whether a proxy session answers for the user now (open and past connecting): the avatar
+    /// link shows it on the avatar then (#1566).
+    pub(crate) fn talk_proxy_active(&self) -> bool {
+        self.talk_proxy.open().is_some_and(|runtime| runtime.active())
+    }
+
     /// The status of the last proxy session, if any.
     pub(super) fn talk_proxy_status(&self) -> Option<Value> {
         self.talk_proxy.get().map(|runtime| runtime.status())
     }
 
-    /// Ends the open proxy session, if any. The avatar parameter goes back to false at once, before
-    /// the session's thread ends: at the end of the run, OSC stops right after.
+    /// Ends the open proxy session, if any.
     pub(crate) fn stop_talk_proxy(&self) {
         if let Some(runtime) = self.talk_proxy.open() {
             runtime.send(Input::End);
-            if runtime.avatar_on.swap(false, Ordering::SeqCst) {
-                self.send_proxy_avatar(false);
-            }
         }
-    }
-
-    /// Sets `ASTAROT/Proxy` (#1566). False when there is no OSC link.
-    fn send_proxy_avatar(&self, on: bool) -> bool {
-        self.adapters().is_some_and(|adapters| adapters.send_avatar_parameter(AVATAR_PARAMETER, OscArg::Bool(on)))
     }
 
     /// The experimental feature was turned off: the open session ends.
@@ -496,9 +496,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         note: core.config().read(keys::TALK_AI_PROXY_INSTRUCTIONS),
         transport: Arc::clone(&core.services().translation.transport),
     };
-    let options = core.config().read_json(keys::TALK_AI_PROXY_OPTIONS);
-    let chatbox = options["chatbox"] == true;
-    let avatar = options["avatar_parameter"] != false;
+    let chatbox = core.config().read_json(keys::TALK_AI_PROXY_OPTIONS)["chatbox"] == true;
     let (sender, inputs) = mpsc::channel();
     let started_wall_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let runtime = Arc::new(Runtime {
@@ -507,7 +505,6 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         sender: sender.clone(),
         shared: Mutex::new(Shared { state: State::Connecting, error: None, transcript: Transcript::default() }),
         started_wall_ms,
-        avatar_on: AtomicBool::new(false),
     });
     let machine = Machine::new(settings, 0);
     let worker = Worker {
@@ -517,8 +514,6 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         sender,
         started: Instant::now(),
         chatbox,
-        avatar,
-        avatar_changes: core.adapters().map_or(0, |adapters| adapters.avatar_changes()),
         evaluation: None,
         speech: None,
         muted: false,
@@ -652,10 +647,6 @@ struct Worker {
     sender: mpsc::Sender<Input>,
     started: Instant,
     chatbox: bool,
-    /// Set `ASTAROT/Proxy` while the session is open (#1566).
-    avatar: bool,
-    /// The avatar changes VRChat had said when the parameter was last sent.
-    avatar_changes: u64,
     evaluation: Option<(u64, Cancel)>,
     speech: Option<Speech>,
     muted: bool,
@@ -713,14 +704,6 @@ impl Worker {
                 let completed = counts.completed > speech.before.completed;
                 inputs.push(Input::PlaybackEnded { turn: speech.turn, completed });
                 self.speech = None;
-            }
-        }
-        // A new avatar starts from its defaults: the badge goes again.
-        let changes = core.adapters().map_or(self.avatar_changes, |adapters| adapters.avatar_changes());
-        if changes != self.avatar_changes {
-            self.avatar_changes = changes;
-            if self.runtime.avatar_on.load(Ordering::SeqCst) {
-                core.send_proxy_avatar(true);
             }
         }
         if self.checked.elapsed() >= CHECK_EVERY {
@@ -842,7 +825,6 @@ impl Worker {
                 shared.error = ending.code();
             }
         }
-        self.sync_avatar(machine.state());
         if let Some(core) = self.core.upgrade() {
             if status || ended.is_some() {
                 core.notify("talk_ai_status", self.runtime.status());
@@ -852,19 +834,6 @@ impl Worker {
             }
         }
         ended.is_some()
-    }
-
-    /// Keeps `ASTAROT/Proxy` with the session: true while it is open, false once it is not.
-    fn sync_avatar(&self, state: State) {
-        let Some(core) = self.core.upgrade() else { return };
-        let wanted = self.avatar && state.open() && state != State::Connecting;
-        if wanted && !self.runtime.avatar_on.load(Ordering::SeqCst) {
-            // Marked on before it goes, so that a stop meanwhile sends false after it.
-            self.runtime.avatar_on.store(true, Ordering::SeqCst);
-            core.send_proxy_avatar(true);
-        } else if !wanted && self.runtime.avatar_on.swap(false, Ordering::SeqCst) {
-            core.send_proxy_avatar(false);
-        }
     }
 
     /// Gives an answer to speech: into the virtual microphone, in the user's voice.
@@ -899,11 +868,6 @@ impl Worker {
         }
         if let Some(mic) = self.mic.take() {
             mic.stop();
-        }
-        if self.runtime.avatar_on.swap(false, Ordering::SeqCst)
-            && let Some(core) = self.core.upgrade()
-        {
-            core.send_proxy_avatar(false);
         }
     }
 }
@@ -940,7 +904,6 @@ mod tests {
         assert_eq!(current["resume_seconds"], 20);
         assert_eq!(current["auto_stop_minutes"], 60);
         assert_eq!(current["chatbox"], false);
-        assert_eq!(current["avatar_parameter"], true, "the avatar's badge is on unless the user turns it off");
         let changed = options(&json!({ "auto_stop_minutes": 0, "quiet_greeting": true }), &current, false).unwrap();
         assert_eq!((changed["auto_stop_minutes"].clone(), changed["quiet_greeting"].clone(), changed["per_minute"].clone()), (json!(0), json!(true), json!(6)));
         for bad in [json!({ "per_minute": 0 }), json!({ "resume_seconds": 301 }), json!({ "chatbox": "yes" }), json!({ "unknown": 1 }), json!([])] {

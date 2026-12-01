@@ -565,8 +565,9 @@ fn saved_phrases() -> Check {
 
 /// The avatar link's parameters (#382, `AVATAR_PARAMETERS.names`): what each part is called in the
 /// avatar, below `/avatar/parameters/`, by default. The two languages are prefixes: a language's
-/// toggle is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`).
-pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 8] = [
+/// toggle is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`). `proxy` is the badge
+/// of the talk AI's proxy conversation (#1566), true while it answers for the user.
+pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
     ("speaking", "ASTAROT/Speaking"),
     ("translating", "ASTAROT/Translating"),
     ("rvc", "ASTAROT/RVC"),
@@ -575,12 +576,14 @@ pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 8] = [
     ("toggle_captions", "ASTAROT/Toggle/Captions"),
     ("your_language", "ASTAROT/Lang/Mine"),
     ("target_language", "ASTAROT/Lang/Theirs"),
+    ("proxy", "ASTAROT/Proxy"),
 ];
 
-/// The avatar link's parts: what it sends of the app's state and whether the avatar's toggles work
-/// the app. The link itself is the experimental feature `avatar_parameters`
+/// The avatar link's parts: what it sends of the app's state, whether the avatar's toggles work
+/// the app, and whether it shows the proxy conversation's badge (#1566, on by default as decided in
+/// PR #1649, ★2 (a)). The link itself is the experimental feature `avatar_parameters`
 /// (`EXPERIMENTAL_FEATURES`).
-const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 2] = [("state", true), ("controls", true)];
+const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 3] = [("state", true), ("controls", true), ("proxy", true)];
 
 /// The longest avatar parameter name, in characters.
 pub const AVATAR_PARAMETER_MAX_CHARS: usize = 64;
@@ -604,7 +607,7 @@ fn avatar_parameters_default() -> Value {
     Value::Object(value)
 }
 
-/// `AVATAR_PARAMETERS` (#382): `{state, controls, names: {part: name}}`. A request
+/// `AVATAR_PARAMETERS` (#382): `{state, controls, proxy, names: {part: name}}`. A request
 /// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
 /// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
 /// A saved file keeps what it can read.

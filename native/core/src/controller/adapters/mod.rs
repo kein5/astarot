@@ -193,8 +193,6 @@ pub(crate) struct Adapters {
     websocket: Mutex<Option<Arc<astarot_adapters::websocket::WebSocketServer>>>,
     obs: Mutex<Option<ObsSlot>>,
     startup: Mutex<StartupNotices>,
-    /// How many times VRChat said an avatar loaded ([`Adapters::avatar_changes`]).
-    avatar_changes: std::sync::atomic::AtomicU64,
     /// The avatar link's ear (#382), set once the core has made it.
     avatar: RwLock<Option<AvatarHook>>,
 }
@@ -239,7 +237,6 @@ impl Adapters {
             websocket: Mutex::new(None),
             obs: Mutex::new(None),
             startup: Mutex::new(StartupNotices::default()),
-            avatar_changes: std::sync::atomic::AtomicU64::new(0),
             avatar: RwLock::new(None),
         })
     }
@@ -255,12 +252,6 @@ impl Adapters {
 
     fn osc(&self) -> Option<Arc<dyn Osc>> {
         self.osc.lock().unwrap().clone()
-    }
-
-    /// How many times VRChat said an avatar loaded (`/avatar/change`): a parameter the app holds is
-    /// sent again then, as the new avatar starts from its defaults (#1566).
-    pub(crate) fn avatar_changes(&self) -> u64 {
-        self.avatar_changes.load(Ordering::SeqCst)
     }
 
     /// Lets the avatar link hear VRChat's avatar parameters and avatar changes (#382).

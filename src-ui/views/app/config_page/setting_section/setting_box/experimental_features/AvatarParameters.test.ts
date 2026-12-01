@@ -40,15 +40,19 @@ test("each part has its switch and, while it is on, the names of its parameters"
     const s = await setup({ state: false });
     assert.deepEqual(switches(s.tree).map(node => [node.props.setting_id, node.props.variable.data, node.props.label, node.props.desc]), [
         ["experimental_features.avatar_parameters.state", false, `${KEY}.state.label`, `${KEY}.state.desc`],
-        ["experimental_features.avatar_parameters.controls", true, `${KEY}.controls.label`, `${KEY}.controls.desc`]]);
+        ["experimental_features.avatar_parameters.controls", true, `${KEY}.controls.label`, `${KEY}.controls.desc`],
+        // #1566: the proxy conversation's badge, on by default (PR #1649, ★1 (b), ★2 (a)).
+        ["experimental_features.avatar_parameters.proxy", true, `${KEY}.proxy.label`, `${KEY}.proxy.desc`]]);
     assert.deepEqual(s.names.map(node => node.props.part),
-        ["toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"], "a part that is off hides its names");
+        ["toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language", "proxy"], "a part that is off hides its names");
     switches(s.tree)[0].props.toggleFunction();
     assert.deepEqual(s.sets, [{ state: true }], "a switch names only itself");
     s.runtime.unmount();
     const all = await setup({});
     assert.deepEqual(all.names.map(node => node.props.part), ["speaking", "translating", "rvc",
-        "toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language"], "the state's names, speaking among them");
+        "toggle_translation", "toggle_tts", "toggle_captions", "your_language", "target_language", "proxy"], "the state's names, speaking among them");
+    switches(all.tree)[2].props.toggleFunction();
+    assert.deepEqual(all.sets, [{ proxy: false }], "the badge's switch names only itself");
     all.runtime.unmount();
 });
 

@@ -5,6 +5,10 @@
 //!
 //! - State (`state`): `speaking` is true while text to speech is heard; `translating` follows the
 //!   translation switch; `rvc` is true while the voice changer runs.
+//! - The proxy's badge (`proxy`, #1566): true while the talk AI's proxy conversation answers for
+//!   the user ([`Core::talk_proxy_active`]), so that an avatar made to show it tells the people
+//!   around that an AI answers. On by default (PR #1649, ★2 (a)); a proxy session works the same
+//!   without it.
 //! - Controls (`controls`): a toggle of the avatar's menu (a bool, int or float parameter) sets the
 //!   translation, text to speech or single-line captions switch to its value, on or off, or, when
 //!   it turns on, picks the language of the user or of the other person (the name's prefix, `/`
@@ -43,6 +47,8 @@ pub struct LinkSettings {
     pub enabled: bool,
     pub state: bool,
     pub controls: bool,
+    /// The proxy conversation's badge (#1566).
+    pub proxy: bool,
     /// Each part's parameter name; an empty one sends and hears nothing.
     pub names: HashMap<&'static str, String>,
 }
@@ -63,7 +69,7 @@ impl LinkSettings {
             })
             .collect();
         let enabled = features.get(FEATURE_ID).and_then(Value::as_bool) == Some(true);
-        Self { enabled, state: switch("state", true), controls: switch("controls", true), names }
+        Self { enabled, state: switch("state", true), controls: switch("controls", true), proxy: switch("proxy", true), names }
     }
 
     fn name(&self, part: &str) -> Option<&str> {
@@ -78,6 +84,8 @@ pub struct Observed {
     pub speaking: bool,
     pub translating: bool,
     pub rvc: bool,
+    /// A proxy session of the talk AI answers for the user (#1566).
+    pub proxy: bool,
 }
 
 /// The values the avatar should have now, by parameter name.
@@ -95,6 +103,9 @@ pub fn desired(settings: &LinkSettings, observed: Observed) -> Vec<(String, OscA
         put("speaking", OscArg::Bool(observed.speaking));
         put("translating", OscArg::Bool(observed.translating));
         put("rvc", OscArg::Bool(observed.rvc));
+    }
+    if settings.proxy {
+        put("proxy", OscArg::Bool(observed.proxy));
     }
     values
 }
@@ -259,6 +270,7 @@ impl Core {
         let Some(adapters) = self.adapters() else { return };
         let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = self.config().read(keys::ENABLE_TRANSLATION);
+        let proxy = self.talk_proxy_active();
         let mut state = self.avatar.state();
         if !active {
             state.audible = false;
@@ -268,7 +280,7 @@ impl Core {
         if !settings.enabled || !settings.controls {
             state.heard.clear();
         }
-        let observed = Observed { speaking: active && state.audible, translating, rvc };
+        let observed = Observed { speaking: active && state.audible, translating, rvc, proxy };
         let wanted = desired(&settings, observed);
         for (name, value) in plan(&state.sent, &wanted) {
             if adapters.send_avatar_parameter(&name, value.clone()) {
@@ -361,8 +373,9 @@ mod tests {
     #[test]
     fn the_settings_read_their_defaults_and_names() {
         let settings = LinkSettings::read(&json!({}), &json!({}));
-        assert!(!settings.enabled && settings.state && settings.controls);
+        assert!(!settings.enabled && settings.state && settings.controls && settings.proxy, "the parts start on");
         assert_eq!(settings.names["speaking"], "ASTAROT/Speaking");
+        assert_eq!(settings.names["proxy"], "ASTAROT/Proxy");
         assert!(!LinkSettings::read(&json!({}), &json!({ "avatar_parameters": "yes" })).enabled, "only a true turns it on");
         let renamed = with(json!({ "names": { "speaking": "Talking", "rvc": "" } }));
         assert_eq!(renamed.name("speaking"), Some("Talking"));
@@ -371,16 +384,22 @@ mod tests {
 
     #[test]
     fn the_avatar_gets_what_the_switches_and_names_ask_for() {
-        let seen = Observed { speaking: true, translating: true, rvc: false };
+        let seen = Observed { speaking: true, translating: true, rvc: false, proxy: true };
         assert_eq!(desired(&LinkSettings::read(&json!({}), &json!({})), seen), Vec::new(), "off by default");
         assert_eq!(desired(&on(), seen), vec![
             ("ASTAROT/Speaking".to_string(), OscArg::Bool(true)),
             ("ASTAROT/Translating".to_string(), OscArg::Bool(true)),
             ("ASTAROT/RVC".to_string(), OscArg::Bool(false)),
+            ("ASTAROT/Proxy".to_string(), OscArg::Bool(true)),
         ]);
-        let renamed = with(json!({ "names": { "speaking": "", "rvc": "" } }));
-        assert_eq!(desired(&renamed, seen), vec![("ASTAROT/Translating".to_string(), OscArg::Bool(true))]);
-        assert_eq!(desired(&with(json!({ "state": false })), seen), Vec::new(), "the state turned off");
+        let renamed = with(json!({ "names": { "speaking": "", "rvc": "", "proxy": "Badge/AI" } }));
+        assert_eq!(desired(&renamed, seen), vec![
+            ("ASTAROT/Translating".to_string(), OscArg::Bool(true)),
+            ("Badge/AI".to_string(), OscArg::Bool(true)),
+        ]);
+        let proxy = ("ASTAROT/Proxy".to_string(), OscArg::Bool(false));
+        assert_eq!(desired(&with(json!({ "state": false })), Observed::default()), vec![proxy], "the state turned off");
+        assert_eq!(desired(&with(json!({ "state": false, "proxy": false })), seen), Vec::new(), "the badge turned off too");
     }
 
     #[test]

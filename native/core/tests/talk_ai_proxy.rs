@@ -328,7 +328,8 @@ fn turning_the_feature_off_ends_the_open_session() {
     ui.stop();
 }
 
-/// The avatar parameter `ASTAROT/Proxy` the OSC link sent to `socket` within `wait`, if any.
+/// The avatar parameter `ASTAROT/Proxy` the OSC link sent to `socket` within `wait`, if any. The
+/// link's other parameters are passed over.
 fn proxy_parameter(socket: &std::net::UdpSocket, wait: Duration) -> Option<bool> {
     use astarot_adapters::osc::{OscArg, decode_packet};
     socket.set_read_timeout(Some(wait)).unwrap();
@@ -343,8 +344,10 @@ fn proxy_parameter(socket: &std::net::UdpSocket, wait: Duration) -> Option<bool>
     }
 }
 
+/// #1566, decided in PR #1649 (★1 (b), ★2 (a)): the badge is a part of the avatar link (#382), with
+/// its own switch, on by default, and its own name. It goes only while the link is on.
 #[test]
-fn the_avatar_shows_the_proxy_while_it_is_on() {
+fn the_avatar_link_shows_the_proxy_while_it_answers() {
     let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
     let asr = FakeAsr::start();
     asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
@@ -377,6 +380,8 @@ fn the_avatar_shows_the_proxy_while_it_is_on() {
     setup.services.adapters.osc = open_osc;
     let ui = Ui::with(setup);
     ui.ready();
+    // Receiving is set up on its own thread at start-up; it says so when it is done.
+    ui.wait_endpoint(0, "/run/enable_osc_query");
     ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
     let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
     ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
@@ -384,19 +389,27 @@ fn the_avatar_shows_the_proxy_while_it_is_on() {
     eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
     let consent = || json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
     let status = || ui.ok("/get/data/talk_ai_status", None);
+    assert_eq!(ui.ok("/get/data/avatar_parameters", None)["proxy"], true, "the badge's switch starts on");
 
+    // The avatar link is off (its default): nothing goes, and the proxy works the same.
     ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(1000)), None, "nothing while the link is off");
+
+    // The link turned on while the proxy answers for the user: the badge shows.
+    ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": true })));
     assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(true), "the badge shows while the proxy is on");
     // A new avatar starts from its defaults: the badge goes again.
     opened.last().vrchat_sends("/avatar/change", Vec::new());
     assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(true), "sent again after the avatar changed");
     ui.ok("/set/disable/talk_ai_proxy", None);
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(false), "cleared once when it ends");
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(false), "cleared when it ends");
     eventually("the session ends", || status()["phase"] == "idle");
     assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(500)), None, "cleared only once");
 
-    // With the option off, nothing is sent; the proxy works the same.
-    ui.ok("/set/data/talk_ai_proxy_options", Some(json!({ "avatar_parameter": false })));
+    // The badge's switch off: what it had sent is reset once, and a session sends nothing.
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "proxy": false })));
+    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(false), "the part's reset");
     ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
     eventually("the proxy listens", || status()["proxy_state"] == "listening");
     assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(1500)), None);

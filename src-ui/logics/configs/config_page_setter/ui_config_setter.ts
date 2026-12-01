@@ -1686,12 +1686,11 @@ export const SETTINGS_ARRAY = [
     { Category: "TalkAi", Base_Name: "TalkAiProxyModel", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_model" },
     // An OpenAI-compatible server on the PC or in the LAN (Ollama's by default).
     { Category: "TalkAi", Base_Name: "TalkAiProxyLocalUrl", default_value: "http://127.0.0.1:11434/v1", ui_template_id: "input", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_local_url" },
-    // The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox and
-    // the avatar's badge (#1566).
+    // The return after a step-in, the budget, the unattended limit, the quiet greeting and the chatbox.
     {
         Category: "TalkAi",
         Base_Name: "TalkAiProxyOptions",
-        default_value: { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false, avatar_parameter: true },
+        default_value: { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false },
         ui_template_id: "object",
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_proxy_options",
