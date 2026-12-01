@@ -34,25 +34,20 @@ export interface EntryWithSaveButtonProps {
 // Saved from the config page top bar; Enter saves this one field. With it saves by itself.
 export const EntryWithSaveButton = (props: EntryWithSaveButtonProps) => {
     const errorId = useId();
+    // _Entry calls neither this nor onEnterPressed while a save waits: it is read-only then.
     const onChangeFunction = (e: ChangeEvent<HTMLInputElement>) => {
-        if (props.state === "pending") return;
         props.onChangeFunction?.(e.target.value);
     };
     const saveFunction = () => {
         props.saveFunction();
     };
     const is_disabled = props.state === "pending";
-
-    const handleEnterPressed = () => {
-        if (is_disabled) return;
-        saveFunction();
-    };
     const error = props.error || null;
     const describedBy = [props["aria-describedby"], error ? errorId : null].filter(Boolean).join(" ") || undefined;
 
     const field = (
         <div className={styles.container}>
-            <_Entry label={props.label} width={props.width} type={props.type} min={props.min} max={props.max} step={props.step} onChange={onChangeFunction} onEnterPressed={handleEnterPressed} ui_variable={props.variable} readOnly={is_disabled} aria-busy={is_disabled} aria-disabled={is_disabled} aria-describedby={describedBy}
+            <_Entry label={props.label} width={props.width} type={props.type} min={props.min} max={props.max} step={props.step} onChange={onChangeFunction} onEnterPressed={saveFunction} ui_variable={props.variable} readOnly={is_disabled} aria-busy={is_disabled} aria-disabled={is_disabled} aria-describedby={describedBy}
                 aria-invalid={error ? true : undefined}
                 onBlur={(event: FocusEvent<HTMLInputElement>) => { if (is_disabled) return; if (props.leaveFunction) props.leaveFunction(event); else props.saveFunction(); }}
                 onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape") props.onRevert?.(); }} />

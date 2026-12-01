@@ -178,7 +178,7 @@ python tools/dev.py check --scope integration
 | Scope | What it covers |
 | --- | --- |
 | `tooling` | Tests `tests/devtools` with the standard library's unittest. This includes the [check of the bilingual documents](#checking-bilingual-documents) (`tools/bilingual_docs.py`) |
-| `node` | Runs the `.test.js` / `.test.mjs` / `.test.ts` files under `src-ui` and the tests of `tools/i18n_gate` and `tools/writing_gate` with Vitest (`vitest.config.js`). Starts the Vitest in `node_modules` directly with Node and fetches nothing. If Vitest is not installed, it points to `setup --scope ui` and stops. Then runs the [UI text check](#checking-ui-text-and-translations) (`tools/i18n_gate/check.mjs`) and the [prose check](#checking-prose-docswriting) (`tools/writing_gate/check.mjs`) |
+| `node` | Runs the `.test.js` / `.test.mjs` / `.test.ts` files under `src-ui`, Segal's tests (`packages/segal/src`) and the tests of `tools/i18n_gate` and `tools/writing_gate` with Vitest (`vitest.config.js`). Starts the Vitest in `node_modules` directly with Node and fetches nothing. If Vitest is not installed, it points to `setup --scope ui` and stops. Then runs the [UI text check](#checking-ui-text-and-translations) (`tools/i18n_gate/check.mjs`) and the [prose check](#checking-prose-docswriting) (`tools/writing_gate/check.mjs`) |
 | `lint` | Checks `LINT_PATHS` in `tools/dev.py` (`tests/voice`, `tests/devtools` and the audio, distribution and development tools) with Ruff. No automatic fixes. The voice CI runs the same scope |
 | `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the two standalone tests in `tests/platform` |
 | `ui` | The UI tests (Vitest), the lint and formatting checks of [Biome](#ui-lint-and-formatting-biome), type checking (`npm run typecheck`), `npm run vite-build` and the build of the component catalog (`npm run build:catalog`, into `build/storybook/`). No browser interaction |
@@ -259,7 +259,8 @@ Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to 
 
 - Write new logic and views in TypeScript (`.ts`, or `.tsx` for files with JSX). Write styles with vanilla-extract (`.css.ts`). Do not use SCSS.
 - Type checking is `npm run typecheck`. `check --scope ui` runs it too, and so does CI. TypeScript files are checked with `strict`. JavaScript files are not checked; their types are only inferred when they are read.
-- Type checking runs with two configurations: `tsconfig.json` for the app's source, and `tsconfig.test.json` for the tests (`*.test.ts`) and the test infrastructure (`src-ui/logics/test/`). The tests and the infrastructure run in Node, so only `tsconfig.test.json` reads the Node types (`@types/node`). If the app's source uses a Node API by accident, the `tsconfig.json` check stops it.
+- Type checking runs with two configurations: `tsconfig.json` for the app's source, and `tsconfig.test.json` for the tests (`*.test.ts`) and the test infrastructure (`src-ui/logics/test/`). The tests and the infrastructure run in Node, so only `tsconfig.test.json` reads the Node types (`@types/node`). If the app's source uses a Node API by accident, the `tsconfig.json` check stops it. Segal's sources are also checked with their own configuration (`packages/segal/tsconfig.json`), which has none of the app's path aliases; Segal's tests are checked with the app's tests in `tsconfig.test.json`.
+- The UI's kit, Segal, is the npm package `astarot-segal` in `packages/segal/` (#689), a workspace of the root `package.json`. The screens import it by that name (`astarot-segal`, `astarot-segal/theme` and `astarot-segal/styles`), not by a path. Segal's sources import only their own files and the packages its `package.json` names (`packages/segal/src/kit.test.ts` checks this). Its `README.md` says what a page needs to use it.
 - Do not use `any`, `as unknown as`, `@ts-ignore` or `@ts-expect-error`. Take values from the backend as `unknown` and narrow them. Keep the existing runtime shape checks as well. `test_typescript_strictness.py` in `check --scope tooling` counts these.
 - The order of the move and what remains are in [the TypeScript migration plan](typescript-migration.md).
 - Keep TypeScript source in a form that becomes JavaScript by erasing the types alone (a form that also runs as it is under Node's type stripping). Use only erasable syntax (no `enum`, `namespace` or constructor parameter properties), write type-only imports as `import type`, and write relative imports with the extension, as in `./name.ts`. `erasableSyntaxOnly`, `verbatimModuleSyntax` and `allowImportingTsExtensions` in `tsconfig.json` check this.
@@ -284,11 +285,14 @@ npm run test:watch       # watch for changes and rerun
 npm run test:coverage    # coverage (HTML and json-summary in build/coverage/ui)
 ```
 
-- Coverage counts the source in `src-ui` minus the files that no unit test is for (`coverage.exclude` in `vitest.config.js`). Mutation testing leaves the same files out (`mutator.config.mjs`); when you add a file to one list, add it to the other.
+- Coverage counts the source in `src-ui` and `packages/segal/src` minus the files that no unit test is for (`coverage.exclude` in `vitest.config.js`). Mutation testing leaves the same files out (`mutator.config.mjs`); when you add a file to one list, add it to the other.
   - The tests, the test infrastructure (`src-ui/logics/test/`), the test data (`src-ui/logics/_test_data.ts`) and type declarations.
   - Styles (`.css.ts`), and the style functions that only `.css.ts` files call (`src-ui/views/common_css/mixins.ts`). They run once, in the build; the tests read the class names.
   - Pages that are looked at, not tested: the component catalog (`src-ui/views/kit_catalog/`, Storybook's stories) and the kit's sample page (`src-ui/views/kit_lab/`, for `kit-lab.html`, which opens on the development server only).
   - Icon components that take no decision: a fixed SVG drawing that passes its props on, like the `.svg` images (`src-ui/views/vr/VrLauncherIcons.tsx`). A component that decides what it draws is counted, such as `VrHandIcon.tsx`, which mirrors the right hand.
+- A branch that the app never takes is left out with a `/* v8 ignore next -- <why> */` comment just above the statement, with the reason in the comment (decided 2026-11-30). This is for two kinds only: a check that a type from outside the UI asks for (a ref or `querySelector` that may be `null`) where the element is always there, and a branch that only React's StrictMode reaches in development. A defence that the UI's own types allow is not left out: make the type match the values and remove it. Search for `v8 ignore` to review them.
+  - For an `if` whose body runs but whose missing `else` never happens, write `/* v8 ignore else -- <why> */` above it instead: only the missing `else` is left out, and the body stays counted.
+  - Put the comment before a whole statement, such as an `if` guard. The TypeScript transform (oxc) drops a comment inside an expression, so a comment before a `??` or `?:` arm has no effect.
 - Assertions use `node:assert/strict`. Import `test` and `vi` from `vitest`.
 - Register cleanup with `context.onTestFinished(fn)`. `src-ui/logics/test/vitestSetup.ts` calls the callbacks in the order they were registered, as node:test's `after` does (Vitest's default is the reverse order).
 - Fake clocks use `vi.useFakeTimers({ toFake: [...] })` and `vi.advanceTimersByTime(ms)`. Real time comes back when the test ends. `vi.spyOn` is undone before the next test (`restoreMocks`).
@@ -297,9 +301,9 @@ npm run test:coverage    # coverage (HTML and json-summary in build/coverage/ui)
 - The client that sends to the core (`ipcClient.ts`) is the exception. A module whose test passes none gets a stand-in in which `sendCommand` gives `true` and `requestCommand` ends as `unconfirmed`, since no core answers. A stand-in that gives only some of the functions gets the rest from that one, and `lineOf` is the real one. The test may name the module from any path (`hookHarness.ts`).
 - `import.meta.hot` (Vite's hot module replacement) is one of the stand-ins too. If the test passes it under the name `HOT_DEPENDENCY` (`harnessModules.ts`), the module uses it. If not, it is `undefined`, as in a build. A test that carries state across a replacement passes the same stand-in and loads the module again (`useHotkeys.test.ts`).
 - When you move an existing `.js` file to `.ts`, rewrite every reference in the same commit: the imports in views, the loading in tests, and the paths that Python tests or tools point to.
-- `src-ui/views/app/_index_css/variables.css` is the source of truth for the values of the design tokens. From vanilla-extract, `vars` in `src-ui/views/theme/vars.css.ts` refers to the same variables. When you add a token, write it in both (`vars.test.ts` detects any mismatch).
+- `src-ui/views/app/_index_css/variables.css` is the source of truth for the values of the design tokens. From vanilla-extract, `vars` in `src-ui/views/theme/vars.css.ts` refers to the same variables. It joins two lists of names: Segal's contract (`packages/segal/src/theme.css.ts`), which names exactly the tokens Segal's sources use, and the app's own tokens. When you add a token, write it in `variables.css` and in one of the two lists: Segal's if one of its components uses it, otherwise the app's (`vars.test.ts` detects any mismatch, and Segal's `kit.test.ts` a token in the wrong list).
 - Radix UI is used for behavior and accessibility; the look comes from vanilla-extract. When you add a Radix component, check whether it inserts a `<style>` element at runtime. The CSP allows inserted styles by hash, and `contentSecurityPolicy.test.ts` counts them. Radix's Popover brings react-remove-scroll's `<style>`, which it inserts only when the popover is modal; the app's popovers are never modal, so the test counts that one apart and checks that no popover is made modal.
-- Animation comes from [Motion](https://motion.dev/) (`motion`), through the kit only (#1378): `src-ui/views/kit/motion.ts` imports it, and the screens take their motion from the kit's parts and `useAppear` (`kit.test.ts` stops any other import). It uses `motion/mini`, which runs on the Web Animations API and inserts no `<style>`. Motion's React components are not used yet; `AnimatePresence` with `mode="popLayout"` would insert a `<style>` at runtime, which the CSP test would count. The reduced-motion rule lives in `motion.ts` too: with reduced motion, only opacity changes.
+- Animation comes from [Motion](https://motion.dev/) (`motion`), through the kit only (#1378): `packages/segal/src/motion.ts` imports it, and the screens take their motion from the kit's parts and `useAppear` (Segal's `kit.test.ts` and the app's `src-ui/views/segalUse.test.ts` stop any other import). It uses `motion/mini`, which runs on the Web Animations API and inserts no `<style>`. Motion's React components are not used yet; `AnimatePresence` with `mode="popLayout"` would insert a `<style>` at runtime, which the CSP test would count. The reduced-motion rule lives in `motion.ts` too: with reduced motion, only opacity changes.
 
 ### UI lint and formatting (Biome)
 
@@ -312,7 +316,7 @@ biome format --write <file>    # format
 biome lint --write <file>      # apply only the safe automatic fixes
 ```
 
-- The targets are `.ts` and `.tsx` in `src-ui`, `.ts` in `locales`, `.mjs` in `tools/`, and `.js` and `.mjs` at the root of the repository. `site/` is handled by another tool, so it is not included.
+- The targets are `.ts` and `.tsx` in `src-ui` and `packages/segal/src`, `.ts` in `locales`, `.mjs` in `tools/`, and `.js` and `.mjs` at the root of the repository. `site/` is handled by another tool, so it is not included.
 - Lint uses the recommended rules (`preset: "recommended"`). The rules that had violations when Biome was introduced are set to warnings (`warn`) in `biome.json` and do not stop `check`. The rules that had none stay errors, so a new violation stops it.
 - The Playwright domain rules (`domains.playwright`) are turned off. Biome turns them on automatically when it sees the `@playwright/test` dependency, but the Playwright tests (`tests/integration/`) are outside the targets, and inside the targets those rules wrongly flag functions named `describe`.
 - For now, formatting applies only to the files in `formatter.includes` (the configuration files at the root of the repository and `.mjs` in `tools/`). `src-ui` and `locales` are not formatted.
@@ -352,7 +356,7 @@ npm run test:mutation -- --reporter agent > build/mutants.json         # list of
 npx mutator accept <key> --reason "<why it was judged equivalent>"     # record an equivalent mutant
 ```
 
-The targets are listed in `mutator.config.mjs`: `.ts` and `.tsx` in `src-ui/logics` and `src-ui/views`, excluding the files that coverage leaves out (`coverage.exclude` in `vitest.config.js`, listed under "UI tests (Vitest)"). mutator inserts mutations during Vite's transform. Besides the source that the tests import, the hooks, bridges and components loaded through `loadModule` (`hookHarness.ts`) or `loadBridgeRoutes` (`bridgeHarness.ts`) also go through Vite, so they can be targets too. Mutations in source that no test runs count as NoCoverage and are included in the score.
+The targets are listed in `mutator.config.mjs`: `.ts` and `.tsx` in `src-ui/logics`, `src-ui/views` and `packages/segal/src`, excluding the files that coverage leaves out (`coverage.exclude` in `vitest.config.js`, listed under "UI tests (Vitest)"). mutator inserts mutations during Vite's transform. Besides the source that the tests import, the hooks, bridges and components loaded through `loadModule` (`hookHarness.ts`) or `loadBridgeRoutes` (`bridgeHarness.ts`) also go through Vite, so they can be targets too. Mutations in source that no test runs count as NoCoverage and are included in the score.
 
 How to read the results:
 
@@ -428,7 +432,7 @@ mise run mutation:changed -- --ui-only                    # the UI only (--rust-
 
 Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the following (2026-11-23, decision in PR #975). Mutation testing does not run in CI.
 
-- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description. If you do not run it, write why (the pull-request skill).
+- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description. If you do not run it, write why (the pull-request skill).
 - Before a stable release, run the whole UI side and all of the main Rust crates (the list below) (the release skill). Do not run it for betas.
   - UI: `npm run test:mutation -- --full-dry-run --reporter text --reporter json`. Every result goes to `.mutator/report/mutation.json`. Locally (Linux, 16 in parallel) it took from 40 minutes to two and a half hours (depending on the load on the machine). The run is long, so run it detached from the terminal.
   - Rust: run the whole list of main crates at each milestone (2026-11-23, decision in PR #982). The list is the pure logic, independent of time and waiting, that #871 and `native/translation/.cargo/mutants.toml` have targeted. To change the list, edit this table.
@@ -808,7 +812,7 @@ python tools/dev.py check --scope integration
 | スコープ | 内容 |
 | --- | --- |
 | `tooling` | 標準ライブラリのunittestで `tests/devtools` を検証。[2か国語の文書の検査](#2か国語の文書の検査)（`tools/bilingual_docs.py`）もここに含まれる |
-| `node` | `src-ui` 以下の `.test.js` / `.test.mjs` / `.test.ts` と `tools/i18n_gate`、`tools/writing_gate` の試験を Vitest で実行（`vitest.config.js`）。`node_modules` の Vitest を Node で直接起動し、取得はしない。未導入なら `setup --scope ui` を案内して止まる。続けて[文言の検査](#uiの文言と翻訳の検査)（`tools/i18n_gate/check.mjs`）と[文章の検査](#文章の検査docswriting)（`tools/writing_gate/check.mjs`）を実行する |
+| `node` | `src-ui` 以下の `.test.js` / `.test.mjs` / `.test.ts`、Segalの試験（`packages/segal/src`）、`tools/i18n_gate`、`tools/writing_gate` の試験を Vitest で実行（`vitest.config.js`）。`node_modules` の Vitest を Node で直接起動し、取得はしない。未導入なら `setup --scope ui` を案内して止まる。続けて[文言の検査](#uiの文言と翻訳の検査)（`tools/i18n_gate/check.mjs`）と[文章の検査](#文章の検査docswriting)（`tools/writing_gate/check.mjs`）を実行する |
 | `lint` | `tools/dev.py` の `LINT_PATHS`（`tests/voice`、`tests/devtools`、音声・配布・開発の道具）をRuffで検査。自動修正なし。voice CIも同じスコープを実行する |
 | `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform`にある単体の試験2件 |
 | `ui` | UIの試験（Vitest）、[Biome](#uiのlintと整形biome)のlintと整形の検査、型チェック（`npm run typecheck`）、`npm run vite-build`、部品のカタログのビルド（`npm run build:catalog`、`build/storybook/` へ）。ブラウザの操作は含まない |
@@ -889,7 +893,8 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 
 - 新しく書くロジックとビューはTypeScript（`.ts`、JSXを含むものは `.tsx`）で書きます。スタイルはvanilla-extract（`.css.ts`）で書きます。SCSSは使いません。
 - 型チェックは `npm run typecheck` です。`check --scope ui` も実行し、CIでも動きます。TypeScriptのファイルは `strict` で検査します。JavaScriptのファイルは検査せず、型を推論して読むだけです。
-- 型チェックは2つの設定で走ります。アプリのソースは `tsconfig.json`、試験（`*.test.ts`）と試験の基盤（`src-ui/logics/test/`）は `tsconfig.test.json` です。試験と基盤はNodeで動くので、`tsconfig.test.json` だけがNodeの型（`@types/node`）を読みます。アプリのソースがNodeのAPIをうっかり使うと、`tsconfig.json` の検査で止まります。
+- 型チェックは2つの設定で走ります。アプリのソースは `tsconfig.json`、試験（`*.test.ts`）と試験の基盤（`src-ui/logics/test/`）は `tsconfig.test.json` です。試験と基盤はNodeで動くので、`tsconfig.test.json` だけがNodeの型（`@types/node`）を読みます。アプリのソースがNodeのAPIをうっかり使うと、`tsconfig.json` の検査で止まります。Segalのソースは、アプリのパスの別名を持たない専用の設定（`packages/segal/tsconfig.json`）でも検査します。Segalの試験は、アプリの試験と一緒に `tsconfig.test.json` で検査します。
+- UIのキットのSegalは、`packages/segal/` にあるnpmのパッケージ `astarot-segal` です（#689）。ルートの `package.json` のワークスペースです。画面はパスではなく、この名前（`astarot-segal`、`astarot-segal/theme`、`astarot-segal/styles`）でimportします。Segalのソースがimportするのは、自分のファイルと、Segalの `package.json` に書いたパッケージだけです（`packages/segal/src/kit.test.ts` が確かめます）。使うページに要るものは、Segalの `README.md` にあります。
 - `any`、`as unknown as`、`@ts-ignore`、`@ts-expect-error` は使いません。バックエンドから届く値は `unknown` として受けて絞り込みます。既存の実行時の形の検査も残します。`check --scope tooling` の `test_typescript_strictness.py` がこれらを数えます。
 - 移す順序と残りの範囲は [TypeScript 移行計画](typescript-migration.md) にあります。
 - TypeScriptのソースは、型を消すだけでJavaScriptになる形にそろえます（Nodeの型の除去でもそのまま動く形です）。消去できる構文だけを使い（`enum`、`namespace`、コンストラクター引数のプロパティは使いません）、型だけのimportは `import type` にし、相対importは `./name.ts` のように拡張子まで書きます。`tsconfig.json` の `erasableSyntaxOnly`、`verbatimModuleSyntax`、`allowImportingTsExtensions` がこれを確かめます。
@@ -914,11 +919,14 @@ npm run test:watch       # 変更を監視して実行する
 npm run test:coverage    # カバレッジ（build/coverage/ui に HTML と json-summary）
 ```
 
-- カバレッジが数えるのは、`src-ui` のソースから、単体の試験の対象でないファイルを除いたものです（`vitest.config.js` の `coverage.exclude`）。ミューテーションテストも同じファイルを除きます（`mutator.config.mjs`）。片方の一覧にファイルを足すときは、もう片方にも足します。
+- カバレッジが数えるのは、`src-ui` と `packages/segal/src` のソースから、単体の試験の対象でないファイルを除いたものです（`vitest.config.js` の `coverage.exclude`）。ミューテーションテストも同じファイルを除きます（`mutator.config.mjs`）。片方の一覧にファイルを足すときは、もう片方にも足します。
   - 試験、試験の基盤（`src-ui/logics/test/`）、試験用のデータ（`src-ui/logics/_test_data.ts`）、型の宣言。
   - スタイル（`.css.ts`）と、`.css.ts` だけが呼ぶスタイルの関数（`src-ui/views/common_css/mixins.ts`）。ビルドのときに一度だけ動き、試験はクラス名を読みます。
   - 試験でなく目で確かめるページ。部品カタログ（`src-ui/views/kit_catalog/`、Storybook の stories）と、kit の見本のページ（`src-ui/views/kit_lab/`。`kit-lab.html` は開発サーバーでだけ開きます）です。
   - 判断を持たないアイコンの部品。決まった SVG を描き、props を渡すだけのもので、`.svg` の画像と同じ扱いです（`src-ui/views/vr/VrLauncherIcons.tsx`）。描くものを自分で決める部品は数えます。たとえば `VrHandIcon.tsx` は右手を左右反転します。
+- アプリが通らない分岐は、その文のすぐ上に `/* v8 ignore next -- <理由> */` を書いて外し、理由をコメントに書きます（2026-11-30 の決定）。対象は2種類だけです。1つは、UI の外の型が求める確かめで、要素が必ずあるもの（`null` になりうる ref や `querySelector`）です。もう1つは、開発時の React の StrictMode だけが通る分岐です。UI 自身の型が許している防御は外さず、型を値に合わせて消します。見直すときは `v8 ignore` で探します。
+  - 中身は実行されるが、書かれていない `else` に当たる道を通らない `if` には、代わりにその上に `/* v8 ignore else -- <理由> */` を書きます。外れるのは書かれていない `else` だけで、中身は数えたままです。
+  - コメントは `if` の確かめなど、文の全体の前に置きます。TypeScript の変換（oxc）は式の中のコメントを消すので、`??` や `?:` の腕の前に書いても効きません。
 - アサーションは `node:assert/strict` を使います。`test` と `vi` は `vitest` から import します。
 - 後片付けは `context.onTestFinished(fn)` で登録します。`src-ui/logics/test/vitestSetup.ts` が、node:test の `after` と同じく登録した順に呼びます（Vitest の既定は逆順）。
 - 時計の偽装は `vi.useFakeTimers({ toFake: [...] })` と `vi.advanceTimersByTime(ms)` です。テストが終わると実時間に戻ります。`vi.spyOn` は次のテストの前に元に戻ります（`restoreMocks`）。
@@ -927,9 +935,9 @@ npm run test:coverage    # カバレッジ（build/coverage/ui に HTML と json
 - 中核へ送る部品（`ipcClient.ts`）だけは例外です。試験が渡さなかったモジュールには代役が入ります。代役の `sendCommand` は `true` を返し、`requestCommand` は答える中核がないので `unconfirmed` で終わります。関数の一部だけを渡した代役は、残りをこの代役から補います。`lineOf` は本物です。試験はどのパスで渡してもかまいません（`hookHarness.ts`）。
 - `import.meta.hot`（Viteのモジュールの差し替え）も、差し替え品の1つです。試験が `HOT_DEPENDENCY`（`harnessModules.ts`）の名前で渡せば、モジュールはそれを使います。渡さなければ `undefined` で、ビルドしたときと同じです。差し替えをまたいで状態を引き継ぐ試験は、同じ品を渡してモジュールを読み直します（`useHotkeys.test.ts`）。
 - 既存の `.js` を `.ts` に移すときは、同じコミットで参照をすべて書き換えます。ビューのimport、試験の読み込み、Pythonの試験やツールが指すパスが対象です。
-- デザイントークンの値は `src-ui/views/app/_index_css/variables.css` が正本です。vanilla-extractからは `src-ui/views/theme/vars.css.ts` の `vars` で同じ変数を参照します。トークンを足したら両方に書きます（`vars.test.ts` が食い違いを検出します）。
+- デザイントークンの値は `src-ui/views/app/_index_css/variables.css` が正本です。vanilla-extractからは `src-ui/views/theme/vars.css.ts` の `vars` で同じ変数を参照します。`vars` は名前の一覧2つを合わせたものです。1つはSegalの契約（`packages/segal/src/theme.css.ts`）で、Segalのソースが使うトークンをちょうどそのとおりに並べます。もう1つはアプリだけが使うトークンです。トークンを足したら、`variables.css` と、2つの一覧のどちらかに書きます。Segalの部品が使うならSegalの一覧、そうでなければアプリの一覧です（`vars.test.ts` が食い違いを、Segalの `kit.test.ts` が一覧の取り違えを検出します）。
 - Radix UIは振る舞いとアクセシビリティに使い、見た目はvanilla-extractで付けます。Radixの部品を足すときは、実行時に `<style>` 要素を差し込むかどうかを確かめます。CSPは差し込まれるスタイルをハッシュで許可していて、`contentSecurityPolicy.test.ts` がその数を数えています。RadixのPopoverはreact-remove-scrollの `<style>` を連れてきますが、差し込むのはモーダルのときだけです。アプリのポップオーバーはモーダルにしないので、試験はそれを別に数え、モーダルにしたポップオーバーがないことを確かめます。
-- アニメーションは[Motion](https://motion.dev/)（`motion`）で付け、キットを通してだけ使います（#1378）。importするのは `src-ui/views/kit/motion.ts` だけで、画面はキットの部品と `useAppear` から動きを受け取ります（ほかのimportは `kit.test.ts` が止めます）。使うのは `motion/mini` で、Web Animations APIの上で動き、`<style>` を差し込みません。MotionのReactの部品はまだ使っていません。`mode="popLayout"` の `AnimatePresence` は実行時に `<style>` を差し込むので、CSPの試験に数えられます。動きを減らす設定の決まりも `motion.ts` に置いています。動きを減らす設定では、不透明度だけを変えます。
+- アニメーションは[Motion](https://motion.dev/)（`motion`）で付け、キットを通してだけ使います（#1378）。importするのは `packages/segal/src/motion.ts` だけで、画面はキットの部品と `useAppear` から動きを受け取ります（ほかのimportは、Segalの `kit.test.ts` とアプリの `src-ui/views/segalUse.test.ts` が止めます）。使うのは `motion/mini` で、Web Animations APIの上で動き、`<style>` を差し込みません。MotionのReactの部品はまだ使っていません。`mode="popLayout"` の `AnimatePresence` は実行時に `<style>` を差し込むので、CSPの試験に数えられます。動きを減らす設定の決まりも `motion.ts` に置いています。動きを減らす設定では、不透明度だけを変えます。
 
 ### UIのlintと整形（Biome）
 
@@ -942,7 +950,7 @@ biome format --write <ファイル>  # 整形する
 biome lint --write <ファイル>    # 安全な自動修正だけを当てる
 ```
 
-- 対象は `src-ui` の `.ts` と `.tsx`、`locales` の `.ts`、`tools/` の `.mjs`、リポジトリ直下の `.js` と `.mjs` です。`site/` は別の道具で扱うので含めません。
+- 対象は `src-ui` と `packages/segal/src` の `.ts` と `.tsx`、`locales` の `.ts`、`tools/` の `.mjs`、リポジトリ直下の `.js` と `.mjs` です。`site/` は別の道具で扱うので含めません。
 - lintは推奨のルール（`preset: "recommended"`）を使います。導入の時点で違反のあったルールは `biome.json` で警告（`warn`）にしてあり、`check` を止めません。違反のなかったルールはエラーのままなので、新しく増えると止まります。
 - Playwright の領域のルール（`domains.playwright`）は切ってあります。Biome は `@playwright/test` の依存を見て自動で有効にしますが、Playwright の試験（`tests/integration/`）は対象の外で、対象の中では `describe` という名前の関数を誤って指摘するためです。
 - 整形を当てるのは、いまは `formatter.includes` のファイル（リポジトリ直下の設定ファイルと `tools/` の `.mjs`）だけです。`src-ui` と `locales` は整形していません。
@@ -982,7 +990,7 @@ npm run test:mutation -- --reporter agent > build/mutants.json         # 未検�
 npx mutator accept <キー> --reason "<等価と判断した理由>"               # 等価なミュータントを記録する
 ```
 
-対象は `mutator.config.mjs` に書いてあります。`src-ui/logics` と `src-ui/views` の `.ts` と `.tsx` で、カバレッジが除くファイル（`vitest.config.js` の `coverage.exclude`。「UIの試験（Vitest）」に一覧があります）は除きます。mutator は Vite の変換の中で変異を入れます。試験が import するソースに加え、`loadModule`（`hookHarness.ts`）や `loadBridgeRoutes`（`bridgeHarness.ts`）で読むフック、橋渡し、部品も Vite を通るので、対象にできます。どの試験も実行しないソースの変異は NoCoverage として数え、スコアに入れます。
+対象は `mutator.config.mjs` に書いてあります。`src-ui/logics`、`src-ui/views`、`packages/segal/src` の `.ts` と `.tsx` で、カバレッジが除くファイル（`vitest.config.js` の `coverage.exclude`。「UIの試験（Vitest）」に一覧があります）は除きます。mutator は Vite の変換の中で変異を入れます。試験が import するソースに加え、`loadModule`（`hookHarness.ts`）や `loadBridgeRoutes`（`bridgeHarness.ts`）で読むフック、橋渡し、部品も Vite を通るので、対象にできます。どの試験も実行しないソースの変異は NoCoverage として数え、スコアに入れます。
 
 結果の読み方:
 
@@ -1058,7 +1066,7 @@ mise run mutation:changed -- --ui-only                    # 画面だけ（--rus
 
 [Issue #550](https://github.com/kein5/astarot/issues/550) の Phase 3 で、次のように決まりました（2026-11-23、PR #975 の判断）。CIでは回しません。
 
-- **PR**: 画面のロジック（`src-ui/logics`、`src-ui/views`）か、Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、Survived と NoCoverage の件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書きます（pull-requestスキル）。
+- **PR**: 画面のロジック（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）か、Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、Survived と NoCoverage の件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書きます（pull-requestスキル）。
 - **正式版の前**: 画面側の全体と、Rustの主なクレート（下の一覧）の全部を回します（releaseスキル）。ベータでは回しません。
   - 画面: `npm run test:mutation -- --full-dry-run --reporter text --reporter json`。全件の結果は `.mutator/report/mutation.json` に出ます。手元（Linux、並列16）で40分から2時間半かかりました（機材の負荷によります）。長いので、端末から切り離して回します。
   - Rust: 主なクレートの一覧を、節目ごとに全部回します（2026-11-23、PR #982 の判断）。一覧は、#871 と `native/translation/.cargo/mutants.toml` で対象にしてきた、時刻や待ちに頼らない純粋なロジックです。一覧を変えるときは、この表を直します。

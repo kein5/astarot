@@ -56,7 +56,7 @@ import { AdvancedSection } from "../_components/advanced_section/AdvancedSection
 import { TranslationModelReviewDialog } from "../_components/download_models/TranslationModelReviewDialog";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
 import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 import {
     deepl_auth_key_url,
@@ -474,10 +474,8 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
 
     const review = (id: string) => setDownloadReview(id);
 
-    const confirmLicense = () => {
-        // Called from the dialog, which is drawn only while a confirmation waits.
-        if (!confirming) return;
-        const { weight } = confirming;
+    // Called from the dialog, which is drawn only while a confirmation waits, with its weight.
+    const confirmLicense = (weight: WeightTypeStatus) => {
         license_confirmed_weights.add(weight.id);
         setConfirming(null);
         select(weight.id);
@@ -493,7 +491,7 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
                 weight={confirming.weight}
                 action={confirming.action}
                 onCancel={() => setConfirming(null)}
-                onConfirm={confirmLicense}
+                onConfirm={() => confirmLicense(confirming.weight)}
             />
         )}
     </>;

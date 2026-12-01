@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import * as usagePresetsModule from "../../../logics/configs/usagePresets.ts";
 import { readFileSync } from "node:fs";
 import { Children } from "react";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TFunction } from "i18next";
 import { styleOf } from "../../../logics/test/styleSource.ts";
 import { hooks, loadModule, find, findIn, unchecked, draw, treeNode, kitStandIns } from "../../../logics/test/hookHarness.ts";
@@ -13,9 +13,11 @@ import * as captionState from "../../../logics/transcription/realtimeCaptionStat
 import { loadVoiceControls, seedVoice } from "../../../logics/test/voiceControlsHarness.ts";
 import * as featureLabel from "../../../logics/common/featureLabel.ts";
 import * as switchBlocksModule from "../../../logics/main/switchBlocks.ts";
+import { serverWaitAllWords } from "../../../logics/main/serverWait.ts";
 import * as sameLanguage from "../../../logics/main/sameLanguage.ts";
 import * as translatorLabel from "../../../logics/main/translatorLabel.ts";
 import * as translatorPlacement from "./sidebar_section/language_settings/translator_selector_open_button/translator_selector/translatorPlacement.ts";
+import * as rootRem from "../../../logics/common/rootRem.ts";
 
 type BridgeStore = Awaited<ReturnType<typeof loadBridgeStore>>;
 type SwitchModule = typeof import("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx");
@@ -101,6 +103,12 @@ const translate = (t: (key: string, options?: { page?: string }) => string) => u
 
 // The caption sessions the switches read their status from (#1314): none by default.
 const realtimeState: Record<string, unknown> = {};
+// What a switch says while it waits for its server (#1393), with a t that answers the key: the
+// first stage and the usual time, and every line the wait may show.
+const firstWait = "main_page.server_wait.launching\nmain_page.server_wait.usual";
+// The caption sources whose start a press of their switch stopped (useRealtimeASR's cancelStart).
+const cancelledStarts: string[] = [];
+const waitWords = serverWaitAllWords(translate(key => key));
 // voice: the voice domain's fields as the core reported them (seedVoice), and `send`, which gets
 // what the text to speech and voice changer switches send (voiceControlsHarness.ts).
 const loadSwitches = async (b: BridgeStore, voice: { send?: (endpoint: string, data?: unknown) => unknown } & Record<string, unknown> = {},
@@ -116,7 +124,8 @@ const loadSwitches = async (b: BridgeStore, voice: { send?: (endpoint: string, d
     const switches = await loadModule<SwitchModule>(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), b.runtime, {
         "@store": b.stores,
         "@logics_common": { useIsBackendReady: b.stores.useStore_IsBackendReady },
-        "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtimeState }) },
+        "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtimeState,
+            cancelStart: (source: string) => cancelledStarts.push(source) }) },
         "../../../../../logics/transcription/realtimeCaptionState": captionState,
         "../../../../../logics/voice/useVoiceControls.ts": voiceControls.controls,
         "../../../../../logics/common/featureLabel.ts": featureLabel,
@@ -308,6 +317,7 @@ test("main language and log div buttons activate only on fresh Enter or Space pr
         "../../../../../../../logics/main/translatorLabel.ts": translatorLabel,
         "../../../../../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => () => {} },
         "./translatorPlacement.ts": translatorPlacement,
+        "../../../../../../../logics/common/rootRem.ts": rootRem,
         "react-dom": { createPortal: (node: unknown) => node } };
     const cases = [
         ["sidebar_section/language_settings/preset_tab_selector/PresetTabSelector.tsx", "PresetTabSelector", {}],
@@ -457,11 +467,62 @@ test("the caption switches say when their captions start and when they stopped o
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };
     assert.deepEqual(status(), { transcription_send: "realtime.state_starting", transcription_receive: "realtime.switch_failed" });
+    // #1516: Mic input says that its captions listen; Listening is named for it.
     realtimeState.mic = { generation: 1, state: "ready" };
+    realtimeState.speaker = { generation: 2, state: "ready" };
+    assert.deepEqual(status(), { transcription_send: "realtime.state_hearing", transcription_receive: null });
     realtimeState.speaker = { generation: 2, state: "idle" };
-    assert.deepEqual(status(), { transcription_send: null, transcription_receive: null });
+    assert.deepEqual(status(), { transcription_send: "realtime.state_hearing", transcription_receive: null });
     delete realtimeState.mic;
     delete realtimeState.speaker;
+});
+
+// #1393: a switch that waits for the bundled server it started says how far the start has come and
+// how long it usually takes, past that how long a first start may take, and after a long wait that a
+// press stops it. A press during the wait stops the start: text to speech's OFF, and a caption
+// switch's stop of its source, which does not wait behind the start in the core's queue as the
+// switch's own OFF would. A caption switch whose answer waits for no server is not stopped this way.
+test("#1393: a switch waiting for its server says how far the start has come, and a press stops it", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    context.onTestFinished(() => { vi.useRealTimers(); delete realtimeState.mic; delete realtimeState.speaker; cancelledStarts.length = 0; });
+    const b = await loadBridgeStore(), sent: string[] = [];
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
+    b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_send.atomInstance, { data: false, state: "pending" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_receive.atomInstance, { data: false, state: "pending" });
+    realtimeState.mic = { generation: 1, state: "idle", server_stage: "launching" };
+    realtimeState.speaker = { generation: 1, state: "idle", server_stage: null };
+    const s = await loadSwitches(b, { status: { tts_generation: 1, tts_server_starting: true, tts_server_stage: "loading" },
+        ttsPending: { intent: true }, directState: {}, send: (endpoint: string) => sent.push(endpoint) });
+    const rows = () => Object.fromEntries((b.runtime.render(s.MainFunctionSwitch).props.children as TreeNode[]).map(node => [node.props.switch_id, node.props]));
+    const said = () => { const now = rows(); return [now.tts.statusText, now.transcription_send.statusText, now.transcription_receive.statusText]; };
+    assert.deepEqual(said(), ["main_page.server_wait.loading\nmain_page.server_wait.usual", firstWait, null]);
+    // Past the usual time, how long a first start may take; much later, that it takes long.
+    vi.advanceTimersByTime(15_000);
+    realtimeState.mic = { generation: 1, state: "idle", server_stage: "connecting" };
+    assert.deepEqual(said(), ["main_page.server_wait.loading\nmain_page.server_wait.first",
+        "main_page.server_wait.connecting\nmain_page.server_wait.first", null]);
+    vi.advanceTimersByTime(75_000);
+    const long = "main_page.server_wait.long\nmain_page.server_wait.long_action";
+    assert.deepEqual(said(), [long, long, null]);
+    // Its session takes over from the wait: the captions' own state.
+    realtimeState.mic = { generation: 2, state: "starting", server_stage: null };
+    assert.equal(rows().transcription_send.statusText, "realtime.state_starting");
+    realtimeState.mic = { generation: 1, state: "idle", server_stage: "loading" };
+    const now = rows();
+    assert.deepEqual([now.tts.cancellable, now.transcription_send.cancellable, now.transcription_receive.cancellable], [true, true, false]);
+    const before = s.requests.length;
+    for (const id of ["transcription_send", "transcription_receive", "tts"]) switchOf(s.SwitchContainer(now[id])).props.onClick();
+    assert.deepEqual(cancelledStarts, ["mic"]);
+    assert.deepEqual(s.requests.slice(before), [], "the switch's own OFF is not sent, nor anything for Listening");
+    assert.equal(sent.at(-1), "/run/disable_tts");
+    // Listening's own wait is stopped the same way, for its own source.
+    realtimeState.speaker = { generation: 1, state: "idle", server_stage: "launching" };
+    const listening = rows().transcription_receive;
+    assert.equal(listening.cancellable, true);
+    switchOf(s.SwitchContainer(listening)).props.onClick();
+    assert.deepEqual(cancelledStarts, ["mic", "speaker"]);
+    assert.deepEqual(s.requests.slice(before), []);
 });
 
 // #1364: the caption switches keep the room under their name for their state while it is empty,
@@ -477,19 +538,55 @@ test("the caption switches keep the room for their state while it is empty", asy
         const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
         return Object.fromEntries(rows.map(node => [node.props.switch_id, stateLine(inTooltip(s.SwitchContainer({ ...node.props, inRow: true })))]));
     };
-    const none = { translation: null, ocr: null, tts: null, rvc: null };
-    // Every state the caption switches may say, in the order captionSwitchStatus names them.
-    const kept = ["realtime.state_starting", "realtime.switch_failed"];
-    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept }, transcription_receive: { shown: "", kept } });
+    // Text to speech keeps the room of what it says while it waits for its server (#1393).
+    const none = { translation: null, ocr: null, tts: { shown: "", kept: waitWords }, rvc: null };
+    // Every state the caption switches may say, in the order captionSwitchStatus names them, then
+    // what they say while they wait for their server.
+    const kept = ["realtime.state_starting", "realtime.switch_failed", ...waitWords];
+    const micKept = ["realtime.state_starting", "realtime.switch_failed", "realtime.state_hearing", ...waitWords];
+    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "", kept: micKept }, transcription_receive: { shown: "", kept } });
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };
-    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "realtime.state_starting", kept },
+    assert.deepEqual(lines(), { ...none, transcription_send: { shown: "realtime.state_starting", kept: micKept },
         transcription_receive: { shown: "realtime.switch_failed", kept } });
     delete realtimeState.mic;
     delete realtimeState.speaker;
     const css = readFileSync(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.css.ts", import.meta.url), "utf8");
     assert.match(styleOf(css, "switch_status"), /lineHeight: 1\.3,/);
     assert.match(styleOf(css, "label_wrapper"), /columnGap: "0\.8rem",\n\s+rowGap: 0,/);
+});
+
+// #1516: while Mic input's captions listen, a small meter beside its words shows how loud the
+// microphone is, on the threshold meter's scale. Its room at the line's end is kept while it is not
+// there, so the words wrap the same; it is a picture only, the words say that the captions listen.
+test("Mic input shows how loud the microphone is while its captions listen", async () => {
+    const b = await loadBridgeStore();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
+    b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
+    const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {} });
+    const words = (id: string) => {
+        const rows: TreeNode[] = b.runtime.render(s.MainFunctionSwitch).props.children;
+        const row = rows.find(node => node.props.switch_id === id) as TreeNode;
+        return find(inTooltip(s.SwitchContainer({ ...row.props, inRow: true })), node => /\blabel_wrapper\b/.test(String(node.props.className ?? ""))) as TreeNode;
+    };
+    const meter = (id: string) => find(words(id), node => node.props["data-level"] === true);
+    const kept = (id: string) => String(words(id).props.className).includes("has_level");
+    assert.equal(meter("transcription_send"), null);
+    assert.ok(kept("transcription_send"), "the meter's room is kept while it is not there");
+    assert.ok(!kept("transcription_receive"), "Listening has no meter");
+    realtimeState.mic = { generation: 1, state: "ready", level: 1000 };
+    assert.equal(meter("transcription_send"), null, "not while the switch is off");
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_send.atomInstance, { data: true, state: "ok" });
+    const shown = meter("transcription_send") as TreeNode;
+    assert.equal(shown.props["aria-hidden"], "true");
+    assert.deepEqual(shown.props.children.props.style, { "--level": 0.5 });
+    realtimeState.mic = { generation: 1, state: "ready", level: 5000 };
+    assert.deepEqual((meter("transcription_send") as TreeNode).props.children.props.style, { "--level": 1 });
+    realtimeState.mic = { generation: 1, state: "starting", level: 1000 };
+    assert.equal(meter("transcription_send"), null, "only while the captions listen");
+    delete realtimeState.mic;
+    const css = readFileSync(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.css.ts", import.meta.url), "utf8");
+    assert.match(styleOf(css, "switch_level_fill"), /"\(prefers-reduced-motion: reduce\)": \{ transition: "none" \}/);
 });
 
 // #1366: the state line was drawn and not read. It sat among the row's words, which are aria-hidden
@@ -528,7 +625,7 @@ test("#1366: a switch's state line is read as it is shown, with the switch's nam
                 assert.equal(spoken(findIn(row, part => part.props.id === `main_switch_${id}_status`)), words ?? "", what);
                 // In sight under the name in the wide rail where it has words or keeps their room;
                 // in the icon rail its words are the tooltip's.
-                const room = !!words || id.startsWith("transcription_");
+                const room = !!words || id.startsWith("transcription_") || id === "tts";
                 assert.equal(/\bswitch_status\b/.test(line.props.className), room, what);
                 assert.equal(/\bis_compact_mode\b/.test(line.props.className), room && compact, what);
                 if (compact && words) assert.equal(drawn.props.title, words, what);
@@ -538,11 +635,11 @@ test("#1366: a switch's state line is read as it is shown, with the switch's nam
     realtimeState.mic = { generation: 1, state: "starting" };
     realtimeState.speaker = { generation: 1, state: "failed" };
     await check({ status: { tts_generation: 1, tts_server_starting: true }, ttsPending: { intent: true } },
-        { transcription_send: "realtime.state_starting", transcription_receive: "realtime.switch_failed", tts: "voice_ui.tts_server_starting" });
-    // Running or idle: nothing to read, the line stays.
+        { transcription_send: "realtime.state_starting", transcription_receive: "realtime.switch_failed", tts: firstWait });
+    // Running: Mic input says that it hears the microphone (#1516). Idle: nothing to read, the line stays.
     realtimeState.mic = { generation: 1, state: "ready" };
     realtimeState.speaker = { generation: 2, state: "idle" };
-    await check({ status: { tts_generation: 1 } }, {});
+    await check({ status: { tts_generation: 1 } }, { transcription_send: "realtime.state_hearing" });
     // Held off for its setup after its captions stopped on an error: the reason, then the state.
     realtimeState.speaker = { generation: 1, state: "failed" };
     const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {} },
@@ -642,6 +739,9 @@ test("each feature's icon is a named button to its settings, the same while star
     }
     assert.deepEqual(prepared, ["translator", "transcription", "transcription", "ocr", "tts", "rvc"]);
     assert.equal(s.settingsLabel("translator", translate((key: string) => key)), "main_page.feature_settings.translator");
+    // Speech recognition whose models are missing opens the first-run setup (switchBlocks.ts): the
+    // icon says it gets the recommended models, not which settings page it opens.
+    assert.equal(s.settingsLabel("recognition_setup", translate((key: string) => key)), "main_page.feature_settings.recognition_models");
     const labels: unknown[][] = [];
     s.settingsLabel("ocr_models", translate((key: string, options?: { page?: string }) => { labels.push([key, options?.page]); return key; }));
     assert.deepEqual(labels, [["config_page.side_menu_labels.ocr", undefined], ["main_page.feature_settings.open_page", "config_page.side_menu_labels.ocr"]]);
@@ -779,7 +879,7 @@ test("D-19: each row is the label of the kit's switch, named as the row was; its
             assert.equal(words.props["aria-hidden"], undefined);
             assert.equal(findIn(words, part => part.props.className?.includes("switch_label")).props["aria-hidden"], "true");
             if (compact) assert.equal(findIn(words, part => part.props.className?.includes("switch_svg")).props["aria-hidden"], "true");
-            assert.equal(spoken(words), id === "tts" ? `${node.props.switchLabel}:\u00a0voice_ui.tts_server_starting` : "");
+            assert.equal(spoken(words), id === "tts" ? `${node.props.switchLabel}:\u00a0${firstWait}` : "");
             // The kit's switch at the row's end; in the icon rail it is out of sight and still focused.
             assert.equal(slot.props.className, compact ? "visually_hidden" : "switch_slot");
             assert.equal(control.props.disabled, undefined);
@@ -801,7 +901,7 @@ test("D-19: each row is the label of the kit's switch, named as the row was; its
         // the wide rail; in the icon rail they are read, and shown in the tooltip).
         assert.deepEqual([ttsSwitch.props["aria-busy"], ttsSwitch.props["aria-disabled"]], [true, false]);
         const ttsRow = inTooltip(s.SwitchContainer(tts.props));
-        assert.deepEqual(stateLine(ttsRow), { shown: "voice_ui.tts_server_starting" });
+        assert.deepEqual(stateLine(ttsRow), { shown: firstWait, kept: waitWords });
         assert.ok(find(ttsRow, part => part.props.className === "loader"));
         // A press on the row reaches the switch through its label: one press, one request.
         const before = s.requests.length;
@@ -817,7 +917,7 @@ test("D-19: the row keeps its gap, the switch keeps its size, and the icon rail'
     // Long words or a state line cannot narrow the switch.
     assert.match(styleOf(css, "switch_slot"), /flex: "none",/);
     // A greyed-out switch is drawn half as strong by the kit, its ring too: the slot draws the kit's ring at full strength.
-    assert.match(css, /import \{ focusRing \} from "\.\.\/\.\.\/\.\.\/\.\.\/kit\/shared\.css\.ts";/);
+    assert.match(css, /import \{ focusRing \} from "astarot-segal\/styles";/);
     assert.match(styleOf(css, "switch_slot"), /'&:has\(> \[data-slot="switch"\]\[data-disabled\]:focus-visible\)': focusRing,/);
     assert.match(styleOf(css, "switch_container"),
         /\[`&\.\$\{is_compact_mode\}:has\(\[data-slot="switch"\]:focus-visible\)`\]: \{ outline: `\.2rem solid \$\{vars\.primary_200_color\}`, outlineOffset: "-\.3rem" \}/);

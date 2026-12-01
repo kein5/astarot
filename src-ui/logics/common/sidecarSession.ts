@@ -197,7 +197,8 @@ export const createSidecarSessionOwner = ({ store, createCommand, setInterval, c
         // Do not spawn a replacement while an old spawn or kill is unresolved.
         await session.completion;
         const retired = await retireChild(session);
-        if (!isCurrent(session)) return false;
+        // Still the current session: only start() replaces it, and nothing else starts one while
+        // a session exists and this retry runs.
         if (!retired && !session.closed) {
             session.retirement = null;
             session.retrying = false;

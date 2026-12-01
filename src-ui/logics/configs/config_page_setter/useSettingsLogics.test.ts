@@ -120,6 +120,32 @@ test("a key left empty is put back, and only Enter on the empty field deletes it
     assert.equal(deletes, 1, "Enter on the empty field deletes the key");
 });
 
+test("leaving a field saves a changed value as Enter does, and a key typed in a key's field is saved", async context => {
+    const s = await setup(context);
+    s.render();
+    s.render().onChangeFunction("new");
+    const leaving = s.render().leaveFunction?.();
+    assert.deepEqual(s.requests.map(request => request.value), ["new"]);
+    s.requests[0].resolve({ status: 200, result: "new" }); await leaving;
+    let deletes = 0;
+    s.props.variable = "new";
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
+    s.render().onChangeFunction("sk-typed");
+    void s.render().leaveFunction?.();
+    assert.deepEqual([s.requests.map(request => request.value), deletes], [["new", "sk-typed"], 0]);
+});
+
+test("leaving a key's field that was never set sends nothing", async context => {
+    const s = await setup(context);
+    // An unset key is null (initializationFields.ts lets the credentials be unset).
+    s.props.variable = null;
+    s.props.deleteFunction = async () => assert.fail("nothing to delete");
+    s.render();
+    await s.render().leaveFunction?.();
+    assert.equal(s.requests.length, 0);
+    assert.equal(s.render().variable, null);
+});
+
 // A refusal of the field's own save is said under it in its code's words (#1111). The save says so
 // of itself (#1328), so the receive routes raise no notice for it as well.
 test("a field that saves by itself says a coded refusal in that code's words, and its save says the field says it", async context => {
@@ -280,9 +306,9 @@ test("a setting's set and delete send without a write option, and request with o
     assert.deepEqual(kept.waits, ["Kept", "Kept", "Kept", "Kept"]);
 });
 
-test("a store without update or pending functions takes no answers, and the weights' changes stop there", async () => {
-    // Fields that are not functions, given on purpose.
-    const t = await loadTemplates({ Bare: { currentBare: { state: "ok", data: 1 }, updateBare: "update", pendingBare: true },
+test("a store without an update function takes no answers, and the weights' changes stop there", async () => {
+    // An update that is not a function, given on purpose.
+    const t = await loadTemplates({ Bare: { currentBare: { state: "ok", data: 1 }, updateBare: "update", pendingBare: () => {} },
         Weights: { currentWeights: { state: "ok", data: [] }, updateWeights: {} } });
     const settings = t.settings([
         { Category: "Test", Base_Name: "Bare", logics_template_id: "get_set", base_endpoint_name: "bare" },
@@ -316,7 +342,7 @@ test("a list answer becomes id and label pairs, and a transform the logic does n
 test("a switch whose value is not a record of the store reads as off", async () => {
     // A value of the wrong shape, given on purpose: a function that has a data field.
     const odd = Object.assign(() => {}, { data: true });
-    const t = await loadTemplates({ Flag: { currentFlag: odd, updateFlag: () => {} } });
+    const t = await loadTemplates({ Flag: { currentFlag: odd, updateFlag: () => {}, pendingFlag: () => {} } });
     const settings = t.settings([{ Category: "Test", Base_Name: "Flag", logics_template_id: "toggle_enable_disable", base_endpoint_name: "flag" }]);
     run(settings, "toggleFlag");
     assert.deepEqual(t.sent, [["/set/enable/flag"]]);
@@ -329,7 +355,8 @@ test("a switch whose answer is an object is on by its enabled field", async () =
         [{ available: true, enabled: false }, "/set/enable/steamvr_auto_launch"],
         [{ available: false, reason: "steamvr_not_running", enabled: null }, "/set/enable/steamvr_auto_launch"],
     ] as const) {
-        const t = await loadTemplates({ SteamVrAutoLaunch: { currentSteamVrAutoLaunch: { state: "ok", data }, updateSteamVrAutoLaunch: () => {} } });
+        const t = await loadTemplates({ SteamVrAutoLaunch: { currentSteamVrAutoLaunch: { state: "ok", data }, updateSteamVrAutoLaunch: () => {},
+            pendingSteamVrAutoLaunch: () => {} } });
         const settings = t.settings([{ Category: "Test", Base_Name: "SteamVrAutoLaunch", logics_template_id: "toggle_enable_disable", base_endpoint_name: "steamvr_auto_launch" }]);
         run(settings, "toggleSteamVrAutoLaunch");
         assert.deepEqual(t.sent, [[sent]], JSON.stringify(data));

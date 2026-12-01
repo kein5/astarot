@@ -1,7 +1,7 @@
 import { style, styleVariants } from "@vanilla-extract/css";
 import { vars } from "../theme/vars.css.ts";
 
-// The catalog's own layout around the kit's parts. The parts keep their own styles (src-ui/views/kit/);
+// The catalog's own layout around the kit's parts. The parts keep their own styles (packages/segal);
 // only the frame and the spacing between the examples are here, in the app's tokens.
 
 // The frame of every story: the ground chosen in the toolbar, the app's text colour, a 16px gutter at

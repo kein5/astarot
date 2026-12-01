@@ -193,6 +193,29 @@ test("failed save and unrelated selection updates never enable capture", async c
     assert.equal(s.calls.filter(([path]) => path.startsWith("/set/enable/")).length, 1);
 });
 
+// A choice the app could not send to the core is no choice yet: the user can choose again, and
+// nothing continues until a choice is sent and comes back.
+test("a choice that could not be sent can be made again, and continues nothing", async context => {
+    const s = await fixture(context);
+    s.firstEnable("Send");
+    const sent = s.transcription.setSelectedTranscriptionEngine;
+    s.transcription.setSelectedTranscriptionEngine = async (value: string) => {
+        s.calls.push(["/set/data/selected_transcription_engine", value]);
+        return false;
+    };
+    await s.click("speechcpp");
+    s.acknowledge("SpeechCpp");
+    assert.ok(find(s.render(), node => node.type === kitStandIns.Dialog), "still asked");
+    assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_send").length, 1);
+    s.transcription.setSelectedTranscriptionEngine = sent;
+    s.transcription.currentSelectedTranscriptionEngine = { data: null, state: "ok" };
+    await s.click("speechcpp");
+    assert.equal(s.calls.filter(([path]) => path === "/set/data/selected_transcription_engine").length, 2);
+    s.acknowledge("SpeechCpp");
+    assert.equal(s.render(), null);
+    assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_send").length, 2);
+});
+
 test("an engine that cannot start points at its settings; unmount drops any continuation", async context => {
     const s = await fixture(context);
     s.error({ error_code: "TRANSCRIPTION_ENGINE_UNAVAILABLE", endpoint: "/set/enable/transcription_send", data: false });

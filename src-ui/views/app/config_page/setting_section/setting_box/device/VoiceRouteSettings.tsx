@@ -10,10 +10,10 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton } from "../_components/page_pointer/PagePointer";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
-import { Button, Select, SelectOption } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption } from "astarot-segal";
 
 // The route the saved settings name: "external" or "managed", as the core sends it.
 const routingOf = (settings: VoiceSettings): string | undefined => typeof settings.routing === "string" ? settings.routing : undefined;
@@ -67,7 +67,7 @@ export const VoiceRouteSettings = ({ subheading = false }: { subheading?: boolea
     const { settings, directState, directPending, error, updateError, send } = useVoice();
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping || !directState.observation_id;
     // With patch, a write sends the changed fields, never an empty draft.
-    const write = (value: DraftWriteValue<VoiceSettings>, answer: WriteOptions) => send("/set/data/voice_settings", value ?? undefined, answer);
+    const write = (value: DraftWriteValue<VoiceSettings>, answer: WriteOptions) => send("/set/data/voice_settings", value, answer);
     // The route is a choice: it saves at once (#1111, decided 3).
     const form = useSettingsDraft(settings, error, updateError, {
         write, canSave: !busy, patch: true });

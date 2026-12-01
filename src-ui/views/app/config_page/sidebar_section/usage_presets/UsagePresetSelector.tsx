@@ -5,7 +5,7 @@ import { useUsageEnvironment, useUsagePresets } from "@logics_configs";
 import TuneSvg from "@images/mui_discover_tune.svg?react";
 import ArrowDownSvg from "@images/narrow_arrow_down.svg?react";
 import HelpSvg from "@images/help.svg?react";
-import { Tooltip } from "../../../../common_components/tooltip/Tooltip.tsx";
+import { Tooltip } from "astarot-segal";
 import * as styles from "./UsagePresetSelector.css.ts";
 import {
     USAGE_ENVIRONMENTS,

@@ -5,6 +5,7 @@ import { find, findIn, hooks, kitStandIns, loadModule, nodesIn, treeNode } from 
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import * as fileDrop from "../../../../../../logics/common/fileDrop.ts";
+import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
 // The models of one's own (UserModels.tsx): their cards in a catalog's list and the form that
 // registers one, drawn with the real catalog rules (the file kinds of each use, the registration's
@@ -23,7 +24,8 @@ async function userModels(context: TestContext, models: unknown[] | null, option
     const state = { userModels: models === null ? null : { models } };
     const module = await loadModule<typeof import("./UserModels.tsx")>(new URL("./UserModels.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ userModels: state.userModels,
+        // The catalog carries the kinds the core sends (#1579): the files each use takes.
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { kinds: CORE_MODEL_KINDS }, userModels: state.userModels,
             send: (...args: unknown[]) => { sent.push(args); } }) },
         "../../../../../../logics/voice/modelCatalog": modelCatalog,
         "../../../../../../logics/common/fileDrop": fileDrop,
@@ -36,7 +38,7 @@ async function userModels(context: TestContext, models: unknown[] | null, option
         "./InputChoice": { InputChoice: "input-choice" },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
     });
-    const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", busy: false, ...props });
+    const cards = (props: Record<string, unknown>) => runtime.render(module.UserModelCards, { target: "rvc", roles: modelCatalog.userModelFiles(CORE_MODEL_KINDS, "rvc"), busy: false, ...props });
     const form = (props: Record<string, unknown> = {}) => runtime.render(module.UserModelRegistration, { target: "rvc", busy: false, ...props });
     return { state, sent, cards, form };
 }
@@ -54,9 +56,9 @@ const textOf = (value: unknown): string => {
 const ofType = (tree: unknown, type: unknown) => nodesIn(tree).filter(node => node.type === type);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
 const cardsIn = (drawn: unknown) => [drawn].flat().map(item => treeNode(item)).filter((item): item is TreeNode => item !== null);
-// A button by its words: the row's own (the kit's Button on a card, #1636 ★2, and the form's), or one of
-// the kit's confirmation inside the row.
-const BUTTONS: unknown[] = ["button", kitStandIns.Button, kitStandIns.InlineConfirmTrigger, kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction];
+// A button by its words: the row's own (the kit's Button, on a card, #1636 ★2, and in the form, #1667 ★1),
+// or one of the kit's confirmation inside the row.
+const BUTTONS: unknown[] = [kitStandIns.Button, kitStandIns.InlineConfirmTrigger, kitStandIns.InlineConfirmCancel, kitStandIns.InlineConfirmAction];
 const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => BUTTONS.includes(node.type) && textOf(node) === words, `the button ${words}`);
 const isConfirm = (node: TreeNode) => node.type === kitStandIns.InlineConfirmContent;
 const facts = (tree: unknown) => ofType(tree, "dl").map(list => ofType(list, "div").map(row => [textOf(findIn(row, node => node.type === "dt")), textOf(findIn(row, node => node.type === "dd"))]));
@@ -216,9 +218,10 @@ test("the registration form names its use, says whose files they are, and takes 
         ["", 4096, false, { kind: "file", extensions: ["index"] }, `user_models.file_field.index {"kind":".index"}`]]);
     const drop = findIn(tree, node => node.type === "drop-zone").props;
     assert.deepEqual([drop.accept, drop.disabled, drop.hint], [[".pth", ".index"], false, "user_models.drop_hint"]);
+    // The kit's primary Button (#1667 ★1), a button that never submits the speech servers' form around it.
     const register = buttonNamed(tree, "user_models.register");
-    assert.deepEqual([register.props.type, register.props.disabled], ["button", false]);
-    const row = findIn(tree, node => node.type === "div" && find(node, inner => inner.type === "button" && textOf(inner) === "user_models.register") !== null
+    assert.deepEqual([register.type, register.props.tone, register.props.type, register.props.disabled], [kitStandIns.Button, "primary", undefined, false]);
+    const row = findIn(tree, node => node.type === "div" && find(node, inner => inner.type === kitStandIns.Button && textOf(inner) === "user_models.register") !== null
         && [node.props.children].flat().length === 1);
     assert.equal(classesOf(row).length, 2, "the button's row in the control column");
     // While a download runs, nothing can be typed or registered.

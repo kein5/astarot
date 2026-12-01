@@ -81,7 +81,8 @@ const answers = (status: number) => status === 200 || (status >= 400 && status <
 export function createInFlightRequests(timers: Timers = browserTimers): InFlightRequests {
     const requests = new Map<string, { endpoint: string; errorPolicy: ErrorPolicy; settle: (reply: IpcReply) => void }>();
     const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS, errorPolicy: ErrorPolicy = "notify"): InFlightRequest => {
-        let resolve: (reply: IpcReply) => void = () => {};
+        // The executor runs at once, so resolve is set before anything can call it.
+        let resolve!: (reply: IpcReply) => void;
         const reply = new Promise<IpcReply>(done => { resolve = done; });
         // A request ends once: the promise keeps its first answer, and a request begun again under
         // the same request_id is not forgotten with this one.

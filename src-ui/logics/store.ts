@@ -101,7 +101,12 @@ const staticPendingControl = (base_name: string): Partial<PendingControlSpec> | 
     return controls[base_name];
 };
 
-export const dynamicStoreRegistry: Record<string, RegisteredStoreHook | Atom<unknown>> = {};
+// Each atom made with createAtomWithHook under its Atom_ name, for the settings and the windows that
+// know an atom only by its name (the VR panel's mirror, the saved restore token and theme).
+export const dynamicStoreRegistry: Record<string, Atom<unknown>> = {};
+// Each atom's hook under its useStore_ name, for the settings whose names are known only at run time
+// (getStoreHook).
+export const dynamicStoreHooks: Record<string, RegisteredStoreHook> = {};
 
 export const createAtomWithHook = <T, N extends string>(initialValue: T, base_name: N, options?: AtomOptions): AtomWithHook<T, N> => {
     const atomInstance = atom<AtomState<T>>({
@@ -174,24 +179,19 @@ export const createAtomWithHook = <T, N extends string>(initialValue: T, base_na
         };
     };
 
-    try {
-        const hookName = `useStore_${base_name}`;
-        const atomName = `Atom_${base_name}`;
-        dynamicStoreRegistry[hookName] = useHook;
-        dynamicStoreRegistry[atomName] = atomInstance;
-    } catch (e) {
-        console.warn("dynamic registration failed for", base_name, e);
-    }
+    dynamicStoreHooks[`useStore_${base_name}`] = useHook;
+    dynamicStoreRegistry[`Atom_${base_name}`] = atomInstance;
 
     return { atomInstance, useHook, update };
 };
 
 
-export const getStoreHook = (baseName: string): RegisteredStoreHook | undefined => {
-    const hookName = `useStore_${baseName}`;
-    const hook = dynamicStoreRegistry[hookName];
-    return typeof hook === "function" ? hook : undefined;
-};
+// A setting's store hook, or undefined for a name no atom was made under. The hooks are the ones
+// createAtomWithHook made, with their fields; the overload says so.
+export function getStoreHook<N extends string>(baseName: N): StoreHook<unknown, N> | undefined;
+export function getStoreHook(baseName: string): RegisteredStoreHook | undefined {
+    return dynamicStoreHooks[`useStore_${baseName}`];
+}
 
 // The notice the snackbar shows (SnackbarController). message is text or an element.
 export interface NotificationOptions {
@@ -258,7 +258,9 @@ export const { atomInstance: Atom_MicCaptureWaiting, useHook: useStore_MicCaptur
 export const { atomInstance: Atom_VrVoiceControls, useHook: useStore_VrVoiceControls } = createAtomWithHook(
     initial<VrVoiceControls>({ tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } }), "VrVoiceControls", { is_state_ok: true });
 export const { atomInstance: Atom_MainFunctionsStateMemory, useHook: useStore_MainFunctionsStateMemory } = createAtomWithHook(initial<MainFunctionsStateMemory>({}), "MainFunctionsStateMemory");
-export const { atomInstance: Atom_OpenedQuickSetting, useHook: useStore_OpenedQuickSetting } = createAtomWithHook("", "OpenedQuickSetting");
+// The quick setting open over the main window: none, or the update page (ModalController.tsx).
+export type OpenedQuickSetting = "" | "update_software";
+export const { atomInstance: Atom_OpenedQuickSetting, useHook: useStore_OpenedQuickSetting } = createAtomWithHook<OpenedQuickSetting, "OpenedQuickSetting">("", "OpenedQuickSetting");
 export const { atomInstance: Atom_LatestSoftwareVersionInfo, useHook: useStore_LatestSoftwareVersionInfo, update: updateStore_LatestSoftwareVersionInfo } = createAtomWithHook({
     is_update_available: false,
     new_version: "0.0.0",

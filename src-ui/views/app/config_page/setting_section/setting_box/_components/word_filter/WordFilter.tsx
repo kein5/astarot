@@ -8,7 +8,7 @@ import { useStore_IsOpenedMicWordFilterList } from "@store";
 import { Fold } from "../fold/Fold";
 import { useTranscription } from "@logics_configs";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { FieldProblem } from "../field_problem/FieldProblem";
 import { saveInline } from "../../../../../../../logics/errors/inlineSave.ts";
 import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
@@ -83,12 +83,11 @@ export const WordFilter = (props: { "aria-labelledby"?: string; "aria-describedb
     };
 
     const handleEnterPressed = () => {
-        if (!input_value?.trim()) return;
+        if (!input_value.trim()) return;
         addWords();
     };
 
     const addWords = () => {
-        if (input_value === undefined) return;
         const updated_list = [...words];
         for (const word of input_value.split(",").map(value => value.trim())) {
             if (word && !updated_list.includes(word)) updated_list.push(word);

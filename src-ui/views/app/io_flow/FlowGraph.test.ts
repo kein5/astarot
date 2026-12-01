@@ -400,7 +400,7 @@ test("the voice changer's box names its engine in brackets that stay whole, or n
     assert.deepEqual(name(named.render({ graph: unknown })), ["name", "Voice changer", null]);
 });
 
-test("the live voice's box reads the graph's stand-in when the voice lane lists none; an output no lane lists stops", async context => {
+test("the live voice's box reads the graph's stand-in when the voice lane lists none; an output no lane lists shows its name alone", async context => {
     const voice = { ...sample.flow.voice, outputs: sample.flow.voice.outputs.filter(row => row.id !== "live_voice" && row.id !== "clipboard") };
     const graph = graphOf({ ...sample.flow, voice });
     const live = graph.nodes.find(node => node.id === "live_voice");
@@ -409,5 +409,6 @@ test("the live voice's box reads the graph's stand-in when the voice lane lists 
     const tree = h.render({ graph });
     assert.deepEqual(lines(tree, "live_voice"), [["name", "io_flow.output_node.live_voice"], ["time", "io_flow.lane_short.voice 851 ms"],
         ["detail", flowText.outputDetail(live.live, t, names)]]);
-    assert.throws(() => lines(tree, "clipboard"), { name: "TypeError", message: "No lane has a row for the output clipboard" });
+    // The boundary takes no such map (logics/ipc/codecs/ioFlow.ts); the box still draws, without a detail.
+    assert.deepEqual(lines(tree, "clipboard"), [["name", "io_flow.output_node.clipboard"]]);
 });

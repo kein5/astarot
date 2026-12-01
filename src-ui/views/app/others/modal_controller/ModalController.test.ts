@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, kitStandIns, loadModule, find, stubGlobals, eventTarget, unchecked, setRef } from "../../../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, findIn, stubGlobals, eventTarget, unchecked, setRef, componentName, draw } from "../../../../logics/test/hookHarness.ts";
 
 async function fixture(context: TestContext, kit: Record<string, unknown> = kitStandIns) {
     const runtime = hooks(), focus: string[] = [], changes: [string, boolean][] = [];
@@ -20,7 +20,7 @@ async function fixture(context: TestContext, kit: Record<string, unknown> = kitS
                 updateOpenedQuickSetting: (value: string) => { changes.push([value, modal.open]); opened = value; } }),
         },
         "@setting_box": { Updater: "update-settings" },
-        "../../../kit/index.ts": kit,
+        "astarot-segal": kit,
     });
     const modal = { open: false, opens: 0, showModal() { this.open = true; this.opens++; },
         close() { this.open = false; } };
@@ -108,4 +108,13 @@ test("external dismissal returns focus to the main page when every fallback cont
     await Promise.resolve();
     assert.equal(s.modal.open, false);
     assert.deepEqual(s.focus, ["main page"]);
+});
+
+test("opened for the update, the dialog shows the update page under its close button", async context => {
+    const s = await fixture(context), tree = s.render();
+    assert.ok(tree);
+    // The page comes last in the panel, after the row of the close button.
+    const page = findIn(tree, node => node.props?.className === "wrapper", "the panel").props.children.at(-1);
+    assert.equal(componentName(page), "QuickSettingsController");
+    assert.equal(draw(page)?.type, "update-settings");
 });

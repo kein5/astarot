@@ -121,9 +121,11 @@ fn restoring_and_saving_the_settings_never_starts_a_server() {
     let dir = tempfile::tempdir().unwrap();
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services: fake_services(), ..Setup::default() });
     let snapshot = ui.ready();
+    let mut answer = settings.clone();
+    answer["profile_order"] = json!(["japanese", "multilingual", "asr"]);
     let defaults = snapshot["/get/data/speech_server_settings"].clone();
     assert_eq!(defaults["profiles"]["japanese"], json!({ "model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false }));
-    assert_eq!(ui.ok("/set/data/speech_server_settings", Some(settings.clone())), settings);
+    assert_eq!(ui.ok("/set/data/speech_server_settings", Some(settings.clone())), answer);
 
     // An invalid change answers 400 and leaves the settings as they were.
     let mut running = settings.clone();
@@ -132,7 +134,7 @@ fn restoring_and_saving_the_settings_never_starts_a_server() {
         let answer = ui.request("/set/data/speech_server_settings", Some(invalid));
         assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "speech_server_settings_invalid"));
     }
-    assert_eq!(ui.ok("/get/data/speech_server_settings", None), settings);
+    assert_eq!(ui.ok("/get/data/speech_server_settings", None), answer);
     assert_eq!(ui.ok("/run/shutdown", None), true);
     assert_eq!(ui.saved()["SPEECH_SERVER_SETTINGS"], settings);
     ui.stop();
@@ -140,7 +142,7 @@ fn restoring_and_saving_the_settings_never_starts_a_server() {
     // The next start restores the choices and still runs nothing.
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services: fake_services(), ..Setup::default() });
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/speech_server_settings"], settings);
+    assert_eq!(snapshot["/get/data/speech_server_settings"], answer);
     for profile in ["japanese", "multilingual", "asr", "asr_listening"] {
         assert_eq!(snapshot["/get/data/speech_server_state"][profile]["state"], "stopped", "{profile}");
         assert_eq!(state(&ui)[profile], json!({ "state": "stopped", "base_url": null, "error_code": null, "generation": 0 }));
@@ -164,7 +166,7 @@ fn settings_saved_before_listenings_own_model_load_with_none_and_a_choice_is_kep
     std::fs::write(dir.path().join("config.json"), json!({ "SPEECH_SERVER_SETTINGS": older }).to_string()).unwrap();
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services: fake_services(), ..Setup::default() });
     let restored = ui.ready()["/get/data/speech_server_settings"].clone();
-    assert_eq!(restored, models.settings("tts", "asr"), "every profile has an empty listening_model");
+    assert_eq!(restored["profiles"], models.settings("tts", "asr")["profiles"], "every profile has an empty listening_model");
     assert_eq!(restored["profiles"]["asr"]["model"], json!(models.gguf("asr")));
 
     let mut chosen = restored.clone();

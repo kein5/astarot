@@ -31,6 +31,14 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
   - VR: the caption overlay's size, and the text size in the VR UI (A− and A+).
   - OBS browser source: the text size, colour and outline.
 
+### Choosing what the app shows
+
+These came after version 0.7.0.
+
+- **Captions and reading support.** At the top of Settings, "Used for" chooses where you use ASTAROT (VR, desktop, or both) and what for, and the app shows the switches, pages and settings those uses need. Nothing is turned on or off by the choice. "Captions and reading support" is the use for following other people in the same language: it shows Listening and chat reading, and offers the diarization model (the labels A, B, … for each voice in Listening captions) beside Listening's model. It also brings out of "More settings" the log's font size, the font, the reading aids (hiragana and romaji), and the size, opacity, display time and font of the caption overlays for where you use the app. Combine it with "Silent (text and TTS)" to speak, or with "Translation" for other languages.
+- **First-run setup.** On a new install, setup first asks the UI language, where you use ASTAROT and what for. The language changes at once, so the rest of setup is in it. When your choices suggest display settings that are off, one checkbox offers them: captions on the desktop, the one-line captions in VR, and for captions and reading support larger text (desktop captions at 36 px and 80% opacity, the window at 120%). It is not ticked for you, and nothing is applied unless you tick it.
+- **Nothing is lost.** What a use does not need is folded, not removed: the settings search opens the fold, and a setting you turned on or changed stays in sight.
+
 ## How the app itself tries to be easy to use
 
 - **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, and turn TTS or the voice changer on or off. No hotkey is assigned at first, and hotkeys do not work while Settings is open.
@@ -47,6 +55,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 - When a new line reaches the conversation log, screen readers are not told automatically. Move to the log to read it.
 - How accurate the captions and chat reading are depends on the microphone, the noise around you, how you speak, the language, and the engine and model you choose. Mistakes happen. Check anything important with the other person.
 - The app does not follow the operating system's high-contrast (forced colours) mode.
+- "Captions and reading support" only arranges settings the app already has. There is no light or high-contrast theme, chat reading's text is not read aloud, and there is no switch in the app to reduce motion (the app follows the operating system's).
 - Using every screen with the keyboard alone has not been checked from end to end.
 
 ## Getting help
@@ -88,6 +97,14 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
   - VR：字幕オーバーレイのサイズ、VR UI の文字の大きさ（A− と A＋）
   - OBS ブラウザソース：文字の大きさ、色、縁取り
 
+#### 表示するものを選ぶ
+
+0.7.0 より後の版で入りました。
+
+- 字幕・読み取り支援：設定の上の「用途」で、ASTAROT を使う場所（VR、デスクトップ、両方）と何に使うかを選ぶと、その用途に要るスイッチ、ページ、設定を出します。選んでも、機能のオンとオフは変わりません。「字幕・読み取り支援」は、同じ言語の相手の話を追うための用途です。聞き取りとチャット読み取りを出し、聞き取りのモデルの隣に話者分離のモデル（聞き取りの字幕で声ごとに付く A、B…の印）への案内を出します。また、ログのフォントサイズ、使用フォント、読みの補助（ひらがなとローマ字）、使う場所の字幕オーバーレイの大きさ、濃さ、表示時間、書体を「詳細設定」の外に出します。話すには「無言勢」を、ほかの言語には「翻訳」を一緒に選びます。
+- 初期設定：新しく入れたときは、初期設定が最初に UI の言語、使う場所、何に使うかを尋ねます。言語はすぐに切り替わるので、そのあとの初期設定はその言語で読めます。選んだものに合う表示の設定でオフのものがあれば、1 つのチェックボックスで勧めます。デスクトップの字幕、VR の 1 行の字幕、字幕・読み取り支援では大きな文字（デスクトップの字幕を 36px・不透明度 80%、ウィンドウを 120%）です。チェックは自分で入れるまで入らず、入れなければ何も変わりません。
+- 見失わない：用途で使わない部分は、消さずに折りたたみます。設定の検索はその折りたたみを開き、オンにしたり変えたりした設定は見えるところに残ります。
+
 ### アプリ自体の配慮
 
 - キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では次の操作にキーを割り当てられます：ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ。最初はどれも割り当てていません。設定画面を開いている間は、ホットキーは効きません。
@@ -104,6 +121,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 - 会話ログに新しい文が届いても、スクリーンリーダーには自動で知らせません。ログの欄に移動して読んでください。
 - 字幕とチャット読み取りの精度は、マイク、周りの音、話し方、言語、選んだエンジンとモデルで変わります。誤りが出ることがあります。大事な内容は相手に確かめてください。
 - OS のハイコントラスト（強制カラー）の表示には対応していません。
+- 「字幕・読み取り支援」は、アプリにすでにある設定を並べ直すだけです。明るいテーマやハイコントラストのテーマはなく、チャット読み取りの文は読み上げず、動きを減らすアプリの中のスイッチもありません（OS の設定に従います）。
 - すべての画面をキーボードだけで通して操作できるかは、まだ確かめ終えていません。
 
 ### 困ったときは

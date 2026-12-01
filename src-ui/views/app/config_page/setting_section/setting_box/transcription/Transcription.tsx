@@ -4,7 +4,7 @@ import { SpeechServers } from "../advanced_settings/SpeechServers";
 import { useRecognitionState } from "../../../../../../logics/setup/useRecognitionState";
 import { useI18n } from "@useI18n";
 import * as styles from "./Transcription.css.ts";
-import { Badge } from "../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 import { RealtimeASRSettings } from "./RealtimeASRSettings";
 import { AsrApiEntries } from "./AsrApiEntries";
 import { AsrServer } from "./AsrServer";
@@ -411,9 +411,8 @@ const CloudTranscription_Container = () => {
         );
     });
     // The APIs the user added (#414): Use points the custom Whisper server at one. Only a Whisper
-    // engine's segments carry the scores the segment filter reads (#1532).
-    const rest = <><AsrApiEntries />
-        {cloudTranscriptionEngine(selected)?.whisper === true && <WhisperSegmentFilter_Box />}</>;
+    // engine's segments carry the scores the filter reads (#1532).
+    const rest = <><AsrApiEntries />{cloudTranscriptionEngine(selected)?.whisper === true && <WhisperSegmentFilter_Box />}</>;
     if (!scope.specific) return <>{providers(CLOUD_TRANSCRIPTION_ENGINES)}{rest}</>;
     const keys = Object.fromEntries(CLOUD_TRANSCRIPTION_ENGINES.map(engine => [engine.id, transcription[`current${engine.base}AuthKey`].data]));
     const setUp = configuredProviders(keys, [selected]);

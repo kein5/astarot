@@ -9,7 +9,7 @@ import { useFirstRunSetup } from "../../../../../../logics/setup/useFirstRunSetu
 import { hasSetupWork, setupSuggested, setupWork } from "../../../../../../logics/setup/firstRunSetup.ts";
 import { useStartupPlaceholder } from "../../../startupContext";
 import { useVrchatHint } from "../../../vrchatHintContext";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import * as styles from "./LogBox.css.ts";
 
 // The first screen of a session: a greeting and, in the main window, what the selected

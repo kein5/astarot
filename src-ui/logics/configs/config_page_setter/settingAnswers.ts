@@ -81,12 +81,12 @@ export const settingAnswers = (s: SettingLogicsEntry, update: SettingUpdate,
                 // the built-in ones, and leave when the backend drops them.
                 const users = (id: string) => id.startsWith("user:");
                 const known = old_status.data
-                    .filter((item) => !users(item.id) || item.id in (downloaded_weight_type_status ?? {}))
+                    .filter((item) => !users(item.id) || item.id in downloaded_weight_type_status)
                     .map((item) => ({
                         ...item,
                         is_downloaded: downloaded_weight_type_status[item.id] ?? item.is_downloaded,
                     }));
-                const added = Object.entries(downloaded_weight_type_status ?? {})
+                const added = Object.entries(downloaded_weight_type_status)
                     .filter(([id]) => users(id) && !known.some(item => item.id === id))
                     .map(([id, is_downloaded]): CustomWeightStatus => ({ id, is_custom: true, is_downloaded: is_downloaded === true }));
                 return [...known, ...added];

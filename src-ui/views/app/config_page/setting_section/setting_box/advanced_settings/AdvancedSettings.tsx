@@ -10,14 +10,15 @@ import { Description } from "../_components/description/Description";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { TelemetryContents } from "../_components/telemetry/TelemetryContents";
 import { GpuCheck } from "./GpuCheck.tsx";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import { parsePortInput, PORT_INPUT_LIMITS } from "../../../../../../logics/configs/networkPortInput";
 import { rvcBlockChoiceId, rvcBlockChoices } from "../../../../../../logics/configs/rvcBlockChoices";
 import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
-import { logDirectoryErrorKey, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
+import { pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
+import { errorCodeOf, resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { useSaveMachine } from "../../../../../../logics/configs/useSaveMachine.ts";
 import { saveFailureText } from "../../../../../../logics/configs/saveMachine.ts";
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
@@ -56,18 +57,12 @@ import CopyThinSvg from "@images/copy_thin.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
 import RefreshSvg from "@images/refresh.svg?react";
 
-// The value in a field as the entry shows it: the saved value (a string or a number), what was
-// typed, or the value the backend answered a save with, written as React writes it into the field.
-const fieldValue = (value: unknown): string | number | null | undefined =>
-    typeof value === "string" || typeof value === "number" || value === null || value === undefined ? value : String(value);
+// The value in a color field: the saved color, what was typed, or the color the backend answered a
+// save with.
 const fieldText = (value: unknown): string | null | undefined => value === null || value === undefined ? value : String(value);
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 // The backend's answer to a request, when it answered with one (not false).
 const answerOf = (response: Answer | undefined) => typeof response === "object" && response !== null ? response : null;
-// The error code in a refused answer's result, if it names one.
-const errorCodeOf = (result: unknown): string | undefined =>
-    isRecord(result) && typeof result.error_code === "string" ? result.error_code : undefined;
 
 // The two paths of the TLS pair.
 type TlsField = "cert_file" | "key_file";
@@ -161,7 +156,7 @@ export const OscIpAddressContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.osc_ip_address.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -191,7 +186,7 @@ export const OscPortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.osc_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -249,10 +244,10 @@ export const LogDestinationContainer = () => {
     // What the row says under it: the check's or the core's code in the row's words, a save not
     // sent or not answered in time as every field says it, or the saved folder's own problem.
     const failure = machine.failure;
-    const activeError = localError ? t(logDirectoryErrorKey(localError))
-        : failure?.reason === "refused" ? t(logDirectoryErrorKey(errorCodeOf(failure.result) ?? "log_directory_invalid"))
+    const activeError = localError ? resolveErrorText(t, localError, "log_directory")
+        : failure?.reason === "refused" ? resolveErrorText(t, errorCodeOf(failure.result), "log_directory")
         : failure ? saveFailureText(t, failure)
-        : edited === null && backendError ? t(logDirectoryErrorKey(backendError)) : null;
+        : edited === null && backendError ? resolveErrorText(t, backendError, "log_directory") : null;
 
     // A refused path stays in the field to be fixed (a typed or picked one; null, the default, does not).
     const save = async (path: string | null) => {
@@ -518,7 +513,7 @@ const WebsocketHostContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.websocket_host.label")}
             desc={t("config_page.advanced_settings.websocket_host.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -611,7 +606,7 @@ const WebsocketPortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.websocket_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -774,7 +769,7 @@ const ObsBrowserSourcePortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -807,7 +802,7 @@ const ObsBrowserSourceMaxMessagesContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_max_messages.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_max_messages.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -840,7 +835,7 @@ const ObsBrowserSourceDisplayDurationContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_display_duration.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_display_duration.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -873,7 +868,7 @@ const ObsBrowserSourceFadeoutDurationContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_fadeout_duration.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_fadeout_duration.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -906,7 +901,7 @@ const ObsBrowserSourceFontSizeContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_font_size.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_font_size.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -964,7 +959,7 @@ const ObsBrowserSourceFontOutlineThicknessContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_font_outline_thickness.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_font_outline_thickness.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}

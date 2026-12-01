@@ -69,6 +69,8 @@ export const LLAMACPP = "llamacpp";
 // The devices the form offers; the backend also takes a Vulkan device by name (`Vulkan1`).
 export const LLAMA_DEVICES = ["auto", "cpu"] as const;
 
+// runtime and protocol are one of the names the core lists (TranslationCatalog's runtimes and
+// protocols), which the form starts with and offers.
 export type EngineForm = { name: string; folder: string; runtime: string; languages: string; device?: string };
 export type ApiForm = { name: string; url: string; model: string; auth_key: string; protocol: string };
 type Checked<T> = { request: T } | { problem: string };
@@ -94,7 +96,7 @@ type EngineRequest = { group: "engine"; name: string; runtime: string; folder?: 
 export function engineRequest(form: EngineForm): Checked<EngineRequest> {
     const name = checkName(form.name);
     if (typeof name !== "string") return name;
-    const runtime = form.runtime || "onnx";
+    const runtime = form.runtime;
     const llamacpp = runtime === LLAMACPP;
     const folder = cleanPath(form.folder);
     if (!folder) return { problem: llamacpp ? "file_missing" : "folder_missing" };
@@ -119,7 +121,7 @@ export function apiRequest(form: ApiForm): Checked<{ group: "api"; name: string;
     if ([...model].length > MODEL_LIMIT) return { problem: "model_long" };
     const auth_key = form.auth_key.trim();
     if (!auth_key) return { problem: "key_missing" };
-    return { request: { group: "api", name, protocol: form.protocol || "openai_compatible", url, model, auth_key } };
+    return { request: { group: "api", name, protocol: form.protocol, url, model, auth_key } };
 }
 
 // A user's local weight (`user:<id>`), as the settings name it.

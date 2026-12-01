@@ -10,7 +10,9 @@ import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
+import * as serverWaitModule from "../main/serverWait.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
@@ -173,12 +175,12 @@ export function loaded(exports: Record<string, unknown>): unknown {
     return exports;
 }
 
-// The kit's parts (views/kit) as a screen draws them, unless the test hands in its own. The kit's
-// looks are vanilla-extract recipes, which only the app's build can make, so each stand-in draws
-// the element the part draws, with the part's data-slot and defaults, and keeps the look it was
-// asked for as data attributes (data-tone, data-size): a test reads which look a control asked
-// for, and the class a screen added for its place, as it reads every other class (hookHarness.test.ts
-// holds the stand-ins to the kit's defaults).
+// The kit's parts (Segal, packages/segal, imported as astarot-segal) as a screen draws them, unless
+// the test hands in its own. The kit's looks are vanilla-extract recipes, which only the app's
+// build can make, so each stand-in draws the element the part draws, with the part's data-slot and
+// defaults, and keeps the look it was asked for as data attributes (data-tone, data-size): a test
+// reads which look a control asked for, and the class a screen added for its place, as it reads
+// every other class (hookHarness.test.ts holds the stand-ins to the kit's defaults).
 export const kitStandIns = {
     Button: ({ tone = "plain", size = "regular", type = "button", ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type, "data-slot": "button", "data-tone": tone, "data-size": size, ...rest }),
@@ -259,6 +261,10 @@ export const kitStandIns = {
     // its props, read by a test from the element the screen draws.
     Combobox: ({ busy = false, disabled = false, ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type: "button", role: "combobox", "data-slot": "combobox-trigger", busy, disabled, ...rest }),
+    // The kit's tooltip around a control: an element named "tooltip" that keeps its words (title),
+    // its side and the control it wraps, so a test reads what the bubble says without a page to
+    // draw it on.
+    Tooltip: "tooltip",
     // The kit's dialog is a <dialog> named data-slot="dialog-content"; open and onOpenChange are the
     // owner's, read by a test from the element the screen draws, and do not reach the <dialog>.
     Dialog: ({ open: _open, onOpenChange: _onOpenChange, ...rest }: Record<string, unknown>) =>
@@ -309,12 +315,13 @@ type Built = Awaited<ReturnType<typeof buildModule>>;
 // built again for each module that imports it, as store.ts does: each test's store module has its own.
 const WINDOW_STATE = ["sessionRegistry", "windowContext", "uiRefs"] as const;
 let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built; useSaveMachine: Built;
-    windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
+    useServerWait: Built; windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
 const windowHooks = () => windowHooksBuilt ??= (async () => ({
     useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
     useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
     createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
     useSaveMachine: await buildModule(new URL("../configs/useSaveMachine.ts", import.meta.url)),
+    useServerWait: await buildModule(new URL("../main/useServerWait.ts", import.meta.url)),
     windowState: {
         sessionRegistry: await buildModule(new URL("../state/sessionRegistry.ts", import.meta.url)),
         windowContext: await buildModule(new URL("../state/windowContext.ts", import.meta.url)),
@@ -352,10 +359,11 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
-    // The words for error codes and the saves that say their own refusal (#1328): pure, so every
-    // module a test loads uses the real ones.
+    // The words for error codes, the saves that say their own refusal and the routes of the core's
+    // errors (#1328): pure, so every module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    if (/(^|\/)errors\/backendErrorRoutes(\.[jt]sx?)?$/.test(name)) return backendErrorRoutesModule;
     // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
     // test's React, so every form a test loads saves as the app's do.
     if (named(name, "saveMachine")) return saveMachineModule;
@@ -364,9 +372,17 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
         if (named(dependency, "saveMachine")) return saveMachineModule;
         throw new Error(`Unexpected dependency: ${dependency}`);
     });
+    // A main switch's wait for its server (#1393): the words are pure, and the time of the wait runs
+    // on the test's React, so every switch a test loads waits as the app's do.
+    if (named(name, "serverWait")) return serverWaitModule;
+    if (named(name, "useServerWait")) return run(hooksOfWindows.useServerWait, dependency => {
+        if (dependency === "react") return dependencies.react;
+        if (named(dependency, "serverWait")) return serverWaitModule;
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
-    // What the UI declares once (#1333): the switches, the settings pages, the kinds of model. Pure,
+    // What the UI declares once (#1333): the switches, the settings pages, the speech servers. Pure,
     // so every module a test loads uses the real ones.
     if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
@@ -461,10 +477,6 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         if (name.endsWith(".svg?react")) return () => null;
         if (/^\.\.?\//.test(name) && named(name, "ipcClient")) return ipcClientOf(name, dependencies);
         if (name in dependencies) return dependencies[name];
-        // The common tooltip around a control, unless the test hands in its own: an element named
-        // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
-        // what the bubble says without a page to draw it on.
-        if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
         // A path shown as text (PathText.tsx, #1535), unless the test hands in its own: an element
         // named "path-text" that keeps its path, so a test reads which path is shown without its parts.
         if (/^(\.\.?\/)+(_components\/)?path_text\/PathText(\.tsx)?$/.test(name)) return { PathText: "path-text" };
@@ -473,8 +485,8 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         // reason, the name, whether it is the one set), so a test reads what the mark says.
         if (/(^|\/)_components\/recommended\/Recommended(\.tsx)?$/.test(name))
             return { RecommendedBadge: "recommended-badge", RecommendedStatus: "recommended-status" };
-        // The kit, by its index (views/kit/index.ts): the stand-ins above.
-        if (/^(\.\.\/)+(views\/)?kit\/index\.ts$/.test(name)) return kitStandIns;
+        // The kit, by its package name (Segal, packages/segal): the stand-ins above.
+        if (name === "astarot-segal") return kitStandIns;
         // While modules move from .js to .ts (ADR-010), a test may still name a dependency
         // with its old extension, or with none, as the importing module once did.
         const base = name.replace(/\.[jt]sx?$/, "");

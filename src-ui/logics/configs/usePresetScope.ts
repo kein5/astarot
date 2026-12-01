@@ -16,7 +16,7 @@ import type { PresetScope } from "./presetSurfaces.ts";
 export const usePresetScope = (): PresetScope => {
     const presets = useSettingValue("UsagePresets").data;
     const environment = useSettingValue("UsageEnvironment").data;
-    // The main switches by the catalog's id (store.ts, #1580).
+    // The main switches the core turns, by the catalog's id (store.ts, #1580).
     const switches = useAtomValue(Atom_SwitchStates);
     const rvc = useAtomValue(rvcSwitchAtom);
     const smallLog = useSettingValue("IsEnabledOverlaySmallLog").data;

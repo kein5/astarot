@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
 import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn, componentName, componentOf, drawWith } from "../../logics/test/hookHarness.ts";
@@ -29,8 +29,10 @@ const ready: {
 
 type Status = typeof ready;
 
-// How the test answers the panel's reads and language changes, when it holds them back itself.
-type Held = { status?: () => Promise<Status>; changeLanguage?: (language: string) => Promise<void> };
+// How the test answers the panel's reads and language changes, when it holds them back itself, and
+// its requests and hiding, when it answers them itself.
+type Held = { status?: () => Promise<Status>; changeLanguage?: (language: string) => Promise<void>;
+    request?: (action: string) => Promise<void>; hide?: () => Promise<void> };
 
 async function setup(context: TestContext, initial: Status = ready, startup?: ThemeSetting | null, held: Held = {}) {
     const runtime = hooks(), properties = new Map<string, string>(), requests: string[] = [], removals: string[] = [], languages: string[] = [];
@@ -52,8 +54,8 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
     // panel calls.
     const bridge = unchecked<CompanionBridge>({
         status: async () => unchecked<CompanionStatus>(await (held.status?.() ?? current)),
-        request: async (action: string) => { requests.push(action); },
-        hide: async () => { hides++; },
+        request: async (action: string) => { requests.push(action); await held.request?.(action); },
+        hide: async () => { hides++; await held.hide?.(); },
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
         onOpened: async (callback: () => void) => { callbacks.opened = callback; return () => removals.push("opened"); },
     });
@@ -377,6 +379,41 @@ test("while a Talk AI conversation is open the panel shows what is sent and its 
     const connecting = strip();
     assert.equal(connecting?.props["data-talk-ai-strip"], "connecting");
     assert.deepEqual(nodesIn(connecting).filter(node => node.type === kitStandIns.Button).map(node => node.props.children), ["talk_ai.stop"]);
+});
+
+test("a read of the state that fails only warns; the panel keeps what it shows", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the main window is gone");
+    let failing = false;
+    const s = await setup(context, { ...ready, mic: { on: true, pending: false } }, undefined,
+        { status: async () => { if (failing) throw refused; return { ...ready, mic: { on: true, pending: false } }; } });
+    assert.equal(s.row(MIC)?.value.on, true);
+    failing = true;
+    s.callbacks.changed?.();
+    await flush();
+    assert.deepEqual(warn.mock.calls, [["Companion panel could not read the state", refused]]);
+    assert.equal(s.row(MIC)?.value.on, true);
+});
+
+test("keys other than Escape leave the panel open", async context => {
+    const s = await setup(context);
+    for (const key of ["Enter", " ", "Tab", "a"]) s.window.dispatch("keydown", { key });
+    await flush();
+    assert.equal(s.hides, 0);
+});
+
+test("a request the shell does not take is warned about; a hide it does not take is dropped", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the main window is gone");
+    const s = await setup(context, ready, undefined, { request: async () => { throw refused; }, hide: async () => { throw refused; } });
+    const footer = findIn(s.render(), node => node.type === "footer");
+    const [open, , close] = footer.props.children;
+    open.props.onClick();
+    close.props.onClick();
+    s.window.dispatch("keydown", { key: "Escape" });
+    await flush();
+    assert.deepEqual([s.requests, s.hides], [["open_main"], 2]);
+    assert.deepEqual(warn.mock.calls, [["Companion request failed", refused]], "a hide that fails is dropped without a word");
 });
 
 // #1521: the top bar's Stop speech and Mute at the top of the panel, under its names, pressing the main

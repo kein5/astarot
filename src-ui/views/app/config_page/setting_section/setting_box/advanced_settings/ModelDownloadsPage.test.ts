@@ -10,6 +10,7 @@ import * as modelCatalog from "../../../../../../logics/voice/modelCatalog.ts";
 import * as modelHardwareAdvice from "../../../../../../logics/voice/modelHardwareAdvice.ts";
 import * as modelHardwareWarning from "../../../../../../logics/voice/modelHardwareWarning.ts";
 import * as modelRestrictions from "../../../../../../logics/voice/modelRestrictions.ts";
+import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 
 // The model catalog (ModelDownloads.tsx) drawn with the real rules it applies: how rows group into
 // cards and which file a card shows, the advice on free GPU memory, the warning for a model too heavy
@@ -38,7 +39,8 @@ type Row = Record<string, unknown> & { id: string };
 const model = (id: string, extra: Record<string, unknown> = {}): Row => ({ id, target: "asr", name: `${id} · Q8_0`, total_bytes: GiB, provider: "Maker", license: "MIT",
     licenses: ["https://example.com/card", "https://huggingface.co/org/repo/blob/main/LICENSE-MIT", "https://example.com/terms"], source: "https://example.com/source",
     repo: "org/repo", destination: "models/asr", notice: "general", artifacts: [{ filename: "model.gguf", size: GiB }], ...extra });
-const catalogOf = (models: Row[]) => ({ catalog_version: "v7", models });
+// The catalog with the kinds the core sends (#1579): which uses are voices and which take models of one's own.
+const catalogOf = (models: Row[]) => ({ catalog_version: "v7", models, kinds: CORE_MODEL_KINDS });
 const gpu = (name: string, free: number | null, total: number | null, description = "Card") => ({ name, description, kind: "gpu", memory_free: free, memory_total: total });
 const measuredAt = Date.now() - 1000;
 const readyHardware = (devices: object[], measured: number = measuredAt) => ({ phase: "ready", devices, measured_at_ms: measured, observation_id: "1" });
@@ -136,8 +138,9 @@ const accentBadges = (tree: unknown) => ofType(tree, kitStandIns.Badge).filter(n
 const named = (tree: unknown, name: string) => nodesIn(tree).filter(node => componentName(node) === name);
 const cards = (tree: unknown) => nodesIn(tree).filter(node => node.props?.["data-model-download"] === true);
 const cardNamed = (tree: unknown, label: string) => findIn(tree, node => node.props?.["data-model-download"] === true && node.props["aria-label"] === label, `the card ${label}`);
-// The page's own buttons, or the kit's Button of its review dialog (the kit's Dialog, D-23).
-const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => (node.type === "button" || node.type === kitStandIns.Button) && textOf(node) === words, `the button ${words}`);
+// A button by its words: every button of the page is the kit's Button, on a card (#1636 ★2), in the
+// page's form (#1667 ★1) and in its review dialog (the kit's Dialog, D-23).
+const buttonNamed = (tree: unknown, words: string) => findIn(tree, node => node.type === kitStandIns.Button && textOf(node) === words, `the button ${words}`);
 const isDialog = (node: TreeNode) => node.type === kitStandIns.Dialog;
 const ofPart = (tree: unknown, part: unknown) => nodesIn(tree).filter(node => node.type === part);
 const classesOf = (node: TreeNode) => String(node.props.className ?? "").split(" ").filter(Boolean);
@@ -162,7 +165,14 @@ test("while the catalog is on its way the page says so and offers to ask again; 
     assert.equal(heading[5].type, "catalog-layout-switch");
     assert.deepEqual(texts(tree, "p"), ["model_downloads.loading"]);
     assert.equal(findIn(tree, node => node.type === "p").props["aria-busy"], "true");
-    buttonNamed(tree, "voice.retry").props.onClick();
+    // The retry is the kit's plain Button, as the form's other buttons (#1667 ★1).
+    const retry = buttonNamed(tree, "voice.retry");
+    assert.deepEqual([retry.type, retry.props.tone, retry.props.type], [kitStandIns.Button, undefined, undefined]);
+    // In a row of actions, so it keeps its own width in the section's grid.
+    const row = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button
+        && textOf(child) === "voice.retry"));
+    assert.equal(classesOf(row).length, 1, "the retry's row");
+    retry.props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/get/data/model_download_catalog"]);
 
     p.sent.length = 0;
@@ -175,7 +185,7 @@ test("while the catalog is on its way the page says so and offers to ask again; 
     p.downloads.catalog = catalogOf([]);
     tree = p.draw();
     assert.deepEqual(texts(tree, "p"), [], "the catalog is there: no loading line");
-    assert.deepEqual(texts(tree, "button"), [], "and no retry");
+    assert.deepEqual([texts(tree, kitStandIns.Button), texts(tree, "button")], [[], []], "and no retry");
     // One model asked about (the translation review): no layout buttons on the heading's line.
     assert.equal(findIn(p.draw({ only: ["x"] }), node => node.type === "catalog-heading").props.args[5], false);
 });
@@ -241,10 +251,10 @@ test("a speech output catalog asks how much memory to keep for VR, and its advic
 
     // The refresh and the memory boundary are the page's own while it reads the GPU itself.
     const refresh = buttonNamed(tree, "model_downloads.hardware_refresh");
-    assert.equal(refresh.props.disabled, false);
+    assert.deepEqual([refresh.type, refresh.props.tone, refresh.props.disabled], [kitStandIns.Button, undefined, false], "the kit's plain Button (#1667 ★1)");
     refresh.props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/run/refresh_model_download_hardware", {}]);
-    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === "button"
+    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button
         && textOf(child) === "model_downloads.hardware_refresh"));
     assert.equal(classesOf(column).length, 1, "the refresh sits in its column");
     const fold = findIn(tree, node => node.type === "fold" && node.props.summary === "model_downloads.memory_boundary_summary");
@@ -312,8 +322,8 @@ test("each use is a part of its own with what it is for, how many models it has 
 
     const vad = findIn(tree, node => node.type === "catalog-section" && node.props.id === "model-catalog-vad");
     const ownCards = findIn(vad, node => node.type === "user-model-cards").props;
-    assert.deepEqual([ownCards.target, ownCards.expected, ownCards.blocked, ownCards.busy, ownCards.layout, ownCards.audition],
-        ["vad", { vad: { model: "/mine.gguf" } }, "edited", false, "list", null]);
+    assert.deepEqual([ownCards.target, ownCards.roles, ownCards.expected, ownCards.blocked, ownCards.busy, ownCards.layout, ownCards.audition],
+        ["vad", modelCatalog.userModelFiles(CORE_MODEL_KINDS, "vad"), { vad: { model: "/mine.gguf" } }, "edited", false, "list", null]);
     assert.deepEqual(findIn(vad, node => node.type === "user-model-registration").props, { target: "vad", busy: false });
     assert.equal(findIn(vad, node => node.type === "catalog-list").props.layout, "list");
     // The translation review asks about one model: the part is not folded.
@@ -866,6 +876,25 @@ test("a recognition model takes the VAD with it: one review, one consent, then t
     assert.ok(texts(cardNamed(p.draw(), "ASR"), "p").some(line => line.startsWith("VAD · F32: model_downloads.phase_downloading")));
 });
 
+// #1266: the VAD taken with a recognition model is followed on that model's card until it ends:
+// ready for its Apply, or failed with why; once applied, or before its job starts, the card shows none.
+test("the VAD taken with a recognition model shows on its card while it runs, waits for Apply or failed, and goes once applied", async context => {
+    const p = await catalogPage(context, withVad());
+    const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
+    p.workflow.paired.asr = "vad";
+    const vadLines = () => texts(cardNamed(p.draw(props), "ASR"), "p").filter(line => line.startsWith("VAD · F32: "));
+    assert.deepEqual(vadLines(), [], "no job yet");
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    assert.deepEqual(vadLines(), ["VAD · F32: model_downloads.phase_ready"]);
+    buttonNamed(cardNamed(p.draw(props), "ASR"), "model_downloads.apply").props.onClick();
+    assert.deepEqual(runsOf(p.sent).at(-1), ["/run/apply_model_download", { id: "vad", job_id: "v1", expected: { model: "" } }]);
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "failed", error_code: "disk_full" } } };
+    assert.deepEqual(vadLines(), ["VAD · F32: model_downloads.phase_failed"]);
+    assert.ok(texts(cardNamed(p.draw(props), "ASR"), "p").includes("model_downloads.errors.disk_full"));
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "applied", paths: { model: "/vad.gguf" } } } };
+    assert.deepEqual(vadLines(), []);
+});
+
 test("a VAD on the PC is checked after the recognition model, and a set one is left alone", async context => {
     const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
     const review = async (given: object, drawn: object = props) => {
@@ -1100,10 +1129,10 @@ test("the shared GPU reading names the device, its free and total memory and whe
     assert.deepEqual(texts(shown, "p"), ["GPU0: Card · model_downloads.hardware_free: 3.00 GiB / model_downloads.hardware_total: 8.00 GiB",
         `model_downloads.hardware_measured: ${new Date(measuredAt).toLocaleTimeString("ja")}`, "model_downloads.multiple_gpus"]);
     const refresh = buttonNamed(tree, "model_downloads.hardware_refresh");
-    assert.equal(refresh.props.disabled, false);
+    assert.deepEqual([refresh.type, refresh.props.tone, refresh.props.disabled], [kitStandIns.Button, undefined, false], "the kit's plain Button (#1667 ★1)");
     refresh.props.onClick();
     assert.deepEqual(p.sent, [["/run/refresh_model_download_hardware", {}]]);
-    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === "button"));
+    const column = findIn(tree, node => node.type === "div" && [node.props.children].flat().some(child => treeNode(child)?.type === kitStandIns.Button));
     assert.equal(classesOf(column).length, 1);
     assert.equal(find(tree, node => node.props?.["aria-busy"] === "true"), null);
     const fold = findIn(tree, node => node.type === "fold");

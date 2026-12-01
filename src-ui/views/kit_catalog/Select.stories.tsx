@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
 import { PRESETS } from "../../logics/theme/themes.ts";
-import { Select, SelectOptGroup, SelectOption, type SelectProps } from "../kit/index.ts";
+import { Select, SelectOptGroup, SelectOption, type SelectProps } from "astarot-segal";
 import * as styles from "./Catalog.css.ts";
 
 // The system's <select> in the field's look (shadcn/ui's NativeSelect). Where the engine can style

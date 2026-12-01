@@ -5,7 +5,7 @@ import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 
 import { dynamicStoreRegistry } from "@store";
-import type { AtomState, RegisteredStoreHook } from "@store";
+import type { AtomState } from "@store";
 import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useSettingsOpen } from "@logics_common";
 
@@ -23,11 +23,11 @@ import { VrToolbar } from "./VrToolbar";
 import { VrTooltip } from "./VrTooltip";
 import { keepNewestVrLayout } from "../../logics/common/vrPanelTooltip";
 import { decodeLogUpdate, decodeOrdered, isLogUpdate } from "../../logics/common/vrPanelWire";
+import { isRecord, mirroredState, vrPanelPointer } from "../../logics/ipc/codecs/index.ts";
 import { trackVrPointerHover } from "./vrPanelHover";
 import { sendToMain } from "../../logics/common/vrPanelSend.ts";
 import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import type { ReceivedLog } from "../../logics/common/vrPanelWire";
-import type { VrPointer } from "./vrPanelHover";
 import type { VrWindows } from "./VrLauncher";
 import type { VrPopup } from "./VrPopupWindow";
 import type { VrPanelLayout } from "../../logics/configs/config_page_setter/settingTypes.ts";
@@ -156,22 +156,23 @@ const VrPointerHover = ({ atlasRef }: { atlasRef: RefObject<HTMLDivElement | nul
             hover.current = null;
         };
     }, [atlasRef]);
-    // A position or null (useVrPanelPointer), as the main window forwards it: declared, not checked.
-    useTauriListener<VrPointer | null>("vr-panel-pointer", ({ payload }) => hover.current?.setPointer(payload));
+    // A position or null (useVrPanelPointer), as the main window forwards it. One of another shape
+    // is passed over and the pointer stays where it was; it comes many times a second, so it is not logged.
+    useTauriListener<unknown>("vr-panel-pointer", ({ payload }) => {
+        const pointer = vrPanelPointer.decode(payload);
+        if (pointer.ok) hover.current?.setPointer(pointer.value);
+    });
     return null;
 };
 
 // The atom of a name in this window's store, which the main window mirrors here
 // (VrPanelSyncController, vrPanelWire.ts). The registry keeps every atom as Atom<unknown> and the
 // channel carries no types: what arrives for a name is the value the main window's atom of that
-// name holds, so this window's atom takes it as it is. This guard is the one place that says so.
+// name holds, checked by mirroredState (logics/ipc/codecs/vrPanel.ts) as far as this window's
+// windows take it apart, so this window's atom takes it. This guard is the one place that says so.
 // It checks only that the registry has an atom there, as the receiver always did.
 type MirroredAtom = WritableAtom<AtomState<unknown>, [(previous: AtomState<unknown>) => unknown], void>;
-const isMirroredAtom = (target: RegisteredStoreHook | Atom<unknown> | undefined): target is MirroredAtom =>
-    Boolean(target) && typeof target !== "function";
-
-// The data of an atom's value, read as `value.data` reads it.
-const dataOf = (value: unknown): unknown => typeof value === "object" && value !== null && "data" in value ? value.data : undefined;
+const isMirroredAtom = (target: Atom<unknown> | undefined): target is MirroredAtom => target !== undefined;
 
 // メインウィンドウから送られてくるatomの値を、このウィンドウのatomへそのまま反映する。
 // 会話ログは差分で届くので、前に受け取ったログに当てる。差分の元を受け取っていなければ、全件を頼み直す。
@@ -183,28 +184,39 @@ const VrStateReceiver = () => {
         let receivedLog: ReceivedLog | null = null;
         let isAwaitingFullLog = true; // 起動時の vr-panel-ready で全件が届く
         let active = true;
-        // The atoms' names and their encoded values, as VrPanelSyncController pushes them: declared, not checked.
-        const channel = new Channel<Readonly<Record<string, unknown>>>();
+        // The atoms' names and their encoded values, as VrPanelSyncController pushes them. Each value
+        // is taken only in its shape (mirroredState); one of another shape leaves its atom as it was.
+        const channel = new Channel<unknown>();
         channel.onmessage = (payload) => {
-            if (!active) return;
+            if (!active || !isRecord(payload)) return;
             for (const [name, encoded] of Object.entries(payload)) {
-                let value: unknown;
+                // A name with no atom here is passed over, as before.
+                const atom = dynamicStoreRegistry[`Atom_${name}`];
+                if (!isMirroredAtom(atom)) continue;
+                let value: AtomState<unknown>;
                 if (isLogUpdate(encoded)) {
+                    // A change that does not follow the log taken, or a log of another shape, is a gap.
                     const log = decodeLogUpdate(receivedLog, encoded);
-                    if (!log) {
+                    const taken = log === null ? null : mirroredState(name, { state: log.state, data: log.rows });
+                    if (log === null || !taken?.ok) {
+                        if (taken?.ok === false) console.error("The VR panel did not take a value of another shape", name, taken.error);
                         if (!isAwaitingFullLog) sendToMain("vr-panel-ready").catch(console.error);
                         isAwaitingFullLog = true;
                         continue;
                     }
                     receivedLog = log;
                     isAwaitingFullLog = false;
-                    value = { state: log.state, data: log.rows };
+                    value = taken.value;
                 } else {
-                    value = decodeOrdered(encoded);
+                    const taken = mirroredState(name, decodeOrdered(encoded));
+                    if (!taken.ok) {
+                        console.error("The VR panel did not take a value of another shape", name, taken.error);
+                        continue;
+                    }
+                    value = taken.value;
                 }
-                const atom = dynamicStoreRegistry[`Atom_${name}`];
-                if (isMirroredAtom(atom)) jotai.set(atom, previous => name === "VrPanelLayout" &&
-                    keepNewestVrLayout(previous.data, dataOf(value)) === previous.data ? previous : value);
+                jotai.set(atom, previous => name === "VrPanelLayout" &&
+                    keepNewestVrLayout(previous.data, value.data) === previous.data ? previous : value);
             }
         };
         // 受信の準備ができてから全状態を要求する (メインが先に起動していた場合)

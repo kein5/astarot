@@ -6,7 +6,7 @@ import type { AtomState } from "@store";
 import { SliderContainer } from "../_templates/Templates";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as styles from "./Ocr.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 export const OcrRegions = () => {
     const { t } = useI18n();
@@ -27,24 +27,18 @@ export const OcrRegions = () => {
     );
 };
 
-// The region's name with what it is: under the name, or the name's hint on a page reviewed
-// against #614 (its mark takes focus, since no single field stands for the region).
+// The region's name with what it is, as the name's hint: the regions and the shared window are
+// drawn only on the OCR page (Ocr.tsx), which is reviewed against #614. Its mark takes focus,
+// since no single field stands for the region.
 type RegionTitleProps = {
     label: string;
     desc: string;
 };
 
-export const RegionTitle = ({ label, desc }: RegionTitleProps) => {
-    const hints = useHintDescriptions();
-    if (!hints) return <div>
-        <p className={styles.regionLabel}>{label}</p>
-        <p className={styles.regionDesc}>{desc}</p>
-    </div>;
-    return <div className={styles.regionTitle} data-hint-host>
-        <p className={styles.regionLabel}>{label}</p>
-        <Hint text={desc} focusable />
-    </div>;
-};
+export const RegionTitle = ({ label, desc }: RegionTitleProps) => <div className={styles.regionTitle} data-hint-host>
+    <p className={styles.regionLabel}>{label}</p>
+    <Hint text={desc} focusable />
+</div>;
 
 // The sliders of one region: the window's or the headset's view. `lead` comes before the
 // region's description in its hint.

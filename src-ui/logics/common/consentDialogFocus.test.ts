@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { componentNamed, findIn, hooks, kitStandIns, loadModule, find, setRef, stubGlobals } from "../test/hookHarness.ts";
+import { componentNamed, findIn, hooks, kitStandIns, loadModule, find, setRef, stubGlobals, unchecked } from "../test/hookHarness.ts";
 import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 import * as endpointPrivacy from "./endpointPrivacy.ts";
@@ -194,4 +194,48 @@ test("removing the entire model row uses a control in the stable section", async
     findIn(s.tree, node => node.type === kitStandIns.Button && node.props.autoFocus).props.onClick();
     await s.commit();
     assert.deepEqual(s.focus, ["section control"]);
+});
+
+// The hook alone, drawn by a probe whose dialog is the test's: the dialog opens on the first
+// render and closes on the second, as a caller that stops drawing it.
+async function dialogAlone(context: TestContext, opener: Record<string, unknown>) {
+    const runtime = hooks(), order: string[] = [];
+    stubGlobals(context, { document: { activeElement: opener, body: {} } });
+    const { useConsentDialog } = await loadModule<typeof import("./useConsentDialog.ts")>(new URL("./useConsentDialog.ts", import.meta.url), runtime);
+    const modal = { open: false, showModal() { this.open = true; order.push("show"); }, close() { this.open = false; order.push("close"); } };
+    const draw = (open: boolean) => runtime.render(useConsentDialog, open, hook => { hook.dialog.current = unchecked<HTMLDialogElement>(modal); });
+    context.onTestFinished(() => runtime.unmount());
+    return { draw, modal, order };
+}
+
+test("with no section near the opener and none given, the focus is left where it is", async context => {
+    const focus: string[] = [];
+    // The opener went with its row, and nothing round it is left.
+    const opener = { isConnected: false, closest: () => null, focus: () => focus.push("opener"), getAttribute: () => null };
+    const s = await dialogAlone(context, opener);
+    s.draw(true);
+    s.draw(false);
+    await Promise.resolve();
+    assert.deepEqual([s.order, focus], [["show", "close"], []]);
+});
+
+test("a section near the opener with no enabled control takes the focus itself, out of the tab order", async context => {
+    const focus: string[] = [];
+    const busy = { isConnected: true, disabled: true, tabIndex: 0, getAttribute: () => null, closest: () => null, focus: () => focus.push("busy") };
+    const section = { isConnected: true, tabIndex: 0, querySelectorAll: () => [busy], focus: () => focus.push("section") };
+    const opener = { isConnected: false, closest: () => section, focus: () => focus.push("opener"), getAttribute: () => null };
+    const s = await dialogAlone(context, opener);
+    s.draw(true);
+    s.draw(false);
+    await Promise.resolve();
+    assert.deepEqual([focus, section.tabIndex], [["section"], -1]);
+});
+
+test("closing a dialog that is not open does nothing", async context => {
+    const opener = { isConnected: true, closest: () => null, focus: () => {}, getAttribute: () => null };
+    const s = await dialogAlone(context, opener);
+    const hook = s.draw(true);
+    hook.close();
+    hook.close();
+    assert.deepEqual(s.order, ["show", "close"]);
 });

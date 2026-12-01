@@ -57,8 +57,8 @@ test("the Device page folds the microphone or the speaker the purposes picked do
             "./VoiceRouteSettings": { VoiceRouteSettings: "voice-route" },
             "@store": { useStore_IsBreakPoint: () => ({ currentIsBreakPoint: ok(false) }) },
             "@ui_configs": { ui_configs: {} },
-            "@logics_configs": { useDevice: () => settings(), useTranscription: () => ({ currentSelectedTranscriptionEngine: ok("SpeechCpp") }) },
-            // The rows that say what the realtime captions hear (#1510): not what this test reads.
+            "@logics_configs": { useDevice: () => settings(), useTranscription: () => ({ currentSelectedTranscriptionEngine: { data: "SpeechCpp" } }) },
+            // What the realtime captions listen to (#1510): nothing yet.
             "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ settings: null, endpoints: {}, send: () => {} }) },
             "../../../../../../logics/transcription/realtimeSourceInUse": { realtimeSourceInUse: () => null },
             "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
@@ -137,7 +137,7 @@ test("the Hotkeys page brings Quick Chat's key out for silent users and on the d
             "../_components": { SectionLabelComponent: "section-label" },
             "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
             "../_components/hint/Hint": { HintDescriptions: "hints" },
-            "../../../../../kit/index.ts": kitStandIns,
+            "astarot-segal": kitStandIns,
             "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
         });
         const page = runtime.render(module.Hotkeys);
@@ -179,7 +179,7 @@ test("Captions and VR folds SteamVR's part on the desktop, the desktop captions'
             "./OverlayFontFamily": { OverlayFontFamily: "overlay-font" },
             "./SteamVrAutoLaunch": { SteamVrAutoLaunch: "steamvr-auto-launch" },
             "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
-            "../../../../../kit/index.ts": kitStandIns,
+            "astarot-segal": kitStandIns,
         });
         const page = runtime.render(module.Vr);
         const top = [page.props.children.props.children].flat().filter(Boolean) as TreeNode[];
