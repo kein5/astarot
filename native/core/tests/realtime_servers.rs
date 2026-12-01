@@ -279,6 +279,46 @@ fn the_end_of_the_run_does_not_wait_for_a_switch_that_waits_for_its_server() {
     run.ui.stop();
 }
 
+// #1393: while a switch waits for the server it started, the source's state says how far the
+// start has come (`server_stage`), and the other source's says nothing. The source's stop, which
+// does not wait behind the switch's start as its OFF does, ends the wait as a stale start and
+// leaves no stage behind; the next ON waits again, and once the server is ready the stage gives
+// way to the session's own state.
+#[test]
+fn a_switch_that_waits_for_its_server_says_how_far_it_has_come() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let stages = || {
+        let state = run.ui.ok("/get/data/realtime_asr_state", None);
+        (state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone())
+    };
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's wait says the model loads", || stages() == (json!("loading"), Value::Null));
+    run.ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "mic" })));
+    let answer = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    common::net::eventually("the cancelled start's server stops", || run.state()["asr"]["state"] == "stopped");
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("the next ON waits again", || stages() == (json!("loading"), Value::Null));
+    std::fs::write(run.models.path().join("asr_gate.gguf.go"), b"").unwrap();
+    run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    run.ui.stop();
+}
+
+// #1393: a start refused while its switch waited for its server (here the server fails to load its
+// model) leaves no stage behind: the switch says its refusal, not a wait.
+#[test]
+fn a_refused_start_leaves_no_stage_behind() {
+    let run = Run::start("asr_oom", "");
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_out_of_memory", "{answer}");
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!((state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone()), (Value::Null, Value::Null), "{state}");
+    run.ui.stop();
+}
+
 /// A local Talk AI service that says it is ready and then listens until the run ends.
 fn talk_service() -> String {
     use tungstenite::Message;

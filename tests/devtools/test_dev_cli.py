@@ -127,6 +127,16 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertIn("check_python_lock.py", output)
         self.assertLess(output.index("check_python_lock.py"), output.index("export --quiet --frozen"))
 
+    def test_python_setups_install_wheels_only(self):
+        # Building a source distribution would run the package's own scripts; CI installs with
+        # --no-build too (tests/voice/test_security_regressions.py).
+        for args in (("--scope", "headless"), ("--scope", "browser"),
+                     ("--scope", "browser", "--python", sys.executable)):
+            code, output = self.call("setup", *args, "--dry-run")
+            self.assertEqual(code, 0, output)
+            install = next(line for line in output.splitlines() if line.startswith("[Python dependencies]"))
+            self.assertIn(" --no-build ", install, args)
+
     def test_setup_cannot_inherit_disabled_hash_verification(self):
         with patch.dict(os.environ, {"UV_NO_VERIFY_HASHES": "1"}):
             self.assertEqual(self.dev.child_environment()["UV_NO_VERIFY_HASHES"], "0")

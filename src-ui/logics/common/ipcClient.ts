@@ -9,8 +9,7 @@ import { createInFlightRequests, type ErrorPolicy, type InFlightRequests, type I
 import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
     failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed } from "../main/languageMutations";
-import type { LanguageMutationRequest } from "../main/languageMutationCoordinator.ts";
-import type { BackendResponse } from "./pendingRequestRecovery.ts";
+import type { LanguageMutationRequest, LanguageMutationWrite } from "../main/languageMutationCoordinator.ts";
 
 export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
 
@@ -67,7 +66,7 @@ export interface IpcClientDependencies {
 // failure that leaves it unknown whether it reached the core.
 type Transmitted = "sent" | "relayed" | "not_sent" | "unconfirmed";
 
-const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequest> | undefined): LanguageMutationRequest | undefined =>
+const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequest> | undefined): LanguageMutationWrite | undefined =>
     isLanguageMutation(endpoint) ? { ...known, endpoint,
         requestId: known?.requestId ?? createLanguageRequestId(),
         source: known?.source ?? (windowContext.is_vr_panel ? "vr" : "pc"),
@@ -75,7 +74,7 @@ const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequ
 
 export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcClientDependencies): IpcClient {
     const transmit = async (endpoint: string, value: unknown, origin: string | undefined,
-        language: LanguageMutationRequest | undefined, requestId: string | undefined): Promise<Transmitted> => {
+        language: LanguageMutationWrite | undefined, requestId: string | undefined): Promise<Transmitted> => {
         const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
         let writeAttempted = false, languageRejected = false, relayed = false;
         const session = sessionRegistry.backend_session;
@@ -154,20 +153,13 @@ export const ipcClient = createIpcClient({ requests: inFlightRequests, createReq
 export const { sendCommand, requestCommand, receiveReply } = ipcClient;
 
 // What a request whose caller reads its answer says of itself: AWAIT_ANSWER, or its error policy
-// (#1328).
+// (#1328). A setter that both sends and requests (a setting's, or a domain's send) requests when
+// it is given one, and only sends without.
 export type WriteOptions = Pick<RequestOptions, "errorPolicy">;
 
-// What a command or a request gives its caller: false when it could not be sent, true when it was,
-// and for a request whose caller reads its answer, the core's line (false without one).
-export type SentLine = boolean | BackendResponse;
+// A request whose caller reads its answer, and whose refusal the receive routes say as a notice.
+export const AWAIT_ANSWER: WriteOptions = {};
 
-// The answer as those callers read it: the core's line, or false without one.
-export const lineOf = (reply: IpcReply): BackendResponse | false =>
-    reply.ok || reply.reason === "refused" ? { endpoint: reply.endpoint, status: reply.status, result: reply.result } : false;
-
-// A command, or, with `write`, a request whose caller reads its answer. The VR panel hands every
-// request to the main window, which reads the answer, so there a request is only sent. The domains
-// that read some of their answers send this way (#1326); useStdoutToPython.ts does too.
-export const sendOrRequest = async (endpoint: string, payload?: unknown, write?: WriteOptions, options: SendOptions = {}): Promise<SentLine> =>
-    write !== undefined && !windowContext.is_vr_panel ? lineOf(await requestCommand(endpoint, payload, { ...options, ...write }))
-        : sendCommand(endpoint, payload, options);
+// The answer as the forms and fields that read it take it: lineOf(await requestCommand(...)).
+export { lineOf } from "./inFlightRequests.ts";
+export type { Answer } from "./inFlightRequests.ts";

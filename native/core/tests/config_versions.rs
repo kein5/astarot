@@ -414,6 +414,42 @@ fn a_value_only_a_newer_version_accepts_is_written_back_until_it_is_changed_here
     }
 }
 
+/// The speech and direct voice settings are written in a form older versions read
+/// (`voice_settings::file_voice`, `file_direct`); a newer version's value this one cannot use is
+/// still written back as it was (#560).
+#[test]
+fn a_newer_versions_speech_and_direct_voice_settings_are_written_back_as_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    let voice = json!({ "mode": "sing", "japanese_server": "bundled", "multilingual_server": "bundled" });
+    let direct = json!({ "mode": "converted", "engine": "added_later" });
+    let write = |saved: Value| std::fs::write(dir.path().join("config.json"), serde_json::to_string(&saved).unwrap()).unwrap();
+    let open = || Config::open_with(environment(dir.path()), MemoryStore::new());
+
+    write(json!({ mark: "99.0.0", "VOICE_SETTINGS": voice, "DIRECT_VOICE_SETTINGS": direct }));
+    let config = open();
+    assert_eq!((config.get("VOICE_SETTINGS")["mode"].clone(), config.get("DIRECT_VOICE_SETTINGS")["engine"].clone()), (json!("off"), json!("rvc")), "this version uses its defaults");
+    config.save_now();
+    let saved = read(dir.path());
+    assert_eq!((saved["VOICE_SETTINGS"].clone(), saved["DIRECT_VOICE_SETTINGS"].clone()), (voice.clone(), direct.clone()));
+    // Changed here, the new value is written, in the form older versions read.
+    config.set("VOICE_SETTINGS", json!({ "japanese_voice": "ono_anna" })).unwrap();
+    config.save_now();
+    let saved = read(dir.path());
+    assert_eq!(saved["VOICE_SETTINGS"]["japanese_voice"], "ono_anna");
+    assert!(saved["VOICE_SETTINGS"].get("voicevox_speed").is_none(), "a reading value 0.6 added stays out at its default");
+    assert_eq!(saved["DIRECT_VOICE_SETTINGS"], direct);
+    config.close();
+
+    // Saved by this version or an older one: refused, and the defaults are written.
+    write(json!({ "VOICE_SETTINGS": voice, "DIRECT_VOICE_SETTINGS": direct }));
+    let config = open();
+    config.save_now();
+    let saved = read(dir.path());
+    assert_eq!((saved["VOICE_SETTINGS"]["mode"].clone(), saved["DIRECT_VOICE_SETTINGS"]["engine"].clone()), (json!("off"), json!("rvc")));
+    config.close();
+}
+
 /// The usage presets across versions (#1569): the presets of #554 are mapped once, and what a
 /// version does not know never stops a start. A newer version's environment this one does not
 /// have is written back as it was (#560); a purpose it does not have is left out of the list.

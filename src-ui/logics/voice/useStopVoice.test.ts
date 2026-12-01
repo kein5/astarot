@@ -34,6 +34,19 @@ test("a press waits for the answer and takes no other press, says stopped a mome
     assert.equal(s.stop().stop.phase, "idle");
 });
 
+test("a press while it says stopped waits for its own answer; the earlier moment does not end it", async () => {
+    const s = await setup();
+    await s.stop().press();
+    s.stop().answered();
+    assert.equal(s.stop().stop.phase, "stopped");
+    await s.stop().press();
+    assert.deepEqual([s.stop().stop, s.sent], [{ phase: "stopping", press: 2 }, ["/run/stop_voice", "/run/stop_voice"]]);
+    vi.advanceTimersByTime(shapes.STOPPED_MS);
+    assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
+    s.stop().answered();
+    assert.deepEqual(s.stop().stop, { phase: "stopped", press: 2 });
+});
+
 test("a press refused, not sent or not answered in time is idle at once", async () => {
     const refused = await setup();
     await refused.stop().press();

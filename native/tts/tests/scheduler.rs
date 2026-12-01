@@ -749,6 +749,37 @@ fn tts_goes_through_the_conversion_only_when_asked_and_when_one_runs() {
     assert_eq!(run_conversion("off", true), (1, 0, vec![false]));
 }
 
+/// In-app VOICEVOX with the conversion on: `(speech played on the device, played through the
+/// conversion, the leading near-silence dropped)`.
+fn run_in_app_conversion(style: &str) -> (usize, usize, bool) {
+    let device = Arc::new(Played { played: Mutex::default(), available: true });
+    let converted = Arc::new(Played { played: Mutex::default(), available: true });
+    let mut options = BusOptions::new(device.clone());
+    // 0.1 s of near-silence before one loud sample, as an AudioQuery's prePhonemeLength gives.
+    let speak: Speak = Arc::new(|_, _, _| Ok(Box::new([vec![0u8; 4800], vec![0x00, 0x40]].into_iter().map(|pcm| Ok(AudioFrame::mono(pcm, 24000).unwrap())))));
+    options.engine_factory = Some(Arc::new(move |engine: &str, url: &str| -> Result<Box<dyn Synthesizer>, TtsError> {
+        assert_eq!((engine, url), ("voicevox_core", ""), "in-app VOICEVOX has no URL");
+        Ok(Box::new(FnSynth(speak.clone())))
+    }));
+    options.converted_router = Some(converted.clone());
+    let settings = VoiceSettings { japanese_engine: "voicevox_core".into(), engine_voice_id: style.into(), conversion: "on".into(), ..original() };
+    let bus = VoiceEventBus::new(settings, options);
+    assert!(bus.publish(chat("e1"), None, None));
+    until2(|| bus.status().completed + bus.status().errors > 0);
+    close(&bus);
+    let played: Vec<(usize, bool)> = device.played.lock().unwrap().iter().chain(converted.played.lock().unwrap().iter()).cloned().collect();
+    let (device_count, converted_count) = (device.played.lock().unwrap().len(), converted.played.lock().unwrap().len());
+    (device_count, converted_count, played.iter().all(|(frames, _)| *frames == 1))
+}
+
+#[test]
+fn a_voicevox_character_whose_terms_forbid_conversion_plays_as_itself() {
+    // Zundamon (style 3) goes through the running conversion; Amehare Hau (style 10) carries
+    // `no_voice_conversion` in the catalog and plays on the device as is (ADR-019, ★3 (a)).
+    assert_eq!(run_in_app_conversion("3"), (0, 1, true));
+    assert_eq!(run_in_app_conversion("10"), (1, 0, true), "the near-silence before the voice is dropped too");
+}
+
 #[test]
 fn a_panicking_first_audio_readout_never_stops_speech() {
     let sink = Sink::default();

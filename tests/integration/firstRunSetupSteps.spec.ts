@@ -21,6 +21,8 @@ test("a failed step says why under its name, and the name keeps the row's width"
         };
     });
     await page.getByRole("button", { name: "Open setup" }).first().click();
+    // It opens on the language and the uses (#1572); the preparation is the next step.
+    await page.getByRole("dialog", { name: "Setup" }).getByRole("button", { name: "Next" }).click();
     // The setup's one consent and start, under the sections (#1266).
     const recognition = page.getByRole("region", { name: "Prepare speech recognition" });
     await page.getByRole("checkbox", { name: /I have checked the licenses and sizes/ }).check();

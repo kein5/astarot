@@ -1,7 +1,7 @@
 import { useCallback, useRef } from "react";
 import { getDefaultStore } from "jotai";
 import { updateStore_SpeakerNames, useStore_SpeakerNames } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "./ipcClient.ts";
 import { applySpeakerNames } from "./speakerNames.ts";
 import type { SessionSpeakerNames, SpeakerNames } from "./speakerNames.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
@@ -23,13 +23,12 @@ export const useSpeakerNaming = (): {
     nameSpeakers: (namespace: string, names: SessionSpeakerNames) => void;
 } => {
     const { currentSpeakerNames } = useStore_SpeakerNames();
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const latest = useRef({ names: currentSpeakerNames.data, send: asyncStdoutToPython });
-    latest.current = { names: currentSpeakerNames.data, send: asyncStdoutToPython };
+    const latest = useRef(currentSpeakerNames.data);
+    latest.current = currentSpeakerNames.data;
     // The row's voices are merged into the names the session has: the core takes the whole set.
     const nameSpeakers = useCallback((namespace: string, names: SessionSpeakerNames) => {
-        const { names: current, send } = latest.current;
-        void send("/set/data/speaker_names", { namespace, names: { ...current[namespace], ...names } });
+        const current = latest.current;
+        void sendCommand("/set/data/speaker_names", { namespace, names: { ...current[namespace], ...names } });
     }, []);
     return { speakerNames: currentSpeakerNames.data, nameSpeakers };
 };

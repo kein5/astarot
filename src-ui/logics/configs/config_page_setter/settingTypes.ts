@@ -4,7 +4,7 @@
 // They live apart from SETTINGS_ARRAY because tests read that file's entries as text.
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import type { CTranslate2WeightStatus, ui_configs } from "@ui_configs";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import type { Answer, WriteOptions } from "../../common/ipcClient.ts";
 import type { DeviceOption } from "@utils";
 import type vr_layout from "../../../views/vr/vr_layout.json";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
@@ -49,26 +49,12 @@ export interface CustomWeightStatus {
     is_downloaded: boolean;
 }
 
-// What a download adds to a weight while it runs (useSettingsLogics.ts).
-export interface WeightDownloadState {
-    is_pending?: boolean;
-    job_id?: string | null;
-    progress?: number | null;
-}
-
-export type WeightTypeStatus = (CTranslate2WeightStatus | CustomWeightStatus) & WeightDownloadState;
-
-// /run/download_progress_<endpoint>. progress is 0 to 1.
-export interface WeightDownloadProgress {
-    weight_type: string;
-    job_id?: string | null;
-    progress: number;
-}
+export type WeightTypeStatus = CTranslate2WeightStatus | CustomWeightStatus;
 
 // /get/data/selectable_<endpoint>_type_dict: whether each weight is downloaded.
 export type DownloadedWeights = Readonly<Record<string, boolean>>;
 
-// /run/downloaded_<endpoint> and /run/download_<endpoint>: the weight's id, or the result.
+// /run/downloaded_<endpoint>: the weight's id, or the result.
 export type WeightDownloaded = string | { weight_type?: string; downloaded?: boolean } | null | undefined;
 
 export type OverlayLogSettings = typeof ui_configs.overlay_small_log_default_settings;
@@ -369,13 +355,19 @@ type ValueOf<E extends Entry> = SettingValues[E["Base_Name"]];
 type PayloadOf<E extends Entry> = E extends { response_transform: infer R extends SettingResponseTransform }
     ? SettingTransformInputs[R] : ValueOf<E>;
 
-type Send = () => Promise<StdoutResult>;
-// The value the setting's request carries, passed through to the backend as it is.
-type SendValue = (value?: unknown, write?: WriteOptions) => Promise<StdoutResult>;
+// Whether the read was sent.
+type Send = () => Promise<boolean>;
+// The value the setting's request carries, passed through to the backend as it is. Given `write`
+// (a write whose caller reads its answer, AWAIT_ANSWER or an error policy), it gives the answer;
+// without, whether it was sent.
+type SendValue = {
+    (value?: unknown): Promise<boolean>;
+    (value: unknown, write: WriteOptions): Promise<Answer>;
+};
 type Receive<P> = (payload: P) => void;
 
 type Getters = "get_list" | "get_only" | "get_set" | "get_set_delete" | "toggle_enable_disable";
-type Saved = "get_set" | "get_set_delete" | "toggle_enable_disable" | "weight_download_status";
+type Saved = "get_set" | "get_set_delete" | "toggle_enable_disable";
 
 // The fields useSettingsLogics makes for each setting of the category, named after it.
 type SettingFields<C extends SettingCategory> =
@@ -388,12 +380,8 @@ type SettingFields<C extends SettingCategory> =
     & { [E in EntryWith<C, "get_set_delete"> as `delete${E["Base_Name"]}`]: SendValue }
     & { [E in EntryWith<C, "get_set_delete"> as `deleteSuccess${E["Base_Name"]}`]: Receive<PayloadOf<E>> }
     & { [E in EntryWith<C, "toggle_enable_disable"> as `toggle${E["Base_Name"]}`]: () => void }
-    & { [E in EntryWith<C, "weight_download_status"> as `updateDownloadProgress${E["Base_Name"]}`]: Receive<WeightDownloadProgress> }
     & { [E in EntryWith<C, "weight_download_status"> as `updateDownloaded${E["Base_Name"]}`]: Receive<DownloadedWeights> }
-    & { [E in EntryWith<C, "weight_download_status"> as `pending${E["Base_Name"]}`]: Receive<string> }
-    & { [E in EntryWith<C, "weight_download_status"> as `downloaded${E["Base_Name"]}`]: Receive<WeightDownloaded> }
-    // The request of a weight's download, sent unchanged (no weight is downloaded this way since #1015).
-    & { [E in EntryWith<C, "weight_download_status"> as `download${E["Base_Name"]}`]: Receive<unknown> };
+    & { [E in EntryWith<C, "weight_download_status"> as `downloaded${E["Base_Name"]}`]: Receive<WeightDownloaded> };
 
 // The functions a category has besides its settings (useConfigFunctions).
 export interface VrConfigFunctions {

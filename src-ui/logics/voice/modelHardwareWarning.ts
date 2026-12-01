@@ -65,12 +65,14 @@ const UNPLACED_PROVIDERS = ["openvino"];
 // has not arrived), else the probe's name of the GPU the provider uses. The provider numbers the
 // GPUs it sees in the system's order, which the probe's order follows on the PCs checked so far.
 // null when that GPU is not among the probe's rows: then nothing is compared.
+const isIndex = (value: unknown): value is number => Number.isSafeInteger(value);
+
 export function translationDeviceMode(device: TranslationDevice, hardware: HardwareState | null | undefined): string | null {
-    const provider = device && typeof device === "object" ? device.device : null;
-    if (!provider || provider === "cpu") return "cpu";
+    const setting = device && typeof device === "object" ? device : null;
+    if (!setting?.device || setting.device === "cpu") return "cpu";
+    const provider = setting.device;
     if (hardware?.phase !== "ready" || UNPLACED_PROVIDERS.includes(provider)) return null;
-    const index = Number.isSafeInteger(device && typeof device === "object" ? device.device_index : null)
-        ? (device as { device_index: number }).device_index : 0;
+    const index = isIndex(setting.device_index) ? setting.device_index : 0;
     const vendor = PROVIDER_VENDORS[provider];
     const gpus = hardware.devices.filter(row => (row.kind === "gpu" || row.kind === "igpu")
         && (!vendor || vendor.test(row.description ?? "")));

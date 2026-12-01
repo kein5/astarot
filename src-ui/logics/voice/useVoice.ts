@@ -1,5 +1,5 @@
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { pendingAfterVoiceFailure, stoppedVoiceStatus, stoppedDirectState } from "./pendingVoiceRequest.ts";
 import type { PendingVoiceRequest } from "./pendingVoiceRequest.ts";
@@ -23,6 +23,8 @@ export interface VoiceStatus extends RouteSnapshot {
     queued?: number;
     tts_enabled?: unknown;
     tts_server_starting?: unknown;
+    // How far that server's start has come (serverWait.ts, #1393).
+    tts_server_stage?: unknown;
 }
 
 // The saved direct voice settings in its state. The RVC fields are what the main switch
@@ -288,8 +290,11 @@ const updateDirectState = (value: DirectVoiceState | null | undefined) => {
     }
 };
 // data: what the page sends; a settings form sends its draft as it is.
-// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327).
-export const send = async (endpoint: string, data?: VoiceRequestData | null, write?: WriteOptions): Promise<SentLine> => {
+// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327), and gets the
+// answer (requestCommand); a command without it says only whether it was sent (sendCommand).
+export function send(endpoint: string, data?: VoiceRequestData | null): Promise<boolean>;
+export function send(endpoint: string, data: VoiceRequestData | null | undefined, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: VoiceRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
     if (endpoint === "/get/data/tts_model_options") {
         const request_id = `ui-${Date.now()}-${++optionsSequence}`;
         data = { ...data, request_id };
@@ -332,7 +337,7 @@ export const send = async (endpoint: string, data?: VoiceRequestData | null, wri
         };
         setTimeout(confirm, 5000);
     } else if (endpoint.startsWith("/set/") || endpoint === "/run/mute_voice" || endpoint === "/run/resume_voice") report(null);
-    const ok = await sendOrRequest(endpoint, data, write);
+    const ok = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
     if (ok === false) {
         // A delayed transport failure must not clear a newer command's owner.
         if (pendingTarget && voice.get(pendingTarget) === pendingRequest) voice.set(pendingTarget, null);
@@ -345,7 +350,7 @@ export const send = async (endpoint: string, data?: VoiceRequestData | null, wri
         report("backend_unavailable");
     }
     return ok;
-};
+}
 const backendStopped = () => {
     voice.set("ttsPending", null); voice.set("directPending", null);
     voice.set("status", stoppedVoiceStatus);

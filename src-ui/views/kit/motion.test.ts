@@ -13,10 +13,12 @@ type Asked = { element: unknown; keyframes: Record<string, unknown>; options: Re
 
 function fakeAnimate(log: string[] = []) {
     const asked: Asked[] = [], completed: number[] = [], stopped: number[] = [], settle: (() => void)[] = [];
+    // An animation that is stopped rejects its promise, as the Web Animations API's does.
+    const fail: ((reason: unknown) => void)[] = [];
     const record = (element: unknown, keyframes: Record<string, unknown>, options: Record<string, unknown>) => {
         const index = asked.push({ element, keyframes, options }) - 1;
         log.push(`animate ${String(options.pseudoElement ?? "element")}`);
-        return { index, finished: new Promise<void>(resolve => { settle.push(resolve); }) };
+        return { index, finished: new Promise<void>((resolve, reject) => { settle.push(resolve); fail.push(reject); }) };
     };
     // Motion's animate(): durations in seconds, an easing of four numbers.
     const animate = (element: unknown, keyframes: Record<string, unknown>, options: Record<string, unknown>) => {
@@ -31,7 +33,7 @@ function fakeAnimate(log: string[] = []) {
             return { finished, finish: () => { completed.push(index); }, cancel: () => { stopped.push(index); } };
         },
     });
-    return { animate, surface, asked, completed, stopped, settle };
+    return { animate, surface, asked, completed, stopped, settle, fail };
 }
 
 // The user's or the system's wish for less motion, and an engine that can animate ::backdrop or not.
@@ -174,6 +176,20 @@ test("a playback finishes, stops and settles everything it moves; an exit also s
     settle[settle.length - 1]();
     await quick.finished;
     assert.equal(vi.getTimerCount(), 0);
+});
+
+test("a dimming stopped on its way has settled all the same: the playback does not fail", async context => {
+    world(context);
+    const { module, settle, fail, element } = await motion();
+    const entrance = module.appear(element, "dialog");
+    entrance.stop();
+    settle[0]();
+    fail[1](new Error("The user aborted a request."));
+    await entrance.finished;
+    const exit = module.disappear(element, "dialog");
+    fail[3](new Error("The user aborted a request."));
+    settle[2]();
+    await exit.finished;
 });
 
 // A screen's surface: a <dialog> its own hook shows with showModal() in an effect, or a page drawn

@@ -286,7 +286,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
             Some(Value::Object(row)) => row,
             Some(_) => return Err("realtime_source_settings_invalid"),
         };
-        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default")) {
+        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices")) {
             return Err("realtime_source_settings_invalid");
         }
         let follow = match row.get("follow_default") {
@@ -299,9 +299,30 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
             None | Some(Value::Null) => Value::Null,
             Some(endpoint) => normalize_endpoint(endpoint, source)?,
         };
-        result.insert(source.into(), json!({ "language": language, "endpoint": endpoint, "follow_default": follow }));
+        // Whether the source listens to the Device page's microphone or speaker, as the recorder
+        // does (#1510), rather than to the input chosen here (`endpoint` and `follow_default`, then
+        // an override). Without it, a device pinned here is the override and no device follows the
+        // Device page: so a file saved before keeps the device it pinned, and the rest follow. It is
+        // written only where it says otherwise (the override of the system default), so that the
+        // file stays as the versions before read it (`follows_devices`).
+        let devices = match row.get("follow_devices") {
+            None => endpoint.is_null(),
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err("realtime_source_settings_invalid"),
+        };
+        let mut normalized = json!({ "language": language, "endpoint": endpoint, "follow_default": follow });
+        if devices != endpoint.is_null() {
+            normalized["follow_devices"] = json!(devices);
+        }
+        result.insert(source.into(), normalized);
     }
     Ok(Value::Object(result))
+}
+
+/// Whether a source of normalized realtime settings listens to the Device page's choice (#1510):
+/// `follow_devices`, or without it, whether no device is pinned here.
+pub fn follows_devices(row: &Value) -> bool {
+    row.get("follow_devices").and_then(Value::as_bool).unwrap_or_else(|| row["endpoint"].is_null())
 }
 
 /// The engine Python ran and the core cannot: Seed-VC ended with the Python backend (decision 10).
@@ -348,15 +369,20 @@ const VOICE_ADDED_IN_0_6: [&str; 12] = [
     "sharevox_speed", "sharevox_volume", "sharevox_pitch", "sharevox_intonation",
 ];
 
-/// The speech settings as `config.json` holds them: the fields 0.6 added are left out while they
-/// hold their defaults, which a load fills in again. 0.5 refuses the whole value when it finds a
-/// field it does not know and would reset every speech setting; so a file saved without those
-/// values changed stays readable by 0.5. A changed value is saved, and 0.5 then still resets.
+/// The fields in-app VOICEVOX added to the speech settings (ADR-019): where it synthesizes and how
+/// it reads.
+const VOICE_ADDED_FOR_IN_APP_VOICEVOX: [&str; 5] = ["voicevox_core_device", "voicevox_core_speed", "voicevox_core_volume", "voicevox_core_pitch", "voicevox_core_intonation"];
+
+/// The speech settings as `config.json` holds them: the fields added since 0.6 (the AudioQuery
+/// readings, in-app VOICEVOX) are left out while they hold their defaults, which a load fills in
+/// again. An earlier version refuses the whole value when it finds a field it does not know and
+/// would reset every speech setting; so a file saved without those values changed stays readable
+/// by it. A changed value is saved, and an earlier version then still resets.
 pub fn file_voice(value: &Value) -> Value {
     let defaults = astarot_tts::settings::VoiceSettings::default().to_value();
     let mut value = value.clone();
     if let Value::Object(object) = &mut value {
-        for field in VOICE_ADDED_IN_0_6 {
+        for field in VOICE_ADDED_IN_0_6.into_iter().chain(VOICE_ADDED_FOR_IN_APP_VOICEVOX) {
             if object.get(field) == defaults.get(field) {
                 object.remove(field);
             }
@@ -544,6 +570,13 @@ mod tests {
         assert_eq!(file_voice(&chosen)["aivis_speed"], "1.25");
         assert!(file_voice(&chosen).get("voicevox_pitch").is_none());
         assert_eq!(VoiceSettings::from_value(&file_voice(&chosen)).unwrap().to_value(), chosen);
+        // In-app VOICEVOX's fields too (ADR-019): left out at their defaults, kept when chosen.
+        for field in VOICE_ADDED_FOR_IN_APP_VOICEVOX {
+            assert!(settings.get(field).is_some() && file.get(field).is_none(), "{field}");
+        }
+        let cpu = VoiceSettings::from_value(&json!({ "voicevox_core_device": "cpu", "voicevox_core_speed": "1.0" })).unwrap().to_value();
+        assert_eq!(file_voice(&cpu)["voicevox_core_device"], "cpu");
+        assert!(file_voice(&cpu).get("voicevox_core_speed").is_none());
     }
 
     #[test]
@@ -641,6 +674,30 @@ mod tests {
         assert!(with("version", json!(1)).is_ok());
         assert_eq!(with("version", json!(2)), Err("realtime_settings_version"));
         assert_eq!(with("server", json!("remote")), Err("realtime_server_invalid"));
+    }
+
+    #[test]
+    fn a_source_follows_the_device_page_unless_a_device_is_pinned_or_it_says_otherwise() {
+        // #1510: the realtime captions listen to the Device page's choice by default. A file saved
+        // before keeps a device it pinned as the override; one that followed the system default, or
+        // had no input chosen, follows the Device page. Only an override of the system default
+        // writes the key, so the versions before read the rest as they wrote it.
+        let pinned = json!({ "cookie": "1", "serial": "2", "name": "usb_mic", "media_class": "Audio/Source" });
+        let row = |mic: Value| normalize_realtime(&json!({ "mic": mic })).unwrap()["mic"].clone();
+        for saved in [json!({}), json!({ "follow_default": true }), json!({ "endpoint": null, "follow_default": false })] {
+            let normalized = row(saved.clone());
+            assert!(follows_devices(&normalized) && normalized.get("follow_devices").is_none(), "{saved}");
+        }
+        let kept = row(json!({ "endpoint": pinned, "follow_default": false }));
+        assert!(!follows_devices(&kept) && kept.get("follow_devices").is_none());
+        assert_eq!(kept["endpoint"], pinned, "the pinned device stays as the override");
+        let system_default = row(json!({ "follow_default": true, "follow_devices": false }));
+        assert!(!follows_devices(&system_default));
+        assert_eq!(system_default["follow_devices"], false);
+        let following_with_a_pin = row(json!({ "endpoint": pinned, "follow_devices": true }));
+        assert!(follows_devices(&following_with_a_pin));
+        assert_eq!(following_with_a_pin["follow_devices"], true);
+        assert_eq!(normalize_realtime(&json!({ "mic": { "follow_devices": "yes" } })), Err("realtime_source_settings_invalid"));
     }
 
     #[test]
@@ -751,12 +808,16 @@ mod tests {
                     "ja", "en", "auto", "zh-Hans", "pt-BR", "yue", "JA", "e", "abcd", "en-U", "en-", "en-a_b", "EN-US", "en-abcdefghi",
                 ]),
                 follow in any::<bool>(),
+                devices in prop::option::of(any::<bool>()),
             ) {
                 let mut value = json!({
                     "server": if bundled { "bundled" } else { "external" }, "start_server": start,
                     "base_url": format!("http://127.0.0.1:{port}"),
                     "mic": { "language": mic_language, "follow_default": follow },
                 });
+                if let Some(devices) = devices {
+                    value["mic"]["follow_devices"] = json!(devices);
+                }
                 if let Some(ms) = silence {
                     value["silence_duration_ms"] = json!(ms);
                 }
@@ -771,6 +832,11 @@ mod tests {
                         prop_assert_eq!(&settings["mic"]["language"], &json!(mic_language));
                         prop_assert_eq!(&settings["speaker"]["language"], &json!("auto"));
                         prop_assert_eq!(settings.get("silence_duration_ms").and_then(Value::as_u64), silence);
+                        // Without a device pinned here, a row follows the Device page unless it says not
+                        // to, and only that is written (#1510).
+                        prop_assert_eq!(follows_devices(&settings["mic"]), devices.unwrap_or(true));
+                        prop_assert_eq!(settings["mic"].get("follow_devices"), (devices == Some(false)).then_some(&json!(false)));
+                        prop_assert!(follows_devices(&settings["speaker"]) && settings["speaker"].get("follow_devices").is_none());
                     }
                     Err(code) => prop_assert!(bad_silence || bad_language, "{code}"),
                 }

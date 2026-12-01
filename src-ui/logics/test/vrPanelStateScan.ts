@@ -4,10 +4,12 @@
 // aliases that name one file are followed whole. Names taken from a barrel (@logics_common,
 // @logics_main, @logics_configs) are followed to the file that defines them. Category hooks
 // (useVr, useDevice, ...) stand for every setting of their SETTINGS_ARRAY category. `useStore_X`
-// and `Atom_X` anywhere in a followed file count as the atom X.
+// and `Atom_X` anywhere in a followed file count as the atom X; the main switches' table
+// (`SWITCH_STATES`, `Atom_SwitchStates`, store.ts) counts as every switch's atom the catalog names.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const SRC = path.join(ROOT, "src-ui");
@@ -16,7 +18,6 @@ const ALIASES: Record<string, string> = {
     "@store": "src-ui/logics/store",
     "@utils": "src-ui/logics/utils",
     "@ui_configs": "src-ui/logics/ui_configs",
-    "@useStdoutToPython": "src-ui/logics/common/useStdoutToPython",
     "@useReceiveRoutes": "src-ui/logics/useReceiveRoutes",
     "@useI18n": "locales/useI18n",
     "@logics_common": "src-ui/logics/common",
@@ -109,7 +110,8 @@ export const scanVrPanelState = () => {
         seen.add(file);
         const source = stripComments(fs.readFileSync(file, "utf8"));
         for (const [, name] of source.matchAll(/\buseStore_(\w+)/g)) atoms.add(name);
-        for (const [, name] of source.matchAll(/\bAtom_(\w+)/g)) atoms.add(name);
+        for (const [, name] of source.matchAll(/\bAtom_(\w+)/g)) if (name !== "SwitchStates") atoms.add(name);
+        if (/\b(SWITCH_STATES|Atom_SwitchStates)\b/.test(source)) for (const feature of TOGGLED_SWITCHES) atoms.add(feature.toggle.state);
         for (const match of source.matchAll(IMPORT)) {
             const [, , braces, spec] = match;
             // IMPORT always captures the specifier.

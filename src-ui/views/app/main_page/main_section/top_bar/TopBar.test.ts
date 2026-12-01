@@ -297,7 +297,7 @@ test("the menu is the kit's popover, never modal: Escape, a press or focus outsi
 test("the main bar leads with stop and mute, drawn with its own short and shortest words", async () => {
     const runtime = hooks(), sent: string[] = [];
     const stops = await loadStopActions(runtime, sent), { actions } = stops;
-    seedVoice(stops.voice, { status: { queued: 2, active: true }, route: { requested_muted: true, ready: true, pending: false, managed: true } });
+    seedVoice(stops.voice, { status: { queued: 2, active: true }, route: { phase: "muted", requested_muted: true, ready: true, pending: false, managed: true } });
     const { TopBar } = await loadModule<typeof import("./TopBar.tsx")>(new URL("./TopBar.tsx", import.meta.url), runtime, {
         "./sidebar_compact_mode_button/SidebarCompactModeButton": { SidebarCompactModeButton: "compact" },
         "./right_side_components/RightSideComponents": { RightSideComponents: "right" },
@@ -342,17 +342,36 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
     assert.deepEqual([stop.props.onClick, mute.props.onClick], [pressStop, toggleMute]);
     pressStop(); toggleMute();
     assert.deepEqual(sent.slice(-3), ["/run/stop_voice", "/run/resume_voice", "/run/resume_voice"]);
-    stops.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    stops.voice.set("route", { phase: "open", requested_muted: false, ready: true, pending: false });
     runtime.render(second.type, second.props);
     toggleMute();
     assert.equal(sent.at(-1), "/run/mute_voice");
     // Resume is refused while the route is not ready, for the button and the hotkey alike.
-    stops.voice.set("route", { requested_muted: true, ready: false, pending: false });
+    stops.voice.set("route", { phase: "unavailable", requested_muted: true, ready: false, pending: false });
     const blocked = kitControls(runtime.render(second.type, second.props))[1];
     assert.equal(blocked.props.disabled, true);
     const before = sent.length;
     toggleMute(); blocked.props.onClick();
     assert.equal(sent.length, before);
+});
+
+// Mute silences what the route it is on carries: the app's own route, the device the voice goes to
+// directly where the core says mute covers it (covers_direct, Windows), or only what the app sends.
+test("mute says what it silences on each route", async () => {
+    const runtime = hooks(), sent: string[] = [];
+    const stops = await loadStopActions(runtime, sent);
+    for (const [route, scope] of [
+        [{ managed: true }, "voice.mute_scope_managed"],
+        [{ managed: false, covers_direct: true }, "voice.mute_scope_device"],
+        [{ managed: false, covers_direct: false }, "voice.mute_scope_external"],
+    ] as const) {
+        stops.voice.set("route", { requested_muted: false, ready: true, pending: false, ...route });
+        const group = runtime.render(stops.actions.StopActions, { classes: {} });
+        const [, mute] = kitControls(group);
+        const [, muteTip] = all(group, node => node.type === "tooltip").map(tipped);
+        assert.deepEqual([muteTip.words, describedBy(mute)], [scope, scope], JSON.stringify(route));
+    }
+    runtime.unmount();
 });
 
 // #937: stop is offered only while something it stops runs, and answers its press.
@@ -524,6 +543,10 @@ test("the update button names the version when the check found one, shows while 
     }
     const plain = tipped((await menu(context, { update: "available" })).updateButton()).control;
     assert.ok(find(plain, node => node.props?.children === "main_page.update_button_plain"), "no version, no number");
+    // Pressed, it opens the update page among the quick settings; it does not start the update.
+    const pressed = await menu(context, { update: "available", version: "0.6.1" });
+    tipped(pressed.updateButton()).control.props.onClick();
+    assert.deepEqual(pressed.calls, [["open", "update_software"]]);
     for (const update of ["idle", "up_to_date", "checking", "failed"]) assert.equal((await menu(context, { update })).updateButton(), null, update);
     // Both languages keep the version in the words.
     for (const language of ["en", "ja"]) {

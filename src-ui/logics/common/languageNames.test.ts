@@ -169,6 +169,35 @@ test("DisplayNames returning nothing or throwing falls back independently for ea
     }
 });
 
+test("an empty query keeps every language; an entry known only by its code is named and found by that name", () => {
+    const names = createLanguageNames("ja");
+    const korean = { language: "Korean", country: "South Korea" };
+    assert.equal(names.matches(japanese, null), true);
+    assert.deepEqual(names.search([korean, japanese], undefined), names.sorted([korean, japanese]));
+    // A realtime engine's language is a code only (no English name, no country).
+    assert.deepEqual(names.name({ code: "ja" }), { language: "日本語", country: "", label: "日本語" });
+    assert.equal(names.matches({ code: "ja" }, "日本語"), true);
+    assert.equal(names.matches({ code: "ja" }, "韓国語"), false);
+});
+
+test("a code query finds no language without a tag; a stored tag Intl cannot read is matched as written", () => {
+    const names = createLanguageNames("ja");
+    const unknown = { language: "Future language", country: "Future region" };
+    // "fu" reads as a code, but the entry has no tag: only its name can match it.
+    assert.equal(names.matchesCode(unknown, "fu"), false);
+    assert.equal(names.matches(unknown, "fu"), true);
+    // A tag that is not BCP 47 cannot be put in canonical form; it is compared in lower case.
+    const odd = { ...japanese, code: "Invalid_Tag" };
+    assert.equal(names.matchesCode(odd, "invalid"), true);
+    assert.equal(names.matchesCode(odd, "ja"), false);
+});
+
+test("a language-only setting that is not set has no name", () => {
+    const names = createLanguageNames("ja");
+    assert.equal(names.language(null), "");
+    assert.equal(names.language(undefined), "");
+});
+
 test("unknown valid codes fall back to English instead of showing raw tags", () => {
     assert.equal(createLanguageNames("ja").name({ ...japanese, code: "qzz-QZ" }).label, "Japanese (Japan)");
 });

@@ -18,7 +18,7 @@ The same job's cancel button stays available while the apply step re-verifies. T
 
 For a model with a non-commercial license (such as NLLB-200), the dialog asks, in addition to the consent above, for confirmation that use is limited to non-commercial purposes (#411). Translation models under the Gemma terms of use ask for confirmation of those terms through the same mechanism (see "Confirming the Gemma terms of use" below).
 
-- The core (`catalog.rs` in `native/ops`) attaches `restrictions` to each catalog row. The value follows from the license string: it contains `non_commercial` for a Creative Commons NonCommercial license (CC-BY-NC-4.0 and the variants with -SA or -ND), and `gemma_terms` for a translation model (`target` is `translation`) under the Gemma Terms of Use (including one whose Hugging Face license label is only `gemma`). Models for other targets, such as TTS, do not get `gemma_terms` (`restrictions_for`). With both, the order is `["non_commercial", "gemma_terms"]`; otherwise the value is `[]`. The fields of `Model` and the shape of `receipt.json` do not change. A new kind of restriction is likewise added as a kind in this list.
+- The core (`catalog.rs` in `native/ops`) attaches `restrictions` to each catalog row. The value follows from the license string: it contains `non_commercial` for a Creative Commons NonCommercial license (CC-BY-NC-4.0 and the variants with -SA or -ND), and `gemma_terms` for a translation model (`target` is `translation`) under the Gemma Terms of Use (including one whose Hugging Face license label is only `gemma`). Models for other targets, such as TTS, do not get `gemma_terms` (`restrictions_for`). With both, the order is `["non_commercial", "gemma_terms"]`; otherwise the value is `[]`. A VOICEVOX voice pack is the exception: its restrictions are its characters' (`no_voice_conversion`, see "Downloading in-app VOICEVOX" below), not its license string's. The fields of `Model` and the shape of `receipt.json` do not change. A new kind of restriction is likewise added as a kind in this list.
 - The confirmation dialog names the license and states, in a paragraph marked with a warning sign, that only non-commercial use is permitted. Below the consent checkbox it shows one checkbox per kind, and the download cannot start until all of them are checked. When the dialog is opened again, every checkbox is cleared.
 - The start request (`/run/start_model_download`) puts the confirmed kinds in `acknowledged`. For a restricted model, a request that lacks one of its kinds is refused with `model_download_restriction_unacknowledged`; no file is written and nothing goes over the network. A request with an unknown kind, a duplicated kind or a kind the model does not have is refused with `download_request_invalid`. Requests for unrestricted models are the same as before and do not need `acknowledged` (an empty list is also accepted).
 - The confirmation is not recorded. `receipt.json` keeps only the catalog fields, and confirmation is asked for on every download.
@@ -131,7 +131,7 @@ A model that is unlikely to run on the user's PC gets a "!" mark and "May be too
 
 ##### Local translation models (#597)
 
-The confirmation dialog for translation downloads (the catalog's `translation`, opened from `LegacyModelDownloadDialog`) shows the same warning. This follows the decision of 2026-11-19.
+The confirmation dialog for translation downloads (the catalog's `translation`, opened from `TranslationModelReviewDialog`) shows the same warning. This follows the decision of 2026-11-19.
 
 - The guide values are returned per catalog ID by the core's `native/ops/src/downloads/guidance.rs`.
 - NLLB-200 distilled 600M int8 (`nllb-200-distilled-600m-onnx-int8`) is 1,490,300,928 bytes (about 1.39 GiB). This is the peak working set while translating 30 sentences each from English to Japanese and from Japanese to English with `astarot-translate`, the same runner as the app, measured on Windows 11, an Intel Core i7-1255U, 4 CPU threads and ONNX Runtime 1.32.0. It is the same value as the download note in PR #687 (about 1.4 GiB).
@@ -228,6 +228,38 @@ Translation is not part of the registration above; it is handled in "Translation
 - When developers add an inference engine entry (#411, #412), it goes into the pinned catalog as before (`native/ops/data/translation_models.json`, target `translation`, written with `tools/translation_onnx/publish.py catalog --write`) with its version, size, SHA-256 and license pinned, and it is recorded in the license register (`licensing.md`) and `NOTICE.md`. A model with a non-commercial or other restriction is not made the default. Downloading a non-commercial model (NLLB-200) needs the [non-commercial license confirmation](#confirming-non-commercial-licenses) above. The id and rules for adding NLLB-200 are in [the license register](licensing.md#nllb-200をカタログに載せるときの決まり2026-11-18411). For entries the user adds, the add form states that the app does not check their origin or license.
 - Names, folders, addresses and keys are user data, so the IPC route names contain `translation_catalog`, and the values are masked in `process.log`. For an entry whose folder cannot be read, only the ID and a fixed code are logged.
 - IPC: `/get/data/translation_catalog` (`{engine, api, runtimes, protocols}`), `/run/register_translation_catalog_entry`, `/run/remove_translation_catalog_entry` (`{id}`), `/run/use_translation_catalog_entry` (`{id}`). All of them return the whole catalog, and failures return `{error_code}`.
+
+#### Downloading in-app VOICEVOX (ADR-019)
+
+In-app VOICEVOX reads Japanese with VOICEVOX CORE in the app's own worker (`astarot-voicevox-worker`). The packages ship the worker only (decision ★5 (a) of 2026-11-29). The rest is downloaded with consent in two parts.
+
+The runtime goes through the runtime setup, like llama.cpp's server, into `vc_runtimes/voicevox/lib/`:
+
+| Part | Source | Windows: size / SHA-256 | Linux x64: size / SHA-256 |
+|---|---|---|---|
+| C API of `voicevox_core` 0.17.1 (MIT) | Release `0.17.1` of `VOICEVOX/voicevox_core` | 1,462,186 / `7e6a4f6d39c0a083e694a9191289df3b09725abfa676027228a72c01a2ae565b` | 1,457,717 / `844b49ce48040ecd85c8b2baaf75f77855277a0f92f6e87ea7ec45c820943323` |
+| `voicevox_onnxruntime` 1.17.3 (VOICEVOX ONNX Runtime terms) | Release `voicevox_onnxruntime-1.17.3` of `VOICEVOX/onnxruntime-builder`: the DirectML build on Windows, the CPU build on Linux | 5,572,249 / `14a7a11aaaae9f7b1cb870743dd5ba053648cc02505c06091c6591b6c7520d44` | 6,765,720 / `72b5287fdd48dc833a9929f6e9e3826e793b54ce1202181be93f63823a222f58` |
+| Open JTalk system dictionary 1.11 (BSD-3-Clause) | Release `v1.11.1` of `r9y9/open_jtalk` | 23,646,843 / `fe6ba0e43542cef98339abdffd903e062008ea170b04e7e2a35da805902f382a` | Same |
+
+- The C API's SHA-256 are the digests its release publishes. The ONNX Runtime archives and the dictionary publish none; their values are those of the downloads on 2026-11-24, 2026-11-29 and 2026-11-30, which agreed.
+- The Windows runtime uses the DirectML build, which also runs on the CPU, and the operating system's `DirectML.dll` in System32 (decision ★1 (b) of 2026-11-29). No DirectML library is downloaded. Linux has no GPU route: VOICEVOX's GPU build for Linux needs CUDA, which ADR-019 keeps out.
+- Only the files the worker loads and their license texts are extracted, flat in `lib/`: the two libraries, the eight dictionary files, and `voicevox_core-LICENSE`, `voicevox_onnxruntime-TERMS.txt`, `voicevox_onnxruntime-third-party-notices.html` and `open_jtalk_dic-COPYING`. The Linux archive keeps its library behind a link, so the file is taken under its own name (`libvoicevox_onnxruntime.so.1.17.3`).
+- The check runs the worker with `--check`: it loads the libraries and the dictionary and starts a synthesizer, on the GPU route on Windows and on the CPU on Linux. No voice model is read. When the GPU route cannot start but the CPU can, the setup is still ready, with the notice `voicevox_gpu_unusable`.
+- A package without the worker (the Microsoft Store version, until its handling is decided) does not offer the runtime.
+- On 2026-11-30 the Linux runtime was set up by the download mechanism itself from the pinned archives and checked by the worker (`voicevox_sets_up_from_its_releases`, an ignored test). It has not been checked on a real Windows machine through the app.
+
+The voice models (VVM) are entries of the pinned catalog under the target `voicevox`, one card per file:
+
+| ID | Source | File / bytes | SHA-256 |
+|---|---|---|---|
+| `voicevox-vvm-0` | Release `0.17.1` of `VOICEVOX/voicevox_vvm` (commit `2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d`) | `0.vvm` / 59,308,488 | `ecd35374d4182cd883cba5040376f7f888cc6ba248b1c2f4cea07cdb34bb1318` |
+
+- `0.vvm` is the representative pack (decisions ★3 (a) of 2026-11-23 and ★2 (a) of 2026-11-29): Shikoku Metan (四国めたん), Zundamon (ずんだもん), Kasukabe Tsumugi (春日部つむぎ) and Amehare Hau (雨晴はう), with 10 talk styles. The SHA-256 is the digest the release publishes.
+- A voice model comes from its GitHub release (`https://github.com/<repo>/releases/download/<tag>/<file>`), which redirects to `release-assets.githubusercontent.com`. Both hosts were added to the hosts of the model downloads (`HOSTS` in `native/ops/src/downloads/transport.rs`). Only the reviewed packs in `native/model-catalog/src/voicevox.rs` may use the target; each holds its tag and its characters.
+- Each character carries its credit, the page of its own terms and its restrictions. The catalog row of a voice model lists them in `voices`. The license links of the entry are the common `TERMS.txt` of the release (at its commit) and the characters' own pages, which have no pin: they change without notice, so the app links to them.
+- `TERMS.txt` has no entry for Amehare Hau. That character's own terms forbid audio that VOICEVOX did not generate directly, so the character carries the restriction `no_voice_conversion` (decision ★3 (a) of 2026-11-29). The entry carries it too: the confirmation dialog asks for it with its own checkbox, the start request names it in `acknowledged`, and in-app VOICEVOX keeps that character's speech out of the voice conversion.
+- A downloaded voice model writes nothing to the settings: in-app VOICEVOX finds it by catalog id, as chat reading and the local translation find theirs.
+- `.vvm` is a model extension of the distribution check (`tools/distribution_policy.py`), which also refuses the libraries of VOICEVOX CORE in a package.
 
 #### Two kinds of speech recognition (#414)
 
@@ -342,7 +374,7 @@ TTS・ASRの「モデルとサーバー」（同梱speech.cppサーバーの欄�
 
 非商用のライセンスのモデル（NLLB-200など）は、上の同意のほかに非商用に限ることの確認を求める（#411）。Gemmaの利用規約に従う翻訳のモデルも、同じ仕組みで規約の確認を求める（下の「Gemmaの利用規約の確認」）。
 
-- 中核（`native/ops`の`catalog.rs`）がカタログの各行に`restrictions`を付ける。ライセンスの文字列から決まり、Creative CommonsのNonCommercial（CC-BY-NC-4.0と、-SAや-NDの付くもの）なら`non_commercial`、Gemma Terms of Use（Hugging Faceのライセンスの表示`gemma`だけのものも）の翻訳のモデル（`target`が`translation`）なら`gemma_terms`を含む。読み上げなどほかの対象のモデルには`gemma_terms`を付けない（`restrictions_for`）。両方なら`["non_commercial", "gemma_terms"]`の順で、ほかは`[]`になる。`Model`の項目と`receipt.json`の形は変えない。別の種類を足すときも、この一覧に種類を足す。
+- 中核（`native/ops`の`catalog.rs`）がカタログの各行に`restrictions`を付ける。ライセンスの文字列から決まり、Creative CommonsのNonCommercial（CC-BY-NC-4.0と、-SAや-NDの付くもの）なら`non_commercial`、Gemma Terms of Use（Hugging Faceのライセンスの表示`gemma`だけのものも）の翻訳のモデル（`target`が`translation`）なら`gemma_terms`を含む。読み上げなどほかの対象のモデルには`gemma_terms`を付けない（`restrictions_for`）。両方なら`["non_commercial", "gemma_terms"]`の順で、ほかは`[]`になる。VOICEVOXの声のパックだけは例外で、ライセンスの文字列ではなく人物の制限（`no_voice_conversion`。下の「アプリ内のVOICEVOXの取得」）を持つ。`Model`の項目と`receipt.json`の形は変えない。別の種類を足すときも、この一覧に種類を足す。
 - 確認の画面はライセンスの名前を挙げ、非商用の利用だけが認められていることを警告の印を付けた段落で示す。同意のチェックの下に種類ごとのチェックを出し、すべてにチェックが入るまで開始できない。画面を開き直すと、どのチェックも外れている。
 - 開始の要求（`/run/start_model_download`）は確かめた種類を`acknowledged`に入れる。制限のあるモデルでその種類が欠けていると`model_download_restriction_unacknowledged`で断り、ファイルを書かず通信もしない。知らない種類、同じ種類の重複、そのモデルにない種類を入れた要求は`download_request_invalid`で断る。制限のないモデルの要求は今までと同じで、`acknowledged`は付けなくてよい（空の一覧も受け付ける）。
 - 確認は記録しない。`receipt.json`はカタログの項目のままで、取得のたびに確認を求める。
@@ -453,7 +485,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 - このため、音声認識やボイスチェンジャーのページでも、開いたときにハードウェアの検出（`/run/refresh_model_download_hardware`）を1回走らせる。検出はspeech.cppの`devices --json`を動かすだけで、モデルの取得や設定の変更はしない。
 ##### ローカル翻訳のモデル（#597）
 
-翻訳の取得の確認画面（`LegacyModelDownloadDialog`から開くカタログの`translation`）でも同じ警告を出す。2026-11-19の決定による。
+翻訳の取得の確認画面（`TranslationModelReviewDialog`から開くカタログの`translation`）でも同じ警告を出す。2026-11-19の決定による。
 
 - 目安の値は中核の`native/ops/src/downloads/guidance.rs`がカタログのIDごとに返す。
 - NLLB-200 distilled 600M int8（`nllb-200-distilled-600m-onnx-int8`）は1,490,300,928バイト（約1.39 GiB）。アプリと同じ実行部`astarot-translate`で英日と日英を各30文訳したときの作業集合の最大で、Windows 11、Intel Core i7-1255U、CPUの4スレッド、ONNX Runtime 1.32.0で測った。PR #687の取得の注記（約1.4 GiB）と同じ値である。
@@ -550,6 +582,38 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 - 開発側で推論エンジン系の項目を足すとき（#411、#412）は、これまでどおり固定カタログ（`native/ops/data/translation_models.json`、対象`translation`。`tools/translation_onnx/publish.py catalog --write`で書く）に版、サイズ、SHA-256、ライセンスを固定して載せ、ライセンス台帳（`licensing.md`）と`NOTICE.md`に記録する。非商用などの制限があるモデルは既定にしない。非商用のモデル（NLLB-200）の取得には、上の[非商用のライセンスの確認](#非商用のライセンスの確認)が要る。NLLB-200を載せるときのidと決まりは、[ライセンス台帳](licensing.md#nllb-200をカタログに載せるときの決まり2026-11-18411)にある。利用者が足した項目は、出どころとライセンスをアプリでは確かめないことを追加の欄に書いている。
 - 名前、フォルダー、アドレス、キーは利用者のデータなので、IPCの経路名に`translation_catalog`を含め、`process.log`では値を伏せる。フォルダーが読めない項目は、IDと固定のコードだけをログに書く。
 - IPC：`/get/data/translation_catalog`（`{engine, api, runtimes, protocols}`）、`/run/register_translation_catalog_entry`、`/run/remove_translation_catalog_entry`（`{id}`）、`/run/use_translation_catalog_entry`（`{id}`）。どれもカタログ全体を返し、失敗は`{error_code}`で返す。
+
+#### アプリ内のVOICEVOXの取得（ADR-019）
+
+アプリ内のVOICEVOXは、アプリのワーカー（`astarot-voicevox-worker`）でVOICEVOX COREを動かし、日本語を読み上げる。配布物に入れるのはワーカーだけである（2026-11-29の判断★5 (a)）。残りは、同意を得てから2つに分けて取得する。
+
+実行環境は、llama.cppのサーバーと同じ実行環境の準備で`vc_runtimes/voicevox/lib/`に入れる。
+
+| 部品 | 取得元 | Windows: 大きさ / SHA-256 | Linux x64: 大きさ / SHA-256 |
+|---|---|---|---|
+| `voicevox_core` 0.17.1のC API（MIT） | `VOICEVOX/voicevox_core`のリリース`0.17.1` | 1,462,186 / `7e6a4f6d39c0a083e694a9191289df3b09725abfa676027228a72c01a2ae565b` | 1,457,717 / `844b49ce48040ecd85c8b2baaf75f77855277a0f92f6e87ea7ec45c820943323` |
+| `voicevox_onnxruntime` 1.17.3（VOICEVOX ONNX Runtime 利用規約） | `VOICEVOX/onnxruntime-builder`のリリース`voicevox_onnxruntime-1.17.3`。WindowsはDirectML版、LinuxはCPU版 | 5,572,249 / `14a7a11aaaae9f7b1cb870743dd5ba053648cc02505c06091c6591b6c7520d44` | 6,765,720 / `72b5287fdd48dc833a9929f6e9e3826e793b54ce1202181be93f63823a222f58` |
+| Open JTalkのシステム辞書1.11（BSD-3-Clause） | `r9y9/open_jtalk`のリリース`v1.11.1` | 23,646,843 / `fe6ba0e43542cef98339abdffd903e062008ea170b04e7e2a35da805902f382a` | 同じ |
+
+- C APIのSHA-256は、そのリリースが公開している値である。ONNX Runtimeのアーカイブと辞書は公開していないので、2026-11-24、2026-11-29、2026-11-30に取得したファイルの値（3回とも同じ）を固定した。
+- Windowsの実行環境は、CPUでも動くDirectML版と、OSのSystem32にある`DirectML.dll`を使う（2026-11-29の判断★1 (b)）。DirectMLのライブラリは取得しない。LinuxにGPUの経路はない。LinuxのVOICEVOXのGPU版にはCUDAが要り、ADR-019がCUDAを外しているためである。
+- アーカイブからは、ワーカーが読むファイルとそのライセンスの文だけを`lib/`に平らに取り出す。2つのライブラリ、辞書の8つのファイル、`voicevox_core-LICENSE`、`voicevox_onnxruntime-TERMS.txt`、`voicevox_onnxruntime-third-party-notices.html`、`open_jtalk_dic-COPYING`である。Linuxのアーカイブはライブラリをリンクの先に置いているので、ファイルをその名前（`libvoicevox_onnxruntime.so.1.17.3`）で取り出す。
+- 確認では、ワーカーを`--check`で動かす。ライブラリと辞書を読み込み、合成器を始める。WindowsではGPUの経路、LinuxではCPUで始める。声のモデルは読まない。GPUの経路で始められずCPUでは始められるときは、準備はできたことにして、`voicevox_gpu_unusable`を知らせる。
+- ワーカーのない配布物（扱いが決まるまでのMicrosoft Store版）は、実行環境を出さない。
+- 2026-11-30に、固定したアーカイブからLinuxの実行環境を取得の仕組みそのもので準備し、ワーカーで確かめた（無視する試験の`voicevox_sets_up_from_its_releases`）。Windowsの実機では、アプリを通しての確認をしていない。
+
+声のモデル（VVM）は、固定のカタログの対象`voicevox`の項目で、1ファイルを1枚のカードにする。
+
+| ID | 取得元 | ファイル / バイト | SHA-256 |
+|---|---|---|---|
+| `voicevox-vvm-0` | `VOICEVOX/voicevox_vvm`のリリース`0.17.1`（コミット`2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d`） | `0.vvm` / 59,308,488 | `ecd35374d4182cd883cba5040376f7f888cc6ba248b1c2f4cea07cdb34bb1318` |
+
+- `0.vvm`は代表パックである（2026-11-23の判断★3 (a)、2026-11-29の判断★2 (a)）。四国めたん、ずんだもん、春日部つむぎ、雨晴はうの4人で、読み上げのスタイルは10ある。SHA-256はリリースが公開している値である。
+- 声のモデルはGitHubのリリース（`https://github.com/<repo>/releases/download/<タグ>/<ファイル>`）から取得し、`release-assets.githubusercontent.com`へ転送される。2つのホストを、モデルの取得のホスト（`native/ops/src/downloads/transport.rs`の`HOSTS`）に足した。この対象を使えるのは、`native/model-catalog/src/voicevox.rs`の確かめたパックだけで、それぞれがタグと人物を持つ。
+- 人物ごとに、クレジット、本人の規約のページ、制限を持たせた。声のモデルのカタログの行は、これを`voices`に並べる。項目のライセンスのリンクは、リリースの共通の`TERMS.txt`（そのコミットのもの）と、人物ごとの規約のページである。人物のページは予告なく変わるので固定せず、リンクする。
+- `TERMS.txt`には雨晴はうの項目がない。本人の規約が、VOICEVOXで直接生成していない音声を禁じているので、この人物に制限`no_voice_conversion`を付けた（2026-11-29の判断★3 (a)）。項目もこの制限を持つ。確認の画面は別のチェックボックスでこれを求め、取得の要求は`acknowledged`にこれを入れ、アプリ内のVOICEVOXはこの人物の読み上げを声質変換に通さない。
+- 取得した声のモデルは設定に何も書かない。チャットの読み取りやローカル翻訳と同じく、アプリ内のVOICEVOXがカタログのIDで見つける。
+- `.vvm`を配布物の検査（`tools/distribution_policy.py`）のモデルの拡張子に入れた。この検査は、VOICEVOX COREのライブラリが配布物に入っていても止める。
 
 #### 音声認識の2つの系（#414）
 

@@ -5,6 +5,7 @@ import { hooks, loadModule, find, findIn, componentName, drawWith, eventTarget, 
 import type { TreeNode } from "../../../../../../../logics/test/hookHarness.ts";
 import * as translatorLabel from "../../../../../../../logics/main/translatorLabel.ts";
 import * as translatorPlacement from "./translatorPlacement.ts";
+import * as rootRem from "../../../../../../../logics/common/rootRem.ts";
 import { isAnchorInScrollport, translatorPanelMaxHeight, translatorPopoverSide } from "./translatorPlacement.ts";
 
 const engines = [
@@ -25,6 +26,7 @@ async function setup(selected: unknown[] = [], closed: unknown[] = [], busy = { 
         "../../../../../../../logics/main/translatorLabel.ts": translatorLabel,
         "../../../../../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => (place: unknown) => opened.push(place) },
         "./translatorPlacement.ts": translatorPlacement,
+        "../../../../../../../logics/common/rootRem.ts": rootRem,
     });
     return { runtime, TranslatorSelector };
 }

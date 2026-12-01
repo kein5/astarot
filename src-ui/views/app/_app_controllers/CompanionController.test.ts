@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, windowState } from "../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, windowState } from "../../../logics/test/hookHarness.ts";
 import { flush } from "../../../logics/test/bridgeHarness.ts";
 import * as status from "../../../logics/companion/status.ts";
 import * as switchBlocks from "../../../logics/main/switchBlocks.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import type { CompanionReport } from "../../../logics/companion/status.ts";
 import * as talkAi from "../../../logics/talk_ai/talkAi.ts";
+import { mainSwitchesStandIn } from "../../../logics/test/mainSwitches.ts";
+import { FEATURE_SWITCHES } from "../../../logics/catalog/index.ts";
+
+// Each main switch's tray companion name (the catalog's companion), as the presses are noted.
+const COMPANION_OF: Readonly<Record<string, string>> = Object.fromEntries(FEATURE_SWITCHES.map(feature => [feature.id, feature.companion]));
 
 // What the controller hands the native commands it calls.
 interface InvokeArgs {
@@ -29,32 +34,52 @@ interface State {
     edgeSaved: unknown[];
     monitorSaved: unknown[];
     hintedSaved: unknown[];
+    rotationSaved: unknown[];
     tray: boolean;
     // What the core last said of Talk AI (#1501), and what the tray and the panel asked of it.
     talk: unknown;
     talkAsked: string[];
     // The text to speech and voice changer switches as the logic works them out (useVoiceControls.ts),
     // and the top bar's stop and mute (#1521).
-    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStarting: boolean }>
+    voice: Record<"tts" | "rvc", { on: boolean; pending: boolean; known: boolean; serverStage: string | null }>
         & { stop?: { offered: boolean; phase: string }; mute?: { known: boolean; muted: boolean; resumeBlocked: boolean } };
 }
 
-async function setup(context: TestContext, { on = false }: { on?: boolean } = {}) {
+interface CompanionSetup {
+    on?: boolean;
+    // A command that fails: the error it throws, or null.
+    fail?: (command: string) => unknown;
+    // Tauri refuses every listener.
+    listenFails?: boolean;
+    // The main window's document, for a run in the app; none outside it.
+    document?: unknown;
+}
+
+async function setup(context: TestContext, { on = false, fail = () => null, listenFails = false, document }: CompanionSetup = {}) {
     const runtime = hooks(), calls: [string, InvokeArgs | undefined][] = [], listeners = new Map<string, () => unknown>(),
         toggles: string[] = [], notices: [string, unknown][] = [];
     const state: State = { on, ready: false, mic: { state: "ok", data: false }, request: null, setup: null, blocks: {}, notice: null,
-        startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [],
+        startup: "running", queue: [], quits: 0, edgeSaved: [], monitorSaved: [], hintedSaved: [], rotationSaved: [],
         // Whether the app has a tray icon to put the main window away in.
         tray: true, talk: null, talkAsked: [],
-        voice: { tts: { on: false, pending: false, known: true, serverStarting: false }, rvc: { on: false, pending: false, known: true, serverStarting: false } } };
+        voice: { tts: { on: false, pending: false, known: true, serverStage: null }, rvc: { on: false, pending: false, known: true, serverStage: null } } };
     const store: { companion_hide?: () => Promise<void> } = {};
     const invoke = async (command: string, args?: InvokeArgs) => {
         calls.push([command, args]);
+        const failure = fail(command);
+        if (failure) throw failure;
         if (command === "companion_take") return state.queue.splice(0);
         if (command === "companion_hide_main") return state.tray;
         return undefined;
     };
-    const listen = async (name: string, callback: () => unknown) => { listeners.set(name, callback); return () => listeners.delete(name); };
+    const listen = async (name: string, callback: () => unknown) => {
+        if (listenFails) throw new Error("listen refused");
+        listeners.set(name, callback);
+        return () => listeners.delete(name);
+    };
+    // The dialogs watched in the main window's document, and whether each watch has ended.
+    const watches: { root: unknown; onOpen: () => void; ended: boolean }[] = [];
+    if (document !== undefined) stubGlobals(context, { document });
     const { CompanionController } = await loadModule<typeof import("./CompanionController.tsx")>(new URL("./CompanionController.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { invoke },
         "@tauri-apps/api/event": { listen },
@@ -69,12 +94,11 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "@logics_configs": {
             useTrayCompanion: () => ({ setTrayCompanionEdge: (value: unknown) => { state.edgeSaved.push(value); },
                 setTrayCompanionMonitor: (value: unknown) => { state.monitorSaved.push(value); },
-                setTrayCompanionWheelHintShown: (value: unknown) => { state.hintedSaved.push(value); } }) },
-        "@logics_main": { useMainFunction: () => ({ currentTranscriptionSendStatus: state.mic,
-            currentTranslationStatus: { state: "ok", data: false },
-            currentTranscriptionReceiveStatus: { state: "ok", data: false }, currentOcrCaptureStatus: { state: "ok", data: true },
-            toggleTranscriptionSend: () => toggles.push("mic"), toggleTranslation: () => toggles.push("translation"),
-            toggleTranscriptionReceive: () => toggles.push("listening"), toggleOcrCapture: () => toggles.push("ocr") }) },
+                setTrayCompanionWheelHintShown: (value: unknown) => { state.hintedSaved.push(value); },
+                setTrayCompanionRotation: (value: unknown) => { state.rotationSaved.push(value); } }) },
+        // The main switches by the catalog's id (#1580); a press notes the tray companion's name.
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn({ transcription_send: state.mic, ocr: { state: "ok", data: true } },
+            (id, press) => { if (press === "toggle") toggles.push(COMPANION_OF[id]); }) }) },
         "../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => state.voice,
             voiceControls: { toggleTts: () => toggles.push("tts"), toggleRvc: () => toggles.push("rvc"),
                 pressStop: () => toggles.push("stop"), pressMute: () => toggles.push("mute"), pressUnmute: () => toggles.push("unmute") } },
@@ -82,7 +106,11 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         "../../../logics/transcription/useTranscriptionConsent": { useTranscriptionConsent: () => ({ request: state.request }) },
         "../../../logics/translation/useTranslationSetup": { useTranslationSetup: () => ({ request: state.setup }) },
         "../../../logics/companion/status.ts": status,
-        "../../../logics/companion/dialogs.ts": { watchOpenDialogs: () => () => {} },
+        "../../../logics/companion/dialogs.ts": { watchOpenDialogs: (root: unknown, onOpen: () => void) => {
+            const watch = { root, onOpen, ended: false };
+            watches.push(watch);
+            return () => { watch.ended = true; };
+        } },
         "../../../logics/main/switchBlocks.ts": switchBlocks,
         "../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: { status: talkAi.readStatus(state.talk) } }) },
         "../../../logics/talk_ai/talkAi.ts": talkAi,
@@ -110,7 +138,7 @@ async function setup(context: TestContext, { on = false }: { on?: boolean } = {}
         assert.ok(store.companion_hide);
         return store.companion_hide();
     };
-    return { state, store, calls, listeners, listener, toggles, notices, render, of, published, hide };
+    return { state, store, calls, listeners, listener, toggles, notices, render, of, published, hide, watches, runtime };
 }
 
 test("while the overlay feature is off it only serves the app's tray icon", async context => {
@@ -329,6 +357,110 @@ test("an open Talk AI conversation reaches the tray, which can end it, stop the 
     s.state.talk = { session_id: null, phase: "idle" };
     await s.render();
     assert.deepEqual(s.published().talk_ai, status.NO_TALK_AI);
+});
+
+// #1502: the hexagram's turn, in points of 60°, is kept for the next run.
+test("how far the hexagram was turned is saved", async context => {
+    const s = await setup(context, { on: true });
+    s.state.queue.push("turn_3");
+    await s.listener("companion-requested")();
+    assert.deepEqual(s.state.rotationSaved, [3]);
+    assert.deepEqual(s.toggles, []);
+});
+
+// A voice switch whose change is still waiting is not greyed out on the main page, so the tray, the
+// panel and the hexagram draw it as usable and can press it (switchBlocks.ts).
+test("a voice switch whose change is still waiting is not greyed out, and can be pressed from the tray", async context => {
+    const s = await setup(context);
+    s.state.ready = true;
+    s.state.blocks = { tts: { reason: "tts_models", action: "tts" } };
+    await s.render();
+    assert.equal(s.published().tts.blocked, true);
+    s.state.voice = { ...s.state.voice, tts: { ...s.state.voice.tts, pending: true } };
+    await s.render();
+    assert.deepEqual(s.published().tts, { on: false, pending: true, blocked: false });
+    s.state.queue.push("toggle_tts");
+    await s.listener("companion-requested")();
+    assert.deepEqual(s.toggles, ["tts"]);
+    assert.deepEqual(s.notices, []);
+});
+
+test("a main window that cannot be put away in the tray quits instead", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failure = new Error("no window");
+    const s = await setup(context, { fail: command => command === "companion_hide_main" ? failure : null });
+    await s.hide();
+    assert.equal(s.state.quits, 1);
+    assert.deepEqual(logged.mock.calls, [["Main window could not be hidden", failure]]);
+});
+
+// In the app the main window watches its own document for a dialog that opens while it may be
+// away in the tray; outside the app (no document) nothing is watched.
+test("a dialog that opens in the main window brings it forward from the tray", async context => {
+    const outside = await setup(context);
+    assert.deepEqual(outside.watches, []);
+    const page = { body: {}, querySelector: () => null };
+    const s = await setup(context, { document: page });
+    assert.equal(s.watches.length, 1);
+    const [watch] = s.watches;
+    assert.equal(watch.root, page);
+    assert.deepEqual(s.of("companion_show_main"), []);
+    watch.onOpen();
+    await flush();
+    assert.equal(s.of("companion_show_main").length, 1);
+    s.runtime.unmount();
+    assert.equal(watch.ended, true, "the watch goes with the window");
+});
+
+// Nothing the controller asks of the shell may stop it: a failure is logged and the rest goes on.
+test("requests, reports and calls for the main window that fail are logged and go no further", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = new Set(["companion_publish", "companion_take", "companion_show_main"]);
+    const errors = new Map([...failing].map(command => [command, new Error(command)]));
+    const s = await setup(context, { fail: command => failing.has(command) ? errors.get(command) : null,
+        document: { body: {}, querySelector: () => null } });
+    // The report at each drawing, and the requests taken once the listener was in place.
+    assert.deepEqual(new Set(logged.mock.calls.map(([message, error]) => `${message}: ${String(error)}`)), new Set([
+        "Companion state could not be reported: Error: companion_publish", "Companion request could not be taken: Error: companion_take"]));
+    failing.delete("companion_publish");
+    logged.mockClear();
+    await s.listener("companion-requested")();
+    assert.deepEqual(logged.mock.calls, [["Companion request could not be taken", errors.get("companion_take")]]);
+    // The tray's press of a greyed-out switch: the notice is said, the main window cannot come forward.
+    failing.delete("companion_take");
+    s.state.ready = true;
+    s.state.blocks = { transcription_send: { reason: "asr_models", action: "transcription" } };
+    await s.render();
+    logged.mockClear();
+    s.state.queue.push("toggle_mic");
+    await s.listener("companion-requested")();
+    await flush();
+    assert.equal(s.notices.length, 1);
+    assert.deepEqual(logged.mock.calls, [["Main window could not be shown", errors.get("companion_show_main")]]);
+    // A consent that needs the user, and a dialog that opens.
+    logged.mockClear();
+    s.state.request = { endpoint: "/set/enable/transcription_send", mode: "choose" };
+    await s.render();
+    s.watches[0].onOpen();
+    await flush();
+    assert.deepEqual(logged.mock.calls.map(call => call[0]), ["Main window could not be shown", "Main window could not be shown"]);
+    // A failed start asks for the main window and says nothing if it cannot come.
+    logged.mockClear();
+    s.state.startup = "failed";
+    await s.render();
+    assert.equal(s.of("companion_show_main").length, 4);
+    assert.deepEqual(logged.mock.calls, []);
+});
+
+// Outside the app (browser preview) there are no tray events: the controller still reports, and
+// the failed listeners are not an error to log.
+test("listeners that cannot be set up say nothing, and take no requests", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await setup(context, { listenFails: true });
+    assert.equal(s.listeners.size, 0);
+    assert.deepEqual(s.of("companion_take"), [], "nothing was announced");
+    assert.ok(s.published());
+    assert.deepEqual(logged.mock.calls, []);
 });
 
 // #1521: the top bar's Stop speech and Mute reach the tray menu and the panel as the logic has them,

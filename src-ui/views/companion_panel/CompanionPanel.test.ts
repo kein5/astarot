@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
 import { hooks, kitStandIns, loadModule, find, eventTarget, stubGlobals, unchecked, findIn, nodesIn, componentName, componentOf, drawWith } from "../../logics/test/hookHarness.ts";
@@ -8,6 +8,7 @@ import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge } from "../../logics/companion/bridge.ts";
+import { FEATURE_SWITCHES } from "../../logics/catalog/index.ts";
 import * as themes from "../../logics/theme/themes.ts";
 import type { ThemeSetting } from "../../logics/theme/themes.ts";
 
@@ -28,8 +29,10 @@ const ready: {
 
 type Status = typeof ready;
 
-// How the test answers the panel's reads and language changes, when it holds them back itself.
-type Held = { status?: () => Promise<Status>; changeLanguage?: (language: string) => Promise<void> };
+// How the test answers the panel's reads and language changes, when it holds them back itself, and
+// its requests and hiding, when it answers them itself.
+type Held = { status?: () => Promise<Status>; changeLanguage?: (language: string) => Promise<void>;
+    request?: (action: string) => Promise<void>; hide?: () => Promise<void> };
 
 async function setup(context: TestContext, initial: Status = ready, startup?: ThemeSetting | null, held: Held = {}) {
     const runtime = hooks(), properties = new Map<string, string>(), requests: string[] = [], removals: string[] = [], languages: string[] = [];
@@ -51,8 +54,8 @@ async function setup(context: TestContext, initial: Status = ready, startup?: Th
     // panel calls.
     const bridge = unchecked<CompanionBridge>({
         status: async () => unchecked<CompanionStatus>(await (held.status?.() ?? current)),
-        request: async (action: string) => { requests.push(action); },
-        hide: async () => { hides++; },
+        request: async (action: string) => { requests.push(action); await held.request?.(action); },
+        hide: async () => { hides++; await held.hide?.(); },
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => removals.push("changed"); },
         onOpened: async (callback: () => void) => { callbacks.opened = callback; return () => removals.push("opened"); },
     });
@@ -255,8 +258,10 @@ test("a panel the shell gave the default theme sets nothing until the main windo
 // screen lists them, under its names, each asking for its own switch. The main screen's list is
 // read from its source, so a switch added there shows up here as missing.
 test("the panel lists the main screen's switches in its order and names, and each asks for its own", async context => {
+    // The main screen draws the catalog's switches in its order (#1580).
     const source = readFileSync(new URL("../app/main_page/sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), "utf8");
-    const listed = [...source.slice(source.indexOf("const switch_items")).matchAll(/switch_id: "([a-z_]+)"/g)].map(match => match[1]);
+    assert.match(source, /const switch_items: SwitchItem\[\] = FEATURE_SWITCHES\.map\(feature => \(\{\s*switch_id: feature\.id,/);
+    const listed = FEATURE_SWITCHES.map(feature => feature.id);
     assert.deepEqual(status.MAIN_SCREEN_ORDER.map(feature => status.SWITCH_IDS[feature]), listed);
     assert.deepEqual([...status.MAIN_SCREEN_ORDER].sort(), [...status.FEATURES].sort());
     const s = await setup(context, { ...ready, listening: { on: true, pending: false }, tts: { on: false, pending: false, blocked: true } } as Status);
@@ -402,6 +407,41 @@ test("a proxy session's strip says its state and offers what it allows", async c
     buttons[1].props.onClick();
     await flush();
     assert.equal(s.requests.at(-1), "talk_ai_resume");
+});
+
+test("a read of the state that fails only warns; the panel keeps what it shows", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the main window is gone");
+    let failing = false;
+    const s = await setup(context, { ...ready, mic: { on: true, pending: false } }, undefined,
+        { status: async () => { if (failing) throw refused; return { ...ready, mic: { on: true, pending: false } }; } });
+    assert.equal(s.row(MIC)?.value.on, true);
+    failing = true;
+    s.callbacks.changed?.();
+    await flush();
+    assert.deepEqual(warn.mock.calls, [["Companion panel could not read the state", refused]]);
+    assert.equal(s.row(MIC)?.value.on, true);
+});
+
+test("keys other than Escape leave the panel open", async context => {
+    const s = await setup(context);
+    for (const key of ["Enter", " ", "Tab", "a"]) s.window.dispatch("keydown", { key });
+    await flush();
+    assert.equal(s.hides, 0);
+});
+
+test("a request the shell does not take is warned about; a hide it does not take is dropped", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the main window is gone");
+    const s = await setup(context, ready, undefined, { request: async () => { throw refused; }, hide: async () => { throw refused; } });
+    const footer = findIn(s.render(), node => node.type === "footer");
+    const [open, , close] = footer.props.children;
+    open.props.onClick();
+    close.props.onClick();
+    s.window.dispatch("keydown", { key: "Escape" });
+    await flush();
+    assert.deepEqual([s.requests, s.hides], [["open_main"], 2]);
+    assert.deepEqual(warn.mock.calls, [["Companion request failed", refused]], "a hide that fails is dropped without a word");
 });
 
 // #1521: the top bar's Stop speech and Mute at the top of the panel, under its names, pressing the main
