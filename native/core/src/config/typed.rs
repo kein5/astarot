@@ -21,8 +21,16 @@
 //! check (or was stored by the core itself), so it is of that type; [`SettingValue::from_stored`]
 //! still gives a value for anything else, the one the untyped readers gave (`false` for a switch,
 //! `""` for a name).
+//!
+//! A setting whose value is an object is read and written as its own Rust type where it has one
+//! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
+//! speech settings as `astarot_tts::settings::VoiceSettings`. Such a type reads the value with the
+//! setting's own normalization and writes the form its check keeps, so `config.json` holds the
+//! same bytes. The other objects stay JSON, shaped by their checks.
 
 use super::{Config, Invalid};
+use astarot_speech_server::settings::Settings as SpeechServerSettings;
+use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
 use std::marker::PhantomData;
 
@@ -126,7 +134,37 @@ impl SettingValue for Vec<Value> {
     }
 }
 
+/// The bundled speech servers' settings (`SPEECH_SERVER_SETTINGS`): read with their own
+/// normalization, and written as their check keeps them (#1477).
+impl SettingValue for SpeechServerSettings {
+    fn from_stored(value: &Value) -> Self {
+        astarot_speech_server::settings::normalize_settings(value).unwrap_or_default()
+    }
+    fn to_stored(&self) -> Value {
+        self.to_json()
+    }
+    fn holds(value: &Value) -> bool {
+        astarot_speech_server::settings::normalize_settings(value).is_ok_and(|settings| settings.to_json() == *value)
+    }
+}
+
+/// The speech settings (`VOICE_SETTINGS`): every field a string, as their check keeps them. The
+/// check applies the rules of the core's platform; the value in memory passed it, so it is read
+/// back without them (#1477).
+impl SettingValue for VoiceSettings {
+    fn from_stored(value: &Value) -> Self {
+        VoiceSettings::read_fields(value).unwrap_or_default()
+    }
+    fn to_stored(&self) -> Value {
+        self.to_value()
+    }
+    fn holds(value: &Value) -> bool {
+        VoiceSettings::read_fields(value).is_ok_and(|settings| settings.to_value() == *value)
+    }
+}
+
 /// An object its check gives the shape of: the check is the one place that knows its fields.
+/// The objects that have a type of their own are read and written as that type instead.
 impl SettingValue for Value {
     fn from_stored(value: &Value) -> Self {
         value.clone()
@@ -244,7 +282,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::Setting;
+            use super::{Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -338,10 +376,12 @@ groups! {
         saved_phrases: Value = SAVED_PHRASES,
     }
 
-    /// The experimental features the user turned on.
+    /// The experimental features the user turned on, and the avatar link's own settings (#382).
     Saved ExperimentalConfig, fn experimental {
         /// `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`.
         features: Value = EXPERIMENTAL_FEATURES,
+        /// The avatar link's parts and the avatar's parameter names (#382).
+        avatar_parameters: Value = AVATAR_PARAMETERS,
     }
 
     /// The microphone and the speaker: which devices, and how loud speech must be.
@@ -490,7 +530,7 @@ groups! {
     /// Speech, the direct voice and the voice conversion.
     Saved VoiceConfig, fn voice {
         /// Text to speech: the engines, the voices and the servers.
-        speech: Value = VOICE_SETTINGS,
+        speech: VoiceSettings = VOICE_SETTINGS,
         /// The direct voice and its RVC model.
         direct: Value = DIRECT_VOICE_SETTINGS,
         /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
@@ -501,7 +541,7 @@ groups! {
     /// The bundled speech.cpp servers.
     Saved SpeechServerConfig, fn speech_servers {
         /// Each role's profile: its models and options.
-        settings: Value = SPEECH_SERVER_SETTINGS,
+        settings: SpeechServerSettings = SPEECH_SERVER_SETTINGS,
         /// The launch starts them before any switch (#1154).
         start_at_launch: bool = START_SPEECH_SERVERS_AT_LAUNCH,
     }
@@ -513,6 +553,8 @@ groups! {
         osc_port: i64 = OSC_PORT,
         /// OSCQuery: VRChat's parameters, the mDNS advertisement and the discovery (#559).
         osc_query: bool = OSC_QUERY,
+        /// Whether the app looks for VRChat on this PC when the UI asks (#1662).
+        vrchat_presence_check: bool = VRCHAT_PRESENCE_CHECK,
         vrc_mic_mute_sync: bool = VRC_MIC_MUTE_SYNC,
         notification_vrc_sfx: bool = NOTIFICATION_VRC_SFX,
         websocket_server: bool = WEBSOCKET_SERVER,
@@ -582,6 +624,8 @@ groups! {
         /// The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8).
         managed_route_rename_notice_pending: bool = MANAGED_ROUTE_RENAME_NOTICE_PENDING,
         first_run_setup_pending: bool = FIRST_RUN_SETUP_PENDING,
+        /// The first-run setup still opens by itself once: a new install, until it has (#1572).
+        first_run_setup_auto_open: bool = FIRST_RUN_SETUP_AUTO_OPEN,
     }
 
     /// The main switches of this run: they start off at every launch.
@@ -744,6 +788,42 @@ mod tests {
         assert_eq!(Option::<String>::from_stored(&json!(false)), None);
         assert_eq!(Vec::<String>::from_stored(&json!(["a", 1, "b"])), ["a", "b"]);
         assert!(Vec::<Value>::from_stored(&json!({})).is_empty());
+        assert_eq!(SpeechServerSettings::from_stored(&json!({ "version": 2 })), SpeechServerSettings::default());
+        assert_eq!(VoiceSettings::from_stored(&json!({ "mode": 1 })), VoiceSettings::default());
+    }
+
+    #[test]
+    fn an_object_with_a_type_of_its_own_holds_only_the_form_its_check_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let stored = config.read_json(keys::SPEECH_SERVER_SETTINGS);
+        assert!(SpeechServerSettings::holds(&stored));
+        assert_eq!(config.read(keys::SPEECH_SERVER_SETTINGS).to_stored(), stored);
+        // A part of it is checked whole, so it is not the type's form.
+        assert!(!SpeechServerSettings::holds(&json!({ "version": 1 })));
+
+        let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
+        *settings.file_mut(astarot_speech_server::Profile::Asr, "model").unwrap() = "/models/asr.gguf".into();
+        let written = config.write(keys::SPEECH_SERVER_SETTINGS, settings.clone());
+        assert_eq!(written, Ok(settings.clone()));
+        assert_eq!(config.read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"]["model"], "/models/asr.gguf");
+        assert_eq!(config.speech_servers().settings, settings);
+
+        // The speech settings: every field, as their check keeps them.
+        let stored = config.read_json(keys::VOICE_SETTINGS);
+        assert!(VoiceSettings::holds(&stored));
+        assert!(!VoiceSettings::holds(&json!({ "mode": "off" })));
+        let mut voice = config.read(keys::VOICE_SETTINGS);
+        voice.japanese_voice = "ono_anna".into();
+        assert_eq!(config.write(keys::VOICE_SETTINGS, voice.clone()), Ok(voice.clone()));
+        assert_eq!(config.voice().speech, voice);
+        // The check is the platform's own: a value it refuses is not written.
+        voice.routing = "loudly".into();
+        assert!(config.write(keys::VOICE_SETTINGS, voice).is_err());
+        assert_eq!(config.read(keys::VOICE_SETTINGS).routing, "external");
+        config.close();
     }
 
 }

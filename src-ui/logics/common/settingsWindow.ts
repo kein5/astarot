@@ -52,7 +52,7 @@ export const showingHotkeysPage = (shown: boolean): Promise<unknown> =>
 // window's width and UI size call for. useWindow.ts decides it after the render that brings a new UI
 // size, and draws it in a transition a moment later. The settings window draws its page once the
 // state has come, so the page's first layout is the one it keeps (#1236).
-export const layoutSettled = (breakPoint: boolean, uiScaling: number, width: number = globalThis.innerWidth ?? 0): boolean =>
+export const layoutSettled = (breakPoint: boolean, uiScaling: number, width: number = globalThis.innerWidth): boolean =>
     breakPoint === isNarrowWidth(width, uiScaling);
 
 // Whether a line's notices are shown in this window: the settings window shows those that answer

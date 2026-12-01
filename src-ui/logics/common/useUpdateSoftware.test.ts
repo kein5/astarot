@@ -8,7 +8,7 @@ import { hooks, loadModule } from "../test/hookHarness.ts";
 test("updating sends /run/update_software with the version offered, or with none", async () => {
     const sent: unknown[][] = [];
     const { useUpdateSoftware } = await loadModule<typeof import("./useUpdateSoftware.ts")>(new URL("./useUpdateSoftware.ts", import.meta.url), hooks(), {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...request: unknown[]) => sent.push(request) }) },
+        "./ipcClient.ts": { sendCommand: (...request: unknown[]) => sent.push(request) },
     });
     const { updateSoftware } = useUpdateSoftware();
     updateSoftware("0.8.0");

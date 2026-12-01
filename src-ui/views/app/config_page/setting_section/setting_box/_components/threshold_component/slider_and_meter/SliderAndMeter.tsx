@@ -39,17 +39,11 @@ const toNumericThreshold = (val: unknown, fallback = 0) => {
     return Number.isFinite(num) ? num : fallback;
 };
 
-const ThresholdVolumeMeter_Mic = (props: SliderAndMeterProps) => {
-    const { t } = useI18n();
-    const { currentMicVolume } = useStore_MicVolume();
-
-    const { currentEnableAutomaticMicThreshold, currentMicVadFilter, currentVadAvailable } = useDevice();
-
-    const currentVolumeVariable = Math.min(Number(currentMicVolume.data), props.max);
+// What the two meters share: the meter, filled up to the upper limit, and the slider, unless the
+// threshold is set automatically or a voice activity filter cuts instead. label: the slider's name.
+const meterAndSlider = (props: SliderAndMeterProps, volume: number | string, is_slider_hidden: boolean, label: string) => {
+    const currentVolumeVariable = Math.min(Number(volume), props.max);
     const volume_width_percentage = (currentVolumeVariable / props.max) * 100;
-
-    // A saved VAD switch cuts nothing while this build has no VAD: the threshold applies.
-    const is_slider_hidden = currentEnableAutomaticMicThreshold.data === true || (currentMicVadFilter.data === true && currentVadAvailable.data === true);
     const slider_value = toNumericThreshold(props.ui_threshold, props.min ?? 0);
 
     return (
@@ -64,7 +58,7 @@ const ThresholdVolumeMeter_Mic = (props: SliderAndMeterProps) => {
                     onChange={(e) => props.setUiThresholdFunction(e.target.value)}
                     onMouseUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
                     onKeyUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
-                    aria-label={t(props.id === "mic_threshold" ? "vr_panel.mic_threshold" : "vr_panel.speaker_threshold")}
+                    aria-label={label}
                     className={styles.threshold_slider}
                 />
             }
@@ -72,36 +66,21 @@ const ThresholdVolumeMeter_Mic = (props: SliderAndMeterProps) => {
     );
 };
 
+const ThresholdVolumeMeter_Mic = (props: SliderAndMeterProps) => {
+    const { t } = useI18n();
+    const { currentMicVolume } = useStore_MicVolume();
+    const { currentEnableAutomaticMicThreshold, currentMicVadFilter, currentVadAvailable } = useDevice();
+    // A saved VAD switch cuts nothing while this build has no VAD: the threshold applies.
+    const is_slider_hidden = currentEnableAutomaticMicThreshold.data === true || (currentMicVadFilter.data === true && currentVadAvailable.data === true);
+    return meterAndSlider(props, currentMicVolume.data, is_slider_hidden, t("vr_panel.mic_threshold"));
+};
+
 const ThresholdVolumeMeter_Speaker = (props: SliderAndMeterProps) => {
     const { t } = useI18n();
     const { currentSpeakerVolume } = useStore_SpeakerVolume();
-
     const { currentEnableAutomaticSpeakerThreshold, currentSpeakerVadFilter, currentVadAvailable } = useDevice();
-
-    const currentVolumeVariable = Math.min(Number(currentSpeakerVolume.data), props.max);
-    const volume_width_percentage = (currentVolumeVariable / props.max) * 100;
-
     const is_slider_hidden = currentEnableAutomaticSpeakerThreshold.data === true || (currentSpeakerVadFilter.data === true && currentVadAvailable.data === true);
-    const slider_value = toNumericThreshold(props.ui_threshold, props.min ?? 0);
-
-    return (
-        <>
-            <VolumeMeter volume_width_percentage={volume_width_percentage} volume={currentVolumeVariable} threshold={props.ui_threshold} />
-            {is_slider_hidden === false &&
-                <input
-                    type="range"
-                    min={props.min}
-                    max={props.max}
-                    value={slider_value}
-                    onChange={(e) => props.setUiThresholdFunction(e.target.value)}
-                    onMouseUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
-                    onKeyUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
-                    aria-label={t(props.id === "mic_threshold" ? "vr_panel.mic_threshold" : "vr_panel.speaker_threshold")}
-                    className={styles.threshold_slider}
-                />
-            }
-        </>
-    );
+    return meterAndSlider(props, currentSpeakerVolume.data, is_slider_hidden, t("vr_panel.speaker_threshold"));
 };
 
 const VolumeMeter = ({ volume_width_percentage, volume, threshold }: { volume_width_percentage: number; volume: number; threshold: UiThreshold }) => {

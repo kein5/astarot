@@ -214,7 +214,7 @@ def test_the_opener_s_xdg_open_gives_back_the_names_apprun_keeps():
         line = next(line for line in path.read_text(encoding='utf-8').splitlines() if line.startswith('for name in '))
         return line.removeprefix('for name in ').removesuffix('; do').split()
 
-    assert names(ROOT / 'packaging/appimage/xdg-open') == names(ROOT / 'packaging/appimage/AppRun')
+    assert names(ROOT / 'tools/appimage/xdg-open') == names(ROOT / 'tools/appimage/AppRun')
 
 
 @pytest.mark.parametrize(('host', 'daemon', 'gui'), [

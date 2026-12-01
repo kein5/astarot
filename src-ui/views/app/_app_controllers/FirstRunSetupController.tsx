@@ -13,28 +13,33 @@ import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
 import { useVirtualMic } from "../../../logics/voice/useVirtualMic";
 import { useSetupNeeds } from "../../../logics/main/useSetupNeeds";
-import { downloadProgress } from "../../../logics/main/setupNeeds";
 import { useFirstRunSetup } from "../../../logics/setup/useFirstRunSetup";
+import { setupFocus } from "../../../logics/setup/setupUses.ts";
+import type { SetupFocus } from "../../../logics/setup/setupUses.ts";
+import { useTelemetryNoticeSettled } from "./TelemetryNoticeController";
+import { FirstRunUsesStep } from "./FirstRunUsesStep";
 import { useRecognitionState } from "../../../logics/setup/useRecognitionState";
 import { setupPlan, planModels, onPcModels, stepState, recommendedRecognizer, setupSources, missingRecognition } from "../../../logics/setup/firstRunSetup.ts";
 import type { SetupSources } from "../../../logics/setup/firstRunSetup.ts";
 import type { RecognitionState, RunView, SetupEntry, SetupStep } from "../../../logics/setup/firstRunSetup.ts";
 import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationOffer } from "../../../logics/setup/translationSetup.ts";
 import type { TranslationOffer } from "../../../logics/setup/translationSetup.ts";
-import { SKIP, SPEECH_TARGETS, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, switchesToLead } from "../../../logics/setup/setupChoices.ts";
+import { SKIP, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, speechTargets, switchesToLead } from "../../../logics/setup/setupChoices.ts";
 import { useSetupLeads } from "../../../logics/setup/useSetupLeads";
 import type { FeatureView, SetupFeature } from "../../../logics/setup/setupChoices.ts";
 import { canStart, restrictionsOf } from "../../../logics/voice/modelRestrictions";
 import { familyLabel } from "../../../logics/voice/modelCatalog";
 import { hardwareWarning, translationDeviceMode } from "../../../logics/voice/modelHardwareWarning";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
+
+import type { SpeechServerProfile } from "../../../logics/catalog/index.ts";
 import { ACTIVE, UNDER_WAY } from "../../../logics/setup/setupRuns.ts";
 import type { ModelRun, SetupRun } from "../../../logics/setup/setupRuns.ts";
 import { useModelRunner, useRunner, useSetupRuns } from "../../../logics/setup/useSetupRuns.ts";
 import { useVrchatPresence } from "../others/vrchat_presence/VrchatPresence";
 import type { VrchatPresenceState } from "../others/vrchat_presence/VrchatPresence";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import { Fold } from "../config_page/setting_section/setting_box/_components/fold/Fold";
 import { Hint } from "../config_page/setting_section/setting_box/_components/hint/Hint";
 import { pageLinkLabel } from "../config_page/setting_section/setting_box/_components/page_pointer/PagePointer";
@@ -43,16 +48,25 @@ import { recognitionRecommendation, speechRecommendation, translationCatalogReco
 import type { RecommendationReason } from "../../../logics/voice/recommendedModels";
 import * as ui from "./FirstRunSetupController.css.ts";
 import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Item, ItemActions, ItemContent, ItemDescription, ItemGroup,
-    ItemMedia, ItemTitle, Progress, Select, SelectOptGroup, SelectOption } from "../../kit/index.ts";
-import type { ItemState } from "../../kit/index.ts";
+    ItemMedia, ItemTitle, Progress, Select, SelectOptGroup, SelectOption } from "astarot-segal";
+import type { ItemState } from "astarot-segal";
 
 const finiteNumber = (value: unknown): value is number => Number.isFinite(value);
 // GiB with two decimals; a file under 0.1 GiB (the VAD model) in MiB, so it never reads "0.00 GiB".
 const gib = (value: number) => value < 0.1 * 1073741824 ? `${(value / 1048576).toFixed(1)} MiB` : `${(value / 1073741824).toFixed(2)} GiB`;
 
-// The first-run setup (#557). It opens only from the first screen, never by itself (#935): while it
-// is still suggested and the local speech recognition is not ready yet, the first screen's line to
-// it stands out (EmptyState), and the user opens it.
+// The first-run setup (#557). On a new install it opens by itself once, after the usage data notice
+// (#1572, decision ★6 (a) of docs/design/information-architecture/usage-presets-review-2026-11-30.md;
+// it opened only from the first screen since #935). Its first step asks the UI language, where the
+// app is used and what for (FirstRunUsesStep); "Later" there keeps the defaults (both, translation).
+// After that, and on an update, it opens from the first screen: while it is still suggested and the
+// local speech recognition is not ready yet, the first screen's line to it stands out (EmptyState).
+//
+// Its second step prepares what the uses chosen need (setupUses.ts, setupFocus): the findings leave
+// out what they do not use (the microphone for silent use, the virtual cable without text to speech
+// or the voice changer, VRChat without its chatbox), a feature they do not use starts at "do not
+// install", text to speech starts at its recommended model for silent use, and the voice changer and
+// chat reading point to their pages.
 //
 // It shows what was found (microphone, VRChat, virtual microphone, translation, speech
 // recognition), then a section per feature (speech recognition, translation, text to speech) with
@@ -103,10 +117,16 @@ export const FirstRunSetupController = () => {
     const { needs } = useSetupNeeds();
     const translationNeed = needs.find(need => need.id === "translation");
 
-    // It does not open by itself, so once its state is known the next start-up notice (the virtual
-    // microphone guide) may come.
-    const known = recognition !== "unknown" && setup.notice !== null;
-    useEffect(() => { if (ready && known) setup.markSettled(); }, [ready, known]);
+    // On a new install it opens by itself once the usage data notice is settled (#1572): one dialog
+    // at a time. Otherwise, once its state is known, the next start-up notice (the virtual microphone
+    // guide) may come; when it opened by itself, closing it lets that notice come.
+    const noticeSettled = useTelemetryNoticeSettled();
+    const { autoOpen, opened, markSettled, openByItself } = setup;
+    const known = recognition !== "unknown" && setup.notice !== null && autoOpen !== null;
+    useEffect(() => { if (ready && known && autoOpen === false && !opened) markSettled(); }, [ready, known, autoOpen, opened, markSettled]);
+    // What the core answers to the request is received as its state (useFirstRunSetup.ts).
+    useEffect(() => { if (ready && autoOpen === true && noticeSettled && !opened) void openByItself(); },
+        [ready, autoOpen, noticeSettled, opened, openByItself]);
 
     const open = setup.opened;
     const { dialog, close } = useConsentDialog(open);
@@ -119,13 +139,15 @@ export const FirstRunSetupController = () => {
     // The inputs the chosen uses show (#1308 ★2): the recognition recommended is what they need.
     const { currentUsagePresets } = useUsagePresets();
     const sources = setupSources(currentUsagePresets.data);
+    // What the uses chosen need (#1572): a feature they do not use starts at "do not install".
+    const focus = setupFocus(currentUsagePresets.data);
     const recommendedRecognition = recommendedRecognizer(downloads.catalog, language, sources);
     // Why it is recommended, under the choice (#1514): the same model, from the same uses.
     const recognitionReason = recognitionRecommendation(downloads.catalog, language, currentUsagePresets.data)?.reason;
     const recognitionChoices = modelChoices(downloads.catalog, ["asr"], recommendedRecognition?.id);
     const [recognitionChoice, setRecognitionChoice] = useState<string | null>(null);
     // null while the catalog is not known yet: nothing chosen, nothing skipped.
-    const recognitionValue = recognitionChoice ?? recommendedRecognition?.id ?? null;
+    const recognitionValue = recognitionChoice ?? (focus.recognition ? recommendedRecognition?.id ?? null : SKIP);
     const recognitionSkipped = recognitionValue === SKIP;
     const [consent, setConsent] = useState(false);
     // The runs of the preparation, one after another (useSetupRuns.ts).
@@ -138,7 +160,7 @@ export const FirstRunSetupController = () => {
     const view: RunView = { engine, server, paths, jobs: downloads.state.jobs, started: run?.started ?? {}, applied: run?.applied ?? [] };
 
     // Ask for the catalog when the dialog opens without it (it normally comes after the start).
-    useEffect(() => { if (open && !downloads.catalog) downloads.send("/get/data/model_download_catalog"); }, [open, !!downloads.catalog]);
+    useEffect(() => { if (open && !downloads.catalog) void downloads.send("/get/data/model_download_catalog"); }, [open, !!downloads.catalog]);
     // What the PC has, for the choices' warnings: read once the dialog opens, as the catalogs do.
     useEffect(() => { if (open) downloads.ensureHardware?.(); }, [open, downloads.hardware?.phase]);
 
@@ -148,11 +170,11 @@ export const FirstRunSetupController = () => {
     // chosen here (the default unless another is), and selects it (#936, #955).
     const { currentSelectedCTranslate2WeightType, currentCTranslate2WeightTypeStatus, setSelectedCTranslate2WeightType,
         currentSelectedTranslationComputeDevice } = useTranslation();
-    const downloadedWeights = (currentCTranslate2WeightTypeStatus.data ?? []).filter(item => item.is_downloaded).map(item => item.id);
+    const downloadedWeights = currentCTranslate2WeightTypeStatus.data.filter(item => item.is_downloaded).map(item => item.id);
     const defaultTranslation = translationEntry(downloads.catalog, DEFAULT_TRANSLATION_WEIGHT);
     const translationChoices = modelChoices(downloads.catalog, ["translation"], defaultTranslation?.id);
     const [translationChoice, setTranslationChoice] = useState<string | null>(null);
-    const translationValue = translationChoice ?? defaultTranslation?.id ?? null;
+    const translationValue = translationChoice ?? (focus.translation ? defaultTranslation?.id ?? null : SKIP);
     const translationOffered = translationRun?.offer ?? (translationNeed && translationValue !== SKIP
         ? translationOffer(downloads.catalog, currentSelectedCTranslate2WeightType.data, downloadedWeights, chosenEntry(translationChoices, translationValue))
         : null);
@@ -162,14 +184,27 @@ export const FirstRunSetupController = () => {
     // The text to speech (#955): a model for the Japanese or the other languages' voice, downloaded
     // and written into its speech server profile, as the recognition's model is into its own.
     const { settings: speechServers } = useSpeechServers();
-    const speechReadyBefore = SPEECH_TARGETS.some(target => typeof speechServers?.profiles?.[target]?.model === "string" && speechServers.profiles[target].model.trim() !== "");
+    // The voices the core sent with the catalog (#1579), each the speech server profile of its name.
+    const voices = speechTargets(downloads.catalog);
+    const speechReadyBefore = voices.some(target => {
+        const profile = speechServers?.profile_order?.find(profile => profile === target);
+        const model = profile && speechServers?.profiles?.[profile]?.model;
+        return typeof model === "string" && model.trim() !== "";
+    });
     const recommendedVoice = recommendedSpeech(downloads.catalog, language);
-    const speechChoices = modelChoices(downloads.catalog, SPEECH_TARGETS, recommendedVoice?.id);
-    const [speechChoice, setSpeechChoice] = useState<string>(SKIP);
+    const speechChoices = modelChoices(downloads.catalog, voices, recommendedVoice?.id);
+    const [speechPicked, setSpeechChoice] = useState<string | null>(null);
+    // "Do not install" unless the silent use is chosen (#1572): it speaks by text to speech, so the
+    // recommended model is chosen, when the PC is not known to lack the GPU it needs. Its download
+    // still waits for the one consent.
+    const hardware = downloads.hardware;
+    const needsGpu = (entry: SetupEntry) => hardwareWarning(entry, hardware)?.reason === "no_gpu";
+    const speechChoice = speechPicked ?? (focus.preselectSpeech && recommendedVoice && !needsGpu(recommendedVoice) ? recommendedVoice.id : SKIP);
     const speechEntry = chosenEntry(speechChoices, speechChoice);
     const speechOffered = speechRun?.offer ?? (speechEntry
-        ? { weight: speechEntry.id, name: speechEntry.name, entry: speechEntry, switches: false, restrictions: restrictionsOf(speechEntry) } : null);
-    const speechTarget: (typeof SPEECH_TARGETS)[number] = speechOffered?.entry?.target === "multilingual" ? "multilingual" : "japanese";
+        ? { weight: speechEntry.id, name: speechEntry.name, license: speechEntry.license ?? "", entry: speechEntry, switches: false,
+            restrictions: restrictionsOf(speechEntry) } : null);
+    const speechTarget: SpeechServerProfile = speechOffered?.entry?.target === "multilingual" ? "multilingual" : "japanese";
     const speechJob = speechRun?.offer.entry ? downloads.state.jobs[speechRun.offer.entry.id] : undefined;
     const speechDone = !!speechRun && speechJob?.phase === "applied" && !!speechJob.job_id && speechRun.applied.includes(speechJob.job_id);
     useModelRunner({ run: speechRun, setRun: setSpeechRun, ready: speechDone, modelReady: false, downloads,
@@ -196,7 +231,7 @@ export const FirstRunSetupController = () => {
     const finished = Object.values(features).every(isSettled);
     const finish = (forGood: boolean) => {
         close();
-        if (forGood) setup.dismissNotice();
+        if (forGood) void setup.dismissNotice();
         // "Done" at the end: the main screen's switches of the features prepared, the recognition's
         // for the inputs in use, stand out until one is turned on or a short while has passed (#955,
         // #1526). Nothing is turned on here.
@@ -252,15 +287,16 @@ export const FirstRunSetupController = () => {
     const choiceLabel = t("first_run_setup.choice.label");
     // A model that may be too heavy for the PC says so in its choice (#955), as in the catalogs: the
     // speech models for where the speech engine runs (automatic), the translation's for its device.
-    const hardware = downloads.hardware;
     const speechWarned = (entry: SetupEntry) => !!hardwareWarning(entry, hardware);
     const translationMode = translationDeviceMode(currentSelectedTranslationComputeDevice?.data, hardware);
     const translationWarned = (entry: SetupEntry) => translationMode !== null && !!hardwareWarning(entry, hardware, { deviceMode: translationMode });
     // No text-to-speech model to choose: none offered, or each needs a GPU the PC does not have (what
     // the PC has is known, modelHardwareWarning.ts). One line then says so instead of the section
     // (decided on 2026-11-27, #1266); the models stay in the settings' catalog.
-    const needsGpu = (entry: SetupEntry) => hardwareWarning(entry, hardware)?.reason === "no_gpu";
     const speechUnavailable = !!downloads.catalog && !speechReadyBefore && !speechRun && speechChoices.every(needsGpu);
+    // A model whose files are on the PC already is used, not downloaded (#1263, #1308 S-6): its
+    // choice says so in place of a download's size (#1513).
+    const onPc = (entry: SetupEntry) => !!downloads.state.downloaded?.[entry.id];
 
     // The kit's Dialog (D-23), named by its title alone: the sections' headings say what it is for.
     return <div className={`${styles.container} ${dialogStyles.host}`}>
@@ -268,7 +304,11 @@ export const FirstRunSetupController = () => {
             <DialogHeader>
                 <DialogTitle>{t("first_run_setup.title")}</DialogTitle>
             </DialogHeader>
-            <Findings recognition={recognition} missing={missingRecognition(paths, sources)} onLeave={() => finish(false)}
+            {setup.step === "uses"
+                ? <FirstRunUsesStep onLater={() => finish(false)} onNext={() => setup.showStep("prepare")} />
+                : <>
+            <Findings recognition={recognition} missing={missingRecognition(paths, sources)} onLeave={() => finish(false)} focus={focus}
+                recognitionOnPc={!run && !recognitionSkipped && !!draftPlan && planModels(draftPlan).length === 0 && onPcModels(draftPlan).length > 0}
                 translationPreparing={translationUnderWay} translationHere={!!translationOffered}
                 translationSwitches={!!translationOffered?.switches} translationLoading={!!translationNeed && !translationOffered && !downloads.catalog && translationValue !== SKIP} />
             {recognitionShown && <section className={ui.section} aria-labelledby="first-run-recognition">
@@ -278,7 +318,7 @@ export const FirstRunSetupController = () => {
                     ? <p role="status" className={ui.finished}>{t("first_run_setup.recognition.finished")}</p>
                     : <>
                         {!run && recognition === "needs_setup" && recognitionChoices.length > 0 && <ModelChoice label={choiceLabel} choices={recognitionChoices}
-                            recommended={recommendedRecognition?.id} reason={recognitionReason} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} />}
+                            recommended={recommendedRecognition?.id} reason={recognitionReason} value={recognitionValue ?? SKIP} onChange={setRecognitionChoice} warned={speechWarned} onPc={onPc} />}
                         {recognitionSkipped && !run
                             ? <p className={ui.text}>{t("first_run_setup.recognition.skipped")}</p>
                             : <RecognitionSetup plan={plan} view={view} run={run} catalogReady={!!downloads.catalog} />}
@@ -289,14 +329,17 @@ export const FirstRunSetupController = () => {
             </section>}
             {(translationNeed || translationRun) && <ModelSetup words="translation" offer={translationOffered} run={translationRun} busy={anyRunning}
                 choice={translationChoices.length > 0 && <ModelChoice label={choiceLabel} choices={translationChoices} recommended={defaultTranslation?.id}
-                    reason={translationCatalogRecommendation(downloads.catalog)?.reason} value={translationValue ?? SKIP} onChange={setTranslationChoice} warned={translationWarned} />}
+                    reason={translationCatalogRecommendation(downloads.catalog)?.reason} value={translationValue ?? SKIP} onChange={setTranslationChoice} warned={translationWarned} onPc={onPc} />}
                 modelReady={!!translationOffered && downloadedWeights.includes(translationOffered.weight)} onLeave={() => finish(false)}
                 settingsTab="translation" settingsLabel={pageLinkLabel(t, "translation", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
+            {/* The voice changer and chat reading are set up on their pages (#1572). */}
+            {focus.rvc && <PagePart words="rvc" tab="rvc" busy={anyRunning} onLeave={() => finish(false)} />}
+            {focus.ocr && <PagePart words="ocr" tab="ocr" busy={anyRunning} onLeave={() => finish(false)} />}
             {speechUnavailable
                 ? <p className={ui.text}>{t("first_run_setup.speech.needs_gpu")}</p>
                 : <ModelSetup words="speech" offer={speechOffered} run={speechRun} alreadyReady={speechReadyBefore} busy={anyRunning}
                     choice={speechChoices.length > 0 && <ModelChoice label={choiceLabel} choices={speechChoices} recommended={recommendedVoice?.id}
-                        reason={speechRecommendation(downloads.catalog, language)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} />}
+                        reason={speechRecommendation(downloads.catalog, language)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} onPc={onPc} />}
                     modelReady={speechDone} onLeave={() => finish(false)}
                     settingsTab="tts" settingsLabel={pageLinkLabel(t, "tts", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
             {startable && <StartPreparation models={startModels} restrictions={startRestrictions} />}
@@ -321,8 +364,20 @@ export const FirstRunSetupController = () => {
                     <Hint text={t("first_run_setup.dont_show_hint")} id={dontShowHint} />
                 </div>}
             </DialogFooter>
+                </>}
         </Dialog>
     </div>;
+};
+
+// A feature the setup does not prepare itself, set up on its page (#1572): the voice changer's
+// runtime and voice, and chat reading's models. What it needs in one sentence, and the way there.
+const PagePart = ({ words, tab, busy, onLeave }: { words: "rvc" | "ocr"; tab: string; busy: boolean; onLeave: () => void }) => {
+    const { t } = useI18n();
+    return <section className={ui.section} aria-labelledby={`first-run-${words}`}>
+        <h4 id={`first-run-${words}`} className={ui.sectionTitle}>{t(`first_run_setup.${words}.heading`)}</h4>
+        <p className={ui.text}>{t(`first_run_setup.${words}.what`)}</p>
+        {!busy && <div className={ui.actions}><OpenSettings tab={tab} label={pageLinkLabel(t, tab, t(`first_run_setup.${words}.action`))} onLeave={onLeave} /></div>}
+    </section>;
 };
 
 // What to do on the main screen once the setup is settled (#955): for each feature, its switch to
@@ -374,12 +429,15 @@ interface ModelChoiceProps {
     // Whether the model may be too heavy for the user's PC (modelHardwareWarning.ts): its option
     // then says so, as the catalog's file choice does.
     warned?: (entry: SetupEntry) => boolean;
+    // Whether the model's files are on the PC: its option then says so in place of a download's
+    // size, as a size is said only for a download (#1513).
+    onPc?: (entry: SetupEntry) => boolean;
 }
-const ModelChoice = ({ label, choices, recommended, reason, value, onChange, groupOf, warned }: ModelChoiceProps) => {
+const ModelChoice = ({ label, choices, recommended, reason, value, onChange, groupOf, warned, onPc }: ModelChoiceProps) => {
     const { t } = useI18n();
     // The recommended mark is part of the words, so each language places it as it writes it.
     const option = (entry: SetupEntry) => <SelectOption key={entry.id} value={entry.id}>
-        {[t(entry.id === recommended ? "first_run_setup.choice.option_recommended" : "first_run_setup.choice.option",
+        {[t(`first_run_setup.choice.option${onPc?.(entry) ? "_on_pc" : ""}${entry.id === recommended ? "_recommended" : ""}`,
             { name: familyLabel(entry), size: gib(entry.total_bytes) }),
             warned?.(entry) && t("model_catalog.hardware_warning.option")].filter(Boolean).join(" · ")}
     </SelectOption>;
@@ -431,7 +489,9 @@ const ModelSetup = ({ words, choice, offer, run, modelReady, alreadyReady = fals
     const job = entry ? jobs[entry.id] : undefined;
     const active = !!job && ACTIVE.includes(job.phase);
     const running = run?.phase === "running";
-    const failed = run?.phase === "failed";
+    // Why the run failed, in words: a failed run always says why (setupRuns.ts).
+    const failure = run?.phase === "failed" ? failureText(t, run.failure) : null;
+    const failed = failure !== null;
     // The model's name without its file's kind (Q8_0, int8), as the choice shows it.
     const name = shown ? shown.entry ? familyLabel(shown.entry) : shown.name.split(" · ")[0] : "";
     const what = !shown ? "" : !entry ? t(key("what_switch_only"), { name }) : t(key(switches ? "what_switch" : "what"));
@@ -440,7 +500,7 @@ const ModelSetup = ({ words, choice, offer, run, modelReady, alreadyReady = fals
     const modelLabel = entry ? t(key("step_model"), { name: familyLabel(entry) }) : "";
     const modelState = modelReady ? "done" : failed ? "failed" : running ? "working" : "waiting";
     const switchState = !modelReady ? "waiting" : failed ? "failed" : "working";
-    const stateText = (state: string) => state === "failed" ? failureText(t, run?.failure ?? undefined) : t(`first_run_setup.recognition.state_${state}`);
+    const stateText = (state: string) => state === "failed" ? failure : t(`first_run_setup.recognition.state_${state}`);
     return <section className={ui.section} aria-labelledby={`first-run-${words}`}>
         <h4 id={`first-run-${words}`} className={ui.sectionTitle}>{t(key("heading"))}</h4>
         {run?.phase === "done" || (alreadyReady && !run)
@@ -497,7 +557,7 @@ interface StartRestriction {
     license: string;
 }
 const restrictionsToAcknowledge = (words: ModelWords, offer: TranslationOffer): StartRestriction[] =>
-    offer.restrictions.map(kind => ({ words, kind, license: offer.entry?.license ?? "" }));
+    offer.restrictions.map(kind => ({ words, kind, license: offer.license }));
 
 // The setup's one consent and one start (decided on 2026-11-27, #1266) for every feature chosen
 // and not started: the total, the breakdown (each file with its provider and its model card), a
@@ -518,7 +578,8 @@ const StartPreparation = ({ models, restrictions }: StartPreparationProps) => {
         event.preventDefault();
         try { await openUrl(url); setLinkFailed(null); } catch { setLinkFailed(url); }
     };
-    const bytes = models.reduce((sum, entry) => sum + (finiteNumber(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    // Each size is a number the catalog's reading checked (modelDownloadCatalog.ts).
+    const bytes = models.reduce((sum, entry) => sum + entry.total_bytes, 0);
     if (models.length === 0 && restrictions.length === 0) return null;
     return <div className={ui.section}>
         {models.length > 0 && <>
@@ -580,16 +641,21 @@ const StartConsent = ({ models, restrictions, acknowledged, onAcknowledge, conse
 // is not read yet.
 interface FindingsProps {
     recognition: RecognitionState;
+    // What the uses chosen need (#1572): a row they do not use is left out.
+    focus?: SetupFocus;
     // What the recognition still lacks, by input (#1308 N-3).
     missing?: ReturnType<typeof missingRecognition>;
+    // What it lacks is on the PC already: the setup puts it in the settings and downloads nothing
+    // (#1513). The row then says that, not that a model is missing.
+    recognitionOnPc?: boolean;
     onLeave: () => void;
     translationHere?: boolean;
     translationSwitches?: boolean;
     translationPreparing?: boolean;
     translationLoading?: boolean;
 }
-const Findings = ({ recognition, missing = null, onLeave, translationHere = false, translationSwitches = false, translationPreparing = false,
-    translationLoading = false }: FindingsProps) => {
+const Findings = ({ recognition, focus = setupFocus(null), missing = null, recognitionOnPc = false, onLeave, translationHere = false, translationSwitches = false,
+    translationPreparing = false, translationLoading = false }: FindingsProps) => {
     const { t } = useI18n();
     const mic = useSettingValue("SelectedMicDevice");
     const vrchat = useVrchatPresence();
@@ -602,15 +668,12 @@ const Findings = ({ recognition, missing = null, onLeave, translationHere = fals
     // (#936), and the row says where. With another model selected, the row also leads to the
     // Translation settings, where an API key is registered or another model prepared (decided in
     // #938). The model's list not read yet: the row waits for it. Nothing to prepare here: only
-    // the Translation settings. A download started elsewhere shows how far it has come.
+    // the Translation settings.
     const openTranslationSettings = <Button onClick={() => { onLeave(); openSettings({ page: "translation" }); }}>
         {pageLinkLabel(t, "translation")}</Button>;
-    const translationProgress = translation ? downloadProgress(translation.weight) : null;
     const translationRow = (): Pick<FindingProps, "state" | "action" | "children"> => {
         if (!translation) return { state: "ready", children: t("first_run_setup.found.translation_ready") };
         if (translationPreparing) return { state: "checking", children: t("first_run_setup.found.translation_preparing") };
-        if (translationProgress !== null) return { state: "checking",
-            children: t(translationProgress === "pending" ? "studio.setup_preparing" : "studio.setup_downloading", { progress: translationProgress }) };
         if (translationHere && translationSwitches) return { state: "attention", children: t("first_run_setup.found.translation_switch_here"),
             action: openTranslationSettings };
         if (translationHere) return { state: "attention", children: t("first_run_setup.found.translation_model_missing") };
@@ -624,17 +687,21 @@ const Findings = ({ recognition, missing = null, onLeave, translationHere = fals
         name: t("first_run_setup.found.virtual_mic"),
         action: <Button onClick={() => { onLeave(); openGuide(); }}>{t("first_run_setup.found.virtual_mic_open")}</Button>,
         children: t(cables > 0 ? "first_run_setup.found.virtual_mic_found" : "first_run_setup.found.virtual_mic_missing") };
+    // Only what the uses chosen need (#1572): no microphone row for the silent use, no virtual cable
+    // without text to speech or the voice changer, no VRChat without its chatbox.
     const rows: FindingProps[] = [
-        { id: "mic", state: micName ? "ready" : "attention", name: t("first_run_setup.found.mic"),
-            children: micName ?? t("first_run_setup.found.mic_missing") },
+        ...(focus.mic ? [{ id: "mic", state: micName ? "ready" : "attention", name: t("first_run_setup.found.mic"),
+            children: micName ?? t("first_run_setup.found.mic_missing") } satisfies FindingProps] : []),
         // The readout's words, as the other rows' (its frame stays on the VRChat page). They
         // change by themselves while the dialog is open, so they are announced.
-        { id: "vrchat", state: VRCHAT_STATES[vrchat.state], name: t("first_run_setup.found.vrchat"), live: true,
-            children: vrchat.lines.map(line => <span key={line}>{line}</span>) },
-        ...(virtualMicRow ? [virtualMicRow] : []),
-        { id: "translation", name: t("first_run_setup.found.translation"), ...translationRow() },
-        { id: "recognition", state: RECOGNITION_STATES[recognition], name: t("first_run_setup.found.recognition"),
-            children: t(recognition === "needs_setup" && missing ? `first_run_setup.found.recognition_missing_${missing}` : `first_run_setup.found.recognition_${recognition}`) },
+        ...(focus.vrchat ? [{ id: "vrchat", state: VRCHAT_STATES[vrchat.state], name: t("first_run_setup.found.vrchat"), live: true,
+            children: vrchat.lines.map(line => <span key={line}>{line}</span>) } satisfies FindingProps] : []),
+        ...(virtualMicRow && focus.virtualMic ? [virtualMicRow] : []),
+        ...(focus.translation ? [{ id: "translation", name: t("first_run_setup.found.translation"), ...translationRow() } satisfies FindingProps] : []),
+        ...(focus.recognition ? [{ id: "recognition", state: RECOGNITION_STATES[recognition], name: t("first_run_setup.found.recognition"),
+            children: t(recognition !== "needs_setup" ? `first_run_setup.found.recognition_${recognition}`
+                : recognitionOnPc ? "first_run_setup.found.recognition_on_pc"
+                : missing ? `first_run_setup.found.recognition_missing_${missing}` : "first_run_setup.found.recognition_needs_setup") } satisfies FindingProps] : []),
     ];
     const urgent = rows.filter(row => row.state === "attention");
     const settled = rows.filter(row => row.state !== "attention");
@@ -652,7 +719,8 @@ const Findings = ({ recognition, missing = null, onLeave, translationHere = fals
 // a choice made elsewhere.
 type FindingState = ItemState;
 const VRCHAT_STATES: Record<VrchatPresenceState, FindingState> = {
-    found: "ready", not_found: "attention", checking: "checking", unknown: "neutral", sending_off: "neutral", osc_query_off: "neutral",
+    found: "ready", not_found: "attention", checking: "checking", unknown: "neutral", sending_off: "neutral", check_off: "neutral",
+    osc_query_off: "neutral",
 };
 const RECOGNITION_STATES: Record<RecognitionState, FindingState> = {
     ready: "ready", needs_setup: "attention", unknown: "checking", cloud: "neutral", own_server: "neutral",
@@ -690,7 +758,7 @@ const RecognitionSetup = ({ plan, view, run, catalogReady }: RecognitionSetupPro
     if (!catalogReady || !plan) return <p role="status" className={ui.text}>{t("first_run_setup.recognition.loading")}</p>;
     const models = planModels(plan), onPc = onPcModels(plan);
     const listening = plan.find((step): step is Extract<SetupStep, { kind: "model" }> => step.kind === "model" && step.target === "listening");
-    const failedAt = run?.phase === "failed" ? run.failure?.step ?? null : null;
+    const failedAt = run?.phase === "failed" ? run.failure.step : null;
     return <>
         {(models.length > 0 || onPc.length > 0) && <p className={ui.text}>{t("first_run_setup.recognition.what")}</p>}
         {/* Why a second recognition model comes along (#1242): the first cannot tell the language. */}
@@ -704,19 +772,22 @@ const RecognitionSetup = ({ plan, view, run, catalogReady }: RecognitionSetupPro
                 const state = stepState(plan, index, view, failedAt);
                 const job = step.kind === "model" ? view.jobs[step.entry.id] : null;
                 const active = job && ACTIVE.includes(job.phase);
+                const onPcStep = step.kind === "model" && !!step.onPc;
                 const label = step.kind === "model"
                     ? t(`first_run_setup.recognition.step_${step.target === "listening" ? "listening_model" : "model"}${step.onPc ? "_on_pc" : ""}`, { name: familyLabel(step.entry) })
                     : t(`first_run_setup.recognition.step_${step.kind}`);
                 return <li key={index} className={ui.step} data-state={state}>
                     <span className={ui.stepLabel}>{label}</span>
                     <span className={ui.stepState} role={state === "failed" ? "alert" : undefined}>
-                        {state === "working" && active && job.phase === "downloading" && finiteNumber(job.total_bytes) && job.total_bytes > 0
+                        {state === "working" && active && !onPcStep && job.phase === "downloading" && finiteNumber(job.total_bytes) && job.total_bytes > 0
                             ? t("first_run_setup.recognition.state_downloading", { done: gib(job.received_bytes ?? 0), total: gib(job.total_bytes) })
+                            // A model on the PC is only checked: its step never says it waits for or makes a download (#1513).
+                            : state === "working" && active && onPcStep ? t(job.phase === "verifying" ? "model_downloads.phase_verifying" : "first_run_setup.recognition.state_working")
                             : state === "working" && active ? t(`model_downloads.phase_${job.phase}`)
                             : state === "failed" ? failureText(t, run.failure?.code)
                             : t(`first_run_setup.recognition.state_${state}`)}
                     </span>
-                    {state === "working" && active && job.phase === "downloading" && (job.total_bytes ?? 0) > 0 &&
+                    {state === "working" && active && !onPcStep && job.phase === "downloading" && (job.total_bytes ?? 0) > 0 &&
                         <Progress value={job.received_bytes ?? 0} max={job.total_bytes} aria-label={label} />}
                 </li>;
             })}

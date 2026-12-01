@@ -25,13 +25,10 @@ type Wording = (key: string, variables?: Record<string, unknown>) => string;
 type Language = { language: string; country: string };
 
 // What the window shows: the main screen, or a list to pick from (saved languages or all).
-type ViewKind = 'main' | 'your' | 'target-add' | 'target-replace' | 'engine';
-interface View {
-    kind: ViewKind;
-    stage?: 'saved' | 'list';
+type View = { stage?: 'saved' | 'list' } & (
+    | { kind: 'main' | 'your' | 'target-add' | 'engine'; index?: undefined }
     // The target slot a 'target-replace' list changes.
-    index?: number;
-}
+    | { kind: 'target-replace'; index: number });
 
 // A change sent and not answered yet, and where to go when it is.
 interface PendingAction {
@@ -162,6 +159,10 @@ export function VrLanguageWindow({ onClose }: { onClose: () => void }) {
             if (busy) return;
             pickerSnapshot.current = currentPickerSnapshot;
             recoveringOwnChange.current = false;
+            // The languages the backend restored may leave the open list nothing to change: a third
+            // recipient under the list that adds one, or none left in the slot being changed. The
+            // window goes back to the main screen, which still says the change was refused (#1676).
+            if ((view.kind === 'target-add' && targets.length >= 3) || (view.kind === 'target-replace' && !targets[view.index])) setView({ kind: 'main' });
             return;
         }
         if (view.kind === 'main' || action.current || pickerSnapshot.current === currentPickerSnapshot) return;
@@ -231,9 +232,9 @@ export function VrLanguageWindow({ onClose }: { onClose: () => void }) {
             if (same(source, entry)) return;
             save(() => settings.setSelectedYourLanguages(entry), { returnToMain: true });
         } else if (!targets.some(other => same(other, entry))) {
-            if (view.kind === 'target-replace' && !targets[view.index ?? -1]) return;
+            // An open list always has something to change: the main screen offers no list that adds a
+            // fourth recipient, and a list goes back to it when the recipients change under it.
             const next = view.kind === 'target-add' ? [...targets, entry] : targets.map((old, index) => index === view.index ? entry : old);
-            if (next.length > 3) return;
             save(() => settings.setTargetLanguagesInOrder(next), { returnToMain: true });
         }
     };
@@ -245,13 +246,13 @@ export function VrLanguageWindow({ onClose }: { onClose: () => void }) {
         }
         return entries;
     }, [ready, your.data, target.data, selectable.data, source, targets]);
-    const title = view.kind === 'your' ? c('edit_your') : view.kind === 'target-add' ? c('add_title') : view.kind === 'target-replace' ? c('change_target', { n: (view.index ?? 0) + 1 }) : t('main_page.translator');
+    const title = view.kind === 'your' ? c('edit_your') : view.kind === 'target-add' ? c('add_title') : view.kind === 'target-replace' ? c('change_target', { n: view.index + 1 }) : t('main_page.translator');
     const status = syncError ? c('sync_error') : unconfirmed || mutation.data.inFlight?.kind === 'unconfirmed' ? c('unconfirmed') : busy ? c('busy') : error ? c('error') : notice ? c(notice.key, { n: notice.n }) : '';
     const languageSelected = (entry: Language) => view.kind === 'your' ? same(entry, source) : targets.some(other => same(other, entry));
-    const pickerSelection = view.kind === 'your' ? source : targets[view.kind === 'target-replace' ? view.index ?? -1 : 0];
+    const pickerSelection = view.kind === 'your' ? source : targets[view.kind === 'target-replace' ? view.index : 0];
     const selectionLabel = (entry: Language) => view.kind === 'your' ? c('selected') : c('selected_slots', { n: targets.flatMap((other, index) => same(other, entry) ? [index + 1] : []).join(', ') });
     const choiceSource = view.stage === 'list' ? selectable.data : saved;
-    const sortedChoices = useMemo(() => names.sorted(choiceSource ?? []), [names, choiceSource]);
+    const sortedChoices = useMemo(() => names.sorted(choiceSource), [names, choiceSource]);
     // As on the desktop selector: languages whose code begins with the query come first,
     // so "ja" and Enter pick Japanese, not Azerbaijani.
     const languageChoices = useMemo(() => names.narrow(sortedChoices, query), [names, sortedChoices, query]);

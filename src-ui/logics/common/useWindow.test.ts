@@ -107,7 +107,7 @@ test("the controller decides the narrow layout for a new UI size before the brow
         // Only what runs before the browser paints: the passive effects (useEffect) never run here.
         react: { ...runtime.api, useEffect: () => {}, startTransition: (update: () => void) => update() },
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
+        "./ipcClient.ts": { sendCommand() {} },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: unknown) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => appearance },
     });
@@ -146,7 +146,7 @@ test("the window is placed before it shows, and the UI does not move it afterwar
 const loadClosing = async (runtime: HookRuntime, appWindow: object, sent: unknown[]) =>
     loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
     "@tauri-apps/api/window": {},
-    "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => sent.push(endpoint) }) },
+    "./ipcClient.ts": { sendCommand: (endpoint: string) => sent.push(endpoint) },
     "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
     "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
 });
@@ -167,6 +167,7 @@ test("Alt+F4 and the close button share one shutdown before the window is destro
 
     let prevented = false;
     requested({ preventDefault: () => { prevented = true; } }); // Alt+F4
+    assert.deepEqual(sent, ["/run/shutdown"]);
     useWindow().asyncCloseApp(); // and the title bar button while it waits
     assert.equal(prevented, true);
     assert.deepEqual(sent, ["/run/shutdown"]);
@@ -211,7 +212,7 @@ test("the settings window saves its own place and closes alone", async context =
     };
     const { useWindow } = await loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => sent.push(args) }) },
+        "./ipcClient.ts": { sendCommand: (...args: unknown[]) => sent.push(args) },
         "@store": { ...windowState({ appWindow, companion_hide: async () => { calls.push("tray"); } }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });
@@ -283,5 +284,166 @@ test("of maximized reads that cross, the one asked for last has the last word", 
     answers[1](true);
     await settle();
     assert.equal(runtime.render(Probe), false);
+    runtime.unmount();
+});
+
+// The hook and the controllers with a window of the test's and the window's context (companion_hide).
+const loadWindow = async (runtime: HookRuntime, appWindow: object, sent: unknown[], context: Record<string, unknown> = {}) =>
+    loadModule<typeof import("./useWindow.ts")>(new URL("./useWindow.ts", import.meta.url), runtime, {
+        "@tauri-apps/api/window": {},
+        "./ipcClient.ts": { sendCommand: (...args: unknown[]) => sent.push(args) },
+        "@store": { ...windowState({ appWindow, ...context }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint() {} }) },
+        "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
+    });
+
+test("a minimized window's place is not saved, and a place that cannot be read is logged and not sent", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const runtime = hooks(), sent: unknown[] = [];
+    let minimized = true;
+    const appWindow = {
+        isMinimized: async () => minimized,
+        outerPosition: async () => { throw new Error("the window is closing"); },
+        outerSize: async () => ({ width: 800, height: 600 }),
+    };
+    const { useWindow } = await loadWindow(runtime, appWindow, sent);
+    const hook = runtime.render(useWindow);
+    await hook.asyncSaveWindowGeometry();
+    assert.deepEqual(sent, [], "minimized: its place is not where it will show again");
+    minimized = false;
+    await hook.asyncSaveWindowGeometry();
+    assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]),
+        [["Error getting window position and size:", "Error: the window is closing"]]);
+    // #1676: without its place the save is not sent; the core would refuse it.
+    assert.deepEqual(sent, []);
+});
+
+// The controller does not wait for these (a layout effect and the timers of a resize and a move): a
+// window that cannot answer (it is closing) is logged, and neither call rejects.
+test("a window that cannot say its size or whether it is minimized keeps the layout, saves nothing and is logged", async context => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const attributes = new Set<string>();
+    stubGlobals(context, { devicePixelRatio: 1, document: narrowRoot(attributes) });
+    const runtime = hooks(), sent: unknown[] = [];
+    let size = async () => ({ width: 700 });
+    const appWindow = {
+        isMinimized: async () => { throw new Error("the window is closing"); },
+        innerSize: () => size(),
+    };
+    const { useWindow } = await loadWindow(runtime, appWindow, sent);
+    const hook = runtime.render(useWindow);
+    await hook.asyncUpdateBreakPoint();
+    assert.equal(attributes.has("data-narrow"), true);
+    size = async () => { throw new Error("the window is closing"); };
+    await hook.asyncUpdateBreakPoint();
+    assert.equal(attributes.has("data-narrow"), true, "the width last measured still decides");
+    await hook.asyncSaveWindowGeometry();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]), [
+        ["Error getting window size:", "Error: the window is closing"],
+        ["Error getting whether the window is minimized:", "Error: the window is closing"],
+    ]);
+});
+
+test("the title bar maximizes or restores the window as it is now, and minimizes it", async () => {
+    const runtime = hooks(), calls: string[] = [];
+    let maximized = false;
+    const appWindow = {
+        isMaximized: async () => maximized,
+        maximize: async () => { calls.push("maximize"); maximized = true; },
+        unmaximize: async () => { calls.push("unmaximize"); maximized = false; },
+        minimize: async () => { calls.push("minimize"); },
+    };
+    const { useWindow } = await loadWindow(runtime, appWindow, []);
+    const hook = runtime.render(useWindow);
+    await hook.asyncToggleMaximizeApp();
+    await hook.asyncToggleMaximizeApp();
+    await hook.asyncMinimizeApp();
+    assert.deepEqual(calls, ["maximize", "unmaximize", "minimize"]);
+});
+
+test("with a tray, closing the main window puts it in the tray; Quit still shuts the app down", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), sent: unknown[] = [], calls: string[] = [];
+    const appWindow = { destroy: async () => { calls.push("destroy"); } };
+    const { useWindow } = await loadWindow(runtime, appWindow, sent, { companion_hide: async () => { calls.push("tray"); } });
+    const hook = runtime.render(useWindow);
+    await hook.asyncCloseApp();
+    assert.deepEqual([calls, sent], [["tray"], []]);
+    const quitting = hook.asyncQuitApp();
+    assert.deepEqual(sent, [["/run/shutdown"]]);
+    vi.advanceTimersByTime(2000);
+    await quitting;
+    assert.deepEqual(calls, ["tray", "destroy"]);
+});
+
+test("a close the window system asks for goes to the tray when there is one, and a listener it refused is logged", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const runtime = hooks(), sent: unknown[] = [], calls: string[] = [];
+    let requested: ((event: CloseRequest) => void) | undefined;
+    const appWindow = { onCloseRequested: async (handler: (event: CloseRequest) => void) => { requested = handler; return () => {}; } };
+    const { WindowCloseController } = await loadWindow(runtime, appWindow, sent, { companion_hide: () => { calls.push("tray"); } });
+    runtime.render(WindowCloseController);
+    await Promise.resolve();
+    let prevented = false;
+    requested?.({ preventDefault: () => { prevented = true; } }); // Alt+F4
+    assert.deepEqual([prevented, calls, sent], [true, ["tray"], []]);
+    runtime.unmount();
+
+    const refused = hooks();
+    const { WindowCloseController: Refused } = await loadWindow(refused, { onCloseRequested: async () => { throw new Error("not allowed"); } }, []);
+    refused.render(Refused);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]), [["Closing the window cannot be handled", "Error: not allowed"]]);
+    refused.unmount();
+});
+
+test("a maximized read the window cannot answer keeps the last answer", async () => {
+    const runtime = hooks();
+    let resized: (() => void) | undefined, answer: () => Promise<boolean> = async () => true;
+    const appWindow = {
+        isMaximized: () => answer(),
+        onResized: async (listener: () => void) => { resized = listener; return () => {}; },
+    };
+    const { useWindowMaximized } = await loadWindow(runtime, appWindow, []);
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const Probe = () => useWindowMaximized();
+    runtime.render(Probe);
+    await settle();
+    assert.equal(runtime.render(Probe), true);
+    answer = async () => { throw new Error("the window is closing"); };
+    resized?.();
+    await settle();
+    assert.equal(runtime.render(Probe), true);
+    runtime.unmount();
+});
+
+test("once the engine is ready, a resize or a move that rested is saved, and the resize decides the layout", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const attributes = new Set<string>();
+    stubGlobals(context, { devicePixelRatio: 1, document: narrowRoot(attributes) });
+    const runtime = hooks(), sent: unknown[] = [];
+    let resized: (() => void) | undefined, moved: (() => void) | undefined, width = 1000;
+    const appWindow = {
+        isMinimized: async () => false,
+        outerPosition: async () => ({ x: 10, y: 20 }),
+        outerSize: async () => ({ width, height: 600 }),
+        innerSize: async () => ({ width }),
+        onResized: async (listener: () => void) => { resized = listener; return () => {}; },
+        onMoved: async (listener: () => void) => { moved = listener; return () => {}; },
+    };
+    const { WindowGeometryController } = await loadWindow(runtime, appWindow, sent);
+    runtime.render(WindowGeometryController, { saveGeometry: true });
+    await vi.advanceTimersByTimeAsync(0);
+    width = 700;
+    resized?.();
+    resized?.();
+    await vi.advanceTimersByTimeAsync(199);
+    assert.deepEqual(sent, [], "it waits until the window rests");
+    await vi.advanceTimersByTimeAsync(1);
+    assert.deepEqual(sent, [["/set/data/main_window_geometry", { x_pos: 10, y_pos: 20, width: 700, height: 600 }]]);
+    assert.equal(attributes.has("data-narrow"), true);
+    moved?.();
+    await vi.advanceTimersByTimeAsync(200);
+    assert.equal(sent.length, 2);
     runtime.unmount();
 });

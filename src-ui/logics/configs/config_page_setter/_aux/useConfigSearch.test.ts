@@ -117,13 +117,16 @@ const NOT_SETTINGS: ReadonlySet<string> = new Set([
     "vrchat.tts_output_action", "device.mute_sync_action",
     // The sentence of a row that leads to another page; the row is found by its label.
     "vrchat.tts_output_pointer", "device.mute_sync_pointer",
+    // A row captions and reading support brings beside Listening's model (#1571): it leads to the
+    // diarization model's path, which the search finds by its own text.
+    "transcription.diarization_pointer",
     // The experimental features page's notice and empty state; its items are listed one by one.
     "experimental_features.notice", "experimental_features.empty",
     // States shown on a fold's line: the selected translation model's (on 「Model and device」), each
     // translation and speech recognition provider's, and the segmenting fold's.
     "translation.setup_downloaded", "translation.setup_not_downloaded", "translation.setup_unavailable",
     "translation.provider_in_use", "translation.provider_ready", "translation.provider_not_set",
-    "transcription.timing_status",
+    "transcription.timing_status", "transcription.engine_not_in_use",
     // A state shown in place of a model's download button.
     "translation.download_unavailable",
     // Notes beside settings, which are found by their own texts: no built-in model can be
@@ -518,14 +521,16 @@ const BUILT_IN_CODE: Readonly<Record<string, Built>> = {
     rvc_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="rvc" monitor={false} />']],
         ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],
     // Each experimental feature's switch, one per feature of the list.
-    ...Object.fromEntries(["saved_phrases", "talk_ai_proxy"].map(id => [`experimental_features.${id}`,
+    ...Object.fromEntries(["saved_phrases", "talk_ai_proxy", "avatar_parameters"].map(id => [`experimental_features.${id}`,
         [["experimental_features/ExperimentalFeatures.tsx", ["features={EXPERIMENTAL_FEATURES}", `setting_id={\`experimental_features.\${id}\`}`]]]])),
     // The voice input, in the RVC page's 「詳細設定」 (#554, Q-07).
     direct_voice_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="legacy" subheading />']],
         ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],
     ...Object.fromEntries(["stop_voice", "toggle_voice_mute"].map(id => [id,
         [["hotkeys/Hotkeys.tsx", [`["${id}", t("config_page.hotkeys.${id}.label")]`, "hotkey_id={hotkey_id}"]]]])),
-    toggle_tts: [["hotkeys/Hotkeys.tsx", ['{[["toggle_tts", "main_page.tts"], ["toggle_rvc", "main_page.rvc"]].map(([hotkey_id, name]) =>', "hotkey_id={hotkey_id}"]]],
+    // The main switches' keys, one row per hotkey of the catalog's switches (#1580).
+    ...Object.fromEntries(["toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts"].map(id => [id,
+        [["hotkeys/Hotkeys.tsx", ["{SWITCH_HOTKEYS.map(({ feature, hotkey }) => {", "hotkey_id={hotkey.id}"]]]])),
     // The saved phrases' slots, one per id (#445): their name and their key lead to the first one.
     saved_phrase_1: [["saved_phrases/SavedPhrases.tsx", ["{SAVED_PHRASE_IDS.map(id => <SavedPhraseSlot key={id} id={id} />)}", "setting_id={id}"]]],
     ...Object.fromEntries(["cert_file", "key_file"].map(name => [`websocket_tls_${name}`,

@@ -284,6 +284,10 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.get("/get/data/hotkeys", OPEN, keys::HOTKEYS);
     let hotkeys = store(core, keys::HOTKEYS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/hotkeys", OPEN, hotkeys);
+    // The avatar link (#382, controller/avatar.rs): it reads the setting as it runs.
+    b.get("/get/data/avatar_parameters", OPEN, keys::AVATAR_PARAMETERS);
+    let avatar = store(core, keys::AVATAR_PARAMETERS, UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/avatar_parameters", OPEN, avatar);
     // The saved phrases (#445): the UI sends a slot's phrase as typed text when its hotkey or the
     // tray companion's control panel asks for it.
     b.get("/get/data/saved_phrases", OPEN, keys::SAVED_PHRASES);
@@ -403,6 +407,13 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.with("/set/disable/first_run_setup", OPEN, |core, _| {
         let _ = core.config().write(keys::FIRST_RUN_SETUP_PENDING, false);
         ok(core.config().read_json(keys::FIRST_RUN_SETUP_PENDING))
+    });
+    // Whether it still opens by itself once, after the usage data notice (#1572): a new install
+    // until the UI has opened it.
+    b.get("/get/data/first_run_setup_auto_open", OPEN, keys::FIRST_RUN_SETUP_AUTO_OPEN);
+    b.with("/set/disable/first_run_setup_auto_open", OPEN, |core, _| {
+        let _ = core.config().write(keys::FIRST_RUN_SETUP_AUTO_OPEN, false);
+        ok(core.config().read_json(keys::FIRST_RUN_SETUP_AUTO_OPEN))
     });
 
     // VR: the values the VR UI reads; the overlay itself is not wired yet (#282)
@@ -526,6 +537,7 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::ocr::add,
     super::overlay::add,
     super::steamvr::add,
+    super::avatar::add,
     super::speakers::add,
     super::files::add,
     super::gpu_check::add,

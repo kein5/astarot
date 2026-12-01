@@ -110,7 +110,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 /// What the core saves that Python never had (#277): the Ollama URL, Papago's Client ID, the subtitles' font and the
 /// keys of the official machine translation APIs. They are left out before comparing.
 // USAGE_PRESETS (#554) and USAGE_ENVIRONMENT (#1569) are also ones: the Python backend has no
-// usage presets. RVC_BLOCK_MS
+// usage presets. FIRST_RUN_SETUP_AUTO_OPEN (#1572) too: the Python backend's first-run setup did
+// not open by itself. RVC_BLOCK_MS
 // (#531) too: Python's RVC always cut 80 ms blocks.
 // OSC_QUERY (#559) too: the Python backend could not turn OSCQuery off. CATALOG_LAYOUT too: the
 // Python backend's UI had no layouts of the model catalogs. The AI translation's temperature and
@@ -124,13 +125,16 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // backend started a server only from Settings or a switch. SAVED_PHRASES (#445) too, and the
 // hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
-// edge and came out unturned.
-const CORE_ONLY_KEYS: [&str; 36] = [
+// edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
+// parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
+// of VRChat's presence.
+const CORE_ONLY_KEYS: [&str; 39] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
     "USAGE_PRESETS",
     "USAGE_ENVIRONMENT",
+    "FIRST_RUN_SETUP_AUTO_OPEN",
     "RVC_BLOCK_MS",
     "OSC_QUERY",
     "CATALOG_LAYOUT",
@@ -159,9 +163,11 @@ const CORE_ONLY_KEYS: [&str; 36] = [
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
+    "AVATAR_PARAMETERS",
     "SAVED_PHRASES",
     "TRAY_COMPANION_POSITION",
     "TRAY_COMPANION_ROTATION",
+    "VRCHAT_PRESENCE_CHECK",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).
@@ -176,10 +182,11 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
     let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        // The saved phrases (#445) and the proxy conversation (#1563) are the core's own features
-        // on trial; Talk AI graduated (#388).
+        // The saved phrases (#445), the proxy conversation (#1563) and the avatar link (#382) are the
+        // core's own features on trial; Talk AI graduated (#388).
         features.shift_remove("saved_phrases");
         features.shift_remove("talk_ai_proxy");
+        features.shift_remove("avatar_parameters");
         if let Some(on) = tray_companion {
             features.insert("tray_companion".into(), on);
         }

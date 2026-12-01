@@ -27,12 +27,12 @@ use crate::dispatch::Output;
 use serde_json::Value;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg, OscError, OscHandler, Target};
 use crate::config::keys;
 
-pub(crate) use osc::MuteState;
+pub(crate) use osc::{AVATAR_CHANGE, MuteState};
 pub(crate) use servers::{ObsSlot, StartupNotices};
 
 /// How long the shutdown waits for each adapter to stop (`_SHUTDOWN_SERVICE_STOP_TIMEOUT_SEC`).
@@ -164,6 +164,10 @@ impl MicMuteHooks {
     }
 }
 
+/// What hears VRChat's avatar parameters and avatar changes for the avatar link (#382): the
+/// address and its arguments, on OSC's receive thread. It must not block.
+pub(crate) type AvatarHook = Arc<dyn Fn(&str, &[OscArg]) + Send + Sync>;
+
 /// The default OSC destination (`OSC_IP_ADDRESS`): VRChat on this PC.
 const DEFAULT_OSC_IP: &str = "127.0.0.1";
 
@@ -191,6 +195,8 @@ pub(crate) struct Adapters {
     startup: Mutex<StartupNotices>,
     /// How many times VRChat said an avatar loaded ([`Adapters::avatar_changes`]).
     avatar_changes: std::sync::atomic::AtomicU64,
+    /// The avatar link's ear (#382), set once the core has made it.
+    avatar: RwLock<Option<AvatarHook>>,
 }
 
 impl Adapters {
@@ -234,6 +240,7 @@ impl Adapters {
             obs: Mutex::new(None),
             startup: Mutex::new(StartupNotices::default()),
             avatar_changes: std::sync::atomic::AtomicU64::new(0),
+            avatar: RwLock::new(None),
         })
     }
 
@@ -250,6 +257,24 @@ impl Adapters {
         self.osc.lock().unwrap().clone()
     }
 
+    /// How many times VRChat said an avatar loaded (`/avatar/change`): a parameter the app holds is
+    /// sent again then, as the new avatar starts from its defaults (#1566).
+    pub(crate) fn avatar_changes(&self) -> u64 {
+        self.avatar_changes.load(Ordering::SeqCst)
+    }
+
+    /// Lets the avatar link hear VRChat's avatar parameters and avatar changes (#382).
+    pub(crate) fn set_avatar_hook(&self, hook: AvatarHook) {
+        *self.avatar.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
+    fn hear_avatar(&self, address: &str, args: &[OscArg]) {
+        let hook = self.avatar.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if let Some(hook) = hook {
+            hook(address, args);
+        }
+    }
+
     /// Sends one avatar parameter, `name` below `/avatar/parameters/` (#382). False when there is
     /// no OSC link, the run is ending or the packet could not go out.
     pub(crate) fn send_avatar_parameter(&self, name: &str, value: OscArg) -> bool {
@@ -257,12 +282,6 @@ impl Adapters {
             return false;
         }
         self.osc().is_some_and(|osc| osc.send_parameter(&format!("{AVATAR_PARAMETERS}{name}"), value).is_ok())
-    }
-
-    /// How many times VRChat said an avatar loaded (`/avatar/change`): a parameter the app holds is
-    /// sent again then, as the new avatar starts from its defaults (#1566).
-    pub(crate) fn avatar_changes(&self) -> u64 {
-        self.avatar_changes.load(Ordering::SeqCst)
     }
 
     fn shutting_down(&self) -> bool {

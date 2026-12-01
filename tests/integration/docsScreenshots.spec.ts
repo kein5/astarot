@@ -46,6 +46,7 @@ const SECTIONS: Record<string, [string, Record<Lang, string>]> = {
 const QUICK_SETTINGS: Record<Lang, string> = { ja: "クイック設定", en: "Quick settings" };
 const FLOW_BUTTON: Record<Lang, string> = { ja: "入力と出力", en: "Inputs and outputs" };
 const REVIEW: Record<Lang, string> = { ja: "取得内容を確認", en: "Review download" };
+const OPEN_SETUP: Record<Lang, string> = { ja: "初期設定を開く", en: "Open First-run setup" };
 const FLOW_LATEST = "ありがとうございます。お願いします！";
 // The last line of app/captionOverlay.tsx, to know its captions are drawn.
 const CAPTION_SAMPLE = "Thank you. I'm looking forward to it!";
@@ -61,7 +62,12 @@ async function line(page: Page, endpoint: string, result: unknown) {
     await page.evaluate(text => window.__coreLine?.(text), JSON.stringify({ status: 200, endpoint, result }));
 }
 
-/** Writes the picture, with the version and `replace`'s (shown text, text for the picture) pairs. */
+// The run's own settings folder, shown as a Linux install's in every picture: the Advanced page
+// shows where the settings and the logs are (set by each test, below).
+let settingsFolder: [string, string][] = [];
+
+/** Writes the picture, with the version, the settings folder and `replace`'s (shown text, text for
+ *  the picture) pairs, in the page's words and in its fields. */
 async function save(page: Page, file: string, replace: [string, string][] = []) {
     // Let finite animations settle, but never wait past ANIMATION_WAIT_MS: an animation that is
     // paused, or restarted before it ends, never finishes.
@@ -76,7 +82,10 @@ async function save(page: Page, file: string, replace: [string, string][] = []) 
         for (let node = walker.nextNode(); node; node = walker.nextNode())
             for (const [shown, wanted] of pairs)
                 if (node.nodeValue?.includes(shown)) node.nodeValue = node.nodeValue.replaceAll(shown, wanted);
-    }, [[HOST_VERSION, VERSION], ...replace]);
+        for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"))
+            for (const [shown, wanted] of pairs)
+                if (field.value.includes(shown)) field.value = field.value.replaceAll(shown, wanted);
+    }, [[HOST_VERSION, VERSION], ...settingsFolder, ...replace]);
     await page.screenshot({ path: file });
 }
 
@@ -113,6 +122,7 @@ for (const lang of ["ja", "en"] as const) {
 
         test(`the guide's pictures (${lang})`, async ({ app, page }) => {
             test.setTimeout(240_000);
+            settingsFolder = [[app.state, SETTINGS_FOLDER], [app.state.replaceAll("\\", "/"), SETTINGS_FOLDER]];
             const out = path.join(OUTPUT, lang);
             mkdirSync(out, { recursive: true });
             const picture = (name: string) => path.join(out, `${name}.png`);
@@ -156,6 +166,14 @@ for (const lang of ["ja", "en"] as const) {
                 }
                 await save(page, picture(name));
             }
+            // "Used for" at the top of the settings menu, open: where and what for (#1570), on the
+            // first page of the menu.
+            await page.getByRole("button", { name: PAGES.translation[lang], exact: true }).first().click();
+            await page.waitForTimeout(300);
+            await page.locator("[data-usage-presets]").click();
+            await page.waitForTimeout(300);
+            await save(page, picture("usage-presets"));
+            await page.locator("[data-usage-presets]").click();
             for (const [name, [parent, labels]] of Object.entries(SECTIONS)) {
                 await page.getByRole("button", { name: PAGES[parent][lang], exact: true }).first().click();
                 await page.waitForTimeout(300);
@@ -167,18 +185,28 @@ for (const lang of ["ja", "en"] as const) {
             // this run's own; the picture shows the folder a Linux install uses instead.
             // The catalog's groups start closed (#841): the first group of the speech models is opened.
             await page.getByRole("button", { name: PAGES.tts[lang], exact: true }).first().click();
-            const group = page.locator("section[class*=catalog_group]").first();
+            // Found by its fold (catalogLayout.tsx, CatalogSection): the build names its classes by hash.
+            const group = page.locator("section:has(> details[data-catalog-fold])").first();
             await app.unfold(group);
             const fold = group.locator("details").first();
             if (!(await fold.evaluate(element => (element as HTMLDetailsElement).open))) await fold.locator(":scope > summary").click();
             // The button names its model after its words (#1254): "Review download (…)".
-            await group.getByRole("button", { name: new RegExp(`^${REVIEW[lang]}[（(]`) }).first().click();
+            await group.getByRole("button", { name: new RegExp(`^${REVIEW[lang]} ?[（(]`) }).first().click();
             const dialog = page.getByRole("dialog");
             await dialog.waitFor();
             await page.waitForTimeout(300);
-            const replace: [string, string][] = [[app.state, SETTINGS_FOLDER], [app.state.replaceAll("\\", "/"), SETTINGS_FOLDER]];
-            await save(page, picture("model-consent"), replace);
+            await save(page, picture("model-consent"));
             await page.keyboard.press("Escape");
+
+            // The first-run setup's first step: the UI language, where and what for (#1572), opened
+            // from the first screen of an empty log.
+            await app.restart();
+            await page.getByRole("button", { name: OPEN_SETUP[lang] }).first().click();
+            await page.getByRole("dialog").waitFor();
+            await page.waitForTimeout(300);
+            await save(page, picture("first-run-setup"));
+            await page.keyboard.press("Escape");
+            await page.getByRole("dialog").waitFor({ state: "detached" });
 
             // The notice before anything is sent, as at the first start. The core's host never
             // sends usage events, so it never asks; the page is told the notice is pending.

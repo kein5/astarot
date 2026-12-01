@@ -37,7 +37,7 @@ import { surfacedPages } from "../../../../logics/configs/presetSurfaces.ts";
 import { UsagePresetSelector } from "./usage_presets/UsagePresetSelector.tsx";
 import type { SettingsMenuGroup } from "../../../../logics/configs/settingsMenu.ts";
 import { isSettingsPageId, type SettingsPageId } from "../../../../logics/catalog/index.ts";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
+import { Tooltip } from "astarot-segal";
 
 // Keyboard focus expands the rail; focus from a click or from opening the page does
 // not, or the rail would stay over the page after the pointer left. A focus counts as

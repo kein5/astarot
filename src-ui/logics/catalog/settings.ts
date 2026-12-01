@@ -154,6 +154,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("send_message_to_vrc", { namespace: "others" }),
         group("notification_vrc_sfx", { namespace: "others" }),
         group("send_received_message_to_vrc", { namespace: "others" }),
+        group("vrchat_presence_check", { namespace: "others" }),
         group("send_message_format", { namespace: "others" }),
         group("received_message_format", { namespace: "others" }),
     ]),
@@ -290,6 +291,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("talk_ai_stop", { desc: null }),
         group("talk_ai_interrupt", { desc: null }),
         group("talk_ai_end_turn", { desc: null }),
+        group("talk_ai_resume", { desc: null }),
         group("saved_phrases_pointer"),
     ]),
     // The Updater page's own texts are under app_update; the update channel's are under config_page
@@ -335,6 +337,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         setting({ id: "experimental_features.saved_phrases", label: "config_page.experimental_features.items.saved_phrases.label", desc: "config_page.experimental_features.items.saved_phrases.desc", texts: ["config_page.experimental_features.items.saved_phrases.label", "config_page.experimental_features.items.saved_phrases.desc"] }),
         setting({ id: "experimental_features.saved_phrases.page", label: "config_page.experimental_features.items.saved_phrases.page.label", desc: "config_page.experimental_features.items.saved_phrases.page.desc", texts: ["config_page.experimental_features.items.saved_phrases.page.label", "config_page.experimental_features.items.saved_phrases.page.desc"], under: "experimental_features.saved_phrases" }),
         setting({ id: "experimental_features.talk_ai_proxy", label: "config_page.experimental_features.items.talk_ai_proxy.label", desc: "config_page.experimental_features.items.talk_ai_proxy.desc", texts: ["config_page.experimental_features.items.talk_ai_proxy.label", "config_page.experimental_features.items.talk_ai_proxy.desc"] }),
+        setting({ id: "experimental_features.avatar_parameters", label: "config_page.experimental_features.items.avatar_parameters.label", desc: "config_page.experimental_features.items.avatar_parameters.desc", texts: ["config_page.experimental_features.items.avatar_parameters.label", "config_page.experimental_features.items.avatar_parameters.desc"] }),
         setting({ id: "experimental_features.vr_panel", label: "config_page.experimental_features.items.vr_panel.label", desc: "config_page.experimental_features.items.vr_panel.desc", texts: ["config_page.experimental_features.items.vr_panel.label", "config_page.experimental_features.items.vr_panel.desc"] }),
         setting({ id: "experimental_features.vr_panel.reset_launcher", label: "config_page.experimental_features.items.vr_panel.reset_launcher.label", desc: "config_page.experimental_features.items.vr_panel.reset_launcher.desc", texts: ["config_page.experimental_features.items.vr_panel.reset_launcher.label", "config_page.experimental_features.items.vr_panel.reset_launcher.desc"], under: "experimental_features.vr_panel" }),
     ]),

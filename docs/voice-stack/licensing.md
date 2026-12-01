@@ -704,6 +704,22 @@ Development dependencies were added for the component catalog of the UI kit (Sto
 - They add 147 indirect dependencies to `package-lock.json`. 137 of them are MIT. The others are Apache-2.0 (`aria-query`, `doctrine`), BSD-2-Clause (`esprima`, `esutils`), BSD-3-Clause (`source-map` 0.6.1) and BlueOak-1.0.0 (`glob`, `minimatch`, `minipass`, `path-scurry`, `lru-cache`).
 - osv-scanner reports two moderate advisories on the indirect `glob` 13.0.7 and `minimatch` 10.2.6. They are listed in `osv-scanner.toml` with the reason and the day to look at them again.
 
+## glob 14 for the component catalog (2026-12-01)
+
+On 2026-12-01, osv.dev published GHSA-qxr8-q827-836c for `glob` from 13.0.5 up to 14.0.6, which has the fix. The component catalog's indirect `glob` 13.0.7 then failed the check of known vulnerabilities. The packages below are development dependencies of the catalog only, so the release packages and NOTICE do not change.
+
+- `package.json` overrides `glob` to 14.0.6 for `@joshwooding/vite-plugin-react-docgen-typescript` 0.7.0. `@storybook/react-vite` 10.6.7 asks for that plugin, and the plugin asks for `glob` ^13, which has no release with the fix. glob 14.0.6 came out on 2026-11-12, so it was public for 19 days on 2026-12-01 ([development guide](../development.md)); 14.0.7 came out on 2026-11-29.
+- With it, `minimatch` 10.2.6 becomes 11.0.9 (2026-11-16), `path-scurry` 2.0.2 becomes 3.0.0 (2026-10-27), and minimatch 11 adds `@isaacs/nonrecursive-glob-match` 1.1.0 (2026-11-05). All four are BlueOak-1.0.0, the same as the glob, minimatch and path-scurry they replace.
+- The two exceptions of the section above are removed from `osv-scanner.toml`: glob 14.0.6 and minimatch 11.0.9 have both fixes. osv.dev has also narrowed GHSA-3g3m-2fjr-6pw4 since 2026-11-25 (its record was last changed on 2026-11-30), and it no longer covers glob 13.0.7.
+
+## cross-spawn 7.1.2 (2026-12-01)
+
+On 2026-12-01, osv.dev published GHSA-ghv9-86vm-4v8m (Critical) for `cross-spawn` before 7.1.0: on Windows, an argument passed to a batch file could run other commands. The indirect `cross-spawn` 7.0.6 in two lock files then failed the check of known vulnerabilities: in `package-lock.json` through `npm-run-all2` 9.0.4, and in `site/motion/package-lock.json` through `execa` 5.1.1, which `@remotion/renderer` asks for. Both are development dependencies, so the release packages and NOTICE do not change.
+
+- `package.json` overrides `cross-spawn` to 7.1.2 for `npm-run-all2`, and `site/motion/package.json` does the same for `execa`. 7.1.2 is MIT, the same as 7.0.6, and asks for the same `which`, `path-key` and `shebang-command`, so no other package changes.
+- 7.1.2 came out on 2026-11-29, so it was public for 2 days on 2026-12-01. No release with the fix had been public for 14 days ([development guide](../development.md)): the first, 7.1.0, came out on 2026-11-28. Taking it is an exception to that rule.
+- 7.1.2 is the newest 7.x release. It also has the fix for GHSA-w3gc-668g-rf8f (fixed in 7.1.1), which osv.dev did not list yet on 2026-12-01, and a fix for 7.1.1's regression with batch files found on `PATH`. The package on npm has the same files as the `v7.1.2` tag of the source, apart from the tests.
+
 ## libpipewire in the AppImage (2026-11-25, #1205)
 
 The AppImage now carries `libpipewire-0.3.so.0`, the PipeWire client library, so that it starts on a system without PipeWire. The launcher uses this copy only when the host has no libpipewire of its own ([AppImage notes](appimage.md#run)). No other package format changes.
@@ -744,6 +760,22 @@ The policy is now to bring the design, appearance and structure of components cl
 ## JPEG conversion of the Talk AI screen (#388)
 
 The core uses the JPEG feature of `image` 0.25.10 (MIT or Apache-2.0) to convert the screen to JPEG. `tools/rust_licenses.py` collects the license texts of `image` and the crates it depends on for the Windows and Linux packages.
+
+## In-app VOICEVOX (2026-11-30, ADR-019)
+
+VOICEVOX CORE runs in the app's own worker, `astarot-voicevox-worker` (`native/voicevox`, MIT), which goes into the Windows and Linux release packages. `tools/rust_licenses.py` collects the license texts of its Rust dependencies with the app's (8 crates on Linux; all of them are in the app's list too). The rest is downloaded only after consent: the runtime through the runtime setup into `vc_runtimes/voicevox/lib/`, and the voice models through the model catalog. The versions, sizes and SHA-256 are in the table in [model downloads](model-downloads.md#アプリ内のvoicevoxの取得adr-019).
+
+| Item | Details |
+|---|---|
+| Source | GitHub releases: `VOICEVOX/voicevox_core` 0.17.1 (2026-10-22), `VOICEVOX/onnxruntime-builder` `voicevox_onnxruntime-1.17.3` (2025-03-29, the latest stable release), `r9y9/open_jtalk` v1.11.1, `VOICEVOX/voicevox_vvm` 0.17.1 (2026-10-31). Each is more than 14 days old. Redirected from `github.com` to `release-assets.githubusercontent.com` |
+| C API of `voicevox_core` | MIT (from 0.16; the prebuilt libraries before 0.16 had other terms). Its `LICENSE` is extracted as `voicevox_core-LICENSE`. The 295 crates built into it are all under permissive licenses, none GPL, LGPL or MPL (`cargo metadata --locked` of `crates/voicevox_core_c_api`, Linux x64, read on 2026-11-29) |
+| `voicevox_onnxruntime` | "VOICEVOX ONNX Runtime 利用規約" (`TERMS.txt` in the archive, extracted as `voicevox_onnxruntime-TERMS.txt`, with `third-party-notices.html`). Use and redistribution inside an app are allowed. A credit that shows VOICEVOX was used is required. The audio follows each voice library's terms, and anyone the user licenses the audio to is held to items 3 and 4. Decompiling and reverse engineering are forbidden. The build scripts in the repository are MIT |
+| Open JTalk dictionary | BSD-3-Clause (NAIST-jdic and the MeCab copy of Open JTalk). Its `COPYING` is extracted as `open_jtalk_dic-COPYING` |
+| Voice models (VVM) | "VOICEVOX 音声モデル 利用規約" (`TERMS.txt` of the release) and each character's own terms. `TERMS.txt` of 0.16.1 to 0.17.1 has no entry for 雨晴はう; the character's own terms forbid R18 use and audio that VOICEVOX did not generate directly. The app keeps that character's speech out of the voice conversion (the catalog restriction `no_voice_conversion`) |
+| Credit | The exact credit of the chosen character below the voice choice, the terms and credits on the consent screens, the attribution in "About ASTAROT" (`AboutVrct.tsx`), and `NOTICE.md`. Near the voice choice, a hint to put the credit in the VRChat profile or a similar place (decision ★4 (a) of 2026-11-29) |
+| Not used | VOICEVOX ENGINE and the VOICEVOX editor (LGPL v3 or a separate license): no LGPL obligation arises. The CUDA build of `voicevox_onnxruntime` and NVIDIA's libraries. `DirectML.dll` is the operating system's and is not downloaded |
+| Handling | Not in the app's release packages: `voicevox_onnxruntime` and the VVMs are proprietary, and the SignPath Foundation's conditions do not allow proprietary components in a signed package. The distribution check refuses `.vvm` files and VOICEVOX CORE's libraries (`tools/distribution_policy.py`). The Microsoft Store version leaves out in-app VOICEVOX until its handling is decided |
+| Updates | When a version changes, check the size, the SHA-256 and the diff of `TERMS.txt` and of the characters' terms, then update the catalog, `NOTICE.md` and this register together (ADR-019, Decision, item 8). The characters' terms pages were read on 2026-11-29 |
 
 ---
 
@@ -1450,6 +1482,22 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - `package-lock.json`に間接の依存が147増えた。137はMITで、ほかはApache-2.0（`aria-query`、`doctrine`）、BSD-2-Clause（`esprima`、`esutils`）、BSD-3-Clause（`source-map` 0.6.1）、BlueOak-1.0.0（`glob`、`minimatch`、`minipass`、`path-scurry`、`lru-cache`）。
 - 間接の依存の`glob` 13.0.7と`minimatch` 10.2.6に、osv-scannerが中程度の勧告を2件出す。`osv-scanner.toml`に、例外として理由と見直す日を書いた。
 
+## 部品のカタログのglob 14（2026-12-01）
+
+2026-12-01に、osv.devが`glob`の13.0.5から14.0.6の前までにGHSA-qxr8-q827-836cを公開した（14.0.6で直っている）。これで、部品のカタログの間接の依存の`glob` 13.0.7が、既知の脆弱性の検査で落ちるようになった。下の依存はどれもカタログの開発の依存だけなので、配布物とNOTICEは変わらない。
+
+- `package.json`の`overrides`で、`@joshwooding/vite-plugin-react-docgen-typescript` 0.7.0の`glob`を14.0.6にした。このプラグインは`@storybook/react-vite` 10.6.7が求めるもので、プラグインは`glob` ^13を求める。glob 13には直った版がない。glob 14.0.6は2026-11-12に出ていて、2026-12-01の時点で公開から19日たっている（[開発の手引き](../development.md)）。14.0.7は2026-11-29に出た。
+- これにともない、`minimatch`が10.2.6から11.0.9（2026-11-16）に、`path-scurry`が2.0.2から3.0.0（2026-10-27）に変わり、minimatch 11の依存の`@isaacs/nonrecursive-glob-match` 1.1.0（2026-11-05）が増えた。4つともBlueOak-1.0.0で、置き換える前のglob、minimatch、path-scurryと同じ。
+- 上の節の例外2件を`osv-scanner.toml`から外した。glob 14.0.6とminimatch 11.0.9は、どちらも直っている。なお、osv.devはGHSA-3g3m-2fjr-6pw4の範囲を2026-11-25より後に狭めていて（記録の最後の更新は2026-11-30）、glob 13.0.7はもう対象でない。
+
+## cross-spawn 7.1.2（2026-12-01）
+
+2026-12-01に、osv.devが`cross-spawn`の7.1.0の前までにGHSA-ghv9-86vm-4v8m（Critical）を公開した。Windowsで、バッチファイルに渡す引数がほかのコマンドを動かせる、というもの。これで、2つのlockファイルの間接の依存の`cross-spawn` 7.0.6が、既知の脆弱性の検査で落ちるようになった。`package-lock.json`では`npm-run-all2` 9.0.4から、`site/motion/package-lock.json`では`@remotion/renderer`が求める`execa` 5.1.1から入っている。どちらも開発の依存なので、配布物とNOTICEは変わらない。
+
+- `package.json`の`overrides`で`npm-run-all2`の`cross-spawn`を7.1.2にし、`site/motion/package.json`でも`execa`の`cross-spawn`を同じく7.1.2にした。7.1.2は7.0.6と同じMITで、求める`which`、`path-key`、`shebang-command`も同じなので、ほかの依存は変わらない。
+- 7.1.2は2026-11-29に出ていて、2026-12-01の時点で公開から2日。直った版で公開から14日たったものはなく（[開発の手引き](../development.md)）、最初の7.1.0も2026-11-28に出た。この決まりの例外として取り込む。
+- 7.1.2は7.xでいちばん新しい版。2026-12-01の時点でosv.devにまだ載っていないGHSA-w3gc-668g-rf8f（7.1.1で直った）の修正と、`PATH`で見つかるバッチファイルについての7.1.1の不具合の修正も入っている。npmのパッケージのファイルは、試験を除いて、ソースの`v7.1.2`のタグと同じ。
+
 ## AppImageのlibpipewire（2026-11-25、#1205）
 
 PipeWireのないシステムでも起動するように、AppImageにPipeWireのクライアントのライブラリ`libpipewire-0.3.so.0`を入れた。起動の処理がこの写しを使うのは、ホストに自分のlibpipewireがないときだけ（[AppImageの説明](appimage.md#実行)）。ほかの配布形式は変わらない。
@@ -1490,3 +1538,19 @@ PipeWireのないシステムでも起動するように、AppImageにPipeWire�
 ## おしゃべりAIの画面のJPEG変換（#388）
 
 中核は画面をJPEGに変換するため、`image` 0.25.10（MITまたはApache-2.0）のJPEG機能を使う。`tools/rust_licenses.py` が、WindowsとLinuxの配布物用に `image` とその依存クレートのライセンス文を集める。
+
+## アプリ内のVOICEVOX（2026-11-30、ADR-019）
+
+VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/voicevox`、MIT）で動かし、ワーカーはWindowsとLinuxの配布物に入る。そのRustの依存のライセンスの文は、`tools/rust_licenses.py`がアプリのものと一緒に集める（Linuxで8クレート。どれもアプリの一覧にもある）。残りは同意を得てからだけ取得する。実行環境は実行環境の準備で`vc_runtimes/voicevox/lib/`に、声のモデルはモデルのカタログで取る。版、大きさ、SHA-256は[モデルの取得](model-downloads.md#アプリ内のvoicevoxの取得adr-019)の表にある。
+
+| 項目 | 内容 |
+|---|---|
+| 取得元 | GitHubのリリース。`VOICEVOX/voicevox_core` 0.17.1（2026-10-22）、`VOICEVOX/onnxruntime-builder`の`voicevox_onnxruntime-1.17.3`（2025-03-29、最新の正式版）、`r9y9/open_jtalk` v1.11.1、`VOICEVOX/voicevox_vvm` 0.17.1（2026-10-31）。どれも公開から14日を過ぎている。`github.com`から`release-assets.githubusercontent.com`へ転送される |
+| `voicevox_core`のC API | MIT（0.16から。0.16より前のビルド済みのライブラリは別の規約）。`LICENSE`を`voicevox_core-LICENSE`として取り出す。中に組み込まれる295クレートはどれも寛容なライセンスで、GPL、LGPL、MPLはない（`crates/voicevox_core_c_api`の`cargo metadata --locked`、Linux x64、2026-11-29に読んだ） |
+| `voicevox_onnxruntime` | 「VOICEVOX ONNX Runtime 利用規約」（アーカイブの`TERMS.txt`。`third-party-notices.html`と一緒に`voicevox_onnxruntime-TERMS.txt`として取り出す）。アプリに組み込んで使うことと再配布はできる。VOICEVOXを使ったことが分かるクレジットが要る。音声は各音声ライブラリの規約に従い、利用者が音声の利用を許諾した相手にも3と4を守らせる。逆コンパイルとリバースエンジニアリングは禁止。リポジトリのビルドの手順はMIT |
+| Open JTalkの辞書 | BSD-3-Clause（NAIST-jdicと、Open JTalkの中のMeCab）。`COPYING`を`open_jtalk_dic-COPYING`として取り出す |
+| 声のモデル（VVM） | 「VOICEVOX 音声モデル 利用規約」（リリースの`TERMS.txt`）と、人物ごとの規約。0.16.1〜0.17.1の`TERMS.txt`には雨晴はうの項目がなく、本人の規約がR18の利用と、VOICEVOXで直接生成していない音声を禁じている。アプリはこの人物の読み上げを声質変換に通さない（カタログの制限`no_voice_conversion`） |
+| クレジット | 声の選択のすぐ下に選んだ人物の正確なクレジット、取得の同意の画面に規約とクレジット、「ASTAROTについて」（`AboutVrct.tsx`）に帰属の文、`NOTICE.md`。声の選択の近くに、VRChatのプロフィールなどにクレジットを書く案内（2026-11-29の判断★4 (a)） |
+| 使わないもの | VOICEVOX ENGINEとVOICEVOXのエディター（LGPL v3か別のライセンス）。LGPLの義務は生じない。`voicevox_onnxruntime`のCUDA版とNVIDIAのライブラリ。`DirectML.dll`はOSのものを使い、取得しない |
+| 扱い | アプリの配布物には入らない。`voicevox_onnxruntime`とVVMは独自の部品で、SignPath Foundationの条件は、署名するパッケージに独自の部品を入れることを認めない。配布物の検査は`.vvm`とVOICEVOX COREのライブラリを止める（`tools/distribution_policy.py`）。Microsoft Store版は、扱いが決まるまでアプリ内のVOICEVOXを外す |
+| 更新 | 版が変わったら、大きさ、SHA-256、`TERMS.txt`と人物の規約の差分を確かめ、カタログ、`NOTICE.md`、この台帳を一緒に直す（ADR-019、Decision、項目8）。人物の規約のページは2026-11-29に読んだ |

@@ -2,25 +2,39 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import * as shapes from "./stopVoice.ts";
+import { replyOf, voiceActionNotices } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
+import { SAYS_REFUSAL } from "../errors/featureRefusal.ts";
 
 // #937: the top bar's stop answers its press, as the hexagram's switches do (#911).
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-async function setup(sendResult: unknown = true) {
-    const runtime = hooks(), sent: string[] = [];
+// answer: how the core answers the press, when the test gives it at once (errors/featureRefusal.ts);
+// without one, the press waits until the test answers it.
+async function setup(answer?: FeatureAnswer) {
+    const runtime = hooks(), sent: string[] = [], options: unknown[] = [], errors: unknown[] = [], said: [string, string][] = [];
+    const waiting: ((answer: FeatureAnswer) => void)[] = [];
     const { useStopVoice } = await loadModule<typeof import("./useStopVoice.ts")>(new URL("./useStopVoice.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return sendResult; } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, _data: unknown, given: unknown) => {
+            sent.push(endpoint);
+            options.push(given);
+            return replyOf(endpoint, answer ?? await new Promise<FeatureAnswer>(done => { waiting.push(done); }));
+        } },
         "./stopVoice.ts": shapes,
+        "./useVoice.ts": { updateError: (code: unknown) => { errors.push(code); } },
+        "./voiceActionNotice.ts": voiceActionNotices(said),
     });
-    return { stop: () => runtime.render(useStopVoice), sent };
+    // The core's answer to the oldest press still waiting.
+    const answerPress = (given: FeatureAnswer) => waiting.shift()?.(given);
+    return { stop: () => runtime.render(useStopVoice), sent, options, errors, said, answerPress };
 }
 
 test("a press waits for the answer and takes no other press, says stopped a moment, then is idle", async () => {
     const s = await setup();
     assert.equal(s.stop().stop.phase, "idle");
-    await s.stop().press();
-    assert.deepEqual([s.stop().stop.phase, s.sent], ["stopping", ["/run/stop_voice"]]);
+    void s.stop().press();
+    assert.deepEqual([s.stop().stop.phase, s.sent, s.options], ["stopping", ["/run/stop_voice"], [SAYS_REFUSAL]]);
     assert.equal(await s.stop().press(), false, "a second press while it waits is ignored");
     assert.equal(s.sent.length, 1);
     s.stop().answered();
@@ -34,20 +48,41 @@ test("a press waits for the answer and takes no other press, says stopped a mome
     assert.equal(s.stop().stop.phase, "idle");
 });
 
+test("a press while it says stopped waits for its own answer; the earlier moment does not end it", async () => {
+    const s = await setup();
+    void s.stop().press();
+    s.stop().answered();
+    assert.equal(s.stop().stop.phase, "stopped");
+    void s.stop().press();
+    assert.deepEqual([s.stop().stop, s.sent], [{ phase: "stopping", press: 2 }, ["/run/stop_voice", "/run/stop_voice"]]);
+    vi.advanceTimersByTime(shapes.STOPPED_MS);
+    assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
+    s.stop().answered();
+    assert.deepEqual(s.stop().stop, { phase: "stopped", press: 2 });
+});
+
 test("a press refused, not sent or not answered in time is idle at once", async () => {
-    const refused = await setup();
-    await refused.stop().press();
-    refused.stop().failed();
-    assert.equal(refused.stop().stop.phase, "idle");
+    // A refusal goes to the voice's page and is said where the user is (#1328).
+    const refused = await setup({ status: 409, result: { error_code: "voice_route_closed" } });
+    assert.equal(await refused.stop().press(), true, "it was sent");
+    assert.deepEqual([refused.stop().stop.phase, refused.errors, refused.said], ["idle", ["voice_route_closed"], [["/run/stop_voice", "voice_route_closed"]]]);
+    // A refusal without a code of its own gets the voice's general one.
+    const general = await setup({ status: 500, result: "Internal error" });
+    await general.stop().press();
+    assert.deepEqual([general.errors, general.said], [["voice_request_failed"], [["/run/stop_voice", "voice_request_failed"]]]);
 
     const unsent = await setup(false);
-    await unsent.stop().press();
-    assert.equal(unsent.stop().stop.phase, "idle");
+    assert.equal(await unsent.stop().press(), false);
+    assert.deepEqual([unsent.stop().stop.phase, unsent.errors, unsent.said], ["idle", [], []]);
 
     const silent = await setup();
-    await silent.stop().press();
+    void silent.stop().press();
     vi.advanceTimersByTime(shapes.STOP_ANSWER_MS);
     assert.equal(silent.stop().stop.phase, "idle");
+    // Its answer, come late, says nothing more.
+    silent.answerPress(true);
+    await vi.runAllTimersAsync();
+    assert.deepEqual([silent.stop().stop.phase, silent.errors, silent.said], ["idle", [], []]);
 });
 
 test("the stop is offered only while something it stops runs", () => {

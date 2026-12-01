@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, kitStandIns } from "../test/hookHarness.ts";
+import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime } from "../test/hookHarness.ts";
 import { localeAt, readLocale, textAt } from "../test/locales.ts";
 import * as languageNames from "../common/languageNames.ts";
@@ -9,6 +10,7 @@ import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import { RESTRICTIONS, canStart, restrictionsOf, startRequest } from "./modelRestrictions.ts";
+import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 
 // A translation entry under NLLB-200's license, as the catalog row comes from the backend.
 const nllb = { id: "nllb-200-distilled-600m-onnx-int8", target: "translation", name: "NLLB-200 distilled 600M · int8",
@@ -58,9 +60,9 @@ const loadHeading = (runtime: HookRuntime) => loadModule<typeof import("../../vi
 
 async function dialog(context: TestContext, entry: object, state: object = { jobs: {} }, open = true, usable: string[] = []) {
     const runtime = hooks(), sent: [string, unknown][] = [];
-    const downloads = { catalog: { models: [entry], catalog_version: "reviewed-catalog" }, state, hardware: {},
+    const downloads = { catalog: { models: [entry], catalog_version: "reviewed-catalog", kinds: CORE_MODEL_KINDS }, state, hardware: {},
         ensureHardware: () => {}, send: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) };
-    const { ModelDownloads } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), runtime, {
+    const { ModelDownloads } = await loadCatalogPage<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { isTauri: () => false },
         "@tauri-apps/plugin-opener": {},
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
@@ -86,7 +88,8 @@ async function dialog(context: TestContext, entry: object, state: object = { job
     });
     context.onTestFinished(() => runtime.unmount());
     const render = () => runtime.render(ModelDownloads, { targets: ["translation"], expected: { translation: {} }, usable });
-    if (open) findIn(render(), node => node.type === "button" && node.props.children === "model_downloads.review").props.onClick();
+    // The card's review is the kit's Button (#1636 ★2).
+    if (open) findIn(render(), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
     return { render, sent };
 }
 
@@ -94,7 +97,7 @@ async function dialog(context: TestContext, entry: object, state: object = { job
 // in this run, or found after a restart; the core checked its files), it is ready, and its card
 // offers no check or preparation again.
 test("a translation model on the PC that the app can use offers no check or preparation", async context => {
-    const buttonWords = (tree: unknown) => nodesIn(tree).filter(node => node.type === "button").map(node => node.props.children);
+    const buttonWords = (tree: unknown) => nodesIn(tree).filter(node => node.type === kitStandIns.Button).map(node => node.props.children);
     const words = (tree: unknown) => nodesIn(tree).flatMap(node => [node.props?.children].flat()).filter(child => typeof child === "string");
     const offersNothing = (tree: unknown) => !buttonWords(tree).some(word => word === "model_catalog.use" || word === "model_downloads.review")
         && !words(tree).includes("model_catalog.use_hint");
@@ -192,7 +195,7 @@ test("reopening the review clears an earlier acknowledgement", async context => 
     tree = s.render();
     findIn(tree, node => node.type === kitStandIns.Button && node.props.autoFocus).props.onClick();
     tree = s.render();
-    findIn(tree, node => node.type === "button" && node.props.children === "model_downloads.review").props.onClick();
+    findIn(tree, node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
     tree = s.render();
     assert.deepEqual(checkboxes(tree).map(box => box.props.checked), [false, false]);
     assert.equal(start(tree).props.disabled, true);

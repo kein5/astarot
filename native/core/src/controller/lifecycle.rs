@@ -120,6 +120,7 @@ impl Core {
         self.sync_overlay_running();
         self.start_steamvr_watch();
         self.start_adapters();
+        self.start_avatar_link();
         self.start_audio_devices();
 
         self.step("Revalidate Selected Models");

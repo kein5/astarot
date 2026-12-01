@@ -257,13 +257,11 @@ fn a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused() {
     assert_eq!(run.ui.request("/run/virtual_mic_test", Some(json!({ "output": "x", "input": "y" })))["status"], 409);
     // The route takes a resume only once the mute is confirmed, which can come after it is saved
     // (voice_route_not_ready before).
-    eventually("the mute is confirmed", || {
-        let route = run.ui.ok("/get/data/voice_route", None);
-        route["requested_muted"] == true && route["pending"] == false && route["ready"] == true
-    });
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let resumed = run.ui.ok("/run/resume_voice", None);
     assert_eq!(resumed["requested_muted"], false);
     eventually("the bus is unmuted", || run.status()["muted"] == false);
+    eventually("the resume is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "open");
     // OFF.
     let off = run.ui.ok("/run/disable_tts", None);
     assert_eq!(off["tts_enabled"], false);
@@ -382,6 +380,7 @@ fn the_mute_survives_a_restart_and_a_broken_record_fails_closed() {
     let ui = Ui::with(setup);
     let route = ui.ready()["/get/data/voice_route"].clone();
     assert_eq!((route["requested_muted"].clone(), route["ready"].clone(), route["error"].clone()), (json!(true), json!(false), json!("mute_state_unavailable")));
+    assert_eq!(route["phase"], "unavailable");
     assert_eq!(error_code(&ui.request("/run/resume_voice", None)), "voice_route_not_ready");
     ui.stop();
 }
@@ -394,16 +393,19 @@ fn the_managed_route_follows_the_os_gate_on_linux() {
     // Choosing the managed route mutes until the gate confirms, and the gate is closed.
     let saved = run.settings(json!({ "routing": "managed" }));
     assert_eq!(saved["status"], 200, "{saved}");
-    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let route = run.ui.ok("/get/data/voice_route", None);
     assert_eq!((route["managed"].clone(), route["requested_muted"].clone(), route["covers_direct"].clone()), (json!(true), json!(true), json!(false)));
     assert!(*gate.source_muted.lock().unwrap());
     run.ui.ok("/run/resume_voice", None);
     eventually("the gate opens", || !*gate.source_muted.lock().unwrap() && run.ui.ok("/get/data/voice_route", None)["observed_muted"] == false);
+    assert_eq!(run.ui.ok("/get/data/voice_route", None)["phase"], "open");
     // An unknown OS state is not success: the route mutes and waits for another resume.
     gate.fail.store(true, std::sync::atomic::Ordering::SeqCst);
     run.ui.ok("/run/mute_voice", None);
     eventually("the failure is reported", || run.ui.ok("/get/data/voice_route", None)["error"] == "managed_endpoint_missing_or_invalid");
+    // The worker keeps muting while the control fails: no resume is taken.
+    assert_eq!(run.ui.ok("/get/data/voice_route", None)["phase"], "faulted");
     assert_eq!(run.status()["muted"], true);
     gate.fail.store(false, std::sync::atomic::Ordering::SeqCst);
     // Linux direct voice goes into the managed route, never to a device; it needs the route.
@@ -428,7 +430,7 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
     let gate = voice.gate();
     gate.retires.store(true, Ordering::SeqCst);
     let run = start_with(json!({ "VOICE_SETTINGS": { "routing": "managed" } }), Platform::Linux, voice, FakeAudio::new(), false);
-    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let route = run.ui.ok("/get/data/voice_route", None);
     assert_eq!(route["notice"], "managed_route_renamed", "{route}");
     assert_eq!(route["requested_muted"], true);
@@ -447,7 +449,7 @@ fn the_renamed_virtual_microphone_is_told_until_the_notice_is_closed() {
 #[test]
 fn a_new_install_or_a_route_without_old_units_has_no_notice() {
     let run = start_with(json!({ "VOICE_SETTINGS": { "routing": "managed" } }), Platform::Linux, FakeVoice::new(), FakeAudio::new(), false);
-    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     assert!(run.ui.ok("/get/data/voice_route", None).get("notice").is_none());
     run.ui.stop();
 }
@@ -526,6 +528,43 @@ fn the_launch_starts_the_tts_server_and_the_switch_takes_it_over() {
     run.ui.stop();
 }
 
+// #1393: while ON waits for the bundled server it started, the status says how far the start has
+// come (`tts_server_stage`), and nothing once the wait ends. OFF during the wait cancels the ON,
+// which is answered as cancelled and leaves no stage behind; the next ON waits again and turns TTS
+// on once the server is ready.
+#[test]
+fn an_on_that_waits_for_its_server_says_how_far_it_has_come_and_off_cancels_it() {
+    let models = tempfile::tempdir().unwrap();
+    // `gate`: the stand-in loads until `MODEL.go` exists.
+    let model = models.path().join("tts_gate.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let model = model.canonicalize().unwrap();
+    let row = |model: &str| json!({ "model": model, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    let speech = json!({ "version": 1, "profiles": { "japanese": row(model.to_str().unwrap()), "multilingual": row(""), "asr": row("") } });
+    let saved = json!({ "SPEECH_SERVER_SETTINGS": speech, "VOICE_SETTINGS": { "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled" } });
+    let run = start_with(saved, Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+    let waits = |run: &Run| (run.status()["tts_server_starting"].clone(), run.status()["tts_server_stage"].clone());
+    assert_eq!(waits(&run), (json!(false), Value::Null));
+    let on = |run: &Run| run.ui.send("/run/enable_tts", Some(json!({ "generation": run.generation() })));
+    let mark = on(&run);
+    eventually("the wait says the model loads", || waits(&run) == (json!(true), json!("loading")));
+    run.ui.ok("/run/disable_tts", None);
+    let cancelled = run.ui.wait_from(mark, "the ON's answer", |line| line["endpoint"] == "/run/enable_tts");
+    assert_eq!((cancelled["status"].clone(), error_code(&cancelled)), (json!(409), "tts_enable_cancelled"), "{cancelled}");
+    assert_eq!(waits(&run), (json!(false), Value::Null));
+    eventually("the cancelled ON's server stops", || run.ui.ok("/get/data/speech_server_state", None)["japanese"]["state"] == "stopped");
+    let mark = on(&run);
+    eventually("the next ON waits again", || waits(&run) == (json!(true), json!("loading")));
+    let mut go = model.into_os_string();
+    go.push(".go");
+    std::fs::write(go, b"").unwrap();
+    let answer = run.ui.wait_from(mark, "the ON's answer", |line| line["endpoint"] == "/run/enable_tts");
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!((answer["result"]["tts_enabled"].clone(), answer["result"]["tts_server_stage"].clone()), (json!(true), Value::Null));
+    assert_eq!(waits(&run), (json!(false), Value::Null));
+    run.ui.stop();
+}
+
 const MONITOR: &str = "Windows WASAPI: Headphones (Realtek Audio)";
 
 /// A run whose Japanese bundled server serves `stem.gguf` (see the fixture), with `voice` saved.
@@ -580,16 +619,23 @@ fn a_voice_audition_plays_on_the_monitor_only_and_never_logs_its_sentence() {
         let answer = run.ui.request("/run/start_voice_audition", Some(bad));
         assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "voice_audition_request_invalid"), "{answer}");
     }
-    // The profile's bundled server must run: the audition never starts one.
-    let answer = run.audition();
-    assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(409), "voice_audition_server_not_ready"));
-    assert_eq!(run.ui.ok("/get/data/speech_server_state", None)["japanese"]["state"], "stopped");
-
-    run.start_japanese_server();
+    // #1398 ★2: the press starts the profile's bundled server, waits for it, reads, and stops the
+    // server again, since nothing else uses it.
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    assert_eq!(state()["japanese"]["state"], "stopped");
     let answer = run.audition();
     assert_eq!(answer["status"], 200, "{answer}");
-    assert_eq!((answer["result"]["state"].clone(), answer["result"]["profile"].clone()), (json!("playing"), json!("japanese")));
+    let result = &answer["result"];
+    assert_eq!((result["state"].clone(), result["profile"].clone(), result["stage"].clone()), (json!("playing"), json!("japanese"), json!("starting")));
     assert_eq!(run.audition_outcome(&answer["result"]["run"]), json!(["completed", null]));
+    eventually("the audition's server stops", || state()["japanese"]["state"] == "stopped");
+
+    // A server that runs already is read with as it is, and keeps running.
+    run.start_japanese_server();
+    let answer = run.audition();
+    assert_eq!((answer["status"].clone(), answer["result"]["stage"].clone()), (json!(200), json!("preparing")), "{answer}");
+    assert_eq!(run.audition_outcome(&answer["result"]["run"]), json!(["completed", null]));
+    assert_eq!(state()["japanese"]["state"], "ready");
 
     let monitor = format!("monitor:{MONITOR}");
     let played = run.voice.played();
@@ -611,6 +657,65 @@ fn a_voice_audition_plays_on_the_monitor_only_and_never_logs_its_sentence() {
     assert!(log.contains("/run/start_voice_audition"));
     assert!(!log.contains(&sentence), "the sentence reached the log");
     assert!(!log.contains("/get/data/voice_audition_state"), "a polled state was logged, or the start-up snapshot has it");
+    run.ui.stop();
+}
+
+// #1398 ★2 (decided on 2026-11-28): Settings has no start or stop of the TTS servers, and a press of
+// the audition starts its profile's server. The press holds the server it started: its own stop lets
+// it go, and the server stops. An ON while the press waits shares the server: the sample's end
+// leaves it to TTS, and OFF stops it.
+#[test]
+fn an_audition_starts_its_server_holds_it_and_shares_it_with_the_switch() {
+    let voice = json!({ "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled", "monitor": "on", "monitor_device": MONITOR });
+    // `gate`: the stand-in loads until `MODEL.go` exists.
+    let (run, _models, model) = auditioning("tts_gate", voice, FakeAudio::new());
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    let mut go = model.into_os_string();
+    go.push(".go");
+
+    // Its stop while the server loads: the server it started stops too.
+    let first = run.audition();
+    assert_eq!((first["status"].clone(), first["result"]["stage"].clone()), (json!(200), json!("starting")), "{first}");
+    eventually("the press starts the server", || state()["japanese"]["state"] == "preparing");
+    assert_eq!(run.audition_state()["stage"], "starting");
+    run.ui.ok("/run/stop_voice_audition", None);
+    assert_eq!(run.audition_outcome(&first["result"]["run"]), json!(["stopped", null]));
+    eventually("its server stops", || state()["japanese"]["state"] == "stopped");
+
+    // An ON while the next press waits takes the same server, without a second start.
+    let second = run.audition();
+    eventually("the press starts the server again", || state()["japanese"]["state"] == "preparing");
+    let generation = state()["japanese"]["generation"].clone();
+    let mark = run.ui.send("/run/enable_tts", Some(json!({ "generation": run.generation() })));
+    eventually("the ON waits for that server", || run.status()["tts_server_starting"] == true);
+    std::fs::write(&go, b"").unwrap();
+    assert_eq!(run.audition_outcome(&second["result"]["run"]), json!(["completed", null]));
+    let on = run.ui.wait_from(mark, "the ON's answer", |line| line["endpoint"] == "/run/enable_tts");
+    assert_eq!(on["status"], 200, "{on}");
+    let after = state();
+    assert_eq!((after["japanese"]["state"].clone(), after["japanese"]["generation"].clone()), (json!("ready"), generation), "the sample's end stopped the server TTS uses");
+    run.ui.ok("/run/disable_tts", None);
+    eventually("OFF stops the shared server", || state()["japanese"]["state"] == "stopped");
+    run.ui.stop();
+}
+
+// #1398 ★2: a press whose server cannot start says why, as the switch's ON does, and leaves nothing
+// running. A model that is not there is refused before anything starts.
+#[test]
+fn an_audition_whose_server_cannot_start_says_why() {
+    let voice = json!({ "output_device": OUTPUT, "monitor": "on", "monitor_device": MONITOR });
+    // `oom`: the stand-in exits at once, as speech.cpp does when the model does not fit in memory.
+    let (run, _models, _model) = auditioning("tts_oom", voice, FakeAudio::new());
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    let answer = run.audition();
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(run.audition_outcome(&answer["result"]["run"]), json!(["failed", "speech_server_out_of_memory"]));
+    assert_ne!(state()["japanese"]["state"], "ready");
+
+    let row = json!({ "model": "", "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    run.ui.ok("/set/data/speech_server_settings", Some(json!({ "version": 1, "profiles": { "japanese": row.clone(), "multilingual": row.clone(), "asr": row } })));
+    let answer = run.audition();
+    assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(409), "speech_server_model_invalid"), "{answer}");
     run.ui.stop();
 }
 
@@ -649,10 +754,7 @@ fn stop_mute_and_a_new_press_end_a_voice_audition_and_a_mute_refuses_one() {
     assert_eq!(run.audition_outcome(&fourth["result"]["run"]), json!(["stopped", null]));
     assert_eq!(error_code(&run.audition()), "voice_audition_muted");
     // The route takes a resume only once the mute is confirmed and saved (voice_route_not_ready before).
-    eventually("the mute is confirmed", || {
-        let route = run.ui.ok("/get/data/voice_route", None);
-        route["requested_muted"] == true && route["pending"] == false && route["ready"] == true
-    });
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     run.ui.ok("/run/resume_voice", None);
     eventually("the bus is unmuted", || run.status()["muted"] == false);
     assert!(run.played_on(OUTPUT) == 0, "the audition reached the speech output");
@@ -831,6 +933,72 @@ fn model_options_and_installed_engines_are_asked_without_speaking() {
     run.ui.stop();
 }
 
+/// A set-up VOICEVOX runtime for the fake platform (Windows) and the downloaded `0.vvm`, under the
+/// core's state folder; the runtime folder, where the fake worker keeps its notes.
+fn place_voicevox(state: &Path, model: bool) -> std::path::PathBuf {
+    use astarot_voice_conversion::runtime::{version_of, voicevox_runtime, Target};
+    let runtime = voicevox_runtime(Target::Windows);
+    let folder = state.join("vc_runtimes").join("voicevox");
+    std::fs::create_dir_all(folder.join("lib")).unwrap();
+    for (_, name) in runtime.libraries.iter().flat_map(|library| &library.members) {
+        std::fs::write(folder.join("lib").join(name), b"library").unwrap();
+    }
+    std::fs::write(folder.join("receipt.json"), json!({ "version": version_of(&runtime), "id": runtime.id }).to_string()).unwrap();
+    if model {
+        let pack = astarot_model_catalog::voicevox::find_pack("voicevox-vvm-0").unwrap();
+        let models = state.join("downloaded_models").join(pack.model.id).join(pack.model.revision);
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::write(models.join("0.vvm"), b"vvm").unwrap();
+    }
+    folder
+}
+
+#[test]
+fn in_app_voicevox_reads_japanese_after_measuring_apart() {
+    let run = start(json!({}), Platform::Windows);
+    let voices = || run.ui.ok("/get/data/tts_engine_voices", Some(json!({ "engine": "voicevox_core", "url": "", "request_id": "v-1" })));
+    // Nothing set up: the answer says what is missing, and nothing is started.
+    let answer = voices();
+    assert_eq!((answer["connected"].clone(), answer["error_code"].clone(), answer["voices"].clone()), (json!(false), json!("voicevox_runtime_missing"), json!([])));
+    assert_eq!(answer["voicevox"]["state"], "stopped");
+    let runtime = place_voicevox(&run.ui.dir, false);
+    assert_eq!(voices()["error_code"], "voicevox_model_missing");
+    place_voicevox(&run.ui.dir, true);
+    let answer = voices();
+    assert_eq!((answer["connected"].clone(), answer["version"].clone(), answer["voices"].as_array().unwrap().len()), (json!(true), json!("0.17.1"), 10));
+
+    run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core" }));
+    assert_eq!(error_code(&run.enable()), "tts_engine_voice_unset");
+    run.settings(json!({ "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
+    // ON measures parts in a process of its own, then starts the worker that reads in parts: the
+    // GPU route, the default on Windows.
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    let state = voices()["voicevox"].clone();
+    assert_eq!((state["state"].as_str(), state["synthesis"].as_str(), state["gpu"].as_bool()), (Some("ready"), Some("parts"), Some(true)));
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "こんにちは" })));
+    eventually("the speech is played", || run.voice.played().iter().any(|p| p.device == OUTPUT && p.closed && !p.bytes.is_empty()));
+    let played = run.voice.played().into_iter().find(|p| p.device == OUTPUT).unwrap();
+    assert_eq!((played.rate, played.channels), (24000, 1));
+    assert!(played.bytes.len() < 5 * 28 * 256 * 2 + 9 * 256 * 2, "the near-silence before the voice was dropped");
+    eventually("the bus counts it", || run.status()["completed"] == 1);
+    assert_eq!(std::fs::read_to_string(runtime.join("asked")).unwrap().lines().collect::<Vec<_>>(), ["parts 3"], "one request, never the text");
+    assert!(!run.process_log().contains("こんにちは"));
+    // OFF ends the worker.
+    run.ui.ok("/run/disable_tts", None);
+    assert_eq!(voices()["voicevox"]["state"], "stopped");
+
+    // Parts too slow for playback: whole sentences, decided by the measurement alone.
+    std::fs::write(runtime.join("speed"), "0.7").unwrap();
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    assert_eq!(voices()["voicevox"]["synthesis"], "whole");
+    run.ui.ok("/run/disable_tts", None);
+    // A measurement that fails says why, and TTS stays off.
+    std::fs::write(runtime.join("fail"), "voicevox_gpu_unavailable").unwrap();
+    assert_eq!(error_code(&run.enable()), "voicevox_gpu_unavailable");
+    assert_eq!(run.status()["tts_enabled"], false);
+    run.ui.stop();
+}
+
 #[test]
 fn the_output_list_comes_from_the_audio_devices() {
     let audio = FakeAudio::new();
@@ -844,12 +1012,12 @@ fn the_output_list_comes_from_the_audio_devices() {
 }
 
 
-/// Waits until the route has confirmed what it was last asked (`ready`, nothing `pending`): a
-/// resume is refused before that (`voice_route_not_ready`).
+/// Waits until the route has confirmed what it was last asked (`phase` muted or open): a resume
+/// is refused before that (`voice_route_not_ready`).
 fn route_settled(run: &Run) {
     eventually("the route confirms", || {
-        let route = run.ui.ok("/get/data/voice_route", None);
-        route["ready"] == true && route["pending"] == false
+        let phase = run.ui.ok("/get/data/voice_route", None)["phase"].clone();
+        phase == "muted" || phase == "open"
     });
 }
 
@@ -978,7 +1146,7 @@ fn a_linux_conversion_goes_into_the_managed_vc_input_and_leaves_mute_to_its_gate
     let gate = voice.gate();
     let run = start_with(json!({}), Platform::Linux, voice, FakeAudio::new(), false);
     assert_eq!(run.settings(json!({ "routing": "managed", "monitor": "off" }))["status"], 200);
-    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["ready"] == true);
+    eventually("the managed route is ready", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
     let mic = source("Mic").id.to_json();
     let (_files, options) = rvc_files("convert");
     let started = start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }));
@@ -1999,6 +2167,56 @@ fn assert_realtime_mic_original(translation_on: bool, chat_mode: &str) {
     run.ui.stop();
 }
 
+/// A process that waits about 10 seconds, started the way the app starts its helpers. A child
+/// process on Windows takes every handle of ours that can be inherited.
+fn waiting_child() -> std::process::Child {
+    let mut command = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "11", "127.0.0.1"]);
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("10");
+        sleep
+    };
+    use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
+// #1663: a speech the fake server cuts off as a crashed server does ends its connection, although
+// a child process started while the speech was being sent still runs. The tests here start child
+// processes (the RVC worker's stand-in, `fake-speech-core`) while the fake servers answer, and on
+// Windows a child takes every handle that can be inherited. The server used to read each request
+// through a second handle made by `try_clone`, and such a copy can be inherited
+// (rust-lang/rust#70719): the connection would then stay open in the child after the server had
+// dropped it, and the client would wait for its read timeout.
+#[test]
+fn a_child_process_started_during_speech_does_not_keep_a_cut_connection_open() {
+    use std::io::{ErrorKind, Read, Write};
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    let address = server.url.trim_start_matches("http://").to_owned();
+    let mut client = std::net::TcpStream::connect(&address).unwrap();
+    let body = br#"{"input":"cut"}"#;
+    write!(client, "POST /v1/audio/speech HTTP/1.1\r\nHost: {address}\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+    client.write_all(body).unwrap();
+    // The head has come: the server is sending the speech.
+    let mut head = [0u8; 512];
+    assert!(client.read(&mut head).unwrap() > 0);
+    let mut child = waiting_child();
+    server.kill();
+    let cut = std::time::Instant::now();
+    client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // The rest until the connection ends: a close, or a reset, both end it.
+    let end = client.read_to_end(&mut Vec::new()).map(|_| ()).map_err(|error| error.kind());
+    let waited = cut.elapsed();
+    let child_running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(!matches!(end, Err(ErrorKind::WouldBlock | ErrorKind::TimedOut)), "the connection did not end after {waited:?}");
+    assert!(child_running, "the child exited before the connection ended, so nothing was checked");
+}
+
 #[cfg(windows)]
 #[test]
 fn realtime_recognition_refuses_the_cable_the_voice_plays_into() {
@@ -2007,5 +2225,50 @@ fn realtime_recognition_refuses_the_cable_the_voice_plays_into() {
     assert_eq!(saved["status"], 200, "{saved}");
     let answer = run.ui.request("/run/start_realtime_asr", Some(json!({ "source": "mic" })));
     assert_eq!((answer["status"].clone(), answer["result"]["error_code"].clone()), (json!(400), json!("realtime_endpoint_feedback")));
+    run.ui.stop();
+}
+
+#[test]
+fn the_avatar_hears_speech_while_it_is_heard() {
+    // #382: while text to speech is heard, the avatar's `speaking` is on; it goes back once the
+    // speech ends.
+    let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
+    vrchat.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let port = vrchat.local_addr().unwrap().port();
+    let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "OSC_PORT": port, "EXPERIMENTAL_FEATURES": { "avatar_parameters": true }, "AVATAR_PARAMETERS": { "names": { "translating": "", "rvc": "" } } });
+    let run = start(saved, Platform::Windows);
+    let server = FakeTts::speechcpp(8.0);
+    speaking(&run, &server);
+    let heard = Arc::new(Mutex::new(Vec::<(String, astarot_adapters::osc::OscArg)>::new()));
+    let listening = Arc::new(AtomicBool::new(true));
+    let reader = {
+        let (heard, listening) = (Arc::clone(&heard), Arc::clone(&listening));
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 2048];
+            while listening.load(Ordering::SeqCst) {
+                let Ok((size, _)) = vrchat.recv_from(&mut buffer) else { continue };
+                for message in astarot_adapters::osc::decode_packet(&buffer[..size]).unwrap() {
+                    if let Some(name) = message.address.strip_prefix("/avatar/parameters/") {
+                        heard.lock().unwrap().push((name.to_string(), message.args[0].clone()));
+                    }
+                }
+            }
+        })
+    };
+    use astarot_adapters::osc::OscArg;
+    let seen = |name: &str, value: OscArg| heard.lock().unwrap().iter().any(|(n, v)| n == name && *v == value);
+    eventually("the avatar starts quiet", || seen("ASTAROT/Speaking", OscArg::Bool(false)));
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "やった😊" })));
+    eventually("the avatar hears the speech", || seen("ASTAROT/Speaking", OscArg::Bool(true)));
+    eventually("the bus counts it", || run.status()["completed"] == 1);
+    eventually("the avatar is quiet again", || {
+        let heard = heard.lock().unwrap();
+        let last = |name: &str| heard.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        last("ASTAROT/Speaking") == Some(OscArg::Bool(false))
+    });
+    assert!(!heard.lock().unwrap().iter().any(|(name, _)| name != "ASTAROT/Speaking"), "only the parameters named are sent");
+    listening.store(false, Ordering::SeqCst);
+    reader.join().unwrap();
+    assert!(!run.process_log().contains("やった"), "the text reached the log");
     run.ui.stop();
 }

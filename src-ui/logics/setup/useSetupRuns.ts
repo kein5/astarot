@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { nextAction } from "./firstRunSetup.ts";
 import type { RunView, SetupStep } from "./firstRunSetup.ts";
-import { translationNext } from "./translationSetup.ts";
-import { ACTIVE, failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns, UNDER_WAY } from "./setupRuns.ts";
+import { offerNext } from "./translationSetup.ts";
+import { ACTIVE, failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns, stoppedBeforeStart, UNDER_WAY } from "./setupRuns.ts";
 import type { ModelRun, SetupRun, SetupWork } from "./setupRuns.ts";
 import { startRequest } from "../voice/modelRestrictions.ts";
 import { weightRequest } from "../configs/ctranslate2License.ts";
@@ -25,8 +25,7 @@ export const useSetupRuns = () => {
     // The runs go one after another, as the downloads do (runToStart).
     useEffect(() => {
         const next = runToStart({ recognition: run, translation: translationRun, speech: speechRun });
-        if (next === "recognition") setRun(promoted);
-        else if (next === "translation") setTranslationRun(promoted);
+        if (next === "translation") setTranslationRun(promoted);
         else if (next === "speech") setSpeechRun(promoted);
     }, [run?.phase, translationRun?.phase, speechRun?.phase]);
 
@@ -50,24 +49,30 @@ export const useSetupRuns = () => {
         else if (speechRun?.phase === "failed") setSpeechRun(retried);
     };
     // A download under way is cancelled, and its run ends with it; without one, the run stops at once.
-    const stopRecognition = (downloads: Downloads, view: RunView) => {
-        if (!run) return;
-        const step = run.plan.find((item): item is ModelStep => item.kind === "model" && ACTIVE.includes(downloads.state.jobs[item.entry.id]?.phase));
+    const stopRecognition = (recognition: SetupRun, downloads: Downloads, view: RunView) => {
+        const step = recognition.plan.find((item): item is ModelStep => item.kind === "model" && ACTIVE.includes(downloads.state.jobs[item.entry.id]?.phase));
         const job = step && downloads.state.jobs[step.entry.id];
-        if (step && job && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: step.entry.id, job_id: job.job_id });
+        if (step && job && job.phase !== "cancelling") void downloads.send("/run/cancel_model_download", { id: step.entry.id, job_id: job.job_id });
         else setRun(previous => failedAt(previous, view, "stopped"));
     };
     const stopModel = (downloads: Downloads, item: ModelRun, set: Dispatch<SetStateAction<ModelRun | null>>) => {
         const entry = item.offer.entry;
         const job = entry ? downloads.state.jobs[entry.id] : undefined;
-        if (entry && job && ACTIVE.includes(job.phase) && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: entry.id, job_id: job.job_id });
+        if (entry && job && ACTIVE.includes(job.phase) && job.phase !== "cancelling") void downloads.send("/run/cancel_model_download", { id: entry.id, job_id: job.job_id });
         else set(previous => previous && { ...previous, phase: "failed", failure: "stopped" });
     };
-    // Stop holds the runs still queued: "Try again" continues with them.
+    // Stop holds the runs still queued: "Try again" continues with them. Pressed after one run ended
+    // and before the effect above starts the next, it finds none running: it holds the one that
+    // effect would start, which then starts nothing (#1676).
     const stop = (downloads: Downloads, view: RunView) => {
-        if (run?.phase === "running") stopRecognition(downloads, view);
+        if (run?.phase === "running") stopRecognition(run, downloads, view);
         else if (translationRun?.phase === "running") stopModel(downloads, translationRun, setTranslationRun);
         else if (speechRun?.phase === "running") stopModel(downloads, speechRun, setSpeechRun);
+        else {
+            const next = runToStart({ recognition: run, translation: translationRun, speech: speechRun });
+            if (next === "translation") setTranslationRun(stoppedBeforeStart);
+            else if (next === "speech") setSpeechRun(stoppedBeforeStart);
+        }
     };
     return { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun, underWay, failed, running, begin, retry, stop };
 };
@@ -99,36 +104,41 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
     // A refused request (consent, catalog changed, busy, a server running) stops the run with its reason.
     const downloadError = useRunError(run?.id, running, downloads.error);
     const realtimeError = useRunError(run?.id, running && run.sentServer, realtime.error);
+    // The bundled server's request waits for the realtime settings: their arrival runs the effect
+    // again, so a run that reached the server step first sends it then (#1648).
+    const hasSettings = realtime.settings !== null;
     useEffect(() => {
         if (!running) { sent.current.clear(); return; }
         const failAt = (code: string) => setRun(previous => failedAt(previous, view, code));
         if (downloadError) return failAt(downloadError);
         if (realtimeError) return failAt(realtimeError);
         if (!action || action.kind === "wait") return;
-        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
+        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done", failure: null }); return; }
         if (action.kind === "failed") {
             setRun(previous => previous && { ...previous, phase: "failed", failure: { step: action.step, code: action.code } });
             return;
         }
+        /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
+           with the same key; the app runs it once per key. */
         if (sent.current.has(key)) return;
         sent.current.add(key);
         if (action.kind === "start") {
             setRun(previous => previous && { ...previous, started: { ...previous.started, [action.entry.id]: view.jobs[action.entry.id]?.job_id ?? null } });
             // A model on the PC is checked, not downloaded: no consent is asked for it (#1263, #1308 S-6).
-            if (action.onPc) downloads.send("/run/check_model_download", { id: action.entry.id, catalog_version: run.version });
-            else downloads.send("/run/start_model_download", { id: action.entry.id, consent: true, catalog_version: run.version });
+            if (action.onPc) void downloads.send("/run/check_model_download", { id: action.entry.id, catalog_version: run.version });
+            else void downloads.send("/run/start_model_download", { id: action.entry.id, consent: true, catalog_version: run.version });
         } else if (action.kind === "apply") {
             setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });
-            downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected: action.expected,
+            void downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected: action.expected,
                 ...(action.source && { source: action.source }) });
         } else if (action.kind === "server") {
             if (!realtime.settings) { sent.current.delete(key); return; }
             setRun(previous => previous && { ...previous, sentServer: true });
-            realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
-        } else if (action.kind === "engine") {
-            Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
+            void realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
+        } else {
+            void Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
         }
-    }, [running, key, downloadError, realtimeError]);
+    }, [running, key, downloadError, realtimeError, hasSettings]);
 };
 
 // Sends a one-model run's next request, once each, and records how it ends (#936, #955).
@@ -152,16 +162,18 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
     const running = run?.phase === "running";
     const entry = run?.offer.entry ?? null;
     const job = entry ? downloads.state.jobs[entry.id] : undefined;
-    const action = running ? translationNext({ job, started: run.started, applied: run.applied, ready, modelReady,
-        switches: run.offer.switches, switched: run.switched }) : null;
+    const action = running ? offerNext(run.offer, { job, started: run.started, applied: run.applied, ready, modelReady,
+        switched: run.switched }) : null;
     const key = action && run && JSON.stringify([run.id, action.kind, "jobId" in action ? action.jobId : null]);
     const downloadError = useRunError(run?.id, running, downloads.error);
     useEffect(() => {
         if (!running || !run) { sent.current.clear(); return; }
         if (downloadError) { setRun(previous => previous && { ...previous, phase: "failed", failure: downloadError }); return; }
         if (!action || action.kind === "wait") return;
-        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done" }); return; }
+        if (action.kind === "done") { setRun(previous => previous && { ...previous, phase: "done", failure: null }); return; }
         if (action.kind === "failed") { setRun(previous => previous && { ...previous, phase: "failed", failure: action.code }); return; }
+        /* v8 ignore next -- only React's StrictMode, in development, runs this effect a second time
+           with the same key; the app runs it once per key. */
         if (sent.current.has(key)) return;
         sent.current.add(key);
         if (action.kind === "switch") {
@@ -169,18 +181,16 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
             // As the recognition's section selects its engine: the model is on the PC, so the choice can change.
             setRun(previous => previous && { ...previous, switched: true });
             const accepted = run.offer.restrictions.length > 0 && run.offer.restrictions.every(kind => run.acknowledged.includes(kind));
-            Promise.resolve(select(weightRequest(run.offer.weight, accepted))).then(result => {
+            void Promise.resolve(select(weightRequest(run.offer.weight, accepted))).then(result => {
                 if (result === false) setRun(previous => previous && { ...previous, phase: "failed", failure: "backend_unavailable" });
             });
-        } else if (!entry) {
-            return;
         } else if (action.kind === "start") {
             setRun(previous => previous && { ...previous, started: job?.job_id ?? null });
-            downloads.send("/run/start_model_download", startRequest({ id: entry.id, catalog_version: String(run.version ?? ""),
-                restrictions: entry.restrictions }, run.acknowledged));
+            void downloads.send("/run/start_model_download", startRequest({ id: action.entry.id, catalog_version: run.version ?? "",
+                restrictions: action.entry.restrictions }, run.acknowledged));
         } else {
             setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });
-            downloads.send("/run/apply_model_download", { id: entry.id, job_id: action.jobId, expected });
+            void downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected });
         }
     }, [running, key, downloadError]);
 };

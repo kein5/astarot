@@ -10,11 +10,11 @@ import { DEFAULT_TRANSLATION_WEIGHT } from "../setup/translationSetup.ts";
 
 const asr = (id: string, recommended: string[], detects: boolean, extra: object = {}) => ({ id, target: "asr", name: `${id} · Q8_0`, total_bytes: 1,
     profile: { summary: id, languages: ["ja", "en", "ko"], recommended_for: recommended, memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" },
-    speech: { name: id, label: id, type: "q8_0", default: true, detects }, ...extra });
+    speech: { name: id, label: id, type: "q8_0", default: true, languages: detects ? ["ja", "en", "ko"] : ["ja"], detects }, ...extra });
 const voice = (id: string, target: string, recommended: string[]) => ({ id, target, name: `${id} · F16`, total_bytes: 1,
     profile: { summary: id, languages: [], recommended_for: recommended, memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" } });
 const catalog = { catalog_version: "v1", models: [
-    asr("reazon", ["ja"], false), asr("qwen", ["en", "ko"], true), asr("qwen-q4", [], true, { speech: { name: "qwen", label: "qwen", type: "q4_k", default: false, detects: true } }),
+    asr("reazon", ["ja"], false), asr("qwen", ["en", "ko"], true), asr("qwen-q4", [], true, { speech: { name: "qwen", label: "qwen", type: "q4_k", default: false, languages: ["ja", "en", "ko"], detects: true } }),
     voice("irodori", "japanese", ["ja"]), voice("qwen-tts", "multilingual", ["en", "de"]),
     { id: "m2m100-418m-onnx-int8", target: "translation", name: "M2M100 418M · int8", total_bytes: 1 },
 ] };

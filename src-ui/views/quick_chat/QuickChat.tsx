@@ -8,7 +8,7 @@ import { startupTheme } from '../../logics/theme/startupTheme.ts';
 import { on, useTauriListeners } from '../../logics/common/useTauriListener.ts';
 import { useLatestAsync } from '../../logics/common/useLatestAsync.ts';
 import * as styles from './QuickChat.css.ts';
-import { Button, Textarea } from '../kit/index.ts';
+import { Button, Textarea } from 'astarot-segal';
 
 // The bridge to the main window. A host without a resizable window leaves out growBy.
 export type QuickChatBridge = Omit<typeof quickChatBridge, 'growBy'> & Partial<Pick<typeof quickChatBridge, 'growBy'>>;
@@ -37,14 +37,24 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
         applyThemeTokens(document.documentElement.style, themeTokens(themeSetting(JSON.parse(savedTheme))));
     }, [savedTheme]);
     // The warning gets room below the field: grow the window by its height and
-    // shrink back when it goes, so the field itself never gets smaller.
+    // shrink back when it goes, so the field itself never gets smaller. grown counts a resize only
+    // once it succeeds (#1648): after a failed one, the warning going away asks for nothing. One
+    // resize at a time; when it ends, the next starts from what the window has grown by.
+    const wanted = useRef(0), resizing = useRef(false);
+    const resize = (growBy: NonNullable<QuickChatBridge['growBy']>) => {
+        const height = wanted.current, delta = height - grown.current;
+        if (!delta || resizing.current) return;
+        resizing.current = true;
+        growBy(delta).then(() => { grown.current = height; resizing.current = false; resize(growBy); },
+            error => { resizing.current = false; console.warn('Quick chat window could not be resized', error); });
+    };
     useLayoutEffect(() => {
         const height = isOverflowing && warning.current && container.current
-            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap || '0') : 0;
+            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap) : 0;
         const delta = height - grown.current;
+        wanted.current = height;
         if (!delta || !bridge.growBy) return;
-        grown.current = height;
-        bridge.growBy(delta).catch(error => console.warn('Quick chat window could not be resized', error));
+        resize(bridge.growBy);
     }, [isOverflowing, bridge, context.ui_scaling, context.font_family]);
     // Of context reads that cross, the newest has the last word. A focus asked for by any of them
     // waits for the newest one's answer.
@@ -97,7 +107,7 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={event => {
                 if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === 'Enter' && !event.shiftKey && context.enter_to_send) { event.preventDefault(); if (!event.repeat) submit(); }
+                if (event.key === 'Enter' && !event.shiftKey && context.enter_to_send) { event.preventDefault(); if (!event.repeat) void submit(); }
             }} />
         {isOverflowing && <p ref={warning} id={lengthWarningId} className={styles.length_warning}>
             <span role="status">{t('studio.chatbox_too_long', { max: CHATBOX_MAX_LENGTH })}</span>

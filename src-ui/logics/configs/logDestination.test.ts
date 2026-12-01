@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
+import i18next from "i18next";
 import { findIn, hooks, kitStandIns, loadModule, nodesIn } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import { createInitializationValidators } from "../common/initializationFields.ts";
 import {
     isAbsolutePath,
     LOG_DIRECTORY_ERROR_CODES,
-    logDirectoryErrorKey,
     normalizeLogDirectoryState,
     validateLogDirectoryInput,
 } from "./logDestination.ts";
 import type { PickFolderResult } from "./logDestination.ts";
 import * as fieldChecks from "./fieldChecks.ts";
+import { resolveErrorText } from "../errors/errorText.ts";
+import type { TranslateKeys } from "../errors/errorText.ts";
 
 test("isAbsolutePath recognizes Unix, Windows drive, and UNC paths and rejects relative paths", () => {
     for (const valid of ["/tmp/logs", "/", "C:\\Users\\user\\logs", "D:/logs", "\\\\server\\share\\logs"]) {
@@ -29,16 +31,23 @@ test("validateLogDirectoryInput trims valid absolute paths and rejects empty or 
     assert.deepEqual(validateLogDirectoryInput("relative/logs"), { ok: false, error_code: "log_directory_not_absolute" });
 });
 
-test("every log directory error code has non-empty English and Japanese inline validation messages", () => {
+test("every log directory error code has non-empty English and Japanese inline validation messages", async () => {
+    const errors = "config_page.others.auto_export_message_logs.errors";
     for (const lang of ["en", "ja"] as const) {
         const strings = readLocale(lang);
+        const i18n = i18next.createInstance();
+        await i18n.init({ lng: lang, fallbackLng: false, resources: { [lang]: { translation: strings } } });
+        const t: TranslateKeys = (keys, params) => i18n.t(keys, params);
         for (const code of LOG_DIRECTORY_ERROR_CODES) {
-            const text = localeAt(strings, logDirectoryErrorKey(code));
-            assert.equal(typeof text, "string", `${lang}: ${code}`);
-            assert.ok(String(text).trim().length > 10, `${lang}: ${code} should state both problem and remedy`);
+            const text = resolveErrorText(t, code, "log_directory");
+            assert.equal(text, localeAt(strings, `${errors}.${code}`), `${lang}: ${code}`);
+            assert.ok(text.trim().length > 10, `${lang}: ${code} should state both problem and remedy`);
+        }
+        // A code the list does not have, no code, or text that is not one is said as an invalid path.
+        for (const code of ["unexpected_code", undefined, "C:/not a code"]) {
+            assert.equal(resolveErrorText(t, code, "log_directory"), localeAt(strings, `${errors}.log_directory_invalid`), `${lang}: ${code}`);
         }
     }
-    assert.equal(logDirectoryErrorKey("unexpected_code"), "config_page.others.auto_export_message_logs.errors.log_directory_invalid");
 });
 
 test("normalizeLogDirectoryState and initializationFields accept path_logs with null or string error_code", () => {
@@ -71,8 +80,16 @@ async function mountDestinationRows(options: {
     const sent: unknown[] = [];
     const opened: string[] = [];
     const fieldHookCalls: unknown[] = [];
+    // Where the folder picker was asked to start, and its title.
+    const pickerCalls: unknown[][] = [];
     let currentLogs = { state: options.logsState ?? "ok", data: options.pathLogs ?? { path: "/state/logs", error_code: null } };
     const currentConfig = { state: "ok", data: options.pathConfig ?? "/state/config.json" };
+    // The folder in effect a refusal carried, as the row applies it (#1096, #1118, #1328).
+    const applied: unknown[] = [];
+    const updateFromBackendPathLogs = (value: { path: string; error_code: string | null }) => {
+        applied.push(value);
+        currentLogs = { state: "ok", data: value };
+    };
     const setPathLogs = async (value: unknown) => {
         sent.push(value);
         if (options.setPathLogs) {
@@ -105,7 +122,7 @@ async function mountDestinationRows(options: {
                 useNotificationStatus: () => ({ showNotification_Success() {} }),
             },
             "@logics_configs": {
-                useAdvancedSettings: () => ({ currentPathLogs: currentLogs, setPathLogs, currentPathConfig: currentConfig }),
+                useAdvancedSettings: () => ({ currentPathLogs: currentLogs, setPathLogs, updateFromBackendPathLogs, currentPathConfig: currentConfig }),
                 useOthers: () => ({}),
                 useSaveButtonLogic: (arg: unknown) => {
                     fieldHookCalls.push(arg);
@@ -115,10 +132,14 @@ async function mountDestinationRows(options: {
             "../../../../../../logics/configs/networkPortInput": { parsePortInput: () => null, PORT_INPUT_LIMITS: {} },
             "../../../../../../logics/configs/rvcBlockChoices": { rvcBlockChoiceId: () => "0", rvcBlockChoices: () => ({}) },
             "../../../../../../logics/configs/obsBrowserSourceUrl": { buildObsBrowserSourceUrl: () => ({ url: "", shown: "" }), buildWebsocketUrl: () => ({ url: "", shown: "" }) },
+            // i18next's t says the first key of a list it has; here the locale has every key.
+            "@useI18n": { useI18n: () => ({ t: (keys: string | string[]) => typeof keys === "string" ? keys : keys[0] }) },
             "../../../../../../logics/configs/logDestination": {
-                logDirectoryErrorKey,
-                validateLogDirectoryInput,
-                pickLogDirectory: async () => options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null },
+                validateLogDirectoryInput, normalizeLogDirectoryState,
+                pickLogDirectory: async (...args: unknown[]) => {
+                    pickerCalls.push(args);
+                    return options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null };
+                },
             },
             "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: () => ({}) },
             "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
@@ -142,8 +163,10 @@ async function mountDestinationRows(options: {
     );
     return {
         sent,
+        applied,
         opened,
         fieldHookCalls,
+        pickerCalls,
         renderLog: () => runtime.render(module.LogDestinationContainer),
         renderConfig: () => runtime.render(module.OpenConfigFolderContainer),
     };
@@ -153,7 +176,8 @@ test("OpenConfigFolderContainer shows the read-only config path and keeps the op
     const env = await mountDestinationRows({ pathConfig: "/home/tester/.config/astarot/config.json" });
     const tree = env.renderConfig();
     assert.equal(tree.type, "action-row");
-    assert.equal(tree.props.desc, "/home/tester/.config/astarot/config.json");
+    // Shown as a path: backslashes stay backslashes, and it breaks only after a separator (#1535).
+    assert.deepEqual([tree.props.desc.type, tree.props.desc.props.path], ["path-text", "/home/tester/.config/astarot/config.json"]);
     assert.equal(tree.props.keep_desc, true);
     tree.props.onclickFunction();
     assert.deepEqual(env.opened, ["config"]);
@@ -172,6 +196,8 @@ test("LogDestinationContainer auto-saves valid paths, blocks invalid syntax clie
     let tree = env.renderLog();
     assert.equal(env.fieldHookCalls.length, 0, "the row saves by itself, not through the field hook (#1111)");
     assert.equal(findIn(tree, node => node.type === "entry-input").props.ui_variable, "/state/logs");
+    // The folder is typed in the monospace face, whose backslash is a backslash (#1535).
+    assert.equal(findIn(tree, node => node.type === "entry-input").props.mono, true);
 
     // Relative path: blocked client-side without sending /set/data/path_logs.
     findIn(tree, node => node.type === "entry-input").props.onChange({ target: { value: "relative/logs" } });
@@ -197,6 +223,8 @@ test("LogDestinationContainer auto-saves valid paths, blocks invalid syntax clie
     assert.deepEqual(env.sent, ["/missing/dir"]);
     assert.equal(findIn(tree, node => node.props?.role === "alert").props.children, "config_page.others.auto_export_message_logs.errors.log_directory_missing");
     assert.equal(findIn(tree, node => node.type === "entry-input").props.ui_variable, "/missing/dir");
+    // The row applies the folder in effect the refusal carries, as a read of it would (#1328).
+    assert.deepEqual(env.applied, [{ path: "/state/logs", error_code: "log_directory_missing" }]);
 
     // Reset button sends null and clears the error.
     const buttons = nodesIn(tree).filter(node => node.type === kitStandIns.Button);
@@ -383,6 +411,33 @@ test("LogDestinationContainer waits while the setting or the picker is busy, and
     assert.equal(input().props.ui_variable, "/picked");
 });
 
+// #1676: a save that got no answer (not sent, its wait ran out or the core stopped: the setter gives
+// false) is not the core refusing the folder. The row says it as every field does, and the path
+// stays to be sent again.
+test("LogDestinationContainer says a save that got no answer as not saved, not as an invalid folder", async () => {
+    const env = await mountDestinationRows({ setPathLogs: async () => false });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    input().props.onChange({ target: { value: "/unanswered" } });
+    await input().props.onEnterPressed();
+    assert.deepEqual([alerts(), input().props.ui_variable, input().props.readOnly], [["config_page.auto_save.save_failed"], "/unanswered", false]);
+});
+
+// #1676: Escape while the folder's save waits puts nothing back, as in every field: the save goes
+// on, and its refusal is said under the row.
+test("LogDestinationContainer keeps a waiting save on Escape and says how it ended", async () => {
+    const answers: ((value: unknown) => void)[] = [];
+    const env = await mountDestinationRows({ setPathLogs: () => new Promise(resolve => answers.push(resolve)) });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    input().props.onChange({ target: { value: "/waiting" } });
+    const saving = input().props.onEnterPressed();
+    input().props.onKeyDown({ key: "Escape" });
+    assert.deepEqual([input().props.ui_variable, input().props.readOnly], ["/waiting", true]);
+    answers[0]({ status: 400, result: { error_code: "log_directory_missing" } }); await saving;
+    assert.deepEqual([alerts(), input().props.ui_variable], [["config_page.others.auto_export_message_logs.errors.log_directory_missing"], "/waiting"]);
+});
+
 test("LogDestinationContainer takes no edit while the setting itself is being saved", async () => {
     const env = await mountDestinationRows({ pathLogs: { path: "/state/logs", error_code: null }, logsState: "pending" });
     const input = findIn(env.renderLog(), node => node.type === "entry-input");
@@ -392,4 +447,66 @@ test("LogDestinationContainer takes no edit while the setting itself is being sa
     assert.ok(reset);
     await reset.props.onClick();
     assert.deepEqual(env.sent, [], "neither Enter nor the reset sends while the setting is being saved");
+    // Nor does the folder picker open: its button waits too.
+    const choose = nodesIn(env.renderLog()).find(node => node.type === kitStandIns.Button && node.props.children === "config_page.others.auto_export_message_logs.choose_folder");
+    assert.ok(choose);
+    assert.equal(choose.props.disabled, true);
+    await choose.props.onClick();
+    assert.deepEqual(env.pickerCalls, [], "the picker does not open while the setting is being saved");
+});
+
+test("LogDestinationContainer opens one folder picker at a time, at the saved folder", async () => {
+    const picks: ((value: PickFolderResult) => void)[] = [];
+    const env = await mountDestinationRows({ pick: () => new Promise(resolve => picks.push(resolve)) });
+    const choose = () => {
+        const found = nodesIn(env.renderLog()).find(node => node.type === kitStandIns.Button && node.props.children === "config_page.others.auto_export_message_logs.choose_folder");
+        assert.ok(found);
+        return found;
+    };
+    const opening = choose().props.onClick();
+    assert.deepEqual(env.pickerCalls, [["/state/logs", "config_page.others.auto_export_message_logs.choose_folder"]], "it starts at the saved folder, titled as its button");
+    // While it is open the button waits, and another press opens no second picker.
+    assert.equal(choose().props.disabled, true);
+    await choose().props.onClick();
+    assert.equal(env.pickerCalls.length, 1);
+    picks[0]({ ok: true, path: null }); await opening;
+    assert.deepEqual([env.sent, choose().props.disabled], [[], false], "cancelled: nothing is sent and the row is free");
+});
+
+test("LogDestinationContainer keeps a typed path while focus moves to its own buttons, and saves it when focus leaves the row", async () => {
+    const env = await mountDestinationRows();
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    input().props.onChange({ target: { value: "/typed/dir" } });
+    // The row's buttons say focus moving onto them is not the end of the edit (data-skip-blur-commit).
+    await input().props.onBlur({ relatedTarget: { dataset: { skipBlurCommit: "true" } } });
+    assert.deepEqual([env.sent, input().props.ui_variable], [[], "/typed/dir"]);
+    // Keys other than Escape put nothing back.
+    for (const key of ["a", "Tab"]) input().props.onKeyDown({ key });
+    assert.equal(input().props.ui_variable, "/typed/dir");
+    await input().props.onBlur({ relatedTarget: { dataset: {} } });
+    assert.deepEqual(env.sent, ["/typed/dir"], "focus leaving for anything else saves the path");
+});
+
+test("LogDestinationContainer stops saying a path is wrong as soon as it is typed again", async () => {
+    const env = await mountDestinationRows();
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    input().props.onChange({ target: { value: "relative/logs" } });
+    await input().props.onEnterPressed();
+    assert.deepEqual(alerts(), ["config_page.others.auto_export_message_logs.errors.log_directory_not_absolute"]);
+    // Another key in the field says it still.
+    input().props.onKeyDown({ key: "Shift" });
+    assert.equal(alerts().length, 1);
+    input().props.onChange({ target: { value: "/abs" } });
+    assert.deepEqual([alerts(), input().props["aria-invalid"], env.sent], [[], undefined, []], "typing clears it; nothing is sent until Enter");
+});
+
+// A settings write answers false when its answer never came (lineOf, inFlightRequests.ts).
+test("LogDestinationContainer keeps a path whose save got no answer, and says so under the row", async () => {
+    const env = await mountDestinationRows({ setPathLogs: async () => false });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    input().props.onChange({ target: { value: "/no/answer" } });
+    await input().props.onEnterPressed();
+    const alerts = nodesIn(env.renderLog()).filter(node => node.props?.role === "alert");
+    assert.deepEqual([env.sent, input().props.ui_variable, input().props.readOnly, alerts.length], [["/no/answer"], "/no/answer", false, 1]);
 });

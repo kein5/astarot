@@ -2,16 +2,18 @@ import { useEffect, useId } from "react";
 import { useI18n } from "@useI18n";
 import { useVoice } from "../../../../logics/voice/useVoice";
 import { useVoiceControls } from "../../../../logics/voice/useVoiceControls.ts";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
 import { StableWords } from "../../../common_components/stable_words/StableWords";
-import { Button, Toggle } from "../../../kit/index.ts";
+import { Button, Toggle, Tooltip } from "astarot-segal";
 
 // Stop actions within reach during a conversation: on the main page and on
 // every settings page. Stop sends the TTS page's stop (it also clears the
 // queue). Mute is the route's mute: TTS on the external route, and the whole
 // virtual microphone (TTS and converted voice) on the managed route. It has one
-// name everywhere (voice_ui.mute_row: this button, the voice route row, the
-// hotkey, and the tray's control panel and menu, #1521); its tooltip says what it silences. Both tooltips open below the bar, on the pointer
+// name everywhere, which says what stops: ASTAROT's audio output (voice_ui.mute_row, decided
+// on 2026-12-01 in PR #1600: this button, the voice route row, the hotkey, and the tray's control
+// panel and menu, #1521). Where a bar has no room for it, the button shows the short words
+// (voice_ui.mute_short), as stop does, and its accessible name stays the full name; its tooltip
+// says what it silences. Both tooltips open below the bar, on the pointer
 // and on keyboard focus, and their words are the buttons' accessible descriptions (kept in the
 // page while the tooltips are closed).
 // Both read their state and press through the logic (useVoiceControls.ts, #1329), as the hotkeys
@@ -35,7 +37,7 @@ export const StopActions = ({ classes, size, announce = true }: { classes: Reado
     const { t } = useI18n();
     const { status, route, send } = useVoice();
     const { stop: { offered, phase }, mute: { known, muted, resumeBlocked }, pressStop, toggleMute } = useVoiceControls();
-    useEffect(() => { send("/get/data/voice_status"); send("/get/data/voice_route"); }, [send]);
+    useEffect(() => { void send("/get/data/voice_status"); void send("/get/data/voice_route"); }, [send]);
     // The backend reports a count; anything else counts as an empty queue.
     const queued = typeof status.queued === "number" ? status.queued : 0;
     const stop = queued > 0 ? t("voice_ui.topbar_stop_count", { count: queued }) : t("voice_ui.topbar_stop");
@@ -49,6 +51,7 @@ export const StopActions = ({ classes, size, announce = true }: { classes: Reado
     const answer = phase === "stopping" ? answers[0] : phase === "stopped" ? answers[1] : null;
     // Only a reported state makes a toggle; without one this is a plain mute action.
     const mute = t("voice_ui.mute_row");
+    const muteShort = t("voice_ui.mute_short");
     const stopScope = offered ? t("voice.stop") : t("voice_ui.topbar_stop_idle");
     const muteScope = t(route.managed ? "voice.mute_scope_managed" : route.covers_direct ? "voice.mute_scope_device" : "voice.mute_scope_external");
     const stopScopeId = useId(), muteScopeId = useId();
@@ -70,8 +73,8 @@ export const StopActions = ({ classes, size, announce = true }: { classes: Reado
             <Toggle tone="warning" size={size} className={classes.stop} pressed={muted} aria-pressed={known ? muted : undefined}
                 aria-label={mute} aria-describedby={muteScopeId} disabled={resumeBlocked} onClick={toggleMute}>
                 <span className={classes.long} aria-hidden="true">{mute}</span>
-                <span className={classes.short} aria-hidden="true">{mute}</span>
-                {classes.tiny && <span className={classes.tiny} aria-hidden="true">{muted ? t("voice_ui.topbar_muted") : mute}</span>}
+                <span className={classes.short} aria-hidden="true">{muteShort}</span>
+                {classes.tiny && <span className={classes.tiny} aria-hidden="true">{muted ? t("voice_ui.topbar_muted") : muteShort}</span>}
                 {muted && <span className={classes.muted_badge} aria-hidden="true">{t("voice_ui.topbar_muted")}</span>}
                 <span id={muteScopeId} hidden>{muteScope}</span>
             </Toggle>

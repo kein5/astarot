@@ -7,7 +7,7 @@ import { useTranslationSetup } from "../../../logics/translation/useTranslationS
 import { useOpenTranslatorList } from "../../../logics/translation/useOpenTranslatorList";
 import { translationCatalogIds } from "../../../logics/main/setupNeeds";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
-import { LegacyModelDownloadDialog } from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog";
+import { TranslationModelReviewDialog } from "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog";
 
 // Turning Translation on without its model used to fail with a notice that
 // named a settings path and vanished. The review settings use (the translation
@@ -20,7 +20,7 @@ export const TranslationSetupController = () => {
     const { t } = useI18n();
     const { request, setRequest, waiting, setWaiting, chooseRequests } = useTranslationSetup();
     const { currentCTranslate2WeightTypeStatus, currentSelectedCTranslate2WeightType, currentSelectedTranslationComputeDevice } = useTranslation();
-    const { currentTranslationStatus, setTranslation } = useMainFunction();
+    const { current: currentTranslationStatus, set: setTranslation } = useMainFunction().switches.translation;
     const { showNotification_Success } = useNotificationStatus();
     const openTranslatorList = useOpenTranslatorList();
     const { state: downloads, send: sendDownload } = useModelDownloads();
@@ -35,7 +35,7 @@ export const TranslationSetupController = () => {
         handledChoose.current = chooseRequests;
         openTranslatorList();
     }, [chooseRequests]);
-    const weights = currentCTranslate2WeightTypeStatus.data || [];
+    const weights = currentCTranslate2WeightTypeStatus.data;
     const awaited = waiting ? weights.find(item => item.id === waiting.weightType) : undefined;
     const arrived = awaited?.is_downloaded === true;
     // The download's own job, once it has one: a job of an earlier try is not it.
@@ -48,7 +48,7 @@ export const TranslationSetupController = () => {
     useEffect(() => {
         if (!ready || !waiting || applied.current === ready) return;
         applied.current = ready;
-        sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} });
+        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} });
     }, [ready]);
     useEffect(() => {
         if (!waiting) return;
@@ -64,7 +64,7 @@ export const TranslationSetupController = () => {
     if (!request) return null;
     const close = () => setRequest(null);
     const reviewed = request.weightType ?? currentSelectedCTranslate2WeightType.data;
-    return <LegacyModelDownloadDialog weightType={reviewed}
+    return <TranslationModelReviewDialog weightType={reviewed}
         onCancel={close} computeDevice={currentSelectedTranslationComputeDevice?.data}
         onCatalogStart={model => {
             // Only a variant of the reviewed model brings the weight the switch asked for; another

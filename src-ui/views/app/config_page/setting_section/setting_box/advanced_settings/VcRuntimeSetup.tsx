@@ -7,9 +7,10 @@ import { activeSetupPhases, useVcRuntimes } from "../../../../../../logics/voice
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import * as styles from "./VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
 import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 
 const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;
@@ -38,7 +39,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
     const helpId = useId();
     const { dialog, close: closeDialog } = useConsentDialog(open, section);
     useEffect(() => {
-        send("/get/data/vc_runtime_catalog"); send("/get/data/vc_runtime_state");
+        void send("/get/data/vc_runtime_catalog"); void send("/get/data/vc_runtime_state");
     }, [send]);
     const entry = catalog?.runtimes?.find(row => row.id === engine);
     if (!entry) return null;
@@ -73,7 +74,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {!installed && <p>{t("vc_runtime.size", { download: gb(entry.download_bytes), disk: gb(entry.disk_bytes) })} · {entry.license}</p>}
         {/* Seed-VC needs the NVIDIA GPU; RVC sets up its CPU runtime instead and says what that means. */}
         {entry.requires_gpu !== false && !entry.gpu_ready && !installed && <p role="alert">{t("vc_runtime.gpu_missing")}</p>}
-        {entry.device === "cpu" && !installed && <p>{t("vc_runtime.cpu_only")}</p>}
+        {entry.device === "cpu" && !installed && <p>{own("vc_runtime.cpu_only", t("vc_runtime.cpu_only"))}</p>}
         {job && <EnvReadout tone={job.phase === "ready" ? "active" : job.phase === "failed" ? "failed" : "neutral"}
             progress={active && job.phase !== "cancelling" ? "working" : job.phase === "ready" ? "done" : undefined}>
             <p>{own(`vc_runtime.phase_${job.phase}`, t(`vc_runtime.phase_${job.phase}`))}{active && job.step > 0 && ` · ${job.step} / ${job.steps}`}</p>
@@ -87,7 +88,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {/* Installed, but its GPU check failed: it converts on the CPU. */}
         {job?.warning_code && <p role="status">{t(`vc_runtime.warnings.${job.warning_code}`)}</p>}
         {error && <p role="alert">{failure(error)}</p>}
-        {installed && <p>{t("vc_runtime.installed")}: <code style={{ overflowWrap: "anywhere" }}>{installed}</code></p>}
+        {installed && <p>{t("vc_runtime.installed")}: <PathText path={installed} /></p>}
         <div className={styles.actions}>
             {active && <Button disabled={job.phase === "cancelling" || !!pending}
                 onClick={() => send("/run/cancel_vc_runtime_setup", { id: engine, job_id: job.job_id })}>{t("vc_runtime.cancel")}</Button>}
@@ -109,14 +110,14 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
                 <p>{own("vc_runtime.no_start", t("vc_runtime.no_start"))}</p>
                 <p>{t("model_downloads.license_links")}: {entry.licenses.map(url => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{url}</a> </span>)}</p>
                 {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}
-                <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{entry.destination}</code></p>
+                <p>{t("model_downloads.destination")}: <PathText path={entry.destination} /></p>
             </DialogHeader>
             <label className={styles.checkLabel}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />{t("vc_runtime.consent")}</label>
             <DialogFooter>
                 <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
                 <Button disabled={!consent || busy} onClick={() => {
                     if (!consent || busy) return;
-                    send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
+                    void send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
                 }}>{t("vc_runtime.start")}</Button>
             </DialogFooter>
         </Dialog>}

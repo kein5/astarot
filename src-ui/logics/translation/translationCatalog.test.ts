@@ -1,11 +1,11 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ENGINE_FORM_SETTING_ID, apiRequest, builtinWeightName, engineRequest, entryState, isUsersWeight, languageCodes, weightLabel } from "./translationCatalog.ts";
+import { ENGINE_FORM_SETTING_ID, TRANSLATION_PROTOCOLS, TRANSLATION_RUNTIMES, apiRequest, builtinWeightName, engineRequest, entryState, isUsersWeight, languageCodes,
+    weightLabel } from "./translationCatalog.ts";
 import type { ApiForm, ApiItem, EngineForm, EngineItem, TranslationCatalog } from "./translationCatalog.ts";
 import { unchecked } from "../test/hookHarness.ts";
 import { isRelayAllowed } from "../common/vrPanelWire.ts";
-import { featureResyncReads } from "../common/pendingRequestRecovery.ts";
 
 const engineForm = (overrides: Partial<EngineForm> = {}): EngineForm => ({ name: " Mine ", folder: '"C:\\Models\\nllb"', runtime: "onnx", languages: "", ...overrides });
 const apiForm = (overrides: Partial<ApiForm> = {}): ApiForm => ({ name: "Home", url: " http://192.168.1.5:8000/v1 ", model: " qwen ", auth_key: " k ", protocol: "openai_compatible", ...overrides });
@@ -49,6 +49,9 @@ test("an API entry carries its key once, trimmed, with the address and model", (
     assert.deepEqual(apiRequest(apiForm()), { request: {
         group: "api", name: "Home", protocol: "openai_compatible", url: "http://192.168.1.5:8000/v1", model: "qwen", auth_key: "k" } });
     assert.equal(requestOf(apiRequest(apiForm({ model: "" }))).model, "");
+    // The name is checked first, as for an engine entry: left empty, or longer than an entry's name may be.
+    assert.deepEqual(apiRequest(apiForm({ name: " " })), { problem: "name_missing" });
+    assert.deepEqual(apiRequest(apiForm({ name: "x".repeat(81), url: "" })), { problem: "name_long" });
     assert.deepEqual(apiRequest(apiForm({ url: "" })), { problem: "url_missing" });
     assert.deepEqual(apiRequest(apiForm({ url: "ftp://host" })), { problem: "url_invalid" });
     assert.deepEqual(apiRequest(apiForm({ url: "http://a b" })), { problem: "url_invalid" });
@@ -97,12 +100,10 @@ test("an API entry whose key the store never took has no key once the app was cl
     assert.equal(entryState({ id: "Ollama", origin: "builtin", name: "Ollama", kind: "local_server", available: true }), "ready");
 });
 
-test("the catalog routes stay out of the VR panel relay and resync after a failure", () => {
+test("the catalog routes stay out of the VR panel relay", () => {
     for (const path of ["/get/data/translation_catalog", "/run/register_translation_catalog_entry",
         "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"])
         assert.equal(isRelayAllowed(path), false, path);
-    for (const path of ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"])
-        assert.equal(featureResyncReads[path], "/get/data/translation_catalog");
 });
 
 // #597: the folder of earlier versions is no longer read. The translation page shows a note only
@@ -119,4 +120,17 @@ test("the note about the translation-models folder follows the core's flag and l
     assert.doesNotMatch(catalog, /origin === "folder"|folder_help|badge\.folder/);
     // The note is placed above the model list.
     assert.ok(page.indexOf("<RetiredModelsFolderNote />") < page.indexOf("<CTranslate2WeightType_Box />"));
+});
+
+// #1655 ★5: the forms' runtime and protocol are typed as the names the core knows. The lists are
+// the core's own (native/ops/src/downloads/translation_catalog.rs), in its order.
+test("the runtimes and protocols the forms are typed with are the core's", () => {
+    const core = readFileSync(new URL("../../../native/ops/src/downloads/translation_catalog.rs", import.meta.url), "utf8");
+    const listed = (name: string) => {
+        const list = new RegExp(`pub const ${name}: \\[&str; \\d+\\] = \\[([^\\]]*)\\];`).exec(core);
+        assert.ok(list, name);
+        return [...list[1].matchAll(/"([^"]+)"/g)].map(match => match[1]);
+    };
+    assert.deepEqual([...TRANSLATION_RUNTIMES], listed("RUNTIMES"));
+    assert.deepEqual([...TRANSLATION_PROTOCOLS], listed("PROTOCOLS"));
 });

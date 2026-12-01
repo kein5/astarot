@@ -436,6 +436,17 @@ impl VoicePlatform for FakeVoice {
     fn rvc_worker(&self, _: &Path) -> PathBuf {
         self.0.worker.lock().unwrap().clone()
     }
+    fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
+        let built = PathBuf::from(env!("CARGO_BIN_EXE_fake-voicevox-worker"));
+        if !built.as_os_str().is_empty() {
+            return Some(built);
+        }
+        // The browser's core host builds no stand-in and names none (its build.rs). There the
+        // worker ships when a test puts a file in its place under the app folder, as a package
+        // does (`build/` of the app); nothing in those tests starts it.
+        let name = if cfg!(windows) { "astarot-voicevox-worker.exe" } else { "astarot-voicevox-worker" };
+        Some(app_dir.join("build").join(name)).filter(|path| path.is_file())
+    }
     fn runtime_transport(&self) -> Arc<dyn Transport> {
         Arc::new(self.clone())
     }

@@ -9,6 +9,7 @@
 mod downloads;
 pub mod adapters;
 pub mod audio_devices;
+pub mod avatar;
 pub mod clipboard;
 mod credentials;
 pub mod talk_ai;
@@ -174,6 +175,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     // The core's own (#1384): what SteamVR holds of starting ASTAROT with itself, when SteamVR
     // comes or goes.
     ("steamvr_auto_launch", "/run/steamvr_auto_launch"),
+    // A toggle of the avatar asks the main window to set a switch or choose a language (#382).
+    ("avatar_parameter_control", "/run/avatar_parameter_control"),
 ];
 
 pub fn run_endpoint(name: &str) -> &'static str {
@@ -212,6 +215,8 @@ pub struct Core {
     pub(crate) vr: std::sync::OnceLock<overlay::VrOverlay>,
     /// SteamVR's auto-launch of ASTAROT: the watch and its lock ([`steamvr`]).
     steamvr: steamvr::SteamVr,
+    /// The avatar parameters sent to VRChat and heard from it ([`avatar`], #382).
+    avatar: avatar::AvatarLink,
     /// Chat reading's pipeline and switch.
     ocr: Arc<ocr::Ocr>,
     /// Speech recognition: the recorders and realtime recognition ([`transcription`]).
@@ -260,6 +265,7 @@ impl Core {
             audio,
             vr: std::sync::OnceLock::new(),
             steamvr: steamvr::SteamVr::default(),
+            avatar: avatar::AvatarLink::default(),
             ocr: Arc::default(),
             transcription,
             voice: std::sync::OnceLock::new(),

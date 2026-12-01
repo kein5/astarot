@@ -1,7 +1,7 @@
 import { useId } from "react";
 import { useI18n } from "@useI18n";
 import type { TalkAiAction, TalkAiState } from "../../logics/companion/status.ts";
-import { Button } from "../kit/index.ts";
+import { Button } from "astarot-segal";
 import { ProxyStateMark } from "./ProxyStateMark.tsx";
 import * as styles from "./TalkAiStrip.css.ts";
 

@@ -6,8 +6,8 @@ import { Fold } from "../_components/fold/Fold";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as styles from "./VoiceSettings.css.ts";
 import * as css from "./catalogLayout.css.ts";
-import { Badge, CardContent, ToggleGroup, ToggleGroupItem } from "../../../../../kit/index.ts";
-import type { BadgeProps } from "../../../../../kit/index.ts";
+import { Badge, CardContent, ToggleGroup, ToggleGroupItem } from "astarot-segal";
+import type { BadgeProps } from "astarot-segal";
 
 // The two layouts of the model catalogs (the speech recognition, text to speech and voice changer
 // catalogs, and the translation catalog): every model with the same words and the same actions.
@@ -84,7 +84,7 @@ export const CatalogLayoutSwitch = () => {
     const chosen = useCatalogLayout();
     const choose = (value: string) => {
         const layout = LAYOUTS.find(each => each === value);
-        if (layout && layout !== chosen) setCatalogLayout(layout);
+        if (layout && layout !== chosen) void setCatalogLayout(layout);
     };
     return <ToggleGroup type="single" rovingFocus={false} value={chosen} onValueChange={choose} aria-label={t("model_catalog.layout.label")}>
         {LAYOUTS.map(layout => <ToggleGroupItem key={layout} value={layout}>

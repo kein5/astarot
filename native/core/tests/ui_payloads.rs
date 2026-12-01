@@ -27,16 +27,35 @@ const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-ui/logics/ipc
 /// The reads, and the writes whose answers have the same shape, that the UI decodes.
 pub const ENDPOINTS: &[&str] = &[
     "/get/data/model_download_catalog",
+    "/get/data/vc_runtime_catalog",
     "/get/data/voice_settings",
     "/get/data/speech_server_settings",
     "/get/data/direct_voice_state",
     "/get/data/realtime_asr_settings",
     "/get/data/feature_readiness",
+    "/get/data/io_flow",
+    "/get/data/selected_tab_no",
+    "/get/data/selected_your_languages",
+    "/get/data/selected_target_languages",
+    "/get/data/selected_translation_engines",
+    "/get/data/selectable_translation_engines",
+    "/get/data/selectable_language_list",
+    "/get/data/vr_panel_layout",
+];
+
+/// The requests the UI decodes the answer of, with what the UI sends them.
+pub const REQUESTS: &[(&str, &str)] = &[
+    // A typed message without text: the core answers at once, in the shape of every message it
+    // sends for the conversation log.
+    ("/run/send_message_box", r#"{ "id": "<id>", "message": "" }"#),
+    // It changes the languages, so it comes after every read of them.
+    ("/run/swap_your_language_and_target_language", "null"),
 ];
 
 /// The answer as it is on every PC: a path under the test's folder has the folder as `<state>`
-/// and `/` between its parts, and an observation number (a count of the core's reads, so it
-/// depends on what was read before) is `<observation>`.
+/// and `/` between its parts, an observation number (a count of the core's reads, so it depends on
+/// what was read before) is `<observation>`, and the VR panel's tooltip epoch (a random number
+/// drawn when its engine is made) is 0.
 fn portable(value: Value, dir: &str) -> Value {
     match value {
         Value::String(text) if text.contains(dir) => json!(text.replace(dir, "<state>").replace('\\', "/")),
@@ -45,7 +64,11 @@ fn portable(value: Value, dir: &str) -> Value {
             object
                 .into_iter()
                 .map(|(key, item)| {
-                    let item = if key == "observation_id" { json!("<observation>") } else { portable(item, dir) };
+                    let item = match key.as_str() {
+                        "observation_id" => json!("<observation>"),
+                        "tooltip_epoch" => json!(0),
+                        _ => portable(item, dir),
+                    };
                     (key, item)
                 })
                 .collect(),
@@ -63,15 +86,21 @@ fn payloads() -> Value {
         fn received(&self, _: &str, _: &Value) {}
         fn note(&self, _: &str) {}
     }
-    let core = Core::new(config, Arc::new(astarot_core::log::Log::disabled()), Arc::new(Quiet), Services::default());
+    // Offer one build so the fixture exercises both an offered role and roles without a row.
+    let voice = common::fake_voice::FakeVoice::new();
+    voice.set_runtime(astarot_voice_conversion::runtime::llamacpp_runtime(astarot_voice_conversion::runtime::Target::Windows));
+    let services = Services::default().with(|s| s.voice = voice.platform());
+    let core = Core::new(config, Arc::new(astarot_core::log::Log::disabled()), Arc::new(Quiet), services);
     let routes = astarot_core::controller::routes(&core);
     let folder = dir.path().to_string_lossy().into_owned();
     let mut answers = Map::new();
-    for endpoint in ENDPOINTS {
+    let asked = ENDPOINTS.iter().map(|endpoint| (*endpoint, Value::Null))
+        .chain(REQUESTS.iter().map(|(endpoint, data)| (*endpoint, serde_json::from_str(data).unwrap())));
+    for (endpoint, data) in asked {
         let route = routes.get(endpoint).unwrap_or_else(|| panic!("the core has no route {endpoint}"));
-        let reply = (route.handler)(&Value::Null);
+        let reply = (route.handler)(&data);
         assert_eq!(reply.status, 200, "{endpoint} answers 200 on a fresh configuration");
-        answers.insert((*endpoint).to_string(), portable(reply.result, &folder));
+        answers.insert(endpoint.to_string(), portable(reply.result, &folder));
     }
     json!({
         "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",

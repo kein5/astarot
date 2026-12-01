@@ -14,18 +14,37 @@ test("blocked config loading shows the persistent load-failure notice", async ()
         options: { hide_duration: null, category_id: "config_save_failed" } }]);
 });
 
+// The answer to a request that says its own refusal (errorPolicy "inline", #1328): the line names
+// the request by its request_id, as the core repeats it.
+const answerInline = (s: Awaited<ReturnType<typeof loadBridgeRoutes>>, id: string, endpoint: string, status: number, result: unknown) => {
+    s.requests.begin(id, endpoint, undefined, "inline");
+    s.receiveRoutes({ endpoint, status, result, request_id: id });
+};
+
 test("the dictionary written out, or not, is said by the button that asked, not by a notice", async () => {
     const s = await loadBridgeRoutes();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-        s.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 200, result: { file: "vocabulary-20261120-153000.txt" } });
-        s.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 500, result: "Internal error" });
-        s.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 400, result: { error_code: "realtime_vocabulary_invalid" } });
+        answerInline(s, "export-1", "/run/export_vocabulary", 200, { file: "vocabulary-20261120-153000.txt" });
+        answerInline(s, "export-2", "/run/export_vocabulary", 500, "Internal error");
+        answerInline(s, "export-3", "/run/export_vocabulary", 400, { error_code: "realtime_vocabulary_invalid" });
         assert.deepEqual(s.notices, []);
-        assert.deepEqual(error.mock.calls, [], "the reply has a route");
+        assert.ok(!error.mock.calls.some(call => String(call[0]).startsWith("Invalid endpoint")), "the reply has a route");
     } finally {
         error.mockRestore();
     }
+});
+
+// #1096, #1118: a log folder the core refused has already been reset to the default; the refusal
+// carries the folder in effect and why, which the row applies and shows beside the field from its
+// own save's answer (logDestination.test.ts, #1328). The routes raise no notice for it.
+test("a refused log folder is the row's to say: the routes raise no notice and change nothing", async () => {
+    const s = await loadBridgeRoutes();
+    const logs = settingAtom(s.stores.dynamicStoreAtoms, "Atom_PathLogs");
+    const before = s.runtime.store.get(logs);
+    answerInline(s, "logs-1", "/set/data/path_logs", 400, { path: "/state/logs", error_code: "log_directory_unwritable" });
+    assert.equal(s.runtime.store.get(logs), before);
+    assert.deepEqual(s.notices, [], "the field says it; no notice");
 });
 
 test("skipped speech warns when the backend count rises, not for earlier counts", async () => {
@@ -60,8 +79,8 @@ test("failed required initialization maps and scalars retain renderable defaults
         "selected_translation_engines", "ui_scaling", "auto_mic_select", "ui_language"];
     s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200,
         result: Object.fromEntries(fields.map(name => [`/get/data/${name}`, null])) });
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_UiScaling")).data, 100);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_EnableAutoMicSelect")).data, true);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_UiScaling")).data, 100);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_EnableAutoMicSelect")).data, true);
     assert.equal(s.runtime.store.get(s.stores.Atom_SelectedPresetTabNumber).data, "1");
     const { LanguageSelectorOpenButton } = await loadModule<typeof import("../views/app/main_page/sidebar_section/language_settings/language_selector_open_button/LanguageSelectorOpenButton.tsx")>(new URL("../views/app/main_page/sidebar_section/language_settings/language_selector_open_button/LanguageSelectorOpenButton.tsx", import.meta.url), s.runtime, {
         "@store": s.stores,
@@ -94,7 +113,7 @@ test("malformed nested language maps and required scalar types cannot replace de
     assert.strictEqual(s.runtime.store.get(s.stores.Atom_SelectedYourLanguages), your);
     assert.strictEqual(s.runtime.store.get(s.stores.Atom_SelectedTargetLanguages), target);
     assert.equal(s.runtime.store.get(s.stores.Atom_SelectedPresetTabNumber).data, "1");
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_UiScaling")).data, 100);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_UiScaling")).data, 100);
     assert.equal(s.notices.length, 1);
 });
 
@@ -112,11 +131,11 @@ test("valid language maps, compute-device objects, false and zero survive initia
         "/get/data/selected_transcription_engine": null,
     } });
     assert.deepEqual(s.runtime.store.get(s.stores.Atom_SelectedYourLanguages).data, your);
-    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_SelectedTranslationComputeDevice")).data, device);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_EnableAutoMicSelect")).data, false);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_MicThreshold")).data, 0);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_CustomWhisperAuthKey")).data, null);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_SelectedCustomWhisperModel")).data, null);
+    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_SelectedTranslationComputeDevice")).data, device);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_EnableAutoMicSelect")).data, false);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_MicThreshold")).data, 0);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_CustomWhisperAuthKey")).data, null);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_SelectedCustomWhisperModel")).data, null);
     assert.deepEqual(s.notices, []);
 });
 
@@ -128,8 +147,8 @@ test("message format objects from the backend survive initialization", async () 
         "/get/data/send_message_format_parts": format,
         "/get/data/received_message_format_parts": format,
     } });
-    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_SendMessageFormatParts")).data, format);
-    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_ReceivedMessageFormatParts")).data, format);
+    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_SendMessageFormatParts")).data, format);
+    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_ReceivedMessageFormatParts")).data, format);
     assert.deepEqual(s.notices, []);
 });
 
@@ -139,7 +158,7 @@ test("a failed message format getter keeps a format the settings page can render
     s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200, result: {
         "/get/data/send_message_format_parts": null,
     } });
-    const { message, translation } = s.runtime.store.get(settingAtom<MessageFormat>(s.stores.dynamicStoreRegistry, "Atom_SendMessageFormatParts")).data;
+    const { message, translation } = s.runtime.store.get(settingAtom<MessageFormat>(s.stores.dynamicStoreAtoms, "Atom_SendMessageFormatParts")).data;
     assert.equal(message.prefix, "");
     assert.equal(translation.suffix, "");
     assert.equal(s.notices.length, 1);
@@ -148,7 +167,7 @@ test("a failed message format getter keeps a format the settings page can render
 test("null init getter retains its real default, applies later fields, reaches ready and warns once", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const s = await loadBridgeRoutes();
-    const hostAtom = settingAtom(s.stores.dynamicStoreRegistry, "Atom_MicHostList");
+    const hostAtom = settingAtom(s.stores.dynamicStoreAtoms, "Atom_MicHostList");
     const before = s.runtime.store.get(hostAtom);
     s.receiveRoutes({ endpoint: "/run/initialization_complete", status: 200, result: {
         "/get/data/selectable_mic_host_list": null,
@@ -157,8 +176,8 @@ test("null init getter retains its real default, applies later fields, reaches r
     } });
     assert.strictEqual(s.runtime.store.get(hostAtom), before);
     assert.deepEqual(before.data, []);
-    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_MicDeviceList")).data, { Microphone: "Microphone" });
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_SelectedMicHost")).data, "System");
+    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_MicDeviceList")).data, { Microphone: "Microphone" });
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_SelectedMicHost")).data, "System");
     assert.equal(s.runtime.store.get(s.stores.Atom_IsBackendReady).data, true);
     assert.deepEqual(s.notices, [{ type: "warning", key: "common_warning.startup_degraded",
         options: { hide_duration: null, category_id: "startup_degraded" } }]);
@@ -176,8 +195,8 @@ test("malformed arrays and individual handler errors do not abort remaining init
         "/get/data/selectable_mic_device_list": [{ toString: null }],
         "/get/data/selected_mic_host": "System",
     } });
-    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_MicDeviceList")).data, []);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_SelectedMicHost")).data, "System");
+    assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_MicDeviceList")).data, []);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_SelectedMicHost")).data, "System");
     assert.equal(s.runtime.store.get(s.stores.Atom_IsBackendReady).data, true);
     assert.equal(s.notices.length, 1);
     assert.equal(errors.mock.calls.filter(call => call[0] === "Sidecar initialization field unavailable").length, 2);
@@ -189,7 +208,7 @@ test("a valid initialization finishes without a degraded notice", async () => {
         "/get/data/selectable_mic_host_list": [], "/get/data/auto_mic_select": false,
     } });
     assert.equal(s.runtime.store.get(s.stores.Atom_IsBackendReady).data, true);
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, "Atom_EnableAutoMicSelect")).data, false);
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, "Atom_EnableAutoMicSelect")).data, false);
     assert.deepEqual(s.notices, []);
 });
 
@@ -264,7 +283,7 @@ test("settings routes update state without raising the saved notice (only explic
     ];
     for (const [endpoint, atomName, result] of silentCases) {
         s.receiveRoutes({ endpoint, status: 200, result });
-        assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, atomName)).data, result, endpoint);
+        assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, atomName)).data, result, endpoint);
     }
     assert.equal(saveNotices, 0);
 });

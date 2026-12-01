@@ -8,9 +8,9 @@ import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import { useVirtualMic } from "../../../logics/voice/useVirtualMic";
 import type { VirtualMicCheck } from "../../../logics/voice/useVirtualMic";
 import { preferredCable, sameOutput } from "../../../logics/voice/virtualMic.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Select, SelectOption } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Select, SelectOption } from "astarot-segal";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as noticeStyles from "./TelemetryNoticeController.css.ts";
 import * as guideStyles from "./VirtualMicGuideController.css.ts";
 
@@ -49,12 +49,12 @@ export const VirtualMicGuideController = () => {
     // Look again while open and still without a cable: the user may be installing one.
     useEffect(() => {
         if (!open || found) return;
-        refreshStatus();
+        void refreshStatus();
         const timer = setInterval(refreshStatus, REDETECT_MS);
         return () => clearInterval(timer);
     }, [open, found, refreshStatus]);
     // The device list may have changed since start-up (a cable added, the TTS output saved).
-    useEffect(() => { if (open && found) refreshStatus(); }, [open, found, refreshStatus]);
+    useEffect(() => { if (open && found) void refreshStatus(); }, [open, found, refreshStatus]);
 
     if (!open) return null;
     const cable = cables.find(item => item.playback === chosen) ?? preferredCable(status);

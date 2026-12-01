@@ -2,28 +2,36 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, unchecked, kitStandIns } from "../test/hookHarness.ts";
+import { loadCatalogPage } from "../test/catalogPages.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
-import { loadBridgeRoutes } from "../test/bridgeHarness.ts";
+import { deferred, loadBridgeRoutes } from "../test/bridgeHarness.ts";
+import { receiverOf } from "../state/domainReceivers.ts";
 import * as polledState from "../common/polledState.ts";
 import * as languageNames from "../common/languageNames.ts";
 import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import type { ModelDownloadCatalog, ModelDownloadState } from "./useModelDownloads.ts";
+import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
+import { replyOf } from "../test/featureAnswers.ts";
 
 const apply = "/run/apply_model_download", cancel = "/run/cancel_model_download";
 const request = { id: "model", job_id: "job" };
 type Call = [string, ...unknown[]];
 // Test data: download states and catalogs with only the fields the code under test reads.
 const downloadState = (value: object) => unchecked<ModelDownloadState>(value);
-const catalog = (value: object) => unchecked<ModelDownloadCatalog>(value);
+// A catalog with the kinds the core sends (#1579).
+const catalog = (value: object) => unchecked<ModelDownloadCatalog>({ kinds: CORE_MODEL_KINDS, ...value });
 
+// transport: whether each request was sent; one that was is taken by the core, whose answers the
+// test then gives as the receive routes hand them over (the requests wait for them, #1328).
 async function setup(t: TestContext, transport: (...args: Call) => Promise<boolean> = async () => true) {
     const runtime = hooks(), calls: Call[] = [];
     const { useModelDownloads } = await loadModule<typeof import("./useModelDownloads.ts")>(new URL("./useModelDownloads.ts", import.meta.url), runtime, {
         "../common/polledState.ts": polledState,
-        "../common/ipcClient.ts": { sendCommand: (...args: Call) => {
-            calls.push(args); return transport(...args);
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => {
+            const call: Call = data === undefined ? [endpoint] : [endpoint, data];
+            calls.push(call); return replyOf(endpoint, await transport(...call));
         } },
     });
     const render = () => runtime.render(useModelDownloads);
@@ -91,6 +99,63 @@ test("an unanswered start or Apply is released when it times out", async t => {
 // #563: an Apply whose reply was lost kept every other download command blocked. The timeout
 // lets it go even while the polls show its job verifying; the core refuses a start or another
 // Apply that would overlap it (download_busy).
+// #403: the models the user registered under a name, and the answers to registering, removing and
+// using one.
+test("the user's models are kept as the core answers them; a late answer clears the unconfirmed error, not a refusal", async t => {
+    const s = await setup(t);
+    const answer = (endpoint: string, value: unknown) => receiverOf(s.runtime.store, endpoint)?.receive(value, endpoint);
+    assert.equal(s.render().userModels, null, "unknown until the first answer");
+    const one = { models: [{ id: "user:1", name: "Mine", target: "rvc" }] };
+    answer("/get/data/user_models", one);
+    assert.deepEqual(s.render().userModels, one);
+    for (const odd of [{ models: "none" }, {}, null]) {
+        answer("/get/data/user_models", odd);
+        assert.deepEqual(s.render().userModels, one, JSON.stringify(odd));
+    }
+    await s.render().send("/run/register_user_model", { id: "user:2" });
+    s.render().expireUnconfirmed();
+    const two = { models: [...one.models, { id: "user:2", name: "Other", target: "rvc" }] };
+    answer("/run/register_user_model", two);
+    assert.deepEqual([s.render().userModels, s.render().pending, s.render().error], [two, null, null]);
+    // A refusal stays said through the answer to another request.
+    await s.render().send("/run/remove_user_model", { id: "user:1" });
+    s.render().updateError("user_model_invalid", "/run/remove_user_model");
+    answer("/run/apply_user_model", two);
+    assert.deepEqual([s.render().pending, s.render().error], [null, "user_model_invalid"]);
+});
+
+test("a download's late answer clears the unconfirmed error", async t => {
+    const s = await setup(t);
+    await s.render().send("/run/start_model_download", { id: "model" });
+    s.render().expireUnconfirmed();
+    receiverOf(s.runtime.store, "/run/start_model_download")?.receive({ observation_id: "1", jobs: { model: { job_id: "j1", phase: "queued" } } },
+        "/run/start_model_download");
+    assert.deepEqual([s.render().error, s.render().state.jobs.model?.phase], [null, "queued"]);
+});
+
+test("a refused look at the hardware fails the probe with the core's code", async t => {
+    const s = await setup(t);
+    await s.render().send("/run/refresh_model_download_hardware", {});
+    assert.equal(s.render().hardware.phase, "probing");
+    s.render().updateError("hardware_invalid", "/run/refresh_model_download_hardware");
+    assert.deepEqual([s.render().hardware.phase, s.render().hardware.error_code, s.render().error], ["failed", "hardware_invalid", "hardware_invalid"]);
+    // A refusal of another request leaves the hardware as it is.
+    s.render().updateError("download_busy", "/run/start_model_download");
+    assert.equal(s.render().hardware.error_code, "hardware_invalid");
+});
+
+// The send is still on its way when the wait for its answer expires (expireUnconfirmed): the
+// request is released already, and its failure does not say the core is gone.
+test("a send that fails after its wait expired leaves the unconfirmed error", async t => {
+    const sent = deferred<boolean>();
+    const s = await setup(t, () => sent.promise);
+    const sending = s.render().send("/run/start_model_download", { id: "model" });
+    s.render().expireUnconfirmed();
+    sent.resolve(false);
+    await sending;
+    assert.deepEqual([s.render().pending, s.render().error], [null, "request_unconfirmed"]);
+});
+
 test("an unanswered Apply is released when it times out, even while its job is verifying", async t => {
     const s = await setup(t);
     s.render().updateState(downloadState({ observation_id: "1", jobs: { model: { ...request, phase: "ready" } } }));
@@ -124,12 +189,33 @@ test("a failed Cancel write retains pending Apply", async t => {
 test("the receive router correlates Apply and Cancel acknowledgements", async t => {
     const bridge = await loadBridgeRoutes();
     t.onTestFinished(() => bridge.runtime.unmount());
-    await bridge.modelDownloads().send(apply, request);
-    await bridge.modelDownloads().send(cancel, request);
-    bridge.receiveRoutes({ status: 200, endpoint: cancel, result: { observation_id: "1", jobs: {} } });
+    const applying = bridge.modelDownloads().send(apply, request);
+    const cancelling = bridge.modelDownloads().send(cancel, request);
+    bridge.answer(cancel, 200, { observation_id: "1", jobs: {} });
     assert.ok(bridge.modelDownloads().pending);
-    bridge.receiveRoutes({ status: 200, endpoint: apply, result: { observation_id: "2", jobs: {} } });
+    bridge.answer(apply, 200, { observation_id: "2", jobs: {} });
     assert.equal(bridge.modelDownloads().pending, null);
+    await Promise.all([applying, cancelling]);
+});
+
+// #1328: a command reads its refusal from its own answer, and one the core failed (500), which may
+// have been done in part, reads the state it changes again.
+test("a refused command says why on the page, and one the core failed reads its state again", async () => {
+    const bridge = await loadBridgeRoutes();
+    const starting = bridge.modelDownloads().send("/run/start_model_download", { id: "model" });
+    bridge.answer("/run/start_model_download", 409, { error_code: "download_busy" });
+    await starting;
+    assert.deepEqual([bridge.modelDownloads().pending, bridge.modelDownloads().error], [null, "download_busy"]);
+    for (const [endpoint, read] of [[apply, "/get/data/model_download_state"], ["/run/refresh_model_download_hardware", "/get/data/model_download_hardware"],
+        ["/run/register_user_model", "/get/data/user_models"]] as const) {
+        const sending = bridge.modelDownloads().send(endpoint, request);
+        bridge.reads.length = 0;
+        bridge.answer(endpoint, 500, "Internal error");
+        await sending;
+        assert.deepEqual(bridge.reads, [read], endpoint);
+        assert.equal(bridge.modelDownloads().error, "download_failed", endpoint);
+    }
+    assert.deepEqual(bridge.notices, [], "the page says it, not a notice");
 });
 
 // The catalog's headings as they are, with the hint mark as a name: the catalog draws them in place.
@@ -140,7 +226,7 @@ const loadHeading = (runtime: HookRuntime) => loadModule<typeof import("../../vi
 // (a key and its options), for a test that reads them.
 const counted = { "@useI18n": { useI18n: () => ({ i18n: { language: "en" },
     t: (key: string | string[], options?: object) => `${[key].flat()[0]}${options && !("defaultValue" in options) ? `:${JSON.stringify(options)}` : ""}` }) } };
-const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints = false, layout = "list", words: object = {}) => loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), ui, {
+const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints = false, layout = "list", words: object = {}) => loadCatalogPage<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx", import.meta.url), ui, {
     "@tauri-apps/api/core": { isTauri: () => false },
     "@tauri-apps/plugin-opener": {},
     "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
@@ -199,7 +285,7 @@ test("the cards take the layout chosen on the heading's line, and one model aske
     assert.ok(find(details, node => node.type === kitStandIns.Select), "the choice of the file is in the fold");
     assert.equal(findIn(details, node => componentName(node) === "ModelFacts").props.part, "rest", "the languages and the terms in the fold");
     assert.equal(find(findIn(model, node => node.type === kitStandIns.CardHeader), node => node.type === kitStandIns.Select), null);
-    assert.ok(find(findIn(model, node => node.type === kitStandIns.CardFooter), node => node.type === "button"), "the actions stay on the card");
+    assert.ok(find(findIn(model, node => node.type === kitStandIns.CardFooter), node => node.type === kitStandIns.Button), "the actions stay on the card");
     // Whom it is suggested for is one short word: how many languages, or the one, in the accent badge.
     const badge = (card: TreeNode) => findIn(card, node => node.type === kitStandIns.Badge && node.props.tone === "accent").props.children;
     assert.equal(badge(model), "model_catalog.recommended_for_count");
@@ -221,7 +307,8 @@ test("the production model card enables matching Cancel during Apply verificatio
     s.render().updateCatalog(catalog({ models: [{ id: "model", target: "rvc", name: "Model", total_bytes: 10 }] }));
     s.render().updateState(downloadState({ observation_id: "1", jobs: { model: { job_id: "job", phase: "ready" } } }));
     const render = () => ui.render(ModelDownloads, { targets: ["rvc"], expected: { rvc: {} } });
-    const button = (name: string) => findIn(render(), node => node.type === "button" && node.props.children === `model_downloads.${name}`);
+    // The card's buttons are the kit's (#1636 ★2).
+    const button = (name: string) => findIn(render(), node => node.type === kitStandIns.Button && node.props.children === `model_downloads.${name}`);
     button("apply").props.onClick();
     s.render().updateState(downloadState({ observation_id: "2", jobs: { model: { job_id: "job", phase: "verifying" } } }));
     assert.equal(button("cancel").props.disabled, false);
@@ -279,8 +366,8 @@ test("a model downloaded before a restart says so, and in use only when its file
     const status = (card: TreeNode) => findIn(card, node => componentName(node) === "StatusBadge").props.status;
     const cards = nodesIn(render()).filter(node => node.props?.["data-model-download"] !== undefined);
     assert.deepEqual(cards.map(status), ["in_use", "downloaded", "not_downloaded"]);
-    const action = (card: TreeNode) => findIn(card, node => node.type === "button" && node.props.children?.startsWith?.("model_"));
-    const actionOf = (card: TreeNode) => nodesIn(card).find(node => node.type === "button" && node.props.children?.startsWith?.("model_"))?.props.children ?? null;
+    const action = (card: TreeNode) => findIn(card, node => node.type === kitStandIns.Button && node.props.children?.startsWith?.("model_"));
+    const actionOf = (card: TreeNode) => nodesIn(card).find(node => node.type === kitStandIns.Button && node.props.children?.startsWith?.("model_"))?.props.children ?? null;
     // In use, it is ready: nothing to check or prepare, so no button offers it (#947). On the PC but
     // not set, it is used from its card (#1263); not on the PC, its review.
     assert.deepEqual(cards.map(actionOf), [null, "model_catalog.use", "model_downloads.review"]);
@@ -294,7 +381,7 @@ test("a model downloaded before a restart says so, and in use only when its file
     // The audition (#415) follows the card's own action in its row, with the card's status and
     // model id; the RVC form's values and the chosen input reach it when the page has them.
     const row = findIn(cards[1], node => node.props?.className === "actions");
-    assert.deepEqual(row.props.children.map((child: TreeNode | null) => child?.type), ["button", "audition-button"]);
+    assert.deepEqual(row.props.children.map((child: TreeNode | null) => child?.type), [kitStandIns.Button, "audition-button"]);
     // In use, the audition is the row's only control.
     const used = findIn(cards[0], node => node.props?.className === "actions");
     assert.deepEqual(used.props.children.filter(Boolean).map((child: TreeNode) => child.type), ["audition-button"]);

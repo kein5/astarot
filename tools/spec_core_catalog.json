@@ -507,6 +507,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/avatar_parameters",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/avatar_parameters",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/saved_phrases",
       "wait_for_init": false,
       "immediate": false
@@ -808,6 +818,16 @@
     },
     {
       "endpoint": "/set/disable/first_run_setup",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/first_run_setup_auto_open",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1393,6 +1413,21 @@
     },
     {
       "endpoint": "/get/data/vrchat_osc_presence",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/vrchat_presence_check",
       "wait_for_init": false,
       "immediate": false
     },
@@ -2607,6 +2642,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/recorder_level",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/groq_whisper_auth_key",
       "wait_for_init": false,
       "immediate": false
@@ -3179,6 +3219,10 @@
     {
       "name": "steamvr_auto_launch",
       "endpoint": "/run/steamvr_auto_launch"
+    },
+    {
+      "name": "avatar_parameter_control",
+      "endpoint": "/run/avatar_parameter_control"
     }
   ],
   "sensitive_markers": [
@@ -4466,6 +4510,7 @@
         "talk_ai_stop": null,
         "talk_ai_interrupt": null,
         "talk_ai_end_turn": null,
+        "talk_ai_resume": null,
         "saved_phrase_1": null,
         "saved_phrase_2": null,
         "saved_phrase_3": null,
@@ -4511,7 +4556,26 @@
       "kind": "immediate",
       "default": {
         "saved_phrases": false,
-        "talk_ai_proxy": false
+        "talk_ai_proxy": false,
+        "avatar_parameters": false
+      }
+    },
+    {
+      "key": "AVATAR_PARAMETERS",
+      "kind": "immediate",
+      "default": {
+        "state": true,
+        "controls": true,
+        "names": {
+          "speaking": "ASTAROT/Speaking",
+          "translating": "ASTAROT/Translating",
+          "rvc": "ASTAROT/RVC",
+          "toggle_translation": "ASTAROT/Toggle/Translation",
+          "toggle_tts": "ASTAROT/Toggle/TTS",
+          "toggle_captions": "ASTAROT/Toggle/Captions",
+          "your_language": "ASTAROT/Lang/Mine",
+          "target_language": "ASTAROT/Lang/Theirs"
+        }
       }
     },
     {
@@ -4930,7 +4994,12 @@
         "sharevox_speed": "1.0",
         "sharevox_volume": "1.0",
         "sharevox_pitch": "0.0",
-        "sharevox_intonation": "1.0"
+        "sharevox_intonation": "1.0",
+        "voicevox_core_device": "gpu",
+        "voicevox_core_speed": "1.0",
+        "voicevox_core_volume": "1.0",
+        "voicevox_core_pitch": "0.0",
+        "voicevox_core_intonation": "1.0"
       }
     },
     {
@@ -5038,6 +5107,11 @@
     },
     {
       "key": "OSC_QUERY",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "VRCHAT_PRESENCE_CHECK",
       "kind": "saved",
       "default": true
     },
@@ -5273,6 +5347,11 @@
     },
     {
       "key": "FIRST_RUN_SETUP_PENDING",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "FIRST_RUN_SETUP_AUTO_OPEN",
       "kind": "saved",
       "default": true
     },

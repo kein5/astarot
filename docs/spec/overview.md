@@ -55,14 +55,14 @@ flowchart LR
 | Area | Contents |
 |---|---|
 | Sidebar | The feature switches (Translation, Mic input, Listening, Chat reading, TTS, RVC), the language settings (tabs 1 to 3, your language, target languages, swapping, adding and removing target languages, the translator), and the button that opens the settings. When collapsed, it shows only icons |
-| Top | Stop speech, Mute, the inputs and outputs panel, Quick settings (Always on top, VRC mic mute sync, the subtitle overlay on and off; for the subtitle overlay's position and look, it points to "Captions and VR" in the settings), Help |
+| Top | Stop speech, Mute ASTAROT's audio output, the inputs and outputs panel, Quick settings (Always on top, VRC mic mute sync, the subtitle overlay on and off; for the subtitle overlay's position and look, it points to "Captions and VR" in the settings), Help |
 | Inputs and outputs panel | Opens and closes with a button at the top. For your voice and for chat, it shows where they go with the current settings and why the other destinations are not used, the time of each stage of the latest message (ms), and the use of GPU memory (VRAM). It only shows these and does not change settings ([UC-16](use-cases.md#uc-16-入力が届く先と時間を見る)) |
 | Conversation log | Sent messages, recognition results, text read by OCR, system messages. A sent message can be sent again. The screen keeps up to the newest 1,000 entries. While the bottom is shown, the log follows new lines. While you have scrolled up to read, the view stays where it is when lines are added or old lines go away. Sending from the input field brings the view back to the bottom |
 | Input field | Typing and sending messages. Whether Enter sends depends on the Appearance settings. Over 144 characters, a note above the field tells you about the VRChat chatbox limit (sending is not blocked) |
 
 ### Settings screen
 
-You choose a page in the rail on the left. Stop speech, Mute, the back button and, on every page but About, the note that the page's changes apply at once (or, while a change waits for a restart, that it does, #1533) are always at the top. Every setting saves by itself (#1111).
+You choose a page in the rail on the left. Stop speech, Mute ASTAROT's audio output, the back button and, on every page but About, the note that the page's changes apply at once (or, while a change waits for a restart, that it does, #1533) are always at the top. Every setting saves by itself (#1111).
 
 An item that concerns several pages is placed on every page it concerns (VRC mic mute sync, the audio route, the TTS output destination). Changing it on any page changes the same setting, and settings search shows one result for each page.
 
@@ -150,14 +150,14 @@ flowchart LR
 | 場所 | 内容 |
 |---|---|
 | サイドバー | 機能のスイッチ（翻訳、マイク入力、聞き取り、チャット読み取り、TTS、RVC）、言語設定（タブ1〜3、あなたの言語、相手の言語、入れ替え、相手の言語の追加と削除、翻訳エンジン）、設定を開くボタン。たたむとアイコンだけになる |
-| 上部 | 読み上げ停止、ミュート、入力と出力のパネル、クイック設定（最前面固定、VRCマイクミュート同期、字幕オーバーレイのオンとオフ。字幕オーバーレイの位置と見た目は設定の「字幕とVR」へ案内する）、ヘルプ |
+| 上部 | 読み上げ停止、ASTAROTの音声出力をミュート、入力と出力のパネル、クイック設定（最前面固定、VRCマイクミュート同期、字幕オーバーレイのオンとオフ。字幕オーバーレイの位置と見た目は設定の「字幕とVR」へ案内する）、ヘルプ |
 | 入力と出力のパネル | 上部のボタンで開閉する。自分の声とチャットについて、いまの設定で届く先と使わない先の理由、直近のメッセージの段階ごとの時間（ms）、GPUのメモリ（VRAM）の使用量を表示する。表示だけで、設定は変えない（[UC-16](use-cases.md#uc-16-入力が届く先と時間を見る)） |
 | 会話ログ | 送ったメッセージ、認識結果、OCRで読んだ文、システムメッセージ。送ったメッセージは再送できる。画面に残すのは新しい1,000件まで。いちばん下を表示している間は新しい行を追う。上へ戻して読んでいる間は、行が増えても古い行が消えても表示の位置を変えない。入力欄から送ると、いちばん下へ戻る |
 | 入力欄 | メッセージの入力と送信。Enterで送るかどうかはデザインの設定による。144文字を超えると、VRChatのチャットボックスの上限を入力欄の上に知らせる（送信は止めない） |
 
 ### 設定画面
 
-左のレールでページを選ぶ。上部に読み上げ停止、ミュート、戻るボタンと、About以外のページでは「このページの変更はすぐに反映されます」の注記（再起動を待つ変更がある間はそのこと、#1533）が常にある。どの設定も自分で保存する（#1111）。
+左のレールでページを選ぶ。上部に読み上げ停止、ASTAROTの音声出力をミュート、戻るボタンと、About以外のページでは「このページの変更はすぐに反映されます」の注記（再起動を待つ変更がある間はそのこと、#1533）が常にある。どの設定も自分で保存する（#1111）。
 
 複数のページに関係する項目は、関係するページすべてに置く（VRCマイクミュート同期、音声経路、読み上げの出力先）。どのページで変えても同じ設定を変え、設定検索ではページごとに結果が出る。
 

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useAdvancedSettings } from "@logics_configs";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import * as styles from "./VoiceSettings.css.ts";
 import { ModelDownloads, HardwareReadout } from "./ModelDownloads";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
@@ -15,8 +15,10 @@ import { PathField as PathEntry } from "../_components/path_field/PathField";
 import { pathExample } from "../../../../../../logics/common/pathExample";
 import type { SpeechProfile, SpeechServerName, SpeechServerProfileSettings, SpeechServerRow, SpeechServerSettings } from "../../../../../../logics/voice/useSpeechServers";
 import { listeningApart, recognitionServerRuns, sourcesByPath } from "../../../../../../logics/transcription/listeningModel";
-import { Button } from "../../../../../kit/index.ts";
-import { SPEECH_KINDS, SPEECH_SERVER_PROFILES } from "../../../../../../logics/catalog/index.ts";
+import { Button } from "astarot-segal";
+
+import { useModelKinds } from "../../../../../../logics/voice/useModelDownloads";
+import { isSpeechKind } from "../../../../../../logics/voice/modelCatalog";
 
 // The path fields of a profile.
 type PathField = "model" | "voice_file" | "vad_model" | "diarization_model";
@@ -51,9 +53,10 @@ export interface SpeechServersProps {
     embedded?: boolean;
 }
 
-export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = false, embedded = false }: SpeechServersProps) => {
+export const SpeechServers = ({ profiles: requestedProfiles, needed = false, embedded = false }: SpeechServersProps) => {
     const { t } = useI18n();
     const { settings, state, devices, builds, pending, error, send, updateError } = useSpeechServers();
+    const profiles = requestedProfiles ?? settings?.profile_order ?? [];
     // Whether the launch starts the servers the switches would start (#1154); off by default.
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
     // Saves by itself (#1111, decided 3): a choice at once, a path when focus leaves the form or on Enter.
@@ -63,19 +66,21 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
     const pendingKey = JSON.stringify(pending);
     // TTS engines on one page share one GPU/memory reading and headroom choice.
     const [reserve, setReserve] = useState('vr');
-    const tts = profiles.some(name => SPEECH_KINDS.some(kind => kind === name));
+    // A profile of a voice's name runs that voice (the core's kinds, #1579).
+    const kinds = useModelKinds();
+    const tts = profiles.some(name => isSpeechKind(kinds, name));
     useEffect(() => {
-        send("/get/data/speech_server_settings");
-        send("/get/data/speech_server_state");
-        send("/get/data/speech_server_devices");
+        void send("/get/data/speech_server_settings");
+        void send("/get/data/speech_server_state");
+        void send("/get/data/speech_server_devices");
     }, [send]);
     useEffect(() => {
         if (!Object.keys(pending).length) return;
         const timer = setTimeout(() => { updateError("speech_server_request_unconfirmed"); }, 5000);
         return () => clearTimeout(timer);
     }, [saving, pendingKey, updateError]);
-    const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(previous => previous && ({ ...previous,
-        profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } }));
+    const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(ifDrafted(previous => ({ ...previous,
+        profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } })));
     const stateText = (name: SpeechServerName) => t(`speech_servers.state_${pending[name] ? "pending" : state[name]?.state ?? "unknown"}`);
     // The servers a settings row runs (#1396, decided on 2026-11-28). The asr row runs Mic input's
     // server, and Listening's own while Listening has a model of its own in the saved settings
@@ -174,9 +179,12 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
                             <CustomModelLink section={tts ? "tts" : "asr"} />
                             {input("model")}{input(name === "asr" ? "vad_model" : "voice_file")}
                             {/* Optional: with it the server also tells who speaks in the Listening captions. */}
-                            {name === "asr" && <FormRow label={t("speech_servers.diarization_model")} description={t("speech_servers.diarization_help")}>
-                                {pathField("diarization_model")}
-                            </FormRow>}
+                            {/* The speech recognition page leads here for captions and reading support (#1571). */}
+                            {name === "asr" && <div data-setting-id="asr_diarization_model">
+                                <FormRow label={t("speech_servers.diarization_model")} description={t("speech_servers.diarization_help")}>
+                                    {pathField("diarization_model")}
+                                </FormRow>
+                            </div>}
                         </Fold>
                         <FormRow label={t("speech_servers.device")} description={deviceHelp || undefined}>
                             <select aria-label={t("speech_servers.device")} value={row.device} disabled={locked}
@@ -192,15 +200,9 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
                         {name === "japanese" && <HintCheck className={styles.checkLabel} label={t("speech_servers.low_latency")}
                             description={t("speech_servers.low_latency_help")} boxClassName={styles.fieldCheck}
                             checked={!!row.low_latency} disabled={locked} onChange={event => field(name, "low_latency", event.target.checked)} />}
-                        {/* The server's buttons sit in the control column, under its fields (#473). The speech
-                            recognition servers have none: the main switches start and stop them (#1396, decided on
-                            2026-11-28), and a server that hangs is started again by turning its switch off and on. */}
-                        {!recognizes && <div className={`${styles.actions} ${styles.control_column}`}><Button tone="primary" disabled={dirty || saving || busy ||
-                            !row.model.trim() || owner?.error_code === "speech_server_cleanup_unconfirmed"}
-                            onClick={() => send("/run/start_speech_server", { profile: name, generation: owner?.generation })}>{t("speech_servers.start")}</Button>
-                        {/* Nothing to stop while the server is stopped (#473). A start still on its way can be stopped. */}
-                        <Button tone="quiet" disabled={!pending[name] && (!owner || ["stopped", "stopping"].includes(owner.state))}
-                            onClick={() => send("/run/stop_speech_server", { profile: name })}>{t("speech_servers.stop")}</Button></div>}
+                        {/* No server has a start or a stop here (#1396, decided on 2026-11-28; TTS #1398 ★2):
+                            the main switches start and stop them, and a TTS model's sample starts its server
+                            (VoiceAudition). A server that hangs is started again by turning its switch off and on. */}
                         {/* One readout for each server of the row, each with its own state and, under it, its
                             own failure (#1396). */}
                         {servers.map(server => {
@@ -233,7 +235,7 @@ export const SpeechServers = ({ profiles = SPEECH_SERVER_PROFILES, needed = fals
             checked={atLaunch.data === true} disabled={atLaunch.state === "pending"}
             aria-busy={atLaunch.state === "pending"} onChange={() => toggleStartSpeechServersAtLaunch()} />
         <div className={`${styles.actions} ${styles.control_column}`}>
-            <Button disabled={dirty || saving} onClick={() => { send("/get/data/speech_server_settings"); send("/get/data/speech_server_state"); }}>{t("speech_servers.reload")}</Button>
+            <Button disabled={dirty || saving} onClick={() => { void send("/get/data/speech_server_settings"); void send("/get/data/speech_server_state"); }}>{t("speech_servers.reload")}</Button>
         </div>
         </SetupSection>
         {error && <p role="alert">{t([`speech_servers.errors.${error}`, `voice_ui.errors.${error}`], { defaultValue: error })}</p>}

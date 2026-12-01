@@ -98,7 +98,7 @@ test("a value the core works out starts empty, but for the built-in weights and 
 test("every setting waits for the backend with its starting value", async () => {
     const s = await loadSettingsList();
     for (const setting of s.list.SETTINGS_ARRAY) {
-        const state = s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, `Atom_${setting.Base_Name}`));
+        const state = s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, `Atom_${setting.Base_Name}`));
         assert.deepEqual(state, { state: "pending", data: setting.default_value }, setting.Base_Name);
     }
 });

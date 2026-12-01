@@ -19,9 +19,9 @@ import { createLanguageNames } from "../../../logics/common/languageNames.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings";
 import { ModelDownloads } from "../config_page/setting_section/setting_box/advanced_settings/ModelDownloads";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as fixStyles from "./RecognitionFixController.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // Where Settings shows the speech.cpp models and servers (Transcription.tsx).
 const MODELS_SETTING_ID = "speechcpp_section";
@@ -45,7 +45,7 @@ export const RecognitionFixController = () => {
     const { settings: realtime, send: sendRealtime } = useRealtimeASR();
     const { settings: speech, send: sendSpeech } = useSpeechServers();
     const { catalog, state: downloads, error: downloadError, send: sendDownload } = useModelDownloads();
-    const { setTranscriptionSend, setTranscriptionReceive } = useMainFunction();
+    const { switches } = useMainFunction();
     const { showNotification_Success, showNotification_Error } = useNotificationStatus();
     const { openSetup } = useFirstRunSetup();
     const openSettings = useOpenSettings();
@@ -56,13 +56,13 @@ export const RecognitionFixController = () => {
     const [linkFailed, setLinkFailed] = useState(false);
     // The language chosen here, until the saved settings come back with it.
     const chosen = useRef<{ fix: RecognitionFix; language: string } | null>(null);
-    const turnOn = (fix: RecognitionFix) => (fix.source === "mic" ? setTranscriptionSend : setTranscriptionReceive)(true);
+    const turnOn = (fix: RecognitionFix) => switches[fix.source === "mic" ? "transcription_send" : "transcription_receive"].set(true);
 
     useEffect(() => () => { setRequest(null); }, [setRequest]);
     // A new refusal offers its own first language.
     useEffect(() => { if (request) { setLanguage(firstLanguage(request.languages, i18n.language)); setLinkFailed(false); } }, [request]);
     const offersModel = !!request && request.auto && realtime?.server === "bundled";
-    useEffect(() => { if (offersModel && !catalog) sendDownload("/get/data/model_download_catalog"); }, [offersModel, !!catalog]);
+    useEffect(() => { if (offersModel && !catalog) void sendDownload("/get/data/model_download_catalog"); }, [offersModel, !!catalog]);
 
     // The language is saved: the switch is turned on again, as the user asked for it.
     useEffect(() => {
@@ -80,12 +80,12 @@ export const RecognitionFixController = () => {
     const saved = savedFor(waiting?.fix.source ?? request?.source);
     const job = waiting ? downloads.jobs[waiting.model] : undefined;
     const ours = job?.job_id && job.job_id !== waiting?.before ? job : undefined;
-    const ready = ours?.phase === "ready" ? ours.job_id ?? null : null;
+    const ready = ours?.phase === "ready" ? ours.job_id : null;
     const applied = useRef<string | null>(null);
     useEffect(() => {
         if (!ready || !waiting || applied.current === ready) return;
         applied.current = ready;
-        sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
+        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(waiting.fix.source === "speaker" && { source: "speaker" }) });
     }, [ready]);
     const arrived = !!waiting && saved !== "" && saved !== waiting.expected;
@@ -114,7 +114,7 @@ export const RecognitionFixController = () => {
     const sharing = useRef<RecognitionFix | null>(null);
     useEffect(() => {
         const fix = sharing.current;
-        if (!fix || (asr?.listening_model ?? "") !== "") return;
+        if (!fix || asr?.listening_model !== "") return;
         sharing.current = null;
         turnOn(fix);
     }, [asr?.listening_model]);
@@ -133,13 +133,13 @@ export const RecognitionFixController = () => {
         try { await openUrl(installUrl); setLinkFailed(false); } catch { setLinkFailed(true); }
     };
     const names = createLanguageNames(i18n.language);
-    const chooseLanguage = () => {
-        if (!realtime || !language) return;
+    // Only with the saved settings and a language; the button is disabled without them.
+    const chooseLanguage = realtime && language ? () => {
         chosen.current = { fix, language };
         close();
         setRequest(null);
-        sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
-    };
+        void sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
+    } : undefined;
     const detecting = offersModel ? detectingAsr(catalog) : null;
     // The name of Mic input's model, for the offer to share it: its catalog entry's, if it is one.
     const micName = (() => {
@@ -147,13 +147,13 @@ export const RecognitionFixController = () => {
         const entry = id ? catalog?.models.find(model => model.id === id) : undefined;
         return entry ? familyLabel(entry) : t("recognition_fix.mic_model");
     })();
-    const share = () => {
-        if (!speech || !asr) return;
+    // Only with the saved settings of the servers; the button is disabled without them.
+    const share = speech && asr ? () => {
         sharing.current = fix;
         close();
         setRequest(null);
-        sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
-    };
+        void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
+    } : undefined;
     const detectBody = fix.source === "speaker" ? "recognition_fix.detect_body_listening" : "recognition_fix.detect_body";
     // Named by its title, without a description, as the other dialogs of the kit (D-23, D-43).
     return <div className={`${styles.container} ${dialogStyles.host}`}>
@@ -174,14 +174,14 @@ export const RecognitionFixController = () => {
                     </select>
                 </label>
                 <div className={fixStyles.languageAction}>
-                    <Button tone="primary" disabled={!realtime || !language} onClick={chooseLanguage}>{t("recognition_fix.use_language")}</Button>
+                    <Button tone="primary" disabled={!chooseLanguage} onClick={chooseLanguage}>{t("recognition_fix.use_language")}</Button>
                 </div>
             </div>}
             {/* A model that tells the language, through the catalog's review: its size and license
                 are shown and agreed to before anything is downloaded. */}
             {detecting && <section data-recognition-fix-model aria-label={t("recognition_fix.detect_heading")}>
                 <h3>{t("recognition_fix.detect_heading")}</h3>
-                <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech?.languages?.length ?? 0 })}</p>
+                <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech.languages.length })}</p>
                 <ModelDownloads targets={["asr"]} only={[detecting.id]} expected={{ asr: { model: saved } }}
                     onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: saved })} />
             </section>}
@@ -196,7 +196,7 @@ export const RecognitionFixController = () => {
                     {t("recognition_fix.open_setting")}</Button>}
                 {retriesServer(fix) && <Button tone="primary" onClick={() => { cancel(); turnOn(fix); }}>{t("recognition_fix.turn_on_again")}</Button>}
                 {fix.kind === "models" && <Button tone="primary" onClick={() => { cancel(); openSetup(); }}>{t("recognition_fix.get_models")}</Button>}
-                {fix.kind === "share" && <Button tone="primary" disabled={!speech || !asr} onClick={share}>{t("recognition_fix.use_shared", { model: micName })}</Button>}
+                {fix.kind === "share" && <Button tone="primary" disabled={!share} onClick={share}>{t("recognition_fix.use_shared", { model: micName })}</Button>}
             </DialogFooter>
         </Dialog>
     </div>;

@@ -1,8 +1,9 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { sameSnapshot } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
-import type { CatalogEntry, UserModel } from "./modelCatalog.ts";
+import type { CatalogEntry, ModelKinds, UserModel } from "./modelCatalog.ts";
 import type { HardwareState, ModelGuidance, ModelValidation } from "./modelHardwareAdvice.ts";
 
 // The model download replies of the core (docs/voice-stack/model-downloads.md), as far as this
@@ -17,7 +18,7 @@ export interface ModelCatalogGuidance extends ModelGuidance {
 
 // The speech.cpp model a catalog row is a file of, with the languages it reads.
 export interface CatalogSpeech extends NonNullable<CatalogEntry["speech"]> {
-    readonly languages?: readonly string[];
+    readonly languages: readonly string[];
 }
 
 // One downloadable file of a model in the catalog (native/ops/src/downloads/catalog.rs), as the
@@ -36,12 +37,16 @@ export interface ModelCatalogRow extends CatalogEntry {
     readonly artifacts: readonly { readonly filename: string; readonly size: number }[];
     readonly guidance?: ModelCatalogGuidance | null;
     readonly restrictions?: unknown;
+    // A VOICEVOX voice pack's characters (ADR-019): name, credit, terms page, restrictions, styles.
+    readonly voices?: unknown;
 }
 
-// /get/data/model_download_catalog.
+// /get/data/model_download_catalog. kinds: what the app does with the models of each target, as the
+// core declares it (#1579).
 export interface ModelDownloadCatalog {
     readonly catalog_version: string;
     readonly models: readonly ModelCatalogRow[];
+    readonly kinds: ModelKinds;
     readonly [key: string]: unknown;
 }
 
@@ -162,6 +167,14 @@ const backendStopped = () => {
     modelDownloads.set("hardware", value => value.phase === "probing" ? { ...value, phase: "failed", error_code: "backend_unavailable" } : value);
 };
 const reset = () => modelDownloads.reset();
+const STATE = "/get/data/model_download_state", HARDWARE = "/get/data/model_download_hardware", USER_MODELS = "/get/data/user_models";
+// What a command reads again when the core failed it (500): it may have been done in part.
+const READ_AFTER_FAILURE: Readonly<Record<string, string>> = {
+    "/run/start_model_download": STATE, "/run/check_model_download": STATE, "/run/cancel_model_download": STATE,
+    "/run/apply_model_download": STATE, "/run/refresh_model_download_hardware": HARDWARE,
+    "/run/register_user_model": USER_MODELS, "/run/remove_user_model": USER_MODELS, "/run/apply_user_model": USER_MODELS,
+};
+// The pages say a refusal of any of these requests, the reads too (errors/featureRefusal.ts).
 export const send = async (endpoint: string, data?: ModelDownloadRequestData): Promise<void> => {
     const isHardware = endpoint.includes("model_download_hardware");
     let request: PendingModelRequest | undefined;
@@ -174,7 +187,13 @@ export const send = async (endpoint: string, data?: ModelDownloadRequestData): P
         modelDownloads.set("error", null); modelDownloads.set("pending", [...(pending ?? []), request]);
     }
     if (isHardware && endpoint.startsWith("/run/")) modelDownloads.set("hardware", { ...modelDownloads.get("hardware"), phase: "probing" });
-    if (!await sendCommand(endpoint, data)) {
+    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    const refusal = refusalOf(reply);
+    if (refusal) {
+        updateError(refusal.code || "download_failed", endpoint);
+        const read = refusal.status === 500 ? READ_AFTER_FAILURE[endpoint] : undefined;
+        if (read) void send(read);
+    } else if (!wasSent(reply)) {
         if (isHardware) modelDownloads.set("hardware", { ...modelDownloads.get("hardware"), phase: "failed", error_code: "backend_unavailable" });
         else if (!request || modelDownloads.get("pending")?.includes(request)) updateError("backend_unavailable", endpoint);
     }
@@ -186,8 +205,8 @@ const ensureHardware = () => {
 const ready = () => {
     reset();
     void send("/get/data/model_download_catalog");
-    void send("/get/data/model_download_state");
-    void send("/get/data/user_models");
+    void send(STATE);
+    void send(USER_MODELS);
 };
 
 modelDownloads.receive({
@@ -210,10 +229,15 @@ modelDownloads.lifecycle({ backendStopped, backendReady: ready });
 // The hardware while it is probed, the downloads while one is asked for or under way, and the
 // commands' answers, given up after 10 s without one (expireUnconfirmed).
 modelDownloads.poll({ every: 500, fields: ["hardware"], busy: () => modelDownloads.get("hardware").phase === "probing",
-    ask: () => send("/get/data/model_download_hardware") });
-modelDownloads.poll({ every: 750, fields: ["pending", "state"], ask: () => send("/get/data/model_download_state"),
+    ask: () => send(HARDWARE) });
+modelDownloads.poll({ every: 750, fields: ["pending", "state"], ask: () => send(STATE),
     busy: () => !!modelDownloads.get("pending") || Object.values(modelDownloads.get("state").jobs).some(isActive) });
 modelDownloads.poll({ after: 10000, fields: ["pending"], busy: () => !!modelDownloads.get("pending"), ask: expireUnconfirmed });
+
+// The kinds of model the core sent with the catalog, for a page that reads no more of it; none until
+// the catalog's answer has come (kindsOf in modelCatalog.ts, for a page that has the catalog).
+const NO_KINDS: ModelKinds = Object.freeze([]);
+export const useModelKinds = (): ModelKinds => modelDownloads.useValue("catalog")?.kinds ?? NO_KINDS;
 
 export const useModelDownloads = () => ({
     catalog: modelDownloads.useValue("catalog"), state: modelDownloads.useValue("state"), hardware: modelDownloads.useValue("hardware"),

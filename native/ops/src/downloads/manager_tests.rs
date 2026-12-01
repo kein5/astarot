@@ -1047,3 +1047,17 @@ fn every_answer_carries_the_files_on_the_pc() {
     assert_eq!(on_pc(&s.manager.cancel("test-model", text(&job, "job_id")).unwrap()), Some(files.clone()));
     assert_eq!(on_pc(&s.manager.state()), Some(files));
 }
+
+/// The catalog's answer sends the kinds of model (#1579), in the targets' order, so the UI keeps no
+/// list of its own.
+#[test]
+fn the_catalog_sends_each_kind_with_what_the_app_does_with_it() {
+    let s = setup();
+    let kinds = serde_json::to_value(s.manager.catalog()).unwrap()["kinds"].clone();
+    let ids: Vec<&str> = kinds.as_array().unwrap().iter().map(|kind| kind["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", "ocr", "translation", "voicevox"]);
+    assert_eq!(kinds[0], json!({"id": "japanese", "speech": true, "user_files": [{"role": "model", "suffix": ".gguf"}], "pathless": false}));
+    assert_eq!(kinds[5], json!({"id": "rvc", "speech": false, "user_files": [{"role": "model", "suffix": ".pth"}, {"role": "index", "suffix": ".index"}], "pathless": false}));
+    assert_eq!(kinds[7], json!({"id": "translation", "speech": false, "user_files": [], "pathless": true}));
+    assert_eq!(kinds[8], json!({"id": "voicevox", "speech": false, "user_files": [], "pathless": true}));
+}

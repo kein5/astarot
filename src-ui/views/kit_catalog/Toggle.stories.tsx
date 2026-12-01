@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useArgs } from "storybook/preview-api";
 import { useI18n } from "@useI18n";
-import { Toggle, ToggleGroup, ToggleGroupItem, type ToggleProps } from "../kit/index.ts";
+import { Toggle, ToggleGroup, ToggleGroupItem, type ToggleProps } from "astarot-segal";
 import { Example, T } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

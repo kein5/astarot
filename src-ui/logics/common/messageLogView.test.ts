@@ -79,3 +79,11 @@ test("a selection keeps the rows between its ends mounted, in either direction",
     assert.equal(rowsBetween(shown, { from: "gone", to: "b" }), undefined); // 選択した行が上限で消えた
     assert.deepEqual(rowsBetween(rows(1, 2), { from: "2", to: "1" }), [0, 1]); // DOM の属性は文字列
 });
+
+test("rows that changed places are each shown once, and an empty row keeps its place among them", () => {
+    // c moved before b while x was removed: every row of the log once, in the log's order.
+    const view = nextLogView(rows("a", "x", "b", "c"), rows("a", "c", "b"));
+    assert.deepEqual([view.rows.map(row => row.gone ? `(${row.id})` : row.id), view.shift], [["a", "(x)", "c", "b"], false]);
+    const swapped = rows("a", "c", "b");
+    assert.equal(nextLogView(rows("a", "b", "c"), swapped).rows, swapped);
+});

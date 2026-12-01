@@ -8,23 +8,27 @@ import * as polledState from "../common/polledState.ts";
 import * as routeState from "./routeState.ts";
 import * as pendingVoiceRequest from "./pendingVoiceRequest.ts";
 import type { ModelDownloadState } from "./useModelDownloads.ts";
+import { replyOf, voiceActionNotices } from "../test/featureAnswers.ts";
 
 type VoiceModule = typeof import("./useVoice.ts");
 type DownloadsModule = typeof import("./useModelDownloads.ts");
 type ServersModule = typeof import("./useSpeechServers.ts");
 
 // Loads a hook's module with the polled state it shares, and draws the hook that name picks.
-async function setup<M, R>(file: string, name: (module: M) => () => R) {
+// sent: whether a command is sent (it is, unless a test says it could not be); a request that waits
+// for its answer (errors/featureRefusal.ts) is taken by the core when it was sent.
+async function setup<M, R>(file: string, name: (module: M) => () => R, sent: () => Promise<boolean> = async () => true) {
     const runtime = hooks();
     const dependencies = { "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-        "../common/ipcClient.ts": { sendCommand: async () => true, sendOrRequest: async () => true } };
+        "./voiceActionNotice.ts": voiceActionNotices(),
+        "../common/ipcClient.ts": { sendCommand: sent, requestCommand: async (endpoint: string) => replyOf(endpoint, await sent()) } };
     // The speech servers read the voice's status: one voice domain on the test's store.
     const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
     const module = file === "./useVoice.ts" ? loaded<M>(voice)
         : await loadModule<M>(new URL(file, import.meta.url), runtime, { ...dependencies, "./useVoice.ts": voice });
     const useHook = name(module);
     const render = () => runtime.render(useHook);
-    return { runtime, render, useHook };
+    return { runtime, render, useHook, module };
 }
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 // The harness makes every atom with atom(initial), so each can be set as well as read.
@@ -152,6 +156,79 @@ test("TTS generation guard and direct stop/error acknowledgement conditions rema
     assert.equal(render().directPending, null);
 });
 
+// A refusal of a switch (#1326): 404, 423 and 500 end the wait of the request they answer, and a
+// refused ON ends its own wait whatever its status. An OFF while a bundled server was starting
+// cancels that ON, which is not an error.
+test("a refused TTS switch ends only its own request's wait, and a cancelled ON says nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { render } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice);
+    render().updateStatus({ observation_id: "1", tts_generation: 1, tts_enabled: false });
+    await render().send("/run/enable_tts");
+    render().updateTtsError("tts_enable_cancelled", "/run/enable_tts", 409);
+    assert.deepEqual([render().ttsError, render().ttsPending?.intent], [null, true]);
+    // The answer for an OFF does not end the ON's wait, nor does the notice that an answer is late.
+    render().updateTtsError("tts_state_changed", "/run/disable_tts", 500);
+    assert.deepEqual([render().ttsError, render().ttsPending?.intent], ["tts_state_changed", true]);
+    render().updateTtsError("voice_request_unconfirmed");
+    assert.equal(render().ttsPending?.intent, true);
+    for (const [code, status] of [["tts_output_missing", 404], ["tts_engine_not_ready", 423], ["tts_source_not_selected", 400]] as const) {
+        await render().send("/run/enable_tts");
+        render().updateTtsError(code, "/run/enable_tts", status);
+        assert.deepEqual([render().ttsError, render().ttsPending], [code, null], code);
+    }
+    // A refused OFF with another status keeps waiting for the status to say it.
+    await render().send("/run/disable_tts");
+    render().updateTtsError("tts_state_changed", "/run/disable_tts", 400);
+    assert.equal(render().ttsPending?.intent, false);
+});
+
+test("a refused direct voice switch ends only its own request's wait", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { render } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice);
+    await render().send("/run/start_direct_voice", { mode: "converted" });
+    render().updateDirectError("direct_voice_stop_required", "/run/stop_direct_voice", 423);
+    assert.deepEqual([render().directError, render().directPending?.intent], ["direct_voice_stop_required", true]);
+    render().updateDirectError("direct_voice_stop_required", "/run/start_direct_voice", 423);
+    assert.deepEqual([render().directError, render().directPending], ["direct_voice_stop_required", null]);
+    await render().send("/run/start_direct_voice", { mode: "converted" });
+    render().updateDirectError("direct_voice_stop_required", "/run/start_direct_voice", 400);
+    assert.equal(render().directPending, null);
+    await render().send("/run/stop_direct_voice");
+    render().updateDirectError("direct_voice_stop_required", "/run/stop_direct_voice", 400);
+    assert.equal(render().directPending?.intent, false);
+});
+
+// The Device page's microphone is direct voice's default input: followed until another input is
+// picked here, and never while an input runs (#1326).
+test("direct voice follows the default input until another one is picked, and never retargets one that runs", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { render, module } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice);
+    const source = (name: string) => ({ cookie: 1, serial: name.length, name, media_class: "Audio/Source" });
+    const sources = (preferred: ReturnType<typeof source> | null) => ({ sources: ["Mic A", "Mic B", "Mic C"].map(name => ({ id: source(name) })),
+        error: null, preferred });
+    render().updateDirectSources(sources(source("Mic A")));
+    assert.equal(render().selectedSource, module.sourceKey(source("Mic A")));
+    assert.equal(render().directSources.sources.length, 3);
+    render().updateDirectSources(sources(source("Mic B")));
+    assert.equal(render().selectedSource, module.sourceKey(source("Mic B")), "still the default: it follows");
+    // No default said: the choice stays.
+    render().updateDirectSources(sources(null));
+    assert.equal(render().selectedSource, module.sourceKey(source("Mic B")));
+    // Another input picked here: kept when the default changes.
+    render().setSelectedSource(module.sourceKey(source("Mic A")));
+    render().updateDirectSources(sources(source("Mic C")));
+    assert.equal(render().selectedSource, module.sourceKey(source("Mic A")));
+    // While an input runs or is asked to start, the default is not followed either.
+    render().setSelectedSource(module.sourceKey(source("Mic C")));
+    render().updateDirectState({ observation_id: "1", generation: 1, requested: true });
+    render().updateDirectSources(sources(source("Mic B")));
+    assert.equal(render().selectedSource, module.sourceKey(source("Mic C")));
+    render().updateDirectState({ observation_id: "2", generation: 2, requested: false, pending: false, stopping: false });
+    await render().send("/run/start_direct_voice", { mode: "passthrough" });
+    render().updateDirectSources(sources(source("Mic B")));
+    assert.equal(render().selectedSource, module.sourceKey(source("Mic C")));
+});
+
 test("downloads and hardware skip equal observations, reject overtaken responses and reset their cursors", async () => {
     const { runtime, render } = await setup("./useModelDownloads.ts", (module: DownloadsModule) => module.useModelDownloads);
     for (const [field, update, first, changed] of [
@@ -235,6 +312,35 @@ test("speech servers keep Listening's own server, its requests and its end", asy
     assert.deepEqual(render().pending, { asr_listening: { generation: 5 } });
     render().backendStopped();
     assert.deepEqual([render().state.asr?.state, render().state.asr_listening?.state], ["failed", "failed"]);
+});
+
+test("a start before the state knows its server waits on no generation yet, and one answer can end two waits", async () => {
+    const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
+    await render().send("/run/start_speech_server", { profile: "japanese" });
+    await render().send("/run/start_speech_server", { profile: "asr" });
+    assert.deepEqual(render().pending, { japanese: { generation: -1 }, asr: { generation: -1 } });
+    render().updateState({ japanese: { generation: 0, state: "preparing" }, asr: { generation: 0, state: "preparing" } });
+    assert.deepEqual(render().pending, {});
+    assert.deepEqual([render().state.japanese?.state, render().state.asr?.state], ["preparing", "preparing"]);
+});
+
+test("the settings are kept as the core answers them; an error ends every wait, and its clearing does not", async () => {
+    const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
+    await render().send("/run/start_speech_server", { profile: "japanese" });
+    render().updateError(null);
+    assert.deepEqual([render().pending, render().error], [{ japanese: { generation: -1 } }, null]);
+    render().updateError("speech_server_failed");
+    assert.deepEqual([render().pending, render().error], [{}, "speech_server_failed"]);
+    // Test data: settings with one profile's fields; the hook keeps the answer as it is.
+    const settings = unchecked<NonNullable<ReturnType<typeof render>["settings"]>>({ profiles: { japanese: { model: "/m/irodori.gguf" } } });
+    render().updateSettings(settings);
+    assert.deepEqual([render().settings, render().error], [settings, null]);
+});
+
+test("a start that cannot be sent says the core is not there and waits for nothing", async () => {
+    const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers, async () => false);
+    assert.equal(await render().send("/run/start_speech_server", { profile: "japanese" }), false);
+    assert.deepEqual([render().pending, render().error], [{}, "backend_unavailable"]);
 });
 
 test("speech server devices keep what the CPU and GPU choices run on, and nothing unknown", async () => {

@@ -1,7 +1,6 @@
 import { useI18n } from "@useI18n";
 import { useAppearance } from "@logics_configs";
-import { Button } from "../../../../../kit/index.ts";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
+import { Button, Tooltip } from "astarot-segal";
 import { atLogFontLimit, nextLogFontSize } from "../../../../../../logics/main/logFontSize.ts";
 import * as styles from "./LogFontButtons.css.ts";
 
@@ -24,7 +23,7 @@ export const LogFontButtons = () => {
         return <Tooltip bare placement="top" title={name}>
             <Button size="compact" className={styles.button} aria-label={name} aria-disabled={!known || limit ? true : undefined}
                 data-log-font={side}
-                onClick={() => { if (known && !limit) setMessageLogUiScaling(nextLogFontSize(size, direction)); }}>
+                onClick={() => { if (known && !limit) void setMessageLogUiScaling(nextLogFontSize(size, direction)); }}>
                 {/* i18n-exempt: a font-size symbol, as on the VR toolbar; the button's name says smaller or larger */}
                 {direction < 0 ? "A−" : "A＋"}
             </Button>

@@ -4,12 +4,20 @@
     python tools/rust_coverage.py --crate native/ops       # one crate (repeatable)
     python tools/rust_coverage.py --summary "$GITHUB_STEP_SUMMARY"
 
-Each crate is measured with its own tests (`cargo llvm-cov --summary-only --json`), so code its
-callers' tests reach counts for them only. A failing test does not stop the measurement
-(`--ignore-run-fail`); its crate is marked in the table. A crate that cannot be built or measured
-is listed as such and the others go on. The numbers are reported, never held to a threshold: the
-CI job shows them and does not fail on them (decision 1 of #871). The source files' test modules
-count too, so added tests also add lines. docs/development.md tells how to read and run it.
+Each crate is measured with its own tests, so code its callers' tests reach counts for them only.
+A failing test does not stop the measurement (`--ignore-run-fail`); its crate is marked in the
+table. A crate that cannot be built or measured is listed as such and the others go on. The
+numbers are reported, never held to a threshold: the CI job shows them and does not fail on them
+(decision 1 of #871). The source files' test modules count too, so added tests also add lines.
+docs/development.md tells how to read and run it.
+
+The tests and the report run as two steps (`cargo llvm-cov --no-report`, then `cargo llvm-cov
+report`). In between, llvm-profdata reads every profile the tests wrote (`*.profraw`). One it
+cannot read, such as the profile of a child process killed while it was writing it, would stop
+the merge for the whole crate, so it is left out of the report and counted in the table. An empty
+one, which the merge would skip, is counted too. A crate is not measured only when none of its
+profiles can be read. `--no-report` also turns off what
+cargo-llvm-cov removes before its tests, so `clean` removes it first.
 
 It needs cargo-llvm-cov (mise.toml) and rustup's llvm-tools component.
 """
@@ -17,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -27,22 +36,85 @@ sys.path.insert(0, str(ROOT / "tools"))
 from dev import NATIVE_CRATES  # noqa: E402
 
 KINDS = ("lines", "functions", "regions")
+NOT_BUILT = "not measured (build or run failed)"
+
+
+def cargo(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["cargo", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def llvm_profdata() -> str:
+    """The llvm-profdata cargo-llvm-cov uses: $LLVM_PROFDATA, else rustup's llvm-tools."""
+    if os.environ.get("LLVM_PROFDATA"):
+        return os.environ["LLVM_PROFDATA"]
+    rustc = os.environ.get("RUSTC", "rustc")
+    libdir = subprocess.run([rustc, "--print", "target-libdir"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    return str(Path(libdir).parent / "bin" / ("llvm-profdata.exe" if os.name == "nt" else "llvm-profdata"))
+
+
+def layout(manifest: Path) -> dict | None:
+    """Where cargo-llvm-cov keeps one crate's build and profiles: {"target", "profdata", "package"}."""
+    run = cargo("metadata", "--format-version", "1", "--no-deps", "--locked", "--manifest-path", str(manifest))
+    if run.returncode != 0:
+        return None
+    metadata = json.loads(run.stdout)
+    packages = [p["name"] for p in metadata["packages"] if Path(p["manifest_path"]).resolve() == manifest.resolve()]
+    if not packages:
+        return None
+    custom = os.environ.get("CARGO_LLVM_COV_TARGET_DIR")
+    target = ROOT / custom if custom else Path(metadata["target_directory"]) / "llvm-cov-target"
+    return {"target": target, "profdata": target / f"{Path(metadata['workspace_root']).name}.profdata", "package": packages[0]}
+
+
+def clean(manifest: Path, where: dict) -> None:
+    """What `cargo llvm-cov` removes before its tests unless --no-report is given: the earlier
+    profiles, their merge and the crate's own build, so that no earlier run counts."""
+    for old in [*where["target"].glob("*.profraw"), where["profdata"]]:
+        old.unlink(missing_ok=True)
+    cargo("clean", "--package", where["package"], "--manifest-path", str(manifest), "--target-dir", str(where["target"]))
+
+
+def readable(profdata: str, profile: Path) -> bool:
+    """Whether llvm-profdata reads the profile, as the merge would."""
+    return subprocess.run([profdata, "show", str(profile)], capture_output=True).returncode == 0
+
+
+def drop_unreadable(profiles: list[Path], profdata: str) -> list[Path]:
+    """Removes each profile llvm-profdata cannot read and returns them."""
+    dropped = [profile for profile in profiles if not readable(profdata, profile)]
+    for profile in dropped:
+        profile.unlink(missing_ok=True)
+    return dropped
 
 
 def measure(crate: str, out: Path) -> dict:
-    """{"totals": ..., "tests_failed": bool} for one crate, or {"error": reason}."""
+    """{"totals": ..., "tests_failed": bool, "profiles": n, "unreadable_profiles": n} for one
+    crate, or {"error": reason}."""
+    manifest = ROOT / crate / "Cargo.toml"
+    where = layout(manifest)
+    if where is None:
+        return {"error": NOT_BUILT}
+    clean(manifest, where)
+    run = cargo("llvm-cov", "--locked", "--manifest-path", str(manifest), "--ignore-run-fail", "--no-report")
+    if run.returncode != 0:
+        return {"error": NOT_BUILT}
+    failed = "test result: FAILED" in run.stdout + run.stderr
+    profiles = sorted(where["target"].glob("*.profraw"))
+    dropped = drop_unreadable(profiles, llvm_profdata())
+    if not profiles:
+        return {"error": "not measured (no profile written)"}
+    if len(dropped) == len(profiles):
+        return {"error": f"not measured (none of {len(profiles)} profiles readable)"}
     report = out / (crate.replace("/", "_") + ".json")
-    command = ["cargo", "llvm-cov", "--locked", "--manifest-path", str(ROOT / crate / "Cargo.toml"),
-               "--ignore-run-fail", "--summary-only", "--json", "--output-path", str(report)]
-    run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    run = cargo("llvm-cov", "report", "--manifest-path", str(manifest), "--summary-only", "--json", "--output-path", str(report))
     if run.returncode != 0 or not report.is_file():
-        return {"error": "not measured (build or run failed)"}
+        return {"error": "not measured (report failed)"}
     try:
         totals = json.loads(report.read_text(encoding="utf-8"))["data"][0]["totals"]
     except (ValueError, KeyError, IndexError):
         return {"error": "not measured (unreadable report)"}
-    failed = "test result: FAILED" in run.stdout + run.stderr
-    return {"totals": {kind: totals[kind] for kind in KINDS}, "tests_failed": failed}
+    return {"totals": {kind: totals[kind] for kind in KINDS}, "tests_failed": failed,
+            "profiles": len(profiles), "unreadable_profiles": len(dropped)}
 
 
 def percent(part: dict) -> str:
@@ -61,6 +133,13 @@ def aggregate(results: dict[str, dict]) -> dict[str, dict[str, int]]:
     return total
 
 
+def note(result: dict) -> str:
+    notes = ["a test failed"] if result["tests_failed"] else []
+    if result.get("unreadable_profiles"):
+        notes.append(f"{result['unreadable_profiles']} of {result['profiles']} profiles unreadable, left out")
+    return "; ".join(notes)
+
+
 def table(results: dict[str, dict]) -> str:
     """A Markdown table of `crate -> measure()`, with the total of the measured crates."""
     lines = ["| Crate | Lines | Functions | Regions | Lines not run | Note |", "|---|---:|---:|---:|---:|---|"]
@@ -71,8 +150,7 @@ def table(results: dict[str, dict]) -> str:
             continue
         totals = result["totals"]
         missed = totals["lines"]["count"] - totals["lines"]["covered"]
-        note = "a test failed" if result["tests_failed"] else ""
-        lines.append(f"| {name} | {percent(totals['lines'])} | {percent(totals['functions'])} | {percent(totals['regions'])} | {missed} | {note} |")
+        lines.append(f"| {name} | {percent(totals['lines'])} | {percent(totals['functions'])} | {percent(totals['regions'])} | {missed} | {note(result)} |")
     total = aggregate(results)
     missed = total["lines"]["count"] - total["lines"]["covered"]
     lines.append(f"| Total | {percent(total['lines'])} | {percent(total['functions'])} | {percent(total['regions'])} | {missed} | |")

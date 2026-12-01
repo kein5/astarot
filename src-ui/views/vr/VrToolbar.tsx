@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useVr } from "@logics_configs";
 import { VrTooltipButton } from "./VrTooltip";
 import { HAND_PATH } from "./VrHandIcon";
@@ -25,7 +25,6 @@ const FONT_SIZE = { min: 14, max: 28 };
 
 export const VrToolbar = () => {
     const { t } = useI18n();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentOverlayVrPanelAnchor: anchor, setOverlayVrPanelAnchor,
         currentOverlayVrPanelLocked: locked, toggleOverlayVrPanelLocked,
         currentOverlayVrPanelOpacity: opacity, setOverlayVrPanelOpacity,
@@ -40,7 +39,7 @@ export const VrToolbar = () => {
                 label={`${t("vr_panel.tooltip.anchor")}: ${t(`vr_panel.${key}`)}`}
                 tipState={anchor.data === id ? t("vr_panel.language.selected") : `${current}: ${currentAnchor}`}
                 tipHelp={anchor.data === id ? "" : t("vr_panel.tooltip.choose_anchor")}
-                selected={anchor.data === id} state={anchor} onClick={() => { if (anchor.data !== id) setOverlayVrPanelAnchor(id); }}>
+                selected={anchor.data === id} state={anchor} onClick={() => { if (anchor.data !== id) void setOverlayVrPanelAnchor(id); }}>
                 <Icon name={icon} right={id === "RightHand"} />
                 {/* i18n-exempt: a mark on the hand icon, hidden from screen readers; the button's label names the hand */}
                 {(id === "LeftHand" || id === "RightHand") && <span className={styles.hand_side} aria-hidden="true">{id === "LeftHand" ? "L" : "R"}</span>}
@@ -49,7 +48,7 @@ export const VrToolbar = () => {
         <div className={styles.group} role="group" aria-label={t("vr_panel.tooltip.position")}>
             <Button className={styles.recall_button} label={t("vr_panel.recall_log")}
                 tipState={`${t("vr_panel.tooltip.anchor")}: ${currentAnchor}`} tipHelp={t("vr_panel.tooltip.recall_help")}
-                onClick={() => asyncStdoutToPython("/run/vr_panel_recall_log")}><Icon name="recall" /></Button>
+                onClick={() => sendCommand("/run/vr_panel_recall_log")}><Icon name="recall" /></Button>
             <Button className={styles.lock_button} label={t("vr_panel.lock")} selected={locked.data === true} state={locked}
                 tipState={locked.data === true ? t("vr_panel.locked") : t("vr_panel.tooltip.unlocked")}
                 tipHelp={t(`vr_panel.tooltip.${locked.data === true ? "unlock_help" : "lock_help"}`)}

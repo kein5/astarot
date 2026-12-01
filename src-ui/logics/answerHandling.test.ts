@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { test, vi } from "vitest";
-import { featureResyncReads } from "./common/pendingRequestRecovery.ts";
 import { expectBackendExit } from "./common/sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./common/sidecarExitExpectation.ts";
 import { requests } from "./test/ipcReference.ts";
-import { localeAt, readLocale } from "./test/locales.ts";
-import { ACTIVE_SETUP_PHASES, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
+import { readLocale, localeAt } from "./test/locales.ts";
+import { QUIET_REFUSAL, SAYS_REFUSAL } from "./errors/featureRefusal.ts";
+import { ACTIVE_SETUP_PHASES, captionSwitchAtoms, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
 import type { Call, HookValues, RecordedRoutes } from "./test/routeRecorder.ts";
 
 // What useReceiveRoutes does with an answer besides handing it to its route (routeTable.test.ts):
@@ -18,8 +18,8 @@ const call = (name: string, ...args: unknown[]): Call => ({ name, args });
 const fieldOf = (value: unknown, name: string): unknown => typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
 // The calls besides the language mutations, which every answer passes on.
 const callsOf = (r: RecordedRoutes) => r.calls.filter(({ name }) => !name.startsWith("languageMutations."));
-// The requests the routes sent to the core, through any feature's send or asyncStdoutToPython.
-const sent = (r: RecordedRoutes) => r.calls.filter(({ name }) => name.endsWith(".send") || name === "useStdoutToPython.asyncStdoutToPython")
+// The requests the routes sent to the core, through any feature's send or read, or ipcClient's sendCommand.
+const sent = (r: RecordedRoutes) => r.calls.filter(({ name }) => name.endsWith(".send") || name.endsWith(".read") || name === "ipcClient.sendCommand")
     .map(({ args }) => args[0]);
 
 test("a log without an endpoint is read with the endpoint \"\", and a message without a status stops", async () => {
@@ -75,23 +75,67 @@ test("everything the routes ask the core for is a request the core answers", asy
     const r = await loadRecordedRoutes();
     r.receive("/run/initialization_complete", 200, {});
     for (const endpoint of ["/run/register_translation_catalog_entry", "/set/enable/obs_browser_source", "/set/data/selected_mic_device",
-        "/run/apply_model_download", "/set/data/voice_settings", "/run/enable_tts", "/set/enable/transcription_send"]) r.receive(endpoint, 200, {});
-    for (const endpoint of ["/run/enable_tts", "/run/start_speech_server", "/run/start_direct_voice"]) r.receive(endpoint, 500, {});
-    for (const endpoint of Object.keys(featureResyncReads)) r.receive(endpoint, 500, {});
+        "/run/apply_model_download", "/set/data/voice_settings", "/run/enable_tts", "/set/enable/transcription_send",
+        "/set/data/talk_ai_local_url", "/set/data/talk_ai_provider", "/run/use_transcription_catalog_entry",
+        "/set/data/selected_ctranslate2_weight_type"]) r.receive(endpoint, 200, {});
     const unknown = sent(r).filter(endpoint => typeof endpoint !== "string" || !requests.has(endpoint));
     // The domains' own reads at the start are their tests' (domainLifecycles.test.ts).
-    assert.ok(sent(r).length > 30, String(sent(r).length));
+    assert.ok(sent(r).length > 20, String(sent(r).length));
     assert.deepEqual(unknown, []);
 });
 
-test("a write that failed with 500 reads its feature's state again, and other failures do not", async () => {
-    for (const [endpoint, read] of Object.entries(featureResyncReads)) {
+// The features' requests (errors/featureRefusal.ts, #1328): each reads its own refusal from its
+// answer and says it on its page, and reads again what the refusal may have changed. The routes
+// neither say it nor read anything again for it, whatever its status.
+const FEATURE_REQUESTS = ["/run/start_vc_runtime_setup", "/get/data/vc_runtime_state", "/run/register_translation_catalog_entry",
+    "/get/data/translation_catalog", "/run/use_transcription_catalog_entry", "/run/start_model_download", "/run/register_user_model",
+    "/get/data/model_download_hardware", "/run/enable_tts", "/run/disable_tts", "/run/start_speech_server", "/set/data/speech_server_settings",
+    "/run/virtual_mic_test", "/set/enable/talk_ai", "/get/data/talk_ai_catalog", "/run/start_gpu_check", "/get/data/gpu_check_state",
+    "/run/start_voice_audition", "/run/start_realtime_asr", "/set/data/realtime_asr_settings", "/run/start_direct_voice",
+    "/get/data/direct_voice_state", "/set/data/voice_settings", "/get/data/voice_status", "/run/stop_voice", "/run/mute_voice",
+    "/run/export_vocabulary", "/set/data/path_logs", "/set/data/speaker_names"];
+// The answer to a waiting request whose caller says its refusal, named by its request_id.
+const answerOwn = (r: RecordedRoutes, endpoint: string, status: number, result: unknown, errorPolicy: "inline" | "silent" = "inline") => {
+    const id = `${endpoint}-${status}-${r.calls.length}`;
+    r.requests.begin(id, endpoint, undefined, errorPolicy);
+    r.receiveRoutes({ endpoint, status, result, request_id: id });
+};
+
+for (const status of [400, 404, 409, 423, 500]) test(`a feature's own request refused with ${status} is the feature's to say: the routes say nothing and read nothing`, async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const endpoint of FEATURE_REQUESTS) {
         const r = await loadRecordedRoutes();
-        r.receive(endpoint, 400, { error_code: "invalid" });
-        assert.ok(!r.argsOf("useStdoutToPython.asyncStdoutToPython").some(([value]) => value === read), `${endpoint} 400`);
-        r.receive(endpoint, 500, "Internal error");
-        assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython").filter(([value]) => value === read), [[read]], endpoint);
+        answerOwn(r, endpoint, status, { error_code: "feature_code" });
+        assert.deepEqual([...r.argsOf("useNotificationStatus.showNotification_Error"), ...r.argsOf("useNotificationStatus.showNotification_Warning")],
+            [], endpoint);
+        // Only the error handling is told of a 400, as the caller's to say: it puts back what the
+        // code's route says, and shows nothing (errors/backendErrorRoutes.ts).
+        const handled = r.argsOf("_useBackendErrorHandling.errorHandling_Backend").map(([report]) => fieldOf(report, "errorPolicy"));
+        assert.deepEqual(handled, status === 400 ? ["inline"] : [], endpoint);
+        // The text to speech switch keeps the speech servers in step whatever its answer (below).
+        const inStep = ["/run/enable_tts", "/run/disable_tts"].includes(endpoint) ? ["/get/data/speech_server_state"] : [];
+        assert.deepEqual(sent(r), inStep, `${endpoint} reads nothing again`);
+        // Nothing of the feature's own: no error, no fail, no reset.
+        assert.ok(callsOf(r).every(({ name }) => name.startsWith("_useBackendErrorHandling.") || name.startsWith("ipcClient.")
+            || name.endsWith(".send")), endpoint);
     }
+});
+
+// A refusal that answers no request of this window that says its own (the other window's request,
+// one whose wait ended, a command sent without waiting) is a line like any other: the notices of
+// its status, and none of the feature's.
+test("a feature's refusal that answers none of its own requests here is said like every other line", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    r.receive("/run/start_speech_server", 500, "Internal error");
+    r.receive("/run/start_model_download", 423, { error_code: "locked" });
+    r.receive("/run/mute_voice", 409, { error_code: "voice_route_closed" });
+    assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), [
+        ["common_error.unexpected_error {\"code\":\"/run/start_speech_server\"}", { hide_duration: null }],
+        ["common_error.request_423", { category_id: "request_423" }],
+    ]);
+    assert.ok(callsOf(r).every(({ name }) => !name.startsWith("use") || name.startsWith("useNotificationStatus.")),
+        JSON.stringify(callsOf(r).map(({ name }) => name)));
 });
 
 test("an answer a newer write has overtaken is dropped, not handed to its route", async () => {
@@ -121,48 +165,6 @@ test("a sent message that is answered, or refused for another reason, keeps its 
     assert.deepEqual(r.argsOf("useMessage.updateSentMessageLogById"), [[{ id: "row-1" }, "/run/send_message_box"]]);
 });
 
-// A request that fails without a code is reported with a code the UI makes; the page shows it from
-// the sections it looks in (src-ui/logics/voice/uiErrorCodes.test.ts lists them).
-const FEATURE_FAILURES = [
-    { endpoint: "/run/start_vc_runtime_setup", report: "useVcRuntimes.updateError", sections: ["vc_runtime.errors"], extra: [] },
-    { endpoint: "/get/data/vc_runtime_state", report: "useVcRuntimes.updateError", sections: ["vc_runtime.errors"], extra: [] },
-    { endpoint: "/run/start_model_download", report: "useModelDownloads.updateError", sections: ["model_downloads.errors"], extra: ["/run/start_model_download"] },
-    { endpoint: "/run/register_user_model", report: "useModelDownloads.updateError", sections: ["model_downloads.errors"], extra: ["/run/register_user_model"] },
-    { endpoint: "/run/enable_tts", report: "useVoice.updateTtsError", sections: ["voice_ui.errors", "voice.input_errors"], extra: ["/run/enable_tts", 500] },
-    { endpoint: "/run/disable_tts", report: "useVoice.updateTtsError", sections: ["voice_ui.errors", "voice.input_errors"], extra: ["/run/disable_tts", 500] },
-    { endpoint: "/run/start_speech_server", report: "useSpeechServers.updateError", sections: ["speech_servers.errors", "voice_ui.errors"], extra: [] },
-    { endpoint: "/run/start_realtime_asr", report: "useRealtimeASR.updateError", sections: ["realtime_toggle", "voice_ui.errors"], extra: [] },
-    { endpoint: "/run/start_direct_voice", report: "useVoice.updateDirectError", sections: ["voice_setup_errors", "voice_ui.errors"], extra: ["/run/start_direct_voice", 500] },
-    { endpoint: "/get/data/voice_status", report: "useVoice.updateError", sections: ["voice_ui.errors", "voice.input_errors"], extra: [] },
-];
-const LOCALES = ["en", "ja"].map(language => ({ language, locale: readLocale(language) }));
-
-for (const { endpoint, report, sections, extra } of FEATURE_FAILURES) {
-    test(`a failed ${endpoint} gives its page the code, or one the page has a text for`, async () => {
-        const r = await loadRecordedRoutes();
-        r.receive(endpoint, 500, { error_code: "feature_code" });
-        r.receive(endpoint, 500, "Internal error");
-        const [given, made] = r.argsOf(report);
-        assert.deepEqual(given, ["feature_code", ...extra]);
-        assert.deepEqual(made.slice(1), extra);
-        const code = String(made[0]);
-        for (const { language, locale } of LOCALES) {
-            assert.ok(sections.some(section => typeof localeAt(locale, `${section}.${code}`) === "string"), `${language}: ${code}`);
-        }
-        // The feature's page says it; no notice says it again.
-        assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), []);
-    });
-}
-
-test("a failed translation catalog change goes to the catalog, without a notice", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/run/register_translation_catalog_entry", 400, { error_code: "catalog_entry_invalid" });
-    r.receive("/get/data/translation_catalog", 500, "Internal error");
-    assert.deepEqual(r.argsOf("useTranslationCatalog.fail"), [["catalog_entry_invalid"], [undefined]]);
-    assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), []);
-    assert.deepEqual(r.argsOf("_useBackendErrorHandling.errorHandling_Backend"), []);
-});
-
 test("a catalog entry that came, went or was used asks again for the models and engine it may change", async () => {
     const reads = ["/get/data/selectable_ctranslate2_weight_type_dict", "/get/data/selected_ctranslate2_weight_type",
         "/get/data/openai_compatible_url", "/get/data/openai_compatible_auth_key",
@@ -170,11 +172,11 @@ test("a catalog entry that came, went or was used asks again for the models and 
     for (const endpoint of ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"]) {
         const r = await loadRecordedRoutes();
         r.receive(endpoint, 200, {});
-        assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), reads.map(read => [read]), endpoint);
+        assert.deepEqual(r.argsOf("ipcClient.sendCommand"), reads.map(read => [read]), endpoint);
     }
     const r = await loadRecordedRoutes();
     r.receive("/get/data/translation_catalog", 200, {});
-    assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), []);
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), []);
 });
 
 // The translation catalog's cards of the built-in models say which one is in use and which can be
@@ -192,26 +194,15 @@ test("the translation catalog is read again once the model in use or the models 
         refused.receive(endpoint, 400, { error_code: "weight_invalid" });
         assert.deepEqual(refused.argsOf("useTranslationCatalog.send"), [], `${endpoint} refused`);
     }
-    // Progress of a download is not a model on the PC yet.
-    const progress = await loadRecordedRoutes();
-    progress.receive("/run/download_progress_ctranslate2_weight", 200, { weight_type: "m2m100_418M-ct2-int8", progress: 0.5 });
-    assert.deepEqual(progress.argsOf("useTranslationCatalog.send"), []);
-});
-
-test("a refused speaker name says so with a notice and goes no further", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/set/data/speaker_names", 500, "Internal error");
-    assert.deepEqual(callsOf(r), [call("useNotificationStatus.showNotification_Error",
-        "main_page.message_log.speaker_names_failed", { category_id: "speaker_names" })]);
 });
 
 test("enabling the OBS source asks for the WebSocket server it starts", async () => {
     const r = await loadRecordedRoutes();
     r.receive("/set/enable/obs_browser_source", 400, { error_code: "invalid" });
     r.receive("/set/disable/obs_browser_source", 200, false);
-    assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), []);
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), []);
     r.receive("/set/enable/obs_browser_source", 200, true);
-    assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), [["/get/data/websocket_server"]]);
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), [["/get/data/websocket_server"]]);
 });
 
 test("a microphone chosen on the device page asks for the voice input sources again", async () => {
@@ -239,28 +230,17 @@ test("an applied model asks for the speech server settings and the voice input s
     assert.deepEqual([...r.argsOf("useSpeechServers.send"), ...r.argsOf("useVoice.send")], []);
 });
 
-test("the TTS switch keeps the speech servers in step, and a refusal reads the voice status again", async () => {
+// The switch's refusal is the voice's to say, and it reads the status again itself (useVoice.ts).
+test("the TTS switch keeps the speech servers in step, whatever its answer", async () => {
     for (const endpoint of ["/run/enable_tts", "/run/disable_tts"]) {
         const r = await loadRecordedRoutes();
         r.receive(endpoint, 200, { enabled: true });
         assert.deepEqual(callsOf(r), [call("useSpeechServers.send", "/get/data/speech_server_state"),
             call("useVoice.updateStatus", { enabled: true }, endpoint)], endpoint);
         r.clear();
-        r.receive(endpoint, 409, { error_code: "tts_engine_missing" });
-        assert.deepEqual(callsOf(r), [call("useSpeechServers.send", "/get/data/speech_server_state"),
-            call("useVoice.updateTtsError", "tts_engine_missing", endpoint, 409),
-            call("useVoice.send", "/get/data/voice_status")], endpoint);
+        answerOwn(r, endpoint, 409, { error_code: "tts_engine_missing" });
+        assert.deepEqual(callsOf(r), [call("useSpeechServers.send", "/get/data/speech_server_state")], endpoint);
     }
-});
-
-test("a failed speech server request reads the servers' state again, unless it was that read", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/run/start_speech_server", 409, { error_code: "speech_server_busy" });
-    assert.deepEqual(callsOf(r), [call("useSpeechServers.updateError", "speech_server_busy"),
-        call("useSpeechServers.send", "/get/data/speech_server_state")]);
-    r.clear();
-    r.receive("/get/data/speech_server_state", 500, "Internal error");
-    assert.deepEqual(callsOf(r), [call("useSpeechServers.updateError", "speech_server_request_failed")]);
 });
 
 test("the transcription switches keep the speech servers and realtime recognition in step", async () => {
@@ -276,40 +256,26 @@ test("the transcription switches keep the speech servers and realtime recognitio
     assert.deepEqual([...r.argsOf("useSpeechServers.send"), ...r.argsOf("useRealtimeASR.send")], []);
 });
 
-test("a failed virtual microphone check goes to the check, without a notice", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/run/virtual_mic_test", 500, { error_code: "virtual_mic_missing" });
-    assert.deepEqual(callsOf(r), [call("useVirtualMic.failCheck", "virtual_mic_missing")]);
-});
-
-test("a refused GPU check or audition says why on its card; a failed stop or poll leaves it as it is", async () => {
-    for (const [feature, start, others] of [
-        ["useGpuCheck", "/run/start_gpu_check", ["/run/stop_gpu_check", "/get/data/gpu_check_state"]],
-        ["useVoiceAudition", "/run/start_voice_audition", ["/run/stop_voice_audition", "/get/data/voice_audition_state"]],
-    ] as const) {
-        const r = await loadRecordedRoutes();
-        r.receive(start, 500, { error_code: "busy" });
-        assert.deepEqual(callsOf(r), [call(`${feature}.fail`, "busy")], start);
-        r.clear();
-        for (const endpoint of others) r.receive(endpoint, 500, { error_code: "busy" });
-        assert.deepEqual(callsOf(r), [], feature);
+// A check's stop or poll says nothing of its own refusal (errors/featureRefusal.ts, "silent"): the
+// routes say nothing either.
+test("a check's stop or poll refused says nothing at all", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const endpoint of ["/run/stop_gpu_check", "/get/data/gpu_check_state", "/run/stop_voice_audition", "/get/data/voice_audition_state"]) {
+        for (const status of [400, 404, 423, 500]) {
+            const r = await loadRecordedRoutes();
+            answerOwn(r, endpoint, status, { error_code: "busy" }, "silent");
+            assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), [], `${endpoint} ${status}`);
+        }
     }
 });
 
-test("a refused Talk AI request says why on its page; a refused setting of it does not go there", async () => {
+// Talk AI's settings are not its own requests: they go the way of every setting, under their field
+// or as a notice.
+test("a refused Talk AI setting goes the way of every setting", async () => {
     const r = await loadRecordedRoutes();
-    for (const endpoint of ["/set/enable/talk_ai", "/set/enable/talk_ai_audio", "/set/enable/talk_ai_screen", "/set/data/talk_ai_auth_key"]) {
-        r.receive(endpoint, 409, { error_code: "talk_not_ready" });
-        assert.deepEqual(callsOf(r), [call("useTalkAiSession.fail", "talk_not_ready", endpoint)], endpoint);
-        r.clear();
-    }
-    // A refusal without a code gets the UI's own.
-    r.receive("/set/disable/talk_ai_screen", 500, null);
-    assert.deepEqual(callsOf(r), [call("useTalkAiSession.fail", "talk_request_failed", "/set/disable/talk_ai_screen")]);
-    r.clear();
-    // The settings go the way of every setting: under their field, or as a notice.
     r.receive("/set/data/talk_ai_local_url", 400, { error_code: "talk_settings_invalid" });
-    assert.equal(callsOf(r).some(({ name }) => name === "useTalkAiSession.fail"), false);
+    assert.deepEqual(r.argsOf("_useBackendErrorHandling.errorHandling_Backend").map(([report]) => fieldOf(report, "error_code")), ["talk_settings_invalid"]);
+    assert.equal(callsOf(r).some(({ name }) => name.startsWith("useTalkAiSession.")), false);
 });
 
 test("a new address of the local Talk AI server reads the catalog that shows it", async () => {
@@ -328,62 +294,6 @@ test("microphone recognition refused while Talk AI has the microphone says why w
     for (const language of ["en", "ja"]) assert.equal(typeof localeAt(readLocale(language), "talk_ai.errors.talk_microphone_in_use"), "string");
 });
 
-test("a failed realtime recognition request goes to its page", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/run/start_realtime_asr", 409, { error_code: "realtime_model_missing" });
-    assert.deepEqual(callsOf(r), [call("useRealtimeASR.updateError", "realtime_model_missing")]);
-});
-
-test("a failed voice input request reads its state again when the core may have changed it", async () => {
-    for (const status of [404, 423, 500]) {
-        const r = await loadRecordedRoutes();
-        r.receive("/run/start_direct_voice", status, { error_code: "source_missing" });
-        assert.deepEqual(callsOf(r), [call("useVoice.updateDirectError", "source_missing", "/run/start_direct_voice", status),
-            call("useVoice.send", "/get/data/direct_voice_state")], String(status));
-        r.clear();
-        r.receive("/get/data/direct_voice_state", status, { error_code: "source_missing" });
-        assert.deepEqual(callsOf(r), [call("useVoice.updateDirectError", "source_missing", "/get/data/direct_voice_state", status)]);
-    }
-    const r = await loadRecordedRoutes();
-    r.receive("/run/stop_direct_voice", 409, { error_code: "source_missing" });
-    assert.deepEqual(callsOf(r), [call("useVoice.updateDirectError", "source_missing", "/run/stop_direct_voice", 409)]);
-});
-
-test("a failed stop or mute is said with a notice where the user is, naming its page", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/run/stop_voice", 409, { error_code: "voice_route_closed" });
-    assert.deepEqual(callsOf(r), [call("useVoice.updateError", "voice_route_closed"), call("useStopVoice.failed"),
-        call("useNotificationStatus.showNotification_Error", `voice_route_closed · ${translate("voice_ui.check_settings", { page: "main_page.tts" })}`,
-            { category_id: "voice_action:/run/stop_voice" })]);
-    for (const endpoint of ["/run/mute_voice", "/run/resume_voice"]) {
-        const mute = await loadRecordedRoutes({ exists: key => key === "voice_ui.errors.voice_route_closed" });
-        mute.receive(endpoint, 409, { error_code: "voice_route_closed" });
-        assert.deepEqual(callsOf(mute), [call("useVoice.updateError", "voice_route_closed"),
-            call("useNotificationStatus.showNotification_Error", "voice_ui.errors.voice_route_closed",
-                { category_id: `voice_action:${endpoint}` })], endpoint);
-        const page = await loadRecordedRoutes();
-        page.receive(endpoint, 409, {});
-        assert.deepEqual(page.argsOf("useNotificationStatus.showNotification_Error")[0][0],
-            `voice_request_failed · ${translate("voice_ui.check_settings", { page: "voice_ui.mute_row" })}`);
-    }
-});
-
-test("a stop the stopped engine could not take is not told again, but one the engine refused is", async () => {
-    const stopped = await loadRecordedRoutes();
-    stopped.receive("/run/stop_voice", 500, { error_code: "backend_unavailable" });
-    assert.deepEqual(stopped.argsOf("useNotificationStatus.showNotification_Error"), []);
-    assert.deepEqual(stopped.argsOf("useVoice.updateError"), [["backend_unavailable"]]);
-    const running = await loadRecordedRoutes();
-    running.store.backend_subprocess = { pid: 1 };
-    running.receive("/run/stop_voice", 500, { error_code: "backend_unavailable" });
-    assert.equal(running.argsOf("useNotificationStatus.showNotification_Error").length, 1);
-});
-
-test("a failed voice settings request stays on the voice page", async () => {
-    const r = await loadRecordedRoutes();
-    r.receive("/set/data/voice_settings", 400, { error_code: "VOICE_SETTINGS_INVALID" });
-    assert.deepEqual(callsOf(r), [call("useVoice.updateError", "VOICE_SETTINGS_INVALID")]);
-});
 
 test("an audio device that went away says which one took its place", async () => {
     const r = await loadRecordedRoutes();
@@ -464,6 +374,27 @@ test("the language mutations see a failure before it is handled and an answer af
     assert.deepEqual(r.calls[0].args[0], { endpoint: "/set/data/selected_tab_no", status: 404, result: {} });
 });
 
+// #1334: an answer of another shape is not applied, so what waits for it takes it as a failed one:
+// a value held pending lets go of the request and is read again, and so does a language write.
+test("an answer of another shape is a failed one to what waits for it", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    const restored: unknown[] = [];
+    r.recovery.register({ endpoints: ["/get/data/selected_tab_no", "/set/data/selected_tab_no"], read: "/get/data/selected_tab_no",
+        restore: (...args) => { restored.push(args); return true; } });
+    r.receive("/set/data/selected_tab_no", 200, "4");
+    assert.deepEqual(r.names(), ["ipcClient.sendCommand", "languageMutations.receiveLanguageMutation"]);
+    assert.deepEqual(r.calls.map(({ args }) => args[0]), ["/get/data/selected_tab_no",
+        { endpoint: "/set/data/selected_tab_no", status: 500, result: "4" }]);
+    assert.deepEqual(restored, [[undefined, false, true]]);
+    assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/set/data/selected_tab_no", "answer is not a preset"]]);
+    // The read refused as well lets go, and asks nothing again.
+    r.clear();
+    r.receive("/get/data/selected_tab_no", 200, "4");
+    assert.deepEqual(r.names(), ["languageMutations.receiveLanguageMutation"]);
+    assert.equal(restored.length, 2);
+});
+
 test("the stop's answer is told to the stop button after the voice status it carries", async () => {
     const r = await loadRecordedRoutes();
     r.receive("/run/stop_voice", 200, { active: false });
@@ -473,7 +404,7 @@ test("the stop's answer is told to the stop button after the voice status it car
     assert.deepEqual(callsOf(r), [call("useVoice.updateRoute", { muted: true }, "/run/mute_voice")]);
 });
 
-test("a 400 goes to the error handling with what its result says, and whether a field says it", async () => {
+test("a 400 goes to the error handling with what its result says, and the policy of the request it answers", async () => {
     const r = await loadRecordedRoutes();
     const result = { error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key" };
     // The key field's own save says its refusal (#1328): its answer names it.
@@ -481,9 +412,10 @@ test("a 400 goes to the error handling with what its result says, and whether a 
     r.receiveRoutes({ endpoint: "/set/data/deepl_auth_key", status: 400, result, request_id: "key-save" });
     r.receive("/set/data/deepl_auth_key", 400, { error_code: 1, message: false });
     assert.deepEqual(r.argsOf("_useBackendErrorHandling.errorHandling_Backend"), [
-        [{ error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key", endpoint: "/set/data/deepl_auth_key", result, saidInline: true }],
+        [{ error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key", endpoint: "/set/data/deepl_auth_key", result, errorPolicy: "inline" }],
+        // A line that answers no waiting request has no policy: the notice says it.
         [{ error_code: undefined, message: undefined, data: undefined, endpoint: "/set/data/deepl_auth_key", result: { error_code: 1, message: false },
-            saidInline: false }],
+            errorPolicy: null }],
     ]);
     assert.throws(() => r.receive("/set/data/deepl_auth_key", 400, null), { name: "TypeError", message: /carries its error/ });
     assert.throws(() => r.receive("/set/data/deepl_auth_key", 400), { name: "TypeError", message: /carries its error/ });
@@ -559,12 +491,13 @@ const realtime = (r: RecordedRoutes) => domainStore(r, "./transcription/useRealt
 const runtimes = (r: RecordedRoutes) => domainStore(r, "./voice/useVcRuntimes", "vcRuntimes");
 
 // The polls the routes keep while a feature is busy: what each asks for, how often, and the states
-// that count as busy. None asks while the backend is stopped, and each stops when its feature is
+// that count as busy. Each poll waits for its answer and says its own refusal, or none
+// (errors/featureRefusal.ts). None asks while the backend is stopped, and each stops when its feature is
 // idle again or the routes are gone.
 const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; idle: FeatureState[] }[] = [
-    { poll: "the voice status", call: call("ipcClient.sendOrRequest", "/get/data/voice_status", undefined, undefined), every: 1000,
+    { poll: "the voice status", call: call("ipcClient.requestCommand", "/get/data/voice_status", undefined, SAYS_REFUSAL), every: 1000,
         busy: [r => voice(r).set("settings", {})], idle: [r => voice(r).set("settings", null)] },
-    { poll: "the speech servers", call: call("ipcClient.sendOrRequest", "/get/data/speech_server_state", undefined, undefined), every: 500,
+    { poll: "the speech servers", call: call("ipcClient.requestCommand", "/get/data/speech_server_state", undefined, SAYS_REFUSAL), every: 500,
         busy: [
             ...["preparing", "ready", "stopping"].map(state => (r: RecordedRoutes) => speech(r).set("state", { tts: { state: "stopped" }, asr: { state } })),
             r => speech(r).set("pending", { asr: { generation: 1 } }),
@@ -574,32 +507,35 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
             r => speech(r).set("state", { asr: { state: "stopped" } }),
             r => voice(r).set("status", { tts_server_starting: "true" }),
         ] },
-    { poll: "the model download hardware", call: call("ipcClient.sendCommand", "/get/data/model_download_hardware", undefined), every: 500,
+    { poll: "the model download hardware", call: call("ipcClient.requestCommand", "/get/data/model_download_hardware", undefined, SAYS_REFUSAL), every: 500,
         busy: [r => downloads(r).set("hardware", { phase: "probing", devices: [] })],
         idle: [r => downloads(r).set("hardware", { phase: "ready", devices: [] })] },
-    { poll: "the model downloads", call: call("ipcClient.sendCommand", "/get/data/model_download_state", undefined), every: 750,
+    { poll: "the model downloads", call: call("ipcClient.requestCommand", "/get/data/model_download_state", undefined, SAYS_REFUSAL), every: 750,
         busy: [
             ...["queued", "downloading", "verifying", "cancelling"].map(phase => (r: RecordedRoutes) =>
                 downloads(r).set("state", { jobs: { a: { phase: "done" }, b: { phase } } })),
             r => downloads(r).set("pending", [{ endpoint: "/run/start_model_download" }]),
         ],
         idle: [r => downloads(r).set("state", { jobs: { a: { phase: "done" }, b: { phase: "failed" } } })] },
-    { poll: "the runtime setups", call: call("ipcClient.sendCommand", "/get/data/vc_runtime_state", undefined), every: 750,
+    { poll: "the runtime setups", call: call("ipcClient.requestCommand", "/get/data/vc_runtime_state", undefined, SAYS_REFUSAL), every: 750,
         busy: [
             ...ACTIVE_SETUP_PHASES.map(phase => (r: RecordedRoutes) => runtimes(r).set("state", { jobs: { a: { phase: "done" }, b: { phase } } })),
             r => runtimes(r).set("pending", true),
         ],
         idle: [r => runtimes(r).set("state", { jobs: { a: { phase: "done" } } })] },
-    { poll: "the playing audition", call: call("ipcClient.sendCommand", "/get/data/voice_audition_state"), every: 300,
+    { poll: "the playing audition", call: call("ipcClient.requestCommand", "/get/data/voice_audition_state", undefined, QUIET_REFUSAL), every: 300,
         busy: [r => domainStore(r, "./voice/useVoiceAudition", "voiceAudition").set("audition", { phase: "playing" })],
         idle: [r => domainStore(r, "./voice/useVoiceAudition", "voiceAudition").set("audition", { phase: "ended" })] },
-    { poll: "the running GPU check", call: call("ipcClient.sendCommand", "/get/data/gpu_check_state"), every: 1000,
+    { poll: "the running GPU check", call: call("ipcClient.requestCommand", "/get/data/gpu_check_state", undefined, QUIET_REFUSAL), every: 1000,
         busy: [...["pending", "running"].map(phase => (r: RecordedRoutes) => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase }))],
         idle: [r => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase: "idle" })] },
-    { poll: "realtime recognition", call: call("ipcClient.sendOrRequest", "/get/data/realtime_asr_state", undefined, undefined), every: 500,
+    { poll: "realtime recognition", call: call("ipcClient.requestCommand", "/get/data/realtime_asr_state", undefined, SAYS_REFUSAL), every: 500,
         // A stopping source is polled until it has stopped (#1302).
         busy: [r => realtime(r).set("state", { speaker: { requested: false }, mic: { requested: true } }),
-            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } })],
+            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } }),
+            // A switch waits for its answer, which may wait for the server it starts (#1393).
+            ...[captionSwitchAtoms.transcription_send, captionSwitchAtoms.transcription_receive].map(target =>
+                (r: RecordedRoutes) => r.runtime.store.set(target, { data: false, state: "pending" }))],
         idle: [r => realtime(r).set("state", { speaker: { requested: false } }),
             r => realtime(r).set("state", { speaker: { requested: false, state: "closed" }, mic: { requested: false, state: "failed" } })] },
 ];
@@ -655,7 +591,7 @@ test("the voice status is asked once the voice settings came, before the first s
     fakeTimers();
     const r = await loadRecordedRoutes();
     voice(r).set("settings", {});
-    const asked = () => r.argsOf("ipcClient.sendOrRequest").map(([endpoint]) => endpoint);
+    const asked = () => r.argsOf("ipcClient.requestCommand").map(([endpoint]) => endpoint);
     assert.deepEqual(asked(), ["/get/data/voice_status", "/get/data/voice_route", "/get/data/direct_voice_state"]);
     // Drawn again while the core is stopped: nothing is asked.
     r.store.backend_stopped = true;

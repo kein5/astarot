@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent, SetStateAction } from "react";
 import type { TargetHolder } from "../common/targetHolder.ts";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { rebaseDraft } from "./draftRebase";
 import { useSaveMachine } from "../configs/useSaveMachine.ts";
 import type { SaveFailure, SavePhase } from "../configs/saveMachine.ts";
@@ -14,19 +14,25 @@ export type SaveState = SavePhase;
 // The draft: null until the saved value first arrives (undefined while the saved value is undefined).
 export type DraftState<T> = T | null | undefined;
 
-// What a write sends: the draft, or with `patch` only its changed top-level fields.
-export type DraftWriteValue<T> = DraftState<T> | Readonly<Record<string, unknown>>;
-// `write`: what the write says of itself, which a form that says its own refusal passes on (#1328).
-export type DraftWrite<T> = (value: DraftWriteValue<T>, write?: WriteOptions) => Promise<StdoutResult> | StdoutResult;
+// A write takes the whole draft. `write`: what the write says of itself (AWAIT_ANSWER, or the error
+// policy of a form that says its own refusal, #1328), which the form passes on to the setter, so the
+// setter gives the answer.
+export type DraftWrite<T> = (value: T, write: WriteOptions) => Promise<Answer> | Answer;
+// The draft's changed top-level fields, which a form's `patch` writes to a setter that merges them.
+export type DraftPatch = Readonly<Record<string, unknown>>;
+export type DraftPatchWrite = (value: DraftPatch, write: WriteOptions) => Promise<Answer> | Answer;
 
-export interface SettingsDraftOptions<T> {
-    write?: DraftWrite<T>;
+interface DraftOptions<T> {
     canSave?: boolean | ((draft: T) => unknown);
     // Turns the backend's answer to a write into the saved value; undefined for an answer that is
     // not of the saved shape (logics/ipc/codecs, #1334), which leaves the save unconfirmed.
     savedFromResponse?: (result: unknown) => T | undefined;
-    patch?: boolean;
 }
+
+// The form's own write: `write` of the whole draft, or `patch` of its changed fields only.
+export type SettingsDraftOptions<T> = DraftOptions<T> & (
+    | { write?: DraftWrite<T>; patch?: never }
+    | { patch: DraftPatchWrite; write?: never });
 
 // A choice: it saves at once. A slider saves when it is let go.
 const choosesAtOnce = (target: unknown): boolean => isRecord(target) &&
@@ -42,11 +48,12 @@ export interface DraftGroupProps {
     onKeyUp: (event: { target: EventTarget }) => void;
 }
 
-// What takes typed text, where Escape puts the group's saved values back.
-const typesText = (target: unknown): boolean => {
-    if (!isRecord(target)) return false;
-    if (target.tagName === "TEXTAREA") return true;
-    return target.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"].includes(String(target.type));
+// What takes typed text, where Escape puts the group's saved values back. The target of a key is
+// an element of the group.
+const typesText = (target: EventTarget): boolean => {
+    const tagName: unknown = Reflect.get(target, "tagName");
+    if (tagName === "TEXTAREA") return true;
+    return tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"].includes(String(Reflect.get(target, "type")));
 };
 
 export interface SettingsDraft<T> {
@@ -55,6 +62,8 @@ export interface SettingsDraft<T> {
     dirty: boolean;
     saving: boolean;
     discard: () => void;
+    // Sends the whole draft through `send`. A form with `patch` saves through `commit`, whose own
+    // write takes only the changed fields.
     submit: (send: DraftWrite<T>) => Promise<void>;
     saveState: SaveState;
     // Why the last save did not go through, for the form to say under its fields
@@ -87,13 +96,32 @@ function answeredValue(result: unknown, savedFromResponse?: (result: unknown) =>
     return savedFromResponse ? savedFromResponse(result) : result;
 }
 
+// The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
+// that differ from the saved value.
+function formWrite<T extends object>({ write, patch }: SettingsDraftOptions<T>, saved: T | null | undefined): DraftWrite<T> | undefined {
+    if (!patch) return write;
+    return (value, answer) => {
+        const fields: [string, unknown][] = Object.entries(value);
+        return patch(Object.fromEntries(fields.filter(([key, field]) =>
+            JSON.stringify(field) !== JSON.stringify(isRecord(saved) ? saved[key] : undefined))), answer);
+    };
+}
+
 // A write is confirmed by its own response, including backend normalization.
 // `write` sends a draft when the form saves itself (#1111): a choice at once, typed text when focus
 // leaves the group or on Enter. `canSave` may be a function of the draft; a draft it refuses is
-// not sent. `patch` sends only changed top-level fields to setters that merge them.
+// not sent. `patch`, in place of `write`, is given only the changed top-level fields, for setters
+// that merge them.
 // `_error` is the caller's error state, which the draft does not read: it reports through updateError.
-export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
-    { write, canSave = true, savedFromResponse, patch = false }: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
+// With a saved value that is always there the draft is too: the saved value until it is made.
+export function useSettingsDraft<T extends object>(saved: T, _error: unknown, updateError: (code: string | null) => void,
+    options?: SettingsDraftOptions<T>): SettingsDraft<T> & { draft: T };
+export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
+    options?: SettingsDraftOptions<T>): SettingsDraft<T>;
+export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
+    options: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
+    const { canSave = true, savedFromResponse } = options;
+    const write = formWrite(options, saved);
     const [draft, setDraft] = useState<DraftState<T>>(null);
     // #1111, decided 3. `committing`: a save started and not ended, even before a render shows
     // `saving`, so a second blur from an element around the first (or the same leave twice) waits
@@ -161,15 +189,10 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
         // Whether this save's answer is still taken: an older save's, or one put back, is not.
         const answering = () => tracker.get().request?.id === id || tracker.get().late?.id === id;
         try {
-            const changed = (): Readonly<Record<string, unknown>> => {
-                if (sent === null || sent === undefined) throw new TypeError("There is no draft to save.");
-                const fields: [string, unknown][] = Object.entries(sent);
-                return Object.fromEntries(fields.filter(([key, value]) =>
-                    JSON.stringify(value) !== JSON.stringify(isRecord(saved) ? saved[key] : undefined)));
-            };
-            const value: DraftWriteValue<T> = patch ? changed() : sent;
+            // A write takes a draft, never the null of a form not made yet (#1650, decided 1).
+            if (sent === null || sent === undefined) throw new TypeError("There is no draft to save.");
             // The draft reads the answer: the write waits for it.
-            const response = await send(value, AWAIT_ANSWER);
+            const response = await send(sent, AWAIT_ANSWER);
             if (!answering()) return;
             const reply = typeof response === "object" ? response : null;
             if (reply?.status === 200) {
@@ -251,4 +274,13 @@ export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown
         setDraft: edit, dirty, saving, discard, submit, saveState, failure: machine.failure, commit, change, group, leaves, leave,
         escape: escapeKey, groupProps,
     };
+}
+
+// An edit of the draft that is there, for `change` and `setDraft` (#1655 ★4): the edit gets the
+// draft, never a missing one. A missing draft is left as it is: null until the hook makes it from
+// the first saved value, a render after the form starts showing that value, and undefined while
+// the saved value is. An edit made before the draft is made is dropped, as the forms' own checks
+// dropped it.
+export function ifDrafted<T>(edit: (draft: T) => T): (previous: DraftState<T>) => DraftState<T> {
+    return previous => previous === null || previous === undefined ? previous : edit(previous);
 }

@@ -15,6 +15,8 @@ use std::io::{Read, Write};
 use serde_json::{Value, json};
 use astarot_voice_conversion::protocol::{self as p, Info};
 
+mod exiting;
+
 fn argument(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -27,6 +29,7 @@ fn send(out: &mut dyn Write, info: Info, pcm: &[u8]) {
 }
 
 fn main() {
+    exiting::ignore_sigterm_while_exiting();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runtime = argument(&args, "--runtime").unwrap_or_default();
     if args.iter().any(|a| a == "--probe") {

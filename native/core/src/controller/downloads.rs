@@ -138,9 +138,10 @@ impl Core {
     /// `listening_model`.
     fn apply_model_paths(&self, target: &str, id: &str, paths: &[(String, String)], expected: &Value, listening: bool) -> Result<(), Error> {
         let path = |role: &str| paths.iter().find(|(r, _)| r == role).map(|(_, p)| p.clone());
-        if target == "ocr" || target == catalog::TRANSLATION_TARGET {
-            // Chat reading and the local translation find verified downloads by catalog id;
-            // no setting holds a path.
+        if catalog::kind(target).is_some_and(|kind| kind.pathless) || target == catalog::VOICEVOX_TARGET {
+            // Chat reading, the local translation and in-app VOICEVOX find verified downloads by
+            // catalog id; no setting holds a path. VOICEVOX's voice packs are listed apart from the
+            // kinds (`catalog::voicevox`), so its target is named here.
             if !(expected.is_null() || *expected == json!({})) {
                 return Err(Error::Code("download_request_invalid"));
             }
@@ -180,13 +181,17 @@ impl Core {
             if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
                 return Err(Error::Code("model_target_busy"));
             }
-            let mut settings = config.read_json(keys::SPEECH_SERVER_SETTINGS);
-            if settings["profiles"][profile][field] != expected["model"] {
+            let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
+            let slot = astarot_speech_server::settings::Profile::from_name(profile).ok().and_then(|row| settings.file_mut(row, field));
+            let Some(slot) = slot else {
+                return Err(Error::Code("download_request_invalid"));
+            };
+            if expected["model"].as_str() != Some(slot.as_str()) {
                 return Err(Error::Code("settings_changed"));
             }
-            settings["profiles"][profile][field] = json!(path("model").unwrap_or_default());
+            *slot = path("model").unwrap_or_default();
             let vad = self.vad_available();
-            config.write_json(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code("download_apply_failed"))?;
+            config.write(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code("download_apply_failed"))?;
             self.vad_available_since(vad);
         }
         Ok(())
