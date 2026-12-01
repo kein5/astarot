@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { createPendingRequestRecovery, restorePendingValue, settingPendingControl, staticPendingControls, featureResyncReads, sendWithRecovery } from "./pendingRequestRecovery.ts";
+import { createPendingRequestRecovery, restorePendingValue, settingPendingControl, staticPendingControls, sendWithRecovery } from "./pendingRequestRecovery.ts";
 import type { PendingControlSpec, PendingRestore } from "./pendingRequestRecovery.ts";
 import type { SettingDefinition, SettingLogicsTemplateId } from "./initializationFields.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -142,7 +142,8 @@ test("all configured recovery reads exist in the backend mapping and have UI rou
     // The UI's routes, the domains' among them (ipc/route_manifest.json, #1326).
     const routes: unknown = JSON.parse(readFileSync(new URL("../ipc/route_manifest.json", import.meta.url), "utf8")).routes;
     assert.ok(routes && typeof routes === "object");
-    for (const read of [...Object.values(staticPendingControls).map(control => "read" in control ? control.read : undefined), ...Object.values(featureResyncReads)]) if (read) {
+    // The features read their own state again after a failure (errors/featureRefusal.ts); their tests check those reads.
+    for (const read of Object.values(staticPendingControls).map(control => "read" in control ? control.read : undefined)) if (read) {
         assert.ok(mappedEndpoints.has(read), read);
         assert.ok(Object.hasOwn(routes, read), read);
     }
@@ -228,7 +229,7 @@ test("each kind of setting is released by its own writes and read back with its 
         read: "/get/data/selectable_osc_port_type_dict" });
 });
 
-test("the fixed controls and resync reads name endpoints the backend has", () => {
+test("the fixed controls name endpoints the backend has", () => {
     const mapped = backendEndpoints();
     for (const [name, control] of Object.entries(staticPendingControls)) {
         assert.ok(control.endpoints.length > 0, name);
@@ -240,10 +241,6 @@ test("the fixed controls and resync reads name endpoints the backend has", () =>
         "MicThresholdCheckStatus", "SpeakerThresholdCheckStatus"] as const) {
         const [enable, disable] = staticPendingControls[name].endpoints;
         assert.equal(disable, enable.replace("/set/enable/", "/set/disable/"), name);
-    }
-    for (const [write, read] of Object.entries(featureResyncReads)) {
-        assert.ok(mapped.has(write), write);
-        assert.ok(mapped.has(read), `${write} reads ${read}`);
     }
 });
 

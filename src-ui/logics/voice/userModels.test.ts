@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { cleanPath, registrationRequest, userModelFiles, userModelStatus } from "./modelCatalog.ts";
 import type { UserModel } from "./modelCatalog.ts";
 import { isRelayAllowed } from "../common/vrPanelWire.ts";
-import { featureResyncReads } from "../common/pendingRequestRecovery.ts";
 import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
 
 const model = (status: UserModel["status"] = "ok", paths: Record<string, string> = { model: "C:\\Models\\mine.gguf" }): UserModel =>
@@ -50,9 +49,7 @@ test("translation and chat reading take no models of one's own yet", () => {
     assert.deepEqual(registrationRequest([], "japanese", "x", { model: "/a.gguf" }), { problem: "target" });
 });
 
-test("the user model routes stay out of the overlay relay and resync after a failure", () => {
+test("the user model routes stay out of the overlay relay", () => {
     for (const path of ["/get/data/user_models", "/run/register_user_model", "/run/remove_user_model", "/run/apply_user_model"])
         assert.equal(isRelayAllowed(path), false, path);
-    for (const path of ["/run/register_user_model", "/run/remove_user_model", "/run/apply_user_model"])
-        assert.equal(featureResyncReads[path], "/get/data/user_models");
 });

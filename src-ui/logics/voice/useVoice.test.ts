@@ -5,22 +5,28 @@ import { hooks, loadModule } from "../test/hookHarness.ts";
 import { deferred } from "../test/bridgeHarness.ts";
 import * as routeState from "./routeState.ts";
 import * as pendingVoiceRequest from "./pendingVoiceRequest.ts";
+import { replyOf, voiceActionNotices } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 // The voice's requests as the settings pages and the switches send them: the checks that wait for
 // the answer to their own request, the switches whose answer is confirmed within 5 seconds, and a
 // request that could not be sent.
 
-// sent: whether the request went out (false: it could not be sent), at once or later.
-async function load(context: TestContext, sent: (endpoint: string) => boolean | Promise<boolean> = () => true) {
+// sent: whether the request went out (false: it could not be sent), at once or later, or how the
+// core answered one that waits for its answer (errors/featureRefusal.ts).
+async function load(context: TestContext, sent: (endpoint: string) => FeatureAnswer | Promise<FeatureAnswer> = () => true) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
-    const requests: [string, unknown][] = [];
+    const requests: [string, unknown][] = [], said: [string, string][] = [];
     const voice = await loadModule<typeof import("./useVoice.ts")>(new URL("./useVoice.ts", import.meta.url), runtime, {
-        "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return sent(endpoint); } },
+        "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest, "./voiceActionNotice.ts": voiceActionNotices(said),
+        "../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return await sent(endpoint) !== false; },
+            requestCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return replyOf(endpoint, await sent(endpoint)); },
+        },
     });
     const render = () => runtime.render(voice.useVoice);
-    return { render, requests };
+    return { render, requests, said };
 }
 
 test("a model's options are taken from the answer to the newest request of its role", async context => {

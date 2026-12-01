@@ -1,6 +1,7 @@
 import { getDefaultStore } from "jotai";
 import { Atom_MessageLogs, Atom_SwitchStates } from "@store";
 import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { mergeRealtimeState, pruneRealtimeCaptions } from "./realtimeCaptionState";
@@ -173,17 +174,31 @@ const updateEndpoints = (value: RealtimeAsrEndpoint | null | undefined) => {
         realtimeASR.set("endpoints", { ...realtimeASR.get("endpoints"), [source]: value });
     }
 };
+const STATE = "/get/data/realtime_asr_state", SETTINGS = "/get/data/realtime_asr_settings";
+// Realtime recognition's own requests, whose refusal its page says (errors/featureRefusal.ts): the
+// state and its settings are read again after a save the core failed (500), which may have been
+// made in part. The term dictionary's requests sent from here are not among them.
+const own = (endpoint: string) => endpoint.includes("realtime_asr");
 // Identity and ordering always read the atom store, including within one
 // response batch before React rerenders. Hook closures are not authority.
 // `write`: what a write that waits for its answer says of itself (who says its refusal); it then
-// gets the answer (requestCommand), and a command without it only whether it was sent.
+// gets the answer, and a command without it only whether it was sent.
 export function send(endpoint: string, data?: unknown): Promise<boolean>;
 export function send(endpoint: string, data: unknown, write: WriteOptions): Promise<Answer>;
 export async function send(endpoint: string, data?: unknown, write?: WriteOptions): Promise<boolean | Answer> {
-    if (endpoint !== "/get/data/realtime_asr_state") updateError(null);
-    const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
-    if (response === false) updateError("backend_unavailable");
-    return response;
+    if (endpoint !== STATE) updateError(null);
+    if (!own(endpoint)) {
+        const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
+        if (response === false) updateError("backend_unavailable");
+        return response;
+    }
+    const reply = await requestCommand(endpoint, data, { ...write, ...SAYS_REFUSAL });
+    const refusal = refusalOf(reply);
+    if (refusal) {
+        updateError(refusal.code || "realtime_request_failed");
+        if (endpoint === "/set/data/realtime_asr_settings" && refusal.status === 500) void send(SETTINGS);
+    } else if (!wasSent(reply)) updateError("backend_unavailable");
+    return write ? lineOf(reply) : wasSent(reply);
 }
 // Pressing Mic input or Listening while it waits for the bundled server it started stops the start
 // (#1393), as text to speech's OFF does. The switch's own OFF would wait in the core's queue behind
@@ -196,8 +211,8 @@ export const cancelCaptionStart = (source: CaptionSource): void => { void send("
 // asked for again.
 const ready = () => {
     reset();
-    void send("/get/data/realtime_asr_settings");
-    void send("/get/data/realtime_asr_state");
+    void send(SETTINGS);
+    void send(STATE);
     void send("/get/data/realtime_asr_models");
     for (const source of SOURCES) void send("/get/data/realtime_asr_endpoints", { source });
 };
@@ -219,7 +234,7 @@ realtimeASR.lifecycle({ backendStopped, backendReady: ready });
 // Also while Mic input's or Listening's switch waits for its answer, which may wait for the bundled
 // server the switch starts: the source then says how far that start has come (#1393).
 const CAPTION_SWITCHES = ["transcription_send", "transcription_receive"] as const;
-realtimeASR.poll({ every: 500, fields: ["state"], watch: [Atom_SwitchStates], ask: () => send("/get/data/realtime_asr_state"),
+realtimeASR.poll({ every: 500, fields: ["state"], watch: [Atom_SwitchStates], ask: () => send(STATE),
     busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping"))
         || CAPTION_SWITCHES.some(id => getDefaultStore().get(Atom_SwitchStates)[id].state === "pending") });
 

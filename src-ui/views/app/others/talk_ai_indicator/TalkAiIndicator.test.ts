@@ -6,6 +6,7 @@ import type { TreeNode } from "../../../../logics/test/hookHarness.ts";
 import * as talkAi from "../../../../logics/talk_ai/talkAi.ts";
 import * as talkAiActions from "../../../../logics/talk_ai/talkAiActions.ts";
 import * as talkView from "../../../../logics/talk_ai/talkView.ts";
+import { replyOf } from "../../../../logics/test/featureAnswers.ts";
 
 // The band that says Talk AI is sending (ADR-018, 2.4), with the real session hook: the voice and
 // the screen are asked for only from its effects, which run after it is drawn (indicator_visible).
@@ -16,13 +17,14 @@ async function load(context: TestContext) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const sent: [string, unknown][] = [];
-    const send = async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; };
+    // Each request the core took (#1328: the session's requests wait for their answer).
+    const send = async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return replyOf(endpoint, true); };
     // Whether the band is drawn in the settings window, and where the main window's button opened the settings.
     const settingsWindow = { value: false };
     const opened: unknown[] = [];
     const session = await loadModule<typeof import("../../../../logics/talk_ai/useTalkAiSession.ts")>(
         new URL("../../../../logics/talk_ai/useTalkAiSession.ts", import.meta.url), runtime, {
-            "../common/ipcClient.ts": { sendCommand: send },
+            "../common/ipcClient.ts": { requestCommand: send },
             "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": talkAiActions,
         });
     const module = await loadModule<typeof import("./TalkAiIndicator.tsx")>(new URL("./TalkAiIndicator.tsx", import.meta.url), runtime, {

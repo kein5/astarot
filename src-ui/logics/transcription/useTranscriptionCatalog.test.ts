@@ -3,19 +3,22 @@ import { test } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
 import * as shapes from "./transcriptionCatalog.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 // #414: the speech recognition APIs the user added, as the core sends them, and the one change at a
 // time the page's buttons make.
 async function setup() {
     const runtime = hooks(), sent: [string, unknown][] = [];
-    let answer: unknown = true;
+    // How the core answers each request, which waits for it (errors/featureRefusal.ts).
+    let answer: FeatureAnswer = true;
     const { useTranscriptionCatalog } = await loadModule<typeof import("./useTranscriptionCatalog.ts")>(new URL("./useTranscriptionCatalog.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer; } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return replyOf(endpoint, answer); } },
         "./transcriptionCatalog.ts": shapes,
     });
     // An answer as the receive routes hand it over.
     const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
-    return { catalog: () => runtime.render(useTranscriptionCatalog), sent, receive, answer: (value: unknown) => { answer = value; } };
+    return { catalog: () => runtime.render(useTranscriptionCatalog), sent, receive, answer: (value: FeatureAnswer) => { answer = value; } };
 }
 
 const ENTRY = { id: "user:1", origin: "user", name: "Home", protocol: "openai_compatible", url: "http://192.168.1.5:8000/v1", model: "whisper" };
@@ -45,6 +48,20 @@ test("one change at a time: a second press waits for the answer, which brings th
     assert.deepEqual([s.catalog().pending, s.catalog().error], [{ endpoint: "/run/use_transcription_catalog_entry", id: "user:1" }, null]);
     s.receive("/run/use_transcription_catalog_entry", { api: [{ ...ENTRY, in_use: true }], protocols: [] });
     assert.deepEqual([s.catalog().pending, s.catalog().error, s.catalog().catalog?.api[0]?.in_use], [null, null, true]);
+});
+
+// #1328: the page reads a refusal from the change's own answer. A change the core failed (500) may
+// have been made in part: the entries are read again.
+test("a refusal from the core says why; a change it failed reads the entries again", async () => {
+    const s = await setup();
+    s.answer({ status: 400, result: { error_code: "transcription_catalog_url_invalid" } });
+    await s.catalog().send("/run/register_transcription_catalog_entry", { name: "Home" });
+    assert.deepEqual([s.catalog().pending, s.catalog().error, s.sent.length], [null, "transcription_catalog_url_invalid", 1]);
+    s.answer({ status: 500, result: "Internal error" });
+    await s.catalog().send("/run/use_transcription_catalog_entry", { id: "user:1" });
+    assert.deepEqual(s.sent.map(([endpoint]) => endpoint).slice(1),
+        ["/run/use_transcription_catalog_entry", "/get/data/transcription_catalog"]);
+    assert.equal(s.catalog().error, "transcription_catalog_failed");
 });
 
 test("a refused or unsent change says why, and the buttons work again", async () => {

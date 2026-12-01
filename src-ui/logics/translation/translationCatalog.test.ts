@@ -5,7 +5,6 @@ import { ENGINE_FORM_SETTING_ID, apiRequest, builtinWeightName, engineRequest, e
 import type { ApiForm, ApiItem, EngineForm, EngineItem, TranslationCatalog } from "./translationCatalog.ts";
 import { unchecked } from "../test/hookHarness.ts";
 import { isRelayAllowed } from "../common/vrPanelWire.ts";
-import { featureResyncReads } from "../common/pendingRequestRecovery.ts";
 
 const engineForm = (overrides: Partial<EngineForm> = {}): EngineForm => ({ name: " Mine ", folder: '"C:\\Models\\nllb"', runtime: "onnx", languages: "", ...overrides });
 const apiForm = (overrides: Partial<ApiForm> = {}): ApiForm => ({ name: "Home", url: " http://192.168.1.5:8000/v1 ", model: " qwen ", auth_key: " k ", protocol: "openai_compatible", ...overrides });
@@ -100,12 +99,10 @@ test("an API entry whose key the store never took has no key once the app was cl
     assert.equal(entryState({ id: "Ollama", origin: "builtin", name: "Ollama", kind: "local_server", available: true }), "ready");
 });
 
-test("the catalog routes stay out of the VR panel relay and resync after a failure", () => {
+test("the catalog routes stay out of the VR panel relay", () => {
     for (const path of ["/get/data/translation_catalog", "/run/register_translation_catalog_entry",
         "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"])
         assert.equal(isRelayAllowed(path), false, path);
-    for (const path of ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"])
-        assert.equal(featureResyncReads[path], "/get/data/translation_catalog");
 });
 
 // #597: the folder of earlier versions is no longer read. The translation page shows a note only

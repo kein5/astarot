@@ -5,6 +5,7 @@ import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
 import * as polledState from "../common/polledState.ts";
 import { domainNames, stopDomains } from "../state/domainLifecycle.ts";
 import type { ModelDownloadJob } from "./useModelDownloads.ts";
+import { replyOf } from "../test/featureAnswers.ts";
 
 // #1332: what follows a download or a check runs in the logic, after the downloads' state: the
 // model is applied once a newer job of it is ready, the VAD follows a recognition model's download
@@ -17,7 +18,8 @@ async function setup(t: TestContext) {
     t.onTestFinished(() => runtime.unmount());
     const downloads = await loadModule<typeof import("./useModelDownloads.ts")>(new URL("./useModelDownloads.ts", import.meta.url), runtime, {
         "../common/polledState.ts": polledState,
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: Record<string, unknown>) => { calls.push([endpoint, data]); return true; } },
+        // Each request waits for its answer (#1328): the core takes it, and its answers come as the routes hand them over.
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: Record<string, unknown>) => { calls.push([endpoint, data]); return replyOf(endpoint, true); } },
     });
     const workflow = await loadModule<typeof import("./downloadWorkflow.ts")>(new URL("./downloadWorkflow.ts", import.meta.url), runtime, {
         "./useModelDownloads.ts": downloads,

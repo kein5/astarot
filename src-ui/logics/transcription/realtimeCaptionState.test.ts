@@ -6,6 +6,8 @@ import type { CaptionMessage, CaptionSource, MessageLogRow, RealtimeCaptionLog, 
 import { keepRecentLogs } from "../common/messageLogLimit.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
 import type { RealtimeAsrSettings } from "./useRealtimeASR.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 const owner: RealtimeSession = { generation: 4, requested: true, state: "ready", namespace: "session" };
 // The message log, as the store holds it.
@@ -201,14 +203,18 @@ test("production realtime and message hooks preserve logs on polls and handle ca
 async function loadRealtime() {
     const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });
     const sent: string[] = [];
-    let answer = true;
+    // How the core answers each request, which waits for it and says its own refusal (#1328).
+    let answer: FeatureAnswer = true;
     const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
         "@store": { Atom_MessageLogs }, "./realtimeCaptionState": captions,
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return answer; } },
+        "../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string) => { sent.push(endpoint); return answer !== false; },
+            requestCommand: async (endpoint: string) => { sent.push(endpoint); return replyOf(endpoint, answer); },
+        },
     });
     // An answer as the receive routes hand it over.
     const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
-    return { asr: () => runtime.render(realtime.useRealtimeASR), sent, receive, answer: (value: boolean) => { answer = value; },
+    return { asr: () => runtime.render(realtime.useRealtimeASR), sent, receive, answer: (value: FeatureAnswer) => { answer = value; },
         logs: () => runtime.store.get(Atom_MessageLogs).data,
         setLogs: (data: MessageLogRow[]) => { runtime.store.set(Atom_MessageLogs, { state: "ok", data }); } };
 }
@@ -258,6 +264,19 @@ test("a request that cannot be sent says the core is not there; the next request
     await s.asr().send("/run/start_realtime_asr", { source: "mic" });
     assert.equal(s.asr().error, null);
     assert.deepEqual(s.sent, ["/run/start_realtime_asr", "/get/data/realtime_asr_state", "/run/start_realtime_asr"]);
+});
+
+// #1328: realtime recognition reads a refusal from its request's own answer and says it on its page.
+// A save the core failed (500), which may have been made in part, reads the settings again.
+test("a refused request is said on the page, and a failed save reads the settings again", async () => {
+    const s = await loadRealtime();
+    s.answer({ status: 409, result: { error_code: "realtime_model_missing" } });
+    assert.equal(await s.asr().send("/run/start_realtime_asr", { source: "mic" }), true, "it was sent");
+    assert.equal(s.asr().error, "realtime_model_missing");
+    s.answer({ status: 500, result: "Internal error" });
+    await s.asr().send("/set/data/realtime_asr_settings", {});
+    assert.equal(s.asr().error, "realtime_request_failed");
+    assert.deepEqual(s.sent.slice(1), ["/set/data/realtime_asr_settings", "/get/data/realtime_asr_settings"]);
 });
 
 test("a reset forgets the sessions and settings and drops the captions still being heard", async () => {

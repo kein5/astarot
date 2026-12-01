@@ -5,6 +5,9 @@ import { hooks, loadModule } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import * as shapes from "./voiceAudition.ts";
 import type { AuditionProfile, AuditionState, AuditionView } from "./voiceAudition.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
+import { QUIET_REFUSAL, SAYS_REFUSAL } from "../errors/featureRefusal.ts";
 
 const playing = (run: number, profile: AuditionProfile = "japanese"): AuditionState =>
     ({ state: "playing", run, kind: "tts", profile, entry: null, stage: "playing", last_run: null, outcome: null, error_code: null });
@@ -106,11 +109,16 @@ test("a press waits for its own answer, plays, and ends with the outcome of its 
     assert.equal(shapes.auditionAfterState(view, ended(1, null, null)), view);
 });
 
-// answer: what a request answers (sent, unless a test says it could not be).
-async function hook(context: TestContext, sent: [string, unknown][] = [], answer: unknown = true) {
+// answer: how the core answers a request (taken, unless a test says it could not be sent or was
+// refused); each request waits for its answer (errors/featureRefusal.ts). options: what each said of itself.
+async function hook(context: TestContext, sent: [string, unknown][] = [], answer: FeatureAnswer = true, options: unknown[] = []) {
     const runtime = hooks();
     const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer; } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data: unknown, given: unknown) => {
+            sent.push([endpoint, data]);
+            options.push(given);
+            return replyOf(endpoint, answer);
+        } },
         "./voiceAudition.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());
@@ -193,24 +201,41 @@ test("a press that cannot be sent ends at once, and the state is asked for when 
     assert.deepEqual(sent.map(([endpoint]) => endpoint), ["/run/start_voice_audition", "/get/data/voice_audition_state"]);
 });
 
-test("a refusal reaches the card through its own route, and only a playing audition is polled", async () => {
+// #1328: the press reads its refusal from its own answer and says it on the card; a stop or a poll
+// says nothing of its own.
+test("a press's refusal is said on its card, and a stop or a poll says nothing of its own", async context => {
+    const sent: [string, unknown][] = [], options: unknown[] = [];
+    const use = await hook(context, sent, { status: 409, result: { error_code: "voice_audition_monitor_off" } }, options);
+    assert.equal(await use().start("japanese"), true, "it was sent");
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_monitor_off"]);
+    await use().stop();
+    await use().poll();
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_monitor_off"]);
+    assert.deepEqual(options, [SAYS_REFUSAL, QUIET_REFUSAL, QUIET_REFUSAL]);
+});
+
+test("a refusal reaches the card through its own answer, and a failed poll shows nothing", async () => {
     const { loadBridgeRoutes } = await import("../test/bridgeHarness.ts");
     const subject = await loadBridgeRoutes();
     const state = () => subject.voiceAudition();
-    await state().start("japanese");
-    subject.receiveRoutes({ status: 409, endpoint: "/run/start_voice_audition", result: { error_code: "voice_audition_monitor_off" } });
+    const refused = state().start("japanese");
+    subject.answer("/run/start_voice_audition", 409, { error_code: "voice_audition_monitor_off" });
+    await refused;
     assert.deepEqual([state().audition.phase, state().audition.error], ["idle", "voice_audition_monitor_off"]);
     // It is the card's message, not a general error notice.
     assert.deepEqual(subject.notices, []);
-    await state().start("japanese");
-    subject.receiveRoutes({ status: 200, endpoint: "/run/start_voice_audition", result: playing(2) });
+    const started = state().start("japanese");
+    subject.answer("/run/start_voice_audition", 200, playing(2));
+    await started;
     assert.equal(state().audition.phase, "playing");
     subject.receiveRoutes({ status: 200, endpoint: "/get/data/voice_audition_state", result: ended(2, 2, "completed") });
     assert.deepEqual([state().audition.phase, state().audition.error], ["idle", null]);
     // A failed poll or stop changes nothing and shows nothing.
-    subject.receiveRoutes({ status: 500, endpoint: "/get/data/voice_audition_state", result: "Internal error" });
+    const polled = state().poll();
+    subject.answer("/get/data/voice_audition_state", 500, "Internal error");
+    assert.equal(await polled, true);
     assert.deepEqual(subject.notices, []);
-    assert.deepEqual(subject.auditionSent.map(([endpoint]) => endpoint), ["/run/start_voice_audition", "/run/start_voice_audition"]);
+    assert.deepEqual(subject.auditionSent.map(([endpoint]) => endpoint), ["/run/start_voice_audition", "/run/start_voice_audition", "/get/data/voice_audition_state"]);
 });
 
 // What the core answers (native/core/src/controller/voice/audition.rs and the voice controller),

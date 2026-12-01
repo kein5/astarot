@@ -52,6 +52,9 @@ export interface PlannedNotice {
     // The notice's kind (two of a kind do not stack), and `hide_duration: null` for one that stays
     // until it is closed (store.ts NotificationOptions).
     options: { category_id: string | undefined; hide_duration?: null };
+    // Written to the log as the notice is said: a code with no route of its own, and the details the
+    // notice does not show. A caller that says the refusal has the code as its own (#1328).
+    log?: string;
 }
 
 // A value the screen shows that a refusal puts back to what the core kept. The names are those of
@@ -104,7 +107,7 @@ export interface ErrorPlan {
     // Read again by the main window; the settings window hears the answers it gets (#1325).
     reads: readonly string[];
     fix: Fix | null;
-    // The details for the log, never shown on screen.
+    // The details for the log, never shown on screen, written whoever says the error.
     log: string | null;
 }
 
@@ -523,11 +526,11 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
             });
 
         // A code the UI has no route for, or an answer with no code: the same, naming the endpoint
-        // when there is no code.
+        // when there is no code. The log says so with the notice.
         default:
-            return planOf({
+            return planOf({ notice: {
+                ...notice("error", unexpectedWords(code ?? endpoint), code, { sticky: true }),
                 log: `Invalid error_code or message: ${code}\nendpoint: ${endpoint}\nmessage: ${message}\nresult: ${JSON.stringify(result)}`,
-                notice: notice("error", unexpectedWords(code ?? endpoint), code, { sticky: true }),
-            });
+            } });
     }
 };

@@ -8,6 +8,9 @@ import * as talkAi from "./talkAi.ts";
 import * as talkView from "./talkView.ts";
 import { AUDIO, GEMINI_KEY, KEY, SCREEN, SCREEN_STOP, START, STOP } from "./talkView.ts";
 import type { TalkAiActions } from "./talkAiActions.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
+import { SAYS_REFUSAL } from "../errors/featureRefusal.ts";
 
 // #1501: what the hotkeys, the tray menu, the control panel and the sending pill may do to an open
 // Talk AI conversation, through the handlers the session puts in talkAiActions when it loads.
@@ -15,7 +18,7 @@ async function setup() {
     const runtime = hooks(), sent: [string, unknown][] = [];
     const actions: TalkAiActions = { stop: null, interrupt: null, endTurn: null };
     const { useTalkAiSession } = await loadModule<typeof import("./useTalkAiSession.ts")>(new URL("./useTalkAiSession.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return replyOf(endpoint, true); } },
         "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": { talkAiActions: actions },
     });
     // The conversation's status as the core sends it.
@@ -70,13 +73,17 @@ test("the user's turn is ended only on a server that waits for it", async () => 
 const OPENAI = talkAi.readCatalog([{ id: "openai", name: "OpenAI Realtime", vision: true, cloud: true, destination: "wss://api.openai.com/v1/realtime" }])[0];
 const READY = { session_id: 5, provider_name: "OpenAI Realtime", phase: "ready" };
 
-// sent: whether the core took a request (false: it could not be sent).
-async function load(context: TestContext, sent: (endpoint: string) => boolean = () => true) {
+// sent: how the core answers a request: taken, not sent (false) or refused (errors/featureRefusal.ts).
+async function load(context: TestContext, sent: (endpoint: string) => FeatureAnswer = () => true) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
-    const requests: [string, unknown][] = [];
+    const requests: [string, unknown][] = [], options: unknown[] = [];
     const session = await loadModule<typeof import("./useTalkAiSession.ts")>(new URL("./useTalkAiSession.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return sent(endpoint); } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown, given?: unknown) => {
+            requests.push([endpoint, data]);
+            options.push(given);
+            return replyOf(endpoint, sent(endpoint));
+        } },
         "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": { talkAiActions: { stop: null, interrupt: null, endTurn: null } },
     });
     const api = () => runtime.render(session.useTalkAiSession);
@@ -87,7 +94,7 @@ async function load(context: TestContext, sent: (endpoint: string) => boolean = 
         receiver.receive(value, endpoint);
     };
     const asked = () => requests.splice(0);
-    return { api, receive, asked };
+    return { api, receive, asked, options };
 }
 
 test("the keys say whether they are kept, and a value that says nothing keeps what was known", async context => {
@@ -211,6 +218,33 @@ test("a voice that could not start ends the conversation; another refusal only s
     s.api().fail("talk_screen_worker", SCREEN);
     await flush();
     assert.deepEqual([s.asked(), s.api().view.error], [[], { code: "talk_screen_worker", endpoint: SCREEN }]);
+});
+
+// #1328: the session's requests say their own refusal on the page, the reads as well; the routes say
+// nothing of them. One that could not be sent is said only for a press.
+test("a refused request or read is said on the page; a read that could not be sent says nothing", async context => {
+    const refused = await load(context, endpoint => endpoint === START ? { status: 409, result: { error_code: "talk_not_ready" } }
+        : endpoint === "/get/data/talk_ai_catalog" ? { status: 500, result: null } : true);
+    assert.equal(await refused.api().start(OPENAI, { device: null, share: false }), true, "it was sent");
+    assert.deepEqual(refused.api().view.error, { code: "talk_not_ready", endpoint: START });
+    assert.equal(refused.api().view.pending, null);
+    await refused.api().read("/get/data/talk_ai_catalog");
+    assert.deepEqual(refused.api().view.error, { code: "talk_request_failed", endpoint: "/get/data/talk_ai_catalog" });
+    assert.ok(refused.options.every(given => given === SAYS_REFUSAL), "each says its own refusal");
+    const unsent = await load(context, () => false);
+    assert.equal(await unsent.api().read("/get/data/talk_ai_status"), false);
+    assert.equal(unsent.api().view.error, null);
+    await unsent.api().poll();
+    assert.equal(unsent.api().view.error, null);
+    // A voice the core refused to start ends the conversation, and that stop says its own refusal too.
+    const voice = await load(context, endpoint => endpoint === AUDIO ? { status: 409, result: { error_code: "talk_audio_worker" } }
+        : endpoint === STOP ? { status: 409, result: { error_code: "talk_not_active" } } : true);
+    await voice.api().start(OPENAI, { device: "Virtual Mic", share: true });
+    voice.api().answer(READY);
+    voice.api().sendAudio();
+    await flush();
+    assert.deepEqual(voice.asked().map(([endpoint]) => endpoint), [START, AUDIO, STOP]);
+    assert.deepEqual(voice.api().view.error, { code: "talk_not_active", endpoint: STOP });
 });
 
 test("the page's choices for the next start are kept: the answer's output and the screen's source", async context => {

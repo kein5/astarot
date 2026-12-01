@@ -54,28 +54,6 @@ export function settingPendingControl(setting: SettingDefinition): PendingContro
     return { endpoints, read };
 }
 
-// Feature-specific handlers still own their errors and generations. These
-// setting writes additionally need a read after an exception may partly apply.
-export const featureResyncReads: Readonly<Record<string, string>> = {
-    "/set/data/voice_settings": "/get/data/voice_settings",
-    "/set/data/speech_server_settings": "/get/data/speech_server_settings",
-    "/set/data/realtime_asr_settings": "/get/data/realtime_asr_settings",
-    "/run/start_model_download": "/get/data/model_download_state",
-    "/run/check_model_download": "/get/data/model_download_state",
-    "/run/cancel_model_download": "/get/data/model_download_state",
-    "/run/apply_model_download": "/get/data/model_download_state",
-    "/run/refresh_model_download_hardware": "/get/data/model_download_hardware",
-    "/run/register_user_model": "/get/data/user_models",
-    "/run/remove_user_model": "/get/data/user_models",
-    "/run/apply_user_model": "/get/data/user_models",
-    "/run/register_translation_catalog_entry": "/get/data/translation_catalog",
-    "/run/remove_translation_catalog_entry": "/get/data/translation_catalog",
-    "/run/use_translation_catalog_entry": "/get/data/translation_catalog",
-    "/run/register_transcription_catalog_entry": "/get/data/transcription_catalog",
-    "/run/remove_transcription_catalog_entry": "/get/data/transcription_catalog",
-    "/run/use_transcription_catalog_entry": "/get/data/transcription_catalog",
-};
-
 // An atom with requests to release, or only something to do when the session stops.
 type PendingControlRegistration = (Partial<PendingControlSpec> & { restore: PendingRestore; stop?: () => unknown }) | { stop: () => unknown };
 

@@ -49,7 +49,9 @@ test("naming a row's voices sends the session's names merged with the new ones",
     const module = await loadModule<typeof import("./useSpeakerNames.ts")>(new URL("./useSpeakerNames.ts", import.meta.url), runtime, {
         "@store": { updateStore_SpeakerNames: () => {}, useStore_SpeakerNames: () => ({ currentSpeakerNames: { state: "ok", data: current } }) },
         "./speakerNames.ts": speakerNames,
-        "./ipcClient.ts": { sendCommand: async (...args: unknown[]) => { sent.push(args); return true; } },
+        // The names wait for the core's answer, and say its refusal themselves (#1328).
+        "./ipcClient.ts": { requestCommand: async (endpoint: string, data: unknown) => { sent.push([endpoint, data]); return { ok: true, endpoint, status: 200, result: data }; } },
+        i18next: { t: (key: string) => key }, "./useNotificationStatus.ts": { notices: { error: () => {} } },
     });
     const first = runtime.render(module.useSpeakerNaming);
     first.nameSpeakers("one", { B: "ユウ" });

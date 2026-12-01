@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { translationCatalog } from "./translationCatalogState.ts";
 import type { TranslationCatalog } from "./translationCatalog.ts";
 
@@ -32,24 +33,33 @@ export const fail = (code: string | null | undefined) => {
     translationCatalog.set("pending", null);
 };
 const reset = () => translationCatalog.reset();
-// One change at a time: the buttons wait for the answer.
+const CATALOG = "/get/data/translation_catalog";
+// One change at a time: the buttons wait for the answer. The catalog says a refusal of any of its
+// requests, the reading too (errors/featureRefusal.ts).
 export const send = async (endpoint: string, data?: TranslationCatalogRequestData): Promise<void> => {
-    if (endpoint.startsWith("/run/")) {
+    const change = endpoint.startsWith("/run/");
+    if (change) {
         if (translationCatalog.get("pending")) return;
         translationCatalog.set("error", null);
         translationCatalog.set("pending", { endpoint, id: data?.id ?? null, group: data?.group ?? null });
         translationCatalog.set("changedGroup", data?.group ?? null);
     }
-    if (!await sendCommand(endpoint, data)) {
+    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    const refusal = refusalOf(reply);
+    if (refusal) {
+        fail(refusal.code);
+        // A change that failed in the core may have been made in part: the catalog is read again.
+        if (change && refusal.status === 500) void send(CATALOG);
+    } else if (!wasSent(reply)) {
         // A reading that did not go out is the catalog's own, not a group's.
-        if (!endpoint.startsWith("/run/")) translationCatalog.set("changedGroup", null);
+        if (!change) translationCatalog.set("changedGroup", null);
         fail("backend_unavailable");
     }
 };
 // The core has started: the catalog is asked for again.
 const ready = () => {
     reset();
-    void send("/get/data/translation_catalog");
+    void send(CATALOG);
 };
 
 translationCatalog.receive({

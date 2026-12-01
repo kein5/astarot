@@ -4,7 +4,6 @@ import type { TFunction } from "i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "@useI18n";
-import { sendCommand } from "../../../../../../logics/common/ipcClient.ts";
 import { useTalkAi, useSaveButtonLogic } from "@logics_configs";
 import { openai_auth_key_url } from "@ui_configs";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
@@ -48,18 +47,19 @@ export const talkErrorText = (t: TFunction, code: string, local = false): string
 // as they are: the core ends a conversation when one of them changes.
 export const TalkAi = () => {
     const { t } = useI18n();
-    const { view } = useTalkAiSession();
+    const { view, read } = useTalkAiSession();
     const { settings } = useVoice();
     const selected = useSelected(view);
     // The consent for a start, asked from the conversation's Start or from the chosen card's (#1540).
     const [consenting, setConsenting] = useState(false);
     const virtualMic = virtualMicDevice(settings);
-    // Asked again when the page opens: the key may have been set, and the local address changed.
+    // Asked again when the page opens: the key may have been set, and the local address changed. A
+    // refusal is said on the page (read is the same function on every render).
     useEffect(() => {
         for (const endpoint of ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_key", "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status"]) {
-            void sendCommand(endpoint);
+            void read(endpoint);
         }
-    }, []);
+    }, [read]);
     return (
         <HintDescriptions>
             <div className={styles.container} data-setting-id="talk_ai">

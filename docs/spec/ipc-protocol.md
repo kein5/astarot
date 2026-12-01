@@ -50,7 +50,7 @@ flowchart LR
 - The sidecar decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol/wire.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
 - An endpoint then reads the value as the Python handler did: `str(data)`, `int(data)` or `float(data)`, or its own shape. The rules for reading one value are in `native/core/src/protocol/` only (`coerce.rs` and the typed inputs of `input.rs`); a handler receives the value as its type.
 - The typed inputs of `input.rs` also read, field by field, the objects that the overlays' settings and the VR UI's window and layout messages take. A missing or unknown field refuses the object. What a field of the wrong type does is the endpoint's rule: the subtitle logs and the desktop captions keep that field's saved value, a VR UI window closes, and the other objects are refused. The other endpoints that take an object still read its fields in their handlers and in the settings' checks (#1476).
-- A request with a `request_id` is matched with the answer that repeats it, and only with that answer: a read of the same setting, a later write or the other window's write does not settle it. The UI waits up to 30 seconds for that answer (`REQUEST_REPLY_WAIT_MS` in `src-ui/logics/common/inFlightRequests.ts`), and the wait also ends when the session stops. A late answer settles nothing; the receive routes handle it as any other line. A write whose transport failed after it started is reported as not confirmed, and a later write to the same setting is sent, because its answer names its own request. Writes are never resent.
+- A request with a `request_id` is matched with the answer that repeats it, and only with that answer: a read of the same setting, a later write or the other window's write does not settle it. The UI waits up to 30 seconds for that answer (`REQUEST_REPLY_WAIT_MS` in `src-ui/logics/common/inFlightRequests.ts`), and a feature's own request up to 10 minutes (`FEATURE_REPLY_WAIT_MS` in `src-ui/logics/errors/featureRefusal.ts`, #1328). The wait also ends when the session stops. A late answer settles nothing; the receive routes handle it as any other line. A write whose transport failed after it started is reported as not confirmed, and a later write to the same setting is sent, because its answer names its own request. Writes are never resent.
 - Commands and reads that carry no `request_id` are matched by `endpoint`, and only the receive routes handle their answers. Language changes are managed through the owner described below.
 
 ### Responses and notifications (sidecar → UI, stdout)
@@ -95,12 +95,12 @@ Responses and notifications have the same shape. A notification is not a respons
 | 200 | Success | Passes `result` to the receiver registered for the endpoint. If there is no receiver, logs `Invalid endpoint` to the console. For the answers the UI checks (`src-ui/logics/ipc/codecs/`), an answer of another shape is not passed on: the UI keeps what it had, and the console says only where the shape differs. What waits for that answer takes it as a failed one (500): a value held pending and a language write let go of the request and read again |
 | 400 | Expected error | Dispatched by `result.error_code` ([Cross-cutting behavior](cross-cutting.md#エラーの扱い)) |
 | 404 | Endpoint does not exist | Releases the wait, goes back to the last confirmed value and reports that the operation could not be done |
-| 409 | Cannot run because the state does not fit (voice features) | The voice, RVC and speech server screens show `result.error_code` |
+| 409 | Cannot run because the state does not fit (voice features) | The page of the feature that asked shows `result.error_code` (see below) |
 | 423 | Locked (before initialization, or the same feature is busy) | Releases the wait and goes back to the last confirmed value. Tells the user to try again after the processing finishes. Arrives only when the lock did not open after waiting (see below) |
 | 500 | Unexpected exception | Releases the wait and goes back to the last confirmed value. Reads the value again if there is a matching read endpoint, and shows the existing error notification |
 | 348 | Log | Not shown. Has the form `{"status": 348, "log": …, "data": …}` and no `endpoint` |
 
-For the voice, RVC, real-time speech recognition and model download endpoints, any status other than 200 goes to each feature's error display instead of `errorHandling_Backend` (the first branch in `receiveRoutes`).
+A feature's own requests say their own refusal (#1328). The voice, RVC, the speech servers, real-time speech recognition, model downloads and the runtime setups, the translation and speech recognition catalogs, Talk AI, the GPU check, the audition, the virtual microphone's check and the names of a session's voices send their requests with `requestCommand` and `errorPolicy: "inline"`. Each reads a refusal of any status from the answer, shows it on its page and reads again what the refusal may have changed (`src-ui/logics/errors/featureRefusal.ts`). The stop and the poll of the GPU check and of the audition are `"silent"`: nothing says their refusal. For a line that answers a request whose caller says its refusal (`"inline"` or `"silent"`), the receive routes show no notification of any status or level; a 400 still goes through `errorHandling_Backend` for what its route puts back. A refusal that answers no such request, such as another window's or one that came after its wait ended, is handled as any other line.
 
 A request that sets only the URL for OpenAI-compatible or Custom Whisper (`/set/data/openai_compatible_url`, `/set/data/custom_whisper_url`) returns 400 without contacting anything outside when the validated URL differs from the saved value and a key is saved. `result.error_code` is `CREDENTIAL_REENTRY_REQUIRED` and `result.data` is the saved URL, and the settings and the running state do not change. The UI releases only the wait for that URL. For the same URL it returns 200 without network access or changes, and when no key is set it saves only the URL. To change the URL and the key together, use `_auth_key_and_url` ([Changing API keys](cross-cutting.md#apiキーの変更)).
 
@@ -331,7 +331,7 @@ flowchart LR
 - サイドカーは`data`をBase64から戻してJSONとして読む（`native/core/src/protocol/wire.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
 - そのあと、エンドポイントはPythonのハンドラーと同じように値を読む（`str(data)`、`int(data)`、`float(data)`、またはエンドポイント自身の形）。1つの値を読む決まりは`native/core/src/protocol/`の中だけにある（`coerce.rs`と`input.rs`の型付きの入力）。ハンドラーは値をその型で受け取る。
 - オーバーレイの設定と、VR UIのウィンドウとレイアウトの知らせが受け取るオブジェクトも、`input.rs`の型付きの入力が項目ごとに読む。足りない項目か知らない項目があれば、そのオブジェクトを断る。型の違う項目をどう扱うかはエンドポイントの決まりで、字幕のログとデスクトップの字幕はその項目の保存した値を残し、VR UIのウィンドウは閉じ、ほかのオブジェクトは断る。オブジェクトを受け取るほかのエンドポイントは、今もハンドラーと設定の検査の中で項目を読む（#1476）。
-- `request_id`のある要求は、それを返す応答とだけ対応づける。同じ設定の読み取り、後の書き込み、もう一方のウィンドウの書き込みへの応答では確定しない。UIはその応答を最大30秒待ち（`src-ui/logics/common/inFlightRequests.ts`の`REQUEST_REPLY_WAIT_MS`）、セッションが止まったときも待つのをやめる。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みの途中で輸送が失敗した要求は「確定していない」として返し、同じ設定への次の書き込みは送る。次の書き込みの応答は、その要求の名前を返すからである。書き込みは再送しない。
+- `request_id`のある要求は、それを返す応答とだけ対応づける。同じ設定の読み取り、後の書き込み、もう一方のウィンドウの書き込みへの応答では確定しない。UIはその応答を最大30秒待ち（`src-ui/logics/common/inFlightRequests.ts`の`REQUEST_REPLY_WAIT_MS`）、機能自身の要求は最大10分待つ（`src-ui/logics/errors/featureRefusal.ts`の`FEATURE_REPLY_WAIT_MS`、#1328）。セッションが止まったときも待つのをやめる。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みの途中で輸送が失敗した要求は「確定していない」として返し、同じ設定への次の書き込みは送る。次の書き込みの応答は、その要求の名前を返すからである。書き込みは再送しない。
 - `request_id`のない命令と読み取りは`endpoint`で対応づけ、応答は受信の振り分けだけが扱う。言語の変更は後述の所有者で管理する。
 
 ### 応答と通知（サイドカー → UI、stdout）
@@ -376,12 +376,12 @@ flowchart LR
 | 200 | 成功 | エンドポイントに登録された受信先へ`result`を渡す。受信先がなければ`Invalid endpoint`としてコンソールに出す。UIが形を確かめる答え（`src-ui/logics/ipc/codecs/`）では、形の違う答えを渡さない。UIはそれまでの値を保ち、コンソールには形の違う場所だけを出す。その答えを待つものは、失敗した答え（500）として扱う。保留中の値と言語の書き込みは、要求を手放して読み直す |
 | 400 | 想定されたエラー | `result.error_code`で振り分ける（[横断的な振る舞い](cross-cutting.md#エラーの扱い)） |
 | 404 | 存在しないエンドポイント | 待機を解除して最後に確認した値へ戻し、操作できなかったことを通知する |
-| 409 | 状態が合わず実行できない（音声系） | 音声・RVC・音声サーバーの各画面が`result.error_code`を表示する |
+| 409 | 状態が合わず実行できない（音声系） | 要求した機能の画面が`result.error_code`を表示する（後述） |
 | 423 | ロック中（初期化前、または同じ機能が処理中） | 待機を解除して最後に確認した値へ戻す。処理が終わってから操作し直すよう通知する。待ってもロックが解けなかったときだけ届く（後述） |
 | 500 | 想定外の例外 | 待機を解除して最後に確認した値へ戻す。対応する読み取り先があれば再取得し、既存のエラー通知を出す |
 | 348 | ログ | 表示しない。`{"status": 348, "log": …, "data": …}`の形で`endpoint`を持たない |
 
-音声・RVC・リアルタイム音声認識・モデル取得のエンドポイントは、200以外を受け取ると`errorHandling_Backend`ではなく各機能のエラー表示に回る（`receiveRoutes`の先頭の分岐）。
+機能自身の要求は、自分の断りを自分で言う（#1328）。音声、RVC、音声サーバー、リアルタイム音声認識、モデル取得と実行環境の準備、翻訳と音声認識のカタログ、おしゃべりAI、GPUの確認、試聴、仮想マイクの確認、セッションの話者の名前は、`requestCommand`と`errorPolicy: "inline"`で要求を送る。どの状態コードの断りも答えから読み、自分の画面に出し、断りで変わったかもしれない状態を読み直す（`src-ui/logics/errors/featureRefusal.ts`）。GPUの確認と試聴の停止と問い合わせは`"silent"`で、その断りは誰も言わない。自分で断りを言う要求（`"inline"`か`"silent"`）への行には、受信の振り分けはどの状態コードでも、どの種類の通知も出さない。400は、経路が戻す値のために`errorHandling_Backend`を通す。そのような要求に答えない断り（ほかのウィンドウの要求への断りや、待つ時間を過ぎてから届いた断り）は、ほかの行と同じに扱う。
 
 OpenAI互換とCustom WhisperのURL単独の設定要求（`/set/data/openai_compatible_url`、`/set/data/custom_whisper_url`）は、検証後のURLが保存済みの値と異なり、キーが保存されている場合、外部へ通信せず400を返す。`result.error_code`は`CREDENTIAL_REENTRY_REQUIRED`、`result.data`は保存済みURLで、設定や動作中の状態は変更しない。UIは該当するURLの待機だけを解除する。同じURLなら通信も変更もせず200を返し、キーが未設定ならURLだけを保存する。URLとキーの同時変更には`_auth_key_and_url`を使う（[APIキーの変更](cross-cutting.md#apiキーの変更)）。
 

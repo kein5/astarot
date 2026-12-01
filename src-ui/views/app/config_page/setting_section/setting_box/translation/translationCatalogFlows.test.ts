@@ -12,6 +12,8 @@ import { loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts
 import * as translationCatalog from "../../../../../../logics/translation/translationCatalog.ts";
 import type { ApiItem, EngineItem, TranslationCatalog } from "../../../../../../logics/translation/translationCatalog.ts";
 import type { PendingCatalogChange } from "../../../../../../logics/translation/useTranslationCatalog.ts";
+import { replyOf } from "../../../../../../logics/test/featureAnswers.ts";
+import type { FeatureAnswer } from "../../../../../../logics/test/featureAnswers.ts";
 
 const REGISTER = "/run/register_translation_catalog_entry";
 
@@ -343,7 +345,8 @@ test("the catalog hook makes one change at a time, keeps the answer and the code
     const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
         new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
             "./translationCatalogState.ts": state,
-            "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { transport.push([endpoint, data]); return true; } },
+            // Each request waits for its answer (errors/featureRefusal.ts): here the core takes it.
+            "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => { transport.push([endpoint, data]); return replyOf(endpoint, true); } },
         });
     const use = () => runtime.render(module.useTranslationCatalog);
     await use().send("/get/data/translation_catalog");
@@ -369,13 +372,14 @@ test("the catalog hook makes one change at a time, keeps the answer and the code
 });
 
 test("a change or a read that cannot be sent says the core is not there; only a change's refusal is its group's", async () => {
-    const runtime = hooks();
-    let answer = false;
+    const runtime = hooks(), asked: string[] = [];
+    let answer: FeatureAnswer = false;
     const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
         new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
     const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
         new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
-            "./translationCatalogState.ts": state, "../common/ipcClient.ts": { sendCommand: async () => answer },
+            "./translationCatalogState.ts": state,
+            "../common/ipcClient.ts": { requestCommand: async (endpoint: string) => { asked.push(endpoint); return replyOf(endpoint, answer); } },
         });
     const use = () => runtime.render(module.useTranslationCatalog);
     await use().send(REGISTER, { group: "api" });
@@ -390,6 +394,16 @@ test("a change or a read that cannot be sent says the core is not there; only a 
         use().fail(code);
         assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_failed", "engine"], String(code));
     }
+    // #1328: the change reads its refusal from its own answer, and one the core failed (500), which
+    // may have been made in part, reads the catalog again.
+    answer = { status: 400, result: { error_code: "translation_catalog_url_invalid" } };
+    await use().send(REGISTER, { group: "api" });
+    assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_url_invalid", "api"]);
+    asked.length = 0;
+    answer = { status: 500, result: "Internal error" };
+    await use().send("/run/remove_translation_catalog_entry", { id: "tr-1", group: "engine" });
+    assert.deepEqual(asked, ["/run/remove_translation_catalog_entry", "/get/data/translation_catalog"]);
+    assert.deepEqual([use().pending, use().error], [null, "translation_catalog_failed"]);
 });
 
 test("an entry added, used or removed makes the page read the translation settings it may have changed", async () => {

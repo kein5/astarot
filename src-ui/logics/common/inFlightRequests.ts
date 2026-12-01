@@ -42,8 +42,9 @@ export const lineOf = (reply: IpcReply): Answer =>
     reply.ok || reply.reason === "refused" ? { endpoint: reply.endpoint, status: reply.status, result: reply.result } : false;
 
 // Who says a refusal of the request (#1328). notify: the receive routes show its notice, as for
-// any refusal. inline: the caller says it itself, under its field, so the notice is not shown as
-// well; everything else the routes do with the refusal (putting back the kept value) still runs.
+// any refusal. inline: the caller says it itself, under its field or on its feature's page
+// (errors/featureRefusal.ts), so no notice of any status is shown as well; everything else the
+// routes do with the refusal (putting back the kept value) still runs.
 // silent: the notice is not shown, and the caller says nothing either.
 export type ErrorPolicy = "notify" | "inline" | "silent";
 

@@ -82,7 +82,11 @@ test("a code the UI has no route for says what to do and its code, and logs the 
     const { t, exists } = await translator("en");
     for (const [code, named] of [["AUDIO_OPEN_ERROR", "AUDIO_OPEN_ERROR"], ["GENERAL_EXCEPTION", "GENERAL_EXCEPTION"], [undefined, "/run/without_a_code"]] as const) {
         const plan = planBackendError(report(code, "/run/without_a_code"), context);
-        assert.ok(plan.log?.includes(MESSAGE), String(code));
+        // A general failure's details are logged whoever says it; a code with no route of its own
+        // is logged with its notice, which a caller that says the refusal does not show (#1328).
+        const general = code === "GENERAL_EXCEPTION";
+        assert.ok((general ? plan.log : plan.notice?.log)?.includes(MESSAGE), String(code));
+        assert.equal(general ? plan.notice?.log : plan.log, general ? undefined : null, String(code));
         assert.deepEqual([plan.notice?.level, plan.notice?.options], ["error", { category_id: code, hide_duration: null }]);
         assert.equal(plan.notice?.words(t, exists), t("common_error.unexpected_error", { code: named }));
         assert.deepEqual([plan.restore, plan.reads, plan.fix], [null, [], null]);
@@ -131,6 +135,7 @@ test("every error the core sends with no request has a route of its own and is s
         assert.ok(routed.includes(code), `${code} has a route`);
         const plan = planBackendError(report(code, endpoint, { data, errorPolicy: null }), context);
         assert.equal(plan.log, null, `${code} is not the unrouted failure`);
+        assert.equal(plan.notice?.log, undefined, `${code} is not the unrouted failure`);
         assert.ok(plan.notice !== null, `${endpoint} ${code} is said`);
     }
     // Chat reading without its models, from its own push: the models' section opens instead.

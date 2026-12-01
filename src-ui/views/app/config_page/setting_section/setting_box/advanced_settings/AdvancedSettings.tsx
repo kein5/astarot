@@ -15,7 +15,7 @@ import { parsePortInput, PORT_INPUT_LIMITS } from "../../../../../../logics/conf
 import { rvcBlockChoiceId, rvcBlockChoices } from "../../../../../../logics/configs/rvcBlockChoices";
 import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
-import { pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
+import { normalizeLogDirectoryState, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
 import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
 import { errorCodeOf, resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
@@ -225,7 +225,7 @@ const OscQueryContainer = () => {
 // so and leaves the row free to be edited and saved again. A refusal is said under the row only.
 export const LogDestinationContainer = () => {
     const { t } = useI18n();
-    const { currentPathLogs, setPathLogs } = useAdvancedSettings();
+    const { currentPathLogs, setPathLogs, updateFromBackendPathLogs } = useAdvancedSettings();
     const { openFolder_MessageLogs } = useOpenFolder();
     const labelId = useId();
     const errorId = useId();
@@ -264,6 +264,10 @@ export const LogDestinationContainer = () => {
                 tracker.answered(id, true);
                 return;
             }
+            // The core went back to its default folder: the refusal says which folder is in effect
+            // and why, as a read of it would (#1096, #1118). A refusal of another shape changes nothing.
+            const effective = reply?.status === 400 ? normalizeLogDirectoryState(reply.result) : null;
+            if (effective) updateFromBackendPathLogs(effective);
             if (path !== null) setEdited(path);
             tracker.answered(id, false, reply?.result);
         } catch {
