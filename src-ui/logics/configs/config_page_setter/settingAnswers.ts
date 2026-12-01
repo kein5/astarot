@@ -2,8 +2,7 @@ import { deviceOptionsToObject, arrayToObject, arrayToIdLabel, transformToIndexe
 import type { DeviceOption } from "../../utils.ts";
 import type { AtomState, UpdateOptions } from "@store";
 import type { SettingLogicsEntry } from "./useSettingsLogics.ts";
-import type { CustomWeightStatus, DownloadedWeights, SettingResponseTransform, WeightDownloadProgress, WeightDownloaded,
-    WeightTypeStatus } from "./settingTypes.ts";
+import type { CustomWeightStatus, DownloadedWeights, SettingResponseTransform, WeightDownloaded, WeightTypeStatus } from "./settingTypes.ts";
 
 // The answers of the core a setting takes (#1326): the endpoints its template has (settingRoutes)
 // and the function that takes each (settingAnswers), named as the IPC reference names it
@@ -54,12 +53,12 @@ export const transformResponse = (transformName: SettingResponseTransform | null
 };
 
 // The templates whose setting saves a value, and so has setSuccess.
-const SAVED = ["get_set", "get_set_delete", "toggle_enable_disable", "weight_download_status"];
+const SAVED = ["get_set", "get_set_delete", "toggle_enable_disable"];
 
 // Each function is written in its object, under its name, so that it has that name (the routes'
 // manifest names it so, routeManifest.test.ts).
-// updateList is the update of a downloadable weight's list, which its download functions always
-// change; it is the setting's update unless the caller says otherwise.
+// updateList is the update of a weight list, which its answers always change; it is the setting's
+// update unless the caller says otherwise.
 export const settingAnswers = (s: SettingLogicsEntry, update: SettingUpdate,
     updateList: (next: (old_status: WeightList) => WeightTypeStatus[]) => void = update): Readonly<Record<string, SettingAnswer>> => {
     const base = s.Base_Name;
@@ -71,16 +70,10 @@ export const settingAnswers = (s: SettingLogicsEntry, update: SettingUpdate,
     if (s.logics_template_id === "get_set_delete") Object.assign(answers, { [`deleteSuccess${base}`]: (payload: unknown) => { take(payload); } });
     if (s.logics_template_id !== "weight_download_status") return answers;
 
+    // A weight list (weight_download_status) takes which weights are on the PC: the whole list,
+    // and one weight that a download from the model catalog brought (#1015). The built-in
+    // download's request, its progress and its pending state went with #1052.
     return { ...answers,
-        [`updateDownloadProgress${base}`]: (payload: WeightDownloadProgress) => {
-            updateList((old_status) => {
-                return old_status.data.map((item) =>
-                    payload.weight_type === item.id && item.is_pending
-                        ? { ...item, job_id: payload.job_id, progress: payload.progress * 100 }
-                        : item
-                );
-            });
-        },
         [`updateDownloaded${base}`]: (downloaded_weight_type_status: DownloadedWeights) => {
             updateList((old_status) => {
                 // Models the user added to the local translation (a translation catalog
@@ -88,24 +81,15 @@ export const settingAnswers = (s: SettingLogicsEntry, update: SettingUpdate,
                 // the built-in ones, and leave when the backend drops them.
                 const users = (id: string) => id.startsWith("user:");
                 const known = old_status.data
-                    .filter((item) => !users(item.id) || item.id in (downloaded_weight_type_status ?? {}))
+                    .filter((item) => !users(item.id) || item.id in downloaded_weight_type_status)
                     .map((item) => ({
                         ...item,
                         is_downloaded: downloaded_weight_type_status[item.id] ?? item.is_downloaded,
                     }));
-                const added = Object.entries(downloaded_weight_type_status ?? {})
+                const added = Object.entries(downloaded_weight_type_status)
                     .filter(([id]) => users(id) && !known.some(item => item.id === id))
                     .map(([id, is_downloaded]): CustomWeightStatus => ({ id, is_custom: true, is_downloaded: is_downloaded === true }));
                 return [...known, ...added];
-            });
-        },
-        [`pending${base}`]: (id: string) => {
-            updateList((old_status) => {
-                return old_status.data.map((item) =>
-                    id === item.id
-                        ? { ...item, is_pending: true, job_id: null }
-                        : item
-                );
             });
         },
         [`downloaded${base}`]: (payload: WeightDownloaded) => {
@@ -113,7 +97,7 @@ export const settingAnswers = (s: SettingLogicsEntry, update: SettingUpdate,
             updateList((old_status) => {
                 return old_status.data.map((item) =>
                     id === item.id && (typeof payload === "string" || payload?.downloaded === true)
-                        ? { ...item, is_downloaded: true, is_pending: false, progress: null }
+                        ? { ...item, is_downloaded: true }
                         : item
                 );
             });
@@ -131,10 +115,12 @@ export interface RoutedSetting {
 }
 
 // The endpoints a setting takes answers on, each with the name of the function that takes it, in
-// the order the route table listed them. A downloadable weight's template names its get and set
-// twice; the first of each is kept.
+// the order the route table listed them. A weight list has only the two the core sends.
 export const settingRoutes = (s: RoutedSetting): (readonly [endpoint: string, answer: string])[] => {
     const ep = s.base_endpoint_name, base = s.Base_Name;
+    if (s.logics_template_id === "weight_download_status") {
+        return [[`/get/data/selectable_${ep}_type_dict`, `updateDownloaded${base}`], [`/run/downloaded_${ep}`, `downloaded${base}`]];
+    }
     const routes: (readonly [string, string])[] = [];
     if (s.add_endpoint_run_array?.includes("from_backend")) routes.push([`/run/${ep}`, `updateFromBackend${base}`]);
     routes.push([`/get/data/${ep}`, `updateFromBackend${base}`]);
@@ -142,13 +128,6 @@ export const settingRoutes = (s: RoutedSetting): (readonly [endpoint: string, an
     if (s.logics_template_id !== "get_list" && s.logics_template_id !== "get_only") routes.push([`/set/data/${ep}`, `setSuccess${base}`]);
     if (s.logics_template_id === "toggle_enable_disable" || s.ui_template_id === "toggle") {
         routes.push([`/set/enable/${ep}`, `setSuccess${base}`], [`/set/disable/${ep}`, `setSuccess${base}`]);
-    }
-    if (s.logics_template_id === "weight_download_status") {
-        routes.push([`/get/data/selectable_${ep}_type_dict`, `updateDownloaded${base}`],
-            [`/run/download_progress_${ep}`, `updateDownloadProgress${base}`],
-            [`/run/downloaded_${ep}`, `downloaded${base}`],
-            [`/run/pending_${ep}`, `pending${base}`],
-            [`/run/download_${ep}`, `downloaded${base}`]);
     }
     return routes;
 };

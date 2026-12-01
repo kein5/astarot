@@ -9,13 +9,10 @@ import type { ComboboxGroup, ComboboxOption } from "./comboboxModel.ts";
 
 export type { ComboboxGroup, ComboboxOption } from "./comboboxModel.ts";
 
-export type ComboboxProps = {
+type ComboboxBaseProps = {
     // The value chosen, or none.
     value: string | undefined;
     onValueChange: (value: string) => void;
-    // The choices: under headings of their own (groups) or as one list (options).
-    groups?: readonly ComboboxGroup[];
-    options?: readonly ComboboxOption[];
     // The button's words while no choice is the value.
     placeholder?: ReactNode;
     // Names the search field, and is its words while it is empty unless searchPlaceholder is given.
@@ -39,9 +36,15 @@ export type ComboboxProps = {
     "aria-describedby"?: string;
 };
 
+// The choices, one of the two: under headings of their own (groups) or as one list (options).
+export type ComboboxProps = ComboboxBaseProps & (
+    { groups: readonly ComboboxGroup[]; options?: undefined } | { options: readonly ComboboxOption[]; groups?: undefined });
+
 // Scrolls the list just enough to show the row: the first row of a group with its heading. The
 // list, not the page, scrolls: the panel lies outside the page's flow.
 const keepInSight = (list: HTMLElement, row: HTMLElement | null) => {
+    /* v8 ignore next -- the active choice is always one of the rows drawn in the list; querySelector's
+       type allows null. */
     if (!row) return;
     const group = row.parentElement;
     const first = group !== list && group?.querySelector("[data-slot='command-item']") === row;
@@ -62,12 +65,13 @@ const keepInSight = (list: HTMLElement, row: HTMLElement | null) => {
 // A choice that cannot be chosen is drawn dim and the keys pass it. As in the kit's other popovers,
 // Escape, a press outside and choosing close it and give the focus back to the button, and Tab
 // stays in the panel. Keys that compose text (an IME) are left to it, Escape and Enter included.
-export function Combobox({
-    value, onValueChange, groups, options, placeholder, searchLabel, searchPlaceholder, emptyText,
-    busy = false, disabled = false, defaultOpen = false, align = "start", id, className,
-    "aria-label": label, "aria-labelledby": labelledBy, "aria-describedby": describedBy,
-}: ComboboxProps) {
-    const all: readonly ComboboxGroup[] = groups ?? [{ id: "", options: options ?? [] }];
+export function Combobox(props: ComboboxProps) {
+    const {
+        value, onValueChange, placeholder, searchLabel, searchPlaceholder, emptyText,
+        busy = false, disabled = false, defaultOpen = false, align = "start", id, className,
+        "aria-label": label, "aria-labelledby": labelledBy, "aria-describedby": describedBy,
+    } = props;
+    const all: readonly ComboboxGroup[] = props.groups ? props.groups : [{ id: "", options: props.options }];
     const everyOption = optionsOf(all);
     const [open, setOpen] = useState(defaultOpen);
     const [query, setQuery] = useState("");

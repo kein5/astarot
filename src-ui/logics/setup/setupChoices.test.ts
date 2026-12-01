@@ -30,6 +30,13 @@ test("the text-to-speech model recommended follows the UI language", () => {
     assert.equal(recommendedSpeech(catalog, "en")?.id, "qwen-06-q8");
     assert.equal(recommendedSpeech(catalog, "fr")?.id, "qwen-06-q8", "a language without its own falls back to the other languages' model");
     assert.equal(recommendedSpeech(null, "ja"), null);
+    // The UI language not known yet (i18n?.language): the other languages' model.
+    assert.equal(recommendedSpeech(catalog, undefined)?.id, "qwen-06-q8");
+    // A row without a profile recommends nothing; with no recommendation at all, the first row.
+    const bare = row("bare-tts", "multilingual", "Bare TTS");
+    const recommended = row("qwen-06-q8", "multilingual", "Qwen3-TTS 0.6B · Q8_0", { profile: { recommended_for: ["en"] } });
+    assert.equal(recommendedSpeech({ models: [bare, recommended] }, "fr")?.id, "qwen-06-q8");
+    assert.equal(recommendedSpeech({ models: [bare] }, "fr")?.id, "bare-tts");
 });
 
 test("a choice names a model, or installs nothing", () => {

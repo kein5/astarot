@@ -18,7 +18,6 @@ const ALIASES: Record<string, string> = {
     "@store": "src-ui/logics/store",
     "@utils": "src-ui/logics/utils",
     "@ui_configs": "src-ui/logics/ui_configs",
-    "@useStdoutToPython": "src-ui/logics/common/useStdoutToPython",
     "@useReceiveRoutes": "src-ui/logics/useReceiveRoutes",
     "@useI18n": "locales/useI18n",
     "@logics_common": "src-ui/logics/common",

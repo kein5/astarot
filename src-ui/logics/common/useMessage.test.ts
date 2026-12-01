@@ -22,7 +22,7 @@ async function setup(send: (...args: Sent) => unknown = async () => true, reset:
             "@store": stores,
             // The log's notices take their words from i18next outside React (#1326).
             i18next: i18n ?? { t: (key: string) => key, exists: () => false },
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => {
+            "./ipcClient.ts": { sendCommand: (...args: unknown[]) => {
                 endpoints.push(args[0]);
                 if (args[0] !== "/run/send_message_box") {
                     typingWrites.push(args[0]);
@@ -34,7 +34,7 @@ async function setup(send: (...args: Sent) => unknown = async () => true, reset:
                 const sent: Sent = [endpoint, data];
                 writes.push(sent);
                 return send(...sent);
-            } }) },
+            } },
             "../transcription/useRealtimeASR": {}, "../transcription/realtimeCaptionState": {},
             "./messageLogLimit": { keepRecentLogs },
         }));
@@ -194,7 +194,7 @@ async function composer(subject: Subject, autoClear = false) {
     runtime.store = subject.runtime.store;
     const { MessageInputBox } = await loadModule<typeof import("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx")>(new URL("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx", import.meta.url), runtime, {
         "@store": subject.stores,
-        "@logics_common": { useMessageActions: () => subject.message },
+        "@logics_common": { useProvidedMessageActions: () => subject.message },
         "@logics_configs": { useSettingValue: (name: string) => ({ data: name === "SendMessageButtonType" ? "show" : autoClear }) },
         "@logics_main": { useMessageLogScroll: () => ({ scrollToBottom() {} }) },
         "../../../../../../logics/common/chatboxLength": chatboxLength,

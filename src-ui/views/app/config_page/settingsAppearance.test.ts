@@ -282,12 +282,12 @@ test("header width budgets leave search usable even with queued/muted actions at
     assert.ok(wideSave > 10 + 2 * (5 * 1.4 + 2 * 1.4) + 1.6 + 2);
 });
 
-test("the forms' primary action is Lilac: the plain class name primary is matched globally", () => {
+test("the forms' primary action is the kit's Lilac Button: the forms have no primary class of their own", () => {
     const css = read(box + "advanced_settings/VoiceSettings.css.ts");
-    // The forms write className="primary", so the rule names the plain class: a style() class
-    // would be given a generated name and never match.
+    // The catalogs' Use, the last form button marked className="primary", is the kit's primary
+    // Button (#1636 ★2), so the forms' rule for that class name went with it (#1667 ★1).
     assert.doesNotMatch(css, /export const primary\b/);
-    assert.match(css, /inForm\("button\.primary"\), \{ background: "var\(--primary_600_color/);
+    assert.doesNotMatch(css, /button\.primary/, "no primary class of the forms' own");
     // Agreeing to a download stays the primary action, now the kit's (D-23), in the review the model
     // catalogs share (#1332).
     const downloads = read(box + "advanced_settings/catalogCard.tsx");
@@ -431,7 +431,7 @@ test("a modal dialog dims the window with shadcn/ui's 50% black, written as a co
     // The forms' and the app's dialogs are the kit's Dialog, which dims the window so (Dialog.test.ts):
     // none of their styles draws a frame or a backdrop of its own any more.
     for (const file of ["advanced_settings/VoiceSettings.css.ts", "translation/Translation.css.ts",
-        "_components/download_models/LegacyModelDownloadDialog.css.ts"]) {
+        "_components/app_dialog/AppDialog.css.ts"]) {
         assert.doesNotMatch(read(box + file), /backdrop|borderRadius: "1\.2rem"/, file);
     }
 });

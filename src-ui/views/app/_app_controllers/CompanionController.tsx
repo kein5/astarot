@@ -133,9 +133,10 @@ export const CompanionController = () => {
     // run with the state when they have been taken, not when they were announced.
     const take = async () => {
         try {
-            const actions = await invoke<unknown[]>("companion_take");
-            for (const action of actions ?? []) {
-                const feature = typeof action === "string" && action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
+            // The native command returns a Vec<String> (src-tauri/src/companion.rs).
+            const actions = await invoke<string[]>("companion_take");
+            for (const action of actions) {
+                const feature = action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
                 const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
                 const ran = runAction(action, { ...latest.current.main, toggleTts: voiceControls.toggleTts, toggleRvc: voiceControls.toggleRvc,
                     setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,

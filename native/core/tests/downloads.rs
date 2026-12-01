@@ -217,6 +217,32 @@ fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
     ui.stop();
 }
 
+/// The kinds of model the catalog sends (#1579) are what the core does with each: a voice of text
+/// to speech has a synthesis server of its name, a model of one's own takes the files the
+/// registration checks, and a kind that holds no path is applied without one.
+#[test]
+fn the_catalog_sends_the_kinds_the_core_works_with() {
+    use astarot_ops::downloads::{catalog, user_models};
+    use astarot_speech_server::profiles::{Capability, PROFILES};
+    let ui = Ui::start();
+    let catalog_answer = ui.ok("/get/data/model_download_catalog", None);
+    let kinds = catalog_answer["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), catalog::KINDS.len());
+    for (sent, kind) in kinds.iter().zip(&catalog::KINDS) {
+        assert_eq!(sent["id"], kind.id);
+        let synthesis = PROFILES.iter().any(|spec| spec.name == kind.id && spec.capability == Capability::Synthesis);
+        assert_eq!(sent["speech"], synthesis, "{}: a voice has a synthesis server of its name", kind.id);
+        if synthesis {
+            assert_eq!(catalog::speech_field(kind.id), Some((kind.id, "model")), "{}", kind.id);
+        }
+        let files: Vec<(&str, &str)> = sent["user_files"].as_array().unwrap().iter().map(|f| (f["role"].as_str().unwrap(), f["suffix"].as_str().unwrap())).collect();
+        assert_eq!(files, user_models::suffixes(kind.id), "{}", kind.id);
+        assert_eq!(sent["pathless"], kind.pathless);
+        assert_eq!(kind.pathless, catalog::speech_field(kind.id).is_none() && kind.id != "rvc", "{}: a kind with a path has a field for it", kind.id);
+    }
+    ui.stop();
+}
+
 #[test]
 fn the_state_is_polled_without_starting_anything() {
     let world = World::default();

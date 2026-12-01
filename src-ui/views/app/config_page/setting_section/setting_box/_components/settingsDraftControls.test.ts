@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import type { ReactNode } from "react";
-import { hooks, loadModule, find, findIn, componentName, draw as drawElement, fieldOf, stubGlobals, eventTarget, unchecked } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, findIn, componentName, draw as drawElement, fieldOf, stubGlobals, eventTarget, unchecked, kitStandIns, refOf } from "../../../../../../logics/test/hookHarness.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
-import type { StdoutResult } from "../../../../../../logics/common/useStdoutToPython.ts";
+import type { Answer } from "../../../../../../logics/common/ipcClient.ts";
 
 const draftPath = "../../../../../../logics/voice/useSettingsDraft.tsx";
 const importsPath = "../../../../../../../logics/voice/useSettingsDraft";
@@ -12,7 +12,7 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 
 interface SentRequest {
     value: unknown;
-    resolve: (result: StdoutResult) => void;
+    resolve: (result: Answer) => void;
 }
 
 async function setup(context: TestContext, kind: "word" | "message") {
@@ -30,7 +30,7 @@ async function setup(context: TestContext, kind: "word" | "message") {
     const words = { state: "ok", data: ["old"] };
     const format = { state: "ok", data: structuredClone(defaults) };
     const saved: { state: string; data: unknown } = kind === "word" ? words : format;
-    const send = (value: unknown) => new Promise<StdoutResult>(resolve => { saved.state = "pending"; requests.push({ value, resolve }); });
+    const send = (value: unknown) => new Promise<Answer>(resolve => { saved.state = "pending"; requests.push({ value, resolve }); });
     const Entry = () => null;
     const common = { [importsPath]: { useSettingsDraft }, "../_atoms/_entry/_Entry": { _Entry: Entry }, "../fold/Fold": { Fold: "fold" } };
     let draw: () => ReactNode;
@@ -87,7 +87,7 @@ test("word filter saves each addition and deletion at once, and a refused save p
     const row = findIn(s.render(), node => node.props?.value === "old");
     row.props.deleteAction("old", {}); s.render(); s.render();
     assert.deepEqual(s.requests.at(-1)?.value, []);
-    s.requests.at(-1)?.resolve(unchecked<StdoutResult>({ status: 200, result: [] })); s.saved.data = []; s.saved.state = "ok";
+    s.requests.at(-1)?.resolve(unchecked<Answer>({ status: 200, result: [] })); s.saved.data = []; s.saved.state = "ok";
     await flush(); s.render();
     assert.ok(!find(s.render(), node => node.type === "field-problem"), "a save takes the problem away");
 });
@@ -123,4 +123,74 @@ for (const action of ["reset", "swap"]) test(`message format ${action} saves at 
     prefix().props.onEnterPressed(); s.render();
     assert.equal(s.requests.length, 2);
     assert.equal(fieldOf(s.requests[1].value, "message", "prefix"), "typed");
+});
+
+// A save the core does not answer in time (saveMachine.ts, SAVE_ANSWER_MS) has said no refusal of
+// its own: the saved list comes back, and the field says the list was not saved.
+test("a word list save not answered in time puts the saved list back and says the list was not saved", async context => {
+    const s = await setup(context, "word");
+    const entry = () => findIn(s.render(), node => node.type === s.Entry);
+    entry().props.onChange({ target: { value: "new" } });
+    entry().props.onEnterPressed();
+    s.render(); s.render();
+    assert.deepEqual(s.requests.map(request => request.value), [["old", "new"]]);
+    vi.advanceTimersByTime(5000);
+    s.render(); s.render();
+    assert.ok(!find(s.render(), node => node.props?.value === "new"), "the saved list is back");
+    assert.deepEqual(findIn(s.render(), node => node.type === "field-problem").props.text, ["config_page.auto_save.list_save_failed"]);
+    assert.equal(entry().props["aria-invalid"], true);
+});
+
+test("the word filter adds nothing for an empty entry, and no word twice", async context => {
+    const s = await setup(context, "word");
+    const entry = () => findIn(s.render(), node => node.type === s.Entry);
+    const add = () => findIn(s.render(), node => node.type === kitStandIns.Button && node.props.tone === "primary");
+    entry().props.onChange({ target: { value: "   " } });
+    entry().props.onEnterPressed();
+    s.render(); s.render();
+    assert.deepEqual([s.requests.length, entry().props.ui_variable], [0, "   "], "Enter on nothing keeps what is typed and adds nothing");
+    // A word already listed, and nothing between two commas: no change to save, and the entry is emptied.
+    entry().props.onChange({ target: { value: "old, ,old" } });
+    add().props.onClick();
+    s.render(); s.render();
+    assert.deepEqual([s.requests.length, entry().props.ui_variable], [0, ""]);
+    entry().props.onChange({ target: { value: "old, new , new" } });
+    add().props.onClick();
+    s.render(); s.render();
+    assert.deepEqual(s.requests.map(request => request.value), [["old", "new"]]);
+});
+
+test("the list of words scrolls to its end when it is drawn and after words are added", async context => {
+    const s = await setup(context, "word");
+    const frames: (() => void)[] = [];
+    stubGlobals(context, { requestAnimationFrame: (fn: () => void) => { frames.push(fn); return frames.length; } });
+    const runFrames = () => { for (const frame of frames.splice(0)) frame(); };
+    const list = { scrollTop: 0, scrollHeight: 300 };
+    const attach = (node: typeof list | null) => {
+        const ref = refOf(findIn(s.render(), node => node.props?.className === "list_section_wrapper"));
+        assert.ok(typeof ref === "function");
+        ref(node);
+    };
+    // Drawn: at its end at once, and again once its words are laid out.
+    attach(list);
+    assert.equal(list.scrollTop, 300);
+    list.scrollHeight = 320;
+    runFrames();
+    assert.equal(list.scrollTop, 320);
+    // Taken away before the frame: nothing is scrolled.
+    attach(list);
+    attach(null);
+    list.scrollHeight = 400;
+    runFrames();
+    assert.equal(list.scrollTop, 320);
+    // A word added: the list goes to its new end in the next frame.
+    attach(list);
+    runFrames();
+    const entry = () => findIn(s.render(), node => node.type === s.Entry);
+    entry().props.onChange({ target: { value: "new" } });
+    entry().props.onEnterPressed();
+    s.render(); s.render();
+    list.scrollHeight = 440;
+    runFrames();
+    assert.equal(list.scrollTop, 440);
 });

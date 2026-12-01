@@ -22,12 +22,12 @@ const sources = readdirSync(settingBox, { recursive: true, encoding: "utf8" })
     .filter(path => /\.(jsx|tsx)$/.test(path) && !/\.test\./.test(path))
     .map(path => ({ path: path.replaceAll("\\", "/"), text: readFileSync(new URL(path.replaceAll("\\", "/"), settingBox), "utf8") }));
 
-const load = (runtime: HookRuntime, language: Language, opened: string[] = []) =>
+const load = (runtime: HookRuntime, language: Language, opened: string[] = [], revealed: unknown[] = []) =>
     loadModule<typeof import("./PagePointer.tsx")>(new URL("./PagePointer.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: translator(language) }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (id: string) => opened.push(id) }) },
         "../form_row/FormRow": { FormRow: (props: unknown) => ({ type: "row", props }) },
-        "../../../../../../../logics/configs/revealSetting.ts": { revealSetting() {} },
+        "../../../../../../../logics/configs/revealSetting.ts": { revealSetting: (request: unknown) => { revealed.push(request); } },
         "../../../../sidebar_section/SidebarSection.tsx": { TabIcon: (props: unknown) => ({ type: "tab-icon", props }) },
     });
 
@@ -39,11 +39,12 @@ test("every button that opens another settings page names that page, with what i
     // The route row on the TTS, RVC and VRChat pages, mute sync on Device, the VR UI on Captions
     // and VR, the OSC destination, the speech output and chat reading on VRChat, and the monitor
     // on the voice changer's page (#614), the block length of its conversion (#1266 R-5), the
-    // realtime captions' microphone and listening on the Device page (#1266 ★3), and the saved
+    // realtime captions' microphone and listening on the Device page (#1266 ★3, both drawn by one
+    // RealtimeSourcePointer that names the input in use, #1510), and the saved
     // phrases' page from its experimental switch and from the Hotkeys page (#445). The row from Talk
     // AI's experimental switch to its page (#1266 K-4) went when it graduated (#388).
     assert.deepEqual(links.map(link => `${link.path.split("/").at(-1)}:${link.tab}`).sort(), [
-        "Device.tsx:transcription", "Device.tsx:transcription", "Device.tsx:vrchat", "DirectVoiceSettings.tsx:advanced_settings",
+        "Device.tsx:transcription", "Device.tsx:vrchat", "DirectVoiceSettings.tsx:advanced_settings",
         "DirectVoiceSettings.tsx:tts", "ExperimentalFeatures.tsx:saved_phrases", "Hotkeys.tsx:saved_phrases", "TalkAi.tsx:tts", "VoiceRouteSettings.tsx:device",
         "Vr.tsx:experimental_features",
         "Vrchat.tsx:advanced_settings", "Vrchat.tsx:ocr", "Vrchat.tsx:tts"]);
@@ -88,6 +89,20 @@ test("the button leads with the page's menu icon, hidden from screen readers, an
     assert.equal(words.props.children, "Choose the output on the Text to speech (TTS) page");
     button.props.onClick();
     assert.deepEqual(opened, ["tts"]);
+});
+
+test("a button with a target opens its page on that setting, and keeps the default look beside a class it is given", async () => {
+    const runtime = hooks(), opened: string[] = [], revealed: unknown[] = [];
+    const { PageLinkButton, PagePointer } = await load(runtime, "en", opened, revealed);
+    const button = runtime.render(PageLinkButton, { tab: "device", target: "mic_device", className: "wide" });
+    assert.equal(button.props.className, "open_page wide");
+    button.props.onClick();
+    assert.deepEqual([opened, revealed], [["device"], [{ setting_id: "mic_device" }]]);
+    assert.equal(runtime.render(PageLinkButton, { tab: "device" }).props.className, "open_page");
+    // The row: a group FormRow whose description stays open, holding the button for that page.
+    const row = PagePointer({ label: "Microphone", description: "Set on the Device page.", tab: "device", action: "Change the microphone" });
+    assert.deepEqual([row.props.group, row.props.fold, row.props.label, row.props.description], [true, false, "Microphone", "Set on the Device page."]);
+    assert.deepEqual([row.props.children.type, row.props.children.props], [PageLinkButton, { tab: "device", action: "Change the microphone", target: null }]);
 });
 
 test("no settings page opens another page except through the button that names it", () => {

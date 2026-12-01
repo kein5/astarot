@@ -8,7 +8,7 @@ const parts = Object.fromEntries(["ConfigPage", "MainPage", "ModalController", "
     "TranslationSetupController", "OcrSetupController", "TelemetryNoticeController", "FirstRunSetupController", "VirtualMicGuideController", "WindowGeometryController", "WindowTitleBar",
     "UpdatingComponent", "StartupFailedDialog", "StartupAnnouncer", "WindowShell", "MainRuntimeControllers", "TalkAiIndicator"].map(name => [name, named(name)]));
 
-const load = async (phase: string, windowed = false) => {
+const load = async (phase: string, windowed = false, updating = false) => {
     const runtime = hooks();
     const { App } = await loadModule<typeof import("./App.tsx")>(new URL("./App.tsx", import.meta.url), runtime, {
         "./_app_controllers/TranscriptionConsentController": { TranscriptionConsentController: parts.TranscriptionConsentController },
@@ -25,7 +25,7 @@ const load = async (phase: string, windowed = false) => {
         "./main_page/MainPage": { MainPage: parts.MainPage }, "./config_page/ConfigPage": { ConfigPage: parts.ConfigPage },
         "./others": { WindowTitleBar: parts.WindowTitleBar, UpdatingComponent: parts.UpdatingComponent, ModalController: parts.ModalController },
         "@logics_common": { WindowGeometryController: parts.WindowGeometryController,
-            useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: false } }) },
+            useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: updating } }) },
         "@useI18n": { useI18n: () => ({ i18n: { language: "en" } }) },
         "../../logics/common/useBackendStartup": { useBackendStartup: () => ({ phase }) },
         "../../logics/common/startupPhase": startupPhase,
@@ -78,4 +78,21 @@ test("in the app the main window draws no settings page", async () => {
     const { inner, has } = await load("ready", true);
     assert.equal(has(inner, parts.ConfigPage), false);
     for (const part of [parts.MainPage, parts.ModalController, parts.FirstRunSetupController]) assert.ok(has(inner, part), part.name);
+});
+
+// While the app updates itself, the window shows only the update's screen under the title bar: no
+// page, dialog or notice, and no band of Talk AI, can act on the app while it is replaced.
+test("while the app updates, only the update screen is drawn under the title bar", async () => {
+    for (const phase of ["ready", "starting"]) {
+        const { inner, has } = await load(phase, false, true);
+        assert.ok(has(inner, parts.UpdatingComponent), phase);
+        assert.ok(has(inner, parts.WindowTitleBar), `${phase}: the title bar keeps closing and moving the window`);
+        for (const part of [parts.MainPage, parts.ConfigPage, parts.ModalController, parts.FirstRunSetupController, parts.TalkAiIndicator]) {
+            assert.equal(has(inner, part), false, `${phase}: ${part.name}`);
+        }
+    }
+    // Not updating: no update screen.
+    const { inner, has } = await load("ready");
+    assert.equal(has(inner, parts.UpdatingComponent), false);
+    assert.ok(has(inner, parts.MainPage));
 });

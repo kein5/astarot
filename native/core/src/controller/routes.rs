@@ -291,7 +291,12 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.add("/set/data/saved_phrases", OPEN, saved_phrases);
     b.get("/get/data/experimental_features", OPEN, keys::EXPERIMENTAL_FEATURES);
     let experimental = store(core, keys::EXPERIMENTAL_FEATURES, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/experimental_features", OPEN, experimental);
+    // Turning proxy conversation off ends its open session at once (#1563).
+    b.with("/set/data/experimental_features", OPEN, move |core, data| {
+        let reply = experimental(data);
+        core.stop_talk_proxy_unless_enabled();
+        reply
+    });
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
@@ -398,6 +403,13 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.with("/set/disable/first_run_setup", OPEN, |core, _| {
         let _ = core.config().write(keys::FIRST_RUN_SETUP_PENDING, false);
         ok(core.config().read_json(keys::FIRST_RUN_SETUP_PENDING))
+    });
+    // Whether it still opens by itself once, after the usage data notice (#1572): a new install
+    // until the UI has opened it.
+    b.get("/get/data/first_run_setup_auto_open", OPEN, keys::FIRST_RUN_SETUP_AUTO_OPEN);
+    b.with("/set/disable/first_run_setup_auto_open", OPEN, |core, _| {
+        let _ = core.config().write(keys::FIRST_RUN_SETUP_AUTO_OPEN, false);
+        ok(core.config().read_json(keys::FIRST_RUN_SETUP_AUTO_OPEN))
     });
 
     // VR: the values the VR UI reads; the overlay itself is not wired yet (#282)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { lineOf, requestCommand } from "../../../../../../../logics/common/ipcClient.ts";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { DraftState, DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
@@ -38,7 +38,6 @@ const isCredential = (value: DraftWriteValue<Credential>): value is Credential =
 export const CredentialPair = <B extends string>({ settings, base, provider, section, keepUrlDescription = false }: CredentialPairProps<B>) => {
     const { t } = useI18n();
     const hints = useHintDescriptions() && !keepUrlDescription;
-    const { asyncStdoutToPython } = useStdoutToPython();
     const [error, updateError] = useState<unknown>(null);
     // Explicit input may equal the saved key; equality alone cannot prove reentry.
     const enteredKey = useRef<object | null>(null);
@@ -48,10 +47,11 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     const ready = url.state !== "pending" && key.state !== "pending";
     const requiresKey = (value: Credential) => !!saved.auth_key && value.url.trim() !== saved.url.trim() && !value.auth_key.trim();
     const canSave = (value: Credential) => ready && !requiresKey(value);
+    // Sent only for a pair that can be saved: the form's commit and the fields' save check canSave
+    // first, on the same draft.
     const write = async (value: DraftWriteValue<Credential>) => {
         // The form sends its draft, the pair.
         if (!isCredential(value)) throw new TypeError("There is no pair of an endpoint and a key to save.");
-        if (!canSave(value)) return false;
         const submittedKey = enteredKey.current;
         const urlChanged = value.url.trim() !== saved.url.trim(), keyChanged = value.auth_key !== saved.auth_key;
         const pairChanged = urlChanged && (keyChanged || !!value.auth_key);
@@ -67,7 +67,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             data = value.auth_key || undefined;
         }
         // The refusal of this save is said under the pair, not as a notice too (#1328).
-        const response = await asyncStdoutToPython(endpoint, data, undefined, undefined, INLINE);
+        const response = lineOf(await requestCommand(endpoint, data, INLINE));
         const reply = typeof response === "object" ? response : null;
         // A refusal is the form's failed save (saveMachine.ts), said under the pair below.
         if (reply?.status !== 200) return response;
@@ -84,8 +84,8 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
         // Discard (including the leave dialog) restores this exact saved object.
         if (form.draft === saved) enteredKey.current = null;
     }, [form.draft, saved]);
-    if (!form.draft) return null;
-    // The draft of this render; the fields' handlers read the same one.
+    // The draft of this render; the fields' handlers read the same one. The saved pair is always
+    // there, so is the draft.
     const draft = form.draft;
     // There is always a draft while the fields are shown: it is the saved pair until edited.
     const edited = (name: CredentialField, value: string, restore: Partial<Credential>) => (previous: DraftState<Credential>) =>

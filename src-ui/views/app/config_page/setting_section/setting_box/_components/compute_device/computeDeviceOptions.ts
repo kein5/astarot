@@ -82,11 +82,11 @@ const DEFAULT_ORDER = [
     "float32"
 ];
 
-const sortComputeTypesArray = (compute_types_array: readonly string[] | null = []) => {
-    const src_set = new Set(compute_types_array || []);
+const sortComputeTypesArray = (compute_types_array: readonly string[]) => {
+    const src_set = new Set(compute_types_array);
     const from_order = DEFAULT_ORDER.filter((id) => src_set.has(id));
 
-    const invalid_ids = (compute_types_array || []).filter((id) => !DEFAULT_ORDER.includes(id));
+    const invalid_ids = compute_types_array.filter((id) => !DEFAULT_ORDER.includes(id));
     if (invalid_ids.length > 0) {
         console.error("[sortComputeTypesArray] Unsupported compute types ignored:", invalid_ids);
     }

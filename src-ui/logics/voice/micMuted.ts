@@ -6,6 +6,7 @@
 // The words under Mic input, and its state in the panel and on the hexagram.
 export const MIC_MUTED_KEY = "main_page.mic_input_muted";
 
-// mute: the route's mute as useVoiceControls reads it; mic: Mic input's switch as the store holds it.
-export const micMuted = (mute: { readonly muted: boolean }, mic: { readonly data?: unknown } | null | undefined): boolean =>
-    mute.muted && mic?.data === true;
+// mute: the route's mute as useVoiceControls reads it, if known; mic: Mic input's switch as the
+// store holds it.
+export const micMuted = (mute: { readonly muted: boolean } | null | undefined, mic: { readonly data?: unknown } | null | undefined): boolean =>
+    mute?.muted === true && mic?.data === true;

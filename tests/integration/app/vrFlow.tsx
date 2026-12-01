@@ -14,8 +14,8 @@ import sample from "../../voice/fixtures/io_flow_sample.json";
 void i18n.changeLanguage(new URLSearchParams(location.search).get("lang") || "ja");
 const atoms = getDefaultStore();
 type Writable = WritableAtom<any, [any], void>;
-for (const [name, atom] of Object.entries(dynamicStoreRegistry)) {
-    if (name.startsWith("Atom_")) atoms.set(atom as Writable, { ...(atoms.get(atom as Atom<object>) as object), state: "ok" });
+for (const atom of Object.values(dynamicStoreRegistry)) {
+    atoms.set(atom as Writable, { ...(atoms.get(atom as Atom<object>) as object), state: "ok" });
 }
 atoms.set(Atom_IoFlow as unknown as Writable, { state: "ok", data: sample.flow });
 atoms.set(Atom_IoTraces as unknown as Writable, { state: "ok", data: sample.traces });

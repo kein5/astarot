@@ -1,6 +1,10 @@
 //! Owns the bundled speech.cpp server processes: start, stop, restart and liveness. llama.cpp's
-//! server for a translation LLM is hosted apart, by `astarot-llama-server` (#1349), with this
-//! crate's loopback client ([`http`]), start environment ([`devices::command`]) and device rules.
+//! server for a translation LLM is hosted apart, by `astarot-llama-server` (#1349). The loopback
+//! client, the start environment, the server states and the device rules both use are in
+//! `astarot-server-runner` (#1478). Its own API and the core name some of them, so this crate
+//! re-exports those at their old paths: [`State`], [`devices::Environment`], the device rules in
+//! [`devices`] and [`settings::is_named_gpu`]. It uses the client and `command` without
+//! re-exporting them.
 //!
 //! Codename: Sargatanas (#689; the table is in `docs/voice-stack/project-rename.md`).
 //!
@@ -18,7 +22,6 @@ pub mod builds;
 pub mod bundle;
 pub mod check;
 pub mod devices;
-pub mod http;
 pub mod profiles;
 pub mod server;
 pub mod servers;
@@ -26,7 +29,7 @@ pub mod settings;
 pub mod standby;
 pub mod warmup;
 
-pub use server::{Health, Hooks, SpeechServer, State};
+pub use server::{Health, Hooks, SpeechServer, Stage, State};
 pub use servers::SpeechServers;
 pub use profiles::{Capability, SpeechProfileSpec, WarmUp, PROFILES};
 pub use settings::{Profile, StartOptions};

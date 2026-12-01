@@ -49,6 +49,9 @@ test("an API entry carries its key once, trimmed, with the address and model", (
     assert.deepEqual(apiRequest(apiForm()), { request: {
         group: "api", name: "Home", protocol: "openai_compatible", url: "http://192.168.1.5:8000/v1", model: "qwen", auth_key: "k" } });
     assert.equal(requestOf(apiRequest(apiForm({ model: "" }))).model, "");
+    // The name is checked first, as for an engine entry: left empty, or longer than an entry's name may be.
+    assert.deepEqual(apiRequest(apiForm({ name: " " })), { problem: "name_missing" });
+    assert.deepEqual(apiRequest(apiForm({ name: "x".repeat(81), url: "" })), { problem: "name_long" });
     assert.deepEqual(apiRequest(apiForm({ url: "" })), { problem: "url_missing" });
     assert.deepEqual(apiRequest(apiForm({ url: "ftp://host" })), { problem: "url_invalid" });
     assert.deepEqual(apiRequest(apiForm({ url: "http://a b" })), { problem: "url_invalid" });

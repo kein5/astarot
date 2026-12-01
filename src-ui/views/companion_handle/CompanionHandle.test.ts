@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, unchecked, findIn, setRef } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, findIn, setRef, nodesIn } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
@@ -22,15 +22,22 @@ const ready = { ready: true, language: "ja", edge: "right", turns: 3, mic: { on:
 // A callback the handle registers; calling it before that stops with a TypeError.
 const notYet = async (): Promise<void> => { throw new TypeError("the handle has not registered this callback"); };
 
-// How the test answers the hexagram's reads, when it holds them back itself.
-type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout> };
+// How the test answers the hexagram's reads, when it holds them back itself, and its requests
+// and language changes, when it answers them itself.
+type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout>;
+    request?: (action: string) => Promise<void>; changeLanguage?: (language: string) => Promise<void> };
 
 async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }, current = ready, refuse = false, reads = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads } = {}) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_000_000 });
     const runtime = hooks(), calls: string[][] = [];
     const callbacks: { changed: () => unknown; layout: () => unknown } = { changed: notYet, layout: notYet };
     context.onTestFinished(() => runtime.unmount());
-    const i18n = { language: "ja", changeLanguage: async () => {} };
+    const languages: string[] = [];
+    const i18n = { language: "ja", changeLanguage: async (language: string) => {
+        languages.push(language);
+        await reads.changeLanguage?.(language);
+        i18n.language = language;
+    } };
     const state = { layout };
     // Test data: the status carries only what the hexagram shows, and the bridge only what the
     // handle calls.
@@ -40,10 +47,17 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
         layout: async () => reads.layout?.() ?? state.layout,
         request: async (action: string) => {
             calls.push(["request", action]);
+            if (reads.request) return reads.request(action);
             if (refuse) throw new Error("the main window is gone");
         },
-        togglePanel: async () => { calls.push(["panel"]); },
-        retracted: async () => { calls.push(["retracted"]); },
+        togglePanel: async () => {
+            calls.push(["panel"]);
+            if (refuse) throw new Error("the main window is gone");
+        },
+        retracted: async () => {
+            calls.push(["retracted"]);
+            if (refuse) throw new Error("the main window is gone");
+        },
         onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => {}; },
         onLayout: async (callback: () => void) => { callbacks.layout = callback; return () => {}; },
     });
@@ -69,7 +83,7 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
     const menu = () => find(render(), node => node.type === "div" && node.props.role === "group");
     // The handle drawn while it is out: there is a tree to read.
     const tree = () => { const drawn = render(); assert.ok(drawn); return drawn; };
-    return { render, tree, calls, state, callbacks, point, dock, said, shown, settle, rest, core, menu, context };
+    return { render, tree, calls, state, callbacks, point, dock, said, shown, settle, rest, core, menu, context, languages };
 }
 
 const FEATURE_LABELS = ["main_page.transcription_send", "main_page.translation", "main_page.tts",
@@ -668,4 +682,171 @@ test("the middle carries a quiet mark that brightens under the pointer", async c
     s.core().props.onPointerLeave();
     await s.settle();
     assert.equal(glyph().props["data-lit"], false);
+});
+
+test("the hexagram speaks the main window's language", async context => {
+    const s = await setup(context, { current: { ...ready, language: "en" } });
+    assert.deepEqual(s.languages, ["en"]);
+    assert.equal(s.point("main_page.transcription_send").props["data-on"], true, "and shows the state it read");
+});
+
+// #1337: a read of the state waits while the language changes; a newer read that answers in the
+// meantime has the last word.
+test("a state that comes while the language changes is dropped once a newer one has come", async context => {
+    const language = deferred<void>();
+    let holding = false;
+    const current = structuredClone(ready);
+    const s = await setup(context, { current, reads: { changeLanguage: () => holding ? language.promise : Promise.resolve() } });
+    holding = true;
+    // The main window turns chat reading on in English, then off again back in Japanese.
+    Object.assign(current, { language: "en", ocr: { on: true, pending: false } });
+    const older = s.callbacks.changed();
+    await flush();
+    assert.deepEqual(s.languages, ["en"], "the older state waits for its language");
+    Object.assign(current, { language: "ja", ocr: { on: false, pending: false } });
+    await s.callbacks.changed();
+    language.resolve();
+    await older;
+    await s.settle();
+    assert.equal(s.point("main_page.ocr").props["data-on"], false);
+    assert.equal(s.point("main_page.ocr").props["data-flash"], undefined, "nothing flashed on and off");
+});
+
+test("a read of the state or of the place that fails only warns; the hexagram keeps what it shows", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the main window is gone");
+    let failing = false;
+    const s = await setup(context, { reads: {
+        status: () => failing ? Promise.reject(refused) : Promise.resolve(structuredClone(ready)),
+        layout: () => failing ? Promise.reject(refused) : Promise.resolve({ out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }),
+    } });
+    failing = true;
+    await s.callbacks.changed();
+    await s.callbacks.layout();
+    await s.settle();
+    assert.deepEqual(warn.mock.calls, [["Companion hexagram could not read the state", refused], ["Companion hexagram could not read its place", refused]]);
+    assert.ok(s.render(), "still out");
+    assert.equal(s.point("main_page.transcription_send").props["data-on"], true);
+});
+
+test("a label pressed again after it failed says it is switching; each failure says so for its own time", async context => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let refusing = true;
+    const s = await setup(context, { reads: { request: async () => { if (refusing) throw new Error("the main window is gone"); } } });
+    await s.rest(s.point("main_page.ocr"));
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.failed");
+    // A second press a second later fails too: its own three seconds start.
+    vi.advanceTimersByTime(1000);
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.failed");
+    vi.advanceTimersByTime(2000);
+    await s.settle();
+    assert.equal(s.said(), "companion.failed", "the first failure's time does not end the second's");
+    vi.advanceTimersByTime(1000);
+    await s.settle();
+    assert.equal(s.said(), "companion.off");
+    // Pressed again once the main window is back: it says it is switching, not that it failed.
+    vi.advanceTimersByTime(1000);
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.failed");
+    refusing = false;
+    s.dock()?.props.onClick();
+    assert.equal(s.said(), "companion.switching");
+});
+
+test("a later press keeps saying it is switching when an earlier press's wait runs out", async context => {
+    const current = structuredClone(ready);
+    const s = await setup(context, { current });
+    await s.rest(s.point("main_page.ocr"));
+    s.dock()?.props.onClick();
+    await s.settle();
+    // The main window turns it on a second later, and the label is pressed again to turn it off.
+    vi.advanceTimersByTime(1000);
+    Object.assign(current, { ocr: { on: true, pending: false } });
+    await s.callbacks.changed();
+    await s.settle();
+    assert.equal(s.said(), "companion.on");
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.switching");
+    vi.advanceTimersByTime(3000);
+    await s.settle();
+    assert.equal(s.said(), "companion.switching", "the first press's four seconds are up, not the second's");
+    vi.advanceTimersByTime(1000);
+    await s.settle();
+    assert.equal(s.said(), "companion.on", "no answer to the second: it says the state it has");
+});
+
+test("a request that fails for one switch leaves another switch's press waiting", async context => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ocr = deferred<void>();
+    const s = await setup(context, { reads: { request: action => action === "toggle_ocr" ? ocr.promise : Promise.resolve() } });
+    await s.rest(s.point("main_page.ocr"));
+    s.dock()?.props.onClick();
+    await s.rest(s.point("main_page.transcription_receive"));
+    s.dock()?.props.onClick();
+    await s.settle();
+    assert.equal(s.said(), "companion.switching");
+    ocr.reject(new Error("the main window is gone"));
+    await s.settle();
+    assert.equal(s.said(), "companion.switching", "listening still waits for its answer");
+    await s.rest(s.point("main_page.ocr"));
+    assert.equal(s.said(), "companion.failed");
+});
+
+test("a command the main window does not take is only warned about: the hint, the turn, the card's items, going in", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await setup(context, { current: { ...ready, hinted: false }, refuse: true });
+    s.tree().props.onWheel({ deltaY: 100 });
+    await s.settle();
+    vi.advanceTimersByTime(500);
+    await flush();
+    await s.rest(s.core());
+    const card = s.menu();
+    assert.ok(card);
+    const items = nodesIn(card).filter(node => node.type === "button" && node.props.className === "menuItem");
+    for (const item of items) item.props.onClick();
+    s.core().props.onClick();
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: true };
+    await s.callbacks.layout();
+    await s.settle();
+    vi.advanceTimersByTime(motion.MOTION_FAST * 1000);
+    await flush();
+    assert.deepEqual(s.calls.map(call => call.join(" ")), ["request wheel_hint_seen", "request turn_4", "request open_main", "request open_settings",
+        "panel", "panel", "retracted"]);
+    assert.deepEqual(warn.mock.calls.map(([words]) => words), ["Companion hint could not be kept", "Companion turns could not be kept",
+        "Companion request failed", "Companion request failed", "Companion panel could not be opened", "Companion panel could not be opened",
+        "Companion hexagram could not go in"]);
+});
+
+test("an edge it does not know is taken as the right one", async context => {
+    const s = await setup(context, { layout: { out: true, edge: "middle", x: 330, y: 120, width: 360, height: 240, leaving: false } });
+    assert.equal(s.tree().props["data-edge"], "right");
+    assert.deepEqual(s.shown(), ["main_page.rvc", "main_page.transcription_receive", "main_page.ocr"]);
+});
+
+test("a wheel turned sideways does not turn it", async context => {
+    const s = await setup(context);
+    const before = s.shown();
+    s.tree().props.onWheel({ deltaY: 0 });
+    await s.settle();
+    vi.advanceTimersByTime(1000);
+    await flush();
+    assert.deepEqual([s.shown(), s.calls], [before, []]);
+});
+
+test("before the app says the window's size, a docked label and the card take what room they need", async context => {
+    const s = await setup(context, { layout: { out: true, edge: "right", x: 330, y: 120, width: 0, height: 0, leaving: false } });
+    await s.rest(s.point("main_page.ocr"));
+    const label = s.dock();
+    assert.ok(label);
+    assert.equal(label.props.style.maxWidth, undefined);
+    await s.rest(s.core());
+    const card = s.menu();
+    assert.ok(card);
+    assert.deepEqual([card.props.style.maxWidth, card.props.style.maxHeight], [undefined, undefined]);
 });

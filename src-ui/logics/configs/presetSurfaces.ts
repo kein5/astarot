@@ -9,7 +9,7 @@
 //
 // No hooks here: the settings menu, the pages and their tests read the same helpers.
 
-import { TUCKED_TABS } from "./usagePresets.ts";
+import { TUCKED_TABS, isSpecificPick, isSwitchShown } from "./usagePresets.ts";
 
 // The settings of the pages behind 「ほかのページ」 (TUCKED_TABS) that count as set up when they are
 // on or changed from their default. Each is the value of the setting named beside it.
@@ -79,3 +79,57 @@ export const environmentSections = (environment: string, on: EnvironmentOverlays
     desktop: environment !== "vr" || isOn(on.desktop),
     hexagram: environment !== "vr" || isOn(on.hexagram),
 });
+
+// The switches and overlays the scope reads: a feature that is on stays in scope, so it can be
+// turned off where it is set. Each is the value of its switch.
+export interface ScopeSwitches extends EnvironmentOverlays {
+    readonly transcriptionSend?: unknown;
+    readonly transcriptionReceive?: unknown;
+    readonly rvc?: unknown;
+}
+
+// What the pages show for the purposes and the environment picked (#1571; 3.2 and 3.4 of the
+// design). Only specific purposes narrow a page: "Everything", and presets not known yet, show it
+// whole (EVERYTHING_SCOPE). A section out of scope is folded, never removed, so the settings search
+// still opens it (revealSetting.ts opens the folds around a setting).
+export interface PresetScope {
+    // Specific purposes are picked: the pages fold what they do not use.
+    readonly specific: boolean;
+    // Each environment's sections (environmentSections).
+    readonly vr: boolean;
+    readonly desktop: boolean;
+    readonly hexagram: boolean;
+    // Mic input's recognition: its word filter and timing.
+    readonly micRecognition: boolean;
+    // Listening: the speaker's loopback and its timing.
+    readonly listening: boolean;
+    // The microphone itself: Mic input's recognition or the voice changer.
+    readonly microphone: boolean;
+    // Captions and reading support: the captions' look and the log's legibility come out of
+    // 「詳細設定」, and who speaks is offered beside Listening's model.
+    readonly accessibility: boolean;
+    // Quick Chat's key comes out of 「詳細設定」: silent users type, desktop users have a keyboard.
+    readonly quickChat: boolean;
+    // The key that shows or hides the window comes out of 「詳細設定」 on the desktop.
+    readonly windowKey: boolean;
+}
+
+export const EVERYTHING_SCOPE: PresetScope = Object.freeze({
+    specific: false, vr: true, desktop: true, hexagram: true, micRecognition: true, listening: true, microphone: true,
+    accessibility: false, quickChat: false, windowKey: false,
+});
+
+export const presetScope = (picked: readonly string[] | null, environment: string, on: ScopeSwitches): PresetScope => {
+    if (!isSpecificPick(picked)) return EVERYTHING_SCOPE;
+    const micRecognition = isSwitchShown(picked, "transcription_send", isOn(on.transcriptionSend));
+    return Object.freeze({
+        specific: true,
+        ...environmentSections(environment, on),
+        micRecognition,
+        listening: isSwitchShown(picked, "transcription_receive", isOn(on.transcriptionReceive)),
+        microphone: micRecognition || isSwitchShown(picked, "rvc", isOn(on.rvc)),
+        accessibility: picked.includes("accessibility"),
+        quickChat: picked.includes("nonverbal") || environment === "desktop",
+        windowKey: environment === "desktop",
+    });
+};

@@ -221,3 +221,18 @@ test("a subscription refused after its window went says nothing", async context 
     assert.deepEqual(told, []);
     assert.equal(errors.mock.calls.length, 0);
 });
+
+test("outside React, a listener that cannot be set up is logged when no one asked to be told", async context => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { listenTauri, on } = await load(context);
+    const heard: string[] = [];
+    let handler: (value: string) => unknown = () => {};
+    const end = listenTauri([on(async () => { throw new Error("not allowed"); }, () => {}),
+        on(async (given: (value: string) => unknown) => { handler = given; return () => {}; }, value => heard.push(value))]);
+    await flush();
+    assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]),
+        [["A listener to the app could not be set up", "Error: not allowed"]]);
+    handler("still");
+    assert.deepEqual(heard, ["still"]);
+    end();
+});

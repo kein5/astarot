@@ -18,7 +18,7 @@ The same job's cancel button stays available while the apply step re-verifies. T
 
 For a model with a non-commercial license (such as NLLB-200), the dialog asks, in addition to the consent above, for confirmation that use is limited to non-commercial purposes (#411). Translation models under the Gemma terms of use ask for confirmation of those terms through the same mechanism (see "Confirming the Gemma terms of use" below).
 
-- The core (`catalog.rs` in `native/ops`) attaches `restrictions` to each catalog row. The value follows from the license string: it contains `non_commercial` for a Creative Commons NonCommercial license (CC-BY-NC-4.0 and the variants with -SA or -ND), and `gemma_terms` for a translation model (`target` is `translation`) under the Gemma Terms of Use (including one whose Hugging Face license label is only `gemma`). Models for other targets, such as TTS, do not get `gemma_terms` (`restrictions_for`). With both, the order is `["non_commercial", "gemma_terms"]`; otherwise the value is `[]`. The fields of `Model` and the shape of `receipt.json` do not change. A new kind of restriction is likewise added as a kind in this list.
+- The core (`catalog.rs` in `native/ops`) attaches `restrictions` to each catalog row. The value follows from the license string: it contains `non_commercial` for a Creative Commons NonCommercial license (CC-BY-NC-4.0 and the variants with -SA or -ND), and `gemma_terms` for a translation model (`target` is `translation`) under the Gemma Terms of Use (including one whose Hugging Face license label is only `gemma`). Models for other targets, such as TTS, do not get `gemma_terms` (`restrictions_for`). With both, the order is `["non_commercial", "gemma_terms"]`; otherwise the value is `[]`. A VOICEVOX voice pack is the exception: its restrictions are its characters' (`no_voice_conversion`, see "Downloading in-app VOICEVOX" below), not its license string's. The fields of `Model` and the shape of `receipt.json` do not change. A new kind of restriction is likewise added as a kind in this list.
 - The confirmation dialog names the license and states, in a paragraph marked with a warning sign, that only non-commercial use is permitted. Below the consent checkbox it shows one checkbox per kind, and the download cannot start until all of them are checked. When the dialog is opened again, every checkbox is cleared.
 - The start request (`/run/start_model_download`) puts the confirmed kinds in `acknowledged`. For a restricted model, a request that lacks one of its kinds is refused with `model_download_restriction_unacknowledged`; no file is written and nothing goes over the network. A request with an unknown kind, a duplicated kind or a kind the model does not have is refused with `download_request_invalid`. Requests for unrestricted models are the same as before and do not need `acknowledged` (an empty list is also accepted).
 - The confirmation is not recorded. `receipt.json` keeps only the catalog fields, and confirmation is asked for on every download.
@@ -131,7 +131,7 @@ A model that is unlikely to run on the user's PC gets a "!" mark and "May be too
 
 ##### Local translation models (#597)
 
-The confirmation dialog for translation downloads (the catalog's `translation`, opened from `LegacyModelDownloadDialog`) shows the same warning. This follows the decision of 2026-11-19.
+The confirmation dialog for translation downloads (the catalog's `translation`, opened from `TranslationModelReviewDialog`) shows the same warning. This follows the decision of 2026-11-19.
 
 - The guide values are returned per catalog ID by the core's `native/ops/src/downloads/guidance.rs`.
 - NLLB-200 distilled 600M int8 (`nllb-200-distilled-600m-onnx-int8`) is 1,490,300,928 bytes (about 1.39 GiB). This is the peak working set while translating 30 sentences each from English to Japanese and from Japanese to English with `astarot-translate`, the same runner as the app, measured on Windows 11, an Intel Core i7-1255U, 4 CPU threads and ONNX Runtime 1.32.0. It is the same value as the download note in PR #687 (about 1.4 GiB).
@@ -374,7 +374,7 @@ TTS・ASRの「モデルとサーバー」（同梱speech.cppサーバーの欄�
 
 非商用のライセンスのモデル（NLLB-200など）は、上の同意のほかに非商用に限ることの確認を求める（#411）。Gemmaの利用規約に従う翻訳のモデルも、同じ仕組みで規約の確認を求める（下の「Gemmaの利用規約の確認」）。
 
-- 中核（`native/ops`の`catalog.rs`）がカタログの各行に`restrictions`を付ける。ライセンスの文字列から決まり、Creative CommonsのNonCommercial（CC-BY-NC-4.0と、-SAや-NDの付くもの）なら`non_commercial`、Gemma Terms of Use（Hugging Faceのライセンスの表示`gemma`だけのものも）の翻訳のモデル（`target`が`translation`）なら`gemma_terms`を含む。読み上げなどほかの対象のモデルには`gemma_terms`を付けない（`restrictions_for`）。両方なら`["non_commercial", "gemma_terms"]`の順で、ほかは`[]`になる。`Model`の項目と`receipt.json`の形は変えない。別の種類を足すときも、この一覧に種類を足す。
+- 中核（`native/ops`の`catalog.rs`）がカタログの各行に`restrictions`を付ける。ライセンスの文字列から決まり、Creative CommonsのNonCommercial（CC-BY-NC-4.0と、-SAや-NDの付くもの）なら`non_commercial`、Gemma Terms of Use（Hugging Faceのライセンスの表示`gemma`だけのものも）の翻訳のモデル（`target`が`translation`）なら`gemma_terms`を含む。読み上げなどほかの対象のモデルには`gemma_terms`を付けない（`restrictions_for`）。両方なら`["non_commercial", "gemma_terms"]`の順で、ほかは`[]`になる。VOICEVOXの声のパックだけは例外で、ライセンスの文字列ではなく人物の制限（`no_voice_conversion`。下の「アプリ内のVOICEVOXの取得」）を持つ。`Model`の項目と`receipt.json`の形は変えない。別の種類を足すときも、この一覧に種類を足す。
 - 確認の画面はライセンスの名前を挙げ、非商用の利用だけが認められていることを警告の印を付けた段落で示す。同意のチェックの下に種類ごとのチェックを出し、すべてにチェックが入るまで開始できない。画面を開き直すと、どのチェックも外れている。
 - 開始の要求（`/run/start_model_download`）は確かめた種類を`acknowledged`に入れる。制限のあるモデルでその種類が欠けていると`model_download_restriction_unacknowledged`で断り、ファイルを書かず通信もしない。知らない種類、同じ種類の重複、そのモデルにない種類を入れた要求は`download_request_invalid`で断る。制限のないモデルの要求は今までと同じで、`acknowledged`は付けなくてよい（空の一覧も受け付ける）。
 - 確認は記録しない。`receipt.json`はカタログの項目のままで、取得のたびに確認を求める。
@@ -485,7 +485,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 - このため、音声認識やボイスチェンジャーのページでも、開いたときにハードウェアの検出（`/run/refresh_model_download_hardware`）を1回走らせる。検出はspeech.cppの`devices --json`を動かすだけで、モデルの取得や設定の変更はしない。
 ##### ローカル翻訳のモデル（#597）
 
-翻訳の取得の確認画面（`LegacyModelDownloadDialog`から開くカタログの`translation`）でも同じ警告を出す。2026-11-19の決定による。
+翻訳の取得の確認画面（`TranslationModelReviewDialog`から開くカタログの`translation`）でも同じ警告を出す。2026-11-19の決定による。
 
 - 目安の値は中核の`native/ops/src/downloads/guidance.rs`がカタログのIDごとに返す。
 - NLLB-200 distilled 600M int8（`nllb-200-distilled-600m-onnx-int8`）は1,490,300,928バイト（約1.39 GiB）。アプリと同じ実行部`astarot-translate`で英日と日英を各30文訳したときの作業集合の最大で、Windows 11、Intel Core i7-1255U、CPUの4スレッド、ONNX Runtime 1.32.0で測った。PR #687の取得の注記（約1.4 GiB）と同じ値である。

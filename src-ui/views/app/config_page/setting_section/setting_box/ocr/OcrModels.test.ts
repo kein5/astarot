@@ -161,11 +161,11 @@ test("the review is the kit's Dialog, with Back and the primary Start in its foo
     const fold = findIn(header, node => node.type === "fold");
     assert.equal(fold.props.summary, "model_downloads.breakdown");
     assert.equal(findIn(fold, node => node.type === "p").props.children, 'model_downloads.provider:{"provider":"PaddlePaddle"}');
-    // Where it goes, in a line that breaks anywhere, and each file with its exact size, keyed by its
-    // name (the harness reads the keys as React.Children gives them).
-    const destination = findIn(fold, node => node.type === "code");
-    assert.deepEqual([destination.props.children, destination.props.style], ["/models/ocr", { overflowWrap: "anywhere" }]);
-    assert.equal(findIn(fold, node => node.type === "p" && [node.props.children].flat().some(child => child?.type === "code")).props.children[0], "model_downloads.destination");
+    // Where it goes, as a path that breaks only after a separator (#1535), and each file with its
+    // exact size, keyed by its name (the harness reads the keys as React.Children gives them).
+    const destination = findIn(fold, node => node.type === "path-text");
+    assert.equal(destination.props.path, "/models/ocr");
+    assert.equal(findIn(fold, node => node.type === "p" && [node.props.children].flat().some(child => child?.type === "path-text")).props.children[0], "model_downloads.destination");
     const list = findIn(fold, node => node.type === "ul");
     assert.equal(list.props.className, "dialog_files");
     // Each with its size beside the exact count, as in the model downloads' review (catalogCard.tsx).
@@ -205,4 +205,110 @@ test("in the fix the models are a plain list, and a download started there is to
     start.props.onClick();
     assert.deepEqual(s.sent.at(-1), ["/run/start_model_download", { id: "ppocr", consent: true, catalog_version: "1" }]);
     assert.deepEqual(started, ["ppocr"]);
+});
+
+// The downloads as the page reads them, changed by the test between drawings, and the links the
+// app opens; a list of words gives its first, as the locale has it.
+interface Downloads { catalog: object | null; state: { jobs: Record<string, object> }; error: string | null; pending: object | null }
+async function page(given: Partial<Downloads> = {}, platform: { tauri?: boolean; refuse?: boolean } = {}) {
+    const runtime = hooks();
+    const sent: unknown[] = [], opened: string[] = [], changed: number[] = [];
+    const downloads: Downloads = { catalog: { catalog_version: "1", models: [MODEL] }, state: { jobs: {} }, error: null, pending: null, ...given };
+    // With the cards and the review the catalogs share, as ocrModels above.
+    const { OcrModels } = await loadCatalogPage<typeof import("./OcrModels.tsx")>(new URL("./OcrModels.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string | string[], options?: object) => t([key].flat()[0], options) }) },
+        "@tauri-apps/api/core": { isTauri: () => platform.tauri ?? false },
+        "@tauri-apps/plugin-opener": { openUrl: async (url: string) => { opened.push(url); if (platform.refuse) throw new Error("no browser"); } },
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ ...downloads, send: async (...request: unknown[]) => { sent.push(request); } }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components/fold/Fold": { Fold: "fold" },
+        "../advanced_settings/catalogLayout": { useCatalogLayout: () => "list", CatalogList: "ul", CatalogFacts: "catalog-facts",
+            CatalogLayoutSwitch: "catalog-layout-switch", CatalogSection: "catalog-section", CatalogState: "catalog-state" },
+        "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
+        "../../../../../../logics/voice/modelRestrictions": modelRestrictions,
+        "../../../../../../logics/common/languageNames": languageNames,
+        "../_components/hint/Hint": { Hint: "hint" },
+    });
+    const onChanged = () => { changed.push(1); };
+    const draw = (missing: string[] = ["ppocr"]) => runtime.render(OcrModels, { ids: ["ppocr"], missing, onChanged, title: "Recognition models", note: "Needed" });
+    return { draw, sent, opened, changed, downloads, runtime };
+}
+
+// Until the catalog arrives the part asks for it and says it is loading; once here it is not asked again.
+test("without the catalog the part asks for it, says it is loading and shows no card; once it is here it is not asked for again", async () => {
+    const s = await page({ catalog: null });
+    let tree = s.draw();
+    assert.deepEqual(s.sent, [["/get/data/model_download_catalog"], ["/get/data/model_download_state"]]);
+    assert.equal(findIn(tree, node => node.type === "p" && node.props["aria-busy"] === "true").props.children, "model_downloads.loading");
+    assert.equal(find(tree, node => node.props?.["data-model-download"] !== undefined), null);
+    assert.deepEqual(part(tree).help, [], "no description given");
+    s.downloads.catalog = { catalog_version: "1", models: [MODEL] };
+    tree = s.draw();
+    assert.equal(s.sent.filter(([endpoint]) => endpoint === "/get/data/model_download_catalog").length, 1);
+    assert.equal(find(tree, node => node.props?.["aria-busy"] === "true"), null);
+    assert.ok(find(tree, node => node.props?.["data-model-download"] !== undefined));
+});
+
+// A model whose download is ready is on the PC: the page asks for its readiness again, once.
+test("a model that turns ready asks the page for its readiness again, once", async () => {
+    const s = await page();
+    s.draw();
+    assert.equal(s.changed.length, 0);
+    s.downloads.state = { jobs: { ppocr: { job_id: "j", phase: "ready", received_bytes: 2, total_bytes: 2 } } };
+    const tree = s.draw();
+    s.draw();
+    assert.equal(s.changed.length, 1);
+    assert.equal(state(s.runtime, card(tree)).state, "downloaded", "ready counts as on the PC");
+    assert.equal(part(tree).readout, 'model_catalog.group_readout:{"count":1,"obtained":1}');
+});
+
+// The review names the source by its repository, the model card (which the catalog lists first) as
+// such, the license's page by the license and a file of the repository by its name (catalogCard.tsx);
+// in the app a link opens in the system browser, and one that cannot is shown to copy.
+const LINKED = { ...MODEL, sources: ["https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/tree/main"],
+    licenses: ["https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/blob/main/README.md", "https://www.apache.org/licenses/LICENSE-2.0",
+        "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec/blob/main/LICENSE"] };
+const review = (s: Awaited<ReturnType<typeof page>>) => {
+    findIn(card(s.draw()), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
+    return findIn(s.draw(), node => node.type === kitStandIns.Dialog);
+};
+const links = (dialog: TreeNode) => nodesIn(dialog).filter(node => node.type === "a");
+const click = () => { const event = { prevented: false, preventDefault: () => { event.prevented = true; } }; return event; };
+
+test("the review names its source by its repository, the model card as such, and the license by its name or its file", async () => {
+    const s = await page({ catalog: { catalog_version: "1", models: [LINKED] } });
+    assert.deepEqual(links(review(s)).map(node => [node.props.href, node.props.children]), [
+        [LINKED.sources[0], "PaddlePaddle/PP-OCRv5_mobile_rec"],
+        [LINKED.licenses[0], "model_downloads.model_card"], [LINKED.licenses[1], "Apache-2.0"], [LINKED.licenses[2], "LICENSE"],
+    ]);
+    // In a browser a link opens by itself.
+    const event = click();
+    await links(review(s))[0].props.onClick(event);
+    assert.deepEqual([event.prevented, s.opened], [false, []]);
+});
+
+test("in the app a review's link opens in the system browser, and one that cannot is shown until the review closes", async () => {
+    const app = await page({ catalog: { catalog_version: "1", models: [LINKED] } }, { tauri: true });
+    const event = click();
+    await links(review(app))[2].props.onClick(event);
+    assert.deepEqual([event.prevented, app.opened], [true, [LINKED.licenses[1]]]);
+    assert.equal(find(app.draw(), node => node.props?.role === "alert"), null);
+
+    const refused = await page({ catalog: { catalog_version: "1", models: [LINKED] } }, { tauri: true, refuse: true });
+    await links(review(refused))[0].props.onClick(click());
+    let dialog = findIn(refused.draw(), node => node.type === kitStandIns.Dialog);
+    const alert = findIn(dialog, node => node.props?.role === "alert", "alert");
+    assert.deepEqual([findIn(alert, node => node.type === "p").props.children, findIn(alert, node => node.type === "code").props.children],
+        ["model_downloads.link_error", LINKED.sources[0]]);
+    // Closed and opened again, the review starts without it.
+    findIn(dialog, node => node.type === kitStandIns.Button && node.props.children === "model_downloads.back").props.onClick();
+    dialog = review(refused);
+    assert.equal(find(dialog, node => node.props?.role === "alert"), null);
+});
+
+// The downloads' own error (the catalog or the state could not be read) is said under the part.
+test("an error of the downloads is said under the part in its words", async () => {
+    const tree = (await page({ error: "backend_unavailable" })).draw();
+    const alerts = nodesIn(tree).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    assert.deepEqual(alerts, ["model_downloads.errors.backend_unavailable"]);
 });

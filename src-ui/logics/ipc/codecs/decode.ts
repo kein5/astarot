@@ -1,6 +1,6 @@
-// The checks the core's answers go through at the UI's boundary (#1334): small hand-written
-// decoders (decided as ★7 (a)) whose shapes the contract test holds against the core's own answers
-// (core_payloads.json, written by native/core/tests/ui_payloads.rs).
+// The checks the core's answers and the windows' messages go through at the UI's boundary (#1334):
+// small hand-written decoders (decided as ★7 (a)) whose shapes the contract test holds against the
+// core's own answers (core_payloads.json, written by native/core/tests/ui_payloads.rs).
 //
 // A check says where a value does not have its shape and what it should have been, or null when
 // it fits. It never says the value: an answer can hold a key or a path.
@@ -18,10 +18,11 @@ type Fields = { readonly [key: string]: unknown };
 
 export const isRecord = (value: unknown): value is Fields => typeof value === "object" && value !== null && !Array.isArray(value);
 
-// The one place a checked value becomes its type: the check has just held it to that shape.
-export const codec = <T>(check: Check): Codec<T> => ({
+// The one place a checked value becomes its type: the check has just held it to that shape. The
+// place a refusal names starts at root: "answer" for the core's answers, "message" for a window's.
+export const codec = <T>(check: Check, root = "answer"): Codec<T> => ({
     decode: value => {
-        const error = check(value, "answer");
+        const error = check(value, root);
         return error === null ? { ok: true, value: value as T } : { ok: false, error };
     },
 });
@@ -31,6 +32,12 @@ export const string: Check = (value, at) => typeof value === "string" ? null : `
 export const boolean: Check = (value, at) => typeof value === "boolean" ? null : `${at} is not true or false`;
 // Number.isFinite takes only a number: a string of digits is not one.
 export const number: Check = (value, at) => Number.isFinite(value) ? null : `${at} is not a number`;
+
+// A whole number from 0, such as a count or a place in a list.
+export const count: Check = (value, at) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? null : `${at} is not a count`;
+// One of a fixed list of words.
+export const oneOf = (words: readonly string[], what: string): Check => (value, at) =>
+    typeof value === "string" && words.includes(value) ? null : `${at} is not ${what}`;
 
 export const nullable = (check: Check): Check => (value, at) => value === null ? null : check(value, at);
 export const optional = (check: Check): Check => (value, at) => value === undefined ? null : check(value, at);
@@ -43,6 +50,10 @@ export const listOf = (check: Check): Check => (value, at) => {
     }
     return null;
 };
+
+// A list of exactly so many numbers, such as a size or a rectangle.
+export const numbers = (length: number): Check => (value, at) =>
+    Array.isArray(value) && value.length === length ? listOf(number)(value, at) : `${at} is not ${length} numbers`;
 
 // An object with at least these fields; others pass, as an older or newer core may send more.
 export const object = (fields: Readonly<Record<string, Check>>): Check => (value, at) => {

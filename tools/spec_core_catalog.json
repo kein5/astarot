@@ -812,6 +812,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/overlay_vr_panel_opacity",
       "wait_for_init": false,
       "immediate": false
@@ -1878,6 +1888,111 @@
     },
     {
       "endpoint": "/set/disable/talk_ai",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_options",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_options",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_backend",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_backend",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_local_url",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_local_url",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_notice_ack",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_notice_ack",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_readiness",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/talk_ai_proxy",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/talk_ai_proxy",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_stop_answer",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_resume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_transcript",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_clear_transcript",
       "wait_for_init": false,
       "immediate": false
     },
@@ -3064,6 +3179,10 @@
       "endpoint": "/run/talk_ai_status"
     },
     {
+      "name": "talk_ai_proxy_transcript",
+      "endpoint": "/run/talk_ai_proxy_transcript"
+    },
+    {
       "name": "enable_osc_query",
       "endpoint": "/run/enable_osc_query"
     },
@@ -3086,7 +3205,9 @@
     "transcription_catalog",
     "vocabulary",
     "speaker_names",
-    "saved_phrases"
+    "saved_phrases",
+    "proxy_names",
+    "proxy_transcript"
   ],
   "errors": [
     {
@@ -4399,7 +4520,8 @@
       "key": "EXPERIMENTAL_FEATURES",
       "kind": "immediate",
       "default": {
-        "saved_phrases": false
+        "saved_phrases": false,
+        "talk_ai_proxy": false
       }
     },
     {
@@ -4441,6 +4563,48 @@
       "key": "TALK_AI_LOCAL_URL",
       "kind": "saved",
       "default": "ws://127.0.0.1:8000/v1/realtime"
+    },
+    {
+      "key": "TALK_AI_PROXY_NAMES",
+      "kind": "saved",
+      "default": []
+    },
+    {
+      "key": "TALK_AI_PROXY_INSTRUCTIONS",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_PROXY_BACKEND",
+      "kind": "saved",
+      "default": "openai"
+    },
+    {
+      "key": "TALK_AI_PROXY_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_PROXY_LOCAL_URL",
+      "kind": "saved",
+      "default": "http://127.0.0.1:11434/v1"
+    },
+    {
+      "key": "TALK_AI_PROXY_OPTIONS",
+      "kind": "saved",
+      "default": {
+        "resume_seconds": 20,
+        "per_minute": 6,
+        "per_ten_minutes": 30,
+        "auto_stop_minutes": 60,
+        "quiet_greeting": false,
+        "chatbox": false
+      }
+    },
+    {
+      "key": "TALK_AI_PROXY_NOTICE_ACK",
+      "kind": "saved",
+      "default": 0
     },
     {
       "key": "USAGE_PRESETS",
@@ -4775,7 +4939,12 @@
         "sharevox_speed": "1.0",
         "sharevox_volume": "1.0",
         "sharevox_pitch": "0.0",
-        "sharevox_intonation": "1.0"
+        "sharevox_intonation": "1.0",
+        "voicevox_core_device": "gpu",
+        "voicevox_core_speed": "1.0",
+        "voicevox_core_volume": "1.0",
+        "voicevox_core_pitch": "0.0",
+        "voicevox_core_intonation": "1.0"
       }
     },
     {
@@ -5118,6 +5287,11 @@
     },
     {
       "key": "FIRST_RUN_SETUP_PENDING",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "FIRST_RUN_SETUP_AUTO_OPEN",
       "kind": "saved",
       "default": true
     },
