@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getStoreHook } from "@store";
-import type { AtomState, UpdateOptions } from "@store";
 import { lineOf, requestCommand, sendCommand } from "../../common/ipcClient.ts";
 import type { Answer, WriteOptions } from "../../common/ipcClient.ts";
 import { useI18n } from "@useI18n";
@@ -9,7 +8,7 @@ import { INLINE } from "../../errors/inlineSave.ts";
 import { useSaveMachine } from "../useSaveMachine.ts";
 import { saveFailureText } from "../saveMachine.ts";
 import type { SettingLogicsTemplateId } from "../../common/initializationFields.ts";
-import type { ConfigFunctions, SettingResponseTransform, SettingRunDirection, WeightTypeStatus } from "./settingTypes.ts";
+import type { ConfigFunctions, SettingResponseTransform, SettingRunDirection } from "./settingTypes.ts";
 import { settingAnswers } from "./settingAnswers.ts";
 
 // The fields of a SETTINGS_ARRAY entry this hook reads.
@@ -26,11 +25,6 @@ export interface SettingLogicsEntry {
 // (ui_config_setter.ts) gives them their types.
 export type SettingFields = Record<string, unknown>;
 
-type Update = (payload: unknown, options?: UpdateOptions) => void;
-type WeightList = AtomState<readonly WeightTypeStatus[]>;
-
-// The store hook's functions, as the registry gives them (getStoreHook).
-const isUpdate = (value: unknown): value is Update => typeof value === "function";
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 
 // A setter's write: with `write`, what a write whose caller reads its answer says of itself
@@ -58,15 +52,11 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
         const updateKey = `update${base}` as const;
         const pendingKey = `pending${base}` as const;
 
+        // The store hook's fields, as createAtomWithHook made them (getStoreHook): the value, its
+        // update and its wait.
         const current = store[currentKey];
         const update = store[updateKey];
         const pending = store[pendingKey];
-        const updateValue = isUpdate(update) ? update : null;
-        // A weight list's answers always change the list; the store hook always has update.
-        const updateList = (next: (old_status: WeightList) => WeightTypeStatus[]) => {
-            if (!updateValue) throw new TypeError(`[useSettingsLogics] ${updateKey} is not a function`);
-            updateValue(next);
-        };
 
         const currentExportName = `current${base}`;
         const updateExportName = `update${base}`;
@@ -108,9 +98,8 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
 
 
         // The functions that take the core's answers (settingAnswers.ts), as the routes give them to the
-        // settings' own (ui_config_setter.ts), here through the store hook's update. A store hook
-        // without one takes no answers.
-        const answers = settingAnswers(s, (payload, options) => { if (updateValue) updateValue(payload, options); }, updateList);
+        // settings' own (ui_config_setter.ts), here through the store hook's update.
+        const answers = settingAnswers(s, update);
 
         result[currentExportName] = current;
         result[updateExportName] = update;
@@ -150,7 +139,7 @@ export const useSettingsLogics = (settingsArray: readonly SettingLogicsEntry[], 
                 pending();
                 // A switch whose answer is an object says whether it is on by `enabled`
                 // (SteamVrAutoLaunch).
-                const data = isRecord(current) ? current.data : undefined;
+                const data = current.data;
                 const isOn = isRecord(data) ? data.enabled === true : data;
                 if (isOn) {
                     void sendCommand(`/set/disable/${s.base_endpoint_name}`);

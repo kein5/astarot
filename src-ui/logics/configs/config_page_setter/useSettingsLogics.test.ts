@@ -306,24 +306,6 @@ test("a setting's set and delete send without a write option, and request with o
     assert.deepEqual(kept.waits, ["Kept", "Kept", "Kept", "Kept"]);
 });
 
-test("a store without an update function takes no answers, and the weights' changes stop there", async () => {
-    // An update that is not a function, given on purpose.
-    const t = await loadTemplates({ Bare: { currentBare: { state: "ok", data: 1 }, updateBare: "update", pendingBare: () => {} },
-        Weights: { currentWeights: { state: "ok", data: [] }, updateWeights: {} } });
-    const settings = t.settings([
-        { Category: "Test", Base_Name: "Bare", logics_template_id: "get_set", base_endpoint_name: "bare" },
-        { Category: "Test", Base_Name: "Weights", logics_template_id: "weight_download_status", base_endpoint_name: "weights" },
-    ]);
-    await run(settings, "getBare");
-    await run(settings, "setBare", 2);
-    run(settings, "setSuccessBare", 2);
-    run(settings, "updateFromBackendBare", 3);
-    assert.deepEqual(t.sent, [["/get/data/bare"], ["/set/data/bare", 2]]);
-    for (const [name, value] of [["downloadedWeights", "w"], ["updateDownloadedWeights", {}]] as const) {
-        assert.throws(() => run(settings, name, value), { name: "TypeError", message: "[useSettingsLogics] updateWeights is not a function" }, name);
-    }
-});
-
 test("a list answer becomes id and label pairs, and a transform the logic does not know stops with its name", async () => {
     const pairs = storeOf("Pairs"), odd = storeOf("Odd");
     const t = await loadTemplates({ Pairs: pairs.fields, Odd: odd.fields });
@@ -339,13 +321,14 @@ test("a list answer becomes id and label pairs, and a transform the logic does n
         { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in settingAnswers.ts." });
 });
 
-test("a switch whose value is not a record of the store reads as off", async () => {
-    // A value of the wrong shape, given on purpose: a function that has a data field.
-    const odd = Object.assign(() => {}, { data: true });
-    const t = await loadTemplates({ Flag: { currentFlag: odd, updateFlag: () => {}, pendingFlag: () => {} } });
-    const settings = t.settings([{ Category: "Test", Base_Name: "Flag", logics_template_id: "toggle_enable_disable", base_endpoint_name: "flag" }]);
-    run(settings, "toggleFlag");
-    assert.deepEqual(t.sent, [["/set/enable/flag"]]);
+test("a switch whose value is true or false is on when it is true", async () => {
+    for (const [data, sent] of [[true, "/set/disable/flag"], [false, "/set/enable/flag"]] as const) {
+        const flag = storeOf("Flag", data);
+        const t = await loadTemplates({ Flag: flag.fields });
+        const settings = t.settings([{ Category: "Test", Base_Name: "Flag", logics_template_id: "toggle_enable_disable", base_endpoint_name: "flag" }]);
+        run(settings, "toggleFlag");
+        assert.deepEqual([t.sent, flag.waits], [[[sent]], ["Flag"]], String(data));
+    }
 });
 
 test("a switch whose answer is an object is on by its enabled field", async () => {
