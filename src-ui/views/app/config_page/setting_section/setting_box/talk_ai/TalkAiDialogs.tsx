@@ -7,7 +7,7 @@ import type { DETAIL_CHOICES } from "../../../../../../logics/talk_ai/talkAi.ts"
 import type { AnswerOutput, ScreenSource, TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
 import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import * as styles from "./TalkAi.css.ts";
 
 // The consents of Talk AI (ADR-018, 2.4). Each is asked anew: at every start for the voice, and

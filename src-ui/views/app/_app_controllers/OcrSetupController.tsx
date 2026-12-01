@@ -10,7 +10,7 @@ import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import { OcrModels } from "../config_page/setting_section/setting_box/ocr/OcrModels";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
 import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // What the models' readiness says (/get/data/ocr_model_readiness): the models the reading language
 // needs, and those of them not on the PC.

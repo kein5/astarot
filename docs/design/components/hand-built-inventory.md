@@ -10,7 +10,7 @@ This document lists, screen by screen, the places where a screen builds a contro
 
 ## How to read this document
 
-- **Shared components** are the ones in "List of shared components" below. They come in 3 layers: the kit aligned with shadcn/ui (`src-ui/views/kit/`), the app-wide `common_components`, and the settings' `_components` and `_templates`.
+- **Shared components** are the ones in "List of shared components" below. They come in 3 layers: the kit aligned with shadcn/ui (Segal, `packages/segal/`), the app-wide `common_components`, and the settings' `_components` and `_templates`.
 - **Hand-built** means that a screen does not use a shared component: it writes native elements (`<button>`, `<select>`, `<input>`, `<dialog>` and so on) or a `div role="button"` directly and styles them with the SCSS of that screen or of a nearby module.
 - **Replacement** names a component that exists among the shared components now. An element that no shared component matches has "no shared component", and its replacement is given as its number (U-xx) in "Elements with no shared component" below.
 - **Difficulty** has 3 levels.
@@ -22,7 +22,7 @@ This document lists, screen by screen, the places where a screen builds a contro
 
 ## List of shared components
 
-### kit (`src-ui/views/kit/`)
+### kit (Segal, `packages/segal/`)
 
 Components aligned with shadcn/ui. The sample page (`src-ui/kit-lab.html`) shows all of them. From 2026-11-24 the app's screens use them too, in the rows marked "replaced" below (open question K-01; H-04).
 
@@ -236,7 +236,7 @@ These are the decisions on how to carry out the replacement that came out of thi
 
 ## 読み方
 
-- **共通の部品**は、下の「共通の部品の一覧」にあるものです。shadcn/ui に寄せた kit（`src-ui/views/kit/`）、全体の `common_components`、設定の `_components` と `_templates` の 3 つの層があります。
+- **共通の部品**は、下の「共通の部品の一覧」にあるものです。shadcn/ui に寄せた kit（Segal、`packages/segal/`）、全体の `common_components`、設定の `_components` と `_templates` の 3 つの層があります。
 - **手作り**は、共通の部品を使わずに、ネイティブの要素（`<button>`、`<select>`、`<input>`、`<dialog>` など）や `div role="button"` をその画面に直接書き、その画面か近くのモジュールの SCSS で描いているものです。
 - **置き換え先**は、いま共通の部品にあるものを書きます。共通の部品に当たるものがない要素は「受け皿がない」とし、置き換え先を下の「受け皿がない要素」の番号（U-xx）で書きます。
 - **難しさ**は 3 段階です。
@@ -248,7 +248,7 @@ These are the decisions on how to carry out the replacement that came out of thi
 
 ## 共通の部品の一覧
 
-### kit（`src-ui/views/kit/`）
+### kit（Segal、`packages/segal/`）
 
 shadcn/ui に寄せた部品です。見本のページ（`src-ui/kit-lab.html`）が全部を並べています。2026-11-24 からは、アプリの画面も、下の表で「置き換えた」と書いた行で使っています（残課題 K-01、H-04）。
 

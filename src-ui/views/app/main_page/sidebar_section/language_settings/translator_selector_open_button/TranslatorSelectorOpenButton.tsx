@@ -7,7 +7,7 @@ import { useLanguageSettings } from "@logics_main";
 import WarningSvg from "@images/warning.svg?react";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";
 import clsx from "clsx";
-import { Button, Popover, PopoverTrigger } from "../../../../../kit/index.ts";
+import { Button, Popover, PopoverTrigger } from "astarot-segal";
 import { isSameLanguageSelected } from "../../../../../../logics/main/sameLanguage.ts";
 import { translatorLabel } from "../../../../../../logics/main/translatorLabel.ts";
 

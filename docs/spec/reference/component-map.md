@@ -61,7 +61,7 @@ flowchart TB
 | Forau | TTS | `native/tts` |
 | Nuberus | vr-overlay | `native/vr-overlay` |
 | Nebiros | ops | `native/ops` |
-| Segal | UI design system (kit) | `src-ui/views/kit` |
+| Segal | UI design system (kit) | `packages/segal` |
 
 ## External repositories
 
@@ -146,7 +146,7 @@ flowchart TB
 | Forau | 読み上げ（TTS） | `native/tts` |
 | Nuberus | VRのオーバーレイ | `native/vr-overlay` |
 | Nebiros | 運用（ops） | `native/ops` |
-| Segal | UIのデザインシステム（kit） | `src-ui/views/kit` |
+| Segal | UIのデザインシステム（kit） | `packages/segal` |
 
 ## 外部のリポジトリ
 

@@ -34,9 +34,8 @@ import {
     useIsMainPageCompactMode,
     useMainFunction,
 } from "@logics_main";
-import { Tooltip } from "../../../../common_components/tooltip/Tooltip";
 import { StableWords } from "../../../../common_components/stable_words/StableWords";
-import { Button, Switch } from "../../../../kit/index.ts";
+import { Button, Switch, Tooltip } from "astarot-segal";
 import { BlockedSwitchDialog } from "./BlockedSwitchDialog";
 import type { SwitchBlock } from "../../../../../logics/main/switchBlocks";
 

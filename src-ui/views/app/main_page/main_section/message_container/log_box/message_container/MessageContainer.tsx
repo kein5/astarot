@@ -5,7 +5,7 @@ import * as styles from "./MessageContainer.css.ts";
 import * as speakerStyles from "./SpeakerNames.css.ts";
 import { SpeakerNamesEditor, speakerInk, speakersText } from "./SpeakerNames.tsx";
 import { MessageSubMenuContainer } from "./message_sub_menu_container/MessageSubMenuContainer";
-import { Tooltip } from "../../../../../../common_components/tooltip/Tooltip";
+import { Tooltip } from "astarot-segal";
 import { windowContext } from "@store";
 import type { MessageActions } from "../../../../../../../logics/common/MessageActions";
 import type { SessionSpeakerNames } from "../../../../../../../logics/common/speakerNames.ts";

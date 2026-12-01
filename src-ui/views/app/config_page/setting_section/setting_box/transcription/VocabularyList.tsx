@@ -5,8 +5,8 @@ import * as styles from "./VocabularyList.css.ts";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import { Fold } from "../_components/fold/Fold";
-import { Button, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle, TextField } from "../../../../../kit/index.ts";
-import type { ItemProps } from "../../../../../kit/index.ts";
+import { Button, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle, TextField } from "astarot-segal";
+import type { ItemProps } from "astarot-segal";
 import { addTerm, changeOwnReadings, changeReadings, deleteOwn, dictionaryRows, readingsText, restoreAllBuiltin, restoreBuiltin, takeOut }
     from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { AddResult, DictionaryRow, ReadingsChange, Vocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
