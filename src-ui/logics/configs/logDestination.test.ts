@@ -402,6 +402,18 @@ test("LogDestinationContainer waits while the setting or the picker is busy, and
     assert.equal(input().props.ui_variable, "/picked");
 });
 
+// #1676: a save that got no answer (not sent, its wait ran out or the core stopped: the setter gives
+// false) is not the core refusing the folder. The row says it as every field does, and the path
+// stays to be sent again.
+test("LogDestinationContainer says a save that got no answer as not saved, not as an invalid folder", async () => {
+    const env = await mountDestinationRows({ setPathLogs: async () => false });
+    const input = () => findIn(env.renderLog(), node => node.type === "entry-input");
+    const alerts = () => nodesIn(env.renderLog()).filter(node => node.props?.role === "alert").map(node => node.props.children);
+    input().props.onChange({ target: { value: "/unanswered" } });
+    await input().props.onEnterPressed();
+    assert.deepEqual([alerts(), input().props.ui_variable, input().props.readOnly], [["config_page.auto_save.save_failed"], "/unanswered", false]);
+});
+
 test("LogDestinationContainer takes no edit while the setting itself is being saved", async () => {
     const env = await mountDestinationRows({ pathLogs: { path: "/state/logs", error_code: null }, logsState: "pending" });
     const input = findIn(env.renderLog(), node => node.type === "entry-input");

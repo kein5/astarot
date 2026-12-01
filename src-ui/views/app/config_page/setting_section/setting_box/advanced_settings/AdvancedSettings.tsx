@@ -249,7 +249,8 @@ export const LogDestinationContainer = () => {
         : failure ? saveFailureText(t, failure)
         : edited === null && backendError ? resolveErrorText(t, backendError, "log_directory") : null;
 
-    // A refused path stays in the field to be fixed (a typed or picked one; null, the default, does not).
+    // A path that was not saved stays in the field to be fixed or sent again (a typed or picked one;
+    // null, the default, does not).
     const save = async (path: string | null) => {
         if (tracker.get().request) return;
         setLocalError(null);
@@ -265,7 +266,10 @@ export const LogDestinationContainer = () => {
                 return;
             }
             if (path !== null) setEdited(path);
-            tracker.answered(id, false, reply?.result);
+            // Without an answer (the save was not sent, its wait ran out or the core stopped) the core
+            // did not refuse the folder: the row says so as every field does, not as an invalid path (#1676).
+            if (reply) tracker.answered(id, false, reply.result);
+            else tracker.unsent(id);
         } catch {
             tracker.unsent(id);
         }
