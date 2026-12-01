@@ -30,7 +30,7 @@ const send = async (endpoint: string, data?: unknown) => {
 // A read of what the page shows: the catalog, the kept keys, the screens, the status.
 export const read = async (endpoint: string) => wasSent(await request(endpoint));
 
-const updateCatalog = (value: unknown) => set(view => ({ ...view, catalog: readCatalog(value) }));
+const updateCatalog = (value: unknown) => set(view => ({ ...view, catalog: readCatalog(value), catalogError: null }));
 const updateKey = (value: unknown) => set(view => ({ ...view, key: readKey(value) ?? view.key }));
 const answerKey = (value: unknown) => set(view => ({ ...view, pending: null, error: null, key: readKey(value) ?? view.key }));
 const updateGeminiKey = (value: unknown) => set(view => ({ ...view, geminiKey: readKey(value) ?? view.geminiKey }));

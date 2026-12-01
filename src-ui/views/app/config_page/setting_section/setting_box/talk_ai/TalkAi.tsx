@@ -142,9 +142,9 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
     const status = selected
         ? t("talk_ai.providers.status", { name: selected.name, state: t(`talk_ai.state.${cardState(selected, false, view)}`) })
         : undefined;
-    // A refused read of the catalog is said here, where the cards are missing for it (#1328); the
-    // fold opens for it, as for a partner not set up.
-    const refusal = view.error?.endpoint === "/get/data/talk_ai_catalog" ? view.error.code : null;
+    // A refused read of the catalog is said here, where the cards are missing for it (#1328), until
+    // the catalog is read; the fold opens for it, as for a partner not set up.
+    const refusal = view.catalogError;
     return (
         <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status}
             needed={(catalog !== null && !ready) || refusal !== null}>

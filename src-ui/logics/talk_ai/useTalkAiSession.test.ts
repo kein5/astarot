@@ -220,6 +220,19 @@ test("a voice that could not start ends the conversation; another refusal only s
     assert.deepEqual([s.asked(), s.api().view.error], [[], { code: "talk_screen_worker", endpoint: SCREEN }]);
 });
 
+// The page reads the catalog, the keys, the screens and the status at once when it opens. A refused
+// catalog is kept apart from the last refusal, so a refusal of another read after it does not hide
+// why the partners are missing; the catalog's answer ends it.
+test("a refused catalog stays said until the catalog is read, whatever is refused after it", async context => {
+    const s = await load(context, endpoint => endpoint === "/get/data/talk_ai_catalog" ? { status: 500, result: null }
+        : endpoint === "/get/data/talk_ai_status" ? { status: 423, result: { error_code: "talk_busy" } } : true);
+    await s.api().read("/get/data/talk_ai_catalog");
+    await s.api().read("/get/data/talk_ai_status");
+    assert.deepEqual([s.api().view.catalogError, s.api().view.error], ["talk_request_failed", { code: "talk_busy", endpoint: "/get/data/talk_ai_status" }]);
+    s.receive("/get/data/talk_ai_catalog", [{ id: "openai", name: "OpenAI Realtime", vision: true, cloud: true, destination: "wss://api.openai.com/v1/realtime" }]);
+    assert.deepEqual([s.api().view.catalogError, s.api().view.catalog?.length], [null, 1]);
+});
+
 // #1328: the session's requests say their own refusal on the page, the reads as well; the routes say
 // nothing of them. One that could not be sent is said only for a press.
 test("a refused request or read is said on the page; a read that could not be sent says nothing", async context => {
