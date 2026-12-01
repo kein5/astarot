@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { loadBridgeRoutes, settingAtom } from "./test/bridgeHarness.ts";
+import { flush, loadBridgeRoutes, settingAtom } from "./test/bridgeHarness.ts";
 import { expectBackendExit } from "./common/sidecarExitExpectation.ts";
 import { createSidecarSessionOwner } from "./common/sidecarSession.ts";
 import { loadModule, timerHandle, unchecked } from "./test/hookHarness.ts";
@@ -20,6 +20,21 @@ const answerInline = (s: Awaited<ReturnType<typeof loadBridgeRoutes>>, id: strin
     s.requests.begin(id, endpoint, undefined, "inline");
     s.receiveRoutes({ endpoint, status, result, request_id: id });
 };
+
+// The harness answers the oldest request of an endpoint that still waits. A request that ended
+// without its answer (the session stopped, or its wait ran out) is passed over: its answer would
+// settle nothing, and the request after it would wait for good.
+test("a test's answer goes to the request that still waits, past one that ended without an answer", async () => {
+    const s = await loadBridgeRoutes();
+    const ended = s.voice().send("/get/data/voice_status");
+    s.requests.stop();
+    await ended;
+    const waiting = s.voice().send("/get/data/voice_status");
+    s.answer("/get/data/voice_status", 500, { error_code: "voice_request_failed" });
+    await flush();
+    assert.deepEqual([s.voice().error, s.requests.waiting()], ["voice_request_failed", 0], "the request that waited took the answer");
+    await waiting;
+});
 
 test("the dictionary written out, or not, is said by the button that asked, not by a notice", async () => {
     const s = await loadBridgeRoutes();

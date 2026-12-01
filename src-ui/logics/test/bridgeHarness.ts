@@ -158,7 +158,14 @@ export const loadBridgeRoutes = async (
         requested.push([endpoint, data]);
         const requestId = `bridge-${++requestCount}`;
         waiting.push({ endpoint, requestId });
-        return requests.begin(requestId, endpoint, options.timeoutMs, options.errorPolicy).reply;
+        const { reply } = requests.begin(requestId, endpoint, options.timeoutMs, options.errorPolicy);
+        // A request that ended without its answer (its wait ran out, or the session stopped) waits
+        // no more: a later answer of its endpoint goes to the next one.
+        void reply.then(() => {
+            const index = waiting.findIndex(request => request.requestId === requestId);
+            if (index >= 0) waiting.splice(index, 1);
+        });
+        return reply;
     };
     const domainIpc = { sendCommand: send, requestCommand: request };
     // What the modules outside React say and the words they say it in: the notices the test reads
