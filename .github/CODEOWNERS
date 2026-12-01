@@ -28,7 +28,7 @@
 /tools/release_automation.py @kein5
 /tools/updater_manifest.py @kein5
 /tools/installer_package_hashes.py @kein5
-/utils/update_version.py @kein5
+/tools/update_version.py @kein5
 
 # The release notes and the changelog, and the steps that publish a release.
 /CHANGELOG.md @kein5
