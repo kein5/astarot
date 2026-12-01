@@ -525,6 +525,8 @@ config_page:
         vrchat_disclaimer: "ASTAROT and VRCT are not endorsed by VRChat and do not reflect the views or opinions of VRChat or anyone officially involved in producing or managing VRChat properties. VRChat and all associated properties are trademarks or registered trademarks of VRChat Inc. VRChat © VRChat Inc."
         # #1266: the fold with the notice's English original, under its wording in another UI language.
         vrchat_disclaimer_original: "English original"
+        voicevox_heading: "VOICEVOX"
+        voicevox: "In-app VOICEVOX uses VOICEVOX CORE (MIT), the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary (BSD-3-Clause), which you download from their official releases. Voices: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう."
     search:
         placeholder: "Search settings..."
         label: "Search settings"
@@ -2114,6 +2116,8 @@ voice_ui:
             intonation: "Intonation (0–2)"
             invalid: "Enter a number within the range."
             reset: "Restore defaults"
+        voicevox_core: "VOICEVOX (in the app)"
+        description_voicevox_core: "VOICEVOX reads Japanese inside ASTAROT, with no engine to install or start. Set up its runtime and download a voice pack under Models and servers below, then choose a voice here."
     check_needs_url: "Enter the server URL to check"
     check_needs_server: "Start the bundled server to check"
     setup_rvc: "Models and runtime"
@@ -2220,6 +2224,23 @@ voice_ui:
         VOICE_SETTINGS_INVALID: "The speech settings could not be saved. Choose an output and the server to use."
         voice_request_failed: "The speech request could not be finished. Try again."
         audio_devices_unavailable: "The audio devices could not be listed. Wait a moment and try again."
+        voicevox_worker_missing: "This build of ASTAROT does not include in-app VOICEVOX. Choose another engine under Settings → \"Text to speech (TTS)\"."
+        voicevox_runtime_missing: "The VOICEVOX runtime is not set up. Set it up under Settings → \"Text to speech (TTS)\" → Models and servers, then turn on \"Text to speech (TTS)\"."
+        voicevox_model_missing: "The voice pack of the chosen voice is not downloaded. Download it under Settings → \"Text to speech (TTS)\" → Models and servers, then turn on \"Text to speech (TTS)\"."
+        voicevox_worker_failed: "VOICEVOX could not start. Turn on \"Text to speech (TTS)\" again."
+        voicevox_worker_exited: "VOICEVOX stopped while reading. The next message starts it again."
+        voicevox_worker_stalled: "VOICEVOX took too long to start. Turn on \"Text to speech (TTS)\" again."
+        voicevox_runtime_incomplete: "Files of the VOICEVOX runtime are missing. Set it up again under Settings → \"Text to speech (TTS)\" → Models and servers."
+        voicevox_library_failed: "VOICEVOX CORE could not be loaded. Set up the VOICEVOX runtime again."
+        voicevox_onnxruntime_failed: "The ONNX Runtime of VOICEVOX could not be loaded. Set up the VOICEVOX runtime again."
+        voicevox_dictionary_failed: "The Open JTalk dictionary of VOICEVOX could not be read. Set up the VOICEVOX runtime again."
+        voicevox_gpu_unavailable: "VOICEVOX could not start on the GPU. Choose CPU under \"Read on\" in Settings → \"Text to speech (TTS)\", or check the GPU driver, then turn on \"Text to speech (TTS)\"."
+        voicevox_synthesizer_failed: "VOICEVOX could not start its synthesizer. Turn on \"Text to speech (TTS)\" again."
+        voicevox_model_failed: "The voice pack could not be loaded. Download it again under Settings → \"Text to speech (TTS)\" → Models and servers."
+        voicevox_arguments_invalid: "VOICEVOX was started with settings it does not accept. Check the VOICEVOX settings."
+        voicevox_style_missing: "The voice pack does not have the chosen voice. Choose a voice again under Settings → \"Text to speech (TTS)\"."
+        voicevox_text_invalid: "VOICEVOX could not read this text."
+        voicevox_synthesis_failed: "VOICEVOX could not make the voice. Send the message again."
     state_unknown: "State not confirmed. Try again once the ASTAROT engine is connected."
     rvc_not_ready_device: "Choose an output device on the Text to speech (TTS) page, set an RVC model, and choose an input microphone in Device > Mic or on the Voice changer (RVC) page."
     rvc_not_ready: "Select the managed route, set an RVC model, and choose an input microphone in Device > Mic or on the Voice changer (RVC) page."
@@ -2254,6 +2275,36 @@ voice_ui:
     rvc_highpass_on: "on"
     rvc_highpass_off: "off"
     rvc_index_required: "A retrieval index is required when the blend is greater than 0."
+    # In-app VOICEVOX (ADR-019): VOICEVOX CORE in ASTAROT's own worker, with a runtime and voice packs
+    # downloaded after consent.
+    voicevox:
+        title: "VOICEVOX in the app"
+        help: "VOICEVOX CORE runs in ASTAROT's own worker. Its runtime and its voice packs come from VOICEVOX's official releases once you agree to their terms."
+        checking: "Checking VOICEVOX…"
+        ready: "Ready (VOICEVOX CORE {{version}})"
+        recheck: "Check again"
+        voicevox_worker_missing: "This build of ASTAROT does not include in-app VOICEVOX. Use a VOICEVOX you install yourself instead."
+        voicevox_runtime_missing: "Set up the VOICEVOX runtime under Models and servers below."
+        voicevox_model_missing: "Download a voice pack under Models and servers below."
+        starting: "Measuring how fast VOICEVOX reads, then starting it…"
+        parts_gpu: "Reading a little at a time on the GPU, {{speed}} times faster than real time."
+        parts_cpu: "Reading a little at a time on the CPU, {{speed}} times faster than real time."
+        whole_gpu: "Reading whole sentences on the GPU: a little at a time ran only {{speed}} times as fast as real time, too slow to play without gaps."
+        whole_cpu: "Reading whole sentences on the CPU: a little at a time ran only {{speed}} times as fast as real time, too slow to play without gaps."
+        stopped: "VOICEVOX starts when you turn on Text to speech (TTS)."
+        device: "Read on"
+        device_gpu: "GPU (DirectML)"
+        device_cpu: "CPU"
+        device_hint: "The GPU keeps up better while VRChat runs. Choose the CPU if the GPU cannot be used. The choice applies the next time you turn on Text to speech (TTS)."
+        cpu_only: "On Linux, in-app VOICEVOX reads on the CPU."
+        credit: "Credit: {{credit}}"
+        terms: "{{name}}'s terms"
+        credit_hint: "VOICEVOX and each character's terms ask you to credit the voice. When people hear it in VRChat, put the credit (for example {{credit}}) in your VRChat profile or another place they can see."
+        reading_terms: "Each character's terms set what the voice may be used for, and some forbid political or religious use or defamation. Read them before you use the voice."
+        no_conversion: "This character's terms forbid audio that VOICEVOX did not generate directly, so its speech does not go through the voice changer (RVC)."
+        no_conversion_active: "\"Speak through voice conversion\" is on, but this voice plays as itself: its terms forbid audio that VOICEVOX did not generate directly."
+        conditions:
+            amehare_hau: "雨晴はう's own terms forbid R18 use and audio that VOICEVOX did not generate directly, including voice changer models made from its voice. Reading text aloud is allowed."
 
 quick_chat:
     label: "Open quick chat"
@@ -2373,11 +2424,21 @@ vc_runtime:
         vc_runtime_gpu_unusable: "The runtime cannot use the GPU. Update your NVIDIA driver to 580 or later."
         vc_runtime_check_failed: "The runtime that was fetched could not be loaded. Fetch it again. If this repeats, setup.log in the destination folder has the details."
         backend_unavailable: "The ASTAROT engine has stopped."
+        vc_runtime_libraries_failed_voicevox: "VOICEVOX CORE, its ONNX Runtime or the dictionary could not be fetched, or they do not match the pinned versions. Check your network and free space."
+        vc_runtime_check_failed_voicevox: "The VOICEVOX runtime that was fetched could not be loaded. Fetch it again."
     warnings:
         vc_runtime_gpu_unusable_cpu: "The GPU could not be used, so conversion runs on the CPU, about 1.3 s behind your voice. Converting on the GPU needs an NVIDIA GeForce GTX 16 or RTX 20 series GPU or later and driver 580 or later. After updating the driver, start again to convert on the GPU."
         onnx_runtime_gpu_unusable: "It is set up, but the GPU could not be used. If you choose it as the processing device, translation runs on the CPU. Translating on the GPU needs an NVIDIA GeForce GTX 16 or RTX 20 series GPU or later and driver 580 or later."
         onnx_runtime_directml_unusable: "It is set up, but no GPU could be used through DirectML. Translation runs on the CPU even if you choose it as the processing device, and the voice changer on Automatic converts on the CPU. Check the GPU driver."
         llamacpp_no_gpu: "It is set up, but it found no GPU through Vulkan. Translation with it runs on the CPU. Updating the GPU driver may make the GPU usable."
+        voicevox_gpu_unusable: "It is set up, but VOICEVOX could not start on the GPU through DirectML. Choose CPU under \"Read on\", or check the GPU driver."
+    help_voicevox: "VOICEVOX CORE (its C API), the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary, for in-app VOICEVOX. On Windows it is the DirectML build, which also reads on the CPU. Review what it contains, then fetch it."
+    cpu_only_voicevox: "On Linux this fetches the CPU build: in-app VOICEVOX reads on the CPU."
+    notice_voicevox: "This fetches the C API of VOICEVOX CORE 0.17.1 (MIT), the ONNX Runtime built for VOICEVOX 1.17.3 (the DirectML build on Windows, the CPU build on Linux) and the Open JTalk dictionary 1.11 (BSD-3-Clause) from their GitHub releases. That ONNX Runtime is under VOICEVOX's own terms: a credit that shows VOICEVOX was used is required, audio follows each voice's terms, and decompiling and reverse engineering are forbidden. On Windows the GPU route uses the DirectML that comes with Windows. None of this is part of the ASTAROT distribution: it comes straight from its providers. No voice comes with it: download a voice pack too."
+    connection_notice_voicevox: "This connects to GitHub's download servers. It is about 30 MB. Expect a minute or two, depending on your connection."
+    no_start_voicevox: "Fetching does not start VOICEVOX or read anything aloud."
+    phase_libraries_voicevox: "Fetching VOICEVOX CORE, its ONNX Runtime and the dictionary"
+    phase_verifying_voicevox: "Checking that it loads"
 
 model_downloads:
     hardware_title: "GPU and memory"
@@ -2413,6 +2474,10 @@ model_downloads:
         other:
             title: "Its license restricts its use."
             note: "This model's license, {{license}}, has conditions that this version of the app cannot show or ask you to accept. It cannot be downloaded here."
+        no_voice_conversion:
+            title: "One voice does not go through the voice changer."
+            note: "A character in this pack has terms, apart from {{license}}, that forbid audio VOICEVOX did not generate directly. ASTAROT reads with that voice as it is: its speech does not go through the voice changer (RVC), even when \"Speak through voice conversion\" is on."
+            acknowledge: "I understand that this character's speech does not go through the voice changer."
     start: "Agree and download"
     back: "Back"
     cancel: "Cancel download"
@@ -2541,6 +2606,8 @@ model_downloads:
     validation_passed_translation: "Checked on:"
     scope_translation_onnx_cpu: "Checked on Windows 11 (ONNX Runtime 1.32, 4 CPU threads): it translates short English and Japanese sentences. GPUs, other languages and long text are not checked yet."
     scope_translation_onnx_cpu_linux: "Checked on Linux (ONNX Runtime 1.32, 4 CPU threads): it translates English and Japanese sentences. Windows, GPUs and other languages are not checked yet."
+    notice_voicevox: "A VOICEVOX voice model (VVM) from VOICEVOX's GitHub release, under the VOICEVOX voice model terms and each character's own terms (links below). Using the voice needs a credit (for example \"VOICEVOX:ずんだもん\") and follows each character's terms, and anyone you let use the audio is held to the same terms. Decompiling and reverse engineering are forbidden."
+    connection_notice_voicevox: "This connects to GitHub's download servers. It may cost data."
 
 # The mark of the option the app recommends (#1514), wherever a model, an engine, a server or a
 # file type is chosen. The names of the options stay as they are; why it is recommended is the
@@ -2587,6 +2654,7 @@ model_catalog:
         rvc: "Voice changer voices"
         translation: "Translation"
         engines: "Speech engines you install"
+        voicevox: "VOICEVOX voice packs"
     group_help:
         japanese: "Models that read Japanese text. A downloaded model runs in the bundled speech.cpp server."
         multilingual: "Models that read text in other languages, such as English and Chinese, and translations."
@@ -2596,6 +2664,7 @@ model_catalog:
         rvc: "RVC voice models that change your voice."
         translation: "Models that translate text. A downloaded model runs on your own computer."
         engines: "Text-to-speech programs you install and start on your own PC. This app neither downloads nor installs them. Get one from its official site, start it, then choose it in \"Engine that reads Japanese\" above."
+        voicevox: "Voice models for in-app VOICEVOX. A pack holds several characters: download the pack with the voice you want."
     languages: "Languages"
     languages_more: "{{languages}} and {{count}} more"
     size: "Download size"
@@ -2675,6 +2744,8 @@ model_catalog:
             coeiroink: "A free Japanese text-to-speech program. Version 2 is supported. Voices need the credit \"COEIROINK:voice name\"."
             aivis: "A Japanese text-to-speech program. You add voice models to it, and each model has its own license."
             sharevox: "A free Japanese text-to-speech program, connected the same way as VOICEVOX. Some voices need a credit."
+    voicevox_characters: "Voices: {{names}}"
+    voicevox_terms: "{{names}}: terms"
 
 # The voice audition of the TTS catalog (#415): a short fixed sentence, played on the monitor output only.
 voice_audition:

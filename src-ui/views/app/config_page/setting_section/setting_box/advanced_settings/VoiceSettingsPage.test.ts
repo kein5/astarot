@@ -75,7 +75,7 @@ async function voicePage(context: TestContext, given: Partial<Voice> = {}, optio
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: {} }) },
         "../../../../../../logics/common/languageNames.ts": languageNames,
         "./EngineCatalog": { EngineCatalog: "engine-catalog" }, "./catalogLayout": { useCatalogLayout: () => "list" },
-        "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES, AUDIO_QUERY_ENGINES: ["voicevox"],
+        "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core" }, "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES, AUDIO_QUERY_ENGINES: ["voicevox"],
             validCoeiroinkOptions: (draft: Settings) => draft.coeiroink_speed !== "bad", validAudioQueryOptions: (draft: Settings) => draft.voicevox_speed !== "bad" },
         "../device/VoiceRouteSettings": { VoiceRouteSummary: "route-summary" },
         "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },

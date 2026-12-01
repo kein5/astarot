@@ -52,7 +52,7 @@ const GGUF: &[(&str, &str)] = &[("model", ".gguf")];
 
 /// The kinds, in the order the catalog's targets are listed: [`TARGETS`], then
 /// [`TRANSLATION_TARGET`].
-pub const KINDS: [Kind; 8] = [
+pub const KINDS: [Kind; 9] = [
     Kind { id: "japanese", speech: true, user_files: GGUF, pathless: false },
     Kind { id: "multilingual", speech: true, user_files: GGUF, pathless: false },
     Kind { id: "asr", speech: false, user_files: GGUF, pathless: false },
@@ -61,6 +61,7 @@ pub const KINDS: [Kind; 8] = [
     Kind { id: "rvc", speech: false, user_files: &[("model", ".pth"), ("index", ".index")], pathless: false },
     Kind { id: OCR_TARGET, speech: false, user_files: &[], pathless: true },
     Kind { id: TRANSLATION_TARGET, speech: false, user_files: &[], pathless: true },
+    Kind { id: VOICEVOX_TARGET, speech: false, user_files: &[], pathless: true },
 ];
 
 /// The kind of `target`, if it is one.

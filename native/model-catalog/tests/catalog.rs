@@ -53,7 +53,7 @@ fn chat_reading_finds_its_entries_and_their_files_by_role() {
 #[test]
 fn each_target_has_its_kind() {
     let ids: Vec<&str> = KINDS.iter().map(|kind| kind.id).collect();
-    assert_eq!(ids, [&TARGETS[..], &[TRANSLATION_TARGET]].concat());
+    assert_eq!(ids, [&TARGETS[..], &[TRANSLATION_TARGET, astarot_model_catalog::VOICEVOX_TARGET]].concat());
     for kind in &KINDS {
         assert_eq!(astarot_model_catalog::kind(kind.id), Some(kind));
         assert_eq!(kind.pathless, kind.user_files.is_empty(), "{}", kind.id);

@@ -2,14 +2,16 @@
 // downloads (#411). The catalog row's `restrictions` comes from the model's license
 // (native/ops/src/downloads/catalog.rs `license_restrictions`): `non_commercial` for a Creative
 // Commons NonCommercial license such as NLLB-200's CC-BY-NC-4.0, `gemma_terms` for the Gemma
-// Terms of Use, whose Prohibited Use Policy binds the user too (ADR-015). The start request
+// Terms of Use, whose Prohibited Use Policy binds the user too (ADR-015), `no_voice_conversion` for
+// a VOICEVOX voice model with a character whose terms forbid voice conversion (ADR-019): its
+// speech does not go through the voice changer. The start request
 // names every one in `acknowledged`; the backend refuses the download without them
 // (`model_download_restriction_unacknowledged`). A model without restrictions sends the same
 // request as before.
-export type Restriction = "non_commercial" | "gemma_terms";
+export type Restriction = "non_commercial" | "gemma_terms" | "no_voice_conversion";
 
 // The kinds the dialog has words for (model_downloads.restriction.<kind> in locales/).
-export const RESTRICTIONS: readonly Restriction[] = ["non_commercial", "gemma_terms"];
+export const RESTRICTIONS: readonly Restriction[] = ["non_commercial", "gemma_terms", "no_voice_conversion"];
 
 export type RestrictedModel = { id: string; catalog_version: string; restrictions?: unknown };
 

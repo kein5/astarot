@@ -4510,6 +4510,12 @@
           "speech": false,
           "user_files": [],
           "pathless": true
+        },
+        {
+          "id": "voicevox",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
         }
       ]
     },

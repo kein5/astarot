@@ -18,7 +18,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
-import { gib, jobProgress, modelCard, modelReview, useLanguageList } from "./catalogCard";
+import { gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
 import { Badge, Button, Select, SelectOption } from "../../../../../kit/index.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { EngineCatalog } from "./EngineCatalog";
@@ -389,6 +389,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             {/* One file: its type as the first fact, in the terms' column and the values'. */}
             {family.rows.length === 1 && variantLabel(current) !== current.name &&
                 <p className={styles.variant}><span>{t("model_catalog.variant")}</span><span>{variantLabel(current)}</span></p>}
+            {/* A VOICEVOX voice pack: the characters it holds (ADR-019). */}
+            {voicesOf(current).length > 0 && <p>{t("model_catalog.voicevox_characters", { names: voicesOf(current).map(voice => voice.name).join(", ") })}</p>}
         </>;
         const factsGuidance = guidanceHint ? guidance : undefined;
         // Only after the user picks another file; the file in use shown first is not a choice.
