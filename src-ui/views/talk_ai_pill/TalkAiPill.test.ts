@@ -11,8 +11,10 @@ import * as themes from "../../logics/theme/themes.ts";
 // The Talk AI sending pill (#1501): shown by the shell while no ASTAROT window is on screen, it says
 // what leaves the PC and ends the conversation in one press. It reads what the main window reported.
 
-// How the test answers the pill's language changes, reads and requests, when it answers them itself.
-type Held = { changeLanguage?: (language: string) => Promise<void>; status?: () => Promise<unknown>; request?: () => Promise<void> };
+// How the test answers the pill's language changes, reads and requests, when it answers them itself;
+// listen is the error the shell refuses the pill's listener with.
+type Held = { changeLanguage?: (language: string) => Promise<void>; status?: () => Promise<unknown>; request?: () => Promise<void>;
+    listen?: Error };
 
 async function setup(context: TestContext, held: Held = {}) {
     const runtime = hooks(), requests: string[] = [], languages: string[] = [];
@@ -31,7 +33,10 @@ async function setup(context: TestContext, held: Held = {}) {
     const bridge = unchecked<CompanionBridge>({
         status: async () => unchecked<CompanionStatus>(held.status ? await held.status() : { language, theme: null, talk_ai: talk }),
         request: async (action: string) => { requests.push(action); await held.request?.(); },
-        onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => {}; },
+        onChanged: async (callback: () => void) => {
+            if (held.listen) throw held.listen;
+            callbacks.changed = callback; return () => {};
+        },
     });
     const i18nStandIn = { "@useI18n": { useI18n: () => ({ t: (key: string, options?: Record<string, unknown>) => options?.name ? `${key}:${options.name}` : key, i18n }) } };
     const strip = await loadModule(new URL("../companion_panel/TalkAiStrip.tsx", import.meta.url), runtime, i18nStandIn);
@@ -111,4 +116,16 @@ test("a read or an end the main window does not take is only warned about", asyn
     await s.tell(open);
     assert.deepEqual(warn.mock.calls, [["Talk AI could not be ended", refused], ["Talk AI pill could not read the state", refused]]);
     assert.equal(s.render()?.props["data-talk-ai-pill"], "sending", "it keeps showing the conversation");
+});
+
+// #1645 ★2: a pill the shell gives no listener never reads the state. It says so in the console and
+// stays hidden, as it is before its first read.
+test("a listener the shell does not set up is warned about; the pill reads nothing and stays hidden", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the shell refused the subscription");
+    let reads = 0;
+    const s = await setup(context, { listen: refused, status: async () => { reads++; return { language: "en", theme: null, talk_ai: open }; } });
+    assert.deepEqual(warn.mock.calls, [["Talk AI pill could not listen for changes to the state", refused]]);
+    assert.equal(reads, 0, "the state is not read");
+    assert.equal(s.render(), null);
 });
