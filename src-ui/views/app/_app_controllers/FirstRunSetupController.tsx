@@ -160,7 +160,7 @@ export const FirstRunSetupController = () => {
     const view: RunView = { engine, server, paths, jobs: downloads.state.jobs, started: run?.started ?? {}, applied: run?.applied ?? [] };
 
     // Ask for the catalog when the dialog opens without it (it normally comes after the start).
-    useEffect(() => { if (open && !downloads.catalog) downloads.send("/get/data/model_download_catalog"); }, [open, !!downloads.catalog]);
+    useEffect(() => { if (open && !downloads.catalog) void downloads.send("/get/data/model_download_catalog"); }, [open, !!downloads.catalog]);
     // What the PC has, for the choices' warnings: read once the dialog opens, as the catalogs do.
     useEffect(() => { if (open) downloads.ensureHardware?.(); }, [open, downloads.hardware?.phase]);
 
@@ -231,7 +231,7 @@ export const FirstRunSetupController = () => {
     const finished = Object.values(features).every(isSettled);
     const finish = (forGood: boolean) => {
         close();
-        if (forGood) setup.dismissNotice();
+        if (forGood) void setup.dismissNotice();
         // "Done" at the end: the main screen's switches of the features prepared, the recognition's
         // for the inputs in use, stand out until one is turned on or a short while has passed (#955,
         // #1526). Nothing is turned on here.

@@ -62,7 +62,7 @@ export const RecognitionFixController = () => {
     // A new refusal offers its own first language.
     useEffect(() => { if (request) { setLanguage(firstLanguage(request.languages, i18n.language)); setLinkFailed(false); } }, [request]);
     const offersModel = !!request && request.auto && realtime?.server === "bundled";
-    useEffect(() => { if (offersModel && !catalog) sendDownload("/get/data/model_download_catalog"); }, [offersModel, !!catalog]);
+    useEffect(() => { if (offersModel && !catalog) void sendDownload("/get/data/model_download_catalog"); }, [offersModel, !!catalog]);
 
     // The language is saved: the switch is turned on again, as the user asked for it.
     useEffect(() => {
@@ -85,7 +85,7 @@ export const RecognitionFixController = () => {
     useEffect(() => {
         if (!ready || !waiting || applied.current === ready) return;
         applied.current = ready;
-        sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
+        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(waiting.fix.source === "speaker" && { source: "speaker" }) });
     }, [ready]);
     const arrived = !!waiting && saved !== "" && saved !== waiting.expected;
@@ -138,7 +138,7 @@ export const RecognitionFixController = () => {
         chosen.current = { fix, language };
         close();
         setRequest(null);
-        sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
+        void sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
     } : undefined;
     const detecting = offersModel ? detectingAsr(catalog) : null;
     // The name of Mic input's model, for the offer to share it: its catalog entry's, if it is one.
@@ -152,7 +152,7 @@ export const RecognitionFixController = () => {
         sharing.current = fix;
         close();
         setRequest(null);
-        sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
+        void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
     } : undefined;
     const detectBody = fix.source === "speaker" ? "recognition_fix.detect_body_listening" : "recognition_fix.detect_body";
     // Named by its title, without a description, as the other dialogs of the kit (D-23, D-43).

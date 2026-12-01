@@ -189,7 +189,7 @@ const TrayCompanionMonitor = ({ current, set, list }: SettingsProps["monitor"]) 
             setMonitors(next);
             setFailed(false);
         }, () => { if (live) setFailed(true); });
-        read();
+        void read();
         const timer = setInterval(read, MONITORS_EVERY_MS);
         return () => { live = false; clearInterval(timer); };
     }, []);

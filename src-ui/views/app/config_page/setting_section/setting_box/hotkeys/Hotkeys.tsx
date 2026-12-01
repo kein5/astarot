@@ -123,7 +123,7 @@ const QuickChatHotkeyContainer = () => {
                     return;
                 }
                 setIsOpenedConfigPage(false);
-                openQuickChat();
+                void openQuickChat();
             }}>
                 {t("quick_chat.open")}
             </Button>

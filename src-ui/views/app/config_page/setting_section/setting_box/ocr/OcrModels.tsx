@@ -69,8 +69,8 @@ export const OcrModels = ({ ids, missing, onChanged, title, desc, note, settingI
     const hasCatalog = !!catalog;
 
     useEffect(() => {
-        if (!hasCatalog) send("/get/data/model_download_catalog");
-        send("/get/data/model_download_state");
+        if (!hasCatalog) void send("/get/data/model_download_catalog");
+        void send("/get/data/model_download_state");
     }, [hasCatalog, send]);
 
     const entries = (catalog?.models ?? []).filter(entry => entry.target === "ocr" && ids.includes(entry.id));

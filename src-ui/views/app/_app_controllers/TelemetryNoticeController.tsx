@@ -48,7 +48,7 @@ export const TelemetryNoticeController = () => {
         setAnswered(true);
         await setTelemetryNotice({ send });
         // The switch in the settings shows the same choice.
-        getTelemetry();
+        void getTelemetry();
     };
     // Not once an answer is on its way: that answer stands.
     const putAway = () => { if (!answered) setLater(true); };

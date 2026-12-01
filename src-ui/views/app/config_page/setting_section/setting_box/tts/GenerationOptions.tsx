@@ -54,7 +54,7 @@ export const GenerationOptions = ({ role, draft, field, errorId }: GenerationOpt
     useEffect(() => {
         if (!canQuery) return;
         const query = () => send("/get/data/tts_model_options", { role });
-        query();
+        void query();
         const timer = setInterval(query, 10000);
         return () => clearInterval(timer);
     }, [role, server, url, generation, phase, canQuery, send]);
