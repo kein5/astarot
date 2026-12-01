@@ -66,7 +66,7 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
         updateError: (code: string | null) => { asr.error = code; },
     };
     const ui = { "@useI18n": { useI18n: () => ({ t, i18n: { language: "en" } }) } };
-    const { useSettingsDraft } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
+    const { useSettingsDraft, ifDrafted } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
         ...ui, "./draftRebase": draftRebase,
         
     });
@@ -80,7 +80,7 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: null, state: { jobs: {}, downloaded: {} }, send: () => true }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { name?: string }) => entry.name },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
+        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft, ifDrafted },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/description/Description": { Description: "description" },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
@@ -93,7 +93,7 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
     const server = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, { ...ui,
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
         "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
+        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft, ifDrafted },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
         "../_components/hint/HintCheck": { HintCheck: "hint-check" },
         "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },

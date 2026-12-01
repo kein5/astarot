@@ -39,6 +39,7 @@ const SWITCHES: [string, string, string, string | undefined][] = [
     ["SendMessageToVrcContainer", "EnableSendMessageToVrc", "send_message_to_vrc", "config_page.others.send_message_to_vrc.desc"],
     ["EnableNotificationVrcSfxContainer", "EnableNotificationVrcSfx", "notification_vrc_sfx", "config_page.others.notification_vrc_sfx.desc"],
     ["SendReceivedMessageToVrcContainer", "EnableSendReceivedMessageToVrc", "send_received_message_to_vrc", "config_page.others.send_received_message_to_vrc.desc"],
+    ["VrchatPresenceCheckContainer", "EnableVrchatPresenceCheck", "vrchat_presence_check", "config_page.others.vrchat_presence_check.desc"],
     ["ConvertMessageToRomajiContainer", "ConvertMessageToRomaji", "convert_message_to_romaji", ROMAJI_DESC],
     ["ConvertMessageToHiraganaContainer", "ConvertMessageToHiragana", "convert_message_to_hiragana",
         "config_page.others.common_convert_message_hiragana_romaji.desc_1\nconfig_page.others.common_convert_message_hiragana_romaji.desc_2"],
