@@ -18,7 +18,7 @@ const config: StorybookConfig = {
     },
     // The stories say their controls themselves (argTypes), so no prop-type reader runs. It also
     // keeps @joshwooding/vite-plugin-react-docgen-typescript, which only the react-docgen-typescript
-    // option loads, out of the process (osv-scanner.toml).
+    // option loads, out of the process.
     typescript: { reactDocgen: false },
 };
 

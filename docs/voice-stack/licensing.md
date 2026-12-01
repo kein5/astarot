@@ -704,6 +704,14 @@ Development dependencies were added for the component catalog of the UI kit (Sto
 - They add 147 indirect dependencies to `package-lock.json`. 137 of them are MIT. The others are Apache-2.0 (`aria-query`, `doctrine`), BSD-2-Clause (`esprima`, `esutils`), BSD-3-Clause (`source-map` 0.6.1) and BlueOak-1.0.0 (`glob`, `minimatch`, `minipass`, `path-scurry`, `lru-cache`).
 - osv-scanner reports two moderate advisories on the indirect `glob` 13.0.7 and `minimatch` 10.2.6. They are listed in `osv-scanner.toml` with the reason and the day to look at them again.
 
+## glob 14 for the component catalog (2026-12-01)
+
+On 2026-12-01, osv.dev published GHSA-qxr8-q827-836c for `glob` from 13.0.5 up to 14.0.6, which has the fix. The component catalog's indirect `glob` 13.0.7 then failed the check of known vulnerabilities. The packages below are development dependencies of the catalog only, so the release packages and NOTICE do not change.
+
+- `package.json` overrides `glob` to 14.0.6 for `@joshwooding/vite-plugin-react-docgen-typescript` 0.7.0. `@storybook/react-vite` 10.6.7 asks for that plugin, and the plugin asks for `glob` ^13, which has no release with the fix. glob 14.0.6 came out on 2026-11-12, so it was public for 19 days on 2026-12-01 ([development guide](../development.md)); 14.0.7 came out on 2026-11-29.
+- With it, `minimatch` 10.2.6 becomes 11.0.9 (2026-11-16), `path-scurry` 2.0.2 becomes 3.0.0 (2026-10-27), and minimatch 11 adds `@isaacs/nonrecursive-glob-match` 1.1.0 (2026-11-05). All four are BlueOak-1.0.0, the same as the glob, minimatch and path-scurry they replace.
+- The two exceptions of the section above are removed from `osv-scanner.toml`: glob 14.0.6 and minimatch 11.0.9 have both fixes. osv.dev has also narrowed GHSA-3g3m-2fjr-6pw4 since 2026-11-25 (its record was last changed on 2026-11-30), and it no longer covers glob 13.0.7.
+
 ## libpipewire in the AppImage (2026-11-25, #1205)
 
 The AppImage now carries `libpipewire-0.3.so.0`, the PipeWire client library, so that it starts on a system without PipeWire. The launcher uses this copy only when the host has no libpipewire of its own ([AppImage notes](appimage.md#run)). No other package format changes.
@@ -1465,6 +1473,14 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - npmの開発の依存：`storybook` 10.6.7と`@storybook/react-vite` 10.6.7（どちらもMIT）。10.6.7は、2026-11-25の時点で公開から14日たった最新の版（[開発の手引き](../development.md)）。10.6.8は2026-11-20に出た。
 - `package-lock.json`に間接の依存が147増えた。137はMITで、ほかはApache-2.0（`aria-query`、`doctrine`）、BSD-2-Clause（`esprima`、`esutils`）、BSD-3-Clause（`source-map` 0.6.1）、BlueOak-1.0.0（`glob`、`minimatch`、`minipass`、`path-scurry`、`lru-cache`）。
 - 間接の依存の`glob` 13.0.7と`minimatch` 10.2.6に、osv-scannerが中程度の勧告を2件出す。`osv-scanner.toml`に、例外として理由と見直す日を書いた。
+
+## 部品のカタログのglob 14（2026-12-01）
+
+2026-12-01に、osv.devが`glob`の13.0.5から14.0.6の前までにGHSA-qxr8-q827-836cを公開した（14.0.6で直っている）。これで、部品のカタログの間接の依存の`glob` 13.0.7が、既知の脆弱性の検査で落ちるようになった。下の依存はどれもカタログの開発の依存だけなので、配布物とNOTICEは変わらない。
+
+- `package.json`の`overrides`で、`@joshwooding/vite-plugin-react-docgen-typescript` 0.7.0の`glob`を14.0.6にした。このプラグインは`@storybook/react-vite` 10.6.7が求めるもので、プラグインは`glob` ^13を求める。glob 13には直った版がない。glob 14.0.6は2026-11-12に出ていて、2026-12-01の時点で公開から19日たっている（[開発の手引き](../development.md)）。14.0.7は2026-11-29に出た。
+- これにともない、`minimatch`が10.2.6から11.0.9（2026-11-16）に、`path-scurry`が2.0.2から3.0.0（2026-10-27）に変わり、minimatch 11の依存の`@isaacs/nonrecursive-glob-match` 1.1.0（2026-11-05）が増えた。4つともBlueOak-1.0.0で、置き換える前のglob、minimatch、path-scurryと同じ。
+- 上の節の例外2件を`osv-scanner.toml`から外した。glob 14.0.6とminimatch 11.0.9は、どちらも直っている。なお、osv.devはGHSA-3g3m-2fjr-6pw4の範囲を2026-11-25より後に狭めていて（記録の最後の更新は2026-11-30）、glob 13.0.7はもう対象でない。
 
 ## AppImageのlibpipewire（2026-11-25、#1205）
 
