@@ -148,13 +148,15 @@ test("a saved phrase's slot asks the sender, and says whether something went out
 // starts a conversation: there is no such action.
 test("Talk AI's actions run the session's handlers, and only those", () => {
     const ran: string[] = [];
-    const talkAi = { talk_ai_stop: () => ran.push("stop"), talk_ai_interrupt: () => ran.push("interrupt"), talk_ai_end_turn: () => ran.push("end") };
+    const talkAi = { talk_ai_stop: () => ran.push("stop"), talk_ai_interrupt: () => ran.push("interrupt"), talk_ai_end_turn: () => ran.push("end"),
+        talk_ai_resume: () => ran.push("resume") };
     const toggles = { switches: { transcription_send: { toggle: () => ran.push("mic") }, translation: { toggle: () => ran.push("translation") } }, talkAi };
     for (const action of TALK_AI_ACTIONS) assert.equal(runAction(action, toggles), true, action);
-    assert.deepEqual(ran, ["stop", "interrupt", "end"]);
+    // #1565: Resume asks a proxy session that holds back to listen again.
+    assert.deepEqual(ran, ["stop", "interrupt", "end", "resume"]);
     assert.equal(runAction("talk_ai_stop", {}), false, "no handler");
     assert.equal(runAction("talk_ai_start", toggles), false);
-    assert.deepEqual(ran, ["stop", "interrupt", "end"]);
+    assert.deepEqual(ran, ["stop", "interrupt", "end", "resume"]);
 });
 
 // #1521: the panel and the tray menu press the top bar's Stop speech, Mute and Unmute through the

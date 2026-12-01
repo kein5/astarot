@@ -241,7 +241,7 @@ export const loadBridgeRoutes = async (
     // The proxy conversation (#1564): the real hook, which writes the session's status the start answers with.
     const talkAiProxy = await loadModule<typeof import("../talk_ai/useTalkAiProxy.ts")>(new URL("../talk_ai/useTalkAiProxy.ts", import.meta.url), localRuntime, {
         "../common/ipcClient.ts": { sendCommand: send },
-        "./useTalkAiSession.ts": talkAi, "./talkView.ts": talkViewShapes, "./talkAiProxy.ts": talkAiProxyShapes,
+        "./useTalkAiSession.ts": talkAi, "./talkView.ts": talkViewShapes, "./talkAiProxy.ts": talkAiProxyShapes, "./talkAiActions.ts": talkAiActionSlots,
     });
     // The parts of every window that take the core's answers on their own (#1326): the real
     // modules, whose notices the test reads with the others.
