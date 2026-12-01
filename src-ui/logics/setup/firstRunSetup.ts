@@ -63,15 +63,17 @@ export const recommendedAsr = (catalog: SetupCatalog, language: unknown): SetupE
 
 export const vadEntry = (catalog: SetupCatalog): SetupEntry | null => (catalog?.models ?? []).find(entry => entry.target === "vad") ?? null;
 
-// Whether a recognition model tells the language it hears (the catalog's flag, #1242).
-export const detectsLanguage = (entry: SetupEntry | null | undefined): boolean => entry?.speech?.detects === true;
+// A recognition model that tells the language it hears (the catalog's flag, #1242): a speech.cpp
+// row, with the languages it takes.
+export type DetectingEntry = SetupEntry & { speech: NonNullable<SetupEntry["speech"]> };
+export const detectsLanguage = (entry: SetupEntry | null | undefined): entry is DetectingEntry => entry?.speech?.detects === true;
 
 // The recognizer offered where a model has to tell the language (#1242): of those that tell it, the
 // one speech.cpp recommends for the most languages, the file it fetches first.
-export const detectingRecognizer = (catalog: SetupCatalog): SetupEntry | null => {
+export const detectingRecognizer = (catalog: SetupCatalog): DetectingEntry | null => {
     const reach = (entry: SetupEntry) => entry.profile?.recommended_for?.length ?? 0;
-    const rows = (catalog?.models ?? []).filter(entry => entry.target === "asr" && detectsLanguage(entry) && entry.speech?.default !== false && reach(entry) > 0);
-    return rows.reduce<SetupEntry | null>((best, entry) => !best || reach(entry) > reach(best) ? entry : best, null);
+    const rows = (catalog?.models ?? []).filter(detectsLanguage).filter(entry => entry.target === "asr" && entry.speech.default !== false && reach(entry) > 0);
+    return rows.reduce<DetectingEntry | null>((best, entry) => !best || reach(entry) > reach(best) ? entry : best, null);
 };
 
 // Listening's model when the one for one's own voice cannot tell the language (decided on

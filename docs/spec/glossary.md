@@ -25,6 +25,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Chat reading | The OCR feature that reads the VRChat chatbox from the screen | `ocr_capture` |
 | Realtime speech recognition | Speech recognition that shows captions while you are still speaking. The main switch uses it on Linux, and on Windows when the bundled server is chosen | `realtime_asr`, `/run/realtime_caption` |
 | Caption overlay | The display that shows the conversation in your VR view (single line, multiple lines) | `overlay_small_log`, `overlay_large_log` |
+| First-run setup | The dialog that prepares the models of the features chosen, with one consent for their downloads (#557). It opens by itself once on a new install and from "Open First-run setup" on the first screen. The UI and the user guide call it by this name in English (#1606, decided on 2026-11-30) | `first_run_setup`, `FirstRunSetupController` |
 | Mic input, Listening | What is captioned: your voice from the microphone, and the sound you hear. The main switches use these names, and so do the settings of each source (#1519) | `transcription_send`, `transcription_receive` |
 | Microphone, Speaker | The devices: chosen on the Device page, and for the realtime captions on the speech recognition page (#1519) | `mic_*`, `speaker_*` |
 | VR UI | The wrist launcher and windows you operate inside VR | `vr_panel` |
@@ -61,6 +62,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | チャット読み取り | VRChatのチャットボックスを画面から読み取るOCRの機能 | `ocr_capture` |
 | リアルタイム音声認識 | 話している途中から字幕を出す音声認識。Linuxと、同梱サーバーを選んだWindowsのメインスイッチが使う | `realtime_asr`、`/run/realtime_caption` |
 | 字幕オーバーレイ | VRの視界に会話を出す表示（一行・複数行） | `overlay_small_log`、`overlay_large_log` |
+| 初期設定 | 選んだ機能のモデルを、ダウンロードへの1回の同意で準備するダイアログ（#557）。新しく入れたときに1回だけ自分で開き、そのあとは最初の画面の「初期設定を開く」から開く。英語の画面とマニュアルでは「First-run setup」と呼ぶ（#1606、2026-11-30の決定） | `first_run_setup`、`FirstRunSetupController` |
 | マイク入力、聞き取り | 字幕にするもの。マイクからの自分の声と、聞こえている音。メイン画面のスイッチの名前で、入力ごとの設定もこの名前で呼ぶ（#1519） | `transcription_send`、`transcription_receive` |
 | マイク、スピーカー | 機器。「デバイス」のページと、音声認識のページのリアルタイム字幕で選ぶ（#1519） | `mic_*`、`speaker_*` |
 | VR UI | VRの中で操作する手首のランチャーとウィンドウ | `vr_panel` |

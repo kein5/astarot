@@ -200,15 +200,9 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
                         {name === "japanese" && <HintCheck className={styles.checkLabel} label={t("speech_servers.low_latency")}
                             description={t("speech_servers.low_latency_help")} boxClassName={styles.fieldCheck}
                             checked={!!row.low_latency} disabled={locked} onChange={event => field(name, "low_latency", event.target.checked)} />}
-                        {/* The server's buttons sit in the control column, under its fields (#473). The speech
-                            recognition servers have none: the main switches start and stop them (#1396, decided on
-                            2026-11-28), and a server that hangs is started again by turning its switch off and on. */}
-                        {!recognizes && <div className={`${styles.actions} ${styles.control_column}`}><Button tone="primary" disabled={dirty || saving || busy ||
-                            !row.model.trim() || owner?.error_code === "speech_server_cleanup_unconfirmed"}
-                            onClick={() => send("/run/start_speech_server", { profile: name, generation: owner?.generation })}>{t("speech_servers.start")}</Button>
-                        {/* Nothing to stop while the server is stopped (#473). A start still on its way can be stopped. */}
-                        <Button tone="quiet" disabled={!pending[name] && (!owner || ["stopped", "stopping"].includes(owner.state))}
-                            onClick={() => send("/run/stop_speech_server", { profile: name })}>{t("speech_servers.stop")}</Button></div>}
+                        {/* No server has a start or a stop here (#1396, decided on 2026-11-28; TTS #1398 ★2):
+                            the main switches start and stop them, and a TTS model's sample starts its server
+                            (VoiceAudition). A server that hangs is started again by turning its switch off and on. */}
                         {/* One readout for each server of the row, each with its own state and, under it, its
                             own failure (#1396). */}
                         {servers.map(server => {

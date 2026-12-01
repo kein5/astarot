@@ -26,7 +26,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_audio_routing::identity::Device;
 
 /// `_AUDIO_QUEUE_MAXSIZE`.
@@ -35,6 +35,9 @@ const AUDIO_QUEUE: usize = 20;
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a stop waits for an engine request in flight (`TRANSCRIPT_STOP_JOIN_TIMEOUT`).
 pub const STOP_WAIT: Duration = Duration::from_secs(15);
+/// How far back the level a recorder reports reaches (#1622): the screens read it every 500 ms
+/// while Mic input runs, as they read realtime captions' (`realtime::session`).
+const LEVEL_WINDOW: Duration = Duration::from_millis(500);
 
 /// The settings a recorder starts with (`_create_recorder`, `_create_transcriber`).
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +103,9 @@ struct Shared {
     asking: Mutex<bool>,
     answered: Condvar,
     on_event: Arc<dyn Fn(Event) + Send + Sync>,
+    /// The rms of each piece of audio heard in the last [`LEVEL_WINDOW`], with when it came
+    /// (#1622).
+    recent: Mutex<VecDeque<(Instant, u32)>>,
 }
 
 #[derive(Default)]
@@ -122,6 +128,20 @@ impl Shared {
 
     fn running(&self) -> bool {
         !self.stop.load(Ordering::SeqCst)
+    }
+
+    fn heard(&self, level: u32) {
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        recent.push_back((now, level));
+        while recent.front().is_some_and(|(heard, _)| now.duration_since(*heard) > LEVEL_WINDOW) {
+            recent.pop_front();
+        }
+    }
+
+    fn level(&self) -> u32 {
+        let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        recent.iter().filter(|(heard, _)| heard.elapsed() <= LEVEL_WINDOW).map(|(_, level)| *level).max().unwrap_or(0)
     }
 }
 
@@ -163,6 +183,7 @@ impl Recorder {
             asking: Mutex::new(false),
             answered: Condvar::new(),
             on_event,
+            recent: Mutex::new(VecDeque::new()),
         });
         let mut opened = None;
         for candidate in candidates {
@@ -247,6 +268,13 @@ impl Recorder {
     pub fn settled(&self) -> bool {
         !*self.shared.asking.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// How loud the device is (#1622): the rms of the loudest piece of audio heard in the last
+    /// half second, on the volume meter's scale; 0 when none came in that time. Mute sync does not
+    /// lower it: the device is heard while what it hears is held back.
+    pub fn level(&self) -> u32 {
+        self.shared.level()
+    }
 }
 
 /// An engine request in flight, for a stop to wait on; ends when dropped, by return or by panic.
@@ -291,6 +319,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        shared.heard(pcm::rms(&samples));
         if shared.paused.load(Ordering::SeqCst) {
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();

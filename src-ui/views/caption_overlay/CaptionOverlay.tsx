@@ -33,7 +33,9 @@ export const CaptionOverlay = ({ bridge = captionOverlayBridge, now = Date.now }
         if (isCaptionSnapshot(next)) setSnapshot(next);
         else console.warn("Caption overlay got captions it cannot read");
     }, error => console.warn("Caption overlay could not read its captions", error));
-    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); }, onError: () => {} });
+    // Without the listener the overlay never reads its captions; the console says so (#1645 ★2).
+    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); },
+        onError: error => console.warn("Caption overlay could not listen for changes to its captions", error) });
 
     useLayoutEffect(() => {
         if (!snapshot) return;

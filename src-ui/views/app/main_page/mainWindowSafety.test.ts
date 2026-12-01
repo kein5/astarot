@@ -103,6 +103,8 @@ const translate = (t: (key: string, options?: { page?: string }) => string) => u
 
 // The caption sessions the switches read their status from (#1314): none by default.
 const realtimeState: Record<string, unknown> = {};
+// How loud the recorder hears each source while it recognises in place of the captions (#1622).
+const recorderLevel: Record<string, unknown> = {};
 // What a switch says while it waits for its server (#1393), with a t that answers the key: the
 // first stage and the usual time, and every line the wait may show.
 const firstWait = "main_page.server_wait.launching\nmain_page.server_wait.usual";
@@ -124,7 +126,7 @@ const loadSwitches = async (b: BridgeStore, voice: { send?: (endpoint: string, d
     const switches = await loadModule<SwitchModule>(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx", import.meta.url), b.runtime, {
         "@store": b.stores,
         "@logics_common": { useIsBackendReady: b.stores.useStore_IsBackendReady },
-        "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtimeState,
+        "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtimeState, recorderLevel,
             cancelStart: (source: string) => cancelledStarts.push(source) }) },
         "../../../../../logics/transcription/realtimeCaptionState": captionState,
         "../../../../../logics/voice/useVoiceControls.ts": voiceControls.controls,
@@ -587,6 +589,39 @@ test("Mic input shows how loud the microphone is while its captions listen", asy
     delete realtimeState.mic;
     const css = readFileSync(new URL("./sidebar_section/main_function_switch/MainFunctionSwitch.css.ts", import.meta.url), "utf8");
     assert.match(styleOf(css, "switch_level_fill"), /"\(prefers-reduced-motion: reduce\)": \{ transition: "none" \}/);
+});
+
+// #1622: Mic input on the recorder, in place of realtime captions (Windows with a cloud engine), says
+// that it hears the microphone and shows the meter as it does while its captions listen. The words
+// and the meter come with the recorder's level, and only while the switch is on.
+test("Mic input on the recorder says that it hears the microphone, with its meter", async () => {
+    const b = await loadBridgeStore();
+    b.stores.sessionRegistry.backend_subprocess = runningChild();
+    b.runtime.store.set(b.stores.Atom_IsBackendReady, { data: true, state: "ok" });
+    const s = await loadSwitches(b, { status: { tts_generation: 1 }, directState: {}, send() {} });
+    const row = (id: string) => (b.runtime.render(s.MainFunctionSwitch).props.children as TreeNode[]).find(node => node.props.switch_id === id) as TreeNode;
+    const shown = (id: string) => ({ status: row(id).props.statusText, level: row(id).props.level });
+    recorderLevel.mic = 1000;
+    recorderLevel.speaker = 1000;
+    assert.deepEqual(shown("transcription_send"), { status: null, level: null }, "not while the switch is off");
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_send.atomInstance, { data: true, state: "ok" });
+    b.runtime.store.set(b.stores.SWITCH_STATES.transcription_receive.atomInstance, { data: true, state: "ok" });
+    assert.deepEqual(shown("transcription_send"), { status: "realtime.state_hearing", level: 0.5 });
+    assert.deepEqual(shown("transcription_receive"), { status: null, level: undefined }, "Listening says neither");
+    recorderLevel.mic = 0;
+    assert.deepEqual(shown("transcription_send"), { status: "realtime.state_hearing", level: 0 }, "a quiet microphone is still heard");
+    // A recorder that does not recognise the microphone, as while it starts or stops.
+    recorderLevel.mic = null;
+    assert.deepEqual(shown("transcription_send"), { status: null, level: null });
+    // Realtime captions, when they run, say how they listen whatever the recorder last said.
+    recorderLevel.mic = 1000;
+    realtimeState.mic = { generation: 1, state: "starting" };
+    assert.deepEqual(shown("transcription_send"), { status: "realtime.state_starting", level: null });
+    realtimeState.mic = { generation: 1, state: "ready", level: 2000 };
+    assert.deepEqual(shown("transcription_send"), { status: "realtime.state_hearing", level: 1 });
+    delete realtimeState.mic;
+    delete recorderLevel.mic;
+    delete recorderLevel.speaker;
 });
 
 // #1366: the state line was drawn and not read. It sat among the row's words, which are aria-hidden

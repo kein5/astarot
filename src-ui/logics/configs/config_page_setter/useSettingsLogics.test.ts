@@ -381,7 +381,7 @@ test("only the VR settings have functions of their own", async () => {
 // --- The translation weights' list (weight_download_status) ----------------------------------
 
 const WEIGHTS = "CTranslate2WeightTypeStatus";
-const weightsOf = (s: SettingsList) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, `Atom_${WEIGHTS}`)).data;
+const weightsOf = (s: SettingsList) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, `Atom_${WEIGHTS}`)).data;
 const weights = async () => {
     const s = await loadSettingsList();
     const send = (name: string, ...args: unknown[]) => {

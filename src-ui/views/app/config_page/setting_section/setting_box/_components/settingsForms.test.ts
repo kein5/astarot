@@ -289,10 +289,13 @@ test("a text field that saves by itself saves on leaving, reverts on Escape and 
     assert.equal(problem.props.text, props.error);
     assert.equal(entry.props["aria-invalid"], true);
     assert.equal(entry.props["aria-describedby"], `help ${problem.props.id}`);
-    // While a save waits, leaving the field saves nothing more.
+    // While a save waits, leaving the field saves nothing more, and Escape puts nothing back: the
+    // save goes on and its answer is still said (#1676).
     props.state = "pending";
     entryOf(runtime.render(EntryWithSaveButton, props)).props.onBlur();
     assert.equal(saves, 1);
+    entryOf(runtime.render(EntryWithSaveButton, props)).props.onKeyDown(key("Escape"));
+    assert.equal(reverts, 1, "while a save waits, Escape puts nothing back");
     // A field with its own leave function gets the blur, which says where focus goes (a field of a pair).
     const left: unknown[] = [], blur = { relatedTarget: "the other field" };
     props.state = "ok"; props.leaveFunction = event => { left.push(event); };
@@ -320,6 +323,11 @@ test("an API key field that saves by itself leaves, reverts and says its problem
     assert.deepEqual([saves, leaves], [0, 1], "leaving goes through the leave function, not the Enter one");
     entry.props.onKeyDown(key("Escape"));
     assert.equal(reverts, 1);
+    // #1676: while a save waits (of the key, or of the pair it is in), Escape puts nothing back.
+    props.state = "pending";
+    entryOf(runtime.render(AuthKey, props)).props.onKeyDown(key("Escape"));
+    assert.equal(reverts, 1, "while a save waits, Escape puts nothing back");
+    props.state = "ok";
     props.error = "The key was not accepted.";
     const drawn = runtime.render(AuthKey, props);
     entry = entryOf(drawn);
@@ -360,6 +368,12 @@ test("a color field that saves by itself saves on leaving and on closing the pic
     assert.deepEqual(saves, ["first"], "leaving the field saves");
     entryOf(tree).props.onKeyDown(key("Escape"));
     assert.equal(reverts, 1, "Escape in the field puts the saved color back");
+    // #1676: while a save waits, Escape puts nothing back.
+    props.state = "pending";
+    entryOf(runtime.render(ColorEntryWithSaveButton, props)).props.onKeyDown(key("Escape"));
+    assert.equal(reverts, 1, "while a save waits, Escape puts nothing back");
+    props.state = "ok";
+    tree = runtime.render(ColorEntryWithSaveButton, props);
     // Open the picker, choose a color (the page's save now reads it), and close the picker.
     popoverOf(tree).props.onOpenChange(true);
     tree = runtime.render(ColorEntryWithSaveButton, props);

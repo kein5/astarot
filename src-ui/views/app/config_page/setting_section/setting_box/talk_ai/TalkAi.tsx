@@ -240,8 +240,8 @@ const checkLine = (t: TFunction, item: TalkProvider, view: TalkView) => {
     return problem ? <p role="alert" className={styles.problem} data-check="no_answer">{problem}</p> : null;
 };
 
-const keyState = (key: TalkKey | null): string => key === null ? "common.loading"
-    : !key.configured ? "talk_ai.key.none" : key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
+// Where a kept key is. Both callers ask only for a key the core has.
+const keyState = (key: TalkKey): string => key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
 
 // An API key: OpenAI's, or Gemini Live's (#1504). It is only written: the core never gives it back,
 // so the field starts empty and the line under the label says where a kept one is. It saves by
@@ -299,7 +299,7 @@ const LocalUrlRow = () => {
         setting_id="talk_ai.local_url"
         label={t("talk_ai.local_url.label")}
         desc={t("talk_ai.local_url.desc")}
-        variable={typeof variable === "string" ? variable : ""}
+        variable={variable}
         state={locked ? "pending" : currentTalkAiLocalUrl.state}
         onChangeFunction={onChangeFunction}
         saveFunction={saveFunction}
@@ -323,7 +323,7 @@ const GeminiModelRow = () => {
         setFunction: setTalkAiGeminiModel,
     });
     return <EntryWithSaveButtonContainer setting_id="talk_ai.gemini_model" label={t("talk_ai.gemini_model.label")} desc={t("talk_ai.gemini_model.desc")}
-        variable={typeof variable === "string" ? variable : ""} state={locked ? "pending" : currentTalkAiGeminiModel.state}
+        variable={variable} state={locked ? "pending" : currentTalkAiGeminiModel.state}
         onChangeFunction={onChangeFunction} saveFunction={saveFunction} leaveFunction={leaveFunction} onRevert={revert} error={error}
         remove_border_bottom={true} />;
 };
@@ -353,11 +353,11 @@ const Behavior = () => {
         <SetupSection title={t("talk_ai.behavior.title")} desc={t("talk_ai.behavior.desc")}
             status={t("talk_ai.behavior.status", { voice: voiceName, instructions: t(given ? "talk_ai.instructions.given" : "talk_ai.instructions.none") })}>
             <EntryWithSaveButtonContainer setting_id="talk_ai.voice" label={t("talk_ai.voice.label")} desc={t("talk_ai.voice.desc")}
-                variable={typeof voice.variable === "string" ? voice.variable : ""} state={locked ? "pending" : currentTalkAiVoice.state}
+                variable={voice.variable} state={locked ? "pending" : currentTalkAiVoice.state}
                 onChangeFunction={voice.onChangeFunction} saveFunction={voice.saveFunction} leaveFunction={voice.leaveFunction}
                 onRevert={voice.revert} error={voice.error} />
             <EntryWithSaveButtonContainer setting_id="talk_ai.instructions" label={t("talk_ai.instructions.label")} desc={t("talk_ai.instructions.desc")}
-                variable={typeof instructions.variable === "string" ? instructions.variable : ""} state={locked ? "pending" : currentTalkAiInstructions.state}
+                variable={instructions.variable} state={locked ? "pending" : currentTalkAiInstructions.state}
                 onChangeFunction={instructions.onChangeFunction} saveFunction={instructions.saveFunction} leaveFunction={instructions.leaveFunction}
                 onRevert={instructions.revert} error={instructions.error} remove_border_bottom={true} />
         </SetupSection>
@@ -438,10 +438,10 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
 };
 
 // The screen settings in use, on one line: "Every 1 s · 1024 px · Auto".
-const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: unknown) => t("talk_ai.screen.summary", {
+const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: typeof DETAIL_CHOICES[number]) => t("talk_ai.screen.summary", {
     seconds: seconds(Number(interval)),
     px: Number(edge),
-    detail: t(`talk_ai.screen.detail_short.${DETAIL_CHOICES.find(choice => choice === detail) ?? "auto"}`),
+    detail: t(`talk_ai.screen.detail_short.${detail}`),
 });
 
 // Showing the screen: where it is taken from and the consent of its own, in sight. How often, how

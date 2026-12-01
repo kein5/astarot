@@ -88,8 +88,8 @@ export const ColorEntryWithSaveButton = (props: ColorEntryWithSaveButtonProps) =
                 aria-invalid={error ? true : undefined}
                 onBlur={() => { if (!is_disabled) props.saveFunction(); }}
                 // With the picker open, Escape closes it (and keeps the chosen color); otherwise it
-                // puts the saved color back.
-                onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape" && !is_open) props.onRevert?.(); }}
+                // puts the saved color back, except while a save waits (#1676).
+                onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape" && !is_open && !is_disabled) props.onRevert?.(); }}
             />
             {/* The picker is the kit's Popover (D-25, decided on 2026-11-25), opened by the swatch.
                 It opens under the swatch, or over it where there is no room below, its right edge on the
