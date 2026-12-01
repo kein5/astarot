@@ -43,8 +43,8 @@ With the bundled server, microphone captions and game audio captions can use dif
    ![The "ASR + VAD" section of "Models and servers" in Settings → Speech recognition (ASR)](/screenshots/en/asr-models.webp)
 
 2. Under "Realtime captions" in "More settings" on the same page, choose which sound to turn into text. Your choice is saved at once.
-   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it follows the system's default input.
-   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too.
+   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it is "Same as the Device page": the microphone chosen under "Device", which the cloud engines record too. Another choice here overrides it for the captions only.
+   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too. At first it is "Same as the Device page" too, the speaker chosen under "Device".
 
    ![Settings → Speech recognition (ASR)](/screenshots/en/transcription.webp)
 

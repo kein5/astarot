@@ -1,6 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "../../../theme/vars.css.ts";
-import { colourTransition, focusRing } from "../../../kit/shared.css.ts";
+import { colourTransition, focusRing } from "astarot-segal/styles";
 
 export const is_small = style({});
 export const is_active = style({});

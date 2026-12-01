@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
 import { PRESETS } from "../../logics/theme/themes.ts";
-import { Select, SelectOption, TextField } from "../kit/index.ts";
+import { Select, SelectOption, TextField } from "astarot-segal";
 import { Example } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

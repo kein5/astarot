@@ -1,6 +1,6 @@
 import type { StorybookConfig } from "@storybook/react-vite";
 
-// The catalog of the shared UI kit (src-ui/views/kit/), for development only. `npm run dev:catalog`
+// The catalog of Segal, the shared UI kit (packages/segal), for development only. `npm run dev:catalog`
 // serves it and `npm run build:catalog` writes it to build/storybook/. The app's build lists its
 // own pages (vite.config.js), so nothing here reaches dist/ or the release packages.
 //
@@ -18,7 +18,7 @@ const config: StorybookConfig = {
     },
     // The stories say their controls themselves (argTypes), so no prop-type reader runs. It also
     // keeps @joshwooding/vite-plugin-react-docgen-typescript, which only the react-docgen-typescript
-    // option loads, out of the process (osv-scanner.toml).
+    // option loads, out of the process.
     typescript: { reactDocgen: false },
 };
 

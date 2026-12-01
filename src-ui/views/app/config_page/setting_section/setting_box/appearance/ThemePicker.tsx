@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useAppearance } from "@logics_configs";
-import { ChoiceCard } from "../../../../../kit/index.ts";
+import { ChoiceCard } from "astarot-segal";
 import { FormRow } from "../_components/form_row/FormRow";
 import { ColorEntryWithSaveButton } from "../_components/color_entry_with_save_button/ColorEntryWithSaveButton";
 import {

@@ -1,6 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "../../../../../../theme/vars.css.ts";
-import { loader as spinner, tooltipContent } from "../../../../../../common_css/mixins.ts";
+import { tooltipContent } from "astarot-segal/styles";
+import { loader as spinner } from "../../../../../../common_css/mixins.ts";
 
 export const is_clicked = style({});
 export const is_pending = style({});

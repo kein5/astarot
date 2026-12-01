@@ -175,12 +175,12 @@ export function loaded(exports: Record<string, unknown>): unknown {
     return exports;
 }
 
-// The kit's parts (views/kit) as a screen draws them, unless the test hands in its own. The kit's
-// looks are vanilla-extract recipes, which only the app's build can make, so each stand-in draws
-// the element the part draws, with the part's data-slot and defaults, and keeps the look it was
-// asked for as data attributes (data-tone, data-size): a test reads which look a control asked
-// for, and the class a screen added for its place, as it reads every other class (hookHarness.test.ts
-// holds the stand-ins to the kit's defaults).
+// The kit's parts (Segal, packages/segal, imported as astarot-segal) as a screen draws them, unless
+// the test hands in its own. The kit's looks are vanilla-extract recipes, which only the app's
+// build can make, so each stand-in draws the element the part draws, with the part's data-slot and
+// defaults, and keeps the look it was asked for as data attributes (data-tone, data-size): a test
+// reads which look a control asked for, and the class a screen added for its place, as it reads
+// every other class (hookHarness.test.ts holds the stand-ins to the kit's defaults).
 export const kitStandIns = {
     Button: ({ tone = "plain", size = "regular", type = "button", ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type, "data-slot": "button", "data-tone": tone, "data-size": size, ...rest }),
@@ -261,6 +261,10 @@ export const kitStandIns = {
     // its props, read by a test from the element the screen draws.
     Combobox: ({ busy = false, disabled = false, ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type: "button", role: "combobox", "data-slot": "combobox-trigger", busy, disabled, ...rest }),
+    // The kit's tooltip around a control: an element named "tooltip" that keeps its words (title),
+    // its side and the control it wraps, so a test reads what the bubble says without a page to
+    // draw it on.
+    Tooltip: "tooltip",
     // The kit's dialog is a <dialog> named data-slot="dialog-content"; open and onOpenChange are the
     // owner's, read by a test from the element the screen draws, and do not reach the <dialog>.
     Dialog: ({ open: _open, onOpenChange: _onOpenChange, ...rest }: Record<string, unknown>) =>
@@ -473,10 +477,6 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         if (name.endsWith(".svg?react")) return () => null;
         if (/^\.\.?\//.test(name) && named(name, "ipcClient")) return ipcClientOf(name, dependencies);
         if (name in dependencies) return dependencies[name];
-        // The common tooltip around a control, unless the test hands in its own: an element named
-        // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
-        // what the bubble says without a page to draw it on.
-        if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
         // A path shown as text (PathText.tsx, #1535), unless the test hands in its own: an element
         // named "path-text" that keeps its path, so a test reads which path is shown without its parts.
         if (/^(\.\.?\/)+(_components\/)?path_text\/PathText(\.tsx)?$/.test(name)) return { PathText: "path-text" };
@@ -485,8 +485,8 @@ export async function loadModule<M = Record<string, unknown>>(url: URL, runtime:
         // reason, the name, whether it is the one set), so a test reads what the mark says.
         if (/(^|\/)_components\/recommended\/Recommended(\.tsx)?$/.test(name))
             return { RecommendedBadge: "recommended-badge", RecommendedStatus: "recommended-status" };
-        // The kit, by its index (views/kit/index.ts): the stand-ins above.
-        if (/^(\.\.\/)+(views\/)?kit\/index\.ts$/.test(name)) return kitStandIns;
+        // The kit, by its package name (Segal, packages/segal): the stand-ins above.
+        if (name === "astarot-segal") return kitStandIns;
         // While modules move from .js to .ts (ADR-010), a test may still name a dependency
         // with its old extension, or with none, as the importing module once did.
         const base = name.replace(/\.[jt]sx?$/, "");

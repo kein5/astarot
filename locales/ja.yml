@@ -690,7 +690,7 @@ config_page:
         # The rows to the realtime captions' microphone and game audio on the speech recognition page (#1266 ★3).
         realtime_mic_pointer:
             label: "リアルタイム字幕のマイク"
-            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのマイクではなく、「音声認識（ASR）」の「リアルタイム字幕」で選んだマイクを聞きます。"
+            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのマイクの代わりに、「音声認識（ASR）」の「リアルタイム字幕」で選んだマイクを聞きます。ここのマイクを使うには、そちらで「デバイスのページと同じ」を選びます。"
             action: "マイクを変更"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "音声認識が聞くマイク: {{device}}"
@@ -699,7 +699,7 @@ config_page:
             unset: "まだ選んでいません"
         realtime_speaker_pointer:
             label: "リアルタイム字幕の聞き取り"
-            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのスピーカーではなく、「音声認識（ASR）」の「リアルタイム字幕」で選んだ出力先の音を聞きます。"
+            desc: "お使いのPCで動かす音声認識（speech.cpp）は、ここのスピーカーの代わりに、「音声認識（ASR）」の「リアルタイム字幕」で選んだ出力先の音を聞きます。ここのスピーカーを使うには、そちらで「デバイスのページと同じ」を選びます。"
             action: "出力先を変更"
             # What speech recognition on your PC listens to now (#1510).
             in_use: "音声認識が聞く出力先: {{device}}"
@@ -1785,6 +1785,11 @@ realtime:
   save_help: "入力の設定を変えるとその字幕を停止し、サーバーやモデルを変えると両方の字幕を停止します。"
   auto_language: "自動判定（auto）"
   auto_help: "自動判定にはQwen3-ASRのように言語を判定できるモデルが必要です。日本語以外を話すプレイヤーがいるなら、聞き取りにそのようなモデルを使ってください。同梱ASRサーバーでは、「お使いのPCで動かす（speech.cpp）」の「聞き取りのモデル」で選べます。マイク入力のモデルは変わりません。"
+  # The default (#1510): the captions hear what the Device page chose, as the API engines do.
+  follow_devices_mic: "デバイスのページと同じ"
+  follow_devices_speaker: "デバイスのページと同じ"
+  follow_devices_help_mic: "「デバイス」のページで選んだマイクを、APIのエンジンと同じく聞きます。ここで別の入力を選ぶのは、字幕だけそれを上書きするときです。"
+  follow_devices_help_speaker: "「デバイス」のページで選んだスピーカーを、APIのエンジンと同じく聞きます。ここで別の出力先を選ぶのは、字幕だけそれを上書きするときです。"
   follow_default_mic: "システムの既定の入力に従う"
   follow_default_speaker: "システムの既定の出力に従う"
   follow_default_help: "字幕の開始時にシステムの既定を読み取り、停止するまでそのデバイスを使います。ASTAROTの仮想デバイスと、既定のマイクになっている仮想ケーブルは対象にしません。"
@@ -1870,6 +1875,8 @@ realtime_toggle:
   generic: "リアルタイム認識を開始できないか、停止しました（{{reason}}）。設定 → 音声認識（ASR） → リアルタイム字幕を確認してください。"
   realtime_endpoint_required: "入力が選ばれていません。設定 → 音声認識（ASR） → リアルタイム字幕でデバイスかシステムの既定を選び、もう一度オンにしてください。"
   realtime_default_endpoint_missing: "システムの既定のデバイスが見つかりません。デバイスを接続するか、設定 → 音声認識（ASR） → リアルタイム字幕でデバイスを選んでから、もう一度オンにしてください。"
+  # #1510: the captions follow the Device page, whose device they could not find among their inputs.
+  realtime_device_missing: "設定 → デバイスで選んだデバイスが、リアルタイム字幕で使える入力の中にありません。そこで選び直すか、設定 → 音声認識（ASR） → リアルタイム字幕でほかの入力を選んでから、もう一度オンにしてください。"
   realtime_default_endpoint_feedback: "システムの既定が仮想デバイスのため、ASTAROT自身の音声を拾ってしまいます。設定 → 音声認識（ASR） → リアルタイム字幕で実際のデバイスを選ぶか、システムの既定を変えてから、もう一度オンにしてください。"
   asr_capture_stream_create_failed: "マイクを開けませんでした。ほかのアプリが占有していないか確かめてください。Windowsでは設定の「プライバシーとセキュリティ」→「マイク」で、ASTAROTが許可されているかも確かめてください。Windowsの許可の確認に答えなかったときは、拒否の扱いになります。"
   asr_capture_start_timeout: "マイクから音が届きません。Windowsが許可を確認していたら、許可してからもう一度開始してください。確認が出ていなければ、デバイスの接続と、設定の「プライバシーとセキュリティ」→「マイク」を確かめてください。"

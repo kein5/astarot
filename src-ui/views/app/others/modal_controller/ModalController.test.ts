@@ -20,7 +20,7 @@ async function fixture(context: TestContext, kit: Record<string, unknown> = kitS
                 updateOpenedQuickSetting: (value: string) => { changes.push([value, modal.open]); opened = value; } }),
         },
         "@setting_box": { Updater: "update-settings" },
-        "../../../kit/index.ts": kit,
+        "astarot-segal": kit,
     });
     const modal = { open: false, opens: 0, showModal() { this.open = true; this.opens++; },
         close() { this.open = false; } };

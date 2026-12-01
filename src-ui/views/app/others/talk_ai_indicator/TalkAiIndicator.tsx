@@ -5,7 +5,7 @@ import { isActive } from "../../../../logics/talk_ai/talkAi.ts";
 import { partnerName } from "../../../../logics/talk_ai/talkView.ts";
 import { isSettingsWindow } from "../../../../logics/common/settingsWindow.ts";
 import { useOpenSettings } from "../../../../logics/common/useOpenSettings.ts";
-import { Badge, Button } from "../../../kit/index.ts";
+import { Badge, Button } from "astarot-segal";
 import * as styles from "./TalkAiIndicator.css.ts";
 
 // What Talk AI is sending, above the main page and the settings alike, for as long as a

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
 import RefreshSvg from "@images/refresh.svg?react";
-import { Button, type ButtonProps } from "../kit/index.ts";
+import { Button, type ButtonProps } from "astarot-segal";
 import { Example, T } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

@@ -10,7 +10,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { PathText } from "../_components/path_text/PathText.tsx";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
 import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 
 const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;

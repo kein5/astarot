@@ -7,7 +7,7 @@ import { TelemetryContents } from "../config_page/setting_section/setting_box/_c
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
 import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as noticeStyles from "./TelemetryNoticeController.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // Usage events are sent unless the user turns them off, but never before the user has
 // been told. This asks: why, what is sent, what is not, the event itself as this PC would

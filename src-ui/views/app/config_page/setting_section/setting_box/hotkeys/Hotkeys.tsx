@@ -9,7 +9,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { SectionLabelComponent } from "../_components";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { HintDescriptions } from "../_components/hint/Hint";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { handOverQuickChat, isSettingsWindow, showingHotkeysPage } from "../../../../../../logics/common/settingsWindow.ts";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";

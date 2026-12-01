@@ -10,7 +10,7 @@ import { translationCatalogIds } from "../../../../../../../logics/main/setupNee
 import { ModelDownloads } from "../../advanced_settings/ModelDownloads";
 import type { TranslationDevice } from "../../../../../../../logics/voice/modelHardwareWarning";
 import { CustomModelLink } from "../custom_model_link/CustomModelLink";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // The review of a translation model (#1015). Native modal scope, initial focus on Back and the
 // shared catalog form styles.

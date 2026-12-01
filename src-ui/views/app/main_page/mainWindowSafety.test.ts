@@ -917,7 +917,7 @@ test("D-19: the row keeps its gap, the switch keeps its size, and the icon rail'
     // Long words or a state line cannot narrow the switch.
     assert.match(styleOf(css, "switch_slot"), /flex: "none",/);
     // A greyed-out switch is drawn half as strong by the kit, its ring too: the slot draws the kit's ring at full strength.
-    assert.match(css, /import \{ focusRing \} from "\.\.\/\.\.\/\.\.\/\.\.\/kit\/shared\.css\.ts";/);
+    assert.match(css, /import \{ focusRing \} from "astarot-segal\/styles";/);
     assert.match(styleOf(css, "switch_slot"), /'&:has\(> \[data-slot="switch"\]\[data-disabled\]:focus-visible\)': focusRing,/);
     assert.match(styleOf(css, "switch_container"),
         /\[`&\.\$\{is_compact_mode\}:has\(\[data-slot="switch"\]:focus-visible\)`\]: \{ outline: `\.2rem solid \$\{vars\.primary_200_color\}`, outlineOffset: "-\.3rem" \}/);

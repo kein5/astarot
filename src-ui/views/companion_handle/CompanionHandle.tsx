@@ -7,7 +7,7 @@ import {
     indexAt, isEdge, keptTurns, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, TURN_ENDS, turnOf,
     type Edge, type Placement, type Point, type TurnEnd,
 } from "../../logics/companion/hexagram.ts";
-import { MOTION_FAST, prefersReducedMotion } from "../kit/motion.ts";
+import { MOTION_FAST, prefersReducedMotion } from "astarot-segal";
 import MicSvg from "@images/mic.svg?react";
 import TranslationSvg from "@images/translation.svg?react";
 import TtsSpeakerSvg from "@images/tts_speaker.svg?react";

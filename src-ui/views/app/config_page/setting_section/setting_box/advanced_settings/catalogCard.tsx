@@ -16,7 +16,7 @@ import { PathText } from "../_components/path_text/PathText.tsx";
 import { CatalogFacts, CatalogState } from "./catalogLayout";
 import type { CatalogLayout } from "./catalogLayout";
 import { Button, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress }
-    from "../../../../../kit/index.ts";
+    from "astarot-segal";
 
 // What the model catalogs' pages share (#1332): the model downloads' (ModelDownloads.tsx) and chat
 // reading's (OcrModels.tsx). A card, its facts and the progress of its download are laid out the same
