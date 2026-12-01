@@ -502,9 +502,11 @@ const HOTKEY_ACTIONS: [&str; 9] = [
 ];
 
 /// Talk AI's hotkeys (#1501, decided on 2026-11-29 in PR #1497 ★2): ending the conversation,
-/// stopping the answer and ending the user's turn on a server that waits for it. None is bound by
-/// default, and none starts a conversation: a start always asks for consent first (ADR-018).
-pub const TALK_AI_HOTKEYS: [&str; 3] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"];
+/// stopping the answer and ending the user's turn on a server that waits for it, and resuming a
+/// proxy session that holds back or that its limit paused (#1565, decided in PR #1644 ★1 (b)).
+/// None is bound by default, and none starts a conversation: a start always asks for consent
+/// first (ADR-018).
+pub const TALK_AI_HOTKEYS: [&str; 4] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"];
 
 fn hotkeys_default() -> Value {
     Value::Object(
