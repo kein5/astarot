@@ -13,7 +13,7 @@ mod common;
 use common::fake_asr::{FakeAsr, RealtimeFault, recognition_model};
 use common::fake_audio::{FakeAudio, windows};
 use common::fake_capture::{FakeCapture, Sound, speech};
-use common::net::eventually;
+use common::net::{eventually, eventually_or};
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::net::UdpSocket;
@@ -790,6 +790,47 @@ fn the_captions_listen_to_the_device_pages_microphone_unless_overridden() {
     assert_eq!(overridden["result"], true, "{overridden}");
     eventually("the default opened", || run.capture.opened().last() == Some(&(Source::Mic, "alsa.mic".to_string())));
     switch(false);
+    run.ui.stop();
+}
+
+#[test]
+fn a_switch_turned_off_during_a_restart_goes_off_without_a_reason() {
+    // ★1 (a) of PR #1702: the captions start again on another microphone (#1510), and the user
+    // turns the switch off while that start waits for the model list. The stop made the start
+    // stale, which is no failure: the switch goes off as asked, with no `realtime_stale_start`
+    // error after it.
+    let fake = FakeAudio::with(windows(&[("USB Mic", "{u}"), ("Headset Mic", "{h}")], Some("{u}"), &[], None));
+    let saved = json!({ "AUTO_MIC_SELECT": false, "SELECTED_MIC_HOST": "Windows WASAPI", "SELECTED_MIC_DEVICE": "Headset Mic",
+        "SELECTED_MIC_DEVICE_ID": "mic:Windows WASAPI:{h}" });
+    // The held list ends with the stop, not with its own wait.
+    let limits = RealtimeLimits { models: Duration::from_secs(10), ..RealtimeLimits::default() };
+    let run = start_changed(Platform::Linux, saved, true, None, None, limits, |s| s.audio = fake.platform());
+    run.capture.add_endpoint(Source::Mic, "alsa.headset", "Headset Mic");
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the headset opened", || run.capture.opened() == vec![(Source::Mic, "alsa.headset".to_string())]);
+
+    run.asr.behaviour.models_silent.store(true, Ordering::SeqCst);
+    let listed = run.asr.requested("GET /v1/models");
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("USB Mic")));
+    eventually("the restart asks for the models", || run.asr.requested("GET /v1/models") == listed + 1);
+    let off = run.ui.send("/set/disable/transcription_send", None);
+    // The answer to the request, and the restart's own word once its start has ended, in either
+    // order.
+    let told = |run: &Run| {
+        let lines = run.ui.lines();
+        let switch = |l: &&Value| matches!(l["endpoint"].as_str(), Some("/set/enable/transcription_send" | "/set/disable/transcription_send"));
+        lines.iter().skip(off).filter(switch).cloned().collect::<Vec<_>>()
+    };
+    eventually_or("the switch was told twice", || told(&run).len() >= 2, || format!("{:#?}", told(&run)));
+    let off = json!({ "endpoint": "/set/disable/transcription_send", "status": 200, "result": false });
+    let told: Vec<Value> = told(&run)
+        .into_iter()
+        .map(|l| json!({ "endpoint": l["endpoint"], "status": l["status"], "result": l["result"] }))
+        .collect();
+    assert_eq!(told, vec![off.clone(), off], "the switch went off with no reason");
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["requested"], false);
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(run.capture.opened().len(), 1, "the stale start opened no device");
     run.ui.stop();
 }
 
