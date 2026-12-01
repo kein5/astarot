@@ -22,7 +22,7 @@ export const TranslationLlamaRuntimes = ({ onInstalled }: TranslationLlamaRuntim
     const hints = useHintDescriptions();
     const { catalog, state, send } = useVcRuntimes();
     useEffect(() => {
-        send("/get/data/vc_runtime_catalog"); send("/get/data/vc_runtime_state");
+        void send("/get/data/vc_runtime_catalog"); void send("/get/data/vc_runtime_state");
     }, [send]);
     const runtimes = catalog?.roles ? [catalog.roles.translation_llm] : [];
     const installed = runtimes.filter(id => state.installed[id]).join(",");
