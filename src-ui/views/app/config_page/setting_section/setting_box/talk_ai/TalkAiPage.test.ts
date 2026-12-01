@@ -38,6 +38,9 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
     const checks: string[] = [];
     const shown: TalkView = { ...INITIAL_VIEW, catalog: CATALOG, key: { configured: false, stored: false }, ...view };
     const setting = (data: unknown) => ({ state: "ok", data });
+    // The page's reads go through the session, which says a refusal on the page (#1328): the same
+    // function on every render, as the module's.
+    const read = async (...args: unknown[]) => { reads.push(args); return true; };
     // Each part keeps its own hooks, as React keeps each component's state: the module's React hands
     // a hook to the runtime of the part being drawn, kept by the part's name, key and slot.
     let drawing = runtime;
@@ -47,7 +50,6 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@tauri-apps/api/core": { isTauri: () => options.tauri ?? false },
         "@tauri-apps/plugin-opener": { openUrl: options.openUrl ?? record("openUrl") },
         "@useI18n": { useI18n: () => ({ t }) },
-        "../../../../../../logics/common/ipcClient.ts": { sendCommand: async (...args: unknown[]) => { reads.push(args); return true; } },
         "@logics_configs": {
             useExperimentalFeature: (id: string) => saved.proxy === true && id === "talk_ai_proxy",
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: record("setTalkAiProvider"),
@@ -62,7 +64,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         },
         "@ui_configs": { openai_auth_key_url: "https://platform.openai.com/api-keys" },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: options.settings ?? { routing: "managed" } }) },
-        "../../../../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: shown,
+        "../../../../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: shown, read,
             setKey: async (key: string | null, slot?: string) => { keys.push(key); calls.push(["setKey", key, slot]); },
             checkLocal: async (destination: string) => { checks.push(destination); },
             stop: record("stop"), interrupt: record("interrupt"), endTurn: record("endTurn"), stopScreen: record("stopScreen"),

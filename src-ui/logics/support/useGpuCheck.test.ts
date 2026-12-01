@@ -4,18 +4,27 @@ import { hooks, loadModule } from "../test/hookHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
 import * as shapes from "./gpuCheck.ts";
 import type { GpuReport } from "./gpuCheck.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
+import { QUIET_REFUSAL, SAYS_REFUSAL } from "../errors/featureRefusal.ts";
 
 // #288: the GPU check runs on the user's press, in the core; the settings take its answers and poll
 // its state while it runs.
-async function setup(sendResult: unknown = true) {
-    const runtime = hooks(), sent: string[] = [];
+// reply: how the core answers each request, which waits for it (errors/featureRefusal.ts): taken,
+// not sent (false) or refused.
+async function setup(reply: FeatureAnswer = true) {
+    const runtime = hooks(), sent: string[] = [], options: unknown[] = [];
     const { useGpuCheck } = await loadModule<typeof import("./useGpuCheck.ts")>(new URL("./useGpuCheck.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return sendResult; } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, _data: unknown, given: unknown) => {
+            sent.push(endpoint);
+            options.push(given);
+            return replyOf(endpoint, reply);
+        } },
         "./gpuCheck.ts": shapes,
     });
     // An answer as the receive routes hand it over.
     const answer = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
-    return { gpu: () => runtime.render(useGpuCheck), sent, answer };
+    return { gpu: () => runtime.render(useGpuCheck), sent, options, answer };
 }
 
 const REPORT: GpuReport = { report: "astarot-gpu-check", schema: 1, devices: [{ device: "cpu", kind: "cpu", name: null }] };
@@ -50,6 +59,20 @@ test("a press that cannot be sent ends at once and says the core is not there", 
     next.gpu().fail("gpu_check_busy");
     await next.gpu().start();
     assert.deepEqual([next.gpu().check.phase, next.gpu().check.error], ["pending", null]);
+});
+
+// #1328: the press reads its refusal from its own answer and shows it on the card; a stop or a poll
+// says nothing of its own.
+test("a press the core refused shows its code on the card, and a stop or a poll says nothing", async () => {
+    const s = await setup({ status: 409, result: { error_code: "gpu_check_busy" } });
+    assert.equal(await s.gpu().start(), true, "it was sent");
+    assert.deepEqual([s.gpu().check.phase, s.gpu().check.error], ["idle", "gpu_check_busy"]);
+    assert.equal(await s.gpu().stop(), true);
+    assert.equal(await s.gpu().poll(), true);
+    assert.deepEqual([s.gpu().check.error, s.options], ["gpu_check_busy", [SAYS_REFUSAL, QUIET_REFUSAL, QUIET_REFUSAL]]);
+    const general = await setup({ status: 500, result: "Internal error" });
+    await general.gpu().start();
+    assert.equal(general.gpu().check.error, "gpu_check_failed");
 });
 
 test("a refused check is idle with the core's code, or a general one when the code says nothing", async () => {

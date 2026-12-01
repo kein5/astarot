@@ -153,6 +153,30 @@ test("a caller that says its refusal gets no warning either, and the kept value 
     assert.deepEqual(s.runtime.store.get(host), { state: "ok", data: "127.0.0.1" });
 });
 
+// #1328: a code with no route of its own is logged with its notice. A caller that says the refusal
+// has the code as its own (a feature's page), so nothing is logged as unrouted; a general failure's
+// details are logged whoever says it. A line the other window says is not logged here either.
+test("a code with no route is logged only with its notice; a general failure's details always", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await loadBridgeRoutes();
+    const refuse = (error_code: string, request_id?: string) => s.receiveRoutes({ status: 400, endpoint: "/run/start_speech_server", request_id,
+        result: { error_code, message: "private exception text" } });
+    s.requests.begin("page", "/run/start_speech_server", undefined, "inline");
+    refuse("speech_server_busy", "page");
+    s.requests.begin("general", "/run/start_speech_server", undefined, "inline");
+    refuse("GENERAL_EXCEPTION", "general");
+    assert.deepEqual(s.notices, []);
+    assert.deepEqual(logged.mock.calls.map(call => String(call[0]).split("\n")[0]), ["Error occurred at endpoint: /run/start_speech_server"]);
+    logged.mockClear();
+    // (The harness's notices do not keep quiet for the other window's lines; useNotificationStatus does.)
+    s.receiveRoutes({ status: 400, endpoint: "/run/start_speech_server", origin: "settings", result: { error_code: "speech_server_busy" } });
+    assert.deepEqual(logged.mock.calls, [], "the settings window says it, and logs it");
+    const before = s.notices.length;
+    refuse("speech_server_busy");
+    assert.equal(s.notices.length, before + 1);
+    assert.deepEqual(logged.mock.calls.map(call => String(call[0]).split("\n")[0]), ["Invalid error_code or message: speech_server_busy"]);
+});
+
 test("other backend notifications still resolve their message when received", async () => {
     const i18n = i18next.createInstance();
     await i18n.init({ lng: "en", resources: {

@@ -5,6 +5,7 @@ import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
 import * as talkAi from "../../../logics/talk_ai/talkAi.ts";
 import * as talkAiActions from "../../../logics/talk_ai/talkAiActions.ts";
 import * as talkView from "../../../logics/talk_ai/talkView.ts";
+import { replyOf } from "../../../logics/test/featureAnswers.ts";
 
 // The Talk AI controllers of the two windows (#1498): the main window keeps the status current, and
 // a conversation that ended by a failure is said once, in the settings window while it is open and
@@ -29,7 +30,8 @@ async function load(context: TestContext, { settingsWindow = true, settingsOpen 
     const notices: string[] = [];
     const session = await loadModule<typeof import("../../../logics/talk_ai/useTalkAiSession.ts")>(
         new URL("../../../logics/talk_ai/useTalkAiSession.ts", import.meta.url), runtime, {
-            "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
+            // The session's requests wait for their answer (#1328): each one the core took.
+            "../common/ipcClient.ts": { requestCommand: async (endpoint: string) => { sent.push(endpoint); return replyOf(endpoint, true); } },
             "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": talkAiActions,
         });
     const open = { value: settingsOpen };

@@ -8,17 +8,20 @@ import * as polledState from "../common/polledState.ts";
 import * as routeState from "./routeState.ts";
 import * as pendingVoiceRequest from "./pendingVoiceRequest.ts";
 import type { ModelDownloadState } from "./useModelDownloads.ts";
+import { replyOf, voiceActionNotices } from "../test/featureAnswers.ts";
 
 type VoiceModule = typeof import("./useVoice.ts");
 type DownloadsModule = typeof import("./useModelDownloads.ts");
 type ServersModule = typeof import("./useSpeechServers.ts");
 
 // Loads a hook's module with the polled state it shares, and draws the hook that name picks.
-// sent: whether a command is sent (it is, unless a test says it could not be).
+// sent: whether a command is sent (it is, unless a test says it could not be); a request that waits
+// for its answer (errors/featureRefusal.ts) is taken by the core when it was sent.
 async function setup<M, R>(file: string, name: (module: M) => () => R, sent: () => Promise<boolean> = async () => true) {
     const runtime = hooks();
     const dependencies = { "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-        "../common/ipcClient.ts": { sendCommand: sent } };
+        "./voiceActionNotice.ts": voiceActionNotices(),
+        "../common/ipcClient.ts": { sendCommand: sent, requestCommand: async (endpoint: string) => replyOf(endpoint, await sent()) } };
     // The speech servers read the voice's status: one voice domain on the test's store.
     const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
     const module = file === "./useVoice.ts" ? loaded<M>(voice)

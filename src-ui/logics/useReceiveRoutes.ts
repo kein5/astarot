@@ -2,14 +2,15 @@ import { sessionRegistry } from "@store";
 import { useEffect } from "react";
 import { getDefaultStore } from "jotai";
 import { useI18n } from "@useI18n";
-import { send as sendRealtime, updateError as updateRealtimeError } from "./transcription/useRealtimeASR";
+import { send as sendRealtime } from "./transcription/useRealtimeASR";
 // The domains that register their own receivers, what they do when the core stops or starts and
 // what they poll (state/createDomainStore.ts, #1326). Imported here so that they are registered in
-// every window that receives the core's lines; the routes call only these functions of theirs.
-import { failCheck as failVirtualMicCheck } from "./voice/useVirtualMic";
-import { fail as failAudition } from "./voice/useVoiceAudition";
-import { answered as stopVoiceAnswered, failed as stopVoiceFailed } from "./voice/useStopVoice";
-import { fail as failGpuCheck } from "./support/useGpuCheck";
+// every window that receives the core's lines; the routes call only these functions of theirs. Each
+// says the refusals of its own requests where it shows them (errors/featureRefusal.ts, #1328).
+import "./voice/useVirtualMic";
+import "./voice/useVoiceAudition";
+import { answered as stopVoiceAnswered } from "./voice/useStopVoice";
+import "./support/useGpuCheck";
 import "./setup/useFirstRunSetup";
 // The settings register the answers they take where they are made (ui_config_setter.ts, imported
 // below), and the hotkeys theirs.
@@ -41,27 +42,27 @@ import "./main/useSwitchBlocks";
 import "./main/useIsMainPageCompactMode";
 import "./main/useMessageInputBoxRatio";
 import "./main/useLanguageSettings";
-import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
+import { read as readTalkAi } from "./talk_ai/useTalkAiSession";
 import { fail as failTalkAiProxy } from "./talk_ai/useTalkAiProxy";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
 import { startDomainPolls } from "./state/domainPolls.ts";
 import * as common from "@logics_common";
-import { send as sendVoice, updateDirectError, updateError as updateVoiceError, updateTtsError } from "./voice/useVoice";
-import { send as sendSpeech, updateError as updateSpeechError } from "./voice/useSpeechServers";
-import { updateError as updateDownloadError } from "./voice/useModelDownloads";
-import { fail as failTranslationCatalog, send as sendTranslationCatalog } from "./translation/useTranslationCatalog";
-import { fail as failTranscriptionCatalog } from "./transcription/useTranscriptionCatalog";
-import { updateError as updateRuntimeError } from "./voice/useVcRuntimes";
+import { send as sendVoice } from "./voice/useVoice";
+import { send as sendSpeech } from "./voice/useSpeechServers";
+import "./voice/useModelDownloads";
+import { send as sendTranslationCatalog } from "./translation/useTranslationCatalog";
+import "./transcription/useTranscriptionCatalog";
+import "./voice/useVcRuntimes";
 import { _useBackendErrorHandling } from "./_useBackendErrorHandling";
+import { sayerOf } from "./errors/backendErrorRoutes.ts";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
-import { pendingRequestRecovery, featureResyncReads } from "./common/pendingRequestRecovery.ts";
+import { pendingRequestRecovery } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
 import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply, sendCommand } from "./common/ipcClient.ts";
-import { voiceErrorText } from "./errors/errorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
 import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
@@ -166,17 +167,8 @@ export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
     "/get/data/available_releases",
 ];
 
-// The top bar's stop and mute (StopActions.tsx), which hotkeys press as well.
-const STOP_ACTIONS = ["/run/stop_voice", "/run/mute_voice", "/run/resume_voice"];
 const TRANSCRIPTION_TOGGLES = ["/set/enable/transcription_send", "/set/disable/transcription_send",
     "/set/enable/transcription_receive", "/set/disable/transcription_receive"];
-// Talk AI's own requests: a refusal of one is said on its page (useTalkAiSession.fail). Its
-// settings are not among them: a refused setting is said under its field or as a notice.
-const TALK_AI_REQUESTS = ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_key", "/set/data/talk_ai_auth_key",
-    "/get/data/talk_ai_gemini_auth_key", "/set/data/talk_ai_gemini_auth_key",
-    "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status", "/set/enable/talk_ai", "/set/disable/talk_ai",
-    "/set/enable/talk_ai_audio", "/set/enable/talk_ai_screen", "/set/disable/talk_ai_screen",
-    "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn", "/run/check_talk_ai_local_server"];
 // The proxy conversation's own requests (#1564): a refusal of one is said in its section
 // (useTalkAiProxy.fail). Its settings are not among them, as Talk AI's are not.
 const TALK_AI_PROXY_REQUESTS = ["/get/data/talk_ai_proxy_readiness", "/get/data/talk_ai_proxy_transcript", "/set/enable/talk_ai_proxy",
@@ -223,17 +215,19 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const speechRead: (endpoint: string) => unknown = view ? quiet : sendSpeech;
     const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
     const catalogRead: (endpoint: string) => unknown = view ? quiet : sendTranslationCatalog;
+    const talkAiRead: (endpoint: string) => unknown = view ? quiet : readTalkAi;
     // A read a line asks again. When it does not go out while the core runs, what the window shows
     // may be old, so it says the request was not sent, as ipcClient.ts does for a request whose
     // control it gives back; one that failed on the way is logged too. With the core stopped nothing
     // is said: the stop says it.
-    const askAgain = (endpoint: string) => {
+    // `read`: the domain's own read, which says its refusal where it shows it, or a read of a setting.
+    const askAgain = (endpoint: string, read: (endpoint: string) => unknown = readAgain) => {
         const notSent = (error?: unknown) => {
             if (error !== undefined) console.error("A read the core's answer called for could not be sent", endpoint, error);
             if (sessionRegistry.backend_stopped === true) return;
             showNotification_Error(t("common_error.request_send_failed"), { category_id: "request_send_failed" });
         };
-        Promise.resolve(readAgain(endpoint)).then(sent => { if (sent === false) notSent(); }, notSent);
+        Promise.resolve(read(endpoint)).then(sent => { if (sent === false) notSent(); }, notSent);
     };
 
     const handleInvalidEndpoint = (parsed_data: { endpoint: string; result?: unknown }) => {
@@ -291,9 +285,12 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
         // request first; the routes below still handle the line as any other. Its error policy says
-        // who says a refusal (400): the notice, or the request's caller; a line that answers no
-        // waiting request has none (errors/backendErrorRoutes.ts, #1328).
+        // who says a refusal of any status, a warning as well as an error: the notice, or the
+        // request's caller. The features' requests say their own (errors/featureRefusal.ts). A line
+        // that answers no waiting request has none, and its refusal is a notice
+        // (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
+        const noticed = sayerOf(errorPolicy) === "notice";
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -304,37 +301,9 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
             failSentMessageLog(fieldOf(result, "data") ?? result);
         }
-        if (status === 500 && featureResyncReads[endpoint]) askAgain(featureResyncReads[endpoint]);
-        if (status !== 200 && endpoint.includes("vc_runtime")) {
-            updateRuntimeError(errorCodeOf(result) || "vc_runtime_failed");
-            return;
-        }
-        if (status !== 200 && endpoint.includes("translation_catalog")) {
-            failTranslationCatalog(errorCodeOf(result));
-            return;
-        }
-        if (status !== 200 && endpoint.includes("transcription_catalog")) {
-            failTranscriptionCatalog(errorCodeOf(result));
-            return;
-        }
         // An entry was used: the custom Whisper server's address, key and models changed with it.
         if (status === 200 && endpoint === TRANSCRIPTION_CATALOG_USE) {
             for (const read of TRANSCRIPTION_CATALOG_READS) askAgain(read);
-        }
-        // The dictionary could not be written out: the button that asked says so (#792).
-        if (status !== 200 && endpoint === "/run/export_vocabulary") return;
-        // A refused log destination already reset the backend to its default and carries the
-        // effective path + error_code for inline validation beside the input (#1096, #1118).
-        if (status === 400 && endpoint === "/set/data/path_logs") {
-            if (isRecord(result) && typeof result.path === "string" && (result.error_code === null || typeof result.error_code === "string")) {
-                routes["/get/data/path_logs"](result);
-            }
-            return;
-        }
-        // A name the core refused: the names stay as they were, and the editor is closed.
-        if (status !== 200 && endpoint === "/set/data/speaker_names") {
-            showNotification_Error(t("main_page.message_log.speaker_names_failed"), { category_id: "speaker_names" });
-            return;
         }
         // An entry came, went or was used: the local models and the OpenAI-compatible engine
         // the settings show may have changed with it.
@@ -347,10 +316,6 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // so they are read again (#1228). Without the second, a model downloaded from its card
         // stayed "Not downloaded" there, and pressing the card opened its review again.
         if (status === 200 && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) catalogRead("/get/data/translation_catalog");
-        if (status !== 200 && (endpoint.includes("model_download") || endpoint.includes("user_model"))) {
-            updateDownloadError(errorCodeOf(result) || "download_failed", endpoint);
-            return;
-        }
         // Enabling OBS also starts the WebSocket server it depends on.
         if (status === 200 && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
         // On Linux the Device page Mic choice is the default RVC input (`preferred`).
@@ -368,31 +333,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         if (status === 200 && endpoint === "/set/data/voice_settings") voiceRead("/get/data/voice_status");
         // The main TTS toggle can start or stop a bundled server; keep Settings in step.
         if (["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) speechRead("/get/data/speech_server_state");
-        if (status !== 200 && ["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) {
-            updateTtsError(errorCodeOf(result) || "voice_request_failed", endpoint, status);
-            voiceRead("/get/data/voice_status");
-            return;
-        }
-        if (status !== 200 && endpoint.includes("speech_server")) {
-            updateSpeechError(errorCodeOf(result) || "speech_server_request_failed");
-            if (endpoint !== "/get/data/speech_server_state") speechRead("/get/data/speech_server_state");
-            return;
-        }
         // On Linux these switches drive realtime ASR and may start or stop the
         // bundled ASR server; keep Settings in step with them.
         if (TRANSCRIPTION_TOGGLES.includes(endpoint)) {
             speechRead("/get/data/speech_server_state");
             realtimeRead("/get/data/realtime_asr_state");
-        }
-        if (status !== 200 && endpoint === "/run/virtual_mic_test") {
-            failVirtualMicCheck(fieldOf(result, "error_code"));
-            return;
-        }
-        // A Talk AI request that was refused says why on its page; a voice that could not start
-        // also ends the conversation (useTalkAiSession.fail).
-        if (status !== 200 && TALK_AI_REQUESTS.includes(endpoint)) {
-            failTalkAi(errorCodeOf(result) || "talk_request_failed", endpoint);
-            return;
         }
         if (status !== 200 && TALK_AI_PROXY_REQUESTS.includes(endpoint)) {
             failTalkAiProxy(errorCodeOf(result) || "talk_request_failed", endpoint);
@@ -400,44 +345,13 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         }
         if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness");
         // The address of the local entry is in the catalog; a new one is read with it.
-        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog");
+        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
         // Another partner starts with its own voice: the core cleared the voice (#1504).
         if (status === 200 && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");
         // The microphone is Talk AI's while it talks (#969, decision 9): turning recognition on
         // then is refused, and the switch goes back. Say why where the user pressed it.
-        if (status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {
+        if (noticed && status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {
             showNotification_Warning(t("talk_ai.errors.talk_microphone_in_use"), { category_id: "talk_microphone_in_use" });
-        }
-        // A refused audition says why on its card; a failed stop or poll leaves it as it is.
-        if (status !== 200 && endpoint.includes("gpu_check")) {
-            if (endpoint === "/run/start_gpu_check") failGpuCheck(fieldOf(result, "error_code"));
-            return;
-        }
-        if (status !== 200 && endpoint.includes("voice_audition")) {
-            if (endpoint === "/run/start_voice_audition") failAudition(fieldOf(result, "error_code"));
-            return;
-        }
-        if (status !== 200 && endpoint.includes("realtime_asr")) {
-            updateRealtimeError(errorCodeOf(result) || "realtime_request_failed");
-            return;
-        }
-        if (status !== 200 && endpoint.includes("direct_voice")) {
-            updateDirectError(errorCodeOf(result) || "source_bridge_request_failed", endpoint, status);
-            if ([404, 423, 500].includes(status) && endpoint !== "/get/data/direct_voice_state") voiceRead("/get/data/direct_voice_state");
-            return;
-        }
-        if (status !== 200 && (endpoint.includes("/voice_") || STOP_ACTIONS.includes(endpoint))) {
-            const code = errorCodeOf(result) || "voice_request_failed";
-            updateVoiceError(code);
-            // Stop and mute are pressed from the top bar or a hotkey, away from the settings
-            // page that shows the error above: say it where the user is. After the engine
-            // stops, its own notice already says so.
-            if (endpoint === "/run/stop_voice") stopVoiceFailed();
-            if (STOP_ACTIONS.includes(endpoint) && !(code === "backend_unavailable" && !sessionRegistry.backend_subprocess)) {
-                const page = t(endpoint === "/run/stop_voice" ? "main_page.tts" : "voice_ui.mute_row");
-                showNotification_Error(voiceErrorText(code, page, t, key => i18n.exists(key)), { category_id: `voice_action:${endpoint}` });
-            }
-            return;
         }
 
         if (endpoint === "/run/initialization_complete") {
@@ -527,6 +441,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             case 348:
                 break;
 
+            case 409:
+                // The request does not fit the state (docs/spec/ipc-protocol.md): the feature that
+                // asked says it on its page (errors/featureRefusal.ts), or the notice above does.
+                break;
+
             case 403:
                 // The backend refused a request relayed for the VR panel (vrPanelWire.ts lists what
                 // is relayed; the backend keeps the same list). The pending value was restored above.
@@ -536,14 +455,14 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             case 404:
             case 423:
                 // Language mutations already publish their own failure notice.
-                if (!isLanguageMutation(endpoint)) showNotification_Error(t(`common_error.request_${status}`),
+                if (noticed && !isLanguageMutation(endpoint)) showNotification_Error(t(`common_error.request_${status}`),
                     { category_id: `request_${status}` });
                 console.error("Sidecar request rejected", parsed_data);
                 break;
 
             case 500:
                 console.error("Unexpected sidecar error", parsed_data);
-                showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint }), { hide_duration: null });
+                if (noticed) showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint }), { hide_duration: null });
                 break;
 
             default:

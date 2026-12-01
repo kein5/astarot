@@ -14,31 +14,35 @@ test("blocked config loading shows the persistent load-failure notice", async ()
         options: { hide_duration: null, category_id: "config_save_failed" } }]);
 });
 
+// The answer to a request that says its own refusal (errorPolicy "inline", #1328): the line names
+// the request by its request_id, as the core repeats it.
+const answerInline = (s: Awaited<ReturnType<typeof loadBridgeRoutes>>, id: string, endpoint: string, status: number, result: unknown) => {
+    s.requests.begin(id, endpoint, undefined, "inline");
+    s.receiveRoutes({ endpoint, status, result, request_id: id });
+};
+
 test("the dictionary written out, or not, is said by the button that asked, not by a notice", async () => {
     const s = await loadBridgeRoutes();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-        s.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 200, result: { file: "vocabulary-20261120-153000.txt" } });
-        s.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 500, result: "Internal error" });
-        s.receiveRoutes({ endpoint: "/run/export_vocabulary", status: 400, result: { error_code: "realtime_vocabulary_invalid" } });
+        answerInline(s, "export-1", "/run/export_vocabulary", 200, { file: "vocabulary-20261120-153000.txt" });
+        answerInline(s, "export-2", "/run/export_vocabulary", 500, "Internal error");
+        answerInline(s, "export-3", "/run/export_vocabulary", 400, { error_code: "realtime_vocabulary_invalid" });
         assert.deepEqual(s.notices, []);
-        assert.deepEqual(error.mock.calls, [], "the reply has a route");
+        assert.ok(!error.mock.calls.some(call => String(call[0]).startsWith("Invalid endpoint")), "the reply has a route");
     } finally {
         error.mockRestore();
     }
 });
 
 // #1096, #1118: a log folder the core refused has already been reset to the default; the refusal
-// carries the folder in effect and why, which the field shows beside it.
-test("a refused log folder shows the folder in effect and why beside the field, and a refusal of another shape changes nothing", async () => {
+// carries the folder in effect and why, which the row applies and shows beside the field from its
+// own save's answer (logDestination.test.ts, #1328). The routes raise no notice for it.
+test("a refused log folder is the row's to say: the routes raise no notice and change nothing", async () => {
     const s = await loadBridgeRoutes();
     const logs = settingAtom(s.stores.dynamicStoreAtoms, "Atom_PathLogs");
-    s.receiveRoutes({ endpoint: "/set/data/path_logs", status: 400, result: { path: "/state/logs", error_code: "log_directory_unwritable" } });
-    assert.deepEqual(s.runtime.store.get(logs), { state: "ok", data: { path: "/state/logs", error_code: "log_directory_unwritable" } });
     const before = s.runtime.store.get(logs);
-    for (const result of ["Bad request", { path: 3, error_code: "log_directory_invalid" }, { path: "/state/logs", error_code: 400 }, null]) {
-        s.receiveRoutes({ endpoint: "/set/data/path_logs", status: 400, result });
-    }
+    answerInline(s, "logs-1", "/set/data/path_logs", 400, { path: "/state/logs", error_code: "log_directory_unwritable" });
     assert.equal(s.runtime.store.get(logs), before);
     assert.deepEqual(s.notices, [], "the field says it; no notice");
 });

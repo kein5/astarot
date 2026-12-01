@@ -1,5 +1,8 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
+import { updateError as updateVoiceError } from "./useVoice.ts";
+import { sayRefusedVoiceAction } from "./voiceActionNotice.ts";
 import { IDLE_STOP, STOPPED_MS, STOP_ANSWER_MS } from "./stopVoice.ts";
 import type { StopPress } from "./stopVoice.ts";
 
@@ -16,13 +19,15 @@ export const answered = () => {
     stopVoice.set("stop", stopped);
     setTimeout(() => { if (stopVoice.get("stop") === stopped) stopVoice.set("stop", { phase: "idle", press: stopped.press }); }, STOPPED_MS);
 };
-// Refused, not sent or not answered in time: idle at once; a notice says why.
+// Refused, not sent or not answered in time: idle at once; a refusal is said by a notice.
 export const failed = () => {
     if (stopVoice.get("stop").phase === "stopping") stopVoice.set("stop", current => ({ phase: "idle", press: current.press }));
 };
 
+const STOP = "/run/stop_voice";
 // Sent by the stop of every view, through useVoiceControls.ts (pressStop), which offers it only
-// while there is something to stop.
+// while there is something to stop. A refusal goes to the voice's page and is said where the user
+// is (errors/featureRefusal.ts, voiceActionNotice.ts).
 export const press = async () => {
     // The store, not this render's value: a second press may come before the next render.
     const current = stopVoice.get("stop");
@@ -30,8 +35,14 @@ export const press = async () => {
     const pressed = { phase: "stopping" as const, press: current.press + 1 };
     stopVoice.set("stop", pressed);
     setTimeout(() => { if (stopVoice.get("stop") === pressed) failed(); }, STOP_ANSWER_MS);
-    const sent = await sendCommand("/run/stop_voice");
-    if (sent === false) failed();
+    const reply = await requestCommand(STOP, undefined, SAYS_REFUSAL);
+    const refusal = refusalOf(reply), sent = wasSent(reply);
+    if (refusal) {
+        const code = refusal.code || "voice_request_failed";
+        updateVoiceError(code);
+        failed();
+        sayRefusedVoiceAction(STOP, code);
+    } else if (!sent) failed();
     return sent;
 };
 
