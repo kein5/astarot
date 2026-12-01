@@ -15,7 +15,9 @@ export type Language = (typeof LANGUAGES)[number];
 
 // blocked: its main switch is greyed out with a reason (logics/main/switchBlocks.ts), so turning it
 // on is refused; pressing it still asks, and the main window says why (#562).
-export type Switch = { on: boolean; pending: boolean; blocked: boolean };
+// muted: Mic input is on while Mute is on, and says that it still recognizes (#1529); only the
+// microphone's switch has it, and a shell that does not say it means not.
+export type Switch = { on: boolean; pending: boolean; blocked: boolean; muted?: boolean };
 
 export type MenuLabels = {
     // settings: the item that opens the settings window (#1236).
@@ -140,7 +142,7 @@ const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.d
 // What the main window reports (#1352): each switch as its main page shows it, the menu's words
 // in the UI language, Talk AI's open conversation (#1501), and Stop speech and Mute (#1521).
 export type CompanionReport = { menu: MenuLabels; talk_ai: TalkAiState; voice: VoiceState } & Record<Feature, Switch>;
-export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, talkAi = NO_TALK_AI, stop, mute, t }: {
+export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, micMuted = false, talkAi = NO_TALK_AI, stop, mute, t }: {
     mic: StoreValue;
     translation: StoreValue;
     listening?: StoreValue;
@@ -150,6 +152,8 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     rvc?: Partial<Switch>;
     // The switches whose main switch is greyed out now (activeSwitchBlock).
     blocked?: Partial<Record<Feature, boolean>>;
+    // Mic input is on while Mute is on (micMuted, logics/voice/useVoiceControls.ts).
+    micMuted?: boolean;
     // companionTalkAi (logics/talk_ai/talkAi.ts).
     talkAi?: TalkAiState;
     // The top bar's Stop speech and Mute, as the logic works them out (useVoiceControls.ts, #1521).
@@ -157,7 +161,7 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     mute?: { known: boolean; muted: boolean; resumeBlocked: boolean };
     t: (key: string) => string;
 }): CompanionReport => ({
-    mic: toSwitch(mic, blocked.mic === true),
+    mic: { ...toSwitch(mic, blocked.mic === true), muted: micMuted },
     translation: toSwitch(translation, blocked.translation === true),
     listening: toSwitch(listening, blocked.listening === true),
     ocr: toSwitch(ocr, blocked.ocr === true),

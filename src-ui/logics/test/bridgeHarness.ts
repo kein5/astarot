@@ -21,6 +21,7 @@ import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
+import * as talkAiProxyShapes from "../talk_ai/talkAiProxy.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as routeStateModule from "../voice/routeState.ts";
@@ -269,6 +270,11 @@ export const loadBridgeRoutes = async (
         "../common/ipcClient.ts": domainIpc,
         "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes, "./talkAiActions.ts": talkAiActionSlots,
     });
+    // The proxy conversation (#1564): the real hook, which writes the session's status the start answers with.
+    const talkAiProxy = await loadModule<typeof import("../talk_ai/useTalkAiProxy.ts")>(new URL("../talk_ai/useTalkAiProxy.ts", import.meta.url), localRuntime, {
+        "../common/ipcClient.ts": { sendCommand: send },
+        "./useTalkAiSession.ts": talkAi, "./talkView.ts": talkViewShapes, "./talkAiProxy.ts": talkAiProxyShapes,
+    });
     // The parts of every window that take the core's answers on their own (#1326): the real
     // modules.
     const answering: Record<string, unknown> = {};
@@ -306,7 +312,7 @@ export const loadBridgeRoutes = async (
         "@store": stores, "@logics_common": common,
         "./transcription/useRealtimeASR": realtime, "./voice/useVirtualMic": virtualMic, "./voice/useVoice": voice,
         "./setup/useFirstRunSetup": firstRunSetup, "./voice/useVoiceAudition": voiceAudition, "./support/useGpuCheck": gpuCheck,
-        "./voice/useStopVoice": stopVoice, "./talk_ai/useTalkAiSession": talkAi,
+        "./voice/useStopVoice": stopVoice, "./talk_ai/useTalkAiSession": talkAi, "./talk_ai/useTalkAiProxy": talkAiProxy,
         "./voice/useSpeechServers": speech, "./voice/useModelDownloads": downloads, "./voice/useVcRuntimes": runtimes,
         "./translation/useTranslationCatalog": translationCatalog, "./transcription/useTranscriptionCatalog": transcriptionCatalog,
         ...answering,

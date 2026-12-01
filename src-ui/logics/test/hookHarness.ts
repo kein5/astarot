@@ -17,6 +17,7 @@ import * as serverWaitModule from "../main/serverWait.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
+import * as micMutedModule from "../voice/micMuted.ts";
 import * as vrchatDeliveryModule from "../common/vrchatDelivery.ts";
 import * as polledStateModule from "../common/polledState.ts";
 import * as domainLifecycleModule from "../state/domainLifecycle.ts";
@@ -390,6 +391,8 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
     // publishes (savedPhraseActions), which a test sets itself.
     if (named(name, "savedPhrases")) return savedPhrasesModule;
+    // What Mic input says while Mute is on (#1529): pure, so every module a test loads uses the real one.
+    if (named(name, "micMuted")) return micMutedModule;
     // Whether a message of the user's own left while VRChat was not found (#1515): pure, so every
     // module a test loads uses the real one.
     if (named(name, "vrchatDelivery")) return vrchatDeliveryModule;

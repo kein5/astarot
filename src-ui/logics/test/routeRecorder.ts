@@ -13,6 +13,7 @@ import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
+import * as talkAiProxyShapes from "../talk_ai/talkAiProxy.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as transcriptionCatalogShapes from "../transcription/transcriptionCatalog.ts";
 import * as routeState from "../voice/routeState.ts";
@@ -114,6 +115,9 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./setup/useFirstRunSetup", "../setup/useFirstRunSetup.ts", {}],
     ["./talk_ai/useTalkAiSession", "../talk_ai/useTalkAiSession.ts", { "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
         "./talkAiActions.ts": talkAiActionSlots }],
+    // The proxy conversation (#1564) writes the session's status the start answers with.
+    ["./talk_ai/useTalkAiProxy", "../talk_ai/useTalkAiProxy.ts", async (_runtime, loaded) => ({ "./useTalkAiSession.ts": loaded["./talk_ai/useTalkAiSession"],
+        "./talkView.ts": talkViewShapes, "./talkAiProxy.ts": talkAiProxyShapes })],
     ["./voice/useVoice", "../voice/useVoice.ts", { "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest }],
     // The speech servers read the voice status (the TTS switch starting a bundled server).
     ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],
