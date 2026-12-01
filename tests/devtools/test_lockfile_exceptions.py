@@ -12,9 +12,17 @@ GHSA-qxr8-q827-836c, for the one package that asks for it, the Storybook plugin
 and no glob 13 release has the fix. npm keeps an override quietly after the package it is for has
 gone, so a test fails once the plugin no longer asks for glob 13 (Storybook 11 no longer depends on
 it): then the override goes.
+
+cross-spawn is not an exception either: package.json overrides it to 7.1.2 for npm-run-all2, and
+site/motion/package.json for execa (Remotion's renderer), both development only. 7.1.0 fixed
+GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, and 7.1.1 fixed GHSA-w3gc-668g-rf8f. Both parents ask
+for ^7.0, which still lets a lock file rebuilt with npm's --before (the 14-day rule,
+docs/development.md) go back to 7.0.6. A test fails once a parent asks only for releases with the
+fixes, or no longer asks for cross-spawn: then its override goes.
 """
 import json
 from pathlib import Path
+import re
 import tomllib
 import unittest
 
@@ -26,6 +34,12 @@ PACKAGE_JSON = ROOT / "package.json"
 DOCGEN_PLUGIN = "@joshwooding/vite-plugin-react-docgen-typescript"
 # The first glob release with the fix for GHSA-qxr8-q827-836c.
 GLOB_FIXED = (14, 0, 6)
+# The npm projects that override cross-spawn (the folder of their package.json), each with the
+# package the override is for.
+CROSS_SPAWN_PARENTS = {"": "npm-run-all2", "site/motion": "execa"}
+# The first cross-spawn release with the fixes for GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh (both
+# 7.1.0) and GHSA-w3gc-668g-rf8f (7.1.1).
+CROSS_SPAWN_FIXED = (7, 1, 1)
 
 
 def lock_files():
@@ -111,6 +125,35 @@ class GlobOverrideTests(unittest.TestCase):
                  if path.rsplit("node_modules/", 1)[-1] == "glob"}
         for path, release in globs.items():
             self.assertGreaterEqual(version(release), GLOB_FIXED, path)
+
+
+class CrossSpawnOverrideTests(unittest.TestCase):
+    def project(self, folder):
+        """The lock file's packages and the manifest's overrides of an npm project."""
+        packages = json.loads((ROOT / folder / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+        overrides = json.loads((ROOT / folder / "package.json").read_text(encoding="utf-8")).get("overrides", {})
+        return packages, overrides
+
+    def test_the_overrides_stay_only_while_a_parent_accepts_a_release_without_the_fixes(self):
+        for folder, parent in CROSS_SPAWN_PARENTS.items():
+            with self.subTest(project=folder or "(root)"):
+                packages, overrides = self.project(folder)
+                asked = packages.get(f"node_modules/{parent}", {}).get("dependencies", {}).get("cross-spawn", "")
+                lowest = re.search(r"\d+\.\d+\.\d+", asked)
+                manifest = (ROOT / folder / "package.json").relative_to(ROOT)
+                self.assertTrue(lowest and version(lowest.group()) < CROSS_SPAWN_FIXED,
+                                f"{parent} no longer accepts a cross-spawn without the fixes (it asks for "
+                                f"{asked or 'nothing'}): remove its cross-spawn override from {manifest}")
+                self.assertGreaterEqual(version(overrides[parent]["cross-spawn"]), CROSS_SPAWN_FIXED)
+
+    def test_every_cross_spawn_in_the_lock_files_has_the_fixes(self):
+        for folder in CROSS_SPAWN_PARENTS:
+            packages, _ = self.project(folder)
+            releases = {path: package["version"] for path, package in packages.items()
+                        if path.rsplit("node_modules/", 1)[-1] == "cross-spawn"}
+            for path, release in releases.items():
+                with self.subTest(project=folder or "(root)", path=path):
+                    self.assertGreaterEqual(version(release), CROSS_SPAWN_FIXED)
 
 
 if __name__ == "__main__":
