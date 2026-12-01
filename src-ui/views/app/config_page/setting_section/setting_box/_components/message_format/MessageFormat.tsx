@@ -17,7 +17,6 @@ import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsD
 import { Button } from "astarot-segal";
 import { FieldProblem } from "../field_problem/FieldProblem";
 import { saveInline } from "../../../../../../../logics/errors/inlineSave.ts";
-import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { DraftWrite } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { MessageFormatParts } from "../../../../../../../logics/configs/config_page_setter/settingTypes";
 
@@ -52,7 +51,7 @@ export const MessageFormat = (props: MessageFormatProps) => {
     // order and the reset at once. A refusal is said under the format.
     const [problem, setProblem] = useState<string[] | null>(null);
     const problemId = useId();
-    const write = (value: DraftWriteValue<MessageFormatParts>) =>
+    const write = (value: MessageFormatParts) =>
         saveInline(write => props.setFunction(value, write), setProblem);
     const form = useSettingsDraft(props.variable.data, error, setError, {
         write,
