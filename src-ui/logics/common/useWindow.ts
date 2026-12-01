@@ -247,7 +247,7 @@ export const WindowCloseController = () => {
         // Outside React: the shutdown lets go of it before it closes the window the usual way.
         const release = listenTauri([on(closeRequested, event => {
             event.preventDefault();
-            if (windowContext.companion_hide) windowContext.companion_hide();
+            if (windowContext.companion_hide) void windowContext.companion_hide();
             else void closeAfterShutdown(appWindow, sendCommand);
         })], { onError: error => console.error("Closing the window cannot be handled", error) });
         releaseCloseRequest = release;

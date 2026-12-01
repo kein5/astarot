@@ -52,13 +52,13 @@ export const useSetupRuns = () => {
     const stopRecognition = (recognition: SetupRun, downloads: Downloads, view: RunView) => {
         const step = recognition.plan.find((item): item is ModelStep => item.kind === "model" && ACTIVE.includes(downloads.state.jobs[item.entry.id]?.phase));
         const job = step && downloads.state.jobs[step.entry.id];
-        if (step && job && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: step.entry.id, job_id: job.job_id });
+        if (step && job && job.phase !== "cancelling") void downloads.send("/run/cancel_model_download", { id: step.entry.id, job_id: job.job_id });
         else setRun(previous => failedAt(previous, view, "stopped"));
     };
     const stopModel = (downloads: Downloads, item: ModelRun, set: Dispatch<SetStateAction<ModelRun | null>>) => {
         const entry = item.offer.entry;
         const job = entry ? downloads.state.jobs[entry.id] : undefined;
-        if (entry && job && ACTIVE.includes(job.phase) && job.phase !== "cancelling") downloads.send("/run/cancel_model_download", { id: entry.id, job_id: job.job_id });
+        if (entry && job && ACTIVE.includes(job.phase) && job.phase !== "cancelling") void downloads.send("/run/cancel_model_download", { id: entry.id, job_id: job.job_id });
         else set(previous => previous && { ...previous, phase: "failed", failure: "stopped" });
     };
     // Stop holds the runs still queued: "Try again" continues with them. Pressed after one run ended
@@ -125,18 +125,18 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
         if (action.kind === "start") {
             setRun(previous => previous && { ...previous, started: { ...previous.started, [action.entry.id]: view.jobs[action.entry.id]?.job_id ?? null } });
             // A model on the PC is checked, not downloaded: no consent is asked for it (#1263, #1308 S-6).
-            if (action.onPc) downloads.send("/run/check_model_download", { id: action.entry.id, catalog_version: run.version });
-            else downloads.send("/run/start_model_download", { id: action.entry.id, consent: true, catalog_version: run.version });
+            if (action.onPc) void downloads.send("/run/check_model_download", { id: action.entry.id, catalog_version: run.version });
+            else void downloads.send("/run/start_model_download", { id: action.entry.id, consent: true, catalog_version: run.version });
         } else if (action.kind === "apply") {
             setRun(previous => previous && { ...previous, applied: [...previous.applied, action.jobId] });
-            downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected: action.expected,
+            void downloads.send("/run/apply_model_download", { id: action.entry.id, job_id: action.jobId, expected: action.expected,
                 ...(action.source && { source: action.source }) });
         } else if (action.kind === "server") {
             if (!realtime.settings) { sent.current.delete(key); return; }
             setRun(previous => previous && { ...previous, sentServer: true });
-            realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
+            void realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
         } else {
-            Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
+            void Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
         }
     }, [running, key, downloadError, realtimeError, hasSettings]);
 };
@@ -181,7 +181,7 @@ export const useModelRunner = ({ run, setRun, ready, modelReady, downloads, sele
             // As the recognition's section selects its engine: the model is on the PC, so the choice can change.
             setRun(previous => previous && { ...previous, switched: true });
             const accepted = run.offer.restrictions.length > 0 && run.offer.restrictions.every(kind => run.acknowledged.includes(kind));
-            Promise.resolve(select(weightRequest(run.offer.weight, accepted))).then(result => {
+            void Promise.resolve(select(weightRequest(run.offer.weight, accepted))).then(result => {
                 if (result === false) setRun(previous => previous && { ...previous, phase: "failed", failure: "backend_unavailable" });
             });
         } else if (action.kind === "start") {

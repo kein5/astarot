@@ -224,7 +224,7 @@ export const useSliderLogic = ({
         }
         if (debounce_ms === 0) return setterFunction(value);
         debounceTimerRef.current = setTimeout(() => {
-            Promise.resolve(setterFunction(value)).then(sent => { if (sent === false) setUiValue(variable); });
+            void Promise.resolve(setterFunction(value)).then(sent => { if (sent === false) setUiValue(variable); });
             debounceTimerRef.current = null;
         }, debounce_ms);
     }, [setterFunction, variable, debounce_ms]);
@@ -290,7 +290,7 @@ export const useSliderLogic = ({
     }, []);
 
     const onChangeCommittedForCommitted = useCallback((value: number) => {
-        Promise.resolve(setterFunction(value)).then(sent => { if (sent === false) setUiValue(variable); });
+        void Promise.resolve(setterFunction(value)).then(sent => { if (sent === false) setUiValue(variable); });
     }, [setterFunction, variable]);
 
     let onChangeFunction: ((value: number) => void) | undefined;
