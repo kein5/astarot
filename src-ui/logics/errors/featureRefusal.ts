@@ -3,11 +3,12 @@ import { errorCodeOf } from "./errorText.ts";
 
 // The requests of a feature whose refusal its own page says (#1328, decided on 2026-12-01 in #1658):
 // the model downloads, the translation and speech recognition catalogs, the voice, the speech
-// servers, realtime recognition, Talk AI, the GPU check, the audition, the voice conversion
-// runtimes, the virtual microphone's check and the names of a session's voices. Each sends with
-// requestCommand and errorPolicy "inline" and reads the refusal from the answer; the receive
-// routes say nothing of it (useReceiveRoutes.ts). A request whose refusal nobody says, such as the
-// stop or the poll of a check whose card shows only its start's refusal, is "silent".
+// servers, realtime recognition, Talk AI and its proxy conversation, the GPU check, the audition,
+// the voice conversion runtimes, the virtual microphone's check and the names of a session's
+// voices. Each sends with requestCommand and errorPolicy "inline" and reads the refusal from the
+// answer; the receive routes say nothing of it (useReceiveRoutes.ts). A request whose refusal
+// nobody says, such as the stop or the poll of a check whose card shows only its start's refusal,
+// is "silent".
 //
 // Such a request waits for its answer as long as any of them takes: a start that loads a model, an
 // apply that verifies a large file. A refusal that came after a shorter wait would have no caller
