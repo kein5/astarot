@@ -82,7 +82,7 @@ export const VrTooltip = ({ atlasRef, layout }: { atlasRef: RefObject<HTMLElemen
             if (timer !== null) clearTimeout(timer);
             timer = null;
             setTip(null);
-            transmit({ epoch, revision: next(), visible: false });
+            void transmit({ epoch, revision: next(), visible: false });
         };
         const show = () => {
             timer = null;

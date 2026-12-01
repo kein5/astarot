@@ -23,7 +23,7 @@ export const LogFontButtons = () => {
         return <Tooltip bare placement="top" title={name}>
             <Button size="compact" className={styles.button} aria-label={name} aria-disabled={!known || limit ? true : undefined}
                 data-log-font={side}
-                onClick={() => { if (known && !limit) setMessageLogUiScaling(nextLogFontSize(size, direction)); }}>
+                onClick={() => { if (known && !limit) void setMessageLogUiScaling(nextLogFontSize(size, direction)); }}>
                 {/* i18n-exempt: a font-size symbol, as on the VR toolbar; the button's name says smaller or larger */}
                 {direction < 0 ? "A−" : "A＋"}
             </Button>

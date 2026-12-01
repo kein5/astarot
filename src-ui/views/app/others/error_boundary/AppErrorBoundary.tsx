@@ -67,7 +67,7 @@ const ErrorContainer =({error, errorInfo, closes}: { error: unknown; errorInfo: 
     ].join("\n");
 
     const onCopyErrorLog = () => {
-        copyToClipboard(error_log_text);
+        void copyToClipboard(error_log_text);
     };
 
     return (

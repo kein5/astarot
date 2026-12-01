@@ -39,7 +39,7 @@ export const VrToolbar = () => {
                 label={`${t("vr_panel.tooltip.anchor")}: ${t(`vr_panel.${key}`)}`}
                 tipState={anchor.data === id ? t("vr_panel.language.selected") : `${current}: ${currentAnchor}`}
                 tipHelp={anchor.data === id ? "" : t("vr_panel.tooltip.choose_anchor")}
-                selected={anchor.data === id} state={anchor} onClick={() => { if (anchor.data !== id) setOverlayVrPanelAnchor(id); }}>
+                selected={anchor.data === id} state={anchor} onClick={() => { if (anchor.data !== id) void setOverlayVrPanelAnchor(id); }}>
                 <Icon name={icon} right={id === "RightHand"} />
                 {/* i18n-exempt: a mark on the hand icon, hidden from screen readers; the button's label names the hand */}
                 {(id === "LeftHand" || id === "RightHand") && <span className={styles.hand_side} aria-hidden="true">{id === "LeftHand" ? "L" : "R"}</span>}
