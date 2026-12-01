@@ -275,3 +275,12 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
         escape: escapeKey, groupProps,
     };
 }
+
+// An edit of the draft that is there, for `change` and `setDraft` (#1655 ★4): the edit gets the
+// draft, never a missing one. A missing draft is left as it is: null until the hook makes it from
+// the first saved value, a render after the form starts showing that value, and undefined while
+// the saved value is. An edit made before the draft is made is dropped, as the forms' own checks
+// dropped it.
+export function ifDrafted<T>(edit: (draft: T) => T): (previous: DraftState<T>) => DraftState<T> {
+    return previous => previous === null || previous === undefined ? previous : edit(previous);
+}

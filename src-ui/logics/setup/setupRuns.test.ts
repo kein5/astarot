@@ -65,7 +65,7 @@ test("a run stopped before it starts is held as stopped, and an ended one is lef
     for (const run of [translation, started]) {
         assert.deepEqual(stoppedBeforeStart(run), { ...run, phase: "failed", failure: "stopped" }, run.phase);
     }
-    const done: ModelRun = { ...translation, phase: "done" };
+    const done: ModelRun = { ...translation, phase: "done", failure: null };
     assert.equal(stoppedBeforeStart(done), done);
     assert.equal(stoppedBeforeStart(null), null);
 });

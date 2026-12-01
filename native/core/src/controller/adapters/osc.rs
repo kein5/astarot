@@ -45,6 +45,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/send_message_to_vrc", OPEN, |core, _| with(core, |a| a.set_send_message_to_vrc(true)));
     b.with("/set/disable/send_message_to_vrc", OPEN, |core, _| with(core, |a| a.set_send_message_to_vrc(false)));
     b.with("/get/data/vrchat_osc_presence", OPEN, |core, _| with(core, |a| ok(a.vrchat_presence())));
+    b.switch("vrchat_presence_check", keys::VRCHAT_PRESENCE_CHECK, true);
     b.with("/set/data/osc_ip_address", OPEN, |core, data| with(core, |a| a.set_osc_ip_address(data)));
     b.with("/set/data/osc_port", OPEN, |core, data| with(core, |a| a.set_osc_port(data)));
     b.with("/set/enable/osc_query", OPEN, |core, _| with(core, |a| a.set_osc_query(true)));
@@ -218,8 +219,12 @@ impl Adapters {
         ok(self.config.read_json(keys::SEND_MESSAGE_TO_VRC))
     }
 
-    /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell.
+    /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell. With
+    /// the check turned off (#1662), "unknown" without asking discovery or VRChat.
     fn vrchat_presence(&self) -> Value {
+        if !self.config.read(keys::VRCHAT_PRESENCE_CHECK) {
+            return json!("unknown");
+        }
         let presence = self.osc().and_then(|osc| osc.vrchat_presence());
         json!(match presence {
             Some(true) => "found",
