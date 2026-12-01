@@ -40,7 +40,7 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
     // shrink back when it goes, so the field itself never gets smaller.
     useLayoutEffect(() => {
         const height = isOverflowing && warning.current && container.current
-            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap || '0') : 0;
+            ? warning.current.offsetHeight + parseFloat(getComputedStyle(container.current).rowGap) : 0;
         const delta = height - grown.current;
         if (!delta || !bridge.growBy) return;
         grown.current = height;

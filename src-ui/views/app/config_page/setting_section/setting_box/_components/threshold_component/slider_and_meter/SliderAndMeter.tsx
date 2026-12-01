@@ -64,7 +64,7 @@ const ThresholdVolumeMeter_Mic = (props: SliderAndMeterProps) => {
                     onChange={(e) => props.setUiThresholdFunction(e.target.value)}
                     onMouseUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
                     onKeyUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
-                    aria-label={t(props.id === "mic_threshold" ? "vr_panel.mic_threshold" : "vr_panel.speaker_threshold")}
+                    aria-label={t("vr_panel.mic_threshold")}
                     className={styles.threshold_slider}
                 />
             }
@@ -96,7 +96,7 @@ const ThresholdVolumeMeter_Speaker = (props: SliderAndMeterProps) => {
                     onChange={(e) => props.setUiThresholdFunction(e.target.value)}
                     onMouseUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
                     onKeyUp={(e) => props.setThresholdFunction(e.currentTarget.value)}
-                    aria-label={t(props.id === "mic_threshold" ? "vr_panel.mic_threshold" : "vr_panel.speaker_threshold")}
+                    aria-label={t("vr_panel.speaker_threshold")}
                     className={styles.threshold_slider}
                 />
             }
