@@ -10,7 +10,7 @@ import { componentName, componentOf, drawWith, find, findIn, hooks, loadModule, 
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import { loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts";
 import * as translationCatalog from "../../../../../../logics/translation/translationCatalog.ts";
-import type { ApiItem, EngineItem, TranslationCatalog } from "../../../../../../logics/translation/translationCatalog.ts";
+import type { ApiItem, EngineItem, TranslationCatalog, TranslationProtocol, TranslationRuntime } from "../../../../../../logics/translation/translationCatalog.ts";
 import type { PendingCatalogChange } from "../../../../../../logics/translation/useTranslationCatalog.ts";
 
 const REGISTER = "/run/register_translation_catalog_entry";
@@ -38,7 +38,7 @@ const shippedApi: ApiItem[] = [
     { id: "DeepL_API", origin: "builtin", name: "DeepL_API", kind: "cloud", available: false },
     { id: "Ollama", origin: "builtin", name: "Ollama", kind: "local_server", available: true },
 ];
-const catalogWith = (engine: EngineItem[] = [], api: ApiItem[] = [], runtimes = ["onnx"]): TranslationCatalog =>
+const catalogWith = (engine: EngineItem[] = [], api: ApiItem[] = [], runtimes: TranslationRuntime[] = ["onnx"]): TranslationCatalog =>
     ({ engine: [...shippedEngine, ...engine], api: [...shippedApi, ...api], runtimes, protocols: ["openai_compatible"] });
 
 const reset = (catalog: TranslationCatalog) => {
@@ -46,6 +46,9 @@ const reset = (catalog: TranslationCatalog) => {
     hook = { catalog, error: null, pending: null, send: (endpoint, data) => { sent.push([endpoint, data]); } };
 };
 const sentTo = (endpoint: string) => sent.filter(([to]) => to === endpoint).map(([, data]) => data);
+// A second protocol, given on purpose: the core has one (TRANSLATION_PROTOCOLS), and the API form's
+// list of two is what it offers once the core has more.
+const OTHER_PROTOCOL = unchecked<TranslationProtocol>("other_kind");
 
 // t: the words of the test's own, where a test reads what a key is given; the harness's otherwise.
 type Translate = (key: string, options?: object) => string;
@@ -499,7 +502,7 @@ test("the add forms' lists offer what the backend has, and are fixed while one c
             nodesIn(select).filter(node => node.type === kitStandIns.SelectOption).map(node => [node.props.value, textOf(node)])];
     };
     const runtime = "translation_catalog.field.runtime", protocol = "translation_catalog.field.protocol";
-    reset({ ...catalogWith([], [], ["onnx", "llamacpp"]), protocols: ["openai_compatible", "other_kind"] });
+    reset({ ...catalogWith([], [], ["onnx", "llamacpp"]), protocols: ["openai_compatible", OTHER_PROTOCOL] });
     assert.deepEqual(choices((await form(context, "engine", words))(), runtime), [true, "onnx", false, [["onnx", "translation_catalog.runtime.onnx"], ["llamacpp", "llamacpp"]]]);
     assert.deepEqual(choices((await form(context, "api", words))(), protocol),
         [true, "openai_compatible", false, [["openai_compatible", "translation_catalog.protocol.openai_compatible"], ["other_kind", "other_kind"]]]);
@@ -519,7 +522,7 @@ test("the add forms' lists offer what the backend has, and are fixed while one c
 // is, and while the removal is sent the form's list waits too, as every list of the catalog does.
 test("the API form's protocol list and a card's confirmation work side by side", async context => {
     reset({ ...catalogWith([], [{ id: "tr-1", origin: "user", name: "Home server", protocol: "openai_compatible",
-        url: "http://192.168.1.5:8000/v1", model: "", has_key: true, key_in_memory: false, in_use: false }]), protocols: ["openai_compatible", "other_kind"] });
+        url: "http://192.168.1.5:8000/v1", model: "", has_key: true, key_in_memory: false, in_use: false }]), protocols: ["openai_compatible", OTHER_PROTOCOL] });
     const drawForm = await form(context, "api"), drawCard = await card(context, "api", "tr-1");
     const protocol = () => labelled(drawForm(), "translation_catalog.field.protocol");
     protocol().props.onChange({ target: { value: "other_kind" } });

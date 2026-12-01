@@ -21,7 +21,7 @@ import { PathField } from "../_components/path_field/PathField";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
 import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
 import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
-import type { ApiForm as ApiFields, ApiItem, EngineForm as EngineFields, EngineItem, TranslationCatalog }
+import type { ApiForm as ApiFields, ApiItem, EngineForm as EngineFields, EngineItem, TranslationCatalog, TranslationProtocol, TranslationRuntime }
     from "../../../../../../logics/translation/translationCatalog";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent,
     InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "astarot-segal";
@@ -240,7 +240,7 @@ const onEnter = (submit: () => void, busy: boolean) => (event: KeyboardEvent<HTM
 const MODEL_FOLDER = { kind: "folder" } as const;
 const GGUF_FILE = { kind: "file", extensions: ["gguf"] } as const;
 
-const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
+const EngineForm = ({ runtimes }: { runtimes: readonly TranslationRuntime[] }) => {
     const { t } = useI18n();
     const { send, pending } = useTranslationCatalog();
     const id = useId();
@@ -252,8 +252,15 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
     // A translation LLM is one GGUF file and names its device (ADR-015).
     const llamacpp = form.runtime === LLAMACPP;
     useClearOnSuccess("engine", () => { setForm(empty); setProblem(null); });
-    const set = (key: keyof EngineFields) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    const set = (key: Exclude<keyof EngineFields, "runtime">) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
         setForm(current => ({ ...current, [key]: event.target.value }));
+    // The runtimes the select offers; the one chosen is always among them.
+    const offered: readonly TranslationRuntime[] = runtimes.length ? runtimes : ["onnx"];
+    const chooseRuntime = (event: ChangeEvent<HTMLSelectElement>) => {
+        const runtime = offered.find(name => name === event.target.value);
+        /* v8 ignore else -- the select lists only the offered runtimes */
+        if (runtime) setForm(current => ({ ...current, runtime }));
+    };
     const submit = () => {
         const checked = engineRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
@@ -277,8 +284,8 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
             </label>
             {/* The engine first: it says whether a folder or a file is asked for. */}
             <label>{t("translation_catalog.field.runtime")}
-                <Select value={form.runtime} disabled={busy || runtimes.length < 2} onChange={set("runtime")}>
-                    {(runtimes.length ? runtimes : ["onnx"]).map(runtime =>
+                <Select value={form.runtime} disabled={busy || runtimes.length < 2} onChange={chooseRuntime}>
+                    {offered.map(runtime =>
                         <SelectOption key={runtime} value={runtime}>{t(`translation_catalog.runtime.${runtime}`, { defaultValue: runtime })}</SelectOption>)}
                 </Select>
             </label>
@@ -310,7 +317,7 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
     </Fold>;
 };
 
-const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
+const ApiForm = ({ protocols }: { protocols: readonly TranslationProtocol[] }) => {
     const { t } = useI18n();
     const { send, pending } = useTranslationCatalog();
     const id = useId();
@@ -319,8 +326,15 @@ const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
     const [problem, setProblem] = useState<string | null>(null);
     const busy = !!pending;
     useClearOnSuccess("api", () => { setForm(empty); setProblem(null); });
-    const set = (key: keyof ApiFields) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    const set = (key: Exclude<keyof ApiFields, "protocol">) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
         setForm(current => ({ ...current, [key]: event.target.value }));
+    // The protocols the select offers; the one chosen is always among them.
+    const offered: readonly TranslationProtocol[] = protocols.length ? protocols : ["openai_compatible"];
+    const chooseProtocol = (event: ChangeEvent<HTMLSelectElement>) => {
+        const protocol = offered.find(name => name === event.target.value);
+        /* v8 ignore else -- the select lists only the offered protocols */
+        if (protocol) setForm(current => ({ ...current, protocol }));
+    };
     const submit = () => {
         const checked = apiRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
@@ -340,8 +354,8 @@ const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
                     placeholder={t("translation_catalog.placeholder.api_name")} onChange={set("name")} />
             </label>
             <label>{t("translation_catalog.field.protocol")}
-                <Select value={form.protocol} disabled={busy || protocols.length < 2} onChange={set("protocol")}>
-                    {(protocols.length ? protocols : ["openai_compatible"]).map(protocol =>
+                <Select value={form.protocol} disabled={busy || protocols.length < 2} onChange={chooseProtocol}>
+                    {offered.map(protocol =>
                         <SelectOption key={protocol} value={protocol}>{t(`translation_catalog.protocol.${protocol}`, { defaultValue: protocol })}</SelectOption>)}
                 </Select>
             </label>
