@@ -87,7 +87,7 @@ function stopListening(): void {
     if (zones.size || !listening) return;
     const pending = listening;
     listening = null;
-    pending.then(unlisten => unlisten?.());
+    void pending.then(unlisten => unlisten?.());
 }
 
 // Returns the function that removes the zone.

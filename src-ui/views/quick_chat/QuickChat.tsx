@@ -107,7 +107,7 @@ export const QuickChat = ({ bridge = quickChatBridge }: { bridge?: QuickChatBrid
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={event => {
                 if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === 'Enter' && !event.shiftKey && context.enter_to_send) { event.preventDefault(); if (!event.repeat) submit(); }
+                if (event.key === 'Enter' && !event.shiftKey && context.enter_to_send) { event.preventDefault(); if (!event.repeat) void submit(); }
             }} />
         {isOverflowing && <p ref={warning} id={lengthWarningId} className={styles.length_warning}>
             <span role="status">{t('studio.chatbox_too_long', { max: CHATBOX_MAX_LENGTH })}</span>

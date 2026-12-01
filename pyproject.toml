@@ -4,7 +4,7 @@
 #   uv sync --only-group voice-test     # model-free contract tests (tools/dev.py setup --scope headless)
 #   uv sync --only-group voice-ui-test  # browser tests (tools/dev.py setup --scope browser)
 #
-# The version follows package.json; utils/update_version.py updates it and
+# The version follows package.json; tools/update_version.py updates it and
 # uv.lock together.
 [project]
 name = "astarot"
@@ -37,7 +37,7 @@ voice-test = [
     # from this wheel (tools/runtime_libraries.py; its hash is held to uv.lock's).
     "openvr==2.12.1401",
 ]
-# The packaging helper of the Windows package (utils/zip.py in `npm run release`), installed into
+# The packaging helper of the Windows package (tools/zip.py in `npm run release`), installed into
 # the build's Python by the composite action .github/actions/windows-package.
 windows-package = [
     "tqdm==4.70.1",

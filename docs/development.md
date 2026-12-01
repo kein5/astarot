@@ -198,7 +198,7 @@ For Python, the dedicated venv comes first, then an existing `.venv`. With `--py
 
 `doctor` and `check` do not fetch dependency packages or models, and do not start the app, the microphone, speech output or GPU inference. In child processes they remove the environment variables that start with `ASTAROT_` and `VRCT_`, extra pytest arguments and the automatic loading of external plugins, and they put Hugging Face offline. These settings keep tests from starting by mistake; they are not a network sandbox that contains arbitrary test code. The HTTP/UDP contract tests use temporary local ports. In a sandbox that forbids networking, those tests fail.
 
-`check` creates caches and temporary files for the checks, and rewrites `dist` for the UI and Cargo's build directory for Rust. It does not call npm's `dev` / `build` / `task-kill`, which stop a running copy of the normal app. When rustc is present, the tooling tests compile and run the unit tests of `src-tauri/src/single_instance.rs` in a temporary directory (`tests/devtools/test_single_instance.py`). Release builds run in the dedicated workspace described in [the Linux build steps](voice-stack/linux-build-pipeline.md).
+`check` creates caches and temporary files for the checks, and rewrites `dist` for the UI and Cargo's build directory for Rust. It does not call npm's `dev` / `build`, which delete the build output (`build/`, `dist/`, `src-tauri/bin/`, and `target/` too for `dev`) before they start or build the app. When rustc is present, the tooling tests compile and run the unit tests of `src-tauri/src/single_instance.rs` in a temporary directory (`tests/devtools/test_single_instance.py`). Release builds run in the dedicated workspace described in [the Linux build steps](voice-stack/linux-build-pipeline.md).
 
 The run stops at the first failure. The exit codes are:
 
@@ -403,6 +403,7 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 ```
 
 - Coverage is measured per crate, with that crate's own tests only. The crates share one workspace, but `cargo llvm-cov` with a crate's manifest reports only that crate's files. Code reached from the core's integration tests does not count in that crate's figure, and neither do the tests that need a real PipeWire (`--ignored`). So that coverage can be measured even when tests fail, `tools/rust_coverage.py` passes `--ignore-run-fail` and lists the failing crates in the table.
+- `tools/rust_coverage.py` runs a crate's tests and its report as two steps (`cargo llvm-cov --no-report`, then `cargo llvm-cov report`). In between, llvm-profdata reads each profile (`*.profraw`). A profile it cannot read, such as one from a child process that was stopped while it wrote its profile, would stop the merge for the whole crate. So it is left out, and the Note column says how many were left out. A crate is listed as not measured only when none of its profiles can be read.
 - cargo-mutants does nothing unless all tests pass without mutations.
 - By default, cargo-mutants copies the crate to a temporary folder and mutates the copy. In `native/core`, the relative paths to sibling crates differ between the normal dependencies and the test dependencies, so the copy does not build. It is therefore run with `--in-place` (mutating in place, one mutant at a time). Do not edit that crate's files while it runs.
 - proptest writes failing inputs to `proptest-regressions/` and tries them first in the next run. Inputs that failed against mutated code are not worth keeping, so mutation testing runs with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
@@ -598,7 +599,7 @@ mise run build:voice-gate
 mise run check:voice
 ```
 
-To use RVC in the app started from source, also build the RVC worker into `build/` (this needs Rust, and it is the same on Windows and Linux). The worker does not carry ONNX Runtime; it loads it from the runtime that the app downloaded with the user's consent, so this build downloads nothing. The release builds (`tools/build_linux.py`, `bat/build.bat`) run it automatically.
+To use RVC in the app started from source, also build the RVC worker into `build/` (this needs Rust, and it is the same on Windows and Linux). The worker does not carry ONNX Runtime; it loads it from the runtime that the app downloaded with the user's consent, so this build downloads nothing. The release builds (`tools/build_linux.py`, `tools/build.bat`) run it automatically.
 
 ```sh
 mise run build:rvc-worker
@@ -832,7 +833,7 @@ Pythonは専用venvを優先し、次に既存の `.venv` を探します。`--p
 
 `doctor` と `check` は依存パッケージ・モデルを取得せず、アプリ、マイク、発声、GPU推論を起動しません。子プロセスでは `ASTAROT_` と `VRCT_` で始まる環境変数、pytest追加引数・外部pluginの自動読込みを除外し、Hugging Faceをofflineにします。これは試験の誤起動を防ぐ設定であり、任意のテストコードを封じるネットワークsandboxではありません。HTTP/UDP契約試験はローカルの一時ポートを使います。通信を禁止するsandboxではその試験が失敗します。
 
-`check` はキャッシュや検証用の一時ファイルを作り、UIでは `dist`、RustではCargoのビルド先を書き換えます。起動中の通常アプリを停止するnpmの `dev` / `build` / `task-kill` は呼びません。tooling試験では、rustcがある場合に一時ディレクトリで `src-tauri/src/single_instance.rs` の単体試験をコンパイルして実行します（`tests/devtools/test_single_instance.py`）。配布ビルドは[Linuxビルド手順](voice-stack/linux-build-pipeline.md)の専用workspaceで行います。
+`check` はキャッシュや検証用の一時ファイルを作り、UIでは `dist`、RustではCargoのビルド先を書き換えます。ビルドの出力（`build/`、`dist/`、`src-tauri/bin/`、`dev` では `target/` も）を消してからアプリを起動またはビルドするnpmの `dev` / `build` は呼びません。tooling試験では、rustcがある場合に一時ディレクトリで `src-tauri/src/single_instance.rs` の単体試験をコンパイルして実行します（`tests/devtools/test_single_instance.py`）。配布ビルドは[Linuxビルド手順](voice-stack/linux-build-pipeline.md)の専用workspaceで行います。
 
 最初に見つかった失敗で停止します。終了コードは次のとおりです。
 
@@ -1037,6 +1038,7 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 ```
 
 - カバレッジはクレートごとに、そのクレートの試験だけで測ります。クレートは1つのワークスペースにまとまっていますが、クレートのマニフェストを指定した `cargo llvm-cov` は、そのクレートのファイルだけを報告します。中核の統合試験から通っているコードも、そのクレートの数字には入りません。実機のPipeWireが要る試験（`--ignored`）も入りません。試験が落ちても測れるよう、`tools/rust_coverage.py` は `--ignore-run-fail` を付け、落ちたクレートは表に書きます。
+- `tools/rust_coverage.py` は、クレートの試験と集計を2つの段に分けて流します（`cargo llvm-cov --no-report` のあとに `cargo llvm-cov report`）。その間に、llvm-profdata で各プロファイル（`*.profraw`）を読みます。読めないプロファイル（プロファイルを書いている途中で止められた子プロセスのものなど）が1つでもあると、そのクレートの集計全体が止まります。そのため読めないものは外し、外した数を表の Note の列に書きます。読めるプロファイルが1つもないときだけ、そのクレートを測れなかったものとして表に書きます。
 - cargo-mutants は、変異のない状態で試験がすべて通らないと何もしません。
 - cargo-mutants は既定でクレートを一時フォルダーに写して変異させます。`native/core` は、兄弟のクレートへの相対パスが通常の依存と試験用の依存で食い違い、写したものがビルドできません。そのため `--in-place`（その場で1件ずつ変異させる）で回します。回している間は、そのクレートのファイルを編集しないでください。
 - proptest は、落ちた入力を `proptest-regressions/` に書き残し、次の実行で先に試します。変異させたコードで落ちた入力は残す意味がないので、ミューテーションテストは `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1` を付けて回します。
@@ -1232,7 +1234,7 @@ mise run build:voice-gate
 mise run check:voice
 ```
 
-ソースから起動したアプリでRVCを使うときは、RVCのワーカーも `build/` にビルドします（Rustが必要です。WindowsとLinuxのどちらでも同じです）。ワーカーはONNX Runtimeを持たず、アプリが同意のうえで取得した実行環境から読み込むので、このビルドは何もダウンロードしません。配布物のビルド（`tools/build_linux.py`、`bat/build.bat`）はこれを自動で実行します。
+ソースから起動したアプリでRVCを使うときは、RVCのワーカーも `build/` にビルドします（Rustが必要です。WindowsとLinuxのどちらでも同じです）。ワーカーはONNX Runtimeを持たず、アプリが同意のうえで取得した実行環境から読み込むので、このビルドは何もダウンロードしません。配布物のビルド（`tools/build_linux.py`、`tools/build.bat`）はこれを自動で実行します。
 
 ```sh
 mise run build:rvc-worker

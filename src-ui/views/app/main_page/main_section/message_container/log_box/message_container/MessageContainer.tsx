@@ -41,7 +41,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     // The resend button is there only with the actions (showResendButton), and only on a row of
     // the user's own, whose text is always there.
     const resendFunction = () => {
-        sendMessage?.(messages.original.message);
+        void sendMessage?.(messages.original.message);
     };
     const editFunction = () => {
         updateMessageInputValue?.(messages.original.message ?? "");

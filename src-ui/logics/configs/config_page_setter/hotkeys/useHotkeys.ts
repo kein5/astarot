@@ -98,6 +98,11 @@ const reconcileNative = <T>(operation: () => T | PromiseLike<T>): Promise<T> => 
     nativeRegistration = result.catch(() => {});
     return result;
 };
+// The plugin's unregisterAll can fail (unregister_all returns an error). Where nothing more can be
+// done about it, it is logged and the caller goes on.
+const releaseNativeShortcuts = () => reconcileNative(() => unregisterAll()).catch((error: unknown) => {
+    console.warn("Global shortcuts could not be unregistered", error);
+});
 // Remember that a bind may have reached Rust, even if its UI owner was disposed.
 let portalBound: boolean = import.meta.hot?.data.portalBound ?? false;
 let portalListener: PortalListener | null = null;
@@ -132,7 +137,7 @@ const ensurePortalListener = () => {
         listener.ready = Promise.allSettled([
             listen<PortalActivation>("portal-shortcut", ({ payload }) => {
                 if (portalListener === listener && !portalPaused && shortcutsEnabled() && portalHandler) {
-                    portalHandler(payload.id, payload.activation_token ?? null);
+                    void portalHandler(payload.id, payload.activation_token ?? null);
                 }
             }),
             listen("portal-shortcuts-lost", () => {
@@ -337,7 +342,9 @@ export const useHotkeys = () => {
     };
 
     const registerPortalShortcuts = async (isCurrent: () => boolean) => {
-        await reconcileNative(() => unregisterAll());
+        // The desktop binds these keys, not the plugin. A plugin that cannot clear its own does not
+        // stop the bind; stopping here left no hotkey working, without a word.
+        await releaseNativeShortcuts();
         if (!isCurrent()) return;
         portalHandler = runAction;
         const shortcuts: Record<string, string[]> = {};
@@ -507,9 +514,10 @@ export const useHotkeys = () => {
         setHotkeys,
         setSuccessHotkeys,
         registerShortcuts,
+        // A key the plugin could not clear runs nothing: pauseShortcuts has made its registration stale.
         unregisterAll: async () => {
             pauseShortcuts();
-            await reconcileNative(() => unregisterAll());
+            await releaseNativeShortcuts();
         },
         openQuickChat,
     };

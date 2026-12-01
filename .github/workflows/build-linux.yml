@@ -19,7 +19,6 @@ on:
       - 'mise.toml'
       - 'mise.lock'
       - 'package*.json'
-      - 'packaging/appimage/**'
       - 'tools/**'
       - 'tests/**'
       - 'licenses/**'

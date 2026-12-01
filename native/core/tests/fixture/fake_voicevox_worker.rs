@@ -14,6 +14,8 @@ use std::sync::mpsc::channel;
 use astarot_voicevox::protocol::{Event, Measured, Ready, Request, Style, Synthesis, Voice};
 use astarot_voicevox::synthesis::{serve, Synthesizer};
 
+mod exiting;
+
 fn argument(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
@@ -66,6 +68,7 @@ impl Synthesizer for Fake {
 }
 
 fn main() {
+    exiting::ignore_sigterm_while_exiting();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runtime = std::path::PathBuf::from(argument(&args, "--runtime").expect("--runtime"));
     let mut out = std::io::stdout().lock();

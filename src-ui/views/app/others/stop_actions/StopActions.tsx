@@ -37,7 +37,7 @@ export const StopActions = ({ classes, size, announce = true }: { classes: Reado
     const { t } = useI18n();
     const { status, route, send } = useVoice();
     const { stop: { offered, phase }, mute: { known, muted, resumeBlocked }, pressStop, toggleMute } = useVoiceControls();
-    useEffect(() => { send("/get/data/voice_status"); send("/get/data/voice_route"); }, [send]);
+    useEffect(() => { void send("/get/data/voice_status"); void send("/get/data/voice_route"); }, [send]);
     // The backend reports a count; anything else counts as an empty queue.
     const queued = typeof status.queued === "number" ? status.queued : 0;
     const stop = queued > 0 ? t("voice_ui.topbar_stop_count", { count: queued }) : t("voice_ui.topbar_stop");
