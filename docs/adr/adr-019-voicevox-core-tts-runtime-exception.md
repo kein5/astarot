@@ -3,12 +3,26 @@ date: 2026-11-23
 status: accepted
 era: rust-core
 validity: current
-implementation_status: pending
-implementation_checked: 2026-11-30
+implementation_status: implemented
+implementation_checked: 2026-12-01
+implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機でアプリを通した確認（DirectML の経路と OS の DirectML.dll）は残っている。制限のあるキャラクターを含む VVM への拡張（決定の 4）は、別に進める。"
 evidence:
   - docs/adr/adr-019-voicevox-core-tts-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
   - docs/adr/adr-008-external-speech-engines.md
+  - native/voicevox/src/bin/voicevox_worker.rs
+  - native/voicevox/src/synthesis.rs
+  - native/voicevox/tests/real_runtime.rs
+  - native/tts/src/in_app_voicevox.rs
+  - native/tts/tests/in_app_voicevox_real.rs
+  - native/model-catalog/src/voicevox.rs
+  - native/voice-conversion/src/runtime.rs
+  - native/core/src/controller/voice/voicevox.rs
+  - src-ui/views/app/config_page/setting_section/setting_box/tts/InAppVoicevox.tsx
+  - tests/integration/inAppVoicevox.spec.ts
+  - tools/distribution_policy.py
+  - NOTICE.md
+  - docs/voice-stack/licensing.md
 ---
 # ADR-019: Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012)
 
