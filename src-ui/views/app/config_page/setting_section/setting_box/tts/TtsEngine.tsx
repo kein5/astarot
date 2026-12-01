@@ -12,7 +12,7 @@ import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import type { DraftState } from "../../../../../../logics/voice/useSettingsDraft";
 import type { Translate } from "../../../../../../logics/errors/errorText.ts";
 import { Button, Select, SelectOptGroup, SelectOption, TextField } from "astarot-segal";
-import { InAppVoicevoxVoice, VOICEVOX_CORE } from "./InAppVoicevox";
+import { InAppVoicevoxVoice, VOICEVOX_CORE, useInAppVoicevoxOffered } from "./InAppVoicevox";
 
 export type TtsEngineId = "voicevox" | "coeiroink" | "aivis" | "sharevox";
 // url: the setting that holds the engine's address; example: its own address.
@@ -185,6 +185,9 @@ export const TtsEngine = ({ draft, setDraft, resetDraft, saved, part }: TtsEngin
     const engine = draft.japanese_engine || "speechcpp";
     const spec = ttsEngineSpec(engine), terms = spec?.terms;
     const inApp = engine === VOICEVOX_CORE;
+    // In-app VOICEVOX only where the package ships its worker. A saved choice stays in the list,
+    // and its voice part says that this package does not include it.
+    const inAppOffered = useInAppVoicevoxOffered() || inApp;
     const url = spec ? draft[spec.url] ?? "" : "";
     const check = () => send("/get/data/tts_engine_voices", { engine, url });
     const choice = part !== "details", details = part !== "choice";
@@ -221,7 +224,7 @@ export const TtsEngine = ({ draft, setDraft, resetDraft, saved, part }: TtsEngin
             <Select aria-label={t("voice_ui.engine.label")} value={engine} onChange={event => choose(event.target.value)}>
                 <SelectOption value="speechcpp">{t("voice_ui.engine.speechcpp")}</SelectOption>
                 {/* In-app VOICEVOX (ADR-019), apart from the VOICEVOX installed on the PC below it. */}
-                <SelectOption value={VOICEVOX_CORE}>{t("voice_ui.engine.voicevox_core")}</SelectOption>
+                {inAppOffered && <SelectOption value={VOICEVOX_CORE}>{t("voice_ui.engine.voicevox_core")}</SelectOption>}
                 {Object.entries(TTS_ENGINES).map(([id, item]) => <SelectOption key={id} value={id}>{item.name}</SelectOption>)}
             </Select>
         </FormRow>}
