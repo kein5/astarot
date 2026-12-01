@@ -302,6 +302,28 @@ fn the_volume_meter_reports_levels_and_needs_a_device() {
 }
 
 #[test]
+fn mic_input_reports_how_loud_the_recorder_hears_the_microphone() {
+    // #1622: Mic input's meter on the recorder, as realtime captions report theirs (#1516): the
+    // loudest audio of the last half second, on the volume meter's scale, while it recognises.
+    let run = start(cloud());
+    let levels = || run.ui.ok("/get/data/recorder_level", None);
+    assert_eq!(levels(), json!({ "mic": null, "speaker": null }));
+    // The volume meter alone recognises nothing: no level here, the meter has its own.
+    assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
+    assert_eq!(levels()["mic"], Value::Null);
+    assert_eq!(run.ui.ok("/set/disable/check_mic_threshold", None), false);
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    assert_eq!(levels()["mic"], 0, "nothing heard yet");
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200)]);
+    eventually("the speech's level", || levels()["mic"] == 3000);
+    eventually("quiet again", || levels()["mic"] == 0);
+    assert_eq!(levels()["speaker"], Value::Null);
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    assert_eq!(levels(), json!({ "mic": null, "speaker": null }));
+    run.ui.stop();
+}
+
+#[test]
 fn changing_the_engine_stops_the_recorder_that_used_the_old_one() {
     // #394: the recorder kept sending to the engine it started with.
     let run = start(json!({
