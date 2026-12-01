@@ -138,6 +138,20 @@ fn a_new_destination_gets_every_value_again() {
     run.ui.stop();
 }
 
+// A change the handler could not make keeps the destination, and what the link sent there stays
+// sent: nothing goes again, and a reset still due would still go.
+#[test]
+fn a_destination_change_that_failed_sends_nothing_again() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 3);
+    // Receiving cannot start for VRChat on this PC: the handler goes back to the destination it had.
+    run.opened.last().receive_fails.store(true, Ordering::SeqCst);
+    assert_eq!(error_code(&ui.request("/set/data/osc_ip_address", Some(json!("127.0.0.1")))), "VALIDATION_CANNOT_SET_IP");
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), Vec::new());
+    run.ui.stop();
+}
+
 // A send waits while the OSC handler changes its destination, and that change waits for the
 // receive thread: a toggle heard meanwhile must not wait for the send.
 #[test]
