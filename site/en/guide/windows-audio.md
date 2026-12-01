@@ -35,7 +35,7 @@ If "Input to forward" for the voice changer is "CABLE Output", it does not start
 
 ## Mute
 
-"Mute" at the top of the main screen stops speech and the voice changer together. While it is on, the app plays silence into the cable.
+"Mute ASTAROT's audio output" at the top of the main screen stops speech and the voice changer together. While it is on, the app plays silence into the cable.
 
 ## Check with a test sound
 

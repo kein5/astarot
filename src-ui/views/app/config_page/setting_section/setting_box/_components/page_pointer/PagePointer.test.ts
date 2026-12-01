@@ -42,10 +42,12 @@ test("every button that opens another settings page names that page, with what i
     // realtime captions' microphone and listening on the Device page (#1266 ★3, both drawn by one
     // RealtimeSourcePointer that names the input in use, #1510), and the saved
     // phrases' page from its experimental switch and from the Hotkeys page (#445). The row from Talk
-    // AI's experimental switch to its page (#1266 K-4) went when it graduated (#388).
+    // AI's experimental switch to its page (#1266 K-4) went when it graduated (#388). The proxy
+    // conversation's reasons lead to speech and to listening (#1564).
     assert.deepEqual(links.map(link => `${link.path.split("/").at(-1)}:${link.tab}`).sort(), [
         "Device.tsx:transcription", "Device.tsx:vrchat", "DirectVoiceSettings.tsx:advanced_settings",
-        "DirectVoiceSettings.tsx:tts", "ExperimentalFeatures.tsx:saved_phrases", "Hotkeys.tsx:saved_phrases", "TalkAi.tsx:tts", "VoiceRouteSettings.tsx:device",
+        "DirectVoiceSettings.tsx:tts", "ExperimentalFeatures.tsx:saved_phrases", "Hotkeys.tsx:saved_phrases", "TalkAi.tsx:tts",
+        "TalkAiProxy.tsx:transcription", "TalkAiProxy.tsx:tts", "VoiceRouteSettings.tsx:device",
         "Vr.tsx:experimental_features",
         "Vrchat.tsx:advanced_settings", "Vrchat.tsx:ocr", "Vrchat.tsx:tts"]);
     for (const language of ["ja", "en"] as const) {

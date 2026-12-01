@@ -13,6 +13,7 @@ import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import * as styles from "./CompanionPanel.css.ts";
 import { Button, Switch, Toggle } from "astarot-segal";
 import { TalkAiStrip } from "./TalkAiStrip.tsx";
+import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 
 // The tray companion's control panel (Issue #355), there in every run: the main
 // screen's feature switches, in its order and under its names (#1235), opened from the tray or from
@@ -102,7 +103,9 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
 // main window's own presses. Stop speech is offered while there is speech to stop, and says what a
 // press is doing; otherwise it stays in place, aria-disabled, and says when it can be pressed. Mute
 // shows the route's mute as the core reports it, pressed and with "Muted" while muted; pressed
-// again it asks to unmute, which waits for the route to be ready.
+// again it asks to unmute, which waits for the route to be ready. Half the panel's width has no
+// room for Mute's name on one line, so it shows the short words, as a narrow top bar does, and its
+// accessible name stays the name.
 const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean; ask: (action: VoiceAction) => unknown }) => {
     const { t } = useI18n();
     const idleId = useId();
@@ -110,6 +113,7 @@ const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean
     const stop = voice.stop_phase === "stopping" ? t("voice_ui.topbar_stopping")
         : voice.stop_phase === "stopped" ? t("voice_ui.topbar_stopped") : t("voice_ui.topbar_stop");
     const mute = t("voice_ui.mute_row");
+    const muteShort = t("voice_ui.mute_short");
     return (
         <div className={styles.voice} role="group" aria-label={t("voice_ui.stop_actions")} data-companion-voice>
             <Button tone="danger" size="compact" className={styles.voiceButton} aria-disabled={!canStop || undefined}
@@ -122,7 +126,7 @@ const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean
             <Toggle tone="warning" size="compact" className={styles.voiceButton} pressed={voice.muted}
                 aria-pressed={voice.mute_known ? voice.muted : undefined} aria-label={mute}
                 disabled={!ready || (voice.muted && voice.resume_blocked)} onClick={() => ask(voice.muted ? "unmute" : "mute")}>
-                <span aria-hidden="true">{mute}</span>
+                <span aria-hidden="true">{muteShort}</span>
                 {voice.muted && <span className={styles.mutedBadge} aria-hidden="true">{t("voice_ui.topbar_muted")}</span>}
             </Toggle>
         </div>
@@ -164,13 +168,17 @@ type SwitchRowProps = {
 // The row is the switch's label, so pressing anywhere on it presses the kit's switch, and the
 // switch is named by the row's words, what it switches and its state. The words are read only as
 // that name, as they were inside the row's button, not once more beside it.
+// Its state in words: Mic input that is on while Mute is on says that it still recognizes (#1529).
+const switchWord = (value: SwitchState | undefined): string => value?.blocked === true ? "companion.unavailable"
+    : value?.on !== true ? "companion.off" : value.muted === true ? MIC_MUTED_KEY : "companion.on";
+
 const SwitchRow = ({ id, label, value, disabled, onClick, buttonRef, t }: SwitchRowProps) => {
     const on = value?.on === true, pending = value?.pending === true, blocked = value?.blocked === true;
     const unusable = disabled || pending;
     return (
         <label htmlFor={id} className={styles.switchRow} data-checked={on} data-blocked={blocked} data-busy={pending} data-disabled={unusable}>
             <span id={`${id}-label`} className={styles.switchLabel} aria-hidden="true">{label}</span>
-            <span id={`${id}-state`} className={styles.switchValue} aria-hidden="true">{t(blocked ? "companion.unavailable" : on ? "companion.on" : "companion.off")}</span>
+            <span id={`${id}-state`} className={styles.switchValue} aria-hidden="true">{t(switchWord(value))}</span>
             <Switch ref={buttonRef} id={id} checked={on} aria-labelledby={`${id}-label ${id}-state`} aria-busy={pending}
                 aria-disabled={blocked || undefined} disabled={unusable} onClick={onClick} />
         </label>

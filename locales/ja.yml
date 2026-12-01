@@ -113,9 +113,9 @@ voice:
     managed_lead: "VRChatの入力にASTAROT Managed Virtual Microphoneを選び、「ミュートを解除」を押してください。"
     managed_details: "PipeWireとsystemdを使うLinuxでは、保存時に仮想マイクを自動で準備します。ASTAROT終了後も残ります。"
     # 仮想マイクへ流すおしゃべりAIの応答も、ミュートで止まる（PR #1497 の ★5、#1499）。
-    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。"
-    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。"
-    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。"
+    mute_scope_managed: "この仮想マイクを通るTTSとVCと、そこへ流すおしゃべりAIの応答をまとめてミュートします。マイク入力の認識は続きます。"
+    mute_scope_external: "ASTAROTのテキスト読み上げと、仮想マイクへ流すおしゃべりAIの応答をミュートします。マイク入力の認識は続きます。"
+    mute_scope_device: "TTSと、仮想マイクへ流すおしゃべりAIの応答と、選んだ出力デバイスへ送る音声をミュートします。マイク入力の認識は続きます。"
     mute: "ミュートする"
     resume: "ミュートを解除"
     gate_pending: "ミュート状態を確認しています…"
@@ -365,6 +365,8 @@ main_page:
     backend_disconnected: "エンジンとの接続が切れました"
     translation: "翻訳"
     transcription_send: "マイク入力"
+    # ミュート中のマイク入力の下（#1529）。ミュートはASTAROTの声を止めるだけで、認識は続く。
+    mic_input_muted: "ミュート中もオン"
     transcription_receive: "聞き取り"
     ocr: "チャット読み取り（OCR）"
     tts: "テキスト読み上げ（TTS）"
@@ -1396,7 +1398,7 @@ config_page:
         stop_voice:
             label: "読み上げを停止"
         toggle_voice_mute:
-            label: "ミュートの切り替え"
+            label: "「ASTAROTの音声出力をミュート」の切り替え"
         toggle_voice_switch:
             label: "「{{name}}」オン/オフの切り替え"
         talk_ai_stop:
@@ -1444,6 +1446,7 @@ config_page:
                     desc: "メニューの「会話の基本」のおしゃべりAIの後ろに加わるページです。文とそのホットキーを書きます。"
             talk_ai_proxy:
                 label: "おしゃべりAIの代理会話"
+                lead: "おしゃべりAIのページに「代理会話」の節が加わります。オンにするだけでは、聞き取りも読み上げも始まりません。"
                 desc: "離席中や手が離せないあいだ、VRChatで話しかけてきた人に、おしゃべりAIがあなたの声で代わりに答えます。始めるたびに同意を求めます。試験中の機能です。"
             # アバターとの連携（#382）: 部分と、パラメーターの名前。スイッチの下に出す。
             avatar_parameters:
@@ -2190,8 +2193,11 @@ voice_ui:
     start_waiting_route: "音声経路の状態を確認しています"
     start_input_unavailable: "入力の一覧を取得できません。入力一覧を更新してください"
     start_running: "転送中です"
-    mute_row: "ミュート"
-    mute_row_description: "{{scope}}画面上部の「ミュート」と同じ操作です。"
+    # ミュートの1つの名前（2026-12-01 の PR #1600 の決定）。止まるものを言う。認識、翻訳、文字の送信は続く。
+    # 短い言葉は名前が入らない上のバーのためのもので、アクセシブルな名前は名前のまま（StopActions.tsx）。
+    mute_row: "ASTAROTの音声出力をミュート"
+    mute_short: "ミュート"
+    mute_row_description: "{{scope}}画面上部の「ASTAROTの音声出力をミュート」と同じ操作です。"
     monitor_heading: "モニター"
     generation_heading: "生成の設定"
     topbar_stop: "読み上げを停止"
@@ -3327,7 +3333,7 @@ virtual_mic:
         not_heard: "テスト音が「{{recording}}」に届きませんでした。"
         hint_volume: "Windowsのサウンドの設定で「{{playback}}」と「{{recording}}」がミュートや音量0になっていないか確かめてください。"
         hint_restart: "入れたばかりなら、Windowsを再起動してからもう一度試してください。"
-        stopped: "停止かミュートの操作でテストを止めました。"
+        stopped: "「読み上げを停止」か「ASTAROTの音声出力をミュート」でテストを止めました。"
         error:
             virtual_mic_voice_muted: "ミュート中なのでテスト音を流しません。メイン画面のミュートを解除してから試してください。"
             virtual_mic_recording_unavailable: "「{{recording}}」を開けませんでした。Windowsの設定の「プライバシーとセキュリティ」→「マイク」で、デスクトップアプリにマイクへのアクセスを許可しているか確かめてください。"
@@ -3743,6 +3749,125 @@ talk_ai:
         virtual_mic: "仮想マイクへ出力中：周りにも聞こえます"
         # メインのウィンドウから、設定のおしゃべりAIのページへ。
         settings: "おしゃべりAIの設定"
+    # The proxy conversation (#980, #1563, #1564): the experimental feature talk_ai_proxy.
+    proxy:
+        title: "代理会話"
+        intro: "離席中や手が離せないあいだ、VRChatで名前を呼ばれたら、おしゃべりAIがあなたの声で代わりに答えます。AIが代わりに答えていることを伝え、あなたの代わりに約束はせず、確かでないときは黙ります。"
+        lead: "周りの人の話は、聞き取りの音声認識が書いた文として、選んだサービスへ送られます。答えは毎回の確認なしに仮想マイクへ流れます。"
+        lead_details: "始めるたびに同意を求めます。マイクに話す、文を送る、「答えを止める」を押すと、すぐにあなたに会話を返します。聞いたことと答えたことは、ASTAROTのメモリにだけ置き、ログには書きません。"
+        locked: "代理会話の間は、その設定を変えられません。変えるには代理会話を終えてください。"
+        other_open: "おしゃべりAIとの会話中です。代理会話を始めるには、会話を終えてください。"
+        # The conversation's own section while a proxy conversation is on.
+        direct_blocked: "代理会話中です。ここで会話を始めるには、代理会話を終えてください。"
+        state:
+            idle: "代理会話はしていません。"
+            connecting: "代理会話を始めています…"
+            listening: "聞いています。名前を呼ばれたら答えます。"
+            thinking: "答えるか、どう答えるかを決めています…"
+            answering: "仮想マイクで代わりに答えています。"
+            yielded: "あなたが話しているので控えています。しばらく静かになると、また聞き始めます。"
+            muted: "ミュート中です。ミュートを解くまで答えません。"
+            rate_limited: "上限の回数まで答えたので休んでいます。しばらくすると聞き始めます。「再開」を押しても戻れます。"
+            failed: "代理会話が止まりました。{{reason}}"
+        start: "代理会話を始める"
+        stop: "代理会話を終える"
+        stop_answer: "答えを止める"
+        resume: "再開"
+        needs: "始める前に必要なこと"
+        missing:
+            talk_proxy_names_required: "呼び名を1つ以上入れてください。"
+            talk_proxy_model_required: "答えを決めるモデルを入れてください。"
+            talk_key_required: "「対話の相手」でOpenAIのAPIキーを入れてください。"
+            talk_proxy_speech_required: "読み上げをオンにしてください。"
+            talk_proxy_virtual_mic_required: "読み上げの出力先を仮想マイクにしてください。"
+            talk_proxy_listening_required: "周りの人の聞き取り（ゲーム音声の音声認識）をオンにしてください。"
+            talk_proxy_feedback: "聞き取りのデバイスが、答えを流す仮想ケーブルです。別の聞き取りのデバイスを選んでください。"
+        names:
+            label: "呼び名"
+            desc: "VRChatで呼ばれる名前を、読点かカンマで区切って入れます。表示名、あだ名、その読みなど、5つまでです。どれかが言われたときだけ答えます。"
+            more: "最初の5つだけを残しました。"
+        instructions:
+            label: "あなたの状況"
+            desc: "状況と話し方の短いメモです。たとえば「10分ほど離席中。日本語でくだけた口調で」。代理が伝えるのは、ここに書いたことだけです。1,000文字までです。"
+        engine:
+            title: "答えを決めるサービス"
+            desc: "聞いたことから、答えるかどうかと何を言うかを決めるサービスです。"
+            status: "{{service}}・{{model}}"
+        backend:
+            label: "サービス"
+            desc: "OpenAIは「対話の相手」のOpenAIのAPIキーを使い、そのアカウントに課金されます。ローカルのサーバーは、PCかLANで動かすOpenAI互換のサーバーです（OllamaやLM Studioなど）。"
+            openai: "OpenAI（クラウド）"
+            local: "ローカルのサーバー"
+        model:
+            label: "モデル"
+            desc: "サービスの一覧にあるモデルの名前です。たとえば「gpt-4.1-mini」や「qwen3:8b」。入れるまで代理会話は始められません。"
+            none: "モデルが未入力"
+        local_url:
+            label: "ローカルのサーバーのアドレス"
+            desc: "サーバーのOpenAI互換のアドレスで、/v1で終わり、PCかLANにあるものです。Ollamaは http://127.0.0.1:11434/v1、LM Studioは http://127.0.0.1:1234/v1 です。"
+        # The values in use, on the line of the limits' "More settings" fold.
+        summary: "再開まで{{resume}}秒・1分に{{per_minute}}回まで・自動で終える：{{auto_stop}}"
+        count_value: "{{count}}回"
+        resume_seconds:
+            label: "また聞き始めるまで"
+            desc: "最後に話すか文を送ってから、また聞き始めるまでの時間です。"
+            value: "{{seconds}}秒"
+        per_minute:
+            label: "1分に答える回数"
+            desc: "1分のうちに答える回数の上限です。超えると、その1分が過ぎるまで休みます。"
+        per_ten_minutes:
+            label: "10分に答える回数"
+            desc: "10分のうちに答える回数の上限です。"
+        auto_stop:
+            label: "自動で終えるまで"
+            desc: "あなたが割り込まないままこの時間が過ぎると、代理会話を終えます。一晩中動き続けないためです。オフにすると、終えるまで続けます。"
+            off: "オフ"
+            value: "{{minutes}}分"
+        quiet_greeting:
+            label: "静かなときはあいさつにも答える"
+            desc: "10秒静かなあとに1人だけが話したとき、名前が呼ばれていないあいさつにも答えることがあります。"
+        chatbox:
+            label: "答えをチャットボックスにも送る"
+            desc: "答えを「[AI Proxy]」のあとに付けて、VRChatのチャットボックスにも送ります。"
+        transcript:
+            title: "代理会話の記録"
+            desc: "代理が聞いたことと答えたことです。メモリにだけ置き、消すかASTAROTを閉じると消えます。"
+            status: "{{count}}行・{{silent}}回黙った"
+            empty: "まだありません。"
+            heard: "聞いた"
+            heard_speaker: "聞いた（{{speaker}}）"
+            proxy: "代理"
+            outcome:
+                spoken: "話した"
+                interrupted: "途中で止めた"
+                yielded: "あなたが割り込んだ"
+                muted: "ミュートで止めた"
+                blocked: "確認を通らず話さなかった"
+            silent: "{{count}}回黙りました。そのとき言われたことは残していません。"
+            copy: "コピー"
+            clear: "消去"
+        consent:
+            title: "代理会話を始めますか？"
+            what: "VRChatで名前を呼ばれたら、おしゃべりAIが代わりに答えます。答えは{{name}}が決めます。"
+            heard: "送るもの"
+            heard_value: "周りの人があなたに向けて話したことを、聞き取りの音声認識が書いた文です。音声とあなたのマイクの音は送りません。"
+            destination: "送り先"
+            answer: "答え"
+            answer_value: "あなたの読み上げで仮想マイクへ話し、声質変換がオンならそれも通します。周りの人には、あなたの声で聞こえます。"
+            disclosure: "周りの人への告知"
+            disclosure_value: "会話の最初の答えで、AIが代わりに答えていることを告げます。"
+            disclosure_chatbox: "会話の最初の答えで、AIが代わりに答えていることを告げます。答えは「[AI Proxy]」のあとに付けて、チャットボックスにも送ります。"
+            records: "記録"
+            records_value: "聞いたことと答えたことは、このセッションのあいだメモリにだけ置きます。音声は残さず、ログにも書きません。"
+            stop: "止め方"
+            stop_value: "マイクに話す、文を送る、「答えを止める」を押すと、あなたに会話を返します。終えるには「代理会話を終える」を押します。ミュートで黙らせることもできます。"
+            cloud: "費用は、OpenAIのAPIキーのアカウントに課金されます。"
+            first_title: "初めて始める前に、それぞれを確かめてチェックしてください。"
+            check_automatic: "答えは毎回の確認なしに話され、まちがうこともある。"
+            check_heard: "近くの人の話が選んだサービスに送られ、答えが仮想マイクに流れる。"
+            check_limits: "約束、お金、個人情報、予定のことは代理に任せない。"
+            cancel: "キャンセル"
+            agree: "同意して始める"
     ended_with_error: "おしゃべりAIの対話が止まりました。{{reason}}"
     errors:
         other: "うまくいきませんでした（{{code}}）。"
@@ -3793,6 +3918,20 @@ talk_ai:
         talk_event_not_json: "相手のサービスから読めない応答が届きました。"
         talk_event_without_type: "相手のサービスから読めない応答が届きました。"
         talk_event_bad_audio: "相手のサービスから読めない音声が届きました。"
+        # The proxy conversation (#1563).
+        talk_proxy_disabled: "代理会話はオフです。「実験的機能」でオンにしてください。"
+        talk_proxy_consent_required: "同意を確かめられませんでした。もう一度始めてください。"
+        talk_proxy_notice_required: "初回の説明を読んでチェックしてから、もう一度始めてください。"
+        talk_proxy_worker: "代理会話を始められませんでした。"
+        talk_proxy_names_required: "呼び名を1つ以上入れてください。"
+        talk_proxy_model_required: "答えを決めるモデルを入れてください。"
+        talk_proxy_speech_required: "読み上げをオンにしてください。"
+        talk_proxy_virtual_mic_required: "読み上げの出力先を仮想マイクにしてください。"
+        talk_proxy_listening_required: "周りの人の聞き取りをオンにしてください。"
+        talk_proxy_feedback: "答えが聞き取りのデバイスに戻ってきたので、代理会話を止めました。別の聞き取りのデバイスを選んでください。"
+        talk_proxy_listening_failed: "周りの人の聞き取りが止まったので、代理会話を止めました。"
+        talk_proxy_backend_failed: "答えを決めるサービスが3回続けて失敗したので、代理会話を止めました。サービスとモデルを確かめてください。"
+        talk_proxy_unattended: "設定した時間が過ぎたので、代理会話を自動で終えました。"
     # 自分のサーバーのとき（#1524）。アドレスが応答しないのは、ネットワークよりもサーバーが起動していないことが多い。
     errors_local:
         talk_unreachable: "vLLM-Omniのサーバーが起動しているか確かめてください。アドレスから応答がありませんでした。そのうえで、サーバーのアドレスを確かめてください。"

@@ -219,9 +219,9 @@ test("the page is not empty while the VR panel is listed", async context => {
 
 // #614: the features' descriptions are their labels' hints. A feature that changes something beyond
 // itself keeps one sentence on screen (experimentalFeatureLeadKey): the saved phrases add a settings
-// page (#445), and the avatar link needs an avatar made for it (#382). The graduated features'
-// sentences went with them.
-test("the features' descriptions are left to become hints; the saved phrases and the avatar link keep their sentence on screen", async context => {
+// page (#445), the proxy conversation a section of the Talk AI page (#1564), and the avatar link
+// needs an avatar made for it (#382). The graduated features' sentences went with them.
+test("the features' descriptions are left to become hints; the saved phrases, the proxy conversation and the avatar link keep their sentence on screen", async context => {
     const real = await load(context);
     const phrases = "config_page.experimental_features.items.saved_phrases";
     const proxy = "config_page.experimental_features.items.talk_ai_proxy";
@@ -229,7 +229,7 @@ test("the features' descriptions are left to become hints; the saved phrases and
     const rows = children(inside(draw(real.runtime.render(real.module.ExperimentalFeatures, {})))).filter(item => item.type === "switch");
     assert.deepEqual(rows.map(row => [row.props.setting_id, row.props.lead, row.props.desc, row.props.keep_desc]),
         [["experimental_features.saved_phrases", `${phrases}.lead`, `${phrases}.desc`, undefined],
-            ["experimental_features.talk_ai_proxy", undefined, `${proxy}.desc`, undefined],
+            ["experimental_features.talk_ai_proxy", `${proxy}.lead`, `${proxy}.desc`, undefined],
             ["experimental_features.avatar_parameters", `${avatar}.lead`, `${avatar}.desc`, undefined]]);
     const fake = await load(context, fakeRegistry);
     const others = children(fake.render({ features: FAKE_IDS.map(id => ({ id })), current: fake.current, setValues: () => {} }))

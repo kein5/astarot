@@ -106,7 +106,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 
 ## UC-08 Stop the voice and text to speech at once
 
-- Trigger: The user presses "Stop speech" or "Mute" (both can be pressed from any page).
+- Trigger: The user presses "Stop speech" or "Mute ASTAROT's audio output" (both can be pressed from any page).
 - Main flow: Stop speech clears waiting speech and stops the audio being spoken. Both stop the model catalog samples (UC-19, UC-20). Mute stops the audio route, and on the managed route also stops the converted audio and its speaker monitor. Waiting monitor audio is discarded. The TTS and RVC switches and the conversion worker stay as they are, and when the button is pressed again and resumption is confirmed, the monitor resumes from new audio. Starting conversion while muted does not make the monitor sound until resumption is confirmed. On the external route on Linux, only text to speech is stopped. On Windows, the converted audio to the output device is also silenced.
 - Related: `/run/stop_voice`, `/run/mute_voice`, `/run/resume_voice`, [Stop and mute](cross-cutting.md#停止とミュート).
 
@@ -358,7 +358,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 
 ## UC-08 声と読み上げをすぐ止める
 
-- きっかけ: 「読み上げを停止」か「ミュート」を押す（どのページからでも押せる）。
+- きっかけ: 「読み上げを停止」か「ASTAROTの音声出力をミュート」を押す（どのページからでも押せる）。
 - 主な流れ: 読み上げ停止は、待っている読み上げを消し、話している途中の音声を止める。どちらもモデルカタログの試聴（UC-19、UC-20）を止める。ミュートは音声経路を止め、管理対象の経路では変換音声とそのスピーカーモニターも止める。モニターの待機音声は捨てる。TTS・RVCのスイッチと変換ワーカーはそのままにし、もう一度押して再開が確認されると、新しい音声からモニターを再開する。ミュート中に変換を開始しても、再開の確認まではモニターを鳴らさない。Linuxの外部の経路では読み上げだけを止める。Windowsでは出力デバイスへの変換音声も無音にする。
 - 関係: `/run/stop_voice`、`/run/mute_voice`、`/run/resume_voice`、[停止とミュート](cross-cutting.md#停止とミュート)。
 

@@ -13,6 +13,7 @@ import type { ExperimentalFeatureValues } from "../experimentalFeatures.ts";
 import type { ThemeSetting } from "../../theme/themes.ts";
 import type { AvatarParameters } from "../../avatarParameters/avatarParameters.ts";
 import type { SavedPhrases } from "../../savedPhrases/savedPhrases.ts";
+import type { ProxyOptions } from "../../talk_ai/talkAiProxy.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
@@ -305,6 +306,14 @@ export interface SettingValues {
     TalkAiGeminiModel: string;
     TalkAiVoice: string;
     TalkAiInstructions: string;
+    // #1563, #1564: the proxy conversation's call names, note, engine, limits and first-run notice.
+    TalkAiProxyNames: string[];
+    TalkAiProxyInstructions: string;
+    TalkAiProxyBackend: string;
+    TalkAiProxyModel: string;
+    TalkAiProxyLocalUrl: string;
+    TalkAiProxyOptions: ProxyOptions;
+    TalkAiProxyNoticeAck: number;
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;

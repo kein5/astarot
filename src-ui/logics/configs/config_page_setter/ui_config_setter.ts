@@ -1674,6 +1674,29 @@ export const SETTINGS_ARRAY = [
     { Category: "TalkAi", Base_Name: "TalkAiVoice", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_voice" },
     // Short instructions for the AI; empty for none (#1504).
     { Category: "TalkAi", Base_Name: "TalkAiInstructions", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_instructions" },
+    // The proxy conversation (#1563, #1564, the experimental feature talk_ai_proxy). Changing one of
+    // these ends an open proxy session (the core stops it), so the page offers them only while none runs.
+    // The call names: up to five.
+    { Category: "TalkAi", Base_Name: "TalkAiProxyNames", default_value: [], ui_template_id: "object", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_names" },
+    // The user's note about their situation; empty for none.
+    { Category: "TalkAi", Base_Name: "TalkAiProxyInstructions", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_instructions" },
+    // Where the answers are decided: "openai" or "local".
+    { Category: "TalkAi", Base_Name: "TalkAiProxyBackend", default_value: "openai", ui_template_id: "select", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_backend" },
+    // The engine's model; empty until the user names one.
+    { Category: "TalkAi", Base_Name: "TalkAiProxyModel", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_model" },
+    // An OpenAI-compatible server on the PC or in the LAN (Ollama's by default).
+    { Category: "TalkAi", Base_Name: "TalkAiProxyLocalUrl", default_value: "http://127.0.0.1:11434/v1", ui_template_id: "input", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_local_url" },
+    // The return after a step-in, the budget, the unattended limit, the quiet greeting and the chatbox.
+    {
+        Category: "TalkAi",
+        Base_Name: "TalkAiProxyOptions",
+        default_value: { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false },
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "talk_ai_proxy_options",
+    },
+    // The version of the first-run notice the user acknowledged; 0 for none yet.
+    { Category: "TalkAi", Base_Name: "TalkAiProxyNoticeAck", default_value: 0, ui_template_id: "input", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_notice_ack" },
 
     // The saved phrases (#445, logics/savedPhrases/savedPhrases.ts): eight slots, each sent from its
     // hotkey or the tray companion's control panel. A set names the slots it changes.

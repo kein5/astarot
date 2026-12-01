@@ -52,10 +52,11 @@ export const isExperimentalFeatureEnabled = (values: unknown, id: string): boole
 export const experimentalFeatureLabelKey = (id: string): string => `config_page.experimental_features.items.${id}.label`;
 export const experimentalFeatureDescKey = (id: string): string => `config_page.experimental_features.items.${id}.desc`;
 // What turning a feature on changes beyond the feature, in a sentence that stays on screen
-// (#614): the saved phrases add a settings page, and the avatar link needs an avatar made for it.
-// The tray companion's (the app starts in the tray) and Talk AI's (a settings page) went with them
-// when they graduated.
-const FEATURES_WITH_LEAD: readonly string[] = ["saved_phrases", "avatar_parameters"];
+// (#614): the saved phrases add a settings page, the proxy conversation a section of the Talk AI
+// page that does nothing until a session is started there (#1564), and the avatar link needs an
+// avatar made for it. The tray companion's (the app starts in the tray) and Talk AI's (a settings
+// page) went with them when they graduated.
+const FEATURES_WITH_LEAD: readonly string[] = ["saved_phrases", "talk_ai_proxy", "avatar_parameters"];
 export const experimentalFeatureLeadKey = (id: string): string | null =>
     FEATURES_WITH_LEAD.includes(id) ? `config_page.experimental_features.items.${id}.lead` : null;
 

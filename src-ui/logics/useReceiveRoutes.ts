@@ -42,6 +42,7 @@ import "./main/useIsMainPageCompactMode";
 import "./main/useMessageInputBoxRatio";
 import "./main/useLanguageSettings";
 import { fail as failTalkAi } from "./talk_ai/useTalkAiSession";
+import { fail as failTalkAiProxy } from "./talk_ai/useTalkAiProxy";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
 import { startDomainPolls } from "./state/domainPolls.ts";
@@ -176,6 +177,13 @@ const TALK_AI_REQUESTS = ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_k
     "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status", "/set/enable/talk_ai", "/set/disable/talk_ai",
     "/set/enable/talk_ai_audio", "/set/enable/talk_ai_screen", "/set/disable/talk_ai_screen",
     "/set/data/talk_ai_interrupt", "/set/data/talk_ai_end_turn", "/run/check_talk_ai_local_server"];
+// The proxy conversation's own requests (#1564): a refusal of one is said in its section
+// (useTalkAiProxy.fail). Its settings are not among them, as Talk AI's are not.
+const TALK_AI_PROXY_REQUESTS = ["/get/data/talk_ai_proxy_readiness", "/get/data/talk_ai_proxy_transcript", "/set/enable/talk_ai_proxy",
+    "/set/disable/talk_ai_proxy", "/set/data/talk_ai_proxy_stop_answer", "/set/data/talk_ai_proxy_resume", "/set/data/talk_ai_proxy_clear_transcript"];
+// The proxy's settings: a change also changes what a start still needs.
+const TALK_AI_PROXY_SETTINGS = ["/set/data/talk_ai_proxy_names", "/set/data/talk_ai_proxy_backend", "/set/data/talk_ai_proxy_model",
+    "/set/data/talk_ai_proxy_local_url", "/set/data/talk_ai_proxy_notice_ack", "/set/data/talk_ai_auth_key"];
 // The settings whose change moves the local entry's address or ends a conversation.
 const TALK_AI_DESTINATIONS = ["/set/data/talk_ai_provider", "/set/data/talk_ai_local_url", "/set/data/talk_ai_gemini_model"];
 const TRANSLATION_CATALOG_CHANGES = ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry",
@@ -386,6 +394,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             failTalkAi(errorCodeOf(result) || "talk_request_failed", endpoint);
             return;
         }
+        if (status !== 200 && TALK_AI_PROXY_REQUESTS.includes(endpoint)) {
+            failTalkAiProxy(errorCodeOf(result) || "talk_request_failed", endpoint);
+            return;
+        }
+        if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness");
         // The address of the local entry is in the catalog; a new one is read with it.
         if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog");
         // Another partner starts with its own voice: the core cleared the voice (#1504).

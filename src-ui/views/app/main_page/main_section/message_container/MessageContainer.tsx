@@ -39,7 +39,7 @@ export const MessageContainer = memo(function MessageContainer() {
 
     const asyncSaveRatio = (position: number) => {
         if (position > 0) {
-            asyncSetMessageInputBoxRatio(calculateMessageInputBoxRatio(position));
+            void asyncSetMessageInputBoxRatio(calculateMessageInputBoxRatio(position));
         }
     };
 

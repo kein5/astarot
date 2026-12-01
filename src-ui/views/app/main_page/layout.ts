@@ -14,6 +14,11 @@ export const NARROW_COLUMN = "64rem";
  *  (#1314, M-9). Wider, the default window's column included, the stop keeps "Stop speech", which
  *  says what it stops. The bar holds those words on one line down to this width. */
 export const TINY_STOP_COLUMN = "56rem";
+/** A column this wide draws mute's full name in the top bar, 「ASTAROTの音声出力をミュート」 / "Mute
+ *  ASTAROT's audio output" (decided on 2026-12-01 in PR #1600); narrower, the short 「ミュート」 /
+ *  "Mute". Measured in Chromium, the bar with the name and the "Muted" badge held one line from 87rem
+ *  in English and 86rem in Japanese; the rest is room for other fonts. */
+export const WIDE_STOP_COLUMN = "96rem";
 /** A region this short gives its height to the conversation (the 200px minimum window included). */
 export const SHORT_REGION = "36rem";
 

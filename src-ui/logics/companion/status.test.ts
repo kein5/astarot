@@ -13,7 +13,7 @@ test("the report holds only the six switches, the tray's words, Talk AI's flags 
         translation: { state: "pending", data: false }, listening: { state: "ok", data: true },
         ocr: { state: "ok", data: false }, tts: { on: true, pending: false }, rvc: { on: false, pending: true }, t });
     assert.deepEqual(report, {
-        mic: { on: true, pending: false, blocked: false },
+        mic: { on: true, pending: false, blocked: false, muted: false },
         translation: { on: false, pending: true, blocked: false },
         listening: { on: true, pending: false, blocked: false },
         ocr: off,
@@ -37,7 +37,14 @@ test("the report holds only the six switches, the tray's words, Talk AI's flags 
 
 test("a missing switch reads as off", () => {
     const report = companionReport({ mic: undefined, translation: { data: "yes" }, t });
-    for (const feature of FEATURES) assert.deepEqual(report[feature], off, feature);
+    for (const feature of FEATURES) assert.deepEqual(report[feature], feature === "mic" ? { ...off, muted: false } : off, feature);
+});
+
+// #1529: only the microphone's switch says that it still recognizes while Mute is on.
+test("Mic input is reported as muted when the main window says so, and no other switch is", () => {
+    const report = companionReport({ mic: { state: "ok", data: true }, translation: { state: "ok", data: true }, micMuted: true, t });
+    assert.deepEqual(report.mic, { on: true, pending: false, blocked: false, muted: true });
+    assert.deepEqual(FEATURES.filter(feature => report[feature].muted === true), ["mic"]);
 });
 
 test("a switch whose main switch is greyed out is reported as such, the others as not (#562)", () => {
