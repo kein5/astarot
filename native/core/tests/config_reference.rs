@@ -125,9 +125,10 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // backend started a server only from Settings or a switch. SAVED_PHRASES (#445) too, and the
 // hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
-// edge and came out unturned. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every
-// line it recognized.
-const CORE_ONLY_KEYS: [&str; 38] = [
+// edge and came out unturned. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch
+// for its check of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent
+// every line it recognized.
+const CORE_ONLY_KEYS: [&str; 39] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -165,6 +166,7 @@ const CORE_ONLY_KEYS: [&str; 38] = [
     "SAVED_PHRASES",
     "TRAY_COMPANION_POSITION",
     "TRAY_COMPANION_ROTATION",
+    "VRCHAT_PRESENCE_CHECK",
     "MIC_CONFIRM_BEFORE_SEND",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];

@@ -49,6 +49,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "@useI18n": { useI18n: () => ({ t }) },
         "../../../../../../logics/common/ipcClient.ts": { sendCommand: async (...args: unknown[]) => { reads.push(args); return true; } },
         "@logics_configs": {
+            useExperimentalFeature: (id: string) => saved.proxy === true && id === "talk_ai_proxy",
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: record("setTalkAiProvider"),
                 currentTalkAiLocalUrl: setting("ws://127.0.0.1:8091/v1/realtime"), setTalkAiLocalUrl: record("setTalkAiLocalUrl"),
                 currentTalkAiScreenIntervalMs: setting(saved.interval_ms ?? 1000), setTalkAiScreenIntervalMs: record("setTalkAiScreenIntervalMs"),
@@ -79,6 +80,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "ul", CatalogState: "catalog-state",
             useCatalogLayout: () => options.layout ?? "list" },
         "./TalkAiDialogs": { TalkAiConsentDialog: "consent-dialog", TalkAiScreenDialog: "screen-dialog" },
+        "./TalkAiProxy": { TalkAiProxy: "proxy-section" },
     });
     const runtimes = new Map<string, HookRuntime>();
     const runtimeOf = (part: TreeNode): HookRuntime => {
@@ -732,4 +734,14 @@ test("the screen's interval, size and detail save the value chosen, and wait whi
     assert.deepEqual(page.calls, [["setTalkAiScreenIntervalMs", 2000], ["setTalkAiScreenLongEdge", 1536], ["setTalkAiScreenDetail", "high"]]);
     const running = await talkPage(context, { key: KEPT, status: open() });
     assert.deepEqual(choices(running.tree()).map(select => select.props.disabled), [true, true, true]);
+});
+
+// #1564: the proxy conversation's section is there only while its experimental feature is on.
+test("the proxy conversation's section shows only while its experimental feature is on", async context => {
+    const off = await talkPage(context);
+    assert.equal(off.tree().some(node => node.type === "proxy-section"), false);
+    const on = await talkPage(context, {}, "openai", { proxy: true });
+    const nodes = on.tree();
+    const sections = nodes.filter(node => node.props?.["data-setting-id"] === "talk_ai_conversation" || node.type === "proxy-section" || node.props?.["data-setting-id"] === "talk_ai_screen");
+    assert.deepEqual(sections.map(node => node.type === "proxy-section" ? "proxy" : node.props["data-setting-id"]), ["talk_ai_conversation", "proxy", "talk_ai_screen"]);
 });

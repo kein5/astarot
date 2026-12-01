@@ -5,14 +5,14 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "@useI18n";
 import { sendCommand } from "../../../../../../logics/common/ipcClient.ts";
-import { useTalkAi, useSaveButtonLogic } from "@logics_configs";
+import { useExperimentalFeature, useTalkAi, useSaveButtonLogic } from "@logics_configs";
 import { openai_auth_key_url } from "@ui_configs";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import type { TalkView } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import type { KeySlot } from "../../../../../../logics/talk_ai/talkView.ts";
 import {
-    DETAIL_CHOICES, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, isActive, isScreenSource, seconds, virtualMicDevice,
+    DETAIL_CHOICES, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, isActive, isProxy, isScreenSource, seconds, virtualMicDevice,
 } from "../../../../../../logics/talk_ai/talkAi.ts";
 import type { TalkKey, TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
 import { SectionLabelComponent } from "../_components";
@@ -30,6 +30,7 @@ import type { CatalogLayout } from "../advanced_settings/catalogLayout";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, TextField } from "astarot-segal";
 import { TalkAiConsentDialog, TalkAiScreenDialog } from "./TalkAiDialogs";
+import { TalkAiProxy } from "./TalkAiProxy";
 import * as styles from "./TalkAi.css.ts";
 
 // The words of a code the core sent, or the general sentence with the code. A server of the user's
@@ -45,11 +46,13 @@ export const talkErrorText = (t: TFunction, code: string, local = false): string
 // the local group and its server's address, then the API group and its key. Nothing is sent from
 // here until the user starts a conversation and consents to it in the dialog; the screen has a
 // consent of its own (talkAi.ts). While a conversation runs, the settings it was started with stay
-// as they are: the core ends a conversation when one of them changes.
+// as they are: the core ends a conversation when one of them changes. The proxy conversation
+// (#1564), an experimental feature, has its section right under the conversation's while it is on.
 export const TalkAi = () => {
     const { t } = useI18n();
     const { view } = useTalkAiSession();
     const { settings } = useVoice();
+    const proxy = useExperimentalFeature("talk_ai_proxy");
     const selected = useSelected(view);
     // The consent for a start, asked from the conversation's Start or from the chosen card's (#1540).
     const [consenting, setConsenting] = useState(false);
@@ -69,6 +72,7 @@ export const TalkAi = () => {
                     <Lead text={t("talk_ai.lead")} details={t("talk_ai.lead_details")} />
                 </div>
                 <Conversation onStart={() => setConsenting(true)} />
+                {proxy && <TalkAiProxy />}
                 <ScreenSharing />
                 <Providers onStart={() => setConsenting(true)} />
                 <Behavior />
@@ -236,8 +240,8 @@ const checkLine = (t: TFunction, item: TalkProvider, view: TalkView) => {
     return problem ? <p role="alert" className={styles.problem} data-check="no_answer">{problem}</p> : null;
 };
 
-const keyState = (key: TalkKey | null): string => key === null ? "common.loading"
-    : !key.configured ? "talk_ai.key.none" : key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
+// Where a kept key is. Both callers ask only for a key the core has.
+const keyState = (key: TalkKey): string => key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
 
 // An API key: OpenAI's, or Gemini Live's (#1504). It is only written: the core never gives it back,
 // so the field starts empty and the line under the label says where a kept one is. It saves by
@@ -295,7 +299,7 @@ const LocalUrlRow = () => {
         setting_id="talk_ai.local_url"
         label={t("talk_ai.local_url.label")}
         desc={t("talk_ai.local_url.desc")}
-        variable={typeof variable === "string" ? variable : ""}
+        variable={variable}
         state={locked ? "pending" : currentTalkAiLocalUrl.state}
         onChangeFunction={onChangeFunction}
         saveFunction={saveFunction}
@@ -319,7 +323,7 @@ const GeminiModelRow = () => {
         setFunction: setTalkAiGeminiModel,
     });
     return <EntryWithSaveButtonContainer setting_id="talk_ai.gemini_model" label={t("talk_ai.gemini_model.label")} desc={t("talk_ai.gemini_model.desc")}
-        variable={typeof variable === "string" ? variable : ""} state={locked ? "pending" : currentTalkAiGeminiModel.state}
+        variable={variable} state={locked ? "pending" : currentTalkAiGeminiModel.state}
         onChangeFunction={onChangeFunction} saveFunction={saveFunction} leaveFunction={leaveFunction} onRevert={revert} error={error}
         remove_border_bottom={true} />;
 };
@@ -349,11 +353,11 @@ const Behavior = () => {
         <SetupSection title={t("talk_ai.behavior.title")} desc={t("talk_ai.behavior.desc")}
             status={t("talk_ai.behavior.status", { voice: voiceName, instructions: t(given ? "talk_ai.instructions.given" : "talk_ai.instructions.none") })}>
             <EntryWithSaveButtonContainer setting_id="talk_ai.voice" label={t("talk_ai.voice.label")} desc={t("talk_ai.voice.desc")}
-                variable={typeof voice.variable === "string" ? voice.variable : ""} state={locked ? "pending" : currentTalkAiVoice.state}
+                variable={voice.variable} state={locked ? "pending" : currentTalkAiVoice.state}
                 onChangeFunction={voice.onChangeFunction} saveFunction={voice.saveFunction} leaveFunction={voice.leaveFunction}
                 onRevert={voice.revert} error={voice.error} />
             <EntryWithSaveButtonContainer setting_id="talk_ai.instructions" label={t("talk_ai.instructions.label")} desc={t("talk_ai.instructions.desc")}
-                variable={typeof instructions.variable === "string" ? instructions.variable : ""} state={locked ? "pending" : currentTalkAiInstructions.state}
+                variable={instructions.variable} state={locked ? "pending" : currentTalkAiInstructions.state}
                 onChangeFunction={instructions.onChangeFunction} saveFunction={instructions.saveFunction} leaveFunction={instructions.leaveFunction}
                 onRevert={instructions.revert} error={instructions.error} remove_border_bottom={true} />
         </SetupSection>
@@ -364,6 +368,8 @@ const Behavior = () => {
 // (DESIGN.md "Environment readout"), and starting and connecting show the working mark.
 const statusOf = (t: TFunction, view: TalkView, name: string, local: boolean): { words: string; tone: EnvReadoutTone; progress?: EnvReadoutProgress } => {
     const { status } = view;
+    // A proxy session is open (#1564): its section says what it does.
+    if (isProxy(status)) return { words: t("talk_ai.proxy.direct_blocked"), tone: "neutral" };
     if (view.pending === "start") return { words: t("talk_ai.status.starting", { name }), tone: "warning", progress: "working" };
     if (view.pending === "stop") return { words: t("talk_ai.status.stopping"), tone: "warning", progress: "working" };
     if (status.phase === "connecting") return { words: t("talk_ai.status.connecting", { name }), tone: "warning", progress: "working" };
@@ -380,7 +386,8 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
     const { view, stop, interrupt, endTurn, setOutput } = useTalkAiSession();
     const { settings } = useVoice();
     const selected = useSelected(view);
-    const active = isActive(view.status);
+    // A proxy session is not this conversation: it is ended in its own section.
+    const active = isActive(view.status) && !isProxy(view.status);
     const locked = useLocked(view);
     const canStart = useCanStart(view, selected);
     const virtualMic = virtualMicDevice(settings);
@@ -431,10 +438,10 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
 };
 
 // The screen settings in use, on one line: "Every 1 s · 1024 px · Auto".
-const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: unknown) => t("talk_ai.screen.summary", {
+const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: typeof DETAIL_CHOICES[number]) => t("talk_ai.screen.summary", {
     seconds: seconds(Number(interval)),
     px: Number(edge),
-    detail: t(`talk_ai.screen.detail_short.${DETAIL_CHOICES.find(choice => choice === detail) ?? "auto"}`),
+    detail: t(`talk_ai.screen.detail_short.${detail}`),
 });
 
 // Showing the screen: where it is taken from and the consent of its own, in sight. How often, how
@@ -450,7 +457,8 @@ const ScreenSharing = () => {
     const locked = useLocked(view);
     const vision = selected?.vision === true;
     const sharing = view.status.screen_source !== null || view.screen !== null;
-    const canShare = vision && view.status.phase === "ready" && view.pending === null && !sharing;
+    // A proxy session shares no screen (#1563).
+    const canShare = vision && view.status.phase === "ready" && !isProxy(view.status) && view.pending === null && !sharing;
     const sources = view.sources.length > 0 ? view.sources : [...SCREEN_SOURCES];
     const intervals = choicesWith(INTERVAL_CHOICES_MS, currentTalkAiScreenIntervalMs.data, "interval");
     const edges = choicesWith(LONG_EDGE_CHOICES, currentTalkAiScreenLongEdge.data, "edge");

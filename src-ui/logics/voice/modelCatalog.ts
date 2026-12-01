@@ -49,8 +49,8 @@ export type CatalogEntry = {
     total_bytes: number;
     profile?: CatalogProfile | null;
     // detects: whether the recognizer tells the language it hears, from speech.cpp's own languages
-    // (#1242); absent from a core before it.
-    speech?: { name: string; label: string; type: string; default: boolean; languages?: readonly string[]; detects?: boolean } | null;
+    // (#1242). The core sends both with every speech.cpp row (speech_model in native/ops).
+    speech?: { name: string; label: string; type: string; default: boolean; languages: readonly string[]; detects: boolean } | null;
 };
 export type CatalogFamily<T extends CatalogEntry = CatalogEntry> = { key: string; rows: T[] };
 export type DownloadJob = { phase: string; paths?: Record<string, string> };

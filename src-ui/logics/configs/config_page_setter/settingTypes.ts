@@ -12,6 +12,7 @@ import type { TelemetryPreview } from "../../common/telemetryRows.ts";
 import type { ExperimentalFeatureValues } from "../experimentalFeatures.ts";
 import type { ThemeSetting } from "../../theme/themes.ts";
 import type { SavedPhrases } from "../../savedPhrases/savedPhrases.ts";
+import type { ProxyOptions } from "../../talk_ai/talkAiProxy.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
@@ -248,6 +249,8 @@ export interface SettingValues {
     EnableAutoExportMessageLogs: boolean;
     // "found", "not_found" or "unknown"; null until asked.
     VrchatOscPresence: string | null;
+    // Whether the app looks for VRChat on this PC (#1662).
+    EnableVrchatPresenceCheck: boolean;
     EnableVrcMicMuteSync: boolean;
     EnableSendMessageToVrc: boolean;
     EnableNotificationVrcSfx: boolean;
@@ -301,6 +304,14 @@ export interface SettingValues {
     TalkAiGeminiModel: string;
     TalkAiVoice: string;
     TalkAiInstructions: string;
+    // #1563, #1564: the proxy conversation's call names, note, engine, limits and first-run notice.
+    TalkAiProxyNames: string[];
+    TalkAiProxyInstructions: string;
+    TalkAiProxyBackend: string;
+    TalkAiProxyModel: string;
+    TalkAiProxyLocalUrl: string;
+    TalkAiProxyOptions: ProxyOptions;
+    TalkAiProxyNoticeAck: number;
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;

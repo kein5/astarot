@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useAdvancedSettings } from "@logics_configs";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import * as styles from "./VoiceSettings.css.ts";
 import { ModelDownloads, HardwareReadout } from "./ModelDownloads";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
@@ -79,8 +79,8 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
         const timer = setTimeout(() => { updateError("speech_server_request_unconfirmed"); }, 5000);
         return () => clearTimeout(timer);
     }, [saving, pendingKey, updateError]);
-    const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(previous => previous && ({ ...previous,
-        profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } }));
+    const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(ifDrafted(previous => ({ ...previous,
+        profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } })));
     const stateText = (name: SpeechServerName) => t(`speech_servers.state_${pending[name] ? "pending" : state[name]?.state ?? "unknown"}`);
     // The servers a settings row runs (#1396, decided on 2026-11-28). The asr row runs Mic input's
     // server, and Listening's own while Listening has a model of its own in the saved settings
@@ -200,15 +200,9 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
                         {name === "japanese" && <HintCheck className={styles.checkLabel} label={t("speech_servers.low_latency")}
                             description={t("speech_servers.low_latency_help")} boxClassName={styles.fieldCheck}
                             checked={!!row.low_latency} disabled={locked} onChange={event => field(name, "low_latency", event.target.checked)} />}
-                        {/* The server's buttons sit in the control column, under its fields (#473). The speech
-                            recognition servers have none: the main switches start and stop them (#1396, decided on
-                            2026-11-28), and a server that hangs is started again by turning its switch off and on. */}
-                        {!recognizes && <div className={`${styles.actions} ${styles.control_column}`}><Button tone="primary" disabled={dirty || saving || busy ||
-                            !row.model.trim() || owner?.error_code === "speech_server_cleanup_unconfirmed"}
-                            onClick={() => send("/run/start_speech_server", { profile: name, generation: owner?.generation })}>{t("speech_servers.start")}</Button>
-                        {/* Nothing to stop while the server is stopped (#473). A start still on its way can be stopped. */}
-                        <Button tone="quiet" disabled={!pending[name] && (!owner || ["stopped", "stopping"].includes(owner.state))}
-                            onClick={() => send("/run/stop_speech_server", { profile: name })}>{t("speech_servers.stop")}</Button></div>}
+                        {/* No server has a start or a stop here (#1396, decided on 2026-11-28; TTS #1398 ★2):
+                            the main switches start and stop them, and a TTS model's sample starts its server
+                            (VoiceAudition). A server that hangs is started again by turning its switch off and on. */}
                         {/* One readout for each server of the row, each with its own state and, under it, its
                             own failure (#1396). */}
                         {servers.map(server => {

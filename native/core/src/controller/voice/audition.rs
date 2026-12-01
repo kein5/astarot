@@ -1,8 +1,10 @@
 //! The voice auditions of the TTS and RVC catalogs (#415), played only on the monitor output
 //! the user chose.
 //!
-//! - TTS: a short fixed sentence, spoken by the running bundled speech.cpp server of one profile
-//!   with that profile's voice settings.
+//! - TTS: a short fixed sentence, spoken by the bundled speech.cpp server of one profile with that
+//!   profile's voice settings. A press starts that server when it does not run, and the audition
+//!   waits for it (`starting`) before it reads (#1398 ★2, decided on 2026-11-28); the voice
+//!   controller stops it again when the audition ends, unless TTS uses it.
 //! - RVC: the user's own voice, recorded for a few seconds from the input chosen on the RVC page
 //!   on the press, converted by a downloaded or registered voice model in an RVC worker of its own
 //!   ([`astarot_voice_conversion::audition`]). The microphone opens only for that recording, and the
@@ -163,7 +165,13 @@ pub(super) struct Speech {
     pub options: SynthesisOptions,
     pub language: &'static str,
     pub text: &'static str,
+    /// The server this audition holds, let go of when the speech is dropped: as the audition ends.
+    pub _hold: Option<Box<dyn Send>>,
 }
+
+/// Makes a TTS audition's speech on its own thread: it waits there for a server the press
+/// started, and fails with the server's code when that start fails.
+pub(super) type Prepare = Box<dyn FnOnce(&CancelToken) -> Result<Speech, String> + Send>;
 
 /// What the status names of an audition: its kind and the profile or model it plays.
 #[derive(Debug, Clone)]
@@ -173,8 +181,8 @@ pub(super) struct Label {
     pub entry: Option<String>,
 }
 
-/// `recording` while an RVC audition records, `preparing` until the first audio is written,
-/// then `playing`.
+/// `starting` while a TTS audition waits for its server to be ready, `recording` while an RVC
+/// audition records, `preparing` until the first audio is written, then `playing`.
 #[derive(Clone)]
 pub(super) struct Stage(Arc<Mutex<&'static str>>);
 
@@ -281,10 +289,22 @@ impl Audition {
         self.state.lock().unwrap().closed
     }
 
-    /// The TTS sentence of `speech`, on `target`.
-    pub fn start_tts(self: &Arc<Self>, profile: &'static str, speech: Speech, target: Target) -> Result<Value, &'static str> {
+    /// The TTS sentence of the speech `prepare` makes, on `target`. With `server_wait`, the
+    /// profile's server is not ready yet: the audition is `starting` for at most that long, and
+    /// the sentence then has its own [`TIMEOUT`].
+    pub fn start_tts(self: &Arc<Self>, profile: &'static str, prepare: Prepare, server_wait: Option<Duration>, target: Target) -> Result<Value, &'static str> {
         let label = Label { kind: "tts", profile: Some(profile), entry: None };
-        self.start(label, TIMEOUT, "preparing", Box::new(move |token, stage| play_tts(&speech, &target, token, stage)))
+        let Some(wait) = server_wait else {
+            return self.start(label, TIMEOUT, "preparing", Box::new(move |token, stage| play_tts(&prepare(token)?, &target, token, stage)));
+        };
+        self.start(label, wait + TIMEOUT, "starting", Box::new(move |token, stage| {
+            let speech = prepare(token)?;
+            stage.set("preparing");
+            let timer = Timer::start(token.clone(), TIMEOUT);
+            let result = play_tts(&speech, &target, token, stage);
+            timer.cancel();
+            result
+        }))
     }
 
     /// The user's voice, recorded now, converted by the worker `prepared` describes, on `target`.

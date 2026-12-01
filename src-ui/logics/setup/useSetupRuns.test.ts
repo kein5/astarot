@@ -194,7 +194,7 @@ test("Stop pressed between two runs holds the next one before it starts", async 
     const render = () => runtime.render(module.useSetupRuns);
     render().begin({ version: "2026-11-16.3", recognition: [{ kind: "engine" }], translation: { offer: offer(), acknowledged: [] }, speech: null });
     assert.deepEqual([render().run?.phase, render().translationRun?.phase], ["running", "queued"]);
-    render().setRun(previous => previous && { ...previous, phase: "done" });
+    render().setRun(previous => previous && { ...previous, phase: "done", failure: null });
     // The drawing where the recognition's run is done; its effect has started the translation's run.
     const between = render();
     assert.deepEqual([between.run?.phase, between.translationRun?.phase, between.underWay], ["done", "queued", true]);
