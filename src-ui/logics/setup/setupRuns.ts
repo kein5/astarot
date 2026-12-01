@@ -96,6 +96,11 @@ export const retriedRecognition = (previous: SetupRun | null): SetupRun | null =
     started: {}, applied: [], sentServer: false, failure: null };
 export const retried = (previous: ModelRun | null): ModelRun | null => previous && { ...previous, id: newRunId(), phase: "running",
     started: undefined, applied: [], switched: false, failure: null };
+// Stop between one run's end and the next one's start (#1676): the next run, still queued or started
+// by the same update and not drawn yet, so it has asked for nothing, is held as stopped. "Try again"
+// continues with it, as after any stop.
+export const stoppedBeforeStart = (previous: ModelRun | null): ModelRun | null =>
+    previous && UNDER_WAY.includes(previous.phase) ? { ...previous, phase: "failed", failure: "stopped" } : previous;
 
 // The recognition's run, failed where a request stopped it: at its first step not done.
 export const failedAt = (previous: SetupRun | null, view: RunView, code: string): SetupRun | null => previous && {

@@ -91,6 +91,8 @@ export const useWindow = () => {
         const minimized = await mainWindow(appWindow).isMinimized();
         if (minimized === true) return; // don't save while the window is minimized.
         const data = await asyncGetWindowGeometry();
+        // A place that could not be read is not saved: sent without it, the core refuses the save (#1676).
+        if (!data) return;
         void sendCommand(geometryEndpoint(), data);
     };
 
