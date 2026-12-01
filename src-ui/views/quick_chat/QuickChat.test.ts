@@ -357,7 +357,50 @@ test('the window grows by the length warning and the gap above it, and shrinks b
     assert.deepEqual(resized, [42, 10]);
     subject.field().onChange({ target: { value: 'short' } });
     subject.render();
+    // The growth by 10 is still under way: the shrink waits for it, then takes back both (#1648).
+    assert.deepEqual(resized, [42, 10]);
+    await flush();
     assert.deepEqual(resized, [42, 10, -52]);
+    subject.runtime.unmount(); await flush();
+});
+
+// #1648: what the window has grown by counts a resize only once it succeeds, and the resizes go
+// one at a time, so the window ends at the height it started from.
+test('after a failed growth, the warning going away does not shrink the window below where it started', async t => {
+    const subject = await setup(t), resized: number[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    subject.setGrowBy(delta => { resized.push(delta); return resized.length === 1 ? Promise.reject(new Error('not resized')) : Promise.resolve(); });
+    subject.warningBox.offsetHeight = 30;
+    subject.field().onChange(tooLong);
+    subject.render();
+    await flush();
+    subject.field().onChange({ target: { value: 'short' } });
+    subject.render();
+    await flush();
+    assert.deepEqual(resized, [42], 'nothing to take back');
+    // The next warning asks again for all of its room.
+    subject.field().onChange(tooLong);
+    subject.render();
+    await flush();
+    assert.deepEqual(resized, [42, 42]);
+    subject.runtime.unmount(); await flush();
+});
+
+test('a resize waits for the one under way, and asks only for what is still missing when it ends', async t => {
+    const subject = await setup(t), resized: number[] = [], first = deferred<void>();
+    subject.setGrowBy(delta => { resized.push(delta); return resized.length === 1 ? first.promise : Promise.resolve(); });
+    subject.warningBox.offsetHeight = 30;
+    subject.field().onChange(tooLong);
+    subject.render();
+    // The warning goes while the growth is under way: nothing is asked yet.
+    subject.field().onChange({ target: { value: 'short' } });
+    subject.render();
+    assert.deepEqual(resized, [42]);
+    first.resolve();
+    await flush();
+    assert.deepEqual(resized, [42, -42], 'the growth is taken back once it is over');
+    await flush();
+    assert.deepEqual(resized, [42, -42], 'and nothing more');
     subject.runtime.unmount(); await flush();
 });
 
