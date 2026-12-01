@@ -2454,6 +2454,8 @@ model_downloads:
     exact_bytes: "{{bytes}} bytes"
     title: "Download a default model"
     loading: "Loading the model catalog…"
+    # The retry while the catalog has not arrived. It asks the core for the model list again (#1674).
+    reload_catalog: "Reload the model list"
     link_error: "Could not open the link in your browser. Copy the displayed URL to open it manually."
     help: "Review the provider and terms before downloading. This is separate from agreeing to download the translation model at startup."
     review: "Review download"

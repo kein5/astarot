@@ -2453,6 +2453,8 @@ model_downloads:
     exact_bytes: "{{bytes}} バイト"
     title: "既定モデルのダウンロード"
     loading: "モデル一覧を読み込んでいます…"
+    # The retry while the catalog has not arrived. It asks the core for the model list again (#1674).
+    reload_catalog: "モデル一覧を再読み込み"
     link_error: "ブラウザでリンクを開けませんでした。表示されたURLをコピーして開いてください。"
     help: "提供元と利用条件を確認してから取得します。翻訳モデルの起動時ダウンロードへの同意とは別の操作です。"
     review: "取得内容を確認"

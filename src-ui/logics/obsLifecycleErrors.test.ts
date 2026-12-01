@@ -24,7 +24,7 @@ for (const language of ["en", "ja"]) {
             const s = await loadBridgeRoutes(undefined, i18n);
             const values: Record<string, unknown> = { EnableObsBrowserSource: false, ObsBrowserSourcePort: 2232,
                 EnableWebsocket: true, WebsocketHost: "127.0.0.1" };
-            const atoms = Object.fromEntries(Object.keys(values).map(name => [name, settingAtom(s.stores.dynamicStoreRegistry, `Atom_${name}`)] as const));
+            const atoms = Object.fromEntries(Object.keys(values).map(name => [name, settingAtom(s.stores.dynamicStoreAtoms, `Atom_${name}`)] as const));
             for (const [name, atom] of Object.entries(atoms)) {
                 s.runtime.store.set(atom, { state: "pending", data: values[name] });
             }
@@ -51,8 +51,8 @@ for (const language of ["en", "ja"]) {
 test("a standalone WebSocket enable failure still settles its own switch", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const s = await loadBridgeRoutes();
-    const ws = settingAtom(s.stores.dynamicStoreRegistry, "Atom_EnableWebsocket");
-    const obs = settingAtom(s.stores.dynamicStoreRegistry, "Atom_EnableObsBrowserSource");
+    const ws = settingAtom(s.stores.dynamicStoreAtoms, "Atom_EnableWebsocket");
+    const obs = settingAtom(s.stores.dynamicStoreAtoms, "Atom_EnableObsBrowserSource");
     s.runtime.store.set(ws, { state: "pending", data: false });
     s.runtime.store.set(obs, { state: "pending", data: false });
     s.receiveRoutes({ endpoint: "/set/enable/websocket_server", status: 400,

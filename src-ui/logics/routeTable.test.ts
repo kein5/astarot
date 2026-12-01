@@ -110,8 +110,8 @@ for (const [endpoint, url, key] of [
 ]) test(`${endpoint} stores the URL and the auth key it saved`, async () => {
     const s = await loadBridgeRoutes();
     s.receiveRoutes({ endpoint, status: 200, result: { url: "http://127.0.0.1:1234/v1", auth_key: "sk-test" } });
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, url)).data, "http://127.0.0.1:1234/v1");
-    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, key)).data, "sk-test");
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, url)).data, "http://127.0.0.1:1234/v1");
+    assert.equal(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, key)).data, "sk-test");
 });
 
 // The hotkeys take the keys the core keeps and the ones it saved (#1326).
@@ -132,7 +132,7 @@ test("an answer of an auth key and its URL that is not a record leaves both with
     s.receiveRoutes({ endpoint: "/set/data/openai_compatible_auth_key_and_url", status: 200, result: { url: "http://127.0.0.1:1234/v1", auth_key: "sk-test" } });
     s.receiveRoutes({ endpoint: "/set/data/openai_compatible_auth_key_and_url", status: 200, result: null });
     for (const name of ["Atom_OpenAICompatibleURL", "Atom_OpenAICompatibleAuthKey"]) {
-        assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, name)), { state: "ok", data: undefined }, name);
+        assert.deepEqual(s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, name)), { state: "ok", data: undefined }, name);
     }
 });
 
@@ -140,7 +140,7 @@ test("an answer of an auth key and its URL that is not a record leaves both with
 // PC, and one weight that came (#1052). Its old download's routes are gone.
 test("the weight list's answers reach its settings hook, and only those", async () => {
     const s = await loadBridgeRoutes();
-    const weights = settingAtom(s.stores.dynamicStoreRegistry, "Atom_CTranslate2WeightTypeStatus");
+    const weights = settingAtom(s.stores.dynamicStoreAtoms, "Atom_CTranslate2WeightTypeStatus");
     for (const [endpoint, result] of [["/get/data/selectable_ctranslate2_weight_type_dict", { "m2m100_418M-ct2-int8": true }],
         ["/run/downloaded_ctranslate2_weight", { weight_type: "m2m100_1.2B-ct2-int8", downloaded: true }]] as const) {
         const before = s.runtime.store.get(weights);
