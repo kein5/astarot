@@ -1,7 +1,6 @@
 import { useI18n } from "@useI18n";
 import { useAppearance } from "@logics_configs";
-import { Button } from "../../../../../kit/index.ts";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
+import { Button, Tooltip } from "astarot-segal";
 import { atLogFontLimit, nextLogFontSize } from "../../../../../../logics/main/logFontSize.ts";
 import * as styles from "./LogFontButtons.css.ts";
 

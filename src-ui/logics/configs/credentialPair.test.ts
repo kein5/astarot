@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, stubGlobals, eventTarget, find, fieldOf } from "../test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, eventTarget, find, fieldOf, setRef } from "../test/hookHarness.ts";
 import { flush, loadBridgeRoutes } from "../test/bridgeHarness.ts";
 import { rebaseDraft } from "../voice/draftRebase.ts";
 import { createWriteAnswers } from "../test/writeAnswers.ts";
@@ -67,7 +67,7 @@ async function setup(context: TestContext, base: string, provider: string, secti
         [`current${base}AuthKey`]: { state: "ok", data: "FAKE-KEY-A" },
     };
     // The pair saves by itself (#1111): the tests read its form's state where the save bar read it.
-    let form: { value: SettingsDraft<unknown>; saved: unknown; canSave: unknown } | undefined;
+    let form: { value: SettingsDraft<object>; saved: unknown; canSave: unknown } | undefined;
     const drafts = { ...draft, useSettingsDraft: (...args: Parameters<typeof draft.useSettingsDraft>) => {
         const value = draft.useSettingsDraft(...args);
         form = { value, saved: args[0], canSave: args[3]?.canSave };
@@ -77,11 +77,11 @@ async function setup(context: TestContext, base: string, provider: string, secti
         "../../../../../../../logics/common/endpointPrivacy": { endpointDescription, endpointNotices },
         "../../_templates/Templates": { EntryWithSaveButtonContainer: "url", AuthKeyContainer: "key" },
         "../hint/Hint": { useHintDescriptions: () => hints },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => {
+        "../../../../../../../logics/common/ipcClient.ts": { requestCommand: (endpoint: string, data?: unknown) => {
             const request = owners.begin(endpoint);
             requests.push({ endpoint, data, request });
-            return request.response;
-        } }) },
+            return request.reply;
+        } },
     });
     const render = () => {
         for (let count = 0; count < 20; count++) {
@@ -256,6 +256,38 @@ for (const [base, provider, section] of providers) {
         assert.equal(s.requests[1].data, "https://provider-b.example/v1");
     });
 
+    test(`${provider}: a URL-only save takes the URL the core answered and keeps the key as it was`, async context => {
+        const s = await setup(context, base, provider, section);
+        s.settings[`current${base}AuthKey`].data = null;
+        s.render();
+        s.edit("url", "https://provider-b.example/v1/");
+        s.leave();
+        const request = s.requests[0];
+        assert.deepEqual([request.endpoint, request.data], [`/set/data/${provider}_url`, "https://provider-b.example/v1/"]);
+        // The core keeps the URL in its own form.
+        s.settings[`current${base}URL`].data = "https://provider-b.example/v1";
+        s.owners.receive({ endpoint: request.endpoint, status: 200, result: "https://provider-b.example/v1" });
+        await flush(); s.render();
+        assert.deepEqual([s.field("url").variable, s.field("key").variable], ["https://provider-b.example/v1", ""]);
+        assert.deepEqual([s.state().saveState, s.state().dirty], ["saved", false]);
+        assert.equal(s.requests.length, 1);
+    });
+
+    test(`${provider}: moving from one field of the pair to the other saves nothing until focus leaves the pair`, async context => {
+        const s = await setup(context, base, provider, section);
+        const urlField = { name: "url" }, keyField = { name: "key" };
+        // The element around the pair holds its two fields.
+        const pair = s.render();
+        assert.ok(pair);
+        setRef(pair, { contains: (target: unknown) => target === urlField || target === keyField });
+        s.edit("key", "FAKE-KEY-B");
+        assert.equal(s.state().canSave, true);
+        s.field("key").leaveFunction({ relatedTarget: urlField }); s.render();
+        assert.equal(s.requests.length, 0);
+        s.field("url").leaveFunction({ relatedTarget: { name: "elsewhere" } }); s.render();
+        assert.deepEqual(s.requests.map(request => [request.endpoint, request.data]), [[`/set/data/${provider}_auth_key`, "FAKE-KEY-B"]]);
+    });
+
     test(`${provider}: rebasing a refreshed saved key keeps the new URL draft empty`, async context => {
         const s = await setup(context, base, provider, section);
         s.edit("url", "https://provider-b.example/v1");
@@ -290,10 +322,10 @@ for (const [base, provider, section] of providers) {
         const s = await loadBridgeRoutes();
         s.receiveRoutes({ endpoint: `/set/data/${provider}_auth_key_and_url`, status: 200,
             result: { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" } });
-        // The settings' atoms, which the registry keeps beside their hooks.
+        // The settings' atoms, which the registry keeps by name.
         const atomAt = (name: string) => {
-            const target = s.stores.dynamicStoreRegistry[name];
-            assert.ok(target && typeof target !== "function");
+            const target = s.stores.dynamicStoreAtoms[name];
+            assert.ok(target, name);
             return target;
         };
         assert.deepEqual(s.runtime.store.get(atomAt(`Atom_${base}URL`)),

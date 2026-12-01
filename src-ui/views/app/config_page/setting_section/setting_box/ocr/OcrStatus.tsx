@@ -5,7 +5,7 @@ import { captureStatusSummary } from "../../../../../../logics/configs/ocrReadin
 import type { OcrReadiness } from "../../../../../../logics/configs/ocrReadiness";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import * as styles from "./Ocr.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 type OcrStatusProps = {
     readiness: OcrReadiness | null;
@@ -26,7 +26,7 @@ export const OcrStatus = ({ readiness, onRefresh }: OcrStatusProps) => {
     // Only the summary while the status is still being asked for has no params and no source.
     const params = "params" in summary ? summary.params : undefined;
     const sourceKey = "sourceKey" in summary ? summary.sourceKey : null;
-    const message = summary.key === undefined ? "" : t(summary.key, params);
+    const message = t(summary.key, params);
     return (
         <EnvReadout className={styles.readiness} tone={summary.tone}
             actions={<Button className={styles.refresh} onClick={onRefresh}>{t("config_page.ocr.models.refresh")}</Button>}>

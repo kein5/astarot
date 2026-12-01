@@ -46,7 +46,7 @@ const ACTIONS: [(&str, &str); 21] = [
     ("toggle_transcription_send", "Turn microphone input on or off"),
     ("toggle_transcription_receive", "Turn listening on or off"),
     ("stop_voice", "Stop speech and clear the queue"),
-    ("toggle_voice_mute", "Mute or unmute the ASTAROT voice"),
+    ("toggle_voice_mute", "Mute or unmute ASTAROT's audio output"),
     ("toggle_tts", "Turn TTS on or off"),
     ("toggle_rvc", "Turn RVC on or off"),
     // Talk AI's (TALK_AI_HOTKEYS in native/core/src/config/schema.rs, #1501). None starts a

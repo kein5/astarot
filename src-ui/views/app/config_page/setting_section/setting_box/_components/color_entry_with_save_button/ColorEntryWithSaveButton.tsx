@@ -8,7 +8,7 @@ import { FieldProblem } from "../field_problem/FieldProblem";
 import * as problemStyles from "../field_problem/FieldProblem.css.ts";
 import { clsx } from "clsx";
 import { useI18n } from "@useI18n";
-import { Popover, PopoverContent, PopoverTrigger } from "../../../../../../kit/index.ts";
+import { Popover, PopoverContent, PopoverTrigger } from "astarot-segal";
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 // Room the picker keeps from the window's edges, in px (0.8rem).
@@ -47,8 +47,8 @@ export const ColorEntryWithSaveButton = (props: ColorEntryWithSaveButtonProps) =
     const swatch_color = is_valid_color ? current_color : "transparent";
     const picker_color = is_valid_color ? current_color : "#FFFFFF";
 
+    // _Entry calls neither this nor onEnterPressed while a save waits: it is read-only then.
     const onChangeFunction = (e: ChangeEvent<HTMLInputElement>) => {
-        if (props.state === "pending") return;
         props.onChangeFunction?.(e.target.value);
     };
 
@@ -75,26 +75,21 @@ export const ColorEntryWithSaveButton = (props: ColorEntryWithSaveButtonProps) =
         [styles.is_disabled]: is_disabled,
     });
 
-    const handleEnterPressed = () => {
-        if (is_disabled) return;
-        saveFunction();
-    };
-
     const field = (
         <div className={styles.container}>
             <_Entry
                 label={props.label}
                 width={props.width}
                 onChange={onChangeFunction}
-                onEnterPressed={handleEnterPressed}
+                onEnterPressed={saveFunction}
                 ui_variable={props.variable}
                 readOnly={is_disabled} aria-busy={is_disabled} aria-disabled={is_disabled}
                 aria-describedby={[props["aria-describedby"], error ? errorId : null].filter(Boolean).join(" ") || undefined}
                 aria-invalid={error ? true : undefined}
                 onBlur={() => { if (!is_disabled) props.saveFunction(); }}
                 // With the picker open, Escape closes it (and keeps the chosen color); otherwise it
-                // puts the saved color back.
-                onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape" && !is_open) props.onRevert?.(); }}
+                // puts the saved color back, except while a save waits (#1676).
+                onKeyDown={(event: ReactKeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape" && !is_open && !is_disabled) props.onRevert?.(); }}
             />
             {/* The picker is the kit's Popover (D-25, decided on 2026-11-25), opened by the swatch.
                 It opens under the swatch, or over it where there is no room below, its right edge on the

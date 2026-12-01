@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
-import { Button, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "../kit/index.ts";
-import type { ItemProps, ItemState } from "../kit/index.ts";
+import { Button, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "astarot-segal";
+import type { ItemProps, ItemState } from "astarot-segal";
 import { Example } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

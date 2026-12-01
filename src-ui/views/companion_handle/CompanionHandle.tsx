@@ -4,10 +4,10 @@ import { companionBridge, type CompanionBridge, type HandleLayout } from "../../
 import { actionFor, edgeAction, FEATURES, switchLabelKey, turnAction, WHEEL_HINT_SEEN, type CompanionStatus, type Feature } from "../../logics/companion/status.ts";
 import {
     angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, innerHexagon, insideConvex, inwardAngle, inwardSide,
-    isEdge, keptTurns, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, TURN_ENDS, turnOf,
+    indexAt, isEdge, keptTurns, nearestTurns, nextBeyond, placeFrom, placesBeyond, PLATE_SCALE, pointTriangle, polygon, roomFor, TURN, TURN_ENDS, turnOf,
     type Edge, type Placement, type Point, type TurnEnd,
 } from "../../logics/companion/hexagram.ts";
-import { MOTION_FAST, prefersReducedMotion } from "../kit/motion.ts";
+import { MOTION_FAST, prefersReducedMotion } from "astarot-segal";
 import MicSvg from "@images/mic.svg?react";
 import TranslationSvg from "@images/translation.svg?react";
 import TtsSpeakerSvg from "@images/tts_speaker.svg?react";
@@ -18,6 +18,7 @@ import * as styles from "./CompanionHandle.css.ts";
 import { FROM_X, FROM_Y } from "./CompanionHandle.css.ts";
 import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
+import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 
 // The tray companion's hexagram (the setting TRAY_COMPANION_HEXAGRAM, Issue #355): a magic
 // circle around a hexagram, the shape of the ASTAROT symbol. It hides at a screen edge (the
@@ -195,8 +196,11 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         setLayout(next);
         if (!next.out || next.leaving) setDocked(null);
     }, error => console.warn("Companion hexagram could not read its place", error));
-    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); }, onError: () => {} });
-    useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); }, onError: () => {} });
+    // Without a listener the hexagram never reads what it follows; the console says so (#1645 ★2).
+    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); },
+        onError: error => console.warn("Companion hexagram could not listen for changes to the state", error) });
+    useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); },
+        onError: error => console.warn("Companion hexagram could not listen for changes to its place", error) });
 
     // A press on a switch's label: the main window runs its own switch. Until it answers, the label
     // says that it is switching and cannot be pressed again; a request that could not be sent says so.
@@ -282,7 +286,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     const placeOf = (feature: Feature) => placeFrom(FEATURES.indexOf(feature), rotation, edge);
     const hiddenOn = FEATURES.filter(feature => !facesInward(angleOf(FEATURES.indexOf(feature), rotation), edge) && status?.[feature]?.on === true);
     const lit = (end: TurnEnd) => hiddenOn.some(feature => placesBeyond(end).includes(placeOf(feature)));
-    const nextOn = (end: TurnEnd) => FEATURES.find(feature => placeOf(feature) === nextBeyond(end)) ?? FEATURES[0];
+    const nextOn = (end: TurnEnd) => FEATURES[indexAt(nextBeyond(end), rotation, edge)];
     const groupLabel = hiddenOn.length > 0
         ? t("companion.hidden_on", { names: hiddenOn.map(feature => t(switchLabelKey(feature))).join(t("companion.list_separator")) })
         : "ASTAROT";
@@ -302,7 +306,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         : failed?.feature === feature ? "companion.failed"
         : dockState.blocked ? "companion.unavailable_press"
         : waiting(feature) ? "companion.switching"
-        : dockState.on ? "companion.on" : "companion.off";
+        : dockState.on ? (dockState.muted === true ? MIC_MUTED_KEY : "companion.on") : "companion.off";
     const menu = docked === "common" ? dockAt(MENU_DISTANCE, inwardAngle(edge), side) : null;
     const menuRoom = menu ? room(menu) : null;
     const hintAt = dockAt(MENU_DISTANCE, inwardAngle(edge), side);

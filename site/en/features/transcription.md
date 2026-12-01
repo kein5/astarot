@@ -29,7 +29,7 @@ Neither comes with the app: download them, or point to files you have ([Model do
 
 The sizes are those of the file speech.cpp fetches by default. Each recognition model also comes in other file types (quantizations), which you choose when you download it ([Downloading models](../guide/models)).
 
-With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog under "Models and servers" downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, the first-run setup picks a model that tells the language (Qwen3-ASR 0.6B) for Listening.
+With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog under "Models and servers" downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that tells the language (Qwen3-ASR 0.6B) for Listening.
 
 - If you talk with people who don't speak Japanese, choose Qwen3-ASR.
 - "Detect automatically (auto)" needs a model that can detect the language, such as Qwen3-ASR.
@@ -43,8 +43,8 @@ With the bundled server, microphone captions and game audio captions can use dif
    ![The "ASR + VAD" section of "Models and servers" in Settings → Speech recognition (ASR)](/screenshots/en/asr-models.webp)
 
 2. Under "Realtime captions" in "More settings" on the same page, choose which sound to turn into text. Your choice is saved at once.
-   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it follows the system's default input.
-   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too.
+   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it is "Same as the Device page": the microphone chosen under "Device", which the cloud engines record too. Another choice here overrides it for the captions only.
+   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too. At first it is "Same as the Device page" too, the speaker chosen under "Device".
 
    ![Settings → Speech recognition (ASR)](/screenshots/en/transcription.webp)
 
@@ -54,7 +54,7 @@ After a restart, captions start off.
 
 If a switch cannot turn on because the models are missing, or because the model does not recognize the chosen language, a dialog says so where the switch is and offers the fix: getting the recommended models (their size is shown before anything is downloaded), choosing the spoken language from the ones the model recognizes, or, for a model that cannot detect the language, getting Qwen3-ASR. A download starts only after you agree. The dialog can also open the setting itself.
 
-The [first setup](../guide/first-setup) screen can also choose and download the recognition model and Silero VAD.
+[First-run setup](../guide/first-setup) can also choose and download the recognition model and Silero VAD.
 
 #### Pauses and sensitivity
 
@@ -138,7 +138,7 @@ Speak into the microphone or play game audio, depending on the input you enabled
 
 The Whisper that ran inside the app went away in 0.3.0. Speech is now turned into text on your PC by "Local (speech.cpp)". The cloud Whisper engines (Groq Whisper, OpenAI Whisper, Custom Whisper server) work as before.
 
-- If Whisper was your engine under "Transcription engine used for speech recognition" in 0.2 or earlier, 0.6.0 does not carry that choice over: no engine is selected. Choose one again in [First setup](../guide/first-setup) or Settings → "Speech recognition (ASR)". Versions 0.3 to 0.5 switched a Whisper choice to "Local (speech.cpp)" and showed a notice once.
+- If Whisper was your engine under "Transcription engine used for speech recognition" in 0.2 or earlier, 0.6.0 does not carry that choice over: no engine is selected. Choose one again in [First-run setup](../guide/first-setup) or Settings → "Speech recognition (ASR)". Versions 0.3 to 0.5 switched a Whisper choice to "Local (speech.cpp)" and showed a notice once.
 - The Whisper model type and the processing device settings are gone. The recognition thresholds remain under "Whisper result filtering", used by Groq Whisper, OpenAI Whisper (whisper-1) and a custom Whisper server.
 
 Whisper models downloaded by 0.2 or earlier are no longer used. From 0.6.0 the app neither counts nor removes them. To free the space, delete the `whisper` folder in `weights` inside the data folder ("Where settings and data are stored" in [Install](../guide/install)).

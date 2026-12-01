@@ -6,7 +6,7 @@ import { expectBackendExit } from "./common/sidecarExitExpectation.ts";
 import type { ExitExpectingSession } from "./common/sidecarExitExpectation.ts";
 import { requests } from "./test/ipcReference.ts";
 import { localeAt, readLocale } from "./test/locales.ts";
-import { ACTIVE_SETUP_PHASES, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
+import { ACTIVE_SETUP_PHASES, captionSwitchAtoms, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
 import type { Call, HookValues, RecordedRoutes } from "./test/routeRecorder.ts";
 
 // What useReceiveRoutes does with an answer besides handing it to its route (routeTable.test.ts):
@@ -18,8 +18,8 @@ const call = (name: string, ...args: unknown[]): Call => ({ name, args });
 const fieldOf = (value: unknown, name: string): unknown => typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
 // The calls besides the language mutations, which every answer passes on.
 const callsOf = (r: RecordedRoutes) => r.calls.filter(({ name }) => !name.startsWith("languageMutations."));
-// The requests the routes sent to the core, through any feature's send or asyncStdoutToPython.
-const sent = (r: RecordedRoutes) => r.calls.filter(({ name }) => name.endsWith(".send") || name === "useStdoutToPython.asyncStdoutToPython")
+// The requests the routes sent to the core, through any feature's send or ipcClient's sendCommand.
+const sent = (r: RecordedRoutes) => r.calls.filter(({ name }) => name.endsWith(".send") || name === "ipcClient.sendCommand")
     .map(({ args }) => args[0]);
 
 test("a log without an endpoint is read with the endpoint \"\", and a message without a status stops", async () => {
@@ -88,9 +88,9 @@ test("a write that failed with 500 reads its feature's state again, and other fa
     for (const [endpoint, read] of Object.entries(featureResyncReads)) {
         const r = await loadRecordedRoutes();
         r.receive(endpoint, 400, { error_code: "invalid" });
-        assert.ok(!r.argsOf("useStdoutToPython.asyncStdoutToPython").some(([value]) => value === read), `${endpoint} 400`);
+        assert.ok(!r.argsOf("ipcClient.sendCommand").some(([value]) => value === read), `${endpoint} 400`);
         r.receive(endpoint, 500, "Internal error");
-        assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython").filter(([value]) => value === read), [[read]], endpoint);
+        assert.deepEqual(r.argsOf("ipcClient.sendCommand").filter(([value]) => value === read), [[read]], endpoint);
     }
 });
 
@@ -170,11 +170,11 @@ test("a catalog entry that came, went or was used asks again for the models and 
     for (const endpoint of ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"]) {
         const r = await loadRecordedRoutes();
         r.receive(endpoint, 200, {});
-        assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), reads.map(read => [read]), endpoint);
+        assert.deepEqual(r.argsOf("ipcClient.sendCommand"), reads.map(read => [read]), endpoint);
     }
     const r = await loadRecordedRoutes();
     r.receive("/get/data/translation_catalog", 200, {});
-    assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), []);
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), []);
 });
 
 // The translation catalog's cards of the built-in models say which one is in use and which can be
@@ -192,10 +192,6 @@ test("the translation catalog is read again once the model in use or the models 
         refused.receive(endpoint, 400, { error_code: "weight_invalid" });
         assert.deepEqual(refused.argsOf("useTranslationCatalog.send"), [], `${endpoint} refused`);
     }
-    // Progress of a download is not a model on the PC yet.
-    const progress = await loadRecordedRoutes();
-    progress.receive("/run/download_progress_ctranslate2_weight", 200, { weight_type: "m2m100_418M-ct2-int8", progress: 0.5 });
-    assert.deepEqual(progress.argsOf("useTranslationCatalog.send"), []);
 });
 
 test("a refused speaker name says so with a notice and goes no further", async () => {
@@ -209,9 +205,9 @@ test("enabling the OBS source asks for the WebSocket server it starts", async ()
     const r = await loadRecordedRoutes();
     r.receive("/set/enable/obs_browser_source", 400, { error_code: "invalid" });
     r.receive("/set/disable/obs_browser_source", 200, false);
-    assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), []);
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), []);
     r.receive("/set/enable/obs_browser_source", 200, true);
-    assert.deepEqual(r.argsOf("useStdoutToPython.asyncStdoutToPython"), [["/get/data/websocket_server"]]);
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), [["/get/data/websocket_server"]]);
 });
 
 test("a microphone chosen on the device page asks for the voice input sources again", async () => {
@@ -464,6 +460,27 @@ test("the language mutations see a failure before it is handled and an answer af
     assert.deepEqual(r.calls[0].args[0], { endpoint: "/set/data/selected_tab_no", status: 404, result: {} });
 });
 
+// #1334: an answer of another shape is not applied, so what waits for it takes it as a failed one:
+// a value held pending lets go of the request and is read again, and so does a language write.
+test("an answer of another shape is a failed one to what waits for it", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    const restored: unknown[] = [];
+    r.recovery.register({ endpoints: ["/get/data/selected_tab_no", "/set/data/selected_tab_no"], read: "/get/data/selected_tab_no",
+        restore: (...args) => { restored.push(args); return true; } });
+    r.receive("/set/data/selected_tab_no", 200, "4");
+    assert.deepEqual(r.names(), ["ipcClient.sendCommand", "languageMutations.receiveLanguageMutation"]);
+    assert.deepEqual(r.calls.map(({ args }) => args[0]), ["/get/data/selected_tab_no",
+        { endpoint: "/set/data/selected_tab_no", status: 500, result: "4" }]);
+    assert.deepEqual(restored, [[undefined, false, true]]);
+    assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/set/data/selected_tab_no", "answer is not a preset"]]);
+    // The read refused as well lets go, and asks nothing again.
+    r.clear();
+    r.receive("/get/data/selected_tab_no", 200, "4");
+    assert.deepEqual(r.names(), ["languageMutations.receiveLanguageMutation"]);
+    assert.equal(restored.length, 2);
+});
+
 test("the stop's answer is told to the stop button after the voice status it carries", async () => {
     const r = await loadRecordedRoutes();
     r.receive("/run/stop_voice", 200, { active: false });
@@ -473,7 +490,7 @@ test("the stop's answer is told to the stop button after the voice status it car
     assert.deepEqual(callsOf(r), [call("useVoice.updateRoute", { muted: true }, "/run/mute_voice")]);
 });
 
-test("a 400 goes to the error handling with what its result says, and whether a field says it", async () => {
+test("a 400 goes to the error handling with what its result says, and the policy of the request it answers", async () => {
     const r = await loadRecordedRoutes();
     const result = { error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key" };
     // The key field's own save says its refusal (#1328): its answer names it.
@@ -481,9 +498,10 @@ test("a 400 goes to the error handling with what its result says, and whether a 
     r.receiveRoutes({ endpoint: "/set/data/deepl_auth_key", status: 400, result, request_id: "key-save" });
     r.receive("/set/data/deepl_auth_key", 400, { error_code: 1, message: false });
     assert.deepEqual(r.argsOf("_useBackendErrorHandling.errorHandling_Backend"), [
-        [{ error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key", endpoint: "/set/data/deepl_auth_key", result, saidInline: true }],
+        [{ error_code: "DEEPL_AUTH_KEY_INVALID", message: "Invalid key", data: "old-key", endpoint: "/set/data/deepl_auth_key", result, errorPolicy: "inline" }],
+        // A line that answers no waiting request has no policy: the notice says it.
         [{ error_code: undefined, message: undefined, data: undefined, endpoint: "/set/data/deepl_auth_key", result: { error_code: 1, message: false },
-            saidInline: false }],
+            errorPolicy: null }],
     ]);
     assert.throws(() => r.receive("/set/data/deepl_auth_key", 400, null), { name: "TypeError", message: /carries its error/ });
     assert.throws(() => r.receive("/set/data/deepl_auth_key", 400), { name: "TypeError", message: /carries its error/ });
@@ -562,9 +580,9 @@ const runtimes = (r: RecordedRoutes) => domainStore(r, "./voice/useVcRuntimes", 
 // that count as busy. None asks while the backend is stopped, and each stops when its feature is
 // idle again or the routes are gone.
 const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; idle: FeatureState[] }[] = [
-    { poll: "the voice status", call: call("ipcClient.sendOrRequest", "/get/data/voice_status", undefined, undefined), every: 1000,
+    { poll: "the voice status", call: call("ipcClient.sendCommand", "/get/data/voice_status", undefined), every: 1000,
         busy: [r => voice(r).set("settings", {})], idle: [r => voice(r).set("settings", null)] },
-    { poll: "the speech servers", call: call("ipcClient.sendOrRequest", "/get/data/speech_server_state", undefined, undefined), every: 500,
+    { poll: "the speech servers", call: call("ipcClient.sendCommand", "/get/data/speech_server_state", undefined), every: 500,
         busy: [
             ...["preparing", "ready", "stopping"].map(state => (r: RecordedRoutes) => speech(r).set("state", { tts: { state: "stopped" }, asr: { state } })),
             r => speech(r).set("pending", { asr: { generation: 1 } }),
@@ -596,10 +614,13 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
     { poll: "the running GPU check", call: call("ipcClient.sendCommand", "/get/data/gpu_check_state"), every: 1000,
         busy: [...["pending", "running"].map(phase => (r: RecordedRoutes) => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase }))],
         idle: [r => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase: "idle" })] },
-    { poll: "realtime recognition", call: call("ipcClient.sendOrRequest", "/get/data/realtime_asr_state", undefined, undefined), every: 500,
+    { poll: "realtime recognition", call: call("ipcClient.sendCommand", "/get/data/realtime_asr_state", undefined), every: 500,
         // A stopping source is polled until it has stopped (#1302).
         busy: [r => realtime(r).set("state", { speaker: { requested: false }, mic: { requested: true } }),
-            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } })],
+            r => realtime(r).set("state", { speaker: { requested: false, state: "stopping" } }),
+            // A switch waits for its answer, which may wait for the server it starts (#1393).
+            ...[captionSwitchAtoms.transcription_send, captionSwitchAtoms.transcription_receive].map(target =>
+                (r: RecordedRoutes) => r.runtime.store.set(target, { data: false, state: "pending" }))],
         idle: [r => realtime(r).set("state", { speaker: { requested: false } }),
             r => realtime(r).set("state", { speaker: { requested: false, state: "closed" }, mic: { requested: false, state: "failed" } })] },
 ];
@@ -655,7 +676,7 @@ test("the voice status is asked once the voice settings came, before the first s
     fakeTimers();
     const r = await loadRecordedRoutes();
     voice(r).set("settings", {});
-    const asked = () => r.argsOf("ipcClient.sendOrRequest").map(([endpoint]) => endpoint);
+    const asked = () => r.argsOf("ipcClient.sendCommand").map(([endpoint]) => endpoint);
     assert.deepEqual(asked(), ["/get/data/voice_status", "/get/data/voice_route", "/get/data/direct_voice_state"]);
     // Drawn again while the core is stopped: nothing is asked.
     r.store.backend_stopped = true;

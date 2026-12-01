@@ -17,7 +17,6 @@ async function load(world: World) {
         "../../../../../../logics/voice/useVirtualMic": { useVirtualMic: () => ({ check: { phase: "idle" } }) },
         "../../../../../../logics/voice/useStopVoice": { useStopVoice: () => ({ stop: { phase: world.phase }, press: () => { world.pressed += 1; } }) },
         "../../../../../../logics/voice/stopVoice.ts": stopVoice,
-        "../../../../../common_components/tooltip/Tooltip": { Tooltip: "tooltip" },
         "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
     });
     return { runtime, draw: () => runtime.render(StopVoiceButton) };

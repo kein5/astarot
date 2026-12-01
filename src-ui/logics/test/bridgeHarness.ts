@@ -21,7 +21,6 @@ import * as talkAiShapes from "../talk_ai/talkAi.ts";
 import * as talkViewShapes from "../talk_ai/talkView.ts";
 import * as talkAiActionSlots from "../talk_ai/talkAiActions.ts";
 import * as talkAiProxyShapes from "../talk_ai/talkAiProxy.ts";
-import * as voiceErrorTextModule from "../voice/voiceErrorText.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
 import * as translationCatalogShapes from "../translation/translationCatalog.ts";
 import * as routeStateModule from "../voice/routeState.ts";
@@ -36,6 +35,7 @@ import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
 import * as messageLogLimit from "../common/messageLogLimit.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 
 const messageFormat = { message: { prefix: "", suffix: "" }, separator: "\n",
     translation: { prefix: "", separator: "\n", suffix: "" }, translation_first: false };
@@ -100,11 +100,12 @@ export function noticeText(notice: Notice | undefined): string {
     return typeof notice.key === "string" ? notice.key : "";
 }
 
-// A setting's atom in the store's registry, under its Atom_ name. The settings list makes each one
-// a primitive atom of the setting's state, which the setting's hook writes; the registry keeps them
-// as unknown. This overload is the one place that says so.
-export function settingAtom<T = unknown>(registry: Readonly<Record<string, unknown>>, name: string): PrimitiveAtom<AtomState<T>>;
-export function settingAtom(registry: Readonly<Record<string, unknown>>, name: string): unknown {
+// A setting's atom in the store's registry of atoms (dynamicStoreAtoms), under its Atom_ name.
+// The settings list makes each one a primitive atom of the setting's state, which the setting's hook
+// writes; the registry keeps them as atoms of unknown values. This overload is the one place that
+// says so.
+export function settingAtom<T = unknown>(registry: Readonly<Record<string, Atom<unknown>>>, name: string): PrimitiveAtom<AtomState<T>>;
+export function settingAtom(registry: Readonly<Record<string, Atom<unknown>>>, name: string): unknown {
     const target = registry[name];
     if (typeof target !== "object" || target === null) throw new TypeError(`the registry has no ${name}`);
     return target;
@@ -154,7 +155,10 @@ export const loadBridgeRoutes = async (
         "@store": stores, "@ui_configs": { translator_status: [] },
         "./languageMutations": { canChangeLanguageSettings: () => true, createLanguageRequestId: () => "test" },
     });
-    const main = stubApi({ ...languages, ...overrides.main });
+    // The main switches the core turns (useMainFunction's switches, #1580): stand-ins whose presses
+    // do nothing, as the other hooks' functions here.
+    const switches = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, stubApi()]));
+    const main = stubApi({ ...languages, useMainFunction: () => stubApi({ switches }), ...overrides.main });
     const transcriptionConsent = await loadModule<typeof import("../transcription/useTranscriptionConsent.ts")>(new URL("../transcription/useTranscriptionConsent.ts", import.meta.url), runtime);
     const translationSetup = await loadModule<typeof import("../translation/useTranslationSetup.ts")>(new URL("../translation/useTranslationSetup.ts", import.meta.url), runtime);
     const ocrSetup = await loadModule<typeof import("../ocr/useOcrSetup.ts")>(new URL("../ocr/useOcrSetup.ts", import.meta.url), runtime);
@@ -164,7 +168,7 @@ export const loadBridgeRoutes = async (
     const errors = await loadModule<typeof import("../_useBackendErrorHandling.ts")>(new URL("../_useBackendErrorHandling.ts", import.meta.url), runtime, {
         "@logics_common": common, "@logics_main": main, "@logics_configs": configs,
         "@useI18n": { useI18n },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
+        "./common/ipcClient.ts": { sendCommand: send },
         "./ui_configs": { ui_configs: {} }, "./configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
         "./main/translatorLabel": translatorLabel,
         "./transcription/useTranscriptionConsent": transcriptionConsent,
@@ -198,13 +202,13 @@ export const loadBridgeRoutes = async (
     // downloads and the catalogs, as their reads went out after theirs. The speech servers read the
     // voice's status.
     const voice = await loadModule<typeof import("../voice/useVoice.ts")>(new URL("../voice/useVoice.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendOrRequest: send }, "./routeState": routeStateModule, "./pendingVoiceRequest.ts": pendingVoiceRequestModule,
+        "../common/ipcClient.ts": { sendCommand: send }, "./routeState": routeStateModule, "./pendingVoiceRequest.ts": pendingVoiceRequestModule,
     });
     const speech = await loadModule<typeof import("../voice/useSpeechServers.ts")>(new URL("../voice/useSpeechServers.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendOrRequest: send }, "./useVoice.ts": voice,
+        "../common/ipcClient.ts": { sendCommand: send }, "./useVoice.ts": voice,
     });
     const realtime = await loadModule<typeof import("../transcription/useRealtimeASR.ts")>(new URL("../transcription/useRealtimeASR.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendOrRequest: send }, "@store": stores, "./realtimeCaptionState": realtimeCaptionStateModule,
+        "../common/ipcClient.ts": { sendCommand: send }, "@store": stores, "./realtimeCaptionState": realtimeCaptionStateModule,
     });
     const virtualMic = await loadModule<typeof import("../voice/useVirtualMic.ts")>(new URL("../voice/useVirtualMic.ts", import.meta.url), localRuntime, {
         "../common/ipcClient.ts": { sendCommand: send },
@@ -281,7 +285,6 @@ export const loadBridgeRoutes = async (
     const requests = createInFlightRequests();
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@useI18n": { useI18n },
-        "./voice/voiceErrorText.ts": voiceErrorTextModule,
         "@store": stores, "@logics_common": common,
         "./transcription/useRealtimeASR": realtime, "./voice/useVirtualMic": virtualMic, "./voice/useVoice": voice,
         "./setup/useFirstRunSetup": firstRunSetup, "./voice/useVoiceAudition": voiceAudition, "./support/useGpuCheck": gpuCheck,
@@ -292,11 +295,10 @@ export const loadBridgeRoutes = async (
         "./_useBackendErrorHandling": errors,
         "./configs/config_page_setter/ui_config_setter": settings,
         "./configs/config_page_setter/hotkeys/useHotkeys": hotkeys,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: send }) },
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: requests.receive },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
     // The route table the routes run with: the table's own routes, and the receivers the settings and

@@ -8,10 +8,9 @@ import { useStore_IsOpenedMicWordFilterList } from "@store";
 import { Fold } from "../fold/Fold";
 import { useTranscription } from "@logics_configs";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { FieldProblem } from "../field_problem/FieldProblem";
 import { saveInline } from "../../../../../../../logics/errors/inlineSave.ts";
-import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
 
 export const WordFilter = (props: { "aria-labelledby"?: string; "aria-describedby"?: string }) => {
     const { t } = useI18n();
@@ -26,7 +25,7 @@ export const WordFilter = (props: { "aria-labelledby"?: string; "aria-describedb
     const problemId = useId();
     // A list that could not be saved goes back to the saved one, and says so.
     const listKeys = (keys: string[]) => [...keys.slice(0, -1), "config_page.auto_save.list_save_failed"];
-    const write = (value: DraftWriteValue<string[]>) => saveInline(write => setMicWordFilterList(value, write),
+    const write = (value: string[]) => saveInline(write => setMicWordFilterList(value, write),
         keys => setProblem(keys && listKeys(keys)));
     const form = useSettingsDraft(currentMicWordFilterList.data, error, setError, {
         write,
@@ -83,12 +82,11 @@ export const WordFilter = (props: { "aria-labelledby"?: string; "aria-describedb
     };
 
     const handleEnterPressed = () => {
-        if (!input_value?.trim()) return;
+        if (!input_value.trim()) return;
         addWords();
     };
 
     const addWords = () => {
-        if (input_value === undefined) return;
         const updated_list = [...words];
         for (const word of input_value.split(",").map(value => value.trim())) {
             if (word && !updated_list.includes(word)) updated_list.push(word);

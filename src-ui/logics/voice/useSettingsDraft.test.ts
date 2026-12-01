@@ -3,8 +3,8 @@ import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, stubGlobals, eventTarget, fieldOf, unchecked } from "../test/hookHarness.ts";
 import { rebaseDraft } from "./draftRebase.ts";
-import type { DraftWrite, SettingsDraft } from "./useSettingsDraft.tsx";
-import type { StdoutResult } from "../common/useStdoutToPython.ts";
+import type { DraftPatchWrite, DraftWrite, SettingsDraft } from "./useSettingsDraft.tsx";
+import type { Answer } from "../common/ipcClient.ts";
 
 // The form the tests edit: a vocabulary and a model.
 interface Vocabulary {
@@ -40,7 +40,7 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
         assert.ok(isVocabulary(value), "the form writes its whole draft");
         // Test data: the tests answer with only what the draft reads of an answer (status and
         // result), or with false.
-        return new Promise<StdoutResult>(resolve => requests.push({ value, resolve: response => resolve(unchecked<StdoutResult>(response)) }));
+        return new Promise<Answer>(resolve => requests.push({ value, resolve: response => resolve(unchecked<Answer>(response)) }));
     };
     const updateError = (value: string | null) => { state.error = value; };
     const render = () => {
@@ -200,7 +200,7 @@ test("a draft with an edit does not guard leaving the page or the app", async co
         "./draftRebase": { rebaseDraft },
     });
     const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
-    const write: DraftWrite<Vocabulary> = () => new Promise<StdoutResult>(() => {});
+    const write: DraftWrite<Vocabulary> = () => new Promise<Answer>(() => {});
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
     render().setDraft({ ...saved, model: "new" });
@@ -222,7 +222,7 @@ test("a group that saves by itself saves a choice at once, on leaving, and after
     const write: DraftWrite<Vocabulary> = value => {
         assert.ok(isVocabulary(value));
         sent.push(value);
-        return new Promise<StdoutResult>(resolve => answers.push(response => resolve(unchecked<StdoutResult>(response))));
+        return new Promise<Answer>(resolve => answers.push(response => resolve(unchecked<Answer>(response))));
     };
     const canSave = (draft: Vocabulary) => draft.model !== "";
     const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { write, canSave }));
@@ -269,7 +269,7 @@ test("leaving a group twice in one render saves once", async context => {
         "./draftRebase": { rebaseDraft }, 
     });
     const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
-    const write: DraftWrite<Vocabulary> = value => { sent.push(value); return new Promise<StdoutResult>(() => {}); };
+    const write: DraftWrite<Vocabulary> = value => { sent.push(value); return new Promise<Answer>(() => {}); };
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
     render().setDraft(previous => previous && { ...previous, model: "new" });
@@ -296,7 +296,7 @@ test("a group's element saves a choice at once, a slider when let go and a line 
     const write: DraftWrite<Vocabulary> = value => {
         assert.ok(isVocabulary(value));
         sent.push(value);
-        return new Promise<StdoutResult>(resolve => answers.push(() => resolve(unchecked<StdoutResult>({ status: 200, result: value }))));
+        return new Promise<Answer>(resolve => answers.push(() => resolve(unchecked<Answer>({ status: 200, result: value }))));
     };
     const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
         return runtime.render(() => useSettingsDraft(saved, null, () => {}, { write })); };
@@ -313,6 +313,12 @@ test("a group's element saves a choice at once, a slider when let go and a line 
         ["a slider moved by keys", props => props.onKeyUp({ target: target("INPUT", "range") }), true],
         ["Enter in a line", props => props.onKeyDown({ key: "Enter", target: target("INPUT", "text"), preventDefault() {} }), true],
         ["Enter in a text area", props => props.onKeyDown({ key: "Enter", target: target("TEXTAREA"), preventDefault() {} }), false],
+        // Focus moving from one of the group's fields to another stays in the group; leaving it saves.
+        ["focus moving within the group", props => props.onBlur({ currentTarget: { contains: next => next !== null }, relatedTarget: target("INPUT", "text") }), false],
+        ["focus leaving the group", props => props.onBlur({ currentTarget: { contains: next => next !== null }, relatedTarget: null }), true],
+        // Letting go of anything but a slider saves nothing by itself.
+        ["a press let go on a list", props => props.onPointerUp({ target: target("SELECT") }), false],
+        ["a key let go in a line", props => props.onKeyUp({ target: target("INPUT", "text") }), false],
     ];
     for (const [what, act, saves] of cases) {
         const before = sent.length;
@@ -334,9 +340,9 @@ test("a form's write waits for its answer, and every form passes that on", async
     stubGlobals(context, { window: eventTarget() });
     const awaitAnswer = { awaited: true };
     const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
-        "./draftRebase": { rebaseDraft }, "@useStdoutToPython": { AWAIT_ANSWER: awaitAnswer },
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: awaitAnswer },
     });
-    const write: DraftWrite<{ a: number }> = async (...args) => { given.push(args); return unchecked<StdoutResult>({ status: 200, result: { a: 2 } }); };
+    const write: DraftWrite<{ a: number }> = async (...args) => { given.push(args); return unchecked<Answer>({ status: 200, result: { a: 2 } }); };
     const saved = { a: 1 };
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
@@ -352,8 +358,8 @@ test("a form's write waits for its answer, and every form passes that on", async
         .filter(({ text }) => text.includes("useSettingsDraft("));
     assert.ok(forms.length >= 10, String(forms.length));
     for (const { file, text } of forms) {
-        // An arrow given as the form's write, or a write function of the form's own.
-        const writes = [...text.matchAll(/\bwrite: (?:\(([^)]*)\)|(\w+)) => ([^\n]*)/g), ...text.matchAll(/\bconst write = (?:async )?(?:\(([^)]*)\)|(\w+)) =>([^\n]*)/g)]
+        // An arrow given as the form's write (or its patch), or a write function of the form's own.
+        const writes = [...text.matchAll(/\b(?:write|patch): (?:\(([^)]*)\)|(\w+)) => ([^\n]*)/g), ...text.matchAll(/\bconst write = (?:async )?(?:\(([^)]*)\)|(\w+)) =>([^\n]*)/g)]
             .map(([, listed, single, body]) => [listed ?? single, body]);
         for (const [params, body] of writes) {
             // A form that says its own refusal sends with INLINE (saveInline or the setter given it),
@@ -429,6 +435,37 @@ test("the form shows the saved value until its draft is made, without a render o
     assert.equal(other.runtime.render(() => other.useSettingsDraft(null, null, () => {}, { write })).draft, null, "nothing before a saved value");
 });
 
+// #1650, decided 1: a write takes a draft. The first render shows the saved value but holds no
+// draft yet; a save asked then writes nothing and says it is unconfirmed.
+test("a save asked before the draft is made writes nothing", async context => {
+    const s = await setup(context);
+    const { runtime, useSettingsDraft } = await s.fresh();
+    const written: unknown[] = [], errors: (string | null)[] = [];
+    const write: DraftWrite<Vocabulary> = value => { written.push(value); return new Promise<Answer>(() => {}); };
+    void runtime.render(() => useSettingsDraft(s.state.saved, null, code => { errors.push(code); }, { write })).submit(write);
+    await flush();
+    assert.deepEqual([written, errors], [[], [null, "save_unconfirmed"]]);
+});
+
+// A form's `patch`, in place of `write`, is given only the draft's top-level fields that differ
+// from the saved value, for a setter that merges them, and the answer it waits for.
+test("a form's patch is given only the changed fields", async context => {
+    const runtime = hooks(), given: unknown[][] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const awaitAnswer = { awaited: true };
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: awaitAnswer },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const patch: DraftPatchWrite = (...args) => { given.push(args); return new Promise<Answer>(() => {}); };
+    const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch }));
+    render();
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    assert.deepEqual(given, [[{ model: "new" }, awaitAnswer]]);
+});
+
 test("one save at a time, and a new save clears the page's error", async context => {
     const s = await setup(context);
     s.edit();
@@ -470,4 +507,19 @@ test("a save put back says nothing of its answer, nor of its failure", async con
         await saving; await flush();
         assert.deepEqual([s.render().draft, s.render().saveState, s.state.error], [s.state.saved, "saved", null], answer);
     }
+});
+
+// #1655 ★4: the updater for `change` and `setDraft` hands the edit the draft that is there, and
+// leaves a missing one (not made yet, or without a saved value) as it is, without the edit.
+test("ifDrafted edits the draft that is there and leaves a missing one as it is", async () => {
+    const { ifDrafted } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), hooks(), {
+        "./draftRebase": { rebaseDraft },
+    });
+    const given: Vocabulary[] = [];
+    const rename = ifDrafted<Vocabulary>(draft => { given.push(draft); return { ...draft, model: "new" }; });
+    const draft: Vocabulary = { vocabulary: { terms: ["Quest = クエスト"] }, model: "old" };
+    assert.deepEqual(rename(draft), { vocabulary: { terms: ["Quest = クエスト"] }, model: "new" });
+    assert.equal(rename(null), null);
+    assert.equal(rename(undefined), undefined);
+    assert.deepEqual(given, [draft], "the edit runs only on a draft that is there");
 });

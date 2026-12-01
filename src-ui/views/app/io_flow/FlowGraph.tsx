@@ -145,19 +145,14 @@ const NodeText = ({ row, names, t }: { row: FlowNode; names: LanguageNames; t: T
     const times = INPUTS.filter(lane => Number.isInteger(row.times[lane]))
         .map(lane => `${t(`io_flow.lane_short.${lane}`)} ${formatMs(row.times[lane])}`);
     // What the output does for the input that uses it; when neither does, why it is off.
+    // The core's voice lane lists every output, and the UI takes only a map where each has a row
+    // (logics/ipc/codecs/ioFlow.ts); a box without one shows its name alone.
     const used = row.rows.voice?.on ? row.rows.voice : row.rows.chat?.on ? row.rows.chat : null;
-    const detail = row.id === "live_voice" ? outputDetail(row.live, t, names)
-        : outputDetail(laneRow(used ?? row.rows.voice ?? row.rows.chat, row.id), t, names);
+    const laneRow = used ?? row.rows.voice ?? row.rows.chat;
+    const detail = row.id === "live_voice" ? outputDetail(row.live, t, names) : laneRow && outputDetail(laneRow, t, names);
     return <>
         <span className={styles.name}>{t(`io_flow.output_node.${row.id}`)}</span>
         {times.length > 0 && <span className={styles.time}>{times.join(" · ")}</span>}
-        <span className={styles.detail}>{detail}</span>
+        {detail && <span className={styles.detail}>{detail}</span>}
     </>;
-};
-
-// The core's voice lane lists every output, so an output always has a row. One without stops
-// with a TypeError, where reading the missing row stopped before.
-const laneRow = <T,>(row: T | undefined, id: string): T => {
-    if (row === undefined) throw new TypeError(`No lane has a row for the output ${id}`);
-    return row;
 };

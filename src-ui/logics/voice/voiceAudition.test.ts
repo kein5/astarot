@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
@@ -18,6 +18,8 @@ const ended = (run: number, last: number | null, outcome: AuditionState["outcome
 test("only a well-formed state is used, and only a failure carries a code", () => {
     assert.deepEqual(shapes.normalizeAuditionState(playing(2)), playing(2));
     assert.deepEqual(shapes.normalizeAuditionState(converting(2, "rvc-saisho")), converting(2, "rvc-saisho"));
+    // A TTS press that waits for the server it started (#1398 ★2).
+    assert.deepEqual(shapes.normalizeAuditionState({ ...playing(2), stage: "starting" }), { ...playing(2), stage: "starting" });
     assert.deepEqual(shapes.normalizeAuditionState(ended(3, 3, "failed", "monitor_output_missing")), ended(3, 3, "failed", "monitor_output_missing"));
     assert.equal(shapes.normalizeAuditionState(ended(3, 3, "completed", "x"))?.error_code, null);
     // A code that is not a plain identifier is not shown as one, nor an entry that is not an id.
@@ -56,19 +58,19 @@ test("each profile reads the language it speaks in use, by id only", () => {
     assert.equal(shapes.isAuditionProfile("asr"), false);
 });
 
-test("a card can play only the model in use, with its server running, the monitor on and not muted", () => {
-    const ok = { status: "in_use", server: "ready", monitor: "on", muted: false };
+// #1398 ★2 (decided on 2026-11-28): a stopped server does not block the card; the press starts it.
+test("a card can play only the model in use, with the monitor on and not muted", () => {
+    const ok = { status: "in_use", monitor: "on", muted: false };
     assert.equal(shapes.auditionBlock(ok), null);
     assert.equal(shapes.auditionBlock({ ...ok, status: "not_downloaded" }), "not_downloaded");
     assert.equal(shapes.auditionBlock({ ...ok, status: "working" }), "not_downloaded");
     assert.equal(shapes.auditionBlock({ ...ok, status: "downloaded" }), "not_in_use");
     assert.equal(shapes.auditionBlock({ ...ok, status: "ready" }), "not_in_use");
-    for (const server of ["stopped", "preparing", "failed", undefined]) assert.equal(shapes.auditionBlock({ ...ok, server }), "server_stopped");
     assert.equal(shapes.auditionBlock({ ...ok, monitor: "off" }), "monitor_off");
     assert.equal(shapes.auditionBlock({ ...ok, monitor: undefined }), "monitor_off");
     assert.equal(shapes.auditionBlock({ ...ok, muted: true }), "muted");
     // The first thing to fix is named first.
-    assert.equal(shapes.auditionBlock({ status: "downloaded", server: "stopped", monitor: "off", muted: true }), "not_in_use");
+    assert.equal(shapes.auditionBlock({ status: "downloaded", monitor: "off", muted: true }), "not_in_use");
 });
 
 test("a press waits for its own answer, plays, and ends with the outcome of its run", () => {
@@ -97,12 +99,20 @@ test("a press waits for its own answer, plays, and ends with the outcome of its 
     assert.equal(shapes.auditionAfterState(replaced, playing(2)), replaced);
     assert.deepEqual(shapes.auditionAfterFailure(pending, "voice_audition_muted"), { ...pending, phase: "idle", error: "voice_audition_muted" });
     assert.equal(shapes.auditionAfterFailure(view, "x"), view);
+    // An answer of another shape changes nothing.
+    assert.equal(shapes.auditionAfterState(view, { state: "busy", run: 2 }), view);
+    // A core from before the RVC audition names no stage: what plays is playing.
+    const older = { state: "playing", run: 1, profile: "japanese", last_run: null, outcome: null, error_code: null };
+    assert.equal(shapes.auditionAfterState(pending, older).stage, "playing");
+    // An idle state that names no run as ended does not end the one shown.
+    assert.equal(shapes.auditionAfterState(view, ended(1, null, null)), view);
 });
 
-async function hook(context: TestContext, sent: [string, unknown][] = []) {
+// answer: what a request answers (sent, unless a test says it could not be).
+async function hook(context: TestContext, sent: [string, unknown][] = [], answer: unknown = true) {
     const runtime = hooks();
     const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer; } },
         "./voiceAudition.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());
@@ -148,6 +158,43 @@ test("an RVC press names its model by id, the input to record from and the form'
     assert.deepEqual([use().audition.phase, use().audition.stage], ["playing", "recording"]);
 });
 
+test("a press not answered in time says so, and only while it still waits", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const use = await hook(context);
+    await use().start("japanese");
+    vi.advanceTimersByTime(4999);
+    assert.equal(use().audition.phase, "pending");
+    vi.advanceTimersByTime(1);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_unconfirmed"]);
+    // An answered press is not said to be unanswered later.
+    await use().start("japanese");
+    use().updateState(playing(1));
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["playing", null]);
+});
+
+test("a refusal without a code of its own gets the general one, and only a press that waits takes it", async context => {
+    const use = await hook(context);
+    await use().start("japanese");
+    use().updateState(playing(1));
+    use().fail(null);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["playing", null], "the audition that plays is not refused");
+    for (const code of [null, "", 500]) {
+        await use().start("multilingual");
+        use().fail(code);
+        assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_failed"], String(code));
+    }
+});
+
+test("a press that cannot be sent ends at once, and the state is asked for when polled", async context => {
+    const sent: [string, unknown][] = [];
+    const use = await hook(context, sent, false);
+    assert.equal(await use().start("japanese"), false);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "backend_unavailable"]);
+    await use().poll();
+    assert.deepEqual(sent.map(([endpoint]) => endpoint), ["/run/start_voice_audition", "/get/data/voice_audition_state"]);
+});
+
 test("a refusal reaches the card through its own route, and only a playing audition is polled", async () => {
     const { loadBridgeRoutes } = await import("../test/bridgeHarness.ts");
     const subject = await loadBridgeRoutes();
@@ -182,8 +229,10 @@ const RVC_CODES = ["voice_audition_failed", "voice_audition_model_missing", "voi
 
 for (const language of ["en", "ja"]) test(`${language}: every reason and code of the audition has its text`, () => {
     const locale = readLocale(language);
-    for (const key of ["play", "pending", "stop", "tooltip", "rvc_tooltip", "rvc_recording", "rvc_preparing"]) assert.equal(typeof localeAt(locale, `voice_audition.${key}`), "string", key);
-    for (const block of ["not_in_use", "server_stopped", "monitor_off", "muted"]) assert.equal(typeof localeAt(locale, `voice_audition.blocked.${block}`), "string", block);
+    for (const key of ["play", "pending", "stop", "starting", "tooltip", "rvc_tooltip", "rvc_recording", "rvc_preparing"]) assert.equal(typeof localeAt(locale, `voice_audition.${key}`), "string", key);
+    for (const block of ["not_in_use", "monitor_off", "muted"]) assert.equal(typeof localeAt(locale, `voice_audition.blocked.${block}`), "string", block);
+    // Nothing on a card sends the user to a server start: the press starts the server (#1398 ★2).
+    assert.equal(localeAt(locale, "voice_audition.blocked.server_stopped"), undefined);
     // An RVC card's own reasons; it shares monitor_off and muted with the TTS cards.
     for (const block of ["values_invalid", "conversion_running", "input_missing"]) assert.equal(typeof localeAt(locale, `voice_audition.rvc_blocked.${block}`), "string", block);
     for (const code of CODES) assert.equal(typeof localeAt(locale, `voice_audition.errors.${code}`), "string", code);

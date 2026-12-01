@@ -24,7 +24,7 @@
 import type { CaptionSource } from "./realtimeCaptionState";
 import type { TranscriptionEndpoint } from "./useTranscriptionConsent";
 import { detectingRecognizer } from "../setup/firstRunSetup.ts";
-import type { SetupCatalog, SetupEntry } from "../setup/firstRunSetup.ts";
+import type { DetectingEntry, SetupCatalog } from "../setup/firstRunSetup.ts";
 
 export type RecognitionFixKind = "models" | "language" | "share" | "server" | "bundle";
 
@@ -76,7 +76,7 @@ export const recognitionFixOf = (endpoint: string, details: unknown): Recognitio
 
 // The model offered to tell the language by itself: the catalog says which models do (#1242), and
 // the one speech.cpp recommends for the most languages is offered, as the first-run setup does.
-export const detectingAsr = (catalog: SetupCatalog): SetupEntry | null => detectingRecognizer(catalog);
+export const detectingAsr = (catalog: SetupCatalog): DetectingEntry | null => detectingRecognizer(catalog);
 
 // The language first offered: the UI's when the model takes it, else the first it lists.
 export const firstLanguage = (languages: readonly string[], uiLanguage: unknown): string => {

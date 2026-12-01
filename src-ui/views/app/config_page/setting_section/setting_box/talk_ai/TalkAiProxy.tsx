@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { useTalkAi, useSaveButtonLogic } from "@logics_configs";
-import type { WriteOptions } from "@useStdoutToPython";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import { useTalkAiProxy } from "../../../../../../logics/talk_ai/useTalkAiProxy.ts";
 import { errorKeys, isActive } from "../../../../../../logics/talk_ai/talkAi.ts";
@@ -19,7 +19,7 @@ import { SetupSection } from "../_components/setup_section/SetupSection";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Select, SelectOption, Switch } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, Switch } from "astarot-segal";
 import { TalkAiProxyDialog } from "./TalkAiProxyDialog";
 import * as styles from "./TalkAi.css.ts";
 

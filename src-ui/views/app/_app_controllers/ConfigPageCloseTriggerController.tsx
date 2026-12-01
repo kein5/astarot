@@ -10,6 +10,15 @@ import {
 } from "@logics_main";
 
 import { useStore_MainFunctionsStateMemory } from "@store";
+import { TOGGLED_SWITCHES } from "../../../logics/catalog/index.ts";
+import type { SwitchIntent } from "../../../logics/main/useMainFunction";
+
+// The switches the settings pause while they are open, and bring back on leaving (the catalog's
+// settingsPause, #1580). Those that say why tell the core it is the settings' pause, so a resume
+// the user's own stop overrides is declined.
+const PAUSED = TOGGLED_SWITCHES.filter(feature => feature.toggle.settingsPause !== null);
+const intentOf = (feature: (typeof PAUSED)[number], reason: SwitchIntent["reason"]): SwitchIntent | undefined =>
+    feature.toggle.settingsPause === "say_why" ? { reason } : undefined;
 
 export const ConfigPageCloseTriggerController = () => {
     const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
@@ -18,17 +27,7 @@ export const ConfigPageCloseTriggerController = () => {
         updateMainFunctionsStateMemory,
     } = useStore_MainFunctionsStateMemory();
 
-    const {
-        currentTranslationStatus,
-        setTranslation,
-        pendingTranslationStatus,
-        currentTranscriptionSendStatus,
-        setTranscriptionSend,
-        pendingTranscriptionSendStatus,
-        currentTranscriptionReceiveStatus,
-        setTranscriptionReceive,
-        pendingTranscriptionReceiveStatus,
-    } = useMainFunction();
+    const { switches } = useMainFunction();
     const {
         currentMicThresholdCheckStatus,
         volumeCheckStop_Mic,
@@ -37,35 +36,28 @@ export const ConfigPageCloseTriggerController = () => {
     } = useVolume();
 
     const memorizeLatestMainFunctionsState = () => {
-        updateMainFunctionsStateMemory({
-            translation: currentTranslationStatus.data,
-            transcription_send: currentTranscriptionSendStatus.data,
-            transcription_receive: currentTranscriptionReceiveStatus.data,
-        });
+        updateMainFunctionsStateMemory(Object.fromEntries(PAUSED.map(feature => [feature.id, switches[feature.id].current.data])));
     };
 
     const restoreMainFunctionState = () => {
+        const resumed = PAUSED.filter(feature => currentMainFunctionsStateMemory.data[feature.id] === true);
         // First, set loading status all before waiting a backend process.
-        if (currentMainFunctionsStateMemory.data.translation === true) pendingTranslationStatus();
-        if (currentMainFunctionsStateMemory.data.transcription_send === true) pendingTranscriptionSendStatus();
-        if (currentMainFunctionsStateMemory.data.transcription_receive === true) pendingTranscriptionReceiveStatus();
+        for (const feature of resumed) switches[feature.id].pending();
 
         // Then, restore them.
-        if (currentMainFunctionsStateMemory.data.translation === true) setTranslation(true);
         // The engine declines this resume if the user stopped the bundled ASR
         // server while settings were open: leaving settings must not start again
         // what they stopped. It answers "off" and the switch shows it.
-        if (currentMainFunctionsStateMemory.data.transcription_send === true) setTranscriptionSend(true, { reason: "settings_resume" });
-        if (currentMainFunctionsStateMemory.data.transcription_receive === true) setTranscriptionReceive(true, { reason: "settings_resume" });
+        for (const feature of resumed) switches[feature.id].set(true, intentOf(feature, "settings_resume"));
     };
 
     useEffect(() => {
         if (currentIsOpenedConfigPage.data === true) { // When config page is opened.
             memorizeLatestMainFunctionsState();
-            if (currentTranslationStatus.data === true) setTranslation(false);
-            if (currentTranscriptionSendStatus.data === true) setTranscriptionSend(false, { reason: "settings_pause" });
-            if (currentTranscriptionReceiveStatus.data === true) setTranscriptionReceive(false, { reason: "settings_pause" });
-        } else if (currentIsOpenedConfigPage.data === false) { // When config page is closed.
+            for (const feature of PAUSED) {
+                if (switches[feature.id].current.data === true) switches[feature.id].set(false, intentOf(feature, "settings_pause"));
+            }
+        } else { // When config page is closed.
             if (currentMicThresholdCheckStatus.data === true) volumeCheckStop_Mic();
             if (currentSpeakerThresholdCheckStatus.data === true) volumeCheckStop_Speaker();
             restoreMainFunctionState();

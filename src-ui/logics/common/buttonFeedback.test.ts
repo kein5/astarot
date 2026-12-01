@@ -8,9 +8,10 @@ import * as featureLabel from "./featureLabel.ts";
 import { nextLogView, rowsBetween } from "./messageLogView.ts";
 import { speakerContinuations } from "./speakerNames.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
-import { find, findIn, hooks, kitStandIns, loadModule, refOf, unchecked, windowState } from "../test/hookHarness.ts";
+import { find, findIn, hooks, kitStandIns, loadModule, refOf, stubGlobals, unchecked, windowState } from "../test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../test/hookHarness.ts";
 import * as domainReceivers from "../state/domainReceivers.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 
 // The views and hooks these tests draw, by their path under src-ui/views. loadModule builds them
 // with Vite (harnessModules.ts), so coverage and mutation testing see what these tests run.
@@ -31,7 +32,7 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     let open = true, memory: unknown;
     const state: Record<string, { data: boolean; state: string }> = {};
     const stores: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }) };
-    for (const name of ["TranslationStatus", "TranscriptionSendStatus", "TranscriptionReceiveStatus", "OcrCaptureStatus", "ForegroundStatus"]) {
+    for (const name of ["ForegroundStatus"]) {
         state[name] = { data: true, state: "ok" };
         stores[`useStore_${name}`] = () => ({
             [`current${name}`]: state[name],
@@ -39,12 +40,17 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
             [`update${name}`]: () => {},
         });
     }
+    // The main switches the core turns, all on (the catalog's, store.ts SWITCH_STATES, #1580).
+    const switches = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { data: true, state: "ok" }]));
+    stores.Atom_SwitchStates = "switch-states";
+    stores.SWITCH_STATES = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { update: () => {} }]));
     const { useMainFunction } = await load<typeof import("../main/useMainFunction.ts")>("../logics/main/useMainFunction.ts", runtime, {
         "@store": stores,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => requests.push([endpoint, data]) }) },
+        "../common/ipcClient.ts": { sendCommand: (endpoint: string, data?: unknown) => requests.push([endpoint, data]) },
         // The module registers the switches' answers on the window's store as it loads (#1326); the
         // test reads none of them.
-        jotai: { getDefaultStore: () => answers }, "../state/domainReceivers": domainReceivers,
+        jotai: { getDefaultStore: () => answers, useAtomValue: (target: unknown) => target === "switch-states" ? switches : undefined },
+        "../state/domainReceivers": domainReceivers,
     });
     const { ConfigPageCloseTriggerController } = await load<typeof import("../../views/app/_app_controllers/ConfigPageCloseTriggerController.tsx")>("app/_app_controllers/ConfigPageCloseTriggerController.tsx", runtime, {
         "@store": { useStore_MainFunctionsStateMemory: () => ({
@@ -76,11 +82,11 @@ test("Settings pauses transcription with intent and restores it; user OFF has no
     ]);
     requests.length = 0;
     // The user's own press on the switch carries no reason and is never declined.
-    useMainFunction().setTranscriptionSend(true);
+    useMainFunction().switches.transcription_send.set(true);
     assert.deepEqual(requests, [["/set/enable/transcription_send", undefined]]);
     requests.length = 0;
-    useMainFunction().setTranscriptionSend(false);
-    useMainFunction().setTranscriptionReceive(false);
+    useMainFunction().switches.transcription_send.set(false);
+    useMainFunction().switches.transcription_receive.set(false);
     assert.deepEqual(requests, [
         ["/set/disable/transcription_send", undefined],
         ["/set/disable/transcription_receive", undefined],
@@ -177,7 +183,7 @@ test("main switches block pending repeats but TTS/RVC cancellation remains avail
         "@logics_main": { useIsMainPageCompactMode: () => ({ currentIsMainPageCompactMode: { data: false } }) },
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }) },
         "../../../../../logics/configs/usagePresets.ts": usagePresetsModule,
-        "../../../../kit/index.ts": kitStandIns,
+        "astarot-segal": kitStandIns,
     });
     let calls = 0;
     const props: Partial<ComponentProps<typeof SwitchContainer>> = { currentState: { data: false, state: "pending" }, SvgComponent: icon, toggleFunction: () => { calls++; } };
@@ -294,7 +300,7 @@ test("composer reads history only on explicit recall and sees the latest retaine
             currentMessageInputValue: { data: input }, updateMessageInputValue: (text: string) => { input = text; edited.push(text); },
         }) },
         "jotai": { useStore: () => ({ get: (atom: string) => { assert.equal(atom, "logs"); reads++; return { data: logs }; } }) },
-        "@logics_common": { useMessageActions: () => actions },
+        "@logics_common": { useProvidedMessageActions: () => actions },
         "@logics_configs": { useSettingValue: (name: string) => {
             settingReads.push(name);
             return { data: name === "SendMessageButtonType" ? "show" : true };
@@ -303,7 +309,7 @@ test("composer reads history only on explicit recall and sees the latest retaine
         "../../../../../../logics/common/chatboxLength": chatboxLength,
         "./ChatboxLengthWarning": { CHATBOX_LENGTH_WARNING_ID: "chatbox_length_warning" },
         "../log_font_buttons/LogFontButtons": { LogFontButtons: "log-font-buttons" },
-        "../../../../../kit/index.ts": { Textarea: kitStandIns.Textarea },
+        "astarot-segal": { Textarea: kitStandIns.Textarea },
     });
     assert.equal(MessageInputBox.$$typeof, Symbol.for("react.memo"));
     const render = () => findIn(runtime.render(MessageInputBox.type), node => node.type === kitStandIns.Textarea);
@@ -346,14 +352,13 @@ test("the window geometry controller keeps its listeners and only sends layout c
     const listen = (name: string) => () => { listened.push(name); return Promise.resolve(() => disposed.push(name)); };
     const appWindow = { innerSize: async () => ({ width }), onResized: listen("resized"), onMoved: listen("moved") };
     const attributes = new Set<string>();
-    Reflect.set(globalThis, "document", { documentElement: {
+    stubGlobals(t, { devicePixelRatio: 1, document: { documentElement: {
         hasAttribute: (name: string) => attributes.has(name),
         toggleAttribute: (name: string, on: boolean) => { if (on) attributes.add(name); else attributes.delete(name); },
-    } });
-    t.onTestFinished(() => { Reflect.deleteProperty(globalThis, "document"); });
+    } } });
     const { WindowGeometryController } = await load<typeof import("./useWindow.ts")>("../logics/common/useWindow.ts", runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython() {} }) },
+        "./ipcClient.ts": { sendCommand() {} },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: scaling } }) },
     });
@@ -382,12 +387,11 @@ test("while the engine starts, resizing updates the layout but does not save the
         onResized: (handler: () => void) => { handlers.resized = handler; return Promise.resolve(() => {}); },
         onMoved: (handler: () => void) => { handlers.moved = handler; return Promise.resolve(() => {}); } };
     const attributes = new Set<string>();
-    Reflect.set(globalThis, "document", { documentElement: { hasAttribute: (name: string) => attributes.has(name),
-        toggleAttribute: (name: string, on: boolean) => { if (on) attributes.add(name); else attributes.delete(name); } } });
-    t.onTestFinished(() => { Reflect.deleteProperty(globalThis, "document"); });
+    stubGlobals(t, { devicePixelRatio: 1, document: { documentElement: { hasAttribute: (name: string) => attributes.has(name),
+        toggleAttribute: (name: string, on: boolean) => { if (on) attributes.add(name); else attributes.delete(name); } } } });
     const { WindowGeometryController } = await load<typeof import("./useWindow.ts")>("../logics/common/useWindow.ts", runtime, {
         "@tauri-apps/api/window": {},
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) }) },
+        "./ipcClient.ts": { sendCommand: (endpoint: string, data?: unknown) => sent.push([endpoint, data]) },
         "@store": { ...windowState({ appWindow }), useStore_IsBreakPoint: () => ({ updateIsBreakPoint: (value: boolean) => updates.push(value) }) },
         "@logics_configs": { useAppearance: () => ({ currentUiScaling: { data: 100 } }) },
     });

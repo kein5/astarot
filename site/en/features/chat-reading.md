@@ -6,7 +6,7 @@ route: chat-reading
 
 Reads the text of chatboxes shown on the VRChat screen, so it can be logged or translated. The settings are under Settings → "Chat reading (OCR)".
 
-A new installation starts with "Basic" under "Used for", which hides the switch and the settings page of chat reading. Show them with "Other features (N)" on the main screen, or choose a use under "Used for" at the top of the settings menu. Hidden pages can also be opened from the settings search ([First setup](../guide/first-setup)).
+A new installation starts with "Translation" under "Used for", which hides the switch and the settings page of chat reading. Pick "Silent (text and TTS)" or "Captions and reading support" under "Used for" (or in First-run setup's first step), or show them with "Other features (N)" on the main screen. Hidden pages can also be opened from the settings search ([First setup](../guide/first-setup)).
 
 ## What you need
 

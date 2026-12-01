@@ -1302,6 +1302,16 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "vrchat_osc_presence",
     },
     {
+        // Whether the app looks for VRChat on this PC (#1662). Off, for uses outside VRChat, the
+        // presence is not asked and nothing says that VRChat was not found.
+        Category: "Others",
+        Base_Name: "EnableVrchatPresenceCheck",
+        default_value: true,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "vrchat_presence_check",
+    },
+    {
         Category: "Others",
         Base_Name: "EnableVrcMicMuteSync",
         default_value: false,
@@ -1721,19 +1731,16 @@ function asSettingUpdate(update: unknown): unknown {
 }
 
 const settingAtoms = new Map<SettingName, Atom<unknown>>();
-const settingUpdates = new Map<SettingName, SettingUpdate>();
+// SETTINGS_ARRAY lists every SettingName once, so each name has its update.
+const settingUpdates: Record<string, SettingUpdate> = {};
 for (const setting_data of SETTINGS_ARRAY) {
     const { atomInstance, update } = createAtomWithHook(setting_data.default_value, setting_data.Base_Name, { pending_control: settingPendingControl(setting_data) });
     settingAtoms.set(setting_data.Base_Name, atomInstance);
-    settingUpdates.set(setting_data.Base_Name, asSettingUpdate(update));
+    settingUpdates[setting_data.Base_Name] = asSettingUpdate(update);
 }
 
 // A setting's update outside React, by its name.
-const updateOf = (baseName: SettingName): SettingUpdate => {
-    const update = settingUpdates.get(baseName);
-    if (!update) throw new TypeError(`No setting is named ${baseName}`);
-    return update;
-};
+const updateOf = (baseName: SettingName): SettingUpdate => settingUpdates[baseName];
 
 // The answers of the core each category's settings take (#1326), registered for the category as
 // its hook is named without "use" (useTranslation's are translation's, domainReceivers.ts): the
@@ -1810,21 +1817,12 @@ function buildCategoryApiFromSettings(settings: SettingFields, settingsArray: re
             }
         });
 
+        // A downloadable weight's answers (settingAnswers.ts), which every such setting has.
+        // updateFromBackend is a common one.
         if (s.logics_template_id === "weight_download_status") {
-            const updateDownloadProgressKey = `updateDownloadProgress${base}`;
-            const updateDownloadedKey = `updateDownloaded${base}`;
-            const pendingKey = `pending${base}`;
-            const downloadedKey = `downloaded${base}`;
-            const downloadKey = `download${base}`;
-
-            if (typeof settings[updateDownloadProgressKey] === "function") api[updateDownloadProgressKey] = settings[updateDownloadProgressKey];
-            if (typeof settings[updateDownloadedKey] === "function") api[updateDownloadedKey] = settings[updateDownloadedKey];
-            if (typeof settings[pendingKey] === "function") api[pendingKey] = settings[pendingKey];
-            if (typeof settings[downloadedKey] === "function") api[downloadedKey] = settings[downloadedKey];
-            if (typeof settings[downloadKey] === "function") api[downloadKey] = settings[downloadKey];
-
-            const updateFromBackendKey = `updateFromBackend${base}`;
-            if (typeof settings[updateFromBackendKey] === "function") api[updateFromBackendKey] = settings[updateFromBackendKey];
+            for (const prop of ["updateDownloaded", "downloaded"]) {
+                api[`${prop}${base}`] = settings[`${prop}${base}`];
+            }
         }
     }
     return { ...api, ...extraFunctions };

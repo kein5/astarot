@@ -80,7 +80,6 @@ export default defineConfig(() => {
                 // Logic modules without an extension, so a file can move from .js to .ts
                 // (ADR-010) without touching the alias; tsconfig.json has the same list.
                 "@useReceiveRoutes": path.resolve(__dirname, "src-ui/logics/useReceiveRoutes"),
-                "@useStdoutToPython": path.resolve(__dirname, "src-ui/logics/common/useStdoutToPython"),
 
                 "@ui_configs": path.resolve(__dirname, "src-ui/logics/ui_configs"),
                 "@store": path.resolve(__dirname, "src-ui/logics/store"),

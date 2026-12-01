@@ -3,10 +3,10 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { companionReport } from "../companion/status.ts";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, companionTalkAi, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readCheck, readKey,
-    readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
+    IDLE_STATUS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, companionTalkAi, errorKeys, isActive,
+    isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
 } from "./talkAi.ts";
-import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, refused, withStatus } from "./talkView.ts";
+import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, partnerIsLocal, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
 import { FEATURE_TABS, SETTINGS_MENU_TABS, isTabAvailable } from "../configs/settingsMenu.ts";
 import { ALWAYS_SHOWN_TABS, isTabShown } from "../configs/usagePresets.ts";
@@ -37,6 +37,36 @@ test("a status the core did not send in its shape is no session, and nothing sho
     assert.equal(isActive(readStatus({ session_id: 3, phase: "failed", error: "talk_unreachable" })), false);
     // The idle status the core sends has no session.
     assert.equal(isActive(readStatus({ session_id: null, phase: "ready" })), false);
+});
+
+// #1501: the tray companion is told fixed flags and the partner's name, never what was said.
+test("the tray is told the flags of an open conversation and its partner's name, and nothing of one that is not open", () => {
+    const flags = { sending_audio: true, sending_screen: true, share_output: true, manual_turns: true };
+    assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "ready", ...flags })),
+        { active: true, ready: true, ...flags, provider_name: "OpenAI Realtime", proxy: false, proxy_state: null });
+    // Connecting, with a status from before the core named its partner: open, not ready, no name.
+    assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: 5, phase: "connecting", ...flags })),
+        { active: true, ready: false, ...flags, provider_name: "", proxy: false, proxy_state: null });
+    const off = { active: false, ready: false, sending_audio: false, sending_screen: false, share_output: false, manual_turns: false, provider_name: "",
+        proxy: false, proxy_state: null };
+    assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "failed", ...flags })), off);
+    assert.deepEqual(companionTalkAi(IDLE_STATUS), off);
+});
+
+test("the screen's source is one of the three the core takes", () => {
+    assert.deepEqual(["window", "vr", "monitor", "screen", "", null, 1].map(isScreenSource), [true, true, true, false, false, false, false]);
+});
+
+test("the conversation is with a server of the user's own only when the catalog says its entry is not a cloud service", () => {
+    const catalog = readCatalog([OPENAI, VLLM]);
+    const view = (provider_id: string | null, list: typeof catalog | null = catalog) =>
+        ({ status: readStatus({ session_id: 3, phase: "ready", provider_id }), catalog: list });
+    assert.equal(partnerIsLocal(view("vllm_omni")), true);
+    assert.equal(partnerIsLocal(view("openai")), false);
+    // An entry the catalog no longer has, no partner, or no catalog yet: not said to be local.
+    assert.equal(partnerIsLocal(view("gone")), false);
+    assert.equal(partnerIsLocal(view(null)), false);
+    assert.equal(partnerIsLocal(view("vllm_omni", null)), false);
 });
 
 test("the catalog keeps the entries it can read, with the local entry's model and GPU memory", () => {

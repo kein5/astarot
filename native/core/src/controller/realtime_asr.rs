@@ -21,6 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::{Endpoint, SourceId};
+use astarot_audio_routing::identity::Device;
+use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
+use astarot_transcription::capture::CapturePlatform;
 use astarot_speech_server::Profile;
 use astarot_transcription::realtime::{Admission, Delivery, Options, Session, Update};
 use astarot_transcription::server_vad::{self, ServerVad};
@@ -28,6 +31,10 @@ use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
 use crate::config::{Setting, keys};
+
+/// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
+/// (#1516): the energy listener's `phrase_threshold`, 0.3 s.
+const QUIET_SOUND_MS: u32 = 300;
 
 const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
@@ -64,6 +71,9 @@ struct Owner {
     /// The device the session records, by the name the device list shows it with (#1314, M-6):
     /// the inputs and outputs panel says which microphone and which output the captions use.
     device: String,
+    /// The endpoint it records, by its name: a change of the Device page's choice starts a
+    /// session that follows it again only when the choice now names another (#1510).
+    endpoint: String,
 }
 
 struct State {
@@ -77,6 +87,9 @@ struct State {
     /// The bundled server each source's session uses, and its run, with the source's
     /// generation: Mic input's, or Listening's own (#1242).
     server_runs: [Option<(u64, Profile, u64)>; 2],
+    /// The bundled server a source's switch waits for, with the generation of its start, from
+    /// the wait until the start ends: the switch says how far the server has come (#1393).
+    awaiting: [Option<(u64, Profile)>; 2],
     errors: [Option<String>; 2],
     closed: bool,
     /// Stopped while Settings is open (`_realtime_settings_paused`).
@@ -122,6 +135,10 @@ fn launch_servers(bundled: bool, realtime: bool, vad: [bool; 2], profiles: [Prof
 #[derive(Default)]
 struct Toggle {
     shown: [bool; 2],
+    /// A session that starts again on the Device page's new choice (#1510): the switch shows on
+    /// until the new one has started or failed, so the end of the old one changes nothing. The
+    /// restart lifts it under the same lock as it tells the switch its outcome.
+    restarting: [bool; 2],
     /// Each bundled ASR server's run the core started, and who holds it ([`ASR_SERVERS`]).
     asr_owned: [Option<AsrHold>; 2],
     starting: usize,
@@ -160,6 +177,8 @@ pub(crate) struct Realtime {
     settings_lock: Mutex<()>,
     toggle: Mutex<Toggle>,
     owners: AtomicU64,
+    /// One look at a change of the Device page's choice at a time, for each source (#1510).
+    following: [Mutex<()>; 2],
 }
 
 impl Realtime {
@@ -174,6 +193,7 @@ impl Realtime {
                 requested: [false; 2],
                 owners: [None, None],
                 server_runs: [None; 2],
+                awaiting: [None; 2],
                 errors: [None, None],
                 closed: false,
                 paused: [false; 2],
@@ -182,6 +202,7 @@ impl Realtime {
             settings_lock: Mutex::new(()),
             toggle: Mutex::new(Toggle::default()),
             owners: AtomicU64::new(0),
+            following: Default::default(),
         }
     }
 
@@ -244,6 +265,21 @@ fn pinned_endpoint(settings: &Value, source: Source) -> Result<Option<Endpoint>,
     endpoint_of(&row["endpoint"]).map(Some).ok_or("realtime_endpoint_invalid")
 }
 
+/// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
+/// PipeWire node the row names; on Windows the one WASAPI endpoint listed under the row's name (a
+/// speaker's row ends in [`LOOPBACK_SUFFIX`]). `None` when none is, or when two are.
+fn endpoint_of_device(listed: &[(Endpoint, String)], device: &Device) -> Option<Endpoint> {
+    if let Some(node) = device.node_name.as_deref().filter(|node| !node.is_empty()) {
+        return listed.iter().find(|(endpoint, _)| endpoint.name == node).map(|(endpoint, _)| endpoint.clone());
+    }
+    let label = device.name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&device.name);
+    let mut named = listed.iter().filter(|(_, listed)| listed == label);
+    match (named.next(), named.next()) {
+        (Some((endpoint, _)), None) => Some(endpoint.clone()),
+        _ => None,
+    }
+}
+
 /// What starts a session.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Starter {
@@ -268,10 +304,7 @@ impl Core {
     /// The bundled recognition server a source uses (#1242): Listening's own while Listening has a
     /// model of its own, another file than Mic input's; else Mic input's, for both.
     pub(crate) fn recognition_profile(&self, source: Source) -> Profile {
-        let apart = || {
-            astarot_speech_server::settings::normalize_settings(&self.config().read_json(keys::SPEECH_SERVER_SETTINGS))
-                .is_ok_and(|settings| settings.profile(Profile::Asr).listening_apart())
-        };
+        let apart = || self.config().read(keys::SPEECH_SERVER_SETTINGS).profile(Profile::Asr).listening_apart();
         if source == Source::Speaker && apart() { Profile::AsrListening } else { Profile::Asr }
     }
 
@@ -286,11 +319,11 @@ impl Core {
         }
         let settings = self.vad_server_settings();
         if settings["server"] == "bundled" {
-            let profile = &self.config().read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
-            let missing = |key: &str| profile[key].as_str().unwrap_or("").trim().is_empty();
-            return if missing("model") {
+            let servers = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+            let asr = servers.profile(Profile::Asr);
+            return if asr.model.trim().is_empty() {
                 Some("realtime_asr_model_missing")
-            } else if missing("vad_model") {
+            } else if asr.vad_model.trim().is_empty() {
                 Some("realtime_vad_model_missing")
             } else {
                 None
@@ -454,20 +487,19 @@ impl Core {
         state.requested[index(source)] || state.paused[index(source)]
     }
 
-    /// The endpoint a source's realtime recognition records, by name: the pinned one, or the
-    /// system's default while it follows it. `None` while it is not requested.
+    /// The endpoint a source's realtime recognition records, by name, as a start finds it
+    /// (`capture_endpoint`): the Device page's choice while it follows it (#1510), else the pinned
+    /// one or the system's default. `None` while it is not requested.
     pub(crate) fn realtime_endpoint(&self, source: Source) -> Option<String> {
-        let pinned = {
+        let settings = {
             let state = self.realtime().state();
             if !state.requested[index(source)] {
                 return None;
             }
-            pinned_endpoint(&state.settings, source).ok()?
+            state.settings.clone()
         };
-        match pinned {
-            Some(endpoint) => Some(endpoint.name),
-            None => (self.services().transcription.capture)(self.config().environment()).default_endpoint(source).ok().map(|e| e.name),
-        }
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        self.capture_endpoint(&settings, source, platform.as_ref()).ok().map(|endpoint| endpoint.name)
     }
 
     /// Whether a source listens on the bundled server (a download may not replace its model).
@@ -492,8 +524,9 @@ impl Core {
 
     /// `getRealtimeASRState`.
     fn realtime_state(&self) -> Value {
-        let state = self.realtime().state();
         let mut result = serde_json::Map::new();
+        let mut awaiting = Vec::new();
+        let state = self.realtime().state();
         for source in [Source::Mic, Source::Speaker] {
             let i = index(source);
             let mut health = match &state.owners[i] {
@@ -509,7 +542,17 @@ impl Core {
             health["requested"] = json!(state.requested[i] && !terminal);
             let error = state.errors[i].clone().map(Value::String).unwrap_or_else(|| health["error_code"].clone());
             health["error_code"] = error;
+            // A switch that waits for its server, until its session takes over (#1393).
+            health["server_stage"] = Value::Null;
+            if let Some((_, profile)) = state.awaiting[i].filter(|(generation, _)| state.owners[i].is_none() && *generation == state.generation[i]) {
+                awaiting.push((source, profile));
+            }
             result.insert(source.as_str().into(), health);
+        }
+        drop(state);
+        // Read without the state's lock: the servers have their own.
+        for (source, profile) in awaiting {
+            result[source.as_str()]["server_stage"] = json!(self.speech_servers().wait_stage(&[profile]));
         }
         Value::Object(result)
     }
@@ -705,26 +748,39 @@ impl Core {
     /// `_publishRealtimeToggle`: shows the realtime state on the main switch; `reason` says why
     /// a session stopped that nobody asked to stop.
     pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<String>) {
+        let toggles = self.realtime_toggles();
+        let told = {
+            let mut toggle = self.realtime().toggle();
+            // A restart tells the switch itself, once its new session has started or failed.
+            !toggle.restarting[index(source)] && self.tell_realtime_toggle(&mut toggle, toggles, source, reason)
+        };
+        if told {
+            self.release_asr_server();
+        }
+    }
+
+    /// Shows the switch of `source` on or off as the state now is, if that changed since it was
+    /// last shown, with `reason` for one that turned off. `toggles` is [`Self::realtime_toggles`],
+    /// read before the lock. `false` when nothing was looked at: the switches are not shown and
+    /// this one is not on.
+    fn tell_realtime_toggle(&self, toggle: &mut Toggle, toggles: bool, source: Source, reason: Option<String>) -> bool {
         let i = index(source);
-        if !self.realtime_toggles() && !self.realtime().toggle().shown[i] {
-            return;
+        if !toggles && !toggle.shown[i] {
+            return false;
         }
         let dir = direction(source);
-        {
-            let mut toggle = self.realtime().toggle();
-            let active = Self::realtime_active(&self.realtime().state(), source);
-            if active != toggle.shown[i] {
-                toggle.shown[i] = active;
-                match reason.filter(|_| !active) {
-                    Some(reason) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
-                    None => {
-                        let state = if active { "enable" } else { "disable" };
-                        self.run(200, &format!("/set/{state}/transcription_{dir}"), json!(active));
-                    }
+        let active = Self::realtime_active(&self.realtime().state(), source);
+        if active != toggle.shown[i] {
+            toggle.shown[i] = active;
+            match reason.filter(|_| !active) {
+                Some(reason) => self.notify_error(&format!("/set/enable/transcription_{dir}"), not_ready(source, &reason)),
+                None => {
+                    let state = if active { "enable" } else { "disable" };
+                    self.run(200, &format!("/set/{state}/transcription_{dir}"), json!(active));
                 }
             }
         }
-        self.release_asr_server();
+        true
     }
 
     /// `_realtimeEnded`: a session's delivery stopped; if it was still wanted, it failed.
@@ -781,6 +837,8 @@ impl Core {
     /// `_awaitAsrServer`: starts the bundled server of the source's switch (`profile`) and waits
     /// until it is ready.
     fn await_asr_server(&self, source: Source, profile: Profile, expected: u64) -> Option<String> {
+        // Said on the switch until its start ends ([`Core::enable_realtime_toggle`], #1393).
+        self.realtime().state().awaiting[index(source)] = Some((expected, profile));
         self.ensure_asr_server(profile, &|| self.realtime_start_current(source, expected))
     }
 
@@ -853,11 +911,12 @@ impl Core {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
         // Listening's own model is there whenever its server is the one to start.
-        let settings = &self.config().read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
-        if profile == Profile::Asr && settings["model"].as_str().unwrap_or("").trim().is_empty() {
+        let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let asr = settings.profile(Profile::Asr);
+        if profile == Profile::Asr && asr.model.trim().is_empty() {
             return Err("realtime_asr_model_missing".into());
         }
-        if settings["vad_model"].as_str().unwrap_or("").trim().is_empty() {
+        if asr.vad_model.trim().is_empty() {
             return Err("realtime_vad_model_missing".into());
         }
         let Ok(options) = self.speech_servers().start_options(self, profile) else {
@@ -914,6 +973,31 @@ impl Core {
         self.start_asr_server(profile, AsrHold::Launch).map(|(run, started)| started.then_some(run))
     }
 
+    /// The endpoint a source's captions open. While the source follows the Device page (#1510),
+    /// the device the recorder opens there (`AudioDevices::target`): the system default while Auto
+    /// Select follows it, else the chosen row's endpoint, or the system default when the page lists
+    /// none for the source (a speaker on Linux). Otherwise the input chosen in the realtime
+    /// settings. It asks the system for its lists: never called under the state's lock.
+    fn capture_endpoint(&self, settings: &Value, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
+        if crate::voice_settings::follows_devices(&settings[source.as_str()]) {
+            let devices = self.audio_devices();
+            if devices.saved(source).auto {
+                return platform.default_endpoint(source);
+            }
+            return match devices.target(source, true) {
+                Some(device) if !device.is_no_device() => {
+                    endpoint_of_device(&platform.endpoints(source)?, &device).ok_or_else(|| "realtime_device_missing".to_string())
+                }
+                _ => platform.default_endpoint(source),
+            };
+        }
+        match pinned_endpoint(settings, source) {
+            Ok(Some(endpoint)) => Ok(endpoint),
+            Ok(None) => platform.default_endpoint(source),
+            Err(code) => Err(code.into()),
+        }
+    }
+
     /// `_prepareRealtimeToggle`, with the list request of the session's `_preflight`: checks a
     /// start against the settings and the server, and lists the server's models for the
     /// session. The list is asked for here, where a stop of the source ends it, before the
@@ -933,11 +1017,7 @@ impl Core {
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         // Fail before loading a model for a missing device.
-        let endpoint = match pinned_endpoint(&settings, source) {
-            Ok(Some(endpoint)) => endpoint,
-            Ok(None) => platform.default_endpoint(source)?,
-            Err(code) => return Err(code.into()),
-        };
+        let endpoint = self.capture_endpoint(&settings, source, platform.as_ref())?;
         if self.carries_own_voice(&endpoint.name) {
             return Err("realtime_endpoint_feedback".into());
         }
@@ -1043,6 +1123,12 @@ impl Core {
                 Err(refusal) => Some(refusal),
             };
             self.realtime().toggle().starting -= 1;
+            {
+                let mut state = self.realtime().state();
+                if state.awaiting[i].is_some_and(|(generation, _)| generation == expected) {
+                    state.awaiting[i] = None;
+                }
+            }
             self.release_asr_server();
             if let Some(refusal) = refused {
                 self.publish_realtime_toggle(source, None);
@@ -1074,6 +1160,79 @@ impl Core {
         self.invalidate_locked(&mut self.realtime().state(), source);
         self.publish_realtime_toggle(source, None);
         ok(json!(false))
+    }
+
+    /// The Device page's choice of `source` was saved ([`super::audio_devices::AudioDevices::on_choice`]):
+    /// a running session that follows it starts again on the device it names now (#1510, ★2 (b) of
+    /// PR #1671). Told under the devices' lock, so it looks on a thread of its own.
+    pub(crate) fn device_choice_changed(self: &Arc<Self>, source: Source) {
+        let core = Arc::clone(self);
+        let _ = std::thread::Builder::new().name("astarot-realtime-follow".into()).spawn(move || core.follow_device_choice(source));
+    }
+
+    fn follow_device_choice(self: &Arc<Self>, source: Source) {
+        let i = index(source);
+        let _one = self.realtime().following[i].lock().unwrap_or_else(|e| e.into_inner());
+        let (settings, recorded) = {
+            let state = self.realtime().state();
+            if state.closed || !Self::realtime_active(&state, source) {
+                return;
+            }
+            let Some(owner) = &state.owners[i] else { return };
+            (state.settings.clone(), owner.endpoint.clone())
+        };
+        if !crate::voice_settings::follows_devices(&settings[source.as_str()]) {
+            return;
+        }
+        let platform = (self.services().transcription.capture)(self.config().environment());
+        if self.capture_endpoint(&settings, source, platform.as_ref()).is_ok_and(|wanted| wanted.name == recorded) {
+            return;
+        }
+        // Talk AI holds the microphone: the session it left running stays as it is.
+        let Ok(microphone) = self.microphone.recognition(source) else { return };
+        self.restart_realtime(source, &microphone);
+    }
+
+    /// Stops a running session and starts it again, as its switch or its page started it, keeping
+    /// the bundled server and the switch on meanwhile. A start that fails turns the switch off and
+    /// says why, as a session that ended by itself does.
+    fn restart_realtime(self: &Arc<Self>, source: Source, microphone: &Ticket<'_>) {
+        let i = index(source);
+        {
+            let mut toggle = self.realtime().toggle();
+            toggle.starting += 1;
+            toggle.restarting[i] = true;
+        }
+        let expected = {
+            let mut state = self.realtime().state();
+            if state.closed || !Self::realtime_active(&state, source) {
+                None
+            } else {
+                self.invalidate_locked(&mut state, source);
+                Some(state.generation[i])
+            }
+        };
+        let refused = expected.and_then(|expected| {
+            let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
+            match self.prepare_realtime(source, expected, starter) {
+                Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
+                Err(refusal) => Some(refusal),
+            }
+        });
+        // The outcome is told as the mark is lifted, under the same lock. The session this one
+        // replaced ends on a thread of its own at about the same time, and a start that fails at
+        // once, on a device that is gone, is as quick: told first, that end would turn the
+        // switch off without the reason, and this one would find nothing left to tell.
+        let toggles = self.realtime_toggles();
+        {
+            let mut toggle = self.realtime().toggle();
+            toggle.starting -= 1;
+            toggle.restarting[i] = false;
+            if expected.is_some() {
+                self.tell_realtime_toggle(&mut toggle, toggles, source, refused.map(|refusal| refusal.code));
+            }
+        }
+        self.release_asr_server();
     }
 
     /// `startRealtimeASR`. The model list is asked for before the session is placed (decision
@@ -1120,22 +1279,22 @@ impl Core {
             }
             Ok(())
         };
-        let follow = {
+        // The device is looked up outside the state's lock (the lists ask the system), from the
+        // settings read here; settings changed meanwhile make the start stale.
+        let settings = {
             let state = self.realtime().state();
             precheck(&state)?;
-            let row = &state.settings[source.as_str()];
-            row["endpoint"].is_null() && row["follow_default"] != false
+            state.settings.clone()
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
-        let default = if follow { Some(platform.default_endpoint(source)?) } else { None };
+        let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
         let (generation, options, endpoint, detect, language) = {
             let mut state = self.realtime().state();
             precheck(&state)?;
-            let endpoint = match pinned_endpoint(&state.settings, source) {
-                Ok(Some(endpoint)) => endpoint,
-                Ok(None) => default.clone().ok_or("realtime_endpoint_required")?,
-                Err(code) => return Err(code.into()),
-            };
+            if state.settings[source.as_str()] != settings[source.as_str()] {
+                return Err("realtime_stale_start".into());
+            }
+            let endpoint = looked_up;
             if self.carries_own_voice(&endpoint.name) {
                 return Err("realtime_endpoint_feedback".into());
             }
@@ -1216,10 +1375,11 @@ impl Core {
             drop(state);
             return Err(fail_start(super::microphone::IN_USE));
         }
+        let recorded = endpoint.name.clone();
         let session = Session::new(source, options, endpoint, platform);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language);
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
-        state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device });
+        state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         drop(state);
         if session.start().is_err() || delivery.start().is_err() {
             return Err(fail_start("realtime_start_failed"));
@@ -1298,7 +1458,17 @@ impl Core {
                         Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, &*output))
                     })
                 };
-                Admission { publish, process, admitted }
+                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
+                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
+                // shown and not sent. A final the server did not place has no levels to tell.
+                let quiet = source == Source::Mic
+                    && update.is_final
+                    && !update.levels.is_empty()
+                    && core.as_ref().is_some_and(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
+                        astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
+                    });
+                Admission { publish, process, admitted, quiet }
             })
         };
         let on_error = {
@@ -1474,6 +1644,13 @@ fn is_bad_request(code: &str) -> bool {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
+    // A session that follows the Device page starts again on its new choice (#1510).
+    let following = Arc::downgrade(b.core);
+    b.core.audio_devices().on_choice(Arc::new(move |source| {
+        if let Some(core) = following.upgrade() {
+            core.device_choice_changed(source);
+        }
+    }));
     let weak = Arc::downgrade(b.core);
     b.core.speech_servers().on_end(Arc::new(move |ended| {
         if ended.profile.recognizes()
@@ -1541,6 +1718,30 @@ fn speech_update(update: &Update) -> astarot_tts::message_hook::TranscriptUpdate
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_page_row_finds_its_endpoint_by_node_on_linux_and_by_name_on_windows() {
+        // #1510: the captions open the device the Device page chose. A Linux row names its PipeWire
+        // node; a Windows row is listed under the endpoint's name, a speaker's with " [Loopback]".
+        let endpoint = |name: &str, class: &str| Endpoint { cookie: 7, serial: 1, name: name.into(), media_class: class.into() };
+        let linux = vec![
+            (endpoint("alsa_input.usb", "Audio/Source"), "USB Microphone".to_string()),
+            (endpoint("alsa_input.pci", "Audio/Source"), "Built-in Audio".to_string()),
+        ];
+        let row = Device { name: "USB Microphone".into(), node_name: Some("alsa_input.usb".into()), ..Device::default() };
+        assert_eq!(endpoint_of_device(&linux, &row), Some(linux[0].0.clone()));
+        let gone = Device { node_name: Some("alsa_input.gone".into()), ..row.clone() };
+        assert_eq!(endpoint_of_device(&linux, &gone), None, "a node is never guessed from its name");
+        let windows = vec![
+            (endpoint("[\"Windows WASAPI\", \"Headset\"]", "Audio/Sink"), "Headset".to_string()),
+            (endpoint("[\"Windows WASAPI\", \"Speakers\"]", "Audio/Sink"), "Speakers".to_string()),
+        ];
+        let speaker = Device { name: format!("Headset{LOOPBACK_SUFFIX}"), endpoint_id: Some("{0.0.0}".into()), ..Device::default() };
+        assert_eq!(endpoint_of_device(&windows, &speaker), Some(windows[0].0.clone()));
+        let twice = vec![windows[0].clone(), (endpoint("other", "Audio/Sink"), "Headset".to_string())];
+        assert_eq!(endpoint_of_device(&twice, &speaker), None, "two endpoints under one name are not told apart");
+        assert_eq!(endpoint_of_device(&windows, &Device { name: "Monitor".into(), ..Device::default() }), None);
+    }
 
     /// Japanese to English and German (slot 2 off), as a final might have arrived with.
     fn arrived_with(multi_target: bool, only_translated: bool) -> Snapshot {

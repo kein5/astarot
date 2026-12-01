@@ -38,7 +38,7 @@ test("a render runs its layout effects before its passive ones, each kind in ord
 // what the kit's Button draws when a screen leaves a prop out: a <button type="button"> named
 // data-slot="button", plain and regular.
 test("the kit's stand-in keeps the kit's defaults", () => {
-    const kit = (name: string) => readFileSync(new URL(`../../views/kit/${name}`, import.meta.url), "utf8");
+    const kit = (name: string) => readFileSync(new URL(`../../../packages/segal/src/${name}`, import.meta.url), "utf8");
     assert.match(kit("Button.css.ts"), /defaultVariants: \{ tone: "plain", size: "regular" \}/);
     assert.match(kit("Button.tsx"), /type = "button"/);
     assert.match(kit("Button.tsx"), /data-slot="button"/);
@@ -200,6 +200,7 @@ test("the kit's stand-in keeps the kit's defaults", () => {
         assert.deepEqual(drawn.props, { "data-slot": slot, className: "place", children: "words" }, name);
     }
     // The entrance a screen asks for (#1378) moves nothing in a test.
-    assert.match(kit("index.ts"), /export \{ useAppear, type MotionSurface \} from "\.\/motion\.ts";/);
+    // The motion's duration and its reduced-motion check go out too, for the hexagram (#1500).
+    assert.match(kit("index.ts"), /export \{ useAppear, MOTION_FAST, prefersReducedMotion, type MotionSurface \} from "\.\/motion\.ts";/);
     assert.equal(kitStandIns.useAppear(), undefined);
 });

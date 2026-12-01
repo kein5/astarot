@@ -12,11 +12,13 @@ import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
 import { companionReport, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { useVoiceControls, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
+import { micMuted } from "../../../logics/voice/micMuted.ts";
 import { savedPhraseActions } from "../../../logics/savedPhrases/savedPhrases.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 import { useTalkAiSession } from "../../../logics/talk_ai/useTalkAiSession.ts";
 import { companionTalkAi } from "../../../logics/talk_ai/talkAi.ts";
 import { talkAiActions } from "../../../logics/talk_ai/talkAiActions.ts";
+import { isToggledSwitchId } from "../../../logics/catalog/index.ts";
 
 // How long after a switch pressed in the tray, the hexagram or its panel an error notice is
 // taken as that switch's answer. The engine may wait about 20 s for a busy lock before it
@@ -56,14 +58,17 @@ export const CompanionController = () => {
     // main page too (useVoiceControls.ts, #1329). Each stays the same object while it reads the same.
     const { tts, rvc, stop, mute } = useVoiceControls();
     const voiceStates = { tts, rvc };
+    // A switch the core turns, as the main window holds it (the catalog's toggle, #1580).
+    const coreSwitch = (feature: Feature) => {
+        const id = SWITCH_IDS[feature];
+        return isToggledSwitchId(id) ? main.switches[id].current : undefined;
+    };
 
     // The block a feature's main switch shows now (logics/main/switchBlocks.ts), if any.
     const blockOf = (feature: Feature) => {
         if (currentIsBackendReady.data !== true) return undefined;
         const voiceState = feature === "tts" || feature === "rvc" ? voiceStates[feature] : null;
-        const status = voiceState ? { data: voiceState.on, state: voiceState.pending ? "pending" : "ok" }
-            : { mic: main.currentTranscriptionSendStatus, translation: main.currentTranslationStatus,
-                listening: main.currentTranscriptionReceiveStatus, ocr: main.currentOcrCaptureStatus }[feature as "mic"];
+        const status = voiceState ? { data: voiceState.on, state: voiceState.pending ? "pending" : "ok" } : coreSwitch(feature);
         return activeSwitchBlock(currentSwitchBlocks.data, SWITCH_IDS[feature], status);
     };
     // The switches greyed out now: the panel and the hexagram draw them so (#562).
@@ -83,8 +88,7 @@ export const CompanionController = () => {
     const switchState = (feature: Feature) => {
         const voiceState = feature === "tts" || feature === "rvc" ? voiceStates[feature] : null;
         if (voiceState) return { on: voiceState.on, pending: !!voiceState.pending };
-        const status = { mic: main.currentTranscriptionSendStatus, translation: main.currentTranslationStatus,
-            listening: main.currentTranscriptionReceiveStatus, ocr: main.currentOcrCaptureStatus }[feature as "mic"];
+        const status = coreSwitch(feature);
         return { on: status?.data, pending: status?.state === "pending" };
     };
     // The switch last pressed from the tray, the hexagram or its panel, when, and how it was then;
@@ -129,9 +133,10 @@ export const CompanionController = () => {
     // run with the state when they have been taken, not when they were announced.
     const take = async () => {
         try {
-            const actions = await invoke<unknown[]>("companion_take");
-            for (const action of actions ?? []) {
-                const feature = typeof action === "string" && action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
+            // The native command returns a Vec<String> (src-tauri/src/companion.rs).
+            const actions = await invoke<string[]>("companion_take");
+            for (const action of actions) {
+                const feature = action.startsWith("toggle_") ? action.slice("toggle_".length) as Feature : null;
                 const was = feature && Object.hasOwn(SWITCH_IDS, feature) ? latest.current.switchState(feature).on : undefined;
                 const ran = runAction(action, { ...latest.current.main, toggleTts: voiceControls.toggleTts, toggleRvc: voiceControls.toggleRvc,
                     setEdge: latest.current.setTrayCompanionEdge, setMonitor: latest.current.setTrayCompanionMonitor,
@@ -149,14 +154,16 @@ export const CompanionController = () => {
     useTauriListener("companion-requested", () => { void take(); }, { onReady: () => { void take(); }, onError: () => {} });
     useTauriListener("companion-quit", () => { latest.current.asyncQuitApp(); }, { onError: () => {} });
 
-    const { currentTranscriptionSendStatus: mic, currentTranslationStatus: translation,
-        currentTranscriptionReceiveStatus: listening, currentOcrCaptureStatus: ocr } = main;
+    const { transcription_send: { current: mic }, translation: { current: translation },
+        transcription_receive: { current: listening }, ocr: { current: ocr } } = main.switches;
+    // Mic input says that it still recognizes while Mute is on, as on the main page (#1529).
+    const micIsMuted = micMuted(mute, mic);
     useEffect(() => {
         invoke("companion_publish", { report: companionReport({
-            mic, translation, listening, ocr, tts, rvc, blocked, talkAi, stop, mute, t,
+            mic, translation, listening, ocr, tts, rvc, blocked, micMuted: micIsMuted, talkAi, stop, mute, t,
         }) }).catch(error => console.error("Companion state could not be reported", error));
     }, [mic.data, mic.state, translation.data, translation.state, listening?.data, listening?.state,
-        ocr?.data, ocr?.state, tts, rvc, stop, mute, blockedKey, talkAiKey, i18n.language, t]);
+        ocr?.data, ocr?.state, tts, rvc, stop, mute, blockedKey, micIsMuted, talkAiKey, i18n.language, t]);
 
     // Any dialog the main window opens (the start-up notices among them) needs the user. The main
     // window may be put away in the tray in any run, so this watches in every run.

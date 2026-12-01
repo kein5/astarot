@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (170)
+## Keys saved in config.json (172)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -90,7 +90,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_VR_LAUNCHER_SETTINGS` | validated by `overlay_vr_window` | `{"x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063, "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand"}` | batched after 2 seconds |
 | `SEND_MESSAGE_FORMAT_PARTS` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | validated by `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | batched after 2 seconds |
-| `VOICE_SETTINGS` | validated by `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0"}` | batched after 2 seconds |
+| `VOICE_SETTINGS` | validated by `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | batched after 2 seconds |
 | `DIRECT_VOICE_SETTINGS` | validated by `voice_settings::load_direct` | `{"mode": "passthrough", "runtime": "", "reference": "", "engine": "rvc", "rvc_runtime": "", "rvc_model": "", "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true}` | batched after 2 seconds |
 | `RVC_BLOCK_MS` | int, validated by `is_valid_rvc_block_ms` | `0` | batched after 2 seconds |
 | `REALTIME_ASR_SETTINGS` | validated by `voice_settings::normalize_realtime` | `{"version": 1, "server": "bundled", "base_url": "http://127.0.0.1:8080", "model": "", "vocabulary": {"builtin": true, "terms": []}, "mic": {"language": "ja", "endpoint": null, "follow_default": true}, "speaker": {"language": "auto", "endpoint": null, "follow_default": true}}` | batched after 2 seconds |
@@ -100,6 +100,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OSC_IP_ADDRESS` | str | `"127.0.0.1"` | batched after 2 seconds |
 | `OSC_PORT` | int, validated by `is_valid_port` | `9000` | batched after 2 seconds |
 | `OSC_QUERY` | bool | `true` | batched after 2 seconds |
+| `VRCHAT_PRESENCE_CHECK` | bool | `true` | batched after 2 seconds |
 | `AUTO_CLEAR_MESSAGE_BOX` | bool | `true` | batched after 2 seconds |
 | `CHECK_SOFTWARE_UPDATES` | bool | `true` | batched after 2 seconds |
 | `START_SPEECH_SERVERS_AT_LAUNCH` | bool | `false` | batched after 2 seconds |
@@ -147,6 +148,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `VIRTUAL_MIC_NOTICE_PENDING` | bool | `true` | batched after 2 seconds |
 | `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | bool | `false` | batched after 2 seconds |
 | `FIRST_RUN_SETUP_PENDING` | bool | `true` | batched after 2 seconds |
+| `FIRST_RUN_SETUP_AUTO_OPEN` | bool | `true` | batched after 2 seconds |
 | `SELECTED_PLAMO_MODEL` | str or null (one of `SELECTABLE_PLAMO_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
 | `SELECTED_GEMINI_MODEL` | str or null (one of `SELECTABLE_GEMINI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
 | `SELECTED_OPENAI_MODEL` | str or null (one of `SELECTABLE_OPENAI_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
@@ -251,7 +253,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（170件）
+## config.jsonに保存するキー（172件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -330,7 +332,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_VR_LAUNCHER_SETTINGS` | 検証 `overlay_vr_window` | `{"x_pos": 0.0641, "y_pos": -0.0416, "z_pos": -0.0063, "x_rotation": 9.3648, "y_rotation": -22.0338, "z_rotation": -17.1646, "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.1984, "tracker": "LeftHand"}` | 2秒後にまとめて |
 | `SEND_MESSAGE_FORMAT_PARTS` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて |
 | `RECEIVED_MESSAGE_FORMAT_PARTS` | 検証 `message_format` | `{"message": {"prefix": "", "suffix": ""}, "separator": "\n", "translation": {"prefix": "", "separator": "\n", "suffix": ""}, "translation_first": false}` | 2秒後にまとめて |
-| `VOICE_SETTINGS` | 検証 `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0"}` | 2秒後にまとめて |
+| `VOICE_SETTINGS` | 検証 `tts_settings` | `{"mode": "off", "mic_mode": "off", "direct_policy": "suppress", "target_slot": "1", "japanese_server": "bundled", "japanese_url": "http://127.0.0.1:8080", "japanese_voice": "none", "multilingual_url": "", "multilingual_voice": "ryan", "multilingual_server": "bundled", "japanese_seed": "", "multilingual_seed": "", "japanese_instructions": "", "multilingual_instructions": "", "output_device": "", "routing": "external", "monitor": "off", "monitor_device": "", "monitor_volume": "100", "conversion": "off", "japanese_engine": "speechcpp", "voicevox_url": "http://127.0.0.1:50021", "coeiroink_url": "http://127.0.0.1:50032", "aivis_url": "http://127.0.0.1:10101", "sharevox_url": "http://127.0.0.1:50025", "engine_voice_id": "", "engine_voice_speaker": "", "engine_voice_style": "", "coeiroink_speed": "1.0", "coeiroink_volume": "1.0", "coeiroink_pitch": "0.0", "coeiroink_intonation": "1.0", "coeiroink_pre_phoneme": "0.1", "coeiroink_post_phoneme": "0.1", "coeiroink_sampling_rate": "24000", "voicevox_speed": "1.0", "voicevox_volume": "1.0", "voicevox_pitch": "0.0", "voicevox_intonation": "1.0", "aivis_speed": "1.0", "aivis_volume": "1.0", "aivis_pitch": "0.0", "aivis_intonation": "1.0", "sharevox_speed": "1.0", "sharevox_volume": "1.0", "sharevox_pitch": "0.0", "sharevox_intonation": "1.0", "voicevox_core_device": "gpu", "voicevox_core_speed": "1.0", "voicevox_core_volume": "1.0", "voicevox_core_pitch": "0.0", "voicevox_core_intonation": "1.0"}` | 2秒後にまとめて |
 | `DIRECT_VOICE_SETTINGS` | 検証 `voice_settings::load_direct` | `{"mode": "passthrough", "runtime": "", "reference": "", "engine": "rvc", "rvc_runtime": "", "rvc_model": "", "rvc_index": "", "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "auto", "rvc_threads": 0, "rvc_highpass": true}` | 2秒後にまとめて |
 | `RVC_BLOCK_MS` | int、検証 `is_valid_rvc_block_ms` | `0` | 2秒後にまとめて |
 | `REALTIME_ASR_SETTINGS` | 検証 `voice_settings::normalize_realtime` | `{"version": 1, "server": "bundled", "base_url": "http://127.0.0.1:8080", "model": "", "vocabulary": {"builtin": true, "terms": []}, "mic": {"language": "ja", "endpoint": null, "follow_default": true}, "speaker": {"language": "auto", "endpoint": null, "follow_default": true}}` | 2秒後にまとめて |
@@ -340,6 +342,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OSC_IP_ADDRESS` | str | `"127.0.0.1"` | 2秒後にまとめて |
 | `OSC_PORT` | int、検証 `is_valid_port` | `9000` | 2秒後にまとめて |
 | `OSC_QUERY` | bool | `true` | 2秒後にまとめて |
+| `VRCHAT_PRESENCE_CHECK` | bool | `true` | 2秒後にまとめて |
 | `AUTO_CLEAR_MESSAGE_BOX` | bool | `true` | 2秒後にまとめて |
 | `CHECK_SOFTWARE_UPDATES` | bool | `true` | 2秒後にまとめて |
 | `START_SPEECH_SERVERS_AT_LAUNCH` | bool | `false` | 2秒後にまとめて |
@@ -387,6 +390,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `VIRTUAL_MIC_NOTICE_PENDING` | bool | `true` | 2秒後にまとめて |
 | `MANAGED_ROUTE_RENAME_NOTICE_PENDING` | bool | `false` | 2秒後にまとめて |
 | `FIRST_RUN_SETUP_PENDING` | bool | `true` | 2秒後にまとめて |
+| `FIRST_RUN_SETUP_AUTO_OPEN` | bool | `true` | 2秒後にまとめて |
 | `SELECTED_PLAMO_MODEL` | str か null（`SELECTABLE_PLAMO_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |
 | `SELECTED_GEMINI_MODEL` | str か null（`SELECTABLE_GEMINI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |
 | `SELECTED_OPENAI_MODEL` | str か null（`SELECTABLE_OPENAI_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |

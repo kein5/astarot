@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { hooks, loadModule, findIn, find, componentName, componentOf, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
 // The Quick Chat part of the hotkeys page: its key's row, a note for the platforms whose key needs
 // one, and the button that opens Quick Chat, the kit's plain Button, which leaves settings first.
-async function quickChat(platform: string, inSettingsWindow = false) {
+// failing: the calls to the shell and to the main window that are refused.
+async function quickChat(platform: string, inSettingsWindow = false, failing: { platform?: boolean; handOver?: boolean } = {}) {
     const runtime = hooks(), calls: unknown[] = [];
     const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
         "@logics_configs": { useExperimentalFeature: () => true, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true,
             openQuickChat: () => calls.push("open quick chat") }) },
-        "@tauri-apps/api/core": { invoke: async (command: string) => { calls.push(command); return platform; } },
+        "@tauri-apps/api/core": { invoke: async (command: string) => {
+            calls.push(command);
+            if (failing.platform) throw new Error("no shell to ask");
+            return platform;
+        } },
         "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: (open: boolean) => calls.push(["settings open", open]) }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components": { SectionLabelComponent: "heading" },
@@ -19,14 +24,15 @@ async function quickChat(platform: string, inSettingsWindow = false) {
         "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
         "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
         "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => inSettingsWindow,
-            handOverQuickChat: async () => { calls.push("hand over"); },
+            handOverQuickChat: async () => { calls.push("hand over"); if (failing.handOver) throw new Error("the main window is gone"); },
             showingHotkeysPage: async (shown: boolean) => { calls.push(["hotkeys page", shown]); } },
     });
     const part = componentOf(findIn(runtime.render(Hotkeys), (node: TreeNode) => componentName(node) === "QuickChatHotkeyContainer"));
     // The page itself, in the settings window, asks for the hotkeys to wait: that is not this part's.
     calls.length = 0;
     runtime.render(part);
-    // The platform comes back from the shell after the first render.
+    // The platform comes back from the shell after the first render (a refusal a step later).
+    await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
     return { tree: runtime.render(part), calls };
@@ -104,6 +110,98 @@ test("the Hotkeys page leads to the saved phrases, where their keys are set", as
     const pointer = findIn(runtime.render(Hotkeys), (node: TreeNode) => node.type === "pointer");
     assert.deepEqual([pointer.props.tab, pointer.props.label, pointer.props.description, pointer.props.action], ["saved_phrases",
         "config_page.hotkeys.saved_phrases_pointer.label", "config_page.hotkeys.saved_phrases_pointer.desc", "config_page.hotkeys.saved_phrases_pointer.action"]);
+    runtime.unmount();
+});
+
+test("when the shell cannot say how the Quick Chat key is taken, the note says it cannot tell", async () => {
+    const note = findIn((await quickChat("native", false, { platform: true })).tree, node => node.type === "readout");
+    assert.equal(findIn(note, node => node.type === "p").props.children, "quick_chat.platform_unknown");
+});
+
+test("a Quick Chat the main window cannot take is logged, and the settings window neither closes nor opens it", async () => {
+    const logged: unknown[] = [];
+    vi.spyOn(console, "error").mockImplementation((message: unknown) => { logged.push(message); });
+    const { tree, calls } = await quickChat("native", true, { handOver: true });
+    findIn(tree, node => node.type === kitStandIns.Button).props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(calls, ["quick_chat_shortcut_platform", "hand over"]);
+    assert.deepEqual(logged, ["Quick Chat could not be handed over"]);
+});
+
+test("hotkeys the main window cannot pause or resume are logged, and the page is drawn all the same", async () => {
+    const runtime = hooks(), logged: unknown[] = [];
+    vi.spyOn(console, "error").mockImplementation((message: unknown) => { logged.push(message); });
+    const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
+        "@logics_configs": { useExperimentalFeature: () => false, useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
+        "@tauri-apps/api/core": { invoke: async () => "native" },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: () => {} }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components": { SectionLabelComponent: "heading" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+        "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
+        "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
+        "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => true, handOverQuickChat: async () => {},
+            showingHotkeysPage: async () => { throw new Error("the main window is gone"); } },
+    });
+    assert.equal(runtime.render(Hotkeys).type, "hints");
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(logged, ["The hotkeys could not be paused"]);
+    runtime.unmount();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(logged, ["The hotkeys could not be paused", "The hotkeys could not be resumed"]);
+});
+
+// Every row of the page sets its own key in the page's one list: stop and mute in sight, the toggles
+// and Talk AI's keys in 「詳細設定」, whose line counts the keys set there.
+test("the stop, toggle and Talk AI parts each list their keys in order, on the page's hotkeys and setter", async () => {
+    const runtime = hooks();
+    const hotkeys = { stop_voice: ["Ctrl", "Q"], toggle_tts: ["F1"], talk_ai_stop: ["F2"], toggle_rvc: [] };
+    const setHotkeys = async () => true;
+    const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key }) },
+        "@logics_configs": { useExperimentalFeature: () => false,
+            useHotkeys: () => ({ currentHotkeys: { data: hotkeys, state: "pending" }, setHotkeys, openQuickChat: () => {} }) },
+        "@tauri-apps/api/core": { invoke: async () => "native" },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage() {} }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components": { SectionLabelComponent: "heading" },
+        "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+        "../_components/hint/Hint": { HintDescriptions: "hints" },
+        "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
+        "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
+        "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => false, handOverQuickChat: async () => {}, showingHotkeysPage: async () => {} },
+    });
+    const page = runtime.render(Hotkeys);
+    // Stop and mute are not among the keys of 「詳細設定」; an empty key is not set.
+    assert.equal(findIn(page, node => node.type === "advanced").props.status, 'config_page.advanced_status.hotkeys {"count":2}');
+    assert.equal(find(page, node => node.type === "pointer"), null, "no way to the saved phrases while their feature is off");
+    const part = (name: string) => runtime.render(componentOf(findIn(page, (node: TreeNode) => componentName(node) === name, name)), {});
+    const rows = (tree: TreeNode) => {
+        // A row an experimental feature leaves out (the proxy's Resume, #1565) is a false child, which React does not draw.
+        const [heading, ...entries] = tree.props.children.flat().filter(Boolean);
+        for (const entry of entries) assert.deepEqual([entry.type, entry.props.value, entry.props.state, entry.props.setHotkeys], ["hotkey", hotkeys, "pending", setHotkeys]);
+        return { heading: [heading.props.label, heading.props.sub ?? false, heading.props.desc],
+            entries: entries.map((entry: TreeNode) => [entry.props.hotkey_id, entry.props.label]) };
+    };
+    assert.deepEqual(rows(part("StopHotkeysContainer")), { heading: ["config_page.hotkeys.section_label_stop", false, undefined], entries: [
+        ["stop_voice", "config_page.hotkeys.stop_voice.label"], ["toggle_voice_mute", "config_page.hotkeys.toggle_voice_mute.label"]] });
+    assert.deepEqual(rows(part("ToggleHotkeysContainer")), { heading: ["config_page.hotkeys.section_label_toggles", true, undefined], entries: [
+        ["toggle_vrct_visibility", "config_page.hotkeys.toggle_vrct_visibility.label"],
+        ["toggle_translation", 'config_page.hotkeys.toggle_translation.label {"translation":"main_page.translation"}'],
+        ["toggle_transcription_send", 'config_page.hotkeys.toggle_transcription_send.label {"transcription_send":"main_page.transcription_send"}'],
+        ["toggle_transcription_receive", 'config_page.hotkeys.toggle_transcription_receive.label {"transcription_receive":"main_page.transcription_receive"}'],
+        // The voice switches are named like the main page's.
+        ["toggle_tts", 'config_page.hotkeys.toggle_voice_switch.label {"name":"main_page.tts"}'],
+        ["toggle_rvc", 'config_page.hotkeys.toggle_voice_switch.label {"name":"main_page.rvc"}']] });
+    const talkAi = part("TalkAiHotkeysContainer");
+    assert.equal(talkAi.props["data-hotkeys-group"], "talk_ai");
+    assert.deepEqual(rows(talkAi), { heading: ["config_page.hotkeys.talk_ai_section_label", true, "config_page.hotkeys.talk_ai_section_desc"], entries: [
+        ["talk_ai_stop", "config_page.hotkeys.talk_ai_stop.label"], ["talk_ai_interrupt", "config_page.hotkeys.talk_ai_interrupt.label"],
+        ["talk_ai_end_turn", "config_page.hotkeys.talk_ai_end_turn.label"]] });
     runtime.unmount();
 });
 

@@ -18,8 +18,8 @@ for (const language of ["en", "ja"]) for (const source of ["mic", "speaker"]) {
             { id: "id-a", label: "USB Audio" }, { id: "id-b", label: "USB Audio" },
         ]);
         receive(`/run/selected_${source}_device_id`, "id-b");
-        const options = s.runtime.store.get(settingAtom<Record<string, string>>(s.stores.dynamicStoreRegistry, `Atom_${kind}DeviceOptions`)).data;
-        const selected = s.runtime.store.get(settingAtom<string>(s.stores.dynamicStoreRegistry, `Atom_Selected${kind}DeviceId`)).data;
+        const options = s.runtime.store.get(settingAtom<Record<string, string>>(s.stores.dynamicStoreAtoms, `Atom_${kind}DeviceOptions`)).data;
+        const selected = s.runtime.store.get(settingAtom<string>(s.stores.dynamicStoreAtoms, `Atom_Selected${kind}DeviceId`)).data;
         assert.deepEqual(Object.keys(options), ["id-a", "id-b"]);
         assert.equal(selected, "id-b");
         assert.match(options[selected], /USB Audio/);
@@ -43,7 +43,7 @@ for (const source of ["mic", "speaker"]) test(`${source}: terminal device error 
     const s = await loadBridgeRoutes(async subject => {
         const volume = await loadModule(new URL("./common/useVolume.ts", import.meta.url), subject.runtime, {
             "@store": subject.stores, jotai: subject.jotai,
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: () => {} }) },
+            "./ipcClient.ts": { sendCommand: () => {} },
             "./meterValue.ts": meterValue,
         });
         return volume;

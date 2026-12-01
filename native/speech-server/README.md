@@ -14,7 +14,7 @@ speech.cpp の実行ファイルは従来どおり別プロセスです。この
 |---|---|
 | [`settings.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/settings.py)（`normalize_settings`、`start_options`） | `settings` |
 | [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `bundled_binary` | `bundle::bundled_binary` |
-| [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `parse_devices`、`preferred_gpu`、`resolve_device`、`list_gpus` | `devices` |
+| [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `parse_devices`、`preferred_gpu`、`resolve_device`、`list_gpus` | `devices`（`preferred_gpu` は `native/server-runner` にあり、ここからも使える） |
 | [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `SpeechServer` | `server::SpeechServer` |
 | [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `SpeechServers` | `servers::SpeechServers` |
 | [`warmup.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/warmup.py) | `warmup` |
@@ -49,7 +49,7 @@ speech.cpp はアプリに同梱し、実行時には取得しません。Window
 
 ## llama.cpp のサーバー（翻訳の LLM）
 
-翻訳の LLM を動かす llama.cpp の `llama-server` は、`native/llama-server`（`astarot-llama-server`）が所有します（#1349）。このクレートのループバックの通信（`http`）、起動の環境（`devices::command`）、サーバーの状態、機器の決まりを使います。
+翻訳の LLM を動かす llama.cpp の `llama-server` は、`native/llama-server`（`astarot-llama-server`）が所有します（#1349）。ループバックの通信（`http`）、起動の環境（`command`）、サーバーの状態（`State`）、機器の決まり（`devices`）は、どちらのクレートも `native/server-runner`（`astarot-server-runner`）のものを使います（#1478）。
 
 ## ログとデータ
 

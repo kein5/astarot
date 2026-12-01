@@ -8,9 +8,10 @@ import { useLanguageSettings } from "@logics_main";
 import { useOpenSettings } from "../../../../../../../logics/common/useOpenSettings.ts";
 import type { TranslatorStatus } from "@ui_configs";
 import { LOCAL_TRANSLATION_ENGINE_NAME_KEY, translatorLabel } from "../../../../../../../logics/main/translatorLabel.ts";
+import { rootRem } from "../../../../../../../logics/common/rootRem.ts";
 import { isAnchorInScrollport, translatorPanelMaxHeight, translatorPopoverSide } from "./translatorPlacement.ts";
 import type { PopoverSide } from "./translatorPlacement.ts";
-import { Button, PopoverContent, ToggleGroup, ToggleGroupItem } from "../../../../../../kit/index.ts";
+import { Button, PopoverContent, ToggleGroup, ToggleGroupItem } from "astarot-segal";
 
 // Space between the rail/button and the popover, and to the window's edges, in rem.
 const GAP = 0.8;
@@ -69,7 +70,7 @@ export const TranslatorSelector = ({ anchorRef, selected_id, translation_engines
         const anchor = anchorRef?.current;
         if (!anchor || typeof window === "undefined") return;
         const update = () => {
-            const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+            const rem = rootRem();
             const anchorRect = anchor.getBoundingClientRect();
             const railRect = anchor.closest("[data-sidebar-rail]")?.getBoundingClientRect();
             const mainRect = anchor.closest("[data-main-page]")?.getBoundingClientRect();

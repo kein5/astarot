@@ -8,9 +8,9 @@ import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import { useVirtualMic } from "../../../logics/voice/useVirtualMic";
 import type { VirtualMicCheck } from "../../../logics/voice/useVirtualMic";
 import { preferredCable, sameOutput } from "../../../logics/voice/virtualMic.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Select, SelectOption } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Select, SelectOption } from "astarot-segal";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as noticeStyles from "./TelemetryNoticeController.css.ts";
 import * as guideStyles from "./VirtualMicGuideController.css.ts";
 

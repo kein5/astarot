@@ -13,8 +13,10 @@ git clone https://github.com/kein5/astarot.git
 cd astarot
 mise trust
 mise install
-mise exec -- npm ci
+mise exec -- npm ci --ignore-scripts
 ```
+
+`--ignore-scripts` keeps the dependencies' install scripts from running. None of them needs one, and CI installs the same way. The repository's `.npmrc` sets the same, so a plain `npm ci` skips them too ([preparing dependencies](development.md#preparing-dependencies)).
 
 When you build or launch with the `npm` scripts, call them from a shell with mise activated (`mise activate`), or call them as in `mise exec -- npm run build`. Otherwise they run with other versions of the tools that are on PATH.
 
@@ -181,8 +183,10 @@ git clone https://github.com/kein5/astarot.git
 cd astarot
 mise trust
 mise install
-mise exec -- npm ci
+mise exec -- npm ci --ignore-scripts
 ```
+
+`--ignore-scripts`を付けると、依存のインストールのスクリプトが動きません。どの依存にもスクリプトは要らず、CIも同じ形で入れます。リポジトリの`.npmrc`も同じ設定なので、付け忘れた`npm ci`でもスクリプトは動きません（[依存関係の準備](development.md#依存関係の準備)）。
 
 `npm`のスクリプトでビルドや起動をするときは、miseを有効にしたシェル（`mise activate`）から呼ぶか、`mise exec -- npm run build`のように呼びます。そうしないと、PATHにある別の版のツールで動きます。
 

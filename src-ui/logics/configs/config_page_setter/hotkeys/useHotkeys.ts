@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
 import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
-import { AWAIT_ANSWER, useStdoutToPython } from "@useStdoutToPython";
+import { AWAIT_ANSWER, lineOf, requestCommand, sendCommand } from "../../../common/ipcClient.ts";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
 import { register, unregister, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -187,17 +187,13 @@ export const useHotkeys = () => {
     const bound = (actionKey: string) =>
         (savedPhrasesOn || !isSavedPhraseId(actionKey)) && (proxyOn || actionKey !== "talk_ai_resume");
 
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
-    const {
-        toggleTranslation,
-        toggleTranscriptionSend,
-        toggleTranscriptionReceive,
-    } = useMainFunction();
+    // The main switches the core turns, pressed by their keys (the catalog's hotkey, #1580).
+    const { switches } = useMainFunction();
 
     const getHotkeys = () => {
         pendingHotkeys();
-        asyncStdoutToPython("/get/data/hotkeys");
+        void sendCommand("/get/data/hotkeys");
     };
     const { showNotification_Error, showNotification_Warning, closeNotification } = useNotificationStatus();
 
@@ -244,6 +240,11 @@ export const useHotkeys = () => {
     };
 
     const runAction: ActionRunner = async (actionKey, activationToken = null) => {
+        const feature = featureOfHotkey(actionKey);
+        if (feature?.toggle) {
+            switches[feature.id].toggle();
+            return;
+        }
         switch (actionKey) {
             case "open_quick_chat": {
                 await openQuickChat(activationToken);
@@ -283,18 +284,6 @@ export const useHotkeys = () => {
                     }
                     minimizedByHotkey = wayland;
                 }
-                break;
-            }
-            case "toggle_translation": {
-                toggleTranslation();
-                break;
-            }
-            case "toggle_transcription_send": {
-                toggleTranscriptionSend();
-                break;
-            }
-            case "toggle_transcription_receive": {
-                toggleTranscriptionReceive();
                 break;
             }
             // The same presses as the main page's switches and stop bar, with the state of the moment,
@@ -352,7 +341,7 @@ export const useHotkeys = () => {
         if (!isCurrent()) return;
         portalHandler = runAction;
         const shortcuts: Record<string, string[]> = {};
-        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
+        for (const [actionKey, keys] of Object.entries(currentHotkeys.data)) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
         if (Object.keys(shortcuts).length || portalBound) await bindPortalShortcuts(shortcuts, isCurrent);
         // Whatever the bind came to, the keys the desktop has now work. After a failed bind, they
         // are the ones in force before it, which Rust binds again (Restore::Restored in
@@ -397,25 +386,25 @@ export const useHotkeys = () => {
         const edit: PendingEdit = { keys: targetHotkey };
         const isCurrent = () => !disposed && owner.mounted && pendingEdits.get(targetActionKey) === edit &&
             sessionRegistry.backend_session === session && JSON.stringify(acknowledged()[targetActionKey]) === initial;
-        const conflict = () => {
-            if (!targetHotkey) return false;
+        // Whether another action has these keys; clearing a hotkey (null) takes none.
+        const conflict = (hotkey: string[]) => {
             const latest = [...Object.entries(acknowledged()), ...[...pendingEdits].map(([key, value]): [string, string[] | null] => [key, value.keys])];
-            return latest.some(([key, keys]) => key !== targetActionKey && keys && parseHotkey(keys) === parseHotkey(targetHotkey));
+            return latest.some(([key, keys]) => key !== targetActionKey && keys && parseHotkey(keys) === parseHotkey(hotkey));
         };
-        const reportConflict = () => {
+        const reportConflict = (hotkey: string[]) => {
             showNotification_Error(t("config_page.hotkeys.error_in_use", {
-                action_name: getHotkeyActionLabel(targetActionKey, t), hotkey: (targetHotkey ?? []).join(" + "),
+                action_name: getHotkeyActionLabel(targetActionKey, t), hotkey: hotkey.join(" + "),
             }));
             return false;
         };
-        if (conflict()) return reportConflict();
+        if (targetHotkey && conflict(targetHotkey)) return reportConflict(targetHotkey);
         // Reserve the proposed content before the first await, across hook instances.
         pendingEdits.set(targetActionKey, edit);
         try {
             if (targetHotkey) {
                 const platform = await currentPlatform();
                 if (!isCurrent() || (targetActionKey === "open_quick_chat" && !platform)) return false;
-                if (conflict()) return reportConflict();
+                if (conflict(targetHotkey)) return reportConflict(targetHotkey);
                 if (platform !== "wayland") {
                     try {
                         await reconcileNative(async () => {
@@ -427,17 +416,17 @@ export const useHotkeys = () => {
                     } catch (error) {
                         if (!isCurrent()) return false;
                         console.warn("Hotkey registration test failed:", error);
-                        return reportConflict();
+                        return reportConflict(targetHotkey);
                     }
                 }
             }
             if (!isCurrent()) return false;
-            if (conflict()) return reportConflict();
+            if (targetHotkey && conflict(targetHotkey)) return reportConflict(targetHotkey);
             pendingHotkeys();
             closeNotification();
             edit.sent = true;
-            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, undefined, undefined, AWAIT_ANSWER);
-            return response !== false && (response === true || !response?.status || response.status === 200);
+            const response = lineOf(await requestCommand("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, AWAIT_ANSWER));
+            return response !== false && (!response.status || response.status === 200);
         } finally {
             if (pendingEdits.get(targetActionKey) === edit) pendingEdits.delete(targetActionKey);
         }

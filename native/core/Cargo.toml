@@ -58,6 +58,10 @@ astarot-translation = { path = "../translation", features = ["sudachi"] }
 astarot-tts = { path = "../tts" }
 # Direct voice, the RVC worker's owner and its runtime setup.
 astarot-voice-conversion = { path = "../voice-conversion" }
+# In-app VOICEVOX (ADR-019): the worker's file name and its pipe contract, and the voice models'
+# characters in the reviewed catalog.
+astarot-voicevox = { path = "../voicevox" }
+astarot-model-catalog = { path = "../model-catalog" }
 astarot-vr-overlay = { path = "../vr-overlay" }
 
 [target.'cfg(unix)'.dependencies]
@@ -119,6 +123,14 @@ doc = false
 [[bin]]
 name = "fake-rvc-worker"
 path = "tests/fixture/fake_rvc_worker.rs"
+test = false
+doc = false
+
+# A stand-in for astarot-voicevox-worker that tests/voice.rs starts: the same pipe contract, no
+# VOICEVOX files. Never part of an application build.
+[[bin]]
+name = "fake-voicevox-worker"
+path = "tests/fixture/fake_voicevox_worker.rs"
 test = false
 doc = false
 

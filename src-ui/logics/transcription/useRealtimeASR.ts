@@ -1,10 +1,10 @@
 import { getDefaultStore } from "jotai";
-import { Atom_MessageLogs } from "@store";
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { Atom_MessageLogs, Atom_SwitchStates } from "@store";
+import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
-import { mergeRealtimeState, pruneRealtimeCaptions } from "./realtimeCaptionState";
-import type { CaptionSource, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
+import { mergeRealtimeState, pruneRealtimeCaptions, recorderLevelsOf } from "./realtimeCaptionState";
+import type { CaptionSource, RecorderLevels, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState";
 
 // A capture endpoint as the core names it: the four fields together say which one.
 export interface RealtimeAsrEndpointId {
@@ -15,11 +15,16 @@ export interface RealtimeAsrEndpointId {
     readonly [key: string]: unknown;
 }
 
-// One source's settings. No endpoint and follow_default on follow the system's default device.
+// One source's settings. It listens to the Device page's microphone or speaker, as the API engines
+// record them (#1510), unless follow_devices is off: then the input chosen here overrides it, a
+// device (endpoint), or the system's default while there is none and follow_default is on. Without
+// follow_devices, a source with no device pinned follows the Device page (the core writes it only
+// where it says otherwise, so that the versions before read the file).
 export interface RealtimeAsrSourceSettings {
     readonly language: string;
     readonly endpoint: RealtimeAsrEndpointId | null;
     readonly follow_default?: boolean;
+    readonly follow_devices?: boolean;
 }
 
 // The built-in keywords on or off, and the user's own, "written=reading,reading". removed: the
@@ -93,11 +98,15 @@ const isSource = (value: unknown): value is CaptionSource => value === "mic" || 
 export const realtimeASR = createDomainStore<{
     state: RealtimeSessions; retired: string[]; settings: RealtimeAsrSettings | null; endpoints: RealtimeAsrEndpoints;
     models: RealtimeAsrModels; error: string | null; builtinVocabulary: readonly string[] | null;
+    recorderLevel: RecorderLevels;
 }>("realtimeASR", {
     state: {}, retired: [], settings: null, endpoints: {}, models: { models: [] }, error: null,
     // /get/data/builtin_vocabulary: the built-in VRChat terms as the app ships them (#792). null until
     // the core answers.
     builtinVocabulary: null,
+    // /get/data/recorder_level: how loud the recorder hears each source while it recognises in place
+    // of these captions (#1622), for Mic input's meter.
+    recorderLevel: {},
 });
 export const realtimeStateAtom = realtimeASR.atoms.state;
 export const realtimeRetiredAtom = realtimeASR.atoms.retired;
@@ -121,11 +130,14 @@ const updateState = (value: RealtimeStateUpdate | null | undefined) => {
     if (pruned.rows !== logs.data) messageLogs().set(Atom_MessageLogs, { ...logs, data: pruned.rows });
     realtimeASR.set("retired", pruned.retired);
 };
+const updateRecorderLevel = (value: unknown) => realtimeASR.set("recorderLevel", recorderLevelsOf(value));
 const backendStopped = () => {
     updateError("backend_unavailable");
-    const failed: RealtimeStateUpdate = {};
-    for (const [source, row] of Object.entries(realtimeASR.get("state"))) {
-        if (isSource(source) && row) failed[source] = { ...row, requested: false, state: "failed", error_code: "backend_unavailable" };
+    realtimeASR.set("recorderLevel", {});
+    const failed: RealtimeStateUpdate = {}, state = realtimeASR.get("state");
+    for (const source of SOURCES) {
+        const row = state[source];
+        if (row) failed[source] = { ...row, requested: false, state: "failed", error_code: "backend_unavailable" };
     }
     updateState(failed);
     // A lost sidecar cannot confirm delivery. Keep recognized text, and
@@ -169,13 +181,23 @@ const updateEndpoints = (value: RealtimeAsrEndpoint | null | undefined) => {
 };
 // Identity and ordering always read the atom store, including within one
 // response batch before React rerenders. Hook closures are not authority.
-// `write`: what a write that waits for its answer says of itself (who says its refusal).
-export const send = async (endpoint: string, data?: unknown, write?: WriteOptions): Promise<SentLine> => {
+// `write`: what a write that waits for its answer says of itself (who says its refusal); it then
+// gets the answer (requestCommand), and a command without it only whether it was sent.
+export function send(endpoint: string, data?: unknown): Promise<boolean>;
+export function send(endpoint: string, data: unknown, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: unknown, write?: WriteOptions): Promise<boolean | Answer> {
     if (endpoint !== "/get/data/realtime_asr_state") updateError(null);
-    const response = await sendOrRequest(endpoint, data, write);
+    const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
     if (response === false) updateError("backend_unavailable");
     return response;
-};
+}
+// Pressing Mic input or Listening while it waits for the bundled server it started stops the start
+// (#1393), as text to speech's OFF does. The switch's own OFF would wait in the core's queue behind
+// the start it is meant to stop (the two share a lock, native/core/src/dispatch.rs), so the press
+// sends the source's stop, which is answered as it arrives and does what the OFF does. The start is
+// then answered as a stale start, which turns the switch off and is not reported.
+export const cancelCaptionStart = (source: CaptionSource): void => { void send("/run/stop_realtime_asr", { source }); };
+
 // The core has started: the settings, the sessions, the models and each source's endpoints are
 // asked for again.
 const ready = () => {
@@ -193,6 +215,7 @@ realtimeASR.receive({
     "/get/data/realtime_asr_models": updateModels,
     "/get/data/builtin_vocabulary": updateBuiltinVocabulary,
     "/get/data/realtime_asr_state": updateState,
+    "/get/data/recorder_level": updateRecorderLevel,
     "/run/start_realtime_asr": updateState,
     "/run/stop_realtime_asr": updateState,
 });
@@ -200,11 +223,21 @@ realtimeASR.lifecycle({ backendStopped, backendReady: ready });
 // Polled while a source is asked to run, and while one is stopping (#1302): the core reports a
 // stopping session as no longer asked to run, and does not send its end. A settings change
 // that stops the captions (another server, another model) left "Stopping captions" for good.
-realtimeASR.poll({ every: 500, fields: ["state"], ask: () => send("/get/data/realtime_asr_state"),
-    busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping")) });
+// Also while Mic input's or Listening's switch waits for its answer, which may wait for the bundled
+// server the switch starts: the source then says how far that start has come (#1393).
+const CAPTION_SWITCHES = ["transcription_send", "transcription_receive"] as const;
+realtimeASR.poll({ every: 500, fields: ["state"], watch: [Atom_SwitchStates], ask: () => send("/get/data/realtime_asr_state"),
+    busy: () => Object.values(realtimeASR.get("state")).some(value => value !== undefined && (value.requested || value.state === "stopping"))
+        || CAPTION_SWITCHES.some(id => getDefaultStore().get(Atom_SwitchStates)[id].state === "pending") });
+// Mic input on the recorder, in place of these captions (#1622: Windows with a cloud engine): how
+// loud it hears the microphone, read as often as the captions' level, at once when it comes on.
+realtimeASR.poll({ every: 500, now: true, fields: ["state"], watch: [Atom_SwitchStates], ask: () => sendCommand("/get/data/recorder_level"),
+    busy: () => getDefaultStore().get(Atom_SwitchStates).transcription_send.data === true && !realtimeASR.get("state").mic?.requested });
 
 export const useRealtimeASR = () => ({
     settings: realtimeASR.useValue("settings"), state: realtimeASR.useValue("state"), endpoints: realtimeASR.useValue("endpoints"),
     models: realtimeASR.useValue("models"), error: realtimeASR.useValue("error"), builtinVocabulary: realtimeASR.useValue("builtinVocabulary"),
+    recorderLevel: realtimeASR.useValue("recorderLevel"),
     send, updateSettings, updateState, updateEndpoints, updateModels, updateBuiltinVocabulary, updateError, reset, backendStopped,
+    cancelStart: cancelCaptionStart,
 });

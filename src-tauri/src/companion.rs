@@ -136,6 +136,11 @@ pub struct Switch {
     /// hexagram draw it so (#562). A main window that does not report it means not greyed out.
     #[serde(default)]
     blocked: bool,
+    /// Mic input is on while Mute is on: the panel and the hexagram say that it still recognizes,
+    /// as the main page does (#1529). Only the microphone's switch has it; a main window that does
+    /// not report it means not.
+    #[serde(default)]
+    muted: bool,
 }
 
 /// The tray menu's words, in the UI language; the main window has the translations.
@@ -187,8 +192,10 @@ fn default_talk_ai_stop_label() -> String {
 fn default_stop_speech_label() -> String {
     "Stop speech".into()
 }
+// Mute's one name, as the top bar's accessible name and the voice route row have it (decided on
+// 2026-12-01 in PR #1600).
 fn default_mute_label() -> String {
-    "Mute".into()
+    "Mute ASTAROT's audio output".into()
 }
 
 /// How a press of Stop speech is answered, as the top bar's stop says it (stopVoice.ts).
@@ -2158,6 +2165,20 @@ mod tests {
     }
 
     #[test]
+    fn mic_input_on_while_muted_reaches_the_panel_and_one_not_said_is_not() {
+        // #1529: the panel and the hexagram say that Mic input still recognizes while Mute is on.
+        let menu = serde_json::to_value(MenuLabels::default()).unwrap();
+        let read: Report = serde_json::from_value(serde_json::json!({
+            "mic": { "on": true, "muted": true }, "translation": { "on": true }, "listening": { "on": false },
+            "ocr": { "on": false }, "tts": { "on": false }, "rvc": { "on": false }, "menu": menu,
+        })).unwrap();
+        assert!(read.mic.muted);
+        assert!(!read.translation.muted, "a field not said is false");
+        let status = serde_json::to_value(status_of(&read, &astarot_core::ui_snapshot::Slices::default())).unwrap();
+        assert_eq!((&status["mic"]["muted"], &status["translation"]["muted"]), (&serde_json::json!(true), &serde_json::json!(false)));
+    }
+
+    #[test]
     fn an_open_talk_ai_conversation_reaches_the_panel_and_its_actions_are_taken() {
         // #1501: the main window reports it with the switches; a main window that says nothing of it
         // reports none.
@@ -2197,7 +2218,7 @@ mod tests {
             "tts": { "on": false }, "rvc": { "on": false }, "menu": { "start": "s", "stop": "s", "panel": "p", "main": "m", "quit": "q" },
         })).unwrap();
         assert_eq!(report.voice, Voice::default());
-        assert_eq!((report.menu.stop_speech.as_str(), report.menu.mute.as_str()), ("Stop speech", "Mute"), "an earlier main window sends no such words");
+        assert_eq!((report.menu.stop_speech.as_str(), report.menu.mute.as_str()), ("Stop speech", "Mute ASTAROT's audio output"), "an earlier main window sends no such words");
         assert!(!report.voice.can_stop());
         assert_eq!(report.voice.mute_action(), "mute");
         report.voice = serde_json::from_value(serde_json::json!({ "stop_offered": true, "stop_phase": "stopping", "mute_known": true,

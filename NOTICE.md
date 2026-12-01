@@ -92,7 +92,7 @@ The app's components are aligned with the components of
 their parts, `data-slot` names, sizes and state styles follow shadcn/ui's
 Radix and native components, translated from Tailwind into vanilla-extract
 and drawn in the ASTAROT colors. No shadcn/ui package is a dependency. The
-first aligned components are the settings kit in `src-ui/views/kit/`.
+first aligned components are the settings kit, now Segal in `packages/segal/`.
 shadcn/ui is licensed under the MIT License:
 
 ```text
@@ -347,6 +347,31 @@ marks them MIT.
 |---|---|---|
 | HuBERT feature extractor (`hubert_base`) | `config.json`, `pytorch_model.bin` | [ContentVec](https://github.com/auspicious3000/contentvec) (MIT), built on [fairseq](https://github.com/facebookresearch/fairseq)'s HuBERT (MIT), as credited by [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) |
 | RMVPE pitch extractor | `rmvpe.onnx` | [RMVPE](https://github.com/Dream-High/RMVPE) (Apache-2.0); weights trained by yxlllc and RVC-Boss |
+
+## VOICEVOX CORE for in-app TTS
+
+In-app VOICEVOX (ADR-019) runs VOICEVOX CORE in the fork's own worker,
+`astarot-voicevox-worker` (`native/voicevox`, MIT), which the Windows and Linux
+release packages ship; its Rust dependencies are listed with the app's (see
+"Rust crates in VRCT-VOX builds" below). VOICEVOX's own files are not bundled.
+After the user agrees in Settings, the app fetches them from their GitHub
+releases at pinned versions and checks their sizes and SHA-256
+([model downloads](docs/voice-stack/model-downloads.md)):
+
+| Component | Version | License or terms |
+|---|---|---|
+| C API of [voicevox_core](https://github.com/VOICEVOX/voicevox_core) | 0.17.1 | MIT; its `LICENSE` is kept beside it as `voicevox_core-LICENSE` |
+| [voicevox_onnxruntime](https://github.com/VOICEVOX/onnxruntime-builder) (the DirectML build on Windows, the CPU build on Linux) | 1.17.3 | VOICEVOX ONNX Runtime 利用規約 (a credit is required; decompiling and reverse engineering are forbidden), kept beside it as `voicevox_onnxruntime-TERMS.txt` with its third-party notices |
+| Open JTalk system dictionary ([r9y9/open_jtalk](https://github.com/r9y9/open_jtalk)) | 1.11 (release v1.11.1) | BSD-3-Clause; its `COPYING` is kept beside it as `open_jtalk_dic-COPYING` |
+| Voice model `0.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | [VOICEVOX 音声モデル 利用規約](https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt) and each character's own terms: [四国めたん and ずんだもん](https://zunko.jp/con_ongen_kiyaku.html), [春日部つむぎ](https://tsumugi-official.studio.site/rule), [雨晴はう](https://amehau.com/?page_id=225) |
+
+Credits: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ,
+VOICEVOX:雨晴はう. The app shows the credit of the chosen character below the
+voice choice, on the download consent screen and in "About ASTAROT". Speech in
+the voice of 雨晴はう is not passed through the voice conversion, as that
+character's terms forbid audio that VOICEVOX did not generate directly.
+VOICEVOX ENGINE (LGPL-3.0) is not used, bundled or downloaded; connecting to a
+VOICEVOX ENGINE that the user installs (ADR-008) conveys nothing.
 
 ## Windows installer download component
 

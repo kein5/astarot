@@ -483,7 +483,7 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let route = ui.ok("/get/data/voice_route", None);
-        if route["requested_muted"] == true && route["pending"] == false && route["ready"] == true {
+        if route["phase"] == "muted" {
             break;
         }
         assert!(Instant::now() < deadline, "the mute is confirmed");
@@ -495,7 +495,7 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let route = ui.ok("/get/data/voice_route", None);
-        if route["requested_muted"] == false && route["pending"] == false {
+        if route["phase"] == "open" {
             break;
         }
         assert!(Instant::now() < deadline, "the resume is confirmed");
@@ -668,4 +668,159 @@ fn the_local_server_is_checked_only_on_request_and_says_why_it_did_not_answer() 
     ui.ok("/set/disable/talk_ai", None);
     server.join().unwrap();
     ui.stop();
+}
+
+/// A conversation with a local stand-in service (vLLM-Omni) that is ready for its voice, on a core
+/// started with `setup`. The service's thread ends with the conversation.
+fn ready_conversation(setup: Setup) -> (Ui, serde_json::Value, std::thread::JoinHandle<()>) {
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"],
+            "session.update"
+        );
+        socket.send(Message::text(r#"{"type":"session.updated","session":{}}"#)).unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    (ui, started["session_id"].clone(), server)
+}
+
+/// Where the microphone comes from in [`the_microphone_is_checked_against_the_answer_s_output_on_every_path`].
+enum Mic {
+    /// The Device page follows the system's default microphone, this one.
+    FollowedDefault(&'static str),
+    /// The Device page has this microphone chosen, while the system's default is another.
+    Chosen(&'static str),
+    /// The Device page lists nothing: the system's default endpoint, this one.
+    DefaultEndpoint(&'static str),
+}
+
+/// The microphone is held to where the answer goes on every path that picks it (#1402): the Device
+/// page's chosen microphone, the default it follows and the system's default endpoint. A microphone
+/// that records the virtual cable the answer is shared into is refused before anything is opened or
+/// stopped, as the captions refuse it (`realtime_endpoint_feedback`). The Steam Streaming
+/// Microphone stays a microphone while the answer plays elsewhere (#1399).
+#[test]
+fn the_microphone_is_checked_against_the_answer_s_output_on_every_path() {
+    use astarot_transcription::capture::Source;
+    use common::fake_audio::{FakeAudio, windows};
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+
+    const STEAM_MIC: &str = "Microphone (Steam Streaming Microphone)";
+    const STEAM_SPEAKERS: &str = "Speakers (Steam Streaming Microphone)";
+    const REAL_MIC: &str = "Microphone (Realtek(R) Audio)";
+    let identity = |name: &str| astarot_audio_routing::naming::output_identity("Windows WASAPI", name);
+    let cases: Vec<(Mic, Option<String>, Option<&str>)> = vec![
+        // The Steam cable pair, through each path, by name and by the saved output identity.
+        (Mic::FollowedDefault(STEAM_MIC), Some(STEAM_SPEAKERS.into()), Some("talk_microphone_feedback")),
+        (Mic::FollowedDefault(STEAM_MIC), Some(identity(STEAM_SPEAKERS)), Some("talk_microphone_feedback")),
+        (Mic::Chosen(STEAM_MIC), Some(STEAM_SPEAKERS.into()), Some("talk_microphone_feedback")),
+        // The name MME cuts at 31 characters.
+        (Mic::Chosen("Microphone (Steam Streaming Mic"), Some(identity(STEAM_SPEAKERS)), Some("talk_microphone_feedback")),
+        (Mic::DefaultEndpoint(STEAM_MIC), Some(STEAM_SPEAKERS.into()), Some("talk_microphone_feedback")),
+        // The other cables the naming rules classify.
+        (Mic::Chosen("CABLE Output (VB-Audio Virtual Cable)"), Some("CABLE Input (VB-Audio Virtual Cable)".into()), Some("talk_microphone_feedback")),
+        (
+            Mic::DefaultEndpoint("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)"),
+            Some(identity("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)")),
+            Some("talk_microphone_feedback"),
+        ),
+        // Linux: the app's own virtual microphone, which the managed TTS input feeds.
+        (Mic::DefaultEndpoint("astarot.managed.source"), Some("astarot.managed.tts".into()), Some("talk_microphone_feedback")),
+        // Taken: the headset's microphone while the answer plays on the user's own output, a real
+        // microphone while the answer goes into the cable, and another cable.
+        (Mic::FollowedDefault(STEAM_MIC), None, None),
+        (Mic::DefaultEndpoint(STEAM_MIC), None, None),
+        (Mic::FollowedDefault(REAL_MIC), Some(STEAM_SPEAKERS.into()), None),
+        (Mic::Chosen("CABLE Output (VB-Audio Virtual Cable)"), Some(STEAM_SPEAKERS.into()), None),
+    ];
+    for (mic, output, refusal) in cases {
+        let fake_capture = FakeCapture::new();
+        let mut setup = Setup::default();
+        let opened = match mic {
+            Mic::FollowedDefault(name) | Mic::Chosen(name) => {
+                let chosen = matches!(mic, Mic::Chosen(_));
+                let mics = [(name, "{mic}"), ("Headset Mic (USB Audio)", "{other}")];
+                let lists = windows(&mics, Some(if chosen { "{other}" } else { "{mic}" }), &[("Speakers", "{s}")], Some("{s}"));
+                setup.services.audio = FakeAudio::with(lists).platform();
+                if chosen {
+                    setup.saved = Some(json!({
+                        "AUTO_MIC_SELECT": false,
+                        "SELECTED_MIC_HOST": "Windows WASAPI",
+                        "SELECTED_MIC_DEVICE": name,
+                        "SELECTED_MIC_DEVICE_ID": "mic:Windows WASAPI:{mic}",
+                    }));
+                }
+                "{mic}"
+            }
+            Mic::DefaultEndpoint(name) => {
+                fake_capture.add_endpoint(Source::Mic, name, "Microphone");
+                fake_capture.set_default(Source::Mic, Some(name));
+                name
+            }
+        };
+        let what = format!("{opened} into {output:?}");
+        setup.services.transcription.capture = fake_capture.factory();
+        setup.services.voice = FakeVoice::new().platform();
+        let (ui, session_id, server) = ready_conversation(setup);
+        let mut request = json!({ "session_id": session_id, "indicator_visible": true, "output": output });
+        if output.is_some() {
+            request["share_output"] = json!(true);
+        }
+        let mark = ui.lines().len();
+        let answer = ui.request("/set/enable/talk_ai_audio", Some(request));
+        // The recognition gives the microphone up only once the microphone is taken.
+        let recognition_stopped = !ui.on(mark, "/set/disable/transcription_send").is_empty();
+        match refusal {
+            Some(code) => {
+                assert_eq!((answer["status"].clone(), answer["result"]["error_code"].clone()), (json!(400), json!(code)), "{what}");
+                assert!(fake_capture.opened().is_empty(), "nothing is recorded: {what}");
+                assert!(!recognition_stopped, "the recognition is not stopped: {what}");
+                assert_eq!(ui.ok("/get/data/talk_ai_status", None)["sending_audio"], false, "{what}");
+            }
+            None => {
+                assert_eq!(answer["status"], 200, "{what}: {answer}");
+                assert!(recognition_stopped, "the recognition gives the microphone up: {what}");
+                let deadline = std::time::Instant::now() + common::TIMEOUT;
+                while fake_capture.opened().is_empty() {
+                    assert!(std::time::Instant::now() < deadline, "the microphone opens: {what}");
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert_eq!(fake_capture.opened(), [(Source::Mic, opened.to_string())], "{what}");
+            }
+        }
+        ui.ok("/set/disable/talk_ai", None);
+        server.join().unwrap();
+        ui.stop();
+    }
 }

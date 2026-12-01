@@ -5,7 +5,7 @@ import { hooks, loadModule, find, drawWith } from "../../../logics/test/hookHarn
 import { readLocale, localeAt, textAt } from "../../../logics/test/locales.ts";
 import type { LocaleBranch } from "../../../logics/test/locales.ts";
 import type { TreeNode } from "../../../logics/test/hookHarness.ts";
-import { DECLARED_SETTINGS } from "../../../logics/catalog/index.ts";
+import { DECLARED_SETTINGS, FEATURE_SWITCHES } from "../../../logics/catalog/index.ts";
 import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 
 // Where each setting lives after the information architecture review (#554,
@@ -186,7 +186,7 @@ test("IA-03: the VRChat page keeps the chatbox in sight; what is set once, and t
     const { outside, fold } = pageParts(read("vrchat/Vrchat.tsx"), "Vrchat");
     assert.deepEqual(outside, ["VrchatPresence", "SendMessageToVrcContainer", "SendOnlyTranslatedMessagesContainer", "ChatReadingPointer"]);
     assert.deepEqual(fold, ["EnableNotificationVrcSfxContainer", "SendReceivedMessageToVrcContainer", "VrcMicMuteSyncContainer",
-        "SendMessageFormatPartsContainer", "ReceivedMessageFormatPartsContainer", "PagePointer", "VoiceRouteSummary", "PagePointer"]);
+        "VrchatPresenceCheckContainer", "SendMessageFormatPartsContainer", "ReceivedMessageFormatPartsContainer", "PagePointer", "VoiceRouteSummary", "PagePointer"]);
     // The voice route and the speech output have one place each; this page only leads there.
     const source = read("vrchat/Vrchat.tsx");
     assert.doesNotMatch(source, /<VoiceRouteSettings|<TtsOutputDeviceSettings/);
@@ -197,21 +197,34 @@ test("the design and hotkeys pages keep a first start's settings in sight and fo
     const appearance = pageParts(read("appearance/Appearance.tsx"), "Appearance");
     // The theme (#965) is drawn as its colours and stays in sight with the window's size. The system
     // tray and the hexagram overlay (#355) stay in sight too, as two sections of their own.
-    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer", "SystemTray", "TrayCompanion"]);
-    assert.deepEqual(appearance.fold, ["MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer",
+    // Each part the usage presets move has one place for each case (#1571): the log's text size, the
+    // font and the reading aids above 「詳細設定」 for captions and reading support, in it otherwise;
+    // the hexagram in it in VR, unless it is on.
+    assert.deepEqual(appearance.outside, ["UiLanguageContainer", "UiScalingContainer", "ThemeContainer",
+        "MessageLogUiScalingContainer", "FontFamilyContainer", "ConvertMessageToHiraganaContainer", "ConvertMessageToRomajiContainer",
+        "SystemTray", "TrayCompanion"]);
+    assert.deepEqual(appearance.fold, ["TrayCompanion", "MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer",
         "SendMessageButtonTypeContainer", "ShowResendButtonContainer", "AutoClearMessageInputBoxContainer",
         "ConvertMessageToHiraganaContainer", "ConvertMessageToRomajiContainer"]);
+    const look = read("appearance/Appearance.tsx");
+    assert.match(look, /\{scope\.hexagram && <TrayCompanion \/>\}[\s\S]*\{!scope\.hexagram && <TrayCompanion \/>\}/);
+    assert.match(look, /\{legible && <div>[\s\S]*<MessageLogUiScalingContainer \/>[\s\S]*\{!legible && <MessageLogUiScalingContainer \/>\}/);
     const hotkeys = pageParts(read("hotkeys/Hotkeys.tsx"), "Hotkeys");
     // That hotkeys are paused while settings are open is said by a readout, before the rows (#614).
-    assert.deepEqual(hotkeys.outside, ["EnvReadout", "StopHotkeysContainer"]);
+    // Quick Chat's key comes out of the fold for silent users and on the desktop, the window's key on
+    // the desktop (#1571); each is in the fold otherwise.
+    assert.deepEqual(hotkeys.outside, ["EnvReadout", "StopHotkeysContainer", "QuickChatHotkeyContainer", "WindowHotkeyContainer"]);
     // The saved phrases' keys are beside the phrases; the fold ends with the row that leads there (#445).
     // Talk AI's keys are set once, as the toggles are (#1501).
-    assert.deepEqual(hotkeys.fold, ["QuickChatHotkeyContainer", "ToggleHotkeysContainer", "TalkAiHotkeysContainer", "PagePointer"]);
+    assert.deepEqual(hotkeys.fold, ["QuickChatHotkeyContainer", "ToggleHotkeysContainer", "ToggleHotkeysContainer", "TalkAiHotkeysContainer", "PagePointer"]);
     const source = read("hotkeys/Hotkeys.tsx");
-    // Every hotkey still has its row: stop and mute in sight, the others in the fold.
-    for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
-        "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc",
+    // Every hotkey still has its row: stop and mute in sight, the others in the fold. The main
+    // switches' rows are the catalog's hotkeys (#1580).
+    for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility",
         "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]) assert.match(source, new RegExp(`"${id}"`), id);
+    assert.match(source, /\{SWITCH_HOTKEYS\.map\(\(\{ feature, hotkey \}\) => \{/);
+    assert.deepEqual(FEATURE_SWITCHES.flatMap(feature => feature.hotkey ? [feature.hotkey.id] : []),
+        ["toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"]);
 });
 
 test("each fold's line has its words in both languages", () => {
@@ -225,9 +238,13 @@ test("the Device page chooses the microphone and the speaker first; their sensit
     const source = read("device/Device.tsx");
     const page = source.split("export const Device = () => {")[1].split("\n};")[0];
     const [outside, fold] = page.split("<AdvancedSection");
-    assert.deepEqual([...outside.matchAll(/<(\w+Container) part="(\w+)"/g)].map(match => match.slice(1)), [["MicContainer", "device"], ["SpeakerContainer", "device"]]);
+    // Each in its place, or folded there behind its name when the uses picked do not use it (#1571).
+    assert.deepEqual([...outside.matchAll(/<(\w+Container) part="(\w+)"/g)].map(match => match.slice(1)),
+        [["MicContainer", "device"], ["MicContainer", "device"], ["SpeakerContainer", "device"], ["SpeakerContainer", "device"]]);
+    assert.match(outside, /\{scope\.microphone \? <MicContainer part="device" \/> : <OutOfScope name=\{mic\}><MicContainer part="device" \/><\/OutOfScope>\}/);
     assert.deepEqual([...fold.matchAll(/<(\w+)(?: part="(\w+)")?/g)].map(match => match.slice(1).filter(Boolean).join(":")),
-        ["MicContainer:sensitivity", "SpeakerContainer:sensitivity", "VoiceRouteSettings", "PagePointer"]);
+        ["MicContainer:sensitivity", "OutOfScope", "MicContainer:sensitivity", "SpeakerContainer:sensitivity", "OutOfScope", "SpeakerContainer:sensitivity",
+            "VoiceRouteSettings", "PagePointer"]);
     assert.match(fold, /tab="vrchat" target="vrc_mic_mute_sync"/);
     assert.doesNotMatch(source, /<VrcMicMuteSyncContainer/, "mute sync has one place, the VRChat page");
     // A row elsewhere that changes the route opens this page on it.
@@ -288,11 +305,14 @@ test("translation keeps the engine and both of its systems in sight, as the spee
     // models) and the APIs (what they are sent, the services, the servers of one's own, the APIs one
     // added). The catalog's groups are in their parts, never in the fold (#597); their container
     // gives the built-in cards the model list's choice (#1228).
+    // While specific uses are picked, ScopedApiProviders draws the API part's providers: the ones set
+    // up, then one fold for the rest (#1571).
     assert.deepEqual(outside, ["TranslationEngine_Container", "EngineGroup", "AITranslation_Container", "TranslationCatalog_Container",
-        "EngineGroup", "Lead", "ExternalTranslationAPI_Container", "LocalLLM_Container", "TranslationCatalog_Container"]);
+        "EngineGroup", "Lead", "ScopedApiProviders", "ExternalTranslationAPI_Container", "LocalLLM_Container", "TranslationCatalog_Container"]);
     // What they are all asked besides the text is set once, in 「詳細設定」 (#392).
     assert.deepEqual(fold, ["LLMTranslationOptions_Container"]);
-    const providers = (name: string) => [...source.split(`const ${name} = () => {`)[1].split("\n};")[0].matchAll(/<Provider id="(\w+)">/g)].map(match => match[1]);
+    // Each list draws the providers ScopedApiProviders asks for (`shown`), every one by default (#1571).
+    const providers = (name: string) => [...source.split(`const ${name} = (`)[1].split("\n};")[0].matchAll(/<Provider id="(\w+)">/g)].map(match => match[1]);
     const list = (name: string) => {
         const match = source.match(new RegExp(`export const ${name} = (\\[[^\\]]*\\]);`));
         assert.ok(match);
@@ -309,9 +329,11 @@ test("speech recognition shows its engine and the engine's two systems in sight;
     // with its key), as the translation catalog splits translation (#413). The APIs left
     // 「詳細設定」; the realtime captions stayed, since they are set once. speech.cpp's part starts
     // with which server it uses (#1266), which left the captions' form.
-    assert.deepEqual(outside, ["TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "SpeechServers", "EngineGroup", "CloudTranscription_Container"]);
-    assert.deepEqual(fold, ["Mic_Container", "Speaker_Container", "RealtimeASRSettings"]);
-    assert.deepEqual([...source.matchAll(/<EngineGroup group="(\w+)">/g)].map(match => match[1]), ["speechcpp", "api"]);
+    // Captions and reading support brings who speaks beside Listening's model; an input the uses
+    // picked do not use has its settings folded behind its name (#1571).
+    assert.deepEqual(outside, ["TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "ScopeRevealRow", "SpeechServers", "EngineGroup", "CloudTranscription_Container"]);
+    assert.deepEqual(fold, ["Mic_Container", "OutOfScope", "Mic_Container", "Speaker_Container", "OutOfScope", "Speaker_Container", "RealtimeASRSettings"]);
+    assert.deepEqual([...source.matchAll(/<EngineGroup group="(\w+)"/g)].map(match => match[1]), ["speechcpp", "api"]);
     // The search finds both groups by their names, and leads to their headings.
     assert.match(source, /const ENGINE_GROUPS = \{ speechcpp: "speechcpp_section", api: "cloud_section" \};/);
     for (const language of ["en", "ja"]) {
@@ -332,10 +354,18 @@ test("captions and VR turns the captions on in sight; where they sit, how they l
     const [before, rest] = page.split("<AdvancedSection");
     const [fold, after] = rest.split("</AdvancedSection>");
     assert.match(before, /setting_id="overlay_small_log"[\s\S]*toggleIsEnabledOverlaySmallLog[\s\S]*setting_id="overlay_large_log"[\s\S]*toggleIsEnabledOverlayLargeLog/);
-    assert.match(before, /<DesktopCaptionOverlay part="enable" \/>/);
-    for (const part of [/data-setting-id="vr_overlay"/, /<OverlaySettingsContainer/, /<DesktopCaptionOverlay part="details" \/>/, /<CommonSettingsContainer \/>/, /restore_default_settings/])
+    assert.match(before, /\{scope\.desktop && <DesktopCaptionOverlay part="enable" \/>\}/);
+    // The parts are built once and placed by the usage presets (#1571): VR's look in the fold (folded
+    // behind VR's name on the desktop), and out of it with the desktop captions' look and the font
+    // for captions and reading support; the desktop captions' switch in the fold in VR.
+    assert.match(before, /const vrLook = \(\s*<div className=\{styles\.overlay_section\} data-setting-id="vr_overlay">[\s\S]*<OverlaySettingsContainer/);
+    assert.match(before, /const restore = \([\s\S]*restore_default_settings/);
+    assert.match(before, /\{promoted && scope\.vr && vrLook\}\s*\{promoted && scope\.desktop && <DesktopCaptionOverlay part="details" \/>\}\s*\{promoted && <OverlayFontFamily \/>\}/);
+    for (const part of [/\{!scope\.desktop && <DesktopCaptionOverlay part="enable" \/>\}/, /scope\.vr \? vrLook : <OutOfScope name=\{vrName\}>\{vrLook\}<\/OutOfScope>/,
+        /<DesktopCaptionOverlay part="details" \/>/, /<CommonSettingsContainer vr=\{scope\.vr\} font=\{!promoted\} \/>/, /scope\.vr \? restore : <OutOfScope name=\{vrName\}>\{restore\}<\/OutOfScope>/])
         assert.match(fold, part);
-    assert.match(after, /<PagePointer [^>]*tab="experimental_features"/);
+    assert.match(after, /\{vrInSight && vrPanelPointer\}/);
+    assert.match(before, /const vrPanelPointer = <PagePointer [^>]*tab="experimental_features"/);
     // The overlay editor no longer carries its own switch: it is the one in sight.
     assert.doesNotMatch(source.split("const OverlaySettingsContainer = (")[1].split("\n};")[0], /SwitchContainer/);
     const desktop = readFileSync(box("vr/DesktopCaptionOverlay.tsx"), "utf8");

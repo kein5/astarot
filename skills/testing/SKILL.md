@@ -64,7 +64,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 **In a pull request with changes**
 
-- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required.
+- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required.
 
   ```sh
   mise run mutation:changed -- --base astarot/develop   # when you fetch develop from a remote with another name
@@ -150,7 +150,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 **変更したPRで**
 
-- 画面の論理（`src-ui/logics`、`src-ui/views`）かRustのクレートの`src/`を変えたPRでは、`mise run mutation:changed`を回すことを勧めます。必須ではありません。
+- 画面の論理（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）かRustのクレートの`src/`を変えたPRでは、`mise run mutation:changed`を回すことを勧めます。必須ではありません。
 
   ```sh
   mise run mutation:changed -- --base astarot/develop   # developを別の名前のremoteから取っているとき

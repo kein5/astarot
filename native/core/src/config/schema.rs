@@ -867,6 +867,9 @@ pub fn keys() -> Vec<Key> {
         // Core only (#559): OSCQuery (receiving VRChat's parameters, the mDNS advertisement and
         // the discovery of VRChat) runs; off, messages are still sent.
         key("OSC_QUERY", b()),
+        // Core only (#1662): the app looks for VRChat on this PC when the UI asks. Off, for uses
+        // outside VRChat, the answer is unknown without asking, and the UI warns of nothing.
+        key("VRCHAT_PRESENCE_CHECK", b()),
         key("AUTO_CLEAR_MESSAGE_BOX", b()),
         // Whether the app looks for a new version at start (#343; the UI reads it).
         key("CHECK_SOFTWARE_UPDATES", b()),
@@ -925,6 +928,10 @@ pub fn keys() -> Vec<Key> {
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
         key("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
         key("FIRST_RUN_SETUP_PENDING", b()),
+        // The first-run setup opens by itself once, on a new install, after the usage data notice
+        // (#1572, decision ★6 (a)): true until then. An update keeps it off
+        // (Config::migrate_first_run_setup_auto_open).
+        key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -1157,6 +1164,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OSC_IP_ADDRESS", json!("127.0.0.1")),
         ("OSC_PORT", json!(9000)),
         ("OSC_QUERY", json!(true)),
+        ("VRCHAT_PRESENCE_CHECK", json!(true)),
         ("AUTO_CLEAR_MESSAGE_BOX", json!(true)),
         ("CHECK_SOFTWARE_UPDATES", json!(true)),
         ("START_SPEECH_SERVERS_AT_LAUNCH", json!(false)),
@@ -1204,6 +1212,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("VIRTUAL_MIC_NOTICE_PENDING", json!(true)),
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),
+        ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),

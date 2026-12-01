@@ -4,7 +4,7 @@ import { SpeechServers } from "../advanced_settings/SpeechServers";
 import { useRecognitionState } from "../../../../../../logics/setup/useRecognitionState";
 import { useI18n } from "@useI18n";
 import * as styles from "./Transcription.css.ts";
-import { Badge } from "../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 import { RealtimeASRSettings } from "./RealtimeASRSettings";
 import { AsrApiEntries } from "./AsrApiEntries";
 import { AsrServer } from "./AsrServer";
@@ -21,7 +21,7 @@ import {
     useSaveButtonLogic,
 } from "@logics_configs";
 
-import { CLOUD_TRANSCRIPTION_ENGINES } from "../../../../../../logics/configs/cloudTranscription";
+import { CLOUD_TRANSCRIPTION_ENGINES, cloudTranscriptionEngine } from "../../../../../../logics/configs/cloudTranscription";
 import type { CloudTranscriptionEngine } from "../../../../../../logics/configs/cloudTranscription";
 
 import {
@@ -37,16 +37,27 @@ import {
 } from "../_components";
 
 import { SetupSection } from "../_components/setup_section/SetupSection";
+import { Fold } from "../_components/fold/Fold";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { HintDescriptions } from "../_components/hint/Hint";
+import { OutOfScope, ScopeRevealRow } from "../_components/preset_scope/PresetScope";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
+import { configuredProviders } from "../../../../../../logics/configs/presetSurfaces.ts";
 
 export const Transcription = () => {
     const { t } = useI18n();
-    const { currentMicPhraseTimeout, currentSpeakerPhraseTimeout } = useTranscription();
+    const { currentMicPhraseTimeout, currentSpeakerPhraseTimeout, currentSelectedTranscriptionEngine } = useTranscription();
+    // The page shows the settings of the engine in use (#1532): with an API engine, speech.cpp's
+    // part is folded away, still reached from its line and by the settings search.
+    const apiInUse = cloudTranscriptionEngine(currentSelectedTranscriptionEngine.data) !== null;
     // The bundled server is chosen and its models are not set (#1230): its fold starts open, so the
     // missing models are the first thing seen. A cloud engine, or a server of the user's own, needs none.
     const { state: recognition, server } = useRecognitionState();
     const asrModelsNeeded = recognition === "needs_setup" && server === "bundled";
+    // What the uses picked need (#1571): an input they do not use has its settings folded (its
+    // switch is off; one that is on stays in sight), and captions and reading support offers who
+    // speaks beside Listening's model. "Everything" shows the page whole.
+    const scope = usePresetScope();
     // Reviewed against #614: the rows' descriptions are their labels' hints, and what the two
     // systems and the folds are for are their headings' and titles'. The engine in use, the
     // readouts, the warnings and the model downloads stay in sight.
@@ -61,10 +72,13 @@ export const Transcription = () => {
                 how speech is cut into messages and the realtime captions are set once, in
                 「詳細設定」 (#554), whose line shows the pauses that end a message. */}
             <TranscriptionEngine_Container />
-            <EngineGroup group="speechcpp">
+            <EngineGroup group="speechcpp" inUse={!apiInUse}>
                 <AsrServer />
                 {/* Each input's model, side by side (#1308 ★1); the catalog below downloads them. */}
                 <SourceModels />
+                {scope.accessibility && <ScopeRevealRow label={t("config_page.transcription.diarization_pointer.label")}
+                    description={t("config_page.transcription.diarization_pointer.desc")}
+                    target={DIARIZATION_SETTING_ID} action={t("config_page.transcription.diarization_pointer.action")} />}
                 <SpeechServers profiles={["asr"]} needed={asrModelsNeeded} />
             </EngineGroup>
             <EngineGroup group="api">
@@ -72,8 +86,10 @@ export const Transcription = () => {
             </EngineGroup>
             <AdvancedSection status={t("config_page.advanced_status.transcription", {
                 phrase: currentMicPhraseTimeout.data ?? "-", speaker: currentSpeakerPhraseTimeout.data ?? "-" })}>
-                <Mic_Container />
-                <Speaker_Container />
+                {scope.micRecognition ? <Mic_Container />
+                    : <OutOfScope name={t("config_page.transcription.section_label_mic")}><Mic_Container /></OutOfScope>}
+                {scope.listening ? <Speaker_Container />
+                    : <OutOfScope name={t("config_page.transcription.section_label_speaker")}><Speaker_Container /></OutOfScope>}
                 <RealtimeASRSettings />
             </AdvancedSection>
         </div>
@@ -81,20 +97,25 @@ export const Transcription = () => {
     );
 };
 
+// Where the diarization model is set (SpeechServers.tsx): the pointer beside Listening's model leads there.
+const DIARIZATION_SETTING_ID = "asr_diarization_model";
+
 // The engines' two systems (#414), each under its subheading with what it is: the subheading's
 // hint on this page (#614). The ids are where the settings search leads for the texts
 // config_page.transcription.<id>.
 const ENGINE_GROUPS = { speechcpp: "speechcpp_section", api: "cloud_section" };
 
-const EngineGroup = ({ group, children }: { group: "speechcpp" | "api"; children?: ReactNode }) => {
+// inUse: false while the other system's engine is in use (#1532). Its settings are then one closed
+// fold under the subheading, whose line says so: they change nothing until its engine is chosen.
+const EngineGroup = ({ group, inUse = true, children }: { group: "speechcpp" | "api"; inUse?: boolean; children?: ReactNode }) => {
     const { t } = useI18n();
     const id = ENGINE_GROUPS[group];
     return (
-        <div className={styles.engine_group} data-engine-group={group}>
+        <div className={styles.engine_group} data-engine-group={group} data-in-use={inUse ? undefined : false}>
             <div data-setting-id={id}>
                 <SectionLabelComponent sub label={t(`config_page.transcription.${id}.label`)} desc={t(`config_page.transcription.${id}.desc`)} />
             </div>
-            {children}
+            {inUse ? children : <Fold summary={t("config_page.transcription.engine_not_in_use")}>{children}</Fold>}
         </div>
     );
 };
@@ -297,7 +318,8 @@ const TranscriptionEngine_Container = () => {
 };
 
 // An engine of the choice, by its id, in the screen's words.
-type EngineOption = { id: string; label: string; disabled?: boolean; mark?: ReactNode };
+// desc: why an option cannot be chosen, its hint (#1532).
+type EngineOption = { id: string; label: string; disabled?: boolean; mark?: ReactNode; desc?: string };
 
 export const TranscriptionEngine_Box = () => {
     const { t } = useI18n();
@@ -308,10 +330,13 @@ export const TranscriptionEngine_Box = () => {
     // speech.cpp, which the setup prepares, is marked as recommended (#1514).
     const local: EngineOption = { id: "SpeechCpp", label: engineLabel("speechcpp"),
         mark: <RecommendedBadge reason={RECOMMENDED_ENGINE.reason} /> };
-    // An API engine can be chosen once the backend has accepted its key.
+    // An API engine can be chosen once the backend has accepted its key. One that cannot be chosen
+    // says why in its hint, which its mark takes the pointer and the focus for (#1532): the key to
+    // register, or for a Whisper server of your own its URL, in its fold below.
     const api_options = CLOUD_TRANSCRIPTION_ENGINES.map((engine): EngineOption => {
         const usable = available.includes(engine.id) || currentSelectedTranscriptionEngine.data === engine.id;
-        return { id: engine.id, label: engineLabel(engine.key), disabled: !usable };
+        return { id: engine.id, label: engineLabel(engine.key), disabled: !usable,
+            ...(!usable && { desc: t(`config_page.transcription.select_transcription_engine.${engine.has_url ? "needs_url" : "needs_key"}`) }) };
     });
     // The engine in use in the screen's words, not its id.
     const selected = [local, ...api_options].find(option => option.id === currentSelectedTranscriptionEngine.data);
@@ -361,32 +386,46 @@ const CloudTranscription_Container = () => {
         getSelectedTranscriptionEngine();
     }, watched);
 
-    return (
-        <>
-            {/* The line says whether the provider can be used, and the one selected above stays open. */}
-            {CLOUD_TRANSCRIPTION_ENGINES.map(engine => {
-                const in_use = transcription.currentSelectedTranscriptionEngine.data === engine.id;
-                const usable = (transcription.currentSelectableTranscriptionEngines.data || []).includes(engine.id);
-                const name = t(`config_page.transcription.select_transcription_engine.engines.${engine.key}`);
-                return (
-                    <SetupSection key={engine.id} attention={in_use}
-                        title={engine.own ? <>{name} <Badge tone="strong" variant="dashed">
-                            {t("config_page.transcription.select_transcription_engine.badge_own")}</Badge></> : name}
-                        status={t(`config_page.translation.provider_${in_use ? "in_use" : usable ? "ready" : "not_set"}`)}>
-                        {withUrl(engine)
-                            ? <CredentialPair settings={transcription} base={engine.base} provider={engine.key} section="transcription" />
-                            : <CloudAuthKey_Box engine={engine} />}
-                        <CloudModel_Box engine={engine} />
-                        {/* A Whisper server of your own runs the model you choose. */}
-                        {engine.has_url && <CustomModelLink section="whisper-server" />}
-                    </SetupSection>
-                );
-            })}
-            {/* The APIs the user added (#414): Use points the custom Whisper server at one. */}
-            <AsrApiEntries />
-            <WhisperSegmentFilter_Box />
-        </>
-    );
+    // While specific uses are picked (#1571), the providers the user set up (a saved key, or the
+    // engine chosen above) stay in sight, and the others are in one closed fold whose line says how
+    // many are set up; "Everything" shows each provider, one fold each.
+    const scope = usePresetScope();
+    const usable = transcription.currentSelectableTranscriptionEngines.data || [];
+    const selected = transcription.currentSelectedTranscriptionEngine.data;
+    const providers = (only: readonly CloudTranscriptionEngine[]) => only.map(engine => {
+        const in_use = selected === engine.id;
+        const name = t(`config_page.transcription.select_transcription_engine.engines.${engine.key}`);
+        return (
+            // The line says whether the provider can be used, and the one selected above stays open.
+            <SetupSection key={engine.id} attention={in_use}
+                title={engine.own ? <>{name} <Badge tone="strong" variant="dashed">
+                    {t("config_page.transcription.select_transcription_engine.badge_own")}</Badge></> : name}
+                status={t(`config_page.translation.provider_${in_use ? "in_use" : usable.includes(engine.id) ? "ready" : "not_set"}`)}>
+                {withUrl(engine)
+                    ? <CredentialPair settings={transcription} base={engine.base} provider={engine.key} section="transcription" />
+                    : <CloudAuthKey_Box engine={engine} />}
+                <CloudModel_Box engine={engine} />
+                {/* A Whisper server of your own runs the model you choose. */}
+                {engine.has_url && <CustomModelLink section="whisper-server" />}
+            </SetupSection>
+        );
+    });
+    // The APIs the user added (#414): Use points the custom Whisper server at one. Only a Whisper
+    // engine's segments carry the scores the filter reads (#1532).
+    const rest = <><AsrApiEntries />{cloudTranscriptionEngine(selected)?.whisper === true && <WhisperSegmentFilter_Box />}</>;
+    if (!scope.specific) return <>{providers(CLOUD_TRANSCRIPTION_ENGINES)}{rest}</>;
+    const keys = Object.fromEntries(CLOUD_TRANSCRIPTION_ENGINES.map(engine => [engine.id, transcription[`current${engine.base}AuthKey`].data]));
+    const setUp = configuredProviders(keys, [selected]);
+    const status = setUp.length === 0 ? t("config_page.transcription.cloud_fold.status_none")
+        : t("config_page.transcription.cloud_fold.status", { count: setUp.length });
+    return <>
+        {providers(CLOUD_TRANSCRIPTION_ENGINES.filter(engine => setUp.includes(engine.id)))}
+        {setUp.length > 0 && rest}
+        <SetupSection title={t("config_page.transcription.cloud_fold.title")} status={status}>
+            {providers(CLOUD_TRANSCRIPTION_ENGINES.filter(engine => !setUp.includes(engine.id)))}
+            {setUp.length === 0 && rest}
+        </SetupSection>
+    </>;
 };
 
 // Groq, OpenAI (whisper-1) and a Whisper server of your own return segments with two

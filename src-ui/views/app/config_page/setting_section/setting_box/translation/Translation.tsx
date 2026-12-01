@@ -50,11 +50,13 @@ import { HintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { CustomModelLink } from "../_components/custom_model_link/CustomModelLink";
 import { SetupSection } from "../_components/setup_section/SetupSection";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
+import { configuredProviders } from "../../../../../../logics/configs/presetSurfaces.ts";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
-import { LegacyModelDownloadDialog } from "../_components/download_models/LegacyModelDownloadDialog";
+import { TranslationModelReviewDialog } from "../_components/download_models/TranslationModelReviewDialog";
 import { RecommendedBadge } from "../_components/recommended/Recommended";
 import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 import {
     deepl_auth_key_url,
@@ -89,6 +91,7 @@ export const Translation = () => {
     // Asked once when the page opens, for both of its groups: which entries can be used follows
     // the keys and the downloads set up elsewhere since.
     useEffect(() => { send("/get/data/translation_catalog"); }, [send]);
+    const scope = usePresetScope();
     const temperature = String(currentLLMTranslationTemperature?.data ?? "").trim();
     const instructions = String(currentLLMTranslationInstructions?.data ?? "").trim();
     // Reviewed against #614: the rows' general descriptions are their labels' hints. A license, a
@@ -105,9 +108,10 @@ export const Translation = () => {
                 {/* What an LLM engine is sent, once for the APIs and the servers below: the sentence
                     stays on screen, and which messages and how long they are kept are its hint. */}
                 <Lead text={t("config_page.translation.llm_privacy_lead")} details={t("config_page.translation.llm_privacy_desc")} />
-                <ExternalTranslationAPI_Container />
-                <LocalLLM_Container />
-                <TranslationCatalog_Container group="api" />
+                {/* While specific uses are picked, ScopedApiProviders draws the providers (#1571). */}
+                {scope.specific ? <ScopedApiProviders /> : <ExternalTranslationAPI_Container />}
+                {!scope.specific && <LocalLLM_Container />}
+                {!scope.specific && <TranslationCatalog_Container group="api" />}
             </EngineGroup>
             <AdvancedSection status={t("config_page.advanced_status.translation", {
                 temperature: temperature || t("config_page.translation.llm_temperature_default"),
@@ -117,6 +121,43 @@ export const Translation = () => {
         </div>
         </HintDescriptions>
     );
+};
+
+// The API part's providers while specific uses are picked (#1571; ★1 (a), ★4 (a)), under what an
+// LLM engine is sent. The providers the user set up (a saved key, a server that answers, or one a
+// language preset uses) stay in sight, and the others, with the APIs one adds and the guide to
+// one's own model, are in one closed fold whose line says how many are set up. The fold is a native <details>, so the settings search still
+// opens it on its way to a provider's key. "Everything" draws every provider, one fold each.
+const ScopedApiProviders = () => {
+    const { t } = useI18n();
+    const translation = useTranslation();
+    const { currentTranslationEngines } = useStore_TranslationEngines();
+    const { currentSelectedTranslationEngines } = useStore_SelectedTranslationEngines();
+    const { catalog } = useTranslationCatalog();
+    const keys: Record<string, unknown> = {
+        DeepL_API: translation.currentDeepLAuthKey.data, Google_Cloud_API: translation.currentGoogleCloudAuthKey.data,
+        Papago_API: translation.currentPapagoAuthKey.data, Plamo_API: translation.currentPlamoAuthKey.data,
+        Gemini_API: translation.currentGeminiAuthKey.data, OpenAI_API: translation.currentOpenAIAuthKey.data,
+        Groq_API: translation.currentGroqAuthKey.data, OpenRouter_API: translation.currentOpenRouterAuthKey.data,
+        LMStudio: null, Ollama: null, OpenAI_Compatible: translation.currentOpenAICompatibleAuthKey.data,
+    };
+    const chosen = [...Object.values(currentSelectedTranslationEngines.data ?? {}),
+        ...(currentTranslationEngines.data ?? []).filter(engine => engine.is_available === true).map(engine => engine.id)];
+    const setUp = configuredProviders(keys, chosen);
+    // An API the user added to the catalog is set up too: its group stays in sight.
+    const own = (catalog?.api ?? []).some(item => item.origin !== "builtin");
+    const status = setUp.length === 0 ? t("config_page.translation.apis_fold.status_none")
+        : t("config_page.translation.apis_fold.status", { count: setUp.length });
+    return <>
+        {setUp.length > 0 && <ExternalTranslationAPI_Container shown={id => setUp.includes(id)} />}
+        {setUp.length > 0 && <LocalLLM_Container shown={id => setUp.includes(id)} guide={false} />}
+        {own && <TranslationCatalog_Container group="api" />}
+        <SetupSection title={t("config_page.translation.apis_fold.title")} status={status}>
+            <ExternalTranslationAPI_Container shown={id => !setUp.includes(id)} />
+            <LocalLLM_Container shown={id => !setUp.includes(id)} />
+            {!own && <TranslationCatalog_Container group="api" />}
+        </SetupSection>
+    </>;
 };
 
 // The translation engine of the language preset in use, chosen here as on the main screen
@@ -261,63 +302,68 @@ const Provider = ({ id, children }: { id: string; children?: ReactNode }) => {
     return <SetupSection title={title} status={status} attention={in_use}>{children}</SetupSection>;
 };
 
-const ExternalTranslationAPI_Container = () => {
+// `shown`: which providers this list draws (ApiProviders); every one by default.
+type ProviderListProps = { shown?: (id: string) => boolean };
+const everyProvider = () => true;
+
+const ExternalTranslationAPI_Container = ({ shown = everyProvider }: ProviderListProps) => {
     return (
         <div>
-            <Provider id="DeepL_API">
+            {shown("DeepL_API") && <Provider id="DeepL_API">
                 <DeepLAuthKey_Box />
-            </Provider>
-            <Provider id="Google_Cloud_API">
+            </Provider>}
+            {shown("Google_Cloud_API") && <Provider id="Google_Cloud_API">
                 <GoogleCloudAuthKey_Box />
-            </Provider>
-            <Provider id="Papago_API">
+            </Provider>}
+            {shown("Papago_API") && <Provider id="Papago_API">
                 <PapagoClientID_Box />
                 <PapagoAuthKey_Box />
-            </Provider>
-            <Provider id="Plamo_API">
+            </Provider>}
+            {shown("Plamo_API") && <Provider id="Plamo_API">
                 <PlamoAuthKey_Box />
                 <PlamoModelContainer />
-            </Provider>
-            <Provider id="Gemini_API">
+            </Provider>}
+            {shown("Gemini_API") && <Provider id="Gemini_API">
                 <GeminiAuthKey_Box />
                 <GeminiModelContainer />
-            </Provider>
-            <Provider id="OpenAI_API">
+            </Provider>}
+            {shown("OpenAI_API") && <Provider id="OpenAI_API">
                 <OpenAIAuthKey_Box />
                 <OpenAIModelContainer />
-            </Provider>
-            <Provider id="Groq_API">
+            </Provider>}
+            {shown("Groq_API") && <Provider id="Groq_API">
                 <GroqAuthKey_Box />
                 <GroqModelContainer />
-            </Provider>
-            <Provider id="OpenRouter_API">
+            </Provider>}
+            {shown("OpenRouter_API") && <Provider id="OpenRouter_API">
                 <OpenRouterAuthKey_Box />
                 <OpenRouterModelContainer />
-            </Provider>
+            </Provider>}
         </div>
     );
 };
 
-const LocalLLM_Container = () => {
+// `guide`: the link to translating with one's own model, after the servers.
+const LocalLLM_Container = ({ shown = everyProvider, guide = true }: ProviderListProps & { guide?: boolean }) => {
     return (
         <div>
             {/* In the order they are done: where the server is, whether it answers, then its model. */}
-            <Provider id="LMStudio">
+            {shown("LMStudio") && <Provider id="LMStudio">
                 <LMStudioURL_Box />
                 <LMStudioConnectionCheck_Box />
                 <LMStudioModelContainer />
-            </Provider>
-            <Provider id="Ollama">
+            </Provider>}
+            {shown("Ollama") && <Provider id="Ollama">
                 <OllamaURL_Box />
                 <OllamaConnectionCheck_Box />
                 <OllamaModelContainer />
-            </Provider>
-            <Provider id="OpenAI_Compatible">
+            </Provider>}
+            {shown("OpenAI_Compatible") && <Provider id="OpenAI_Compatible">
                 <OpenAICompatibleCredentials />
                 <OpenAICompatibleModelContainer />
-            </Provider>
+            </Provider>}
             {/* A model you load into one of these servers yourself is how to translate with your own model. */}
-            <CustomModelLink section="translation" />
+            {guide && <CustomModelLink section="translation" />}
         </div>
     );
 };
@@ -428,17 +474,15 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
 
     const review = (id: string) => setDownloadReview(id);
 
-    const confirmLicense = () => {
-        // Called from the dialog, which is drawn only while a confirmation waits.
-        if (!confirming) return;
-        const { weight } = confirming;
+    // Called from the dialog, which is drawn only while a confirmation waits, with its weight.
+    const confirmLicense = (weight: WeightTypeStatus) => {
         license_confirmed_weights.add(weight.id);
         setConfirming(null);
         select(weight.id);
     };
 
     const dialogs = <>
-        {downloadReview && <LegacyModelDownloadDialog weightType={downloadReview}
+        {downloadReview && <TranslationModelReviewDialog weightType={downloadReview}
             computeDevice={currentSelectedTranslationComputeDevice?.data}
             onCancel={() => setDownloadReview(null)} />}
         {confirming && (
@@ -447,7 +491,7 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
                 weight={confirming.weight}
                 action={confirming.action}
                 onCancel={() => setConfirming(null)}
-                onConfirm={confirmLicense}
+                onConfirm={() => confirmLicense(confirming.weight)}
             />
         )}
     </>;

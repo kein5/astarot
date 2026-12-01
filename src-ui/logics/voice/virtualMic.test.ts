@@ -22,6 +22,9 @@ test("only a well-formed status is used", () => {
     const fallback = shapes.normalizeVirtualMicStatus(status({ cables: [unchecked<VirtualMicCable>({ playback: "p", recording: "r" })] }));
     assert.ok(fallback);
     assert.equal(fallback.cables[0].recording_label, "r");
+    // The core's error and the saved TTS output are kept as it sent them.
+    const named = shapes.normalizeVirtualMicStatus(status({ cables: [], error: "audio_devices_unavailable", tts_output: CABLE.playback }));
+    assert.deepEqual([named?.error, named?.tts_output], ["audio_devices_unavailable", CABLE.playback]);
 });
 
 test("levels are kept between 0 and 1, and results need their flags", () => {
@@ -44,6 +47,11 @@ test("the cable TTS already plays into is checked first, under any host", () => 
     assert.equal(shapes.preferredCable(status({ cables: [] })), null);
     assert.equal(shapes.deviceName(CABLE.playback), "CABLE Input (VB-Audio Virtual Cable)");
     assert.equal(shapes.deviceName("plain"), "plain");
+    // Said to be a cable, but named as none of the cables found: the first one.
+    assert.equal(shapes.preferredCable(status({ cables: [other, CABLE], tts_output: id("CABLE In 16ch (VB-Audio Virtual Cable)"),
+        tts_output_is_cable: true })), other);
+    // Text that reads as JSON but is not a host and a name is the name itself.
+    for (const text of ['["MME"]', '["MME", 3]', '"CABLE Input"', "42"]) assert.equal(shapes.deviceName(text), text);
 });
 
 // #1262: an output saved under MME by an earlier version is cut at 31 characters. The core says it
@@ -76,10 +84,11 @@ test("two outputs are one device when their names are the same, or one is cut at
     assert.ok(!shapes.sameOutput(wide, "😀".repeat(16)), "16 emoji are 32 UTF-16 units but 16 characters");
 });
 
-async function hook(context: TestContext, sent: [string, unknown][] = []) {
+// answer: what a request answers (sent, unless a test says it could not be).
+async function hook(context: TestContext, sent: [string, unknown][] = [], answer: unknown = true) {
     const runtime = hooks();
     const { useVirtualMic } = await loadModule<typeof import("./useVirtualMic.ts")>(new URL("./useVirtualMic.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer; } },
         "./virtualMic.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());
@@ -116,6 +125,34 @@ test("a refused check shows its code, and a stopped backend ends a check under w
     await use().startCheck(CABLE.playback);
     use().backendStopped();
     assert.deepEqual([use().check.phase, use().check.error], ["failed", "backend_unavailable"]);
+});
+
+test("an outcome or a level of another shape, or an outcome with no check under way, does not end a check as heard", async context => {
+    const use = await hook(context);
+    use().updateResult({ heard: true, stopped: false, peak_dbfs: -12 });
+    assert.equal(use().check.phase, "idle", "no check under way");
+    await use().startCheck(CABLE.playback);
+    // On purpose: a level and an outcome of the wrong shape.
+    use().updateLevel(unchecked<Parameters<ReturnType<typeof use>["updateLevel"]>[0]>({ level: 0.6 }));
+    assert.deepEqual([use().check.phase, use().check.level], ["running", 0]);
+    use().updateResult(unchecked<Parameters<ReturnType<typeof use>["updateResult"]>[0]>({ heard: "yes" }));
+    assert.deepEqual([use().check.phase, use().check.error, use().check.result], ["failed", "invalid", null]);
+    // A refusal without a code of its own gets the general one.
+    for (const code of [500, "", null]) {
+        use().resetCheck();
+        await use().startCheck(CABLE.playback);
+        use().failCheck(code);
+        assert.deepEqual([use().check.phase, use().check.error], ["failed", "failed"], String(code));
+    }
+});
+
+test("a check that cannot be sent fails at once, and the status is asked for when the guide wants it", async context => {
+    const sent: [string, unknown][] = [];
+    const use = await hook(context, sent, false);
+    assert.equal(await use().startCheck(CABLE.playback), false);
+    assert.deepEqual([use().check.phase, use().check.error], ["failed", "backend_unavailable"]);
+    await use().refreshStatus();
+    assert.deepEqual(sent.map(([endpoint]) => endpoint), ["/run/virtual_mic_test", "/get/data/virtual_mic_status"]);
 });
 
 // #943: the guide opens only when asked; the notice the engine keeps opens nothing and is not changed.

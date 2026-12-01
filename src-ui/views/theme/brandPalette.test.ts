@@ -136,7 +136,7 @@ test("every Lilac fill carries Dark Plum text at 4.5:1, and the deep violets car
     assert.match(read("../app/_index_css/root.css"), /::selection \{ color: var\(--dark_100_color\); background: var\(--primary_800_color\); \}/);
     // A setting's switch that is on (K-02) has its thumb on the same Lilac track, so the thumb is
     // Dark Plum too, as a checked box's check was (shadcn/ui's primary-foreground).
-    const kitSwitch = read("../kit/Switch.css.ts");
+    const kitSwitch = read("../../../packages/segal/src/Switch.css.ts");
     assert.match(kitSwitch, /"&\[data-state='checked'\]": \{ background: vars\.primary_600_color, borderColor: vars\.primary_600_color \}/);
     assert.match(kitSwitch, /"&\[data-state='checked'\]": \{ transform: "translateX\(2\.2rem\)", background: vars\.vox_on_primary \}/);
 });
@@ -155,21 +155,23 @@ test("a field's border reaches 3.5:1 on the surface and 3:1 on every ground, and
 
 test("fields and outlined controls draw their edge with the field border", () => {
     const views = "../";
+    const segal = "../../../packages/segal/src/";
+    for (const path of [segal + "Field.css.ts", segal + "Switch.css.ts"]) assert.match(read(path), /vox_field_border/, path);
     for (const path of [
-        "kit/Field.css.ts", "kit/Switch.css.ts",
         "app/config_page/setting_section/setting_box/_components/_atoms/_entry/_Entry.css.ts",
         "app/config_page/search_bar/SearchBar.css.ts",
         "app/config_page/setting_section/setting_box/_components/file_drop_zone/FileDropZone.css.ts",
         "app/config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts",
     ]) assert.match(read(views + path), /vox_field_border/, path);
     // The outline buttons have no fill, so the border is their only edge.
-    const buttons = read(views + "kit/Button.css.ts");
+    const buttons = read(segal + "Button.css.ts");
     for (const tone of ["quiet", "danger"]) {
         assert.match(buttons.slice(buttons.indexOf(`${tone}: {`)), /^[^}]*borderColor: vars\.vox_field_border/, tone);
     }
-    // The settings forms' quiet buttons. Only the rule's own declarations count, not a state's.
+    // The settings forms have no quiet button of their own: the catalogs' audition stop, their last
+    // one, is the kit's quiet Button, held above (#1636 ★2).
     const forms = read(views + "app/config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts");
-    assert.match(forms, /inForm\(`button\.\$\{quiet\}`\), \{[^{}]*borderColor: vars\.vox_field_border/, "the forms' quiet buttons");
+    assert.doesNotMatch(forms, /button\.\$\{quiet\}/, "no quiet class of the forms' own");
     // Quit beside Retry when the app fails to start. (The update check beside Install is the kit's
     // quiet Button, held above.)
     for (const [path, rule] of [

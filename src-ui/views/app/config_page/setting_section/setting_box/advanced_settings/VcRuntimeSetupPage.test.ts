@@ -40,7 +40,7 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => options.hints ?? false },
         // The kit's parts by the elements they draw; the review is the kit's Dialog (D-23).
-        "../../../../../kit/index.ts": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
+        "astarot-segal": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
             DialogTitle: "dialog-title", DialogFooter: "dialog-footer" },
     });
     let props: Record<string, unknown> = { engine: "rvc" };
@@ -62,6 +62,8 @@ const textOf = (value: unknown): string => {
     if (typeof value === "string" || typeof value === "number") return String(value);
     if (Array.isArray(value)) return value.map(textOf).join("");
     const node = treeNode(value);
+    // A path shown as text (PathText, #1535) shows its path.
+    if (node?.type === "path-text") return String(node.props.path);
     return node ? textOf(node.props.children) : "";
 };
 const lines = (tree: unknown) => nodesIn(tree).filter(node => node.type === "p").map(node => [node.props.role, textOf(node)]);
@@ -208,8 +210,8 @@ test("an installed runtime says where it is and offers to use it in the form unl
     const used: string[] = [];
     const r = await runtimeSetup(context, { state: { observation_id: "1", jobs: {}, installed: { rvc: "C:/state/rvc" } } });
     let tree = r.draw({ onUse: (path: string) => { used.push(path); }, current: "D:/old" });
-    const where = findIn(tree, node => node.type === "code");
-    assert.deepEqual([textOf(where), where.props.style], ["C:/state/rvc", { overflowWrap: "anywhere" }]);
+    // Shown as a path, which breaks only after a separator (#1535).
+    assert.equal(findIn(tree, node => node.type === "path-text").props.path, "C:/state/rvc");
     assert.deepEqual(buttons(tree), [["vc_runtime.use", undefined, undefined]]);
     buttonNamed(tree, "vc_runtime.use").props.onClick();
     assert.deepEqual(used, ["C:/state/rvc"]);
@@ -234,7 +236,7 @@ test("the review says what will be fetched and from where, and starts only once 
         "vc_runtime.no_start_rvc_gpu", "model_downloads.license_links:  https://example.com/license  https://example.com/notice ", "model_downloads.destination: C:/state/vc_runtimes/rvc"]);
     assert.deepEqual(nodesIn(dialog).filter(node => node.type === "a").map(link => [link.props.href, link.props.target, link.props.rel, link.props.style]),
         entry.licenses.map(url => [url, "_blank", "noreferrer", { overflowWrap: "anywhere" }]));
-    assert.deepEqual(nodesIn(dialog).filter(node => node.type === "code").map(code => [textOf(code), code.props.style]), [[entry.destination, { overflowWrap: "anywhere" }]]);
+    assert.deepEqual(nodesIn(dialog).filter(node => node.type === "path-text").map(path => path.props.path), [entry.destination]);
     const start = () => buttonNamed(findIn(r.draw(), node => node.type === "dialog"), "vc_runtime.start");
     // Back and Start in the kit's footer, both plain as before; the consent stays a native checkbox (D-16).
     assert.deepEqual(buttons(findIn(dialog, node => node.type === "dialog-footer")),

@@ -7,7 +7,7 @@
 // only then written into the settings ("apply"), which keeps the previous working settings when
 // a step fails (#517). Nothing here downloads without the consent given in the dialog.
 
-import type { CatalogEntry } from "../voice/modelCatalog";
+import type { CatalogEntry, ModelKinds } from "../voice/modelCatalog";
 import { isSwitchShown, pickedPresets } from "../configs/usagePresets.ts";
 
 export type SetupEntry = CatalogEntry & {
@@ -19,7 +19,7 @@ export type SetupEntry = CatalogEntry & {
     restrictions?: unknown;
 };
 
-export type SetupCatalog = { catalog_version?: string; models?: readonly SetupEntry[] } | null | undefined;
+export type SetupCatalog = { catalog_version?: string; models?: readonly SetupEntry[]; kinds?: ModelKinds } | null | undefined;
 
 export type AsrPaths = { model?: unknown; vad_model?: unknown; listening_model?: unknown } | null | undefined;
 
@@ -63,15 +63,17 @@ export const recommendedAsr = (catalog: SetupCatalog, language: unknown): SetupE
 
 export const vadEntry = (catalog: SetupCatalog): SetupEntry | null => (catalog?.models ?? []).find(entry => entry.target === "vad") ?? null;
 
-// Whether a recognition model tells the language it hears (the catalog's flag, #1242).
-export const detectsLanguage = (entry: SetupEntry | null | undefined): boolean => entry?.speech?.detects === true;
+// A recognition model that tells the language it hears (the catalog's flag, #1242): a speech.cpp
+// row, with the languages it takes.
+export type DetectingEntry = SetupEntry & { speech: NonNullable<SetupEntry["speech"]> };
+export const detectsLanguage = (entry: SetupEntry | null | undefined): entry is DetectingEntry => entry?.speech?.detects === true;
 
 // The recognizer offered where a model has to tell the language (#1242): of those that tell it, the
 // one speech.cpp recommends for the most languages, the file it fetches first.
-export const detectingRecognizer = (catalog: SetupCatalog): SetupEntry | null => {
+export const detectingRecognizer = (catalog: SetupCatalog): DetectingEntry | null => {
     const reach = (entry: SetupEntry) => entry.profile?.recommended_for?.length ?? 0;
-    const rows = (catalog?.models ?? []).filter(entry => entry.target === "asr" && detectsLanguage(entry) && entry.speech?.default !== false && reach(entry) > 0);
-    return rows.reduce<SetupEntry | null>((best, entry) => !best || reach(entry) > reach(best) ? entry : best, null);
+    const rows = (catalog?.models ?? []).filter(detectsLanguage).filter(entry => entry.target === "asr" && entry.speech.default !== false && reach(entry) > 0);
+    return rows.reduce<DetectingEntry | null>((best, entry) => !best || reach(entry) > reach(best) ? entry : best, null);
 };
 
 // Listening's model when the one for one's own voice cannot tell the language (decided on
@@ -140,9 +142,11 @@ export const planModels = (plan: SetupStep[] | null | undefined): SetupEntry[] =
 export const onPcModels = (plan: SetupStep[] | null | undefined): SetupEntry[] =>
     (plan ?? []).flatMap(step => step.kind === "model" && step.onPc ? [step.entry] : []);
 export const planBytes = (plan: SetupStep[] | null | undefined): number =>
-    planModels(plan).reduce((total, entry) => total + (Number.isFinite(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    planModels(plan).reduce((total, entry) => total + entry.total_bytes, 0);
 
-export type DownloadJob = { job_id?: string; phase?: string; error_code?: string | null; received_bytes?: number; total_bytes?: number };
+// A download as the state shows it (ModelDownloadJob in voice/useModelDownloads.ts): the core gives
+// every job its phase.
+export type DownloadJob = { job_id?: string; phase: string; error_code?: string | null; received_bytes?: number; total_bytes?: number };
 
 export type RunView = {
     engine: unknown;
@@ -195,14 +199,14 @@ export const nextAction = (plan: SetupStep[], view: RunView): NextAction => {
     const asked = Object.hasOwn(view.started, entry.id);
     // The job this run started: a new job id since the start was asked for.
     const ours = asked && !!job?.job_id && job.job_id !== view.started[entry.id];
-    if (job && ACTIVE.includes(job.phase ?? "")) return { kind: "wait" };
+    if (job && ACTIVE.includes(job.phase)) return { kind: "wait" };
     if (job?.phase === "ready" && job.job_id) {
         return view.applied.includes(job.job_id) ? { kind: "wait" }
             : { kind: "apply", entry, jobId: job.job_id, expected: { model: savedPath(step.target, view.paths) },
                 ...(step.target === "listening" && { source: "speaker" as const }) };
     }
-    if (ours && ["failed", "cancelled"].includes(job?.phase ?? "")) {
-        return { kind: "failed", step: index, code: job?.error_code || (job?.phase === "cancelled" ? "cancelled" : "download_failed") };
+    if (ours && ["failed", "cancelled"].includes(job.phase)) {
+        return { kind: "failed", step: index, code: job.error_code || (job.phase === "cancelled" ? "cancelled" : "download_failed") };
     }
     // Asked and not answered yet, or applied and waiting for the saved path to come back.
     if (asked) return { kind: "wait" };

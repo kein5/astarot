@@ -540,6 +540,96 @@ pub fn llamacpp_runtime(target: Target) -> Runtime {
     }
 }
 
+/// The runtime of in-app VOICEVOX (ADR-019): the C API of VOICEVOX CORE, the ONNX Runtime built
+/// for VOICEVOX and the Open JTalk system dictionary, all flat in `lib/` with their license texts
+/// (`astarot_voicevox::files`). The voice models are downloads of the model catalog.
+pub const VOICEVOX: &str = "voicevox";
+/// The release of `VOICEVOX/voicevox_core` whose C API is pinned below (published 2026-10-22).
+pub const VOICEVOX_CORE_TAG: &str = "0.17.1";
+/// The stable `voicevox_onnxruntime` (published 2025-03-29); 1.23.2 is still a prerelease.
+pub const VOICEVOX_ORT_VERSION: &str = "1.17.3";
+
+/// The pinned files of the VOICEVOX runtime for a platform. Windows takes the DirectML build of
+/// VOICEVOX's ONNX Runtime, which also runs on the CPU, and the `DirectML.dll` of the operating
+/// system (ADR-019, the decision note); nothing of DirectML is downloaded. Linux takes the CPU
+/// build: its GPU build needs CUDA, which ADR-019 keeps out. The SHA-256 of the C API are the
+/// ones its GitHub release publishes; the ONNX Runtime archives and the dictionary publish none,
+/// and theirs are the values of the downloads of 2026-11-24, 2026-11-29 and 2026-11-30.
+pub fn voicevox_runtime(target: Target) -> Runtime {
+    use astarot_voicevox::files;
+    let windows = target == Target::Windows;
+    let core = |platform: &str, size: u64, sha256: &str| {
+        let folder = format!("voicevox_core-{platform}-{VOICEVOX_CORE_TAG}");
+        Library {
+            url: format!("https://github.com/VOICEVOX/voicevox_core/releases/download/{VOICEVOX_CORE_TAG}/{folder}.zip"),
+            size,
+            sha256: sha256.into(),
+            members: vec![(format!("{folder}/lib/{}", files::core_library_on(windows)), files::core_library_on(windows).into()), (format!("{folder}/LICENSE"), files::LICENSES[0].into())],
+        }
+    };
+    let onnxruntime = |build: &str, size: u64, sha256: &str| {
+        let folder = format!("voicevox_onnxruntime-{build}-{VOICEVOX_ORT_VERSION}");
+        Library {
+            url: format!("https://github.com/VOICEVOX/onnxruntime-builder/releases/download/voicevox_onnxruntime-{VOICEVOX_ORT_VERSION}/{folder}.tgz"),
+            size,
+            sha256: sha256.into(),
+            members: vec![
+                (format!("{folder}/lib/{}", files::onnxruntime_library_on(windows)), files::onnxruntime_library_on(windows).into()),
+                (format!("{folder}/TERMS.txt"), files::LICENSES[1].into()),
+                (format!("{folder}/third-party-notices.html"), files::LICENSES[2].into()),
+            ],
+        }
+    };
+    let dictionary_folder = "open_jtalk_dic_utf_8-1.11";
+    let mut dictionary: Vec<(String, String)> = files::DICTIONARY.iter().map(|name| (format!("{dictionary_folder}/{name}"), (*name).to_owned())).collect();
+    dictionary.push((format!("{dictionary_folder}/COPYING"), files::LICENSES[3].into()));
+    let dictionary = Library {
+        url: format!("https://github.com/r9y9/open_jtalk/releases/download/v1.11.1/{dictionary_folder}.tar.gz"),
+        size: 23646843,
+        sha256: "fe6ba0e43542cef98339abdffd903e062008ea170b04e7e2a35da805902f382a".into(),
+        members: dictionary,
+    };
+    let libraries = match target {
+        Target::Windows => vec![
+            core("windows-x64", 1462186, "7e6a4f6d39c0a083e694a9191289df3b09725abfa676027228a72c01a2ae565b"),
+            onnxruntime("win-x64-dml", 5572249, "14a7a11aaaae9f7b1cb870743dd5ba053648cc02505c06091c6591b6c7520d44"),
+            dictionary,
+        ],
+        Target::Linux => vec![
+            core("linux-x64", 1457717, "844b49ce48040ecd85c8b2baaf75f77855277a0f92f6e87ea7ec45c820943323"),
+            onnxruntime("linux-x64", 6765720, "72b5287fdd48dc833a9929f6e9e3826e793b54ce1202181be93f63823a222f58"),
+            dictionary,
+        ],
+    };
+    Runtime {
+        id: VOICEVOX,
+        name: "VOICEVOX CORE",
+        download_bytes: libraries.iter().map(|l| l.size).sum(),
+        assets: Vec::new(),
+        license: "MIT, VOICEVOX ONNX Runtime 利用規約, BSD-3-Clause",
+        licenses: vec![
+            format!("https://github.com/VOICEVOX/voicevox_core/blob/{VOICEVOX_CORE_TAG}/LICENSE"),
+            format!("https://github.com/VOICEVOX/onnxruntime-builder/releases/tag/voicevox_onnxruntime-{VOICEVOX_ORT_VERSION}"),
+            "https://github.com/r9y9/open_jtalk/blob/v1.11.1/src/mecab-naist-jdic/COPYING".into(),
+            "https://voicevox.hiroshiba.jp/term/".into(),
+        ],
+        notice: "voicevox",
+        // The files taken (about 126 MB, most of it the dictionary) and the largest archive
+        // while it is unpacked, rounded up.
+        disk_bytes: 200_000_000,
+        libraries,
+        device: if target == Target::Windows { "directml" } else { "cpu" },
+    }
+}
+
+/// The folder of the VOICEVOX runtime under `root` (`<state>/vc_runtimes`) when its setup is
+/// complete.
+pub fn voicevox_runtime_folder(root: &Path, target: Target) -> Option<PathBuf> {
+    let runtime = voicevox_runtime(target);
+    let folder = root.join(runtime.id);
+    set_up(&folder, std::slice::from_ref(&runtime)).then_some(folder)
+}
+
 /// The llama.cpp server's executable when its setup under `root` (`<state>/vc_runtimes`) is
 /// complete.
 pub fn llama_server(root: &Path, target: Target) -> Option<PathBuf> {
@@ -706,6 +796,10 @@ pub struct SetupOptions {
     pub gpu_check: Arc<dyn Fn() -> bool + Send + Sync>,
     /// The bundled worker that probes a runtime after its files are in place.
     pub worker: PathBuf,
+    /// The bundled VOICEVOX worker (ADR-019), which checks the VOICEVOX runtime. Without it (a
+    /// package that leaves in-app VOICEVOX out, such as the Microsoft Store version) the VOICEVOX
+    /// runtime is not offered.
+    pub voicevox_worker: Option<PathBuf>,
     pub free_space: Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>,
     /// What is offered in place of the pinned runtime (tests).
     pub entries: Option<Vec<Runtime>>,
@@ -832,7 +926,7 @@ impl RuntimeSetup {
                 })
             })
             .collect();
-        json!({ "runtimes": rows })
+        json!({ "runtimes": rows, "roles": { "onnx_cuda": ONNX_CUDA, "onnx_directml": ONNX_DIRECTML, "translation_llm": LLAMACPP_VULKAN } })
     }
 
     pub fn state(&self) -> Value {
@@ -943,6 +1037,9 @@ impl Shared {
                     let mut entries = vec![rvc_runtime(target, gpu)];
                     entries.extend(onnx_runtimes(target, gpu));
                     entries.push(llamacpp_runtime(target));
+                    if self.options.voicevox_worker.is_some() {
+                        entries.push(voicevox_runtime(target));
+                    }
                     entries
                 })
                 .unwrap_or_default(),
@@ -1186,6 +1283,9 @@ impl Shared {
         if is_llamacpp(runtime) {
             return self.verifying_llamacpp(runtime, cancel);
         }
+        if runtime.id == VOICEVOX {
+            return self.verifying_voicevox(runtime, cancel);
+        }
         let device = if runtime.device == "cpu" { "cpu" } else { "auto" };
         let mut command = Command::new(&self.options.worker);
         command.arg("--runtime").arg(self.folder(runtime)).arg("--probe").arg("--device").arg(device);
@@ -1202,6 +1302,28 @@ impl Shared {
                 };
                 self.update(runtime.id, |job| {
                     job.insert("warning_code".into(), json!(warning.as_str()));
+                });
+                Ok(())
+            }
+            _ => Err(StepError::Failed),
+        }
+    }
+
+    /// The VOICEVOX worker loads the C API, ONNX Runtime and the dictionary and starts a
+    /// synthesizer (`--check`): on the GPU route on Windows, on the CPU on Linux. No voice model is
+    /// read. When the GPU route cannot start but the CPU can, the runtime is usable on the CPU
+    /// route: exit 3, and a warning.
+    fn verifying_voicevox(&self, runtime: &Runtime, cancel: &AtomicBool) -> Result<(), StepError> {
+        let worker = self.options.voicevox_worker.as_ref().ok_or(StepError::Failed)?;
+        let device = if runtime.device == "directml" { "gpu" } else { "cpu" };
+        let mut command = Command::new(worker);
+        command.arg("--check").arg("--runtime").arg(self.folder(runtime)).arg("--device").arg(device);
+        let output = self.verify_run(command, Keep::Nothing, cancel, VERIFY_TIMEOUT)?;
+        match output.status.code() {
+            Some(0) => Ok(()),
+            Some(3) if device == "gpu" => {
+                self.update(runtime.id, |job| {
+                    job.insert("warning_code".into(), json!("voicevox_gpu_unusable"));
                 });
                 Ok(())
             }
@@ -1676,6 +1798,7 @@ mod tests {
             transport: Arc::new(transport),
             gpu_check: Arc::new(move || gpu),
             worker: PathBuf::new(),
+            voicevox_worker: None,
             free_space: Arc::new(|_| None),
             entries: Some(vec![runtime.clone()]),
             loaded: Arc::new(Vec::new),
@@ -1734,6 +1857,7 @@ mod tests {
             transport: Arc::new(transport),
             gpu_check: Arc::new(move || cuda),
             worker: worker.clone().unwrap_or_default(),
+            voicevox_worker: None,
             free_space: Arc::new(|_| None),
             entries: Some(vec![runtime.clone()]),
             loaded: Arc::new(Vec::new),
@@ -1788,6 +1912,7 @@ mod tests {
             transport,
             gpu_check: Arc::new(|| false),
             worker: dir.path().join("no-worker"),
+            voicevox_worker: None,
             free_space: Arc::new(|_| None),
             entries: Some(vec![llamacpp_runtime(target)]),
             loaded: Arc::new(Vec::new),
@@ -1848,17 +1973,22 @@ mod tests {
     }
 
     fn setup_in(root: &Path, target: Target, gpu: bool) -> RuntimeSetup {
+        RuntimeSetup::new(options_in(root, target, gpu))
+    }
+
+    fn options_in(root: &Path, target: Target, gpu: bool) -> SetupOptions {
         let offline = |_: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> { Err(astarot_ops::downloads::Error::Other("offline".into())) };
-        RuntimeSetup::new(SetupOptions {
+        SetupOptions {
             root: root.to_owned(),
             target: Some(target),
             transport: Arc::new(offline),
             gpu_check: Arc::new(move || gpu),
             worker: root.join("no-worker"),
+            voicevox_worker: None,
             free_space: Arc::new(|_| None),
             entries: None,
             loaded: Arc::new(Vec::new),
-        })
+        }
     }
 
     /// What a finished setup of `runtime` leaves in `<root>/<id>`.
@@ -1892,6 +2022,7 @@ mod tests {
         let catalog = setup_in(dir.path(), Target::Windows, true).catalog();
         let offered: Vec<&str> = catalog["runtimes"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
         assert_eq!(offered, ["rvc", ONNX_CUDA, ONNX_DIRECTML, LLAMACPP_VULKAN]);
+        assert_eq!(catalog["roles"], json!({ "onnx_cuda": offered[1], "onnx_directml": offered[2], "translation_llm": offered[3] }));
         assert_eq!(catalog["runtimes"][2]["device"], "directml");
         let catalog = setup_in(dir.path(), Target::Linux, false).catalog();
         let offered: Vec<&str> = catalog["runtimes"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
@@ -1927,6 +2058,93 @@ mod tests {
         assert!(linux.libraries[0].members.iter().all(|(member, _)| member.starts_with("llama-b12125/")));
         assert!(linux.libraries[0].members.contains(&("llama-b12125/libllama.so.0.9.0".into(), "libllama.so.0".into())));
         assert_ne!(version_of(&llamacpp_runtime(Target::Windows)), version_of(&linux));
+    }
+
+    #[test]
+    fn voicevox_comes_pinned_from_its_github_releases() {
+        for target in [Target::Windows, Target::Linux] {
+            let runtime = voicevox_runtime(target);
+            assert_eq!((runtime.id, runtime.assets.len()), (VOICEVOX, 0), "the voice models are downloads of the catalog");
+            assert_eq!(runtime.libraries.len(), 3, "the C API, ONNX Runtime and the dictionary");
+            for library in &runtime.libraries {
+                assert!(astarot_ops::downloads::transport::validate_url(&library.url, &SOURCE_HOSTS).is_ok(), "{}", library.url);
+                assert!(library.url.starts_with("https://github.com/VOICEVOX/") || library.url.starts_with("https://github.com/r9y9/open_jtalk/"), "{}", library.url);
+                assert_eq!(library.sha256.len(), 64);
+            }
+            assert_eq!(runtime.download_bytes, runtime.libraries.iter().map(|l| l.size).sum::<u64>());
+            let files = names(&runtime);
+            let unique: HashSet<&String> = files.iter().collect();
+            assert_eq!(unique.len(), files.len(), "flat in lib/, each name once");
+            assert!(!files.iter().any(|name| name.eq_ignore_ascii_case("DirectML.dll")), "the system's DirectML.dll is used");
+            for name in astarot_voicevox::files::DICTIONARY.iter().chain(&astarot_voicevox::files::LICENSES) {
+                assert!(files.contains(&(*name).to_owned()), "{name}");
+            }
+        }
+        let windows = voicevox_runtime(Target::Windows);
+        assert_eq!(windows.device, "directml");
+        assert!(windows.libraries[1].url.ends_with("/voicevox_onnxruntime-win-x64-dml-1.17.3.tgz"), "the DirectML build, which also runs on the CPU");
+        assert!(names(&windows).contains(&"voicevox_core.dll".to_owned()) && names(&windows).contains(&"voicevox_onnxruntime.dll".to_owned()));
+        let linux = voicevox_runtime(Target::Linux);
+        assert_eq!(linux.device, "cpu", "Linux has no GPU route: its GPU build needs CUDA");
+        assert!(names(&linux).contains(&"libvoicevox_onnxruntime.so.1.17.3".to_owned()), "the file behind the archive's link, under its own name");
+        assert_ne!(version_of(&windows), version_of(&linux));
+    }
+
+    #[test]
+    fn voicevox_is_offered_only_with_its_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let offered = |setup: &RuntimeSetup| setup.catalog()["runtimes"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert!(!offered(&setup_in(dir.path(), Target::Linux, false)).contains(&VOICEVOX.to_owned()), "a package without the worker (the Store version)");
+        let with_worker = RuntimeSetup::new(SetupOptions { voicevox_worker: Some(dir.path().join("astarot-voicevox-worker")), ..options_in(dir.path(), Target::Linux, false) });
+        assert_eq!(offered(&with_worker).last().map(String::as_str), Some(VOICEVOX));
+        // Set up, the worker finds the files it loads.
+        let target = Target::current().unwrap_or(Target::Linux);
+        assert_eq!(voicevox_runtime_folder(dir.path(), target), None);
+        place(dir.path(), &voicevox_runtime(target));
+        let folder = voicevox_runtime_folder(dir.path(), target).unwrap();
+        if Target::current().is_some() {
+            assert!(astarot_voicevox::files::runtime_complete(&folder));
+        }
+    }
+
+    /// The VOICEVOX runtime set up for real: its archives fetched from their GitHub releases (or,
+    /// with `ASTAROT_TEST_VOICEVOX_DOWNLOADS`, read from that folder by file name), checked against
+    /// their pins, unpacked and checked by the worker that `ASTAROT_TEST_VOICEVOX_WORKER` names
+    /// (`--check`). About 31 MB.
+    ///
+    ///     cargo test --manifest-path native/voice-conversion/Cargo.toml --lib -- --ignored voicevox_sets_up
+    #[test]
+    #[ignore = "fetches the pinned VOICEVOX archives and runs the VOICEVOX worker"]
+    fn voicevox_sets_up_from_its_releases() {
+        let target = Target::current().expect("Windows or Linux on x86-64");
+        let worker = PathBuf::from(std::env::var_os("ASTAROT_TEST_VOICEVOX_WORKER").expect("set ASTAROT_TEST_VOICEVOX_WORKER to the built worker"));
+        let dir = tempfile::tempdir().unwrap();
+        let transport: Arc<dyn Transport> = match std::env::var_os("ASTAROT_TEST_VOICEVOX_DOWNLOADS") {
+            Some(folder) => {
+                let folder = PathBuf::from(folder);
+                Arc::new(move |url: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> {
+                    let name = url.rsplit('/').next().unwrap_or_default();
+                    let data = fs::read(folder.join(name)).map_err(astarot_ops::downloads::Error::Io)?;
+                    Ok(Box::new(std::io::Cursor::new(data)))
+                })
+            }
+            None => Arc::new(astarot_ops::downloads::transport::Public { timeout: astarot_ops::downloads::transport::TIMEOUT, hosts: SOURCE_HOSTS.iter().map(|h| h.to_string()).collect() }),
+        };
+        let runtime = voicevox_runtime(target);
+        let setup = RuntimeSetup::new(SetupOptions { transport, voicevox_worker: Some(worker), entries: Some(vec![runtime.clone()]), ..options_in(dir.path(), target, false) });
+        setup.start(&json!({ "id": runtime.id, "consent": true, "version": version_of(&runtime) })).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(600);
+        let job = loop {
+            let job = setup.state()["jobs"][runtime.id].clone();
+            if !ACTIVE.contains(&job["phase"].as_str().unwrap_or("")) || std::time::Instant::now() > deadline {
+                break job;
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(job["phase"], "ready", "{job}");
+        eprintln!("voicevox: warning {}", job["warning_code"]);
+        assert!(voicevox_runtime_folder(dir.path(), target).is_some_and(|folder| astarot_voicevox::files::runtime_complete(&folder)));
+        assert!(setup.close(Duration::from_secs(5)));
     }
 
     #[test]

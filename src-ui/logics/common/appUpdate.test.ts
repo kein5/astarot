@@ -4,13 +4,16 @@ import { createAppUpdate, downloadPercent, INITIAL_APP_UPDATE } from "./appUpdat
 import type { AppUpdateInstallProgress, AppUpdateMode, AppUpdateState } from "./appUpdate.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
-const setup = (answers: Record<string, unknown>, mode: AppUpdateMode = "install") => {
+const setup = (answers: Record<string, unknown>, mode: AppUpdateMode = "install", { recordLog = false } = {}) => {
     let state: AppUpdateState = { ...INITIAL_APP_UPDATE };
     const calls: string[] = [];
+    const logged: [string, unknown][] = [];
     const channels: ((message: AppUpdateInstallProgress) => void)[] = [];
-    // The test's answer to a command (or its failure).
+    // The test's answer to a command (or its failure); app_update_info answers with the mode unless the test answers it.
     const answerTo = (command: string, args?: Record<string, unknown>): unknown => {
-        if (command === "app_update_info") return { mode, kind: "appimage", channel: "stable", current_version: "0.4.0" };
+        if (command === "app_update_info" && !("app_update_info" in answers)) {
+            return { mode, kind: "appimage", channel: "stable", current_version: "0.4.0" };
+        }
         const answer = answers[command];
         if (typeof answer === "function") return answer(args);
         if (answer instanceof Error || typeof answer === "string") throw answer;
@@ -27,8 +30,9 @@ const setup = (answers: Record<string, unknown>, mode: AppUpdateMode = "install"
         createChannel: (onmessage: (message: AppUpdateInstallProgress) => void) => { channels.push(onmessage); return { onmessage }; },
         get: () => state,
         set: (next: AppUpdateState) => { state = next; },
+        ...(recordLog ? { log: (what: string, detail: unknown) => { logged.push([what, detail]); } } : {}),
     });
-    return { updater, calls, channels, state: () => state };
+    return { updater, calls, channels, logged, state: () => state };
 };
 
 test("a found update is offered with its version and release page", async () => {
@@ -228,4 +232,95 @@ test("a channel set again during a download leaves the download and its offer as
     await s.updater.switchChannel("beta");
     assert.deepEqual([s.state().status, s.state().version], ["downloading", "0.6.1"]);
     assert.deepEqual(asked, ["stable"]);
+});
+
+test("a copy whose kind cannot be read checks nothing, and asks again the next time", async () => {
+    let infoCalls = 0;
+    const s = setup({
+        app_update_info: () => {
+            infoCalls += 1;
+            if (infoCalls === 1) throw new Error("invoke failed");
+            return { mode: "install", kind: "appimage", channel: "stable", current_version: "0.4.0" };
+        },
+        app_update_check: { available: true, version: "0.4.1" },
+    }, "install", { recordLog: true });
+    assert.equal(await s.updater.loadInfo(), null);
+    assert.equal((await s.updater.check()).status, "available");
+    assert.deepEqual(s.calls, ["app_update_info", "app_update_info", "app_update_check"]);
+    assert.deepEqual(s.logged.map(([what]) => what), ["app_update_info failed"]);
+});
+
+test("a check at start that fails keeps the update offered before, without an error", async () => {
+    let calls = 0;
+    const s = setup({ app_update_check: () => {
+        calls += 1;
+        if (calls === 1) return { available: true, version: "0.4.1", release_url: "https://example.invalid/v0.4.1" };
+        throw "update_check_failed";
+    } }, "install", { recordLog: true });
+    await s.updater.check();
+    await s.updater.check({ silent: true });
+    assert.deepEqual([s.state().status, s.state().version, s.state().error], ["available", "0.4.1", null]);
+    assert.deepEqual(s.logged, [["app_update_check failed", "update_check_failed"]]);
+});
+
+test("a download of unknown size shows no percent, and a progress message of another kind changes nothing", async () => {
+    const s = setup({
+        app_update_check: { available: true, version: "0.4.1" },
+        app_update_install: () => {
+            s.channels[0](unchecked<AppUpdateInstallProgress>({ phase: "download", downloaded: 1024 }));
+            assert.deepEqual(s.state().progress, { downloaded: 1024, total: null });
+            assert.equal(downloadPercent(s.state().progress), null);
+            // Test data: a message of a phase this copy does not know (a newer Tauri side).
+            s.channels[0](unchecked<AppUpdateInstallProgress>({ phase: "verify" }));
+            assert.equal(s.state().status, "downloading");
+            return null;
+        },
+    });
+    await s.updater.check();
+    assert.equal(await s.updater.install(), null);
+});
+
+test("in a copy that never checks, a channel set again forgets what was shown and checks nothing", async () => {
+    for (const mode of ["package_manager", "disabled"] as const) {
+        const s = setup({ app_update_check: { available: true, version: "9.9.9" } }, mode);
+        await s.updater.switchChannel("beta");
+        assert.deepEqual(s.calls, ["app_update_info"]);
+        assert.deepEqual([s.state().status, s.state().version, s.state().release_url, s.state().error], ["idle", null, null, null]);
+    }
+});
+
+test("a check of the channel set before that fails says nothing about the channel set now", async () => {
+    let fail: ((reason: unknown) => void) | undefined;
+    let checks = 0;
+    const s = setup({ app_update_check: () => {
+        checks += 1;
+        return checks === 1 ? new Promise((_, reject) => { fail = reject; }) : { available: false };
+    } });
+    const first = s.updater.check({ channel: "stable" });
+    await new Promise(next => setTimeout(next, 0));
+    const switched = s.updater.switchChannel("beta");
+    assert.ok(fail);
+    fail("update_check_failed");
+    await first;
+    assert.equal(s.state().error, null, "the stable check's failure is not shown");
+    await switched;
+    assert.deepEqual([s.state().status, s.state().error], ["up_to_date", null]);
+});
+
+test("a channel set again after the last switch was queued checks only the last channel", async () => {
+    const checks = slowChecks({ stable: { available: false }, beta: { available: true, version: "0.7.0-beta.1" } });
+    const s = setup({ app_update_check: checks.answer });
+    const first = s.updater.check({ channel: "beta" });
+    await new Promise(next => setTimeout(next, 0));
+    // The switch to Stable waits behind the beta check; then the channel is set to Beta again.
+    const toStable = s.updater.switchChannel("stable");
+    await new Promise(next => setTimeout(next, 0));
+    const toBeta = s.updater.switchChannel("beta");
+    await checks.release();
+    await first;
+    await toStable;
+    await checks.release();
+    await toBeta;
+    assert.deepEqual(checks.asked, ["beta", "beta"], "the queued Stable check was passed over");
+    assert.deepEqual([s.state().status, s.state().version], ["available", "0.7.0-beta.1"]);
 });
