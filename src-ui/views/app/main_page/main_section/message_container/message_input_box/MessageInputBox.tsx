@@ -113,7 +113,7 @@ export const MessageInputBox = memo(function MessageInputBox() {
         if (currentSendMessageButtonType.data === "show_and_disable_enter_key") return;
 
         if (e.keyCode === 13 && !e.shiftKey) {
-            onSubmitFunction(e);
+            void onSubmitFunction(e);
         }
 
     };
