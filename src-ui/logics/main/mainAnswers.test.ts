@@ -3,6 +3,7 @@ import { test, vi } from "vitest";
 import { loadBridgeStore, flush } from "../test/bridgeHarness.ts";
 import { loadModule, unchecked } from "../test/hookHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
+import * as utils from "../utils.ts";
 
 // The main page's parts take their own answers (#1326): the receivers their modules register,
 // called as the receive routes call them, with the value and the endpoint.
@@ -27,7 +28,7 @@ test("the window is not put back on top without its handle, and the switch puts 
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     stores.windowContext.appWindow = undefined;
     receiverOf(runtime.store, "/get/data/foreground")?.receive(true, "/get/data/foreground");
@@ -38,4 +39,96 @@ test("the window is not put back on top without its handle, and the switch puts 
     stores.windowContext.appWindow = unchecked({ setAlwaysOnTop: async (on: boolean) => { onTop.push(on); } });
     await runtime.render(subject.useMainFunction).toggleForeground();
     assert.deepEqual([onTop, sent, runtime.store.get(stores.Atom_ForegroundStatus)], [[true], ["/set/enable/foreground"], { state: "ok", data: true }]);
+});
+
+// The VR language window asks for the language settings again when it opens.
+test("a refresh asks again for the five language settings and marks each one as waiting", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: string[] = [];
+    const subject = await loadModule<typeof import("./useLanguageSettings.ts")>(new URL("./useLanguageSettings.ts", import.meta.url), runtime, {
+        "@store": stores, "@ui_configs": { translator_status: [] },
+        "./languageMutations": { canChangeLanguageSettings: () => true, createLanguageRequestId: () => "test" },
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
+    });
+    // The state of each of the five settings, in the order they are asked for.
+    const states = () => [runtime.store.get(stores.Atom_SelectedPresetTabNumber).state, runtime.store.get(stores.Atom_SelectedYourLanguages).state,
+        runtime.store.get(stores.Atom_SelectedTargetLanguages).state, runtime.store.get(stores.Atom_SelectedTranslationEngines).state,
+        runtime.store.get(stores.Atom_TranslationEngines).state];
+    // Every setting answered, on the second preset tab.
+    receiverOf(runtime.store, "/get/data/selected_tab_no")?.receive("2", "/get/data/selected_tab_no");
+    for (const [endpoint, value] of [["/get/data/selected_your_languages", {}], ["/get/data/selected_target_languages", {}],
+        ["/get/data/selected_translation_engines", {}], ["/get/data/selectable_translation_engines", []]] as const) {
+        receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
+    }
+    assert.deepEqual(states(), ["ok", "ok", "ok", "ok", "ok"]);
+    assert.equal(runtime.render(subject.useLanguageSettings).isLanguageSettingsBusy, false);
+    runtime.render(subject.useLanguageSettings).refreshLanguageSettings();
+    assert.deepEqual(sent, ["/get/data/selected_tab_no", "/get/data/selected_your_languages", "/get/data/selected_target_languages",
+        "/get/data/selected_translation_engines", "/get/data/selectable_translation_engines"]);
+    assert.deepEqual(states(), ["pending", "pending", "pending", "pending", "pending"]);
+    assert.equal(runtime.store.get(stores.Atom_SelectedPresetTabNumber).data, "2", "the value shown until the answer stays");
+    assert.equal(runtime.render(subject.useLanguageSettings).isLanguageSettingsBusy, true);
+});
+
+const loadForeground = async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: string[] = [];
+    const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
+    });
+    const onTop: boolean[] = [];
+    const setWindow = (setAlwaysOnTop: (on: boolean) => Promise<void>) => {
+        stores.windowContext.appWindow = unchecked({ setAlwaysOnTop: async (on: boolean) => { onTop.push(on); await setAlwaysOnTop(on); } });
+    };
+    setWindow(async () => {});
+    const status = () => runtime.store.get(stores.Atom_ForegroundStatus);
+    const setStatus = (value: { state: "ok" | "pending"; data: boolean }) => { runtime.store.set(stores.Atom_ForegroundStatus, value); };
+    return { toggle: () => runtime.render(subject.useMainFunction).toggleForeground(), sent, onTop, setWindow, status, setStatus };
+};
+
+test("a press while the window is still being changed does nothing", async () => {
+    const s = await loadForeground();
+    s.setStatus({ state: "pending", data: true });
+    await s.toggle();
+    assert.deepEqual([s.onTop, s.sent, s.status()], [[], [], { state: "pending", data: true }]);
+});
+
+test("the switch takes the window off the top and saves it", async () => {
+    const s = await loadForeground();
+    s.setStatus({ state: "ok", data: true });
+    await s.toggle();
+    assert.deepEqual([s.onTop, s.sent, s.status()], [[false], ["/set/disable/foreground"], { state: "ok", data: false }]);
+});
+
+test("a window that refuses to change keeps the switch as it was, saves nothing and says why", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await loadForeground();
+    const refusal = new Error("refused");
+    s.setWindow(async () => { throw refusal; });
+    s.setStatus({ state: "ok", data: false });
+    await s.toggle();
+    assert.deepEqual([s.onTop, s.sent, s.status()], [[true], [], { state: "ok", data: false }]);
+    assert.deepEqual(errors.mock.calls, [[refusal]]);
+});
+
+test("the composer's share is saved rounded and within 1 to 99, but not without the window's handle or while it is minimized", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: [string, unknown][] = [];
+    const subject = await loadModule<typeof import("./useMessageInputBoxRatio.ts")>(new URL("./useMessageInputBoxRatio.ts", import.meta.url), runtime, {
+        "@store": stores, "@utils": utils,
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, value: unknown) => { sent.push([endpoint, value]); return true; } },
+    });
+    receiverOf(runtime.store, "/get/data/message_box_ratio")?.receive(40, "/get/data/message_box_ratio");
+    assert.equal(runtime.render(subject.useMessageInputBoxRatio).currentMessageInputBoxRatio.data, 40);
+    stores.windowContext.appWindow = undefined;
+    await assert.rejects(runtime.render(subject.useMessageInputBoxRatio).asyncSetMessageInputBoxRatio(50),
+        { name: "TypeError", message: "This window's handle is not set" });
+    let minimized = true;
+    stores.windowContext.appWindow = unchecked({ isMinimized: async () => minimized });
+    await runtime.render(subject.useMessageInputBoxRatio).asyncSetMessageInputBoxRatio(50);
+    assert.deepEqual(sent, [], "a minimized window's size says nothing about the composer");
+    minimized = false;
+    const save = runtime.render(subject.useMessageInputBoxRatio).asyncSetMessageInputBoxRatio;
+    for (const ratio of [33.456, 0.2, 150]) await save(ratio);
+    assert.deepEqual(sent, [["/set/data/message_box_ratio", 33.46], ["/set/data/message_box_ratio", 1], ["/set/data/message_box_ratio", 99]]);
 });

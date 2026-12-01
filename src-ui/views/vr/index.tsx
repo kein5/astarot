@@ -1,6 +1,6 @@
 // VRオーバーレイに映すための画面 (Tauriの "vr_panel" ウィンドウ)。
 // sidecarは起動しない。状態はメインウィンドウから同期され (VrPanelSyncController)、
-// バックエンドへの送信はメインウィンドウ経由で行う (useStdoutToPython)。
+// バックエンドへの送信はメインウィンドウ経由で行う (src-ui/logics/common/ipcClient.ts)。
 import { StrictMode } from "react";
 import ReactDOM from "react-dom/client";
 import "@root/locales/config.ts";

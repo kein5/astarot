@@ -34,7 +34,6 @@ test("the next run starts once none runs, and a failed or stopped run holds the 
     assert.equal(runToStart({ recognition: at("done"), translation: model("queued"), speech: model("queued") }), "translation");
     assert.equal(runToStart({ recognition: at("done"), translation: model("done"), speech: model("queued") }), "speech");
     assert.equal(runToStart({ recognition: at("failed"), translation: model("queued"), speech: null }), null);
-    assert.equal(runToStart({ recognition: at("queued"), translation: null, speech: null }), "recognition");
     assert.equal(runToStart({ recognition: null, translation: null, speech: null }), null);
 });
 

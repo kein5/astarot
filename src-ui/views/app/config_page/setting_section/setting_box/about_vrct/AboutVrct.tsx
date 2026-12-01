@@ -60,6 +60,10 @@ export const AboutVrct = () => {
                 </div>
             </div>
 
+            {/* In-app VOICEVOX's attribution, shown here as its terms ask (ADR-019, Decision, item 6). */}
+            <h2 className={styles.original_heading}>{t("config_page.about_vrct.voicevox_heading")}</h2>
+            <p className={styles.vrct_vox_text}>{t("config_page.about_vrct.voicevox")}</p>
+
             <VrchatDisclaimer />
         </div>
     );

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { hooks, loadModule, fieldOf } from "../test/hookHarness.ts";
 import * as coordinator from "./languageMutationCoordinator.ts";
-import type { LanguageMutationState } from "./languageMutationCoordinator.ts";
+import type { LanguageMutationEndpoint, LanguageMutationState } from "./languageMutationCoordinator.ts";
 
 // The stand-in for jotai the adapter is given (made in setup): what it keeps per atom name, and
 // each value it set, in order.
@@ -48,7 +48,7 @@ async function setup() {
         "../common/inFlightRequests.ts": { REQUEST_REPLY_WAIT_MS: 30000 },
     });
     const request = (id = "first", source = "vr") => ({ requestId: id, source,
-        endpoint: "/set/data/selected_target_languages", expectedSnapshot: adapter.getLanguageSnapshot() });
+        endpoint: "/set/data/selected_target_languages" as const, expectedSnapshot: adapter.getLanguageSnapshot() });
     const calls: string[] = [];
     const send = async (endpoint: string) => { calls.push(endpoint); return true; };
     return { adapter, history, values, request, calls, send };
@@ -155,6 +155,29 @@ test("missing backend is a failure and requires current state before retry", asy
     } finally {adapter.resetLanguageMutations();}
 });
 
+// The coordinator sends a write and the backend restarts (resetLanguageMutations) before the send
+// reports its failure, or the failure names a write that is no longer the one in flight.
+test("a send failure for a write that is not in flight changes nothing", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const { adapter, values, history, request } = await setup();
+    try {
+        const write = request();
+        adapter.beginLanguageMutation(write);
+        const before = history.length;
+        adapter.failLanguageMutationBeforeSend("another");
+        assert.equal(history.length, before);
+        assert.equal(values.LanguageMutation.data.inFlight?.requestId, write.requestId);
+        assert.equal(values.SelectedTargetLanguages.state, "pending");
+        assert.equal(vi.getTimerCount(), 1); // the write's own timer still runs
+        adapter.resetLanguageMutations();
+        const afterReset = structuredClone(values);
+        adapter.failLanguageMutationBeforeSend(write.requestId);
+        assert.deepEqual(values, afterReset);
+        assert.equal(values.LanguageMutation.data.lastVrResult?.reason, "backend-restarted");
+    } finally {adapter.resetLanguageMutations();}
+});
+
 test("a PC rejection is visible without overwriting the VR request result", async () => {
     const {adapter,values,request} = await setup();
     try {
@@ -187,7 +210,7 @@ test("a VR request that went through the emit round trip is accepted by the main
 const pendingFields = (values: FakeStorage["values"]) => fields.filter(name => values[name].state === "pending");
 
 test("a language write marks as pending only the settings it changes", async () => {
-    const changes: Record<string, string[]> = {
+    const changes: Record<LanguageMutationEndpoint, string[]> = {
         "/set/data/selected_tab_no": ["SelectedPresetTabNumber"],
         "/set/data/selected_your_languages": ["SelectedYourLanguages"],
         "/set/data/selected_target_languages": ["SelectedTargetLanguages"],
@@ -195,12 +218,12 @@ test("a language write marks as pending only the settings it changes", async () 
         "/run/swap_your_language_and_target_language": ["SelectedYourLanguages", "SelectedTargetLanguages"],
     };
     assert.deepEqual(Object.keys(changes), [...coordinator.LANGUAGE_MUTATION_ENDPOINTS]);
-    for (const [endpoint, changed] of Object.entries(changes)) {
+    for (const endpoint of coordinator.LANGUAGE_MUTATION_ENDPOINTS) {
         const { adapter, values } = await setup();
         try {
             assert.equal(adapter.beginLanguageMutation({ requestId: endpoint, source: "vr", endpoint,
                 expectedSnapshot: adapter.getLanguageSnapshot() }), true, endpoint);
-            assert.deepEqual(pendingFields(values), changed, endpoint);
+            assert.deepEqual(pendingFields(values), changes[endpoint], endpoint);
         } finally { adapter.resetLanguageMutations(); }
     }
 });

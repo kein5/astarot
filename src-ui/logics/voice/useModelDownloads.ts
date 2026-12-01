@@ -2,7 +2,7 @@ import { sendCommand } from "../common/ipcClient.ts";
 import { sameSnapshot } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
-import type { CatalogEntry, UserModel } from "./modelCatalog.ts";
+import type { CatalogEntry, ModelKinds, UserModel } from "./modelCatalog.ts";
 import type { HardwareState, ModelGuidance, ModelValidation } from "./modelHardwareAdvice.ts";
 
 // The model download replies of the core (docs/voice-stack/model-downloads.md), as far as this
@@ -36,12 +36,16 @@ export interface ModelCatalogRow extends CatalogEntry {
     readonly artifacts: readonly { readonly filename: string; readonly size: number }[];
     readonly guidance?: ModelCatalogGuidance | null;
     readonly restrictions?: unknown;
+    // A VOICEVOX voice pack's characters (ADR-019): name, credit, terms page, restrictions, styles.
+    readonly voices?: unknown;
 }
 
-// /get/data/model_download_catalog.
+// /get/data/model_download_catalog. kinds: what the app does with the models of each target, as the
+// core declares it (#1579).
 export interface ModelDownloadCatalog {
     readonly catalog_version: string;
     readonly models: readonly ModelCatalogRow[];
+    readonly kinds: ModelKinds;
     readonly [key: string]: unknown;
 }
 
@@ -214,6 +218,11 @@ modelDownloads.poll({ every: 500, fields: ["hardware"], busy: () => modelDownloa
 modelDownloads.poll({ every: 750, fields: ["pending", "state"], ask: () => send("/get/data/model_download_state"),
     busy: () => !!modelDownloads.get("pending") || Object.values(modelDownloads.get("state").jobs).some(isActive) });
 modelDownloads.poll({ after: 10000, fields: ["pending"], busy: () => !!modelDownloads.get("pending"), ask: expireUnconfirmed });
+
+// The kinds of model the core sent with the catalog, for a page that reads no more of it; none until
+// the catalog's answer has come (kindsOf in modelCatalog.ts, for a page that has the catalog).
+const NO_KINDS: ModelKinds = Object.freeze([]);
+export const useModelKinds = (): ModelKinds => modelDownloads.useValue("catalog")?.kinds ?? NO_KINDS;
 
 export const useModelDownloads = () => ({
     catalog: modelDownloads.useValue("catalog"), state: modelDownloads.useValue("state"), hardware: modelDownloads.useValue("hardware"),

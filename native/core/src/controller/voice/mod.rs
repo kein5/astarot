@@ -14,6 +14,7 @@
 mod audition;
 mod flow;
 pub mod platform;
+mod voicevox;
 
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
@@ -25,7 +26,7 @@ use crate::protocol::Reply;
 use flow::{FlowState, IoTrace, IoTraces};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -37,10 +38,11 @@ use astarot_audio_routing::voice_route::{MuteBus, RouteOptions, VoiceRoute};
 use astarot_speech_server::Profile;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
+use astarot_tts::in_app_voicevox::InAppVoicevox;
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
 use astarot_tts::playback::{AudioRouter, FirstAudio, Monitor, OutputSink};
-use astarot_tts::scheduler::{BusOptions, MonitorRequest};
+use astarot_tts::scheduler::{BusOptions, MonitorRequest, Synthesizer};
 use astarot_tts::settings::{self as tts_settings, VoiceSettings};
 use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
@@ -98,7 +100,8 @@ struct TtsOwner {
     released: HashMap<&'static str, u64>,
     ended: HashMap<&'static str, u64>,
     attempts: Vec<Arc<AtomicBool>>,
-    waiting: usize,
+    /// The roles whose bundled servers an ON waits for, once for each ON that waits.
+    waiting: Vec<&'static str>,
 }
 
 /// The speech bus as the route's software mute. A mute also ends a voice audition.
@@ -136,6 +139,20 @@ pub struct Voice {
     seed_vc_moved: AtomicBool,
     /// The voice audition of the TTS catalog, on the monitor output only (#415).
     audition: Arc<audition::Audition>,
+    /// In-app VOICEVOX (ADR-019): its worker, measured and started for the chosen voice.
+    voicevox: InAppVoicevox,
+    /// Where in-app VOICEVOX finds its worker, runtime and voice models.
+    voicevox_places: VoicevoxPlaces,
+}
+
+/// The places in-app VOICEVOX looks in at each start.
+#[derive(Clone)]
+struct VoicevoxPlaces {
+    /// The shipped worker, or `None` in a package without it.
+    worker: Option<PathBuf>,
+    runtimes_root: PathBuf,
+    models_root: PathBuf,
+    target: Option<astarot_voice_conversion::runtime::Target>,
 }
 
 // ---------------------------------------------------------------- devices
@@ -292,7 +309,28 @@ impl Voice {
             Ok(Box::new(Sink(output_platform.speech_output(device, rate, channels).map_err(tts_error)?)))
         };
         let mut options = BusOptions::new(Arc::new(AudioRouter::new(Arc::new(factory))));
-        options.engine_factory = Some(astarot_tts::engines::engine_factory());
+        let voicevox_places = VoicevoxPlaces {
+            worker: platform.voicevox_worker(&app_dir),
+            runtimes_root: env.state_dir.join("vc_runtimes"),
+            models_root: env.state_dir.join("downloaded_models"),
+            target: platform.runtime_target(),
+        };
+        let voicevox = {
+            let places = voicevox_places.clone();
+            InAppVoicevox::new(
+                platform.voicevox_launcher(),
+                Arc::new(move |style| voicevox::files(places.worker.as_deref(), &places.runtimes_root, &places.models_root, places.target, style)),
+            )
+        };
+        // Japanese from an installed engine (ADR-008), or from in-app VOICEVOX (ADR-019).
+        let installed = astarot_tts::engines::engine_factory();
+        let in_app = voicevox.clone();
+        options.engine_factory = Some(Arc::new(move |engine: &str, url: &str| -> Result<Box<dyn Synthesizer>, TtsError> {
+            if engine == tts_settings::VOICEVOX_CORE {
+                return Ok(Box::new(in_app.clone()));
+            }
+            installed(engine, url)
+        }));
         options.enabled = false;
         let servers = weak.clone();
         options.resolve_server = Some(Arc::new(move |role: &str| {
@@ -404,6 +442,8 @@ impl Voice {
             realtime_mic: Mutex::new(None),
             seed_vc_moved: AtomicBool::new(seed_vc_moved),
             audition,
+            voicevox,
+            voicevox_places,
         });
         let _ = voice.route.configure(settings.routing == "managed", Duration::from_secs(3), voice.gate_suppresses_direct(&settings));
         voice.apply_direct_policy(&settings);
@@ -440,8 +480,12 @@ impl Voice {
 
     // ------------------------------------------------------------ status
 
-    fn waiting(&self) -> bool {
-        self.owner.lock().unwrap().waiting > 0
+    /// The servers an ON waits for, if one waits.
+    fn waiting(&self) -> Vec<Profile> {
+        let mut roles = self.owner.lock().unwrap().waiting.clone();
+        roles.sort_unstable();
+        roles.dedup();
+        roles.into_iter().map(profile).collect()
     }
 
     /// A speech is in progress (made or heard): the avatar link's `speaking` (#382).
@@ -456,14 +500,20 @@ impl Voice {
 
     fn status(&self) -> Value {
         let mut status = serde_json::to_value(self.bus.status()).expect("the status serializes");
-        // An ON request is waiting for a bundled server to load.
-        status["tts_server_starting"] = json!(self.waiting());
+        // An ON request is waiting for a bundled server to load, and how far it has come (#1393).
+        let waiting = self.waiting();
+        let stage = self.core().filter(|_| !waiting.is_empty()).map(|core| core.speech_servers().wait_stage(&waiting));
+        status["tts_server_starting"] = json!(!waiting.is_empty());
+        status["tts_server_stage"] = json!(stage);
         status
     }
 
     fn route_status(&self) -> Value {
         let status = self.route.status();
         let mut reply = json!({
+            // The state of the mute control as one value (RoutePhase, #1670): the UI reads whether the
+            // route has settled and whether a resume may be asked for from it.
+            "phase": status.phase().name(),
             "managed": status.managed, "requested_muted": status.requested_muted, "observed_muted": status.observed_muted,
             "ready": status.ready, "pending": status.pending, "error": status.error, "preparing": status.preparing,
             "generation": status.generation, "closed": status.closed,
@@ -612,10 +662,25 @@ impl Voice {
             // Loading a model takes seconds. Wait without the settings lock; OFF cancels the wait.
             self.await_tts_servers(core, &bundled, generation, attempt, started)?;
         }
+        // In-app VOICEVOX reads Japanese: its worker is measured and started now, without the
+        // settings lock, so that the first message does not wait for it. OFF cancels the wait.
+        let in_app = {
+            let _settings = self.settings_lock.lock().unwrap();
+            let roles = self.tts_roles(core, generation, false)?;
+            let settings = self.bus.settings();
+            (roles.contains(&"japanese") && settings.japanese_engine == tts_settings::VOICEVOX_CORE).then(|| (settings.engine_voice_id.clone(), settings.voicevox_device_on(self.tts_platform())))
+        };
+        if let Some((voice, device)) = in_app {
+            if voice.is_empty() {
+                return Err("tts_engine_voice_unset");
+            }
+            let style: u32 = voice.parse().map_err(|_| "tts_engine_voice_missing")?;
+            self.voicevox.prepare(device, style, &|| attempt.load(Ordering::SeqCst)).map_err(|error| if error.code() == "cancelled" { "tts_enable_cancelled" } else { voicevox::static_code(error.code()) })?;
+        }
         let _settings = self.settings_lock.lock().unwrap();
         let roles = self.tts_roles(core, generation, false)?;
         let settings = self.bus.settings();
-        if !roles.iter().all(|role| settings.uses_speechcpp(role)) {
+        if !roles.iter().all(|role| settings.uses_speechcpp(role)) && settings.japanese_engine != tts_settings::VOICEVOX_CORE {
             // Japanese is read by an engine the user installed and runs (ADR-008): it must
             // answer and have a voice chosen. The app never starts it.
             if settings.engine_voice_id.is_empty() {
@@ -692,7 +757,7 @@ impl Voice {
             started.insert(role, current.generation + 1);
             owner.owned.insert(role, current.generation + 1);
         }
-        self.owner.lock().unwrap().waiting += 1;
+        self.owner.lock().unwrap().waiting.extend_from_slice(roles);
         let result = (|| {
             let deadline = Instant::now() + TTS_SERVER_WAIT;
             while !attempt.load(Ordering::SeqCst) {
@@ -720,7 +785,13 @@ impl Voice {
             }
             Err("tts_enable_cancelled")
         })();
-        self.owner.lock().unwrap().waiting -= 1;
+        let mut owner = self.owner.lock().unwrap();
+        for role in roles {
+            if let Some(at) = owner.waiting.iter().position(|waits| waits == role) {
+                owner.waiting.swap_remove(at);
+            }
+        }
+        drop(owner);
         result
     }
 
@@ -797,6 +868,8 @@ impl Voice {
         self.bus.set_enabled(false, None);
         // OFF also cancels an ON that is still waiting for its server.
         self.release_tts_servers(core, None, true);
+        // In-app VOICEVOX's worker holds its voice model in memory (and on the GPU): it ends.
+        self.voicevox.stop();
         ok(self.status())
     }
 
@@ -914,6 +987,13 @@ impl Voice {
     /// Whether an engine the user installed runs, and its voices (ADR-008). No text is sent and
     /// nothing is synthesized; an engine that does not answer is reported, never started.
     fn engine_voices(&self, data: &Value) -> Reply {
+        // In-app VOICEVOX has no URL: its voices are those of the downloaded voice models.
+        if data.get("engine").and_then(Value::as_str) == Some(tts_settings::VOICEVOX_CORE) {
+            let id = data.as_object().filter(|o| o.len() <= 3 && o.keys().all(|k| ["engine", "url", "request_id"].contains(&k.as_str()))).and_then(|o| request_id(o.get("request_id")?));
+            let Some(id) = id else { return refused(400, "tts_engine_request_invalid") };
+            let places = &self.voicevox_places;
+            return ok(voicevox::voices_answer(id, places.worker.as_deref(), &places.runtimes_root, &places.models_root, places.target, self.voicevox.status()));
+        }
         let object = data.as_object().filter(|o| o.len() == 3 && ["engine", "url", "request_id"].iter().all(|k| o.contains_key(*k)));
         let shaped = object.and_then(|o| {
             let engine = o["engine"].as_str().filter(|e| ENGINE_URL_FIELDS.contains(e))?;
@@ -996,7 +1076,13 @@ impl Voice {
         }
         self.apply_direct_policy(&settings);
         let _ = core.config().write(SETTINGS_KEY, settings.clone());
+        // Another engine reads Japanese now: in-app VOICEVOX's worker ends. Another voice or
+        // device of it starts a measured worker again at its next message.
+        let leaves_voicevox = current.japanese_engine == tts_settings::VOICEVOX_CORE && settings.japanese_engine != tts_settings::VOICEVOX_CORE;
         self.bus.configure(settings);
+        if leaves_voicevox {
+            self.voicevox.stop();
+        }
         ok(core.config().read_json(SETTINGS_KEY))
     }
 
@@ -1710,6 +1796,7 @@ impl Core {
         if !voice.bus.close(Duration::from_secs(5)) {
             self.step("shutdown: TTS did not stop within 5s");
         }
+        voice.voicevox.stop();
     }
 }
 

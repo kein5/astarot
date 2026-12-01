@@ -54,14 +54,13 @@ import { fail as failTranscriptionCatalog } from "./transcription/useTranscripti
 import { updateError as updateRuntimeError } from "./voice/useVcRuntimes";
 import { _useBackendErrorHandling } from "./_useBackendErrorHandling";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
-import { useStdoutToPython } from "@useStdoutToPython";
 import { pendingRequestRecovery, featureResyncReads } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
 import { decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
-import { receiveReply } from "./common/ipcClient.ts";
-import { voiceErrorText } from "./voice/voiceErrorText.ts";
+import { receiveReply, sendCommand } from "./common/ipcClient.ts";
+import { voiceErrorText } from "./errors/errorText.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
 import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
@@ -209,10 +208,9 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const { errorHandling_Backend } = _useBackendErrorHandling({ view });
     const { updateIsBackendReady } = common.useIsBackendReady();
     const { updateIsSoftwareUpdating } = common.useIsSoftwareUpdating();
-    const { asyncStdoutToPython } = useStdoutToPython();
     // What a line makes the UI ask again: the main window's alone. It hears every line, the settings
     // window's answers too, so the settings window asks nothing again (#1325).
-    const readAgain = view ? quiet : asyncStdoutToPython;
+    const readAgain = view ? quiet : sendCommand;
     const voiceRead: (endpoint: string) => unknown = view ? quiet : sendVoice;
     const speechRead: (endpoint: string) => unknown = view ? quiet : sendSpeech;
     const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
@@ -284,10 +282,10 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         const parsed_data = readBackendResponse(message);
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
-        // request first; the routes below still handle the line as any other. A refusal (400) of a
-        // request whose caller says it under its field, or says nothing, raises no notice as well (#1328).
+        // request first; the routes below still handle the line as any other. Its error policy says
+        // who says a refusal (400): the notice, or the request's caller; a line that answers no
+        // waiting request has none (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
-        const saidInline = errorPolicy === "inline" || errorPolicy === "silent";
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -481,6 +479,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                     const answer = decodeAnswer(endpoint, result);
                     if (!answer.ok) {
                         console.error("An answer of another shape was not applied", endpoint, answer.error);
+                        // What waits for this answer takes it as a failed one: a value held
+                        // pending, and a language write, let go of the request and read again.
+                        const failed = { ...parsed_data, status: 500 };
+                        pendingRequestRecovery.receive(failed, readAgain);
+                        receiveLanguageMutation(failed, readAgain);
                         break;
                     }
                     routes[endpoint](answer.value);
@@ -503,7 +506,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                     data: fieldOf(result, "data"),
                     endpoint: parsed_data.endpoint,
                     result: parsed_data.result,
-                    saidInline,
+                    errorPolicy,
                 });
                 break;
             }
@@ -527,7 +530,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
 
             case 500:
                 console.error("Unexpected sidecar error", parsed_data);
-                showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint ?? "500" }), { hide_duration: null });
+                showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint }), { hide_duration: null });
                 break;
 
             default:

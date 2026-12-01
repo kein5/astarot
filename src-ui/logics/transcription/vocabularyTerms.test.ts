@@ -113,6 +113,8 @@ test("a term added from the list is the user's own, or changes the built-in term
     }
     const full = { terms: Array.from({ length: MAX_USER_TERMS }, (_, index) => `t${index}`) };
     assert.deepEqual(addTerm(full, BUILTIN, "黒猫", ""), { ok: false, reason: "full" });
+    // Other readings for a built-in term take a place among the user's terms, and none is left.
+    assert.deepEqual(addTerm(full, BUILTIN, "Quest", "くえすと"), { ok: false, reason: "full" });
 });
 
 test("the user's own terms have their readings changed in their place, or are deleted", () => {
@@ -156,4 +158,8 @@ test("a dictionary file becomes the dictionary: built-in terms kept, changed or 
     // With the built-in terms off the switch stays off; the file still decides what is taken out.
     const off = importVocabulary({ builtin: false, terms: ["猫丸"] }, BUILTIN, "猫丸=ねこ\n");
     assert.deepEqual(off.vocabulary, { builtin: false, terms: ["猫丸=ねこ"], removed: ["VRChat", "ワールド", "Friends+", "Quest"] });
+    // A dictionary that has taken nothing out (no removed), and a file that names every built-in
+    // term as it ships: nothing is taken out, and the dictionary is what the file says.
+    const all = importVocabulary({ terms: ["猫丸"] }, BUILTIN, `${BUILTIN.join("\n")}\n猫丸\n`);
+    assert.deepEqual([all.vocabulary, all.own, all.removed, all.unchanged], [{ terms: ["猫丸"] }, 1, 0, true]);
 });

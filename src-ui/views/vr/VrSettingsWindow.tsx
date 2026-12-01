@@ -139,9 +139,9 @@ export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
     };
 
     // Resolve language labels at render time, including a picker already open during a UI-language change.
-    const languageOptions = picker?.languageKind === "ui" ? names.uiOptions(picker.options)
-        : picker?.languageKind === "ocr" ? picker.options.map(option => ({ ...option,
-            label: option.id === "auto" ? t("config_page.ocr.source_language.auto") : names.language(option.id) })) : picker?.options;
+    const languageOptions = (shown: PickerState) => shown.languageKind === "ui" ? names.uiOptions(shown.options)
+        : shown.languageKind === "ocr" ? shown.options.map(option => ({ ...option,
+            label: option.id === "auto" ? t("config_page.ocr.source_language.auto") : names.language(option.id) })) : shown.options;
     const pickerTitle = picker?.languageKind === "ui" ? t("config_page.appearance.ui_language.label")
         : picker?.languageKind === "ocr" ? t("config_page.ocr.source_language.label") : picker?.title;
     const category_label = (id: string) => (id === "vr" ? "VR" : t(`config_page.side_menu_labels.${id}`));
@@ -171,7 +171,7 @@ export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
                         <Category id={category} t={t} openPicker={openPicker} />
                     </div>
                     {picker && <div ref={pickerRef} className={styles.list} data-vr-settings-list="picker" onKeyDown={(event) => { if (event.key === "Escape") setPicker(null); }}>
-                        <Picker {...picker} options={languageOptions ?? picker.options} scrollRef={pickerRef} title={`${category_label(category)} › ${pickerTitle}`} back_label={t("common.go_back_button_label")}
+                        <Picker {...picker} options={languageOptions(picker)} scrollRef={pickerRef} title={`${category_label(category)} › ${pickerTitle}`} back_label={t("common.go_back_button_label")}
                             onPick={(id) => { picker.onPick(id); setPicker(null); }} onBack={() => setPicker(null)} />
                     </div>}
                 </fieldset>

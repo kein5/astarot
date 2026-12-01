@@ -57,7 +57,7 @@ export const ConfigPageCloseTriggerController = () => {
             for (const feature of PAUSED) {
                 if (switches[feature.id].current.data === true) switches[feature.id].set(false, intentOf(feature, "settings_pause"));
             }
-        } else if (currentIsOpenedConfigPage.data === false) { // When config page is closed.
+        } else { // When config page is closed.
             if (currentMicThresholdCheckStatus.data === true) volumeCheckStop_Mic();
             if (currentSpeakerThresholdCheckStatus.data === true) volumeCheckStop_Speaker();
             restoreMainFunctionState();

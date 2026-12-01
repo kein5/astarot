@@ -42,5 +42,5 @@ export const useSwitchBlocks = () => {
         if (action === "tts_models") return openSettings({ page: "tts", target: TTS_MODELS_SETTING_ID });
         openSettings(action === "ocr_models" ? { page: "ocr", target: OCR_MODELS_SETTING_ID } : { page: action });
     };
-    return { blocks: currentSwitchBlocks.data ?? {}, prepare };
+    return { blocks: currentSwitchBlocks.data, prepare };
 };

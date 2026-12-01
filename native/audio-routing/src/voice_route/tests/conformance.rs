@@ -1,12 +1,12 @@
 //! The mute control against its definition, `tools/state_machines/voice-route.toml`, which
 //! `docs/spec/reference/state-machines.md` is drawn from (CT-05).
 //!
-//! `VoiceRoute` has no enum of its states: each state of the definition is a combination of the
-//! fields of its status, as `name` gives it. Each transition of the definition has a driver here
-//! that takes a real route, on the fake OS gate of the tests, from the transition's `from` state
-//! through its event, and answers the states it saw before and after. The test fails when the
-//! definition names a state `name` never gives or misses one it gives, when a transition has no
-//! driver or a driver no transition, and when a driver does not go from `from` to `to`.
+//! The states of the definition are the phases of `RouteStatus::phase` ([`RoutePhase`]). Each
+//! transition of the definition has a driver here that takes a real route, on the fake OS gate of
+//! the tests, from the transition's `from` state through its event, and answers the states it saw
+//! before and after. The test fails when the definition names a phase the code does not have or
+//! misses one it has, when a transition has no driver or a driver no transition, and when a driver
+//! does not go from `from` to `to`.
 //!
 //! A state that only lasts while the worker works (Confirming) is held: the saved state's write
 //! waits until it is released.
@@ -18,26 +18,22 @@ use super::*;
 const DEFINITION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/state_machines/voice-route.toml");
 const ENDPOINT: &str = "[*]";
 
-/// The state the definition gives a status.
-fn name(status: &RouteStatus) -> &'static str {
-    if status.closed {
-        "Closed"
-    } else if status.pending && status.error.is_some() {
-        "Faulted"
-    } else if status.pending {
-        "Confirming"
-    } else if !status.ready {
-        "Unavailable"
-    } else if status.requested_muted {
-        "Muted"
-    } else {
-        "Open"
+/// The name the definition gives each phase. The match makes a new phase fail to build until it is
+/// named here.
+fn name(phase: RoutePhase) -> &'static str {
+    match phase {
+        RoutePhase::Muted => "Muted",
+        RoutePhase::Open => "Open",
+        RoutePhase::Confirming => "Confirming",
+        RoutePhase::Faulted => "Faulted",
+        RoutePhase::Unavailable => "Unavailable",
+        RoutePhase::Closed => "Closed",
     }
 }
 
-/// Every name `name` gives, over each combination of the fields it reads.
-fn names() -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
+/// Every phase `RouteStatus::phase` gives, over each combination of the fields it reads.
+fn phases() -> Vec<RoutePhase> {
+    let mut found = Vec::new();
     for bits in 0..32u8 {
         let flag = |bit: u8| bits & (1 << bit) != 0;
         let status = RouteStatus {
@@ -54,9 +50,16 @@ fn names() -> BTreeSet<String> {
             observed_direct_suppressed: None,
             observation_id: String::new(),
         };
-        found.insert(name(&status).to_owned());
+        if !found.contains(&status.phase()) {
+            found.push(status.phase());
+        }
     }
     found
+}
+
+/// The name of every phase `RouteStatus::phase` gives.
+fn names() -> BTreeSet<String> {
+    phases().into_iter().map(|phase| name(phase).to_owned()).collect()
 }
 
 /// The states, and (id, from, to) of each transition for each `from` it names.
@@ -182,7 +185,7 @@ impl Route {
     }
 
     fn state(&self) -> String {
-        name(&self.control.status()).to_owned()
+        name(self.control.status().phase()).to_owned()
     }
 
     /// Does `request` with the next write of the saved state held, and waits until the worker is
@@ -329,6 +332,15 @@ const DRIVERS: [(&str, Driver); 11] = [
     ("recover", recover),
     ("close", close),
 ];
+
+/// The core sends each phase to the UI (`phase` of `/get/data/voice_route`) by the definition's
+/// name in lower case.
+#[test]
+fn the_core_names_each_phase_as_the_definition_does_in_lower_case() {
+    for phase in phases() {
+        assert_eq!(phase.name(), name(phase).to_lowercase(), "{phase:?}");
+    }
+}
 
 #[test]
 fn the_definition_names_every_state_of_the_code_and_no_other() {

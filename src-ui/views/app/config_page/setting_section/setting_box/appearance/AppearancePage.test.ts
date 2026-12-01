@@ -55,7 +55,8 @@ test("the page puts the language, the size and the theme first, then the system 
     const p = await appearancePage({ currentMessageLogUiScaling: ok(120), currentTransparency: ok(null) });
     const tree = p.page();
     assert.equal(tree.type, "hints");
-    const [first, tray, hexagram, fold] = [tree.props.children.props.children].flat();
+    // What the usage presets move is false in the full page (#1571): left out here.
+    const [first, tray, hexagram, fold] = [tree.props.children.props.children].flat().filter(Boolean);
     // The system tray and the hexagram overlay are two sections of their own (#355, decided on
     // 2026-11-29), outside the fold.
     assert.deepEqual([tray.type, hexagram.type], ["system-tray", "tray-companion"]);
@@ -63,7 +64,7 @@ test("the page puts the language, the size and the theme first, then the system 
         ["section-label", "UiLanguageContainer", "UiScalingContainer", "theme"]);
     assert.equal(findIn(first, node => node.type === "section-label").props.label, "config_page.appearance.section_label_display");
     assert.equal(fold.props.status, `config_page.advanced_status.appearance {"log":120,"transparency":"-"}`);
-    const groups = [fold.props.children].flat().map(group => nodesIn(group).filter(node => node.type !== "div")
+    const groups = [fold.props.children].flat().filter(Boolean).map(group => nodesIn(group).filter(node => node.type !== "div")
         .map(node => node.type === "section-label" ? [node.props.label, node.props.sub] : componentName(node) ?? node.type));
     assert.deepEqual(groups, [
         [["config_page.appearance.section_label_display_more", true], "MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer"],

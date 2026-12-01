@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { hooks, loadModule } from "../test/hookHarness.ts";
+import { receiverOf } from "../state/domainReceivers.ts";
+
+// The voice conversion runtimes (#1326): what the core can prepare, the setups it runs, and the one
+// setup request at a time the setup page sends.
+async function setup() {
+    const runtime = hooks(), sent: string[] = [];
+    let answer: unknown = true;
+    const { useVcRuntimes } = await loadModule<typeof import("./useVcRuntimes.ts")>(new URL("./useVcRuntimes.ts", import.meta.url), runtime, {
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return answer; } },
+    });
+    // An answer as the receive routes hand it over.
+    const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
+    return { runtimes: () => runtime.render(useVcRuntimes), sent, receive, answer: (value: unknown) => { answer = value; } };
+}
+
+const job = (phase: string) => ({ job_id: "setup", phase, step: 2, steps: 6, received_bytes: 0, total_bytes: 0 });
+
+test("the catalog and the setups are kept as the core sends them; an older, equal or malformed state changes nothing", async () => {
+    const s = await setup();
+    const catalog = { runtimes: [{ id: "rvc", name: "RVC", version: "1", license: "MIT", licenses: [], notice: "rvc", download_bytes: 1,
+        disk_bytes: 2, destination: "C:/runtimes/rvc", gpu_ready: false, requires_gpu: false, device: "cpu" }] };
+    s.receive("/get/data/vc_runtime_catalog", catalog);
+    assert.deepEqual(s.runtimes().catalog, catalog);
+    s.receive("/get/data/vc_runtime_state", { observation_id: "5", jobs: { rvc: job("packages") }, installed: {} });
+    const state = s.runtimes().state;
+    assert.equal(state.jobs.rvc?.phase, "packages");
+    // The same setups in a newer poll keep the state as it was.
+    s.receive("/get/data/vc_runtime_state", { observation_id: "6", jobs: { rvc: job("packages") }, installed: {} });
+    assert.equal(s.runtimes().state, state);
+    // A poll the core answered before the last one, or one without the setups, is not taken.
+    s.receive("/get/data/vc_runtime_state", { observation_id: "4", jobs: {}, installed: {} });
+    s.receive("/get/data/vc_runtime_state", { observation_id: "7", installed: {} });
+    assert.equal(s.runtimes().state, state);
+});
+
+test("one setup request at a time; its answer releases it, and one that cannot be sent says why", async () => {
+    const s = await setup();
+    await s.runtimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    assert.equal(s.runtimes().pending, true);
+    await s.runtimes().send("/run/cancel_vc_runtime_setup", { id: "rvc", job_id: "setup" });
+    assert.deepEqual(s.sent, ["/run/start_vc_runtime_setup"], "the second request waits for the first one's answer");
+    s.receive("/run/start_vc_runtime_setup", { observation_id: "1", jobs: { rvc: job("queued") }, installed: {} });
+    assert.deepEqual([s.runtimes().pending, s.runtimes().state.jobs.rvc?.phase], [false, "queued"]);
+    s.answer(false);
+    await s.runtimes().send("/run/cancel_vc_runtime_setup", { id: "rvc", job_id: "setup" });
+    assert.deepEqual([s.runtimes().pending, s.runtimes().error], [false, "backend_unavailable"]);
+    // A poll that cannot be sent waits for nothing and says nothing.
+    s.runtimes().updateError(null);
+    await s.runtimes().send("/get/data/vc_runtime_state");
+    assert.deepEqual([s.runtimes().pending, s.runtimes().error], [false, null]);
+});
+
+test("a stopped core fails only the setups under way", async () => {
+    const s = await setup();
+    s.receive("/get/data/vc_runtime_state", { observation_id: "3", installed: { "onnxruntime-cuda": "C:/runtimes/onnxruntime-cuda" },
+        jobs: { rvc: job("engine"), "onnxruntime-cuda": job("ready"), "llamacpp-vulkan": { ...job("failed"), error_code: "download_failed" } } });
+    s.runtimes().backendStopped();
+    const { jobs } = s.runtimes().state;
+    assert.deepEqual([jobs.rvc?.phase, jobs.rvc?.error_code], ["failed", "backend_unavailable"]);
+    assert.deepEqual(jobs["onnxruntime-cuda"], job("ready"));
+    assert.deepEqual(jobs["llamacpp-vulkan"], { ...job("failed"), error_code: "download_failed" });
+    assert.equal(s.runtimes().error, "backend_unavailable");
+});

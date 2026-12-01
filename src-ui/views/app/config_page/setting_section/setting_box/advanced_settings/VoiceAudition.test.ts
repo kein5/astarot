@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as shapes from "../../../../../../logics/voice/voiceAudition.ts";
 
@@ -11,6 +11,8 @@ interface CardOptions {
     muted?: boolean;
     // A live conversion running (direct voice in converted mode).
     converting?: boolean;
+    // The direct voice's state as the core says it, in place of the one `converting` makes.
+    direct?: Record<string, unknown>;
     audition?: shapes.AuditionView;
 }
 
@@ -35,12 +37,12 @@ const inTooltip = (tree: TreeNode | null) => {
 
 // The audition's button and note on a TTS or RVC card (#415), with the voice, the servers and the
 // audition as the card reads them.
-async function card(context: TestContext, { monitor = "on", server = "ready", muted = false, converting = false, audition = shapes.IDLE_AUDITION }: CardOptions = {}) {
+async function card(context: TestContext, { monitor = "on", server = "ready", muted = false, converting = false, direct, audition = shapes.IDLE_AUDITION }: CardOptions = {}) {
     const runtime = hooks(), pressed: unknown[][] = [];
     context.onTestFinished(() => runtime.unmount());
     const module = await loadModule<typeof import("./VoiceAudition.tsx")>(new URL("./VoiceAudition.tsx", import.meta.url), runtime, {
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: { monitor }, route: { requested_muted: muted }, status: {},
-            directState: converting ? { mode: "converted", requested: true } : { mode: "passthrough", requested: true } }) },
+            directState: direct ?? (converting ? { mode: "converted", requested: true } : { mode: "passthrough", requested: true }) }) },
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: { japanese: { state: server } } }) },
         "../../../../../../logics/voice/useVoiceAudition": { useVoiceAudition: () => ({ audition,
             start: (profile: string) => pressed.push(["start", profile]), startRvc: (entry: string, values: unknown, input: unknown) => pressed.push(["startRvc", entry, values, input]),
@@ -67,10 +69,11 @@ test("the model in use with its server running plays on a press, and nothing pla
     const drawn = c.button();
     assert.ok(drawn);
     const { button } = drawn;
-    assert.equal(button.type, "button");
+    // The kit's Button, as the catalog cards' others (#1636 ★2).
+    assert.equal(button.type, kitStandIns.Button);
     assert.equal(drawn.words, "voice_audition.play");
     // Ready to play: the plain look, and nothing waits.
-    assert.deepEqual([button.props.className, button.props["aria-disabled"], button.props["aria-busy"]], [undefined, undefined, undefined]);
+    assert.deepEqual([button.props.tone, button.props["aria-disabled"], button.props["aria-busy"]], ["plain", undefined, undefined]);
     // What the sample does: the app's tooltip and the button's description, no longer a native title.
     assert.equal(drawn.tip, "voice_audition.tooltip");
     assert.equal(button.props["data-voice-audition"], "japanese");
@@ -113,8 +116,8 @@ test("a press waiting for the engine keeps its focus and ignores presses; one pl
     const stop = playing.button();
     assert.ok(stop);
     assert.deepEqual([stop.words, stop.tip], ["voice_audition.stop", "voice_audition.tooltip"]);
-    // The stop is the quiet look of the forms, and it does not wait.
-    assert.deepEqual([stop.button.props.className, stop.button.props["aria-disabled"], stop.button.props["aria-busy"]], ["quiet", undefined, undefined]);
+    // The stop is the kit's quiet look, and it does not wait.
+    assert.deepEqual([stop.button.props.tone, stop.button.props["aria-disabled"], stop.button.props["aria-busy"]], ["quiet", undefined, undefined]);
     stop.button.props.onClick();
     assert.deepEqual(playing.pressed, [["stop"]]);
     assert.equal(playing.note(), null);
@@ -177,6 +180,17 @@ test("an RVC card says why it cannot play: the form's values, a conversion, no i
     // Input forwarding without conversion does not hold the worker, and no TTS server is needed.
     const forwarding = await card(context, { converting: false, server: "stopped" });
     assert.ok(forwarding.rvcButton());
+});
+
+test("an RVC card waits while a conversion starts or stops, and plays once none runs", async context => {
+    // The core holds the conversion's worker from the moment it is asked for until it has stopped.
+    for (const direct of [{ mode: "converted", requested: false, pending: true }, { mode: "converted", requested: false, stopping: true }]) {
+        const c = await card(context, { direct });
+        assert.equal(c.rvcButton(), null, JSON.stringify(direct));
+        assert.deepEqual(c.rvcNote()?.props.children, ["voice_audition.rvc_blocked.conversion_running", "voice_audition.blocked.conversion_running"]);
+    }
+    const stopped = await card(context, { direct: { mode: "converted", requested: false, pending: false, stopping: false } });
+    assert.equal(stopped.rvcButton()?.words, "voice_audition.play");
 });
 
 test("an RVC audition says it records, then prepares, until the converted voice plays, and its failure names its code", async context => {

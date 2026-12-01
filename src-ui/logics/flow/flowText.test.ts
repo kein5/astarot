@@ -55,6 +55,19 @@ test("a timeline lists the stages in order, then each arrival, then what did not
     assert.deepEqual(off, [{ kind: "chatbox", label: "io_flow.output_short.chatbox", value: "io_flow.state.off", start: 0, end: 0, off: true }]);
 });
 
+test("typed text that is spoken says what is spoken, and speech or a conversion not named yet still reads", () => {
+    // The chat lane's speech row says what it speaks (the core's "content": the original or the translation).
+    assert.equal(outputDetail({ id: "speech", on: true, path: "device", content: "translated", language: "English" }, t, names),
+        'io_flow.chat_speech.translated · io_flow.speech_language:{"language":"lang(English)"} · io_flow.speech_path.device');
+    // Speaking with no language decided yet leaves the language out.
+    assert.equal(outputDetail({ id: "speech", on: true, path: "device", language: null }, t, names), "io_flow.speech_path.device");
+    // The conversion runs before the core has named its engine (or names one this copy does not know).
+    assert.equal(outputDetail({ id: "live_voice", on: true, carried: "converted", engine: null, during_speech: null }, t, names),
+        "io_flow.live.converted_unknown");
+    assert.equal(outputDetail({ id: "live_voice", on: true, carried: "converted", engine: "beatrice", during_speech: null }, t, names),
+        "io_flow.live.converted_unknown");
+});
+
 test("the desktop strip lists the newest inputs first, worded, and fits the overlay's limits", () => {
     const traces = [trace("1", "voice", { chatbox: { state: "sent", at_ms: 300 } }),
         trace("2", "chat", { chatbox: { state: "sent", at_ms: 120 } }, {}, { translation: "hola" })];
@@ -71,6 +84,11 @@ test("the desktop strip lists the newest inputs first, worded, and fits the over
     const long = stripItems([trace("3", "voice", { speech: { state: "playing", at_ms: 900000, converted: false } }, {}, { text: "x".repeat(300) })], 1, t)[0];
     assert.equal(long.text.length, 200);
     assert.ok(long.rows.every(row => row.end <= long.scale && long.scale <= 600000));
+    // Of the stages, the strip draws only recognition and translation.
+    const staged = stripItems([trace("7", "voice", { chatbox: { state: "sent", at_ms: 600 } },
+        { recognition: 200, wait: 50, translate: 100, deliver: 30 })], 1, t)[0];
+    assert.deepEqual(staged.rows.map(row => [row.kind, row.label]), [
+        ["stage", "io_flow.stage.recognition"], ["stage", "io_flow.stage.translate"], ["chatbox", "io_flow.output_short.chatbox"]]);
 });
 
 test("the strip's text is one line that the native side accepts, whatever was said", () => {

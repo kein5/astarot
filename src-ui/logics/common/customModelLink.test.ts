@@ -14,11 +14,11 @@ test("the guide to your own models opens in the display language", () => {
     assert.equal(uiConfigs.generateLocalizedDocumentUrl("ko").vrct_document_custom_models_url, `${HOME}/en/guide/custom-models`);
 });
 
-const loadLink = async (runtime: HookRuntime, language: string, openUrl: (url: string) => Promise<void>) => (await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/custom_model_link/CustomModelLink.tsx")>(
+const loadLink = async (runtime: HookRuntime, language: string, openUrl: (url: string) => Promise<void>, inTauri = true) => (await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/custom_model_link/CustomModelLink.tsx")>(
     new URL("../../views/app/config_page/setting_section/setting_box/_components/custom_model_link/CustomModelLink.tsx", import.meta.url),
     runtime, {
         "@useI18n": translations(language), "@ui_configs": uiConfigs,
-        "@tauri-apps/api/core": { isTauri: () => true }, "@tauri-apps/plugin-opener": { openUrl },
+        "@tauri-apps/api/core": { isTauri: () => inTauri }, "@tauri-apps/plugin-opener": { openUrl },
     })).CustomModelLink;
 
 test("the link opens its section of the guide in the browser, and does nothing else", async () => {
@@ -44,4 +44,15 @@ test("when the browser cannot be opened, the link says so and shows the address"
     const alert = find(runtime.render(CustomModelLink, { section: "tts" }), node => node.props?.role === "alert");
     assert.ok(find(alert, node => node.props?.children === "model_downloads.link_error"));
     assert.ok(find(alert, node => node.props?.children === `${HOME}/en/guide/custom-models#tts`));
+});
+
+test("outside the app (in a browser) the press is left to the link, which opens the guide itself", async () => {
+    const runtime = hooks(), opened: string[] = [];
+    const CustomModelLink = await loadLink(runtime, "en", async url => { opened.push(url); }, false);
+    const link = find(runtime.render(CustomModelLink, { section: "asr" }), node => node.type === "a");
+    assert.ok(link);
+    assert.deepEqual([link.props.target, link.props.rel], ["_blank", "noreferrer"]);
+    let prevented = false;
+    await link.props.onClick({ preventDefault() { prevented = true; } });
+    assert.deepEqual([prevented, opened], [false, []]);
 });

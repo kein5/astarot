@@ -37,7 +37,7 @@ async function load(context: TestContext, registryModule: typeof registry = regi
             currentIsEnabledOverlayVrPanel: vrPanel,
             toggleIsEnabledOverlayVrPanel: () => { vrPanelToggles.push(!vrPanel.data); },
         }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string) => { sent.push(endpoint); } }) },
+        "../../../../../../logics/common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); } },
         [REGISTRY_PATH]: registryModule,
         "../_templates/Templates": { SwitchContainer: "switch", ActionButtonContainer: "action" },
         "../_components": { SectionLabelComponent: "heading" },

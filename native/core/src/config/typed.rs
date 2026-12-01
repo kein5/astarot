@@ -622,6 +622,8 @@ groups! {
         /// The Linux virtual microphone took its ASTAROT name (ADR-014, 2.8).
         managed_route_rename_notice_pending: bool = MANAGED_ROUTE_RENAME_NOTICE_PENDING,
         first_run_setup_pending: bool = FIRST_RUN_SETUP_PENDING,
+        /// The first-run setup still opens by itself once: a new install, until it has (#1572).
+        first_run_setup_auto_open: bool = FIRST_RUN_SETUP_AUTO_OPEN,
     }
 
     /// The main switches of this run: they start off at every launch.

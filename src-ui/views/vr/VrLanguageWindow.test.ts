@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, nodesIn, stubGlobals } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, nodesIn, refOf, setRef, stubGlobals } from "../../logics/test/hookHarness.ts";
+import type { HookRuntime } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import * as languageNames from "../../logics/common/languageNames.ts";
 import * as languageJumpGroups from "../../logics/common/languageJumpGroups.ts";
@@ -29,10 +30,11 @@ const settings = (targets: number, inFlight: unknown = null) => ({
     swapSelectedLanguages: () => "swap-1",
 });
 
-async function languageWindow(context: TestContext, targets: number) {
+// A test that looks at the window's refs gives its own runtime and puts the elements in them.
+async function languageWindow(context: TestContext, targets: number,
+    { runtime = hooks(), attach }: { runtime?: HookRuntime; attach?: (tree: TreeNode) => void } = {}) {
     // The window reads the focused element after it draws; nothing has the focus here.
     stubGlobals(context, { document: { activeElement: null } });
-    const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     let current = settings(targets);
     const { VrLanguageWindow } = await loadModule<typeof import("./VrLanguageWindow.tsx")>(new URL("./VrLanguageWindow.tsx", import.meta.url), runtime, {
@@ -46,7 +48,7 @@ async function languageWindow(context: TestContext, targets: number) {
         "./VrWindow": { VrWindow: "window" },
         "./VrPickerList": { VrPickerList: "picker-list", VR_PICKER_WINDOW_THRESHOLD: 100 },
     });
-    const draw = () => runtime.render(VrLanguageWindow, { onClose() {} });
+    const draw = () => runtime.render(VrLanguageWindow, { onClose() {} }, attach);
     return { draw, change: (inFlight: unknown) => { current = settings(targets, inFlight); } };
 }
 
@@ -102,4 +104,31 @@ test("the list of saved languages has its heading and no note under it, and the 
     // A change is on its way: the state alone, with no second sentence asking to wait.
     view.change({ kind: "pending" });
     assert.deepEqual(ofClass(view.draw(), "feedback").map(words), ["vr_panel.settings.changing"]);
+});
+
+// The VR panel draws in strict mode (vr/index.tsx): while developing, React runs a mount's layout
+// effects again, with the state and refs kept, right after the first run (VrPickerList.test.ts).
+test("strict mode's second run of the mount effects gives the focus and the main screen's scroll only once", async context => {
+    const runtime = hooks(), mounted: { setup: () => unknown; cleanup: unknown }[] = [], useLayoutEffect = runtime.api.useLayoutEffect;
+    runtime.api.useLayoutEffect = (setup, deps) => useLayoutEffect(() => {
+        const effect = { setup, cleanup: setup() };
+        mounted.push(effect);
+        return () => { if (typeof effect.cleanup === "function") effect.cleanup(); };
+    }, deps);
+    // Each element with a ref is a stand-in named by its last class, which keeps what is done to it.
+    const done: string[] = [];
+    const attach = (tree: TreeNode) => {
+        for (const node of nodesIn(tree).filter(part => refOf(part))) {
+            const name = String(node.props.className ?? node.type).split(" ").at(-1);
+            setRef(node, { matches: () => false, closest: () => null, focus: () => { done.push(`focus ${name}`); },
+                set scrollTop(value: number) { done.push(`scroll ${name} ${value}`); } });
+        }
+    };
+    const view = await languageWindow(context, 2, { runtime, attach });
+    view.draw();
+    // Opened on the main screen: at its top, with your language's button focused.
+    assert.deepEqual(done, ["scroll main 0", "focus source"]);
+    for (const effect of mounted) if (typeof effect.cleanup === "function") effect.cleanup();
+    for (const effect of mounted) effect.cleanup = effect.setup();
+    assert.deepEqual(done, ["scroll main 0", "focus source"]);
 });

@@ -1,5 +1,5 @@
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { sameValue } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { voice } from "./useVoice.ts";
@@ -9,7 +9,7 @@ import type { SpeechServerProfile } from "../catalog/index.ts";
 // The speech server replies of the core, as far as this hook reads them. They are not checked
 // here, but for the state rows below; the settings pages read the other fields.
 
-// The catalog's (logics/catalog/modelKinds.ts).
+// The catalog's (logics/catalog/speechServers.ts).
 export type SpeechProfile = SpeechServerProfile;
 // A server the state lists: one for each settings profile, and Listening's own recognition server
 // (#1242), which runs the asr profile's settings with Listening's model and has no profile of its own.
@@ -32,6 +32,7 @@ export interface SpeechServerProfileSettings extends AsrProfile {
 
 // /get/data/speech_server_settings: one profile for each server.
 export interface SpeechServerSettings {
+    readonly profile_order: readonly SpeechProfile[];
     readonly profiles: Readonly<Record<SpeechProfile, SpeechServerProfileSettings>>;
     readonly [key: string]: unknown;
 }
@@ -142,18 +143,21 @@ const backendStopped = () => {
 };
 const reset = () => speechServers.reset();
 // data: what the page sends; a settings form sends its draft as it is.
-// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327).
-export const send = async (endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<SentLine> => {
+// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327), and gets the
+// answer (requestCommand); a command without it says only whether it was sent (sendCommand).
+export function send(endpoint: string, data?: SpeechServerRequestData | null): Promise<boolean>;
+export function send(endpoint: string, data: SpeechServerRequestData | null | undefined, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
     if (!["/get/data/speech_server_state", "/get/data/speech_server_devices"].includes(endpoint)) speechServers.set("error", null);
     if (["/run/start_speech_server", "/run/stop_speech_server"].includes(endpoint)) {
         const known = servers.find(name => name === data?.profile);
         const generation = (known ? speechServers.get("state")[known]?.generation : undefined) ?? -1;
         speechServers.set("pending", { ...speechServers.get("pending"), [`${data?.profile}`]: { generation } });
     }
-    const response = await sendOrRequest(endpoint, data, write);
+    const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
     if (response === false) updateError("backend_unavailable");
     return response;
-};
+}
 // The core has started: the settings and the servers' state are asked for again.
 const ready = () => {
     reset();

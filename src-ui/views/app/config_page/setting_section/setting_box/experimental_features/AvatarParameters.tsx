@@ -1,5 +1,5 @@
 import { useI18n } from "@useI18n";
-import type { WriteOptions } from "@useStdoutToPython";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { useOthers, useSaveButtonLogic } from "@logics_configs";
 import { EntryWithSaveButtonContainer, SwitchContainer } from "../_templates/Templates";
 import {

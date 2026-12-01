@@ -408,6 +408,13 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         let _ = core.config().write(keys::FIRST_RUN_SETUP_PENDING, false);
         ok(core.config().read_json(keys::FIRST_RUN_SETUP_PENDING))
     });
+    // Whether it still opens by itself once, after the usage data notice (#1572): a new install
+    // until the UI has opened it.
+    b.get("/get/data/first_run_setup_auto_open", OPEN, keys::FIRST_RUN_SETUP_AUTO_OPEN);
+    b.with("/set/disable/first_run_setup_auto_open", OPEN, |core, _| {
+        let _ = core.config().write(keys::FIRST_RUN_SETUP_AUTO_OPEN, false);
+        ok(core.config().read_json(keys::FIRST_RUN_SETUP_AUTO_OPEN))
+    });
 
     // VR: the values the VR UI reads; the overlay itself is not wired yet (#282)
     b.with("/get/data/overlay_vr_panel_opacity", OPEN, |core, _| ok(core.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS)["opacity"].clone()));

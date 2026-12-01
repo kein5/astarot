@@ -926,7 +926,7 @@ impl RuntimeSetup {
                 })
             })
             .collect();
-        json!({ "runtimes": rows })
+        json!({ "runtimes": rows, "roles": { "onnx_cuda": ONNX_CUDA, "onnx_directml": ONNX_DIRECTML, "translation_llm": LLAMACPP_VULKAN } })
     }
 
     pub fn state(&self) -> Value {
@@ -2022,6 +2022,7 @@ mod tests {
         let catalog = setup_in(dir.path(), Target::Windows, true).catalog();
         let offered: Vec<&str> = catalog["runtimes"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
         assert_eq!(offered, ["rvc", ONNX_CUDA, ONNX_DIRECTML, LLAMACPP_VULKAN]);
+        assert_eq!(catalog["roles"], json!({ "onnx_cuda": offered[1], "onnx_directml": offered[2], "translation_llm": offered[3] }));
         assert_eq!(catalog["runtimes"][2]["device"], "directml");
         let catalog = setup_in(dir.path(), Target::Linux, false).catalog();
         let offered: Vec<&str> = catalog["runtimes"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();

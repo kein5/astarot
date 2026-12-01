@@ -1,7 +1,7 @@
 import * as styles from "./ExperimentalFeatures.css.ts";
 import { useI18n } from "@useI18n";
 import { useExperimentalFeatures, useVr } from "@logics_configs";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../../../../../logics/common/ipcClient.ts";
 import RedoSvg from "@images/redo.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
 import {
@@ -37,7 +37,6 @@ type VrPanelProps = { current: Current; toggle: () => unknown; resetLauncher: ()
 // off until the user turns it on here (Issue #361).
 export const ExperimentalFeatures = () => {
     const { currentIsEnabledOverlayVrPanel, toggleIsEnabledOverlayVrPanel } = useVr();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentExperimentalFeatures, setExperimentalFeatures } = useExperimentalFeatures();
     return (
         <ExperimentalFeatureList
@@ -45,7 +44,7 @@ export const ExperimentalFeatures = () => {
             current={currentExperimentalFeatures}
             setValues={setExperimentalFeatures}
             vrPanel={{ current: currentIsEnabledOverlayVrPanel, toggle: toggleIsEnabledOverlayVrPanel,
-                resetLauncher: () => asyncStdoutToPython("/run/vr_launcher_reset") }}
+                resetLauncher: () => sendCommand("/run/vr_launcher_reset") }}
         />
     );
 };

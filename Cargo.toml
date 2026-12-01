@@ -26,6 +26,7 @@ members = [
     "native/openvr-client",
     "native/ops",
     "native/rvc-runtime",
+    "native/server-runner",
     "native/speech-server",
     "native/talk-ai",
     "native/transcription",

@@ -3,7 +3,7 @@ import type { ComponentType, MouseEvent, SVGProps } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
 import { useIsOpenedConfigPage, useVrPanelLogOutOfView, useVrPanelLauncherIntro } from "@logics_common";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useMainFunction } from "@logics_main";
 import { useStore_MicCaptureWaiting, useStore_SwitchBlocks, useStore_VrVoiceControls } from "@store";
 import { activeSwitchBlock } from "../../logics/main/switchBlocks";
@@ -57,7 +57,6 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
     const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
     const { switches } = useMainFunction();
     const { currentVrPanelLogOutOfView } = useVrPanelLogOutOfView();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentVrPanelLauncherIntro } = useVrPanelLauncherIntro();
     const intro = currentVrPanelLauncherIntro.data;
     const is_log_lost = windows.log && currentVrPanelLogOutOfView.data === true;
@@ -67,7 +66,7 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
     const blockOf = (id: SwitchBlockId, state: SwitchStatus) => activeSwitchBlock(currentSwitchBlocks.data, id, state);
     // Mic input's microphone waits to open, perhaps on Windows' question on the desktop (#1300).
     const { currentMicCaptureWaiting } = useStore_MicCaptureWaiting();
-    const recallLog = () => { openLog(); asyncStdoutToPython("/run/vr_panel_recall_log"); };
+    const recallLog = () => { openLog(); void sendCommand("/run/vr_panel_recall_log"); };
     // The text to speech switch and its stop, as the main window shows them (#1314, V-4). A press
     // asks the main window to press its own (vr-panel-voice), which checks and answers as it does.
     const { currentVrVoiceControls } = useStore_VrVoiceControls();
@@ -101,7 +100,7 @@ export const VrLauncher = ({ windows, toggleLog, openLog, togglePopup }: VrLaunc
             <div className={styles.group} role="group" aria-label={t("vr_panel.tooltip.windows_group")}>
                 <WindowButton Svg={CopyThinSvg} label={is_log_lost ? t("vr_panel.recall_log") : t("vr_panel.window_log")}
                     name={t("vr_panel.window_log")} is_open={windows.log} is_attention={is_log_lost}
-                    onClick={is_log_lost ? () => asyncStdoutToPython("/run/vr_panel_recall_log") : toggleLog} onLongPress={recallLog} />
+                    onClick={is_log_lost ? () => sendCommand("/run/vr_panel_recall_log") : toggleLog} onLongPress={recallLog} />
                 {/* The language, inputs and outputs, and VR settings windows share one button, which lists
                     them (VrWindowsMenu). While one of them is open, it closes that window. */}
                 <WindowButton Svg={WindowsSvg} label={t("vr_panel.window_more")}

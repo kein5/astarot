@@ -37,6 +37,9 @@ pub struct Admission {
     pub publish: Publish,
     pub process: Process,
     pub admitted: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The final is too quiet to be speech (#1516): it is shown, and settled as not delivered
+    /// with the reason "quiet" without being processed.
+    pub quiet: bool,
 }
 
 /// A process-wide monotonic clock in nanoseconds, for `expires_ns`.
@@ -325,6 +328,10 @@ impl Delivery {
                 );
                 if let Some(reason) = self.reason(&update, deadline, &admission) {
                     self.settle(&update, "not_delivered", Some(reason), None);
+                    continue;
+                }
+                if admission.quiet {
+                    self.settle(&update, "not_delivered", Some("quiet"), None);
                     continue;
                 }
                 let mut finals = self.inner.finals.lock().unwrap_or_else(|e| e.into_inner());

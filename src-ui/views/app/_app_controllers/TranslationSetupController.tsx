@@ -35,7 +35,7 @@ export const TranslationSetupController = () => {
         handledChoose.current = chooseRequests;
         openTranslatorList();
     }, [chooseRequests]);
-    const weights = currentCTranslate2WeightTypeStatus.data || [];
+    const weights = currentCTranslate2WeightTypeStatus.data;
     const awaited = waiting ? weights.find(item => item.id === waiting.weightType) : undefined;
     const arrived = awaited?.is_downloaded === true;
     // The download's own job, once it has one: a job of an earlier try is not it.

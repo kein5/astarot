@@ -4,7 +4,7 @@ import type { Check } from "./decode.ts";
 
 // A capture endpoint as the core names it: an object, or null to follow the default device.
 const endpoint: Check = (value, at) => value === null || isRecord(value) ? null : `${at} is not an endpoint`;
-const source = object({ language: string, endpoint, follow_default: optional(boolean) });
+const source = object({ language: string, endpoint, follow_default: optional(boolean), follow_devices: optional(boolean) });
 
 // /get/data/realtime_asr_settings (native/core/src/controller/realtime_asr.rs), and the answer to
 // its write, in the shape the core saves it.
