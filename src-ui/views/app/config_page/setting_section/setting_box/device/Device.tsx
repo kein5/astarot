@@ -184,9 +184,9 @@ const MicContainer = ({ part }: { part: ContainerPart }) => {
                     }
                 ]}
             />
-            {/* The speech recognition on this PC listens to the microphone of its realtime captions,
-                chosen on the speech recognition page: a row leads there (decided on 2026-11-27,
-                #1266 ★3; DESIGN.md "Roles in settings") and says which one it is (#1510). */}
+            {/* The speech recognition on this PC listens to this microphone, unless its realtime
+                captions override it on the speech recognition page: then a row says which one it
+                hears and leads there (#1510; DESIGN.md "Roles in settings"). */}
             <RealtimeSourcePointer source="mic" label={t("config_page.device.realtime_mic_pointer.label")}
                 description={t("config_page.device.realtime_mic_pointer.desc")} action={t("config_page.device.realtime_mic_pointer.action")} />
         </div>
@@ -312,7 +312,7 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
                     />
                 </div>
             </div>
-            {/* What the realtime captions hear of the game is chosen there too (#1266 ★3, #1510). */}
+            {/* What the realtime captions hear of the game follows this speaker the same way (#1510). */}
             <RealtimeSourcePointer source="speaker" label={t("config_page.device.realtime_speaker_pointer.label")}
                 description={t("config_page.device.realtime_speaker_pointer.desc")} action={t("config_page.device.realtime_speaker_pointer.action")} />
         </div>
@@ -364,10 +364,11 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
 };
 
 // The row that leads from this page's microphone or speaker to the input the speech recognition on
-// the PC (speech.cpp) listens to, chosen under "Realtime captions" on the speech recognition page
-// (#1266 ★3). It says which input that is now (#1510): the system's default, the one chosen, or that
-// the one chosen is not connected. With an API engine in use, recognition records this page's
-// choice, so the row is not shown.
+// the PC (speech.cpp) listens to instead, while "Realtime captions" on the speech recognition page
+// overrides this page's choice (#1510; it follows this page by default). It says which input that is
+// now: the system's default, the one chosen, or that the one chosen is not connected. Without an
+// override, or with an API engine in use, recognition records this page's choice, so the row is not
+// shown; nor is it while the captions' settings are not known.
 type RealtimeSourcePointerProps = { source: CaptionSource; label: string; description: string; action: string };
 export const RealtimeSourcePointer = ({ source, label, description, action }: RealtimeSourcePointerProps) => {
     const { t } = useI18n();
@@ -381,7 +382,8 @@ export const RealtimeSourcePointer = ({ source, label, description, action }: Re
     if (CLOUD_TRANSCRIPTION_ENGINES.some(engine => engine.id === currentSelectedTranscriptionEngine.data)) return null;
     const key = `config_page.device.realtime_${source}_pointer`;
     const inUse = realtimeSourceInUse(settings, endpoints, source);
-    const device = inUse === null ? null : inUse.kind === "device" ? inUse.label : t(`${key}.${inUse.kind}`);
-    return <PagePointer label={label} status={device === null ? null : t(`${key}.in_use`, { device })}
+    if (inUse === null || inUse.kind === "devices") return null;
+    const device = inUse.kind === "device" ? inUse.label : t(`${key}.${inUse.kind}`);
+    return <PagePointer label={label} status={t(`${key}.in_use`, { device })}
         description={description} tab="transcription" target={`realtime_${source}`} action={action} />;
 };

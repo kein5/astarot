@@ -15,11 +15,16 @@ export interface RealtimeAsrEndpointId {
     readonly [key: string]: unknown;
 }
 
-// One source's settings. No endpoint and follow_default on follow the system's default device.
+// One source's settings. It listens to the Device page's microphone or speaker, as the API engines
+// record them (#1510), unless follow_devices is off: then the input chosen here overrides it, a
+// device (endpoint), or the system's default while there is none and follow_default is on. Without
+// follow_devices, a source with no device pinned follows the Device page (the core writes it only
+// where it says otherwise, so that the versions before read the file).
 export interface RealtimeAsrSourceSettings {
     readonly language: string;
     readonly endpoint: RealtimeAsrEndpointId | null;
     readonly follow_default?: boolean;
+    readonly follow_devices?: boolean;
 }
 
 // The built-in keywords on or off, and the user's own, "written=reading,reading". removed: the

@@ -165,10 +165,16 @@ pub struct AudioDevices {
     mic: SourceState,
     speaker: SourceState,
     capture: Mutex<Option<Arc<dyn CaptureOwner>>>,
+    /// Told after the choice of a source is saved, whatever saved it (#1510): see
+    /// [`AudioDevices::on_choice`].
+    choice_observers: Mutex<Vec<ChoiceObserver>>,
     check: VirtualMicCheck,
     voice_muted: Mutex<MutedProbe>,
     closed: AtomicBool,
 }
+
+/// What [`AudioDevices::on_choice`] registers.
+pub type ChoiceObserver = Arc<dyn Fn(Source) + Send + Sync>;
 
 impl AudioDevices {
     pub(crate) fn new(config: Arc<Config>, output: Arc<dyn Output>, log: Arc<Log>, platform: Arc<dyn AudioPlatform>) -> Arc<Self> {
@@ -187,6 +193,7 @@ impl AudioDevices {
             mic: SourceState::default(),
             speaker: SourceState::default(),
             capture: Mutex::new(None),
+            choice_observers: Mutex::new(Vec::new()),
             check: VirtualMicCheck::new(),
             voice_muted: Mutex::new(muted),
             closed: AtomicBool::new(false),
@@ -281,6 +288,14 @@ impl AudioDevices {
         *self.capture.lock().unwrap_or_else(|e| e.into_inner()) = Some(owner);
     }
 
+    /// Registers `observer`, told the source each time its choice is saved and published: by the
+    /// user, by Auto Select following the default, or by a capture that moved. It is called under
+    /// the source's lock, so it must not wait for anything: realtime recognition, which follows the
+    /// choice (#1510), looks at it on a thread of its own.
+    pub fn on_choice(&self, observer: ChoiceObserver) {
+        self.choice_observers.lock().unwrap_or_else(|e| e.into_inner()).push(observer);
+    }
+
     // The lists (`model.getList*`)
 
     pub fn host_list(&self) -> Vec<String> {
@@ -355,6 +370,10 @@ impl AudioDevices {
         self.notify(&format!("/run/selectable_{s}_device_options"), self.options_locked(source));
         self.notify(&format!("/run/selected_{s}_device"), json!(name));
         self.notify(&format!("/run/selected_{s}_device_id"), json!(identity));
+        let observers = self.choice_observers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for observer in observers {
+            observer(source);
+        }
         if let (Some(previous), Some(_)) = (previous, device)
             && (device_id(Some(previous)), previous.name.as_str()) != (identity.as_str(), name.as_str())
         {
