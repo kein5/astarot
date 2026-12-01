@@ -317,6 +317,33 @@ test("a minimized window's place is not saved, and a place that cannot be read i
     assert.deepEqual(sent, []);
 });
 
+// The controller does not wait for these (a layout effect and the timers of a resize and a move): a
+// window that cannot answer (it is closing) is logged, and neither call rejects.
+test("a window that cannot say its size or whether it is minimized keeps the layout, saves nothing and is logged", async context => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const attributes = new Set<string>();
+    stubGlobals(context, { devicePixelRatio: 1, document: narrowRoot(attributes) });
+    const runtime = hooks(), sent: unknown[] = [];
+    let size = async () => ({ width: 700 });
+    const appWindow = {
+        isMinimized: async () => { throw new Error("the window is closing"); },
+        innerSize: () => size(),
+    };
+    const { useWindow } = await loadWindow(runtime, appWindow, sent);
+    const hook = runtime.render(useWindow);
+    await hook.asyncUpdateBreakPoint();
+    assert.equal(attributes.has("data-narrow"), true);
+    size = async () => { throw new Error("the window is closing"); };
+    await hook.asyncUpdateBreakPoint();
+    assert.equal(attributes.has("data-narrow"), true, "the width last measured still decides");
+    await hook.asyncSaveWindowGeometry();
+    assert.deepEqual(sent, []);
+    assert.deepEqual(errors.mock.calls.map(([what, error]) => [what, String(error)]), [
+        ["Error getting window size:", "Error: the window is closing"],
+        ["Error getting whether the window is minimized:", "Error: the window is closing"],
+    ]);
+});
+
 test("the title bar maximizes or restores the window as it is now, and minimizes it", async () => {
     const runtime = hooks(), calls: string[] = [];
     let maximized = false;

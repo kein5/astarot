@@ -87,8 +87,16 @@ export const useWindow = () => {
         }
     };
 
+    // Neither this nor asyncUpdateBreakPoint rejects: a window that cannot answer (it is closing) is
+    // logged, as asyncGetWindowGeometry logs it, and its callers do not wait for them.
     const asyncSaveWindowGeometry = async () => {
-        const minimized = await mainWindow(appWindow).isMinimized();
+        let minimized: boolean;
+        try {
+            minimized = await mainWindow(appWindow).isMinimized();
+        } catch (err) {
+            console.error("Error getting whether the window is minimized:", err);
+            return;
+        }
         if (minimized === true) return; // don't save while the window is minimized.
         const data = await asyncGetWindowGeometry();
         // A place that could not be read is not saved: sent without it, the core refuses the save (#1676).
@@ -120,11 +128,18 @@ export const useWindow = () => {
         // answered, the change came about 0.3 s later, at that page's first layout; WebKitGTK 2.52
         // then sometimes stopped laying the page out, and the settings menu stayed outside the window.
         if (measuredWidth !== undefined) applyBreakPoint(measuredWidth);
-        const size = await mainWindow(appWindow).innerSize();
+        let width: number;
+        try {
+            width = (await mainWindow(appWindow).innerSize()).width;
+        } catch (err) {
+            // The layout of the width last measured stays.
+            console.error("Error getting window size:", err);
+            return;
+        }
         // innerSize is in physical pixels; the breakpoint, like the CSS
         // (max-width: 800px) queries, is in CSS pixels. At 150% display
         // scaling an 800px-wide window is 1200 physical pixels.
-        measuredWidth = size.width / globalThis.devicePixelRatio;
+        measuredWidth = width / globalThis.devicePixelRatio;
         applyBreakPoint(measuredWidth);
     };
 
@@ -196,7 +211,7 @@ export const WindowGeometryController = ({ saveGeometry = true }: { saveGeometry
     // narrow (or at a large UI size) never fires a resize event, so it kept the wide layout.
     // Before the browser paints, as the UI size itself is applied (UiSizeController).
     useLayoutEffect(() => {
-        asyncUpdateBreakPoint();
+        void asyncUpdateBreakPoint();
     }, [currentUiScaling.data]);
 
     // A resize or a move is saved once it has rested for 200 ms; what waits ends with the window.
@@ -209,14 +224,14 @@ export const WindowGeometryController = ({ saveGeometry = true }: { saveGeometry
     useTauriListener(windowResized, () => {
         clearTimeout(resizeTimeout.current);
         resizeTimeout.current = setTimeout(() => {
-            if (latest.current.saveGeometry) latest.current.asyncSaveWindowGeometry();
-            latest.current.asyncUpdateBreakPoint();
+            if (latest.current.saveGeometry) void latest.current.asyncSaveWindowGeometry();
+            void latest.current.asyncUpdateBreakPoint();
         }, 200);
     });
     useTauriListener(windowMoved, () => {
         clearTimeout(moveTimeout.current);
         moveTimeout.current = setTimeout(() => {
-            if (latest.current.saveGeometry) latest.current.asyncSaveWindowGeometry();
+            if (latest.current.saveGeometry) void latest.current.asyncSaveWindowGeometry();
         }, 200);
     });
 
