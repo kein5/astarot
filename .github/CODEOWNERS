@@ -41,12 +41,14 @@
 /docs/voice-stack/release-candidates.md @kein5
 /skills/release/ @kein5
 
-# What the packages hold: the bundle and update settings, the installer and the AppImage, and the
-# tools that gather and check the files that go in.
+# What the packages hold: the bundle and update settings, the installer and the AppImage, the
+# PipeWire template of the Linux packages, and the tools that gather and check the files that go in.
 /src-tauri/tauri.conf.json @kein5
 /src-tauri/src/app_update.rs @kein5
 /src-tauri/nsis/ @kein5
-/packaging/ @kein5
+/tools/appimage/ @kein5
+/config/pipewire/ @kein5
+/tools/build.bat @kein5
 /tools/build_linux.py @kein5
 /tools/build_appimage.py @kein5
 /tools/linux_package.py @kein5

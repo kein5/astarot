@@ -4,7 +4,7 @@ The Rust core analyzes text with sudachi.rs and reads `_internal/build/sudachi/s
 (native/core/src/controller/messages.rs, decision 3 in docs/voice-stack/core-integration.md).
 This tool downloads the official SudachiDict release at a fixed version, checks its size and
 SHA-256, and writes the dictionary with its license texts to build/sudachi, where
-tools/app_resources.py stages it. It runs when a package is built (bat/build.bat,
+tools/app_resources.py stages it. It runs when a package is built (tools/build.bat,
 tools/build_linux.py); the app never downloads it. A folder that already holds the same edition,
 checked, is kept.
 

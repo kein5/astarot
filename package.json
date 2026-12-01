@@ -7,7 +7,7 @@
     "packages/segal"
   ],
   "scripts": {
-    "build-resources": "bat\\build.bat",
+    "build-resources": "tools\\build.bat",
     "stage-resources": "python tools/app_resources.py stage --allow-missing",
     "vite": "vite",
     "vite-build": "vite build",

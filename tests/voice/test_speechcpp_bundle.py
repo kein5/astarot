@@ -378,7 +378,7 @@ def _windows_archive(tmp_path, monkeypatch):
 
 
 def test_replace_keeps_a_current_bundle_and_replaces_one_of_another_release(tmp_path, monkeypatch):
-    # bat/build.bat: a stale bundle of an older release made the core refuse speech.cpp silently.
+    # tools/build.bat: a stale bundle of an older release made the core refuse speech.cpp silently.
     m = module()
     source = _windows_archive(tmp_path, monkeypatch)
     output = tmp_path / "build/speechcpp"

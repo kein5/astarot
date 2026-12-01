@@ -20,7 +20,7 @@ export const VersionLabel = ({ isCompact = false }) => {
 
     const onCopy = () => {
         if (isCompact) return;
-        copyToClipboard(`${software_version_number}`);
+        void copyToClipboard(`${software_version_number}`);
     };
 
     return (

@@ -66,7 +66,7 @@ From 0.7.0 the package names start with `ASTAROT` (section 2.10 of ADR-014). Whe
 | `_internal/build/speechcpp-cpu/` (Linux) | The executables of the CPU build of speech.cpp, `bundle.json` and the license texts. It runs when "CPU" is chosen in the settings, and when "Automatic" cannot use a GPU |
 | `_internal/build/astarot-rvc-worker.exe` | The voice conversion worker (no `.exe` on Linux) |
 | `_internal/build/astarot-voice-gate` and others (Linux) | Helper programs for the audio routes: `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (`tools/build_voice_gate.py`; up to 0.5.x they had `vrct-*` names, and there were also `vrct-vc-worker` and `vrct-asr-capture`) |
-| `_internal/build/sudachi/` | The reading dictionary SudachiDict full (`system.dic`) and its license texts (`LEGAL`, `LICENSE-2.0.txt`). `bat\build.bat` and `tools/build_linux.py` download it with `tools/sudachi_dictionary.py` (#924) |
+| `_internal/build/sudachi/` | The reading dictionary SudachiDict full (`system.dic`) and its license texts (`LEGAL`, `LICENSE-2.0.txt`). `tools\build.bat` and `tools/build_linux.py` download it with `tools/sudachi_dictionary.py` (#924) |
 | `_internal/config/pipewire/` (Linux) | The PipeWire settings (`config/pipewire` in the repository) |
 | `_internal/licenses/` | The repository's `LICENSE` and `NOTICE.md`, the license texts of the Rust crates and the NScurl license text (Windows) |
 
@@ -234,7 +234,7 @@ Windowsの配布物は1つです。0.5まではCUDA版（`VRCT-VOX_cuda.zip`）�
 | `_internal/build/speechcpp-cpu/`（Linux） | speech.cppのCPU版の実行ファイル、`bundle.json`、ライセンス文。設定で「CPU」を選んだときと、「自動」でGPUを使えないときに動く |
 | `_internal/build/astarot-rvc-worker.exe` | 声質変換のworker（Linuxでは`.exe`なし） |
 | `_internal/build/astarot-voice-gate`ほか（Linux） | 音声経路の補助プログラム。`astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`（`tools/build_voice_gate.py`。0.5.xまでは`vrct-*`の名前で、`vrct-vc-worker`と`vrct-asr-capture`もあった） |
-| `_internal/build/sudachi/` | 読みの辞書SudachiDict full（`system.dic`）と、そのライセンス文（`LEGAL`、`LICENSE-2.0.txt`）。`bat\build.bat`と`tools/build_linux.py`が`tools/sudachi_dictionary.py`で取得する（#924） |
+| `_internal/build/sudachi/` | 読みの辞書SudachiDict full（`system.dic`）と、そのライセンス文（`LEGAL`、`LICENSE-2.0.txt`）。`tools\build.bat`と`tools/build_linux.py`が`tools/sudachi_dictionary.py`で取得する（#924） |
 | `_internal/config/pipewire/`（Linux） | PipeWireの設定（リポジトリの`config/pipewire`） |
 | `_internal/licenses/` | リポジトリの`LICENSE`と`NOTICE.md`、Rustのクレートのライセンス文、NScurlのライセンス文（Windows） |
 
