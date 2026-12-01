@@ -123,6 +123,9 @@ export type SwitchStatus = { readonly state: string; readonly data: unknown };
 export type ToggleFollower = {
     follow: (status: SwitchStatus, toggle: () => unknown) => (on: boolean) => void;
     settle: (status: SwitchStatus, toggle: () => unknown) => void;
+    // The toggles no longer work the app (the link or its controls turned off): a value that
+    // waits is dropped.
+    forget: () => void;
 };
 
 // One switch set to its toggle's value through its own toggle, so its checks and notices apply: it
@@ -144,6 +147,7 @@ export const createToggleFollower = (): ToggleFollower => {
         settle: (status, toggle) => {
             if (waiting !== null && status.state !== "pending") reach(status, toggle, waiting);
         },
+        forget: () => { waiting = null; },
     };
 };
 

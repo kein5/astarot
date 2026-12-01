@@ -1,10 +1,22 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
+import type { Atom } from "jotai";
+import { Atom_SwitchStates, dynamicStoreAtoms } from "@store";
 import { useLanguageSettings, useMainFunction } from "@logics_main";
-import { useVr } from "@logics_configs";
+import { useExperimentalFeature, useOthers, useVr } from "@logics_configs";
 import { ttsSwitchAtom, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
-import { avatarControlActions, createToggleFollower, runAvatarControl, type AvatarControlActions, type SwitchStatus, type ToggleFollower }
+import { avatarControlActions, avatarParameters, createToggleFollower, runAvatarControl, type AvatarControlActions, type SwitchStatus, type ToggleFollower }
     from "../../../logics/avatarParameters/avatarParameters.ts";
+
+// A switch as the store holds it when a toggle comes, or as the window drew it when the store has
+// no such value. A press made since the window last drew it has already made it pending there, so a
+// value that comes then waits (createToggleFollower) instead of being taken as reached.
+const statusNow = (read: () => unknown, drawn: SwitchStatus): SwitchStatus => {
+    const value = read();
+    return typeof value === "object" && value !== null && "state" in value && "data" in value && typeof value.state === "string"
+        ? { state: value.state, data: value.data } : drawn;
+};
+const readAtom = (atom: Atom<unknown> | undefined) => atom === undefined ? undefined : getDefaultStore().get(atom);
 
 // The text to speech switch as it is now, read from the store: the same switch as the main page's
 // and its hotkey's, pressed through the same press (useVoiceControls.ts, with their checks and
@@ -24,22 +36,31 @@ type Followers = Readonly<Record<"translation" | "tts" | "captions", ToggleFollo
 export const AvatarParametersController = () => {
     const { switches } = useMainFunction();
     const { currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog } = useVr();
+    const { currentAvatarParameters } = useOthers();
     const { setSelectedYourLanguages, setSelectedTargetLanguages } = useLanguageSettings();
+    // Whether the avatar's toggles work the app: the link and its controls are on.
+    const controls = useExperimentalFeature("avatar_parameters") && avatarParameters(currentAvatarParameters.data).controls;
     const followers = useRef<Followers | null>(null);
     followers.current ??= { translation: createToggleFollower(), tts: createToggleFollower(), captions: createToggleFollower() };
     const { translation, tts, captions } = followers.current;
     const actions: AvatarControlActions = {
-        setTranslation: translation.follow(switches.translation.current, switches.translation.toggle),
+        setTranslation: on => translation.follow(statusNow(() => getDefaultStore().get(Atom_SwitchStates).translation, switches.translation.current),
+            switches.translation.toggle)(on),
         setTts: null,
-        setCaptions: captions.follow(currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog),
+        setCaptions: on => captions.follow(statusNow(() => readAtom(dynamicStoreAtoms.Atom_IsEnabledOverlaySmallLog), currentIsEnabledOverlaySmallLog),
+            toggleIsEnabledOverlaySmallLog)(on),
         setYourLanguage: language => setSelectedYourLanguages(language),
         setTargetLanguage: language => setSelectedTargetLanguages({ ...language, target_key: "1" }),
     };
     const latest = useRef(actions);
     latest.current = actions;
     // Drawn again when the translation switch or the captions change: one that has settled gets the
-    // value that waited.
+    // value that waited. With the toggles off, nothing that waited is applied.
     useEffect(() => {
+        if (!controls) {
+            for (const follower of [translation, tts, captions]) follower.forget();
+            return;
+        }
         translation.settle(switches.translation.current, switches.translation.toggle);
         captions.settle(currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog);
     });
