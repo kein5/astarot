@@ -1,5 +1,6 @@
 import { isEdge, type Edge } from "./hexagram.ts";
 import type { ThemeSetting } from "../theme/themes.ts";
+import type { ProxyState } from "../talk_ai/talkAi.ts";
 import type { StopPhase } from "../voice/stopVoice.ts";
 import { isSavedPhraseId, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
 import { FEATURE_SWITCHES, featureLabelKey, featureOfCompanion, type CompanionFeatureId, type FeatureSwitchId, type ToggledSwitchId } from "../catalog/index.ts";
@@ -52,12 +53,18 @@ export type TalkAiState = {
     // The user ends each turn: "Done speaking" is offered.
     manual_turns: boolean;
     provider_name: string;
+    // The session is the proxy conversation (#1565), and what it does by the core's fixed codes:
+    // never what was heard or answered.
+    proxy: boolean;
+    proxy_state: ProxyState | null;
 };
 export const NO_TALK_AI: TalkAiState = Object.freeze({
     active: false, ready: false, sending_audio: false, sending_screen: false, share_output: false, manual_turns: false, provider_name: "",
+    proxy: false, proxy_state: null,
 });
 // What the panel, the tray menu and the pill may ask of an open conversation. None starts one.
-export const TALK_AI_ACTIONS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"] as const;
+// talk_ai_resume asks a proxy session that holds back to listen again (#1565).
+export const TALK_AI_ACTIONS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"] as const;
 export type TalkAiAction = (typeof TALK_AI_ACTIONS)[number];
 const isTalkAiAction = (value: unknown): value is TalkAiAction => TALK_AI_ACTIONS.some(action => action === value);
 
@@ -178,7 +185,7 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
         primary: t("companion.menu_monitor_primary"),
         display: t("companion.menu_monitor_display"),
         missing: t("companion.menu_monitor_missing"),
-        talk_ai_stop: t("companion.menu_talk_ai_stop"),
+        talk_ai_stop: t(talkAi.proxy ? "companion.menu_talk_ai_proxy_stop" : "companion.menu_talk_ai_stop"),
         // The same names as the top bar's buttons: Mute has one name everywhere.
         stop_speech: t("voice_ui.topbar_stop"),
         mute: t("voice_ui.mute_row"),
