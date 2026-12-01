@@ -2171,7 +2171,7 @@ voice_ui:
     voice_list_hint: "サーバーが動いていると、モデルが持つ声を一覧から選べます。"
     output_required: "読み上げるには出力デバイスを選んでください。"
     stop_actions: "停止"
-    tts_description: "チャット入力とマイク音声の確定した翻訳を読み上げます。メイン画面で「テキスト読み上げ（TTS）」をオンにします。同梱サーバーを選んでいると、TTSのオンとオフに合わせてサーバーも起動・停止します。自分で起動したサーバーはそのまま動きます。"
+    tts_description: "チャット入力とマイク音声の確定した翻訳を読み上げます。メイン画面で「テキスト読み上げ（TTS）」をオンにします。同梱サーバーを選んでいると、TTSのオンとオフに合わせてサーバーも起動・停止します。モデルのカードの「試聴する」もサーバーを起動し、TTSがオフなら試聴のあとで止めます。"
     output_hint: "自分で聞く場合はイヤホン、VRChatへ送る場合は仮想ケーブルを選びます。管理された経路では直接音声と出力先を共有します。"
     edit_route: "音声経路を変更"
     route_current: "いまの経路: {{route}}"
@@ -2751,6 +2751,8 @@ model_catalog:
 # 読み上げのモデルの試聴（#415）。決まった短い文を、モニター出力先だけで再生する。
 voice_audition:
     play: "試聴する"
+    # A press waits for the server it started (#1398 ★2).
+    starting: "このモデルのサーバーを起動しています。モデルの読み込みに少し時間がかかります。"
     pending: "試聴を準備中"
     stop: "試聴を止める"
     tooltip: "使用中のモデルが決まった短い文を読み上げます。モニター出力先だけで再生し、VRChatへは送りません。"
@@ -2775,7 +2777,6 @@ voice_audition:
         vc_worker_eof: "変換の処理が途中で止まりました。もう一度押してください。"
     blocked:
         not_in_use: "試聴できるのは使用中のモデルだけです。"
-        server_stopped: "下の「サーバーを起動」を押すと試聴できます。"
         monitor_off: "試聴はモニター出力先で再生します。「自分のスピーカーでも聞く」をオンにすると試聴できます。"
         muted: "ミュート中は試聴できません。「ミュートを解除」を押すと試聴できます。"
     errors:
@@ -2787,7 +2788,7 @@ voice_audition:
         voice_audition_monitor_off: "モニター出力がオフです。「自分のスピーカーでも聞く」をオンにしてください。"
         voice_audition_monitor_blocked: "モニター出力先が声の出力先か仮想ケーブルです。スピーカーかヘッドホンを選んでください。"
         voice_audition_devices_unavailable: "音声デバイスの一覧を読めないため試聴できません。少し待ってからもう一度押してください。"
-        voice_audition_server_not_ready: "このモデルのサーバーが動いていません。先に「サーバーを起動」を押してください。"
+        voice_audition_server_not_ready: "試聴の前にこのモデルのサーバーが止まりました。もう一度押してください。"
         voice_audition_timeout: "試聴が30秒で終わらなかったので止めました。"
         monitor_output_missing: "モニター出力先が見つかりません。選び直してください。"
         monitor_output_disconnected: "モニター出力先が切断されました。"

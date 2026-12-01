@@ -619,16 +619,23 @@ fn a_voice_audition_plays_on_the_monitor_only_and_never_logs_its_sentence() {
         let answer = run.ui.request("/run/start_voice_audition", Some(bad));
         assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "voice_audition_request_invalid"), "{answer}");
     }
-    // The profile's bundled server must run: the audition never starts one.
-    let answer = run.audition();
-    assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(409), "voice_audition_server_not_ready"));
-    assert_eq!(run.ui.ok("/get/data/speech_server_state", None)["japanese"]["state"], "stopped");
-
-    run.start_japanese_server();
+    // #1398 ★2: the press starts the profile's bundled server, waits for it, reads, and stops the
+    // server again, since nothing else uses it.
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    assert_eq!(state()["japanese"]["state"], "stopped");
     let answer = run.audition();
     assert_eq!(answer["status"], 200, "{answer}");
-    assert_eq!((answer["result"]["state"].clone(), answer["result"]["profile"].clone()), (json!("playing"), json!("japanese")));
+    let result = &answer["result"];
+    assert_eq!((result["state"].clone(), result["profile"].clone(), result["stage"].clone()), (json!("playing"), json!("japanese"), json!("starting")));
     assert_eq!(run.audition_outcome(&answer["result"]["run"]), json!(["completed", null]));
+    eventually("the audition's server stops", || state()["japanese"]["state"] == "stopped");
+
+    // A server that runs already is read with as it is, and keeps running.
+    run.start_japanese_server();
+    let answer = run.audition();
+    assert_eq!((answer["status"].clone(), answer["result"]["stage"].clone()), (json!(200), json!("preparing")), "{answer}");
+    assert_eq!(run.audition_outcome(&answer["result"]["run"]), json!(["completed", null]));
+    assert_eq!(state()["japanese"]["state"], "ready");
 
     let monitor = format!("monitor:{MONITOR}");
     let played = run.voice.played();
@@ -650,6 +657,65 @@ fn a_voice_audition_plays_on_the_monitor_only_and_never_logs_its_sentence() {
     assert!(log.contains("/run/start_voice_audition"));
     assert!(!log.contains(&sentence), "the sentence reached the log");
     assert!(!log.contains("/get/data/voice_audition_state"), "a polled state was logged, or the start-up snapshot has it");
+    run.ui.stop();
+}
+
+// #1398 ★2 (decided on 2026-11-28): Settings has no start or stop of the TTS servers, and a press of
+// the audition starts its profile's server. The press holds the server it started: its own stop lets
+// it go, and the server stops. An ON while the press waits shares the server: the sample's end
+// leaves it to TTS, and OFF stops it.
+#[test]
+fn an_audition_starts_its_server_holds_it_and_shares_it_with_the_switch() {
+    let voice = json!({ "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled", "monitor": "on", "monitor_device": MONITOR });
+    // `gate`: the stand-in loads until `MODEL.go` exists.
+    let (run, _models, model) = auditioning("tts_gate", voice, FakeAudio::new());
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    let mut go = model.into_os_string();
+    go.push(".go");
+
+    // Its stop while the server loads: the server it started stops too.
+    let first = run.audition();
+    assert_eq!((first["status"].clone(), first["result"]["stage"].clone()), (json!(200), json!("starting")), "{first}");
+    eventually("the press starts the server", || state()["japanese"]["state"] == "preparing");
+    assert_eq!(run.audition_state()["stage"], "starting");
+    run.ui.ok("/run/stop_voice_audition", None);
+    assert_eq!(run.audition_outcome(&first["result"]["run"]), json!(["stopped", null]));
+    eventually("its server stops", || state()["japanese"]["state"] == "stopped");
+
+    // An ON while the next press waits takes the same server, without a second start.
+    let second = run.audition();
+    eventually("the press starts the server again", || state()["japanese"]["state"] == "preparing");
+    let generation = state()["japanese"]["generation"].clone();
+    let mark = run.ui.send("/run/enable_tts", Some(json!({ "generation": run.generation() })));
+    eventually("the ON waits for that server", || run.status()["tts_server_starting"] == true);
+    std::fs::write(&go, b"").unwrap();
+    assert_eq!(run.audition_outcome(&second["result"]["run"]), json!(["completed", null]));
+    let on = run.ui.wait_from(mark, "the ON's answer", |line| line["endpoint"] == "/run/enable_tts");
+    assert_eq!(on["status"], 200, "{on}");
+    let after = state();
+    assert_eq!((after["japanese"]["state"].clone(), after["japanese"]["generation"].clone()), (json!("ready"), generation), "the sample's end stopped the server TTS uses");
+    run.ui.ok("/run/disable_tts", None);
+    eventually("OFF stops the shared server", || state()["japanese"]["state"] == "stopped");
+    run.ui.stop();
+}
+
+// #1398 ★2: a press whose server cannot start says why, as the switch's ON does, and leaves nothing
+// running. A model that is not there is refused before anything starts.
+#[test]
+fn an_audition_whose_server_cannot_start_says_why() {
+    let voice = json!({ "output_device": OUTPUT, "monitor": "on", "monitor_device": MONITOR });
+    // `oom`: the stand-in exits at once, as speech.cpp does when the model does not fit in memory.
+    let (run, _models, _model) = auditioning("tts_oom", voice, FakeAudio::new());
+    let state = || run.ui.ok("/get/data/speech_server_state", None);
+    let answer = run.audition();
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(run.audition_outcome(&answer["result"]["run"]), json!(["failed", "speech_server_out_of_memory"]));
+    assert_ne!(state()["japanese"]["state"], "ready");
+
+    let row = json!({ "model": "", "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    run.ui.ok("/set/data/speech_server_settings", Some(json!({ "version": 1, "profiles": { "japanese": row.clone(), "multilingual": row.clone(), "asr": row } })));
+    let answer = run.audition();
+    assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(409), "speech_server_model_invalid"), "{answer}");
     run.ui.stop();
 }
 

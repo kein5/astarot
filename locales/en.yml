@@ -2172,7 +2172,7 @@ voice_ui:
     voice_list_hint: "While the server runs, the voices of its model are listed to choose from."
     output_required: "Choose an output device to read aloud."
     stop_actions: "Stop"
-    tts_description: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. A server you start yourself keeps running."
+    tts_description: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. Play sample on the model's card starts the server too, and stops it after the sample unless TTS is on."
     output_hint: "Choose headphones to listen locally, or a virtual cable for VRChat. The managed route shares its output with direct voice."
     edit_route: "Change the audio route"
     route_current: "In use: {{route}}"
@@ -2757,6 +2757,8 @@ model_catalog:
 # The voice audition of the TTS catalog (#415): a short fixed sentence, played on the monitor output only.
 voice_audition:
     play: "Play sample"
+    # A press waits for the server it started (#1398 ★2).
+    starting: "Starting this model's server. Loading the model takes a moment."
     pending: "Preparing sample"
     stop: "Stop sample"
     tooltip: "The model in use reads a short fixed sentence. It plays only on your monitor output and is never sent to VRChat."
@@ -2781,7 +2783,6 @@ voice_audition:
         vc_worker_eof: "The conversion stopped partway. Press again."
     blocked:
         not_in_use: "Only the model in use can play a sample."
-        server_stopped: "Press \"Start server\" below to play a sample."
         monitor_off: "Samples play on the monitor output. Turn on \"Hear it on my speakers\" to play one."
         muted: "Samples do not play while muted. Press \"Unmute\" to play one."
     errors:
@@ -2793,7 +2794,7 @@ voice_audition:
         voice_audition_monitor_off: "The monitor output is off. Turn on \"Hear it on my speakers\"."
         voice_audition_monitor_blocked: "The monitor output is the voice output or a virtual cable. Choose your speakers or headphones."
         voice_audition_devices_unavailable: "The audio devices could not be listed, so no sample plays. Wait a moment and press again."
-        voice_audition_server_not_ready: "This model's server is not running. Press \"Start server\" first."
+        voice_audition_server_not_ready: "This model's server stopped before the sample played. Press again."
         voice_audition_timeout: "The sample took longer than 30 seconds and was stopped."
         monitor_output_missing: "The monitor output was not found. Choose it again."
         monitor_output_disconnected: "The monitor output was disconnected."
