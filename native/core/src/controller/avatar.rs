@@ -13,10 +13,11 @@
 //!   that loads with a toggle on sets that switch, as a toggle does.
 //!
 //! What is sent: a value only when it changes, and every value again after an avatar change, as
-//! VRChat sets a new avatar's parameters to their defaults. A part turned off, a renamed
-//! parameter and the whole link turned off reset what they had sent (false) once, so the avatar
-//! does not keep showing an old state. Receiving needs VRChat on the same PC and OSCQuery on, as mic
-//! mute sync does; sending goes to the OSC destination.
+//! VRChat sets a new avatar's parameters to their defaults, and after a change of the OSC
+//! destination, which has none of them yet. A part turned off, a renamed parameter and the whole
+//! link turned off reset what they had sent (false) once, so the avatar does not keep showing an
+//! old state. Receiving needs VRChat on the same PC and OSCQuery on, as mic mute sync does; sending
+//! goes to the OSC destination.
 //!
 //! Nothing here logs text, names or values.
 
@@ -194,6 +195,12 @@ pub fn toggled(value: Option<&OscArg>) -> Option<bool> {
 struct LinkState {
     /// What the avatar was last sent, by parameter name.
     sent: HashMap<String, OscArg>,
+    /// The OSC destination `sent` went to (`Adapters::osc_destination`): a new one gets every
+    /// value again, as no avatar change is heard from a destination on another PC.
+    destination: u64,
+    /// How many avatar changes were heard: a send that was under way at one is not taken as sent
+    /// to the new avatar.
+    avatars: u64,
     /// What the avatar's toggles last said, by parameter name, while the controls work.
     heard: HashMap<String, bool>,
     /// Text to speech became audible in the speech in progress.
@@ -238,6 +245,7 @@ impl Core {
             // toggles sets its switch as it loads.
             state.sent.clear();
             state.heard.clear();
+            state.avatars += 1;
             return;
         }
         let Some(name) = address.strip_prefix(AVATAR_PARAMETERS) else { return };
@@ -253,30 +261,52 @@ impl Core {
         }
     }
 
-    /// One look: what the avatar should have now, sent where it changed.
+    /// One look: what the avatar should have now, sent where it changed. What to send is decided
+    /// under the state's lock and sent without it: a send waits while the OSC handler changes its
+    /// destination, and that change waits for VRChat's receive thread, which may be waiting for
+    /// this lock to hear a toggle (`avatar_heard`).
     fn avatar_look(&self) {
         let settings = self.avatar_settings();
         let Some(adapters) = self.adapters() else { return };
         let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = self.config().read(keys::ENABLE_TRANSLATION);
+        let destination = adapters.osc_destination();
+        let (avatars, wanted, sends) = {
+            let mut state = self.avatar.state();
+            if !active {
+                state.audible = false;
+            }
+            // While the controls do not work, what the toggles said is forgotten: when they work
+            // again, a toggle's next value sets its switch.
+            if !settings.enabled || !settings.controls {
+                state.heard.clear();
+            }
+            // A new destination has none of the values yet.
+            if state.destination != destination {
+                state.sent.clear();
+                state.destination = destination;
+            }
+            let observed = Observed { speaking: active && state.audible, translating, rvc };
+            let wanted = desired(&settings, observed);
+            let sends = plan(&state.sent, &wanted);
+            (state.avatars, wanted, sends)
+        };
+        if sends.is_empty() {
+            return;
+        }
+        let delivered: Vec<(String, OscArg)> =
+            sends.into_iter().filter(|(name, value)| adapters.send_avatar_parameter(name, value.clone())).collect();
         let mut state = self.avatar.state();
-        if !active {
-            state.audible = false;
+        // The avatar or the destination changed while sending: the next look sends everything.
+        // A send that failed is not recorded, so the next look tries it again.
+        if state.avatars != avatars || adapters.osc_destination() != destination {
+            return;
         }
-        // While the controls do not work, what the toggles said is forgotten: when they work
-        // again, a toggle's next value sets its switch.
-        if !settings.enabled || !settings.controls {
-            state.heard.clear();
-        }
-        let observed = Observed { speaking: active && state.audible, translating, rvc };
-        let wanted = desired(&settings, observed);
-        for (name, value) in plan(&state.sent, &wanted) {
-            if adapters.send_avatar_parameter(&name, value.clone()) {
-                if wanted.iter().any(|(wanted, _)| *wanted == name) {
-                    state.sent.insert(name, value);
-                } else {
-                    state.sent.remove(&name);
-                }
+        for (name, value) in delivered {
+            if wanted.iter().any(|(wanted, _)| *wanted == name) {
+                state.sent.insert(name, value);
+            } else {
+                state.sent.remove(&name);
             }
         }
     }
@@ -332,11 +362,11 @@ impl Core {
             }
         }
         let Some(adapters) = self.adapters() else { return };
-        let mut state = self.avatar.state();
-        for (name, value) in plan(&state.sent, &[]) {
+        // Sent without the state's lock, as a look sends.
+        let sent = std::mem::take(&mut self.avatar.state().sent);
+        for (name, value) in plan(&sent, &[]) {
             adapters.send_avatar_parameter(&name, value);
         }
-        state.sent.clear();
     }
 }
 

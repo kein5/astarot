@@ -112,7 +112,9 @@ impl Adapters {
         reply
     }
 
-    /// `model.setOscIpAddress` / `setOscPort`: a pending mute query no longer counts.
+    /// `model.setOscIpAddress` / `setOscPort`: a pending mute query no longer counts. What the
+    /// avatar link sent went to the previous destination: it sends every value again (#382), also
+    /// after a change that failed, as the handler may have gone back to the previous one.
     fn change_destination(
         &self,
         change: impl FnOnce(&dyn super::Osc) -> Result<(), OscError>,
@@ -125,6 +127,18 @@ impl Adapters {
         self.with_mute(|state| {
             self.invalidate(state);
         });
+        let changed = self.open_or_change(change, ip, port);
+        self.destination.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        changed
+    }
+
+    /// The change made by the open handler, or the new destination opened when none is open.
+    fn open_or_change(
+        &self,
+        change: impl FnOnce(&dyn super::Osc) -> Result<(), OscError>,
+        ip: &str,
+        port: Option<u16>,
+    ) -> Result<(), OscError> {
         if let Some(osc) = self.osc() {
             return change(osc.as_ref());
         }

@@ -11,6 +11,7 @@ use common::net::eventually;
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::net::UdpSocket;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, OscMessage, decode_packet};
 
@@ -119,6 +120,47 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
     ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": false })));
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(900)), all_off, "reset");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(600)), Vec::new());
+    run.ui.stop();
+}
+
+// A destination on another PC sends no avatar change: the new one gets every value at once.
+#[test]
+fn a_new_destination_gets_every_value_again() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    let all = vec![bool_of("ASTAROT/Speaking", false), bool_of("ASTAROT/Translating", false), bool_of("ASTAROT/RVC", false)];
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)), all);
+    let moved = UdpSocket::bind((DESTINATION, 0)).unwrap();
+    let port = moved.local_addr().unwrap().port();
+    assert_eq!(ui.ok("/set/data/osc_port", Some(json!(port))), port);
+    assert_eq!(arrived(&moved, Duration::from_millis(700)), all, "the values the old destination had");
+    assert_eq!(arrived(&moved, Duration::from_millis(400)), Vec::new(), "then only what changes");
+    run.ui.stop();
+}
+
+// A send waits while the OSC handler changes its destination, and that change waits for the
+// receive thread: a toggle heard meanwhile must not wait for the send.
+#[test]
+fn a_toggle_is_heard_while_a_value_waits_to_be_sent() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    let osc = run.opened.last();
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 3);
+    osc.hold_sends(true);
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "rvc": "Badge/RVC" } })));
+    eventually("the renamed part's send waits", || osc.sends_waiting.load(Ordering::SeqCst) > 0);
+    let mark = ui.send("/get/data/avatar_parameters", None);
+    let (done, heard) = std::sync::mpsc::channel();
+    let ear = osc.clone();
+    std::thread::spawn(move || {
+        ear.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
+        let _ = done.send(());
+    });
+    let heard = heard.recv_timeout(Duration::from_secs(1));
+    osc.hold_sends(false);
+    assert!(heard.is_ok(), "the toggle waited for the send");
+    eventually("the toggle asks for its switch", || !ui.on(mark, "/run/avatar_parameter_control").is_empty());
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), vec![bool_of("Badge/RVC", false), bool_of("ASTAROT/RVC", false)]);
     run.ui.stop();
 }
 
