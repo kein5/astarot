@@ -195,7 +195,7 @@ async function composer(subject: Subject, autoClear = false) {
     runtime.store = subject.runtime.store;
     const { MessageInputBox } = await loadModule<typeof import("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx")>(new URL("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx", import.meta.url), runtime, {
         "@store": subject.stores,
-        "@logics_common": { useProvidedMessageActions: () => subject.message },
+        "@logics_common": { useProvidedMessageActions: () => subject.message, withHeldLine: subject.withHeldLine },
         "@logics_configs": { useSettingValue: (name: string) => ({ data: name === "SendMessageButtonType" ? "show" : autoClear }) },
         "@logics_main": { useMessageLogScroll: () => ({ scrollToBottom() {} }) },
         "../../../../../../logics/common/chatboxLength": chatboxLength,
@@ -477,6 +477,25 @@ test("#1622: the recorder's line that waits for the user is a row not sent, and 
     assert.deepEqual(subject.writes, [], "nothing is sent");
     const mirrored = decodeLogUpdate(null, encodeLogUpdate(null, { state: "ok", data: subject.rows() }).message);
     assert.deepEqual(mirrored?.rows, subject.rows(), "the VR panel shows the same rows");
+});
+
+test("#1622: a line put in the box while a sent line is recalled waits after the draft too", async () => {
+    const subject = await setup(), input = await composer(subject);
+    // Test data: a row with only what the history reads.
+    subject.runtime.store.set(subject.stores.Atom_MessageLogs, { state: "ok", data: unchecked<MessageLogRow[]>([sentRow("old", "前の文")]) });
+    input.change("書きかけ");
+    input.key("ArrowUp");
+    assert.equal(input.input(), "前の文");
+    subject.receiveRoutes({ endpoint: "/run/transcription_send_mic_message", status: 200,
+        result: { original: { message: "こんにちは", transliteration: [] }, translations: [], delivery_reason: "held" } });
+    input.render();
+    assert.equal(input.input(), "前の文 こんにちは", "the line is shown after the recalled one");
+    // The held line's own row is the newest sent line; past it, the draft comes back with the line.
+    input.key("ArrowDown");
+    assert.equal(input.input(), "こんにちは");
+    input.key("ArrowDown");
+    assert.equal(input.input(), "書きかけ こんにちは");
+    assert.deepEqual(subject.writes, [], "nothing is sent");
 });
 
 test("a message kept out of the chatbox by the setting keeps that reason on its row, typed or spoken", async () => {

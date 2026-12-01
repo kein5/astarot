@@ -3,7 +3,7 @@ import type { ChangeEvent, KeyboardEvent } from "react";
 import { useStore } from "jotai";
 import * as styles from "./MessageInputBox.css.ts";
 import SendMessageSvg from "@images/send_message.svg?react";
-import { useProvidedMessageActions } from "@logics_common";
+import { useProvidedMessageActions, withHeldLine } from "@logics_common";
 import { useSettingValue } from "@logics_configs";
 import { useMessageLogScroll } from "@logics_main";
 import { useI18n } from "@useI18n";
@@ -24,7 +24,9 @@ const isRecallable = (log: MessageLogRow): log is RecallableRow => log.category 
 
 export const MessageInputBox = memo(function MessageInputBox() {
     const { t } = useI18n();
-    const history = useRef<{ id: string; draft: string } | null>(null);
+    // The sent line recalled into the box (Shift+Up), the draft it replaced, and the words the box
+    // shows for it.
+    const history = useRef<{ id: string; draft: string; shown: string } | null>(null);
     const sending = useRef(false);
     const [pending, setPending] = useState(false);
     const atoms = useStore();
@@ -47,6 +49,16 @@ export const MessageInputBox = memo(function MessageInputBox() {
         // Auto-clear and history recall also change the value without onChange.
         if (!currentMessageInputValue.data.trim()) stopTyping();
     }, [currentMessageInputValue.data, stopTyping]);
+
+    useEffect(() => {
+        // A line Mic input puts in the box while a sent line is recalled (#1622) waits after the
+        // draft too, so that leaving the recall keeps it.
+        const selection = history.current, value = currentMessageInputValue.data;
+        if (!selection || value === selection.shown) return;
+        const shown = selection.shown.trimEnd();
+        const added = value.startsWith(shown) ? value.slice(shown.length) : "";
+        history.current = { ...selection, shown: value, draft: withHeldLine(selection.draft, added) };
+    }, [currentMessageInputValue.data]);
 
     const onSubmitFunction = async (e: SubmitEvent) => {
         e.preventDefault();
@@ -101,8 +113,9 @@ export const MessageInputBox = memo(function MessageInputBox() {
             }
             const next = index + (e.key === "ArrowUp" ? -1 : 1);
             if (next >= 0 && next < rows.length) {
-                history.current = { id: rows[next].id, draft: selection?.draft ?? currentMessageInputValue.data };
-                updateMessageInputValue(rows[next].messages.original.message);
+                const shown = rows[next].messages.original.message;
+                history.current = { id: rows[next].id, draft: selection?.draft ?? currentMessageInputValue.data, shown };
+                updateMessageInputValue(shown);
             } else if (selection && next >= rows.length) {
                 updateMessageInputValue(selection.draft);
                 history.current = null;

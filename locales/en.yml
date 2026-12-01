@@ -1040,7 +1040,7 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_confirm_before_send:
             label: "Check recognized lines before sending"
-            desc: "Puts what Mic input recognizes in the message box instead of sending it. Press Enter there to send a line as typed text; until then it is not translated, spoken or sent. The message box is in the main window. Noise and lines the word filter takes are not put there."
+            desc: "Puts what Mic input recognizes in the message box instead of sending it. Send a line from there as you send what you type; until then it is not translated, spoken or sent. The message box is in the main window. Noise and lines the word filter takes are not put there."
         mic_word_filter:
             remove_word: "Remove {{word}}"
             label: "Mic input word filter"

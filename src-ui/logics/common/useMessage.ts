@@ -62,8 +62,8 @@ export const failSentMessageLog = (payload?: unknown) => {
 };
 
 // A microphone line that waits for the user to send it (#1622): it goes into the message box after
-// what the box holds, a space between, so that nothing typed there is lost. Enter sends it as typed
-// text. The box keeps its focus as it is: the user may be in VRChat.
+// what the box holds, a space between, so that nothing typed there is lost. It is sent from there as
+// typed text. The box keeps its focus as it is: the user may be in VRChat.
 export const withHeldLine = (box: string, line: string): string => {
     const text = line.trim();
     if (!text) return box;

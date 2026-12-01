@@ -1040,7 +1040,7 @@ config_page:
         # #1622: recognized microphone lines wait in the message box until the user sends them.
         mic_confirm_before_send:
             label: "認識した文を送る前に確かめる"
-            desc: "マイク入力で認識した文を、送らずにメッセージ入力欄に入れます。入力欄でEnterを押すと、入力した文と同じように送ります。それまでは翻訳も読み上げも送信もしません。入力欄はメインのウィンドウにあります。雑音と、ワードフィルターにかかった文は入れません。"
+            desc: "マイク入力で認識した文を、送らずにメッセージ入力欄に入れます。入力欄から、入力した文と同じように送れます。それまでは翻訳も読み上げも送信もしません。入力欄はメインのウィンドウにあります。雑音と、ワードフィルターにかかった文は入れません。"
         mic_word_filter:
             remove_word: "「{{word}}」を削除"
             label: "ワードフィルター"
