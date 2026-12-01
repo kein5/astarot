@@ -333,7 +333,7 @@ def test_real_7zip_listing_does_not_mistake_zip_for_nsis(tmp_path, monkeypatch):
 
 
 def _zip_module():
-    path = Path(__file__).resolve().parents[2] / "utils/zip.py"
+    path = Path(__file__).resolve().parents[2] / "tools/zip.py"
     spec = importlib.util.spec_from_file_location("fork_zip_builder", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

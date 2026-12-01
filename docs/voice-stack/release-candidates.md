@@ -38,7 +38,7 @@ When you change the release flow, update this diagram in the same PR. The diagra
 | `main` | Stable | `X.Y.Z` (for example `0.1.0`) | A normal release, shown as the latest |
 | `develop` | Beta | `X.Y.Z-beta.N` (for example `0.2.0-beta.1`) | A pre-release, not made the latest |
 
-If the branch and the version format do not match, no draft is made. The app also decides its release channel from the `-beta` in the version. A stable release is made by cutting a `release/X.Y.Z` branch from develop, changing only the version to `X.Y.Z` (`utils/update_version.py`) and merging it into main through a PR. The main branch is protected and changes only through a PR that passes the required checks. Merging the PR into main starts building the candidates and preparing the draft automatically ([Make the draft](#make-the-draft)). Publishing opens a PR that merges main back into develop automatically ([After publishing](#after-publishing)). After merging that PR, move develop on to the next `-beta.N`. To fix a published version urgently, cut the branch from main as the next section describes.
+If the branch and the version format do not match, no draft is made. The app also decides its release channel from the `-beta` in the version. A stable release is made by cutting a `release/X.Y.Z` branch from develop, changing only the version to `X.Y.Z` (`tools/update_version.py`) and merging it into main through a PR. The main branch is protected and changes only through a PR that passes the required checks. Merging the PR into main starts building the candidates and preparing the draft automatically ([Make the draft](#make-the-draft)). Publishing opens a PR that merges main back into develop automatically ([After publishing](#after-publishing)). After merging that PR, move develop on to the next `-beta.N`. To fix a published version urgently, cut the branch from main as the next section describes.
 
 ### Change freeze during the beta period
 
@@ -457,7 +457,7 @@ flowchart TD
 | `main` | 正式版 | `X.Y.Z`（例: `0.1.0`） | 通常のリリース。最新版として表示 |
 | `develop` | ベータ版 | `X.Y.Z-beta.N`（例: `0.2.0-beta.1`） | プレリリース。最新版にはしない |
 
-ブランチと版の形式が一致しない場合、下書きは作成しません。アプリ内のリリースチャンネル判定も版の`-beta`で行います。正式版は、developから`release/X.Y.Z`ブランチを切って版だけを`X.Y.Z`に変え（`utils/update_version.py`）、mainへのPRで統合してから作成します。mainは保護されていて、必須チェックに通ったPRでしか変更できません。PRをmainへマージすると、候補の作成と下書きの準備が自動で始まります（[下書きを作る](#下書きを作る)）。公開すると、mainをdevelopへ戻すPRが自動で開きます（[公開したあと](#公開したあと)）。そのPRをマージしてから、developを次の`-beta.N`へ進めます。公開済みの版を急いで直すときは、次の節のとおりmainから切ります。
+ブランチと版の形式が一致しない場合、下書きは作成しません。アプリ内のリリースチャンネル判定も版の`-beta`で行います。正式版は、developから`release/X.Y.Z`ブランチを切って版だけを`X.Y.Z`に変え（`tools/update_version.py`）、mainへのPRで統合してから作成します。mainは保護されていて、必須チェックに通ったPRでしか変更できません。PRをmainへマージすると、候補の作成と下書きの準備が自動で始まります（[下書きを作る](#下書きを作る)）。公開すると、mainをdevelopへ戻すPRが自動で開きます（[公開したあと](#公開したあと)）。そのPRをマージしてから、developを次の`-beta.N`へ進めます。公開済みの版を急いで直すときは、次の節のとおりmainから切ります。
 
 ### ベータ期間の変更凍結
 
