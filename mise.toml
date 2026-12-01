@@ -181,7 +181,7 @@ description = "VOICEVOX worker in build/ (downloads nothing)"
 run = "python tools/build_voicevox_worker.py"
 
 [tasks."build:windows"]
-description = "Windows app build (npm run build: stops a running app and cleans first)"
+description = "Windows app build (npm run build: cleans first)"
 run = "npm run build"
 
 [tasks."build:linux"]
