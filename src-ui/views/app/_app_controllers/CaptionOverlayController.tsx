@@ -81,14 +81,14 @@ export const CaptionOverlayController = () => {
     // The handlers are the latest render's, with its settings.
     useTauriListener<DroppedPlacement>("caption-overlay-moved", ({ payload }) => {
         const dropped = placementOf(payload);
-        if (dropped) setOverlayDesktopPlacement(dropped);
+        if (dropped) void setOverlayDesktopPlacement(dropped);
     }, { enabled: supported, onError: () => {} });
     useTauriListener("caption-overlay-font-step", ({ payload }) => {
         const from = asked.current.sizes.at(-1) ?? settings.font_size;
         const next = steppedFontSize(from, payload);
         if (next === from) return;
         asked.current.sizes.push(next);
-        setOverlayDesktopSettings({ ...settings, font_size: next });
+        void setOverlayDesktopSettings({ ...settings, font_size: next });
     }, { enabled: supported, onError: () => {} });
 
     useEffect(() => {

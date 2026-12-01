@@ -110,11 +110,11 @@ const MicContainer = ({ part }: { part: ContainerPart }) => {
     } = useDevice();
 
     const selectFunction_host = (selected_data: DropdownSelection) => {
-        setSelectedMicHost(selected_data.selected_id);
+        void setSelectedMicHost(selected_data.selected_id);
     };
 
     const selectFunction_device = (selected_data: DropdownSelection) => {
-        setSelectedMicDeviceId(selected_data.selected_id);
+        void setSelectedMicDeviceId(selected_data.selected_id);
     };
 
     const is_disabled_selector = currentEnableAutoMicSelect.data === true || currentEnableAutoMicSelect.state === "pending";
@@ -253,7 +253,7 @@ const SpeakerContainer = ({ part }: { part: ContainerPart }) => {
     } = useDevice();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedSpeakerDeviceId(selected_data.selected_id);
+        void setSelectedSpeakerDeviceId(selected_data.selected_id);
     };
 
     const is_disabled_selector = currentEnableAutoSpeakerSelect.data === true || currentEnableAutoSpeakerSelect.state === "pending";

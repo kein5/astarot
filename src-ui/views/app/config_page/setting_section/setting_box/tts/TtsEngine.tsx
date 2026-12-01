@@ -194,7 +194,7 @@ export const TtsEngine = ({ draft, setDraft, resetDraft, saved, part }: TtsEngin
     // Check when an engine is chosen or the page opens with one; a typed URL is checked with the
     // button. The part with the engine's settings checks it; the choice alone does not.
     // biome-ignore lint/correctness/useExhaustiveDependencies: only the engine starts a check (see above), not the typed URL.
-    useEffect(() => { if (spec && details) check(); }, [engine]);
+    useEffect(() => { if (spec && details) void check(); }, [engine]);
 
     const choose = (value: string) => setDraft(current => {
         // A voice belongs to its engine. Coming back to the saved engine brings its saved voice back.

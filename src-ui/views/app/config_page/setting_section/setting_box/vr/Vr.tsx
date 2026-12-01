@@ -81,8 +81,8 @@ export const Vr = () => {
 
     const restoreDefaultSettings = () => {
         resetEditor.current?.();
-        setOverlaySmallLogSettings(ui_configs.overlay_small_log_default_settings);
-        setOverlayLargeLogSettings(ui_configs.overlay_large_log_default_settings);
+        void setOverlaySmallLogSettings(ui_configs.overlay_small_log_default_settings);
+        void setOverlayLargeLogSettings(ui_configs.overlay_large_log_default_settings);
     };
 
     // What a first start turns on is in sight: the captions in VR and on the desktop. Where they
@@ -278,12 +278,12 @@ const OverlaySettingsContainer = ({
         updateSettings(key, value);
         timerRef.current = setTimeout(() => {
             timerRef.current = null;
-            sendSettings();
+            void sendSettings();
         }, 50);
     };
     const selectFunction: ChangeOverlay = (key, value) => {
         updateSettings(key, value);
-        sendSettings();
+        void sendSettings();
     };
 
 

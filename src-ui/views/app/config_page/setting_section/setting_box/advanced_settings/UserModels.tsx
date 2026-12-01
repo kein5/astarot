@@ -85,7 +85,7 @@ export const UserModelCards = ({ target, roles, expected, blocked, busy, layout 
                         <InlineConfirmDescription>{t("user_models.remove_confirm")}</InlineConfirmDescription>
                         <InlineConfirmCancel onClick={() => setRemoving(null)}>{t("model_downloads.back")}</InlineConfirmCancel>
                         <InlineConfirmAction disabled={busy} onClick={() => {
-                            setRemoving(null); send("/run/remove_user_model", { id: model.id });
+                            setRemoving(null); void send("/run/remove_user_model", { id: model.id });
                         }}>{t("user_models.remove_do")}</InlineConfirmAction>
                     </InlineConfirmContent> : <div className={styles.actions}>
                         {/* The kit's primary Button, as the catalog cards' Use (#1636 ★2). */}
@@ -144,7 +144,7 @@ export const UserModelRegistration = ({ target, busy }: UserModelRegistrationPro
         const sent = checked.request.name;
         setProblem(null);
         setSentFor({ name: sent, before: (userModels?.models ?? []).filter(model => sameName(model, sent)).map(model => model.id) });
-        send("/run/register_user_model", checked.request);
+        void send("/run/register_user_model", checked.request);
     };
     // What registering does is the title's hint (#614); whose files they are stays in view, as a warning.
     const hints = useHintDescriptions();

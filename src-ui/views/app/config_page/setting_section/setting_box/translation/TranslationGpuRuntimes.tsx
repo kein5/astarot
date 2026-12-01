@@ -30,7 +30,7 @@ export const TranslationGpuRuntimes = () => {
     const { catalog, state, send } = useVcRuntimes();
     const { getSelectableTranslationComputeDeviceList } = useTranslation();
     useEffect(() => {
-        send("/get/data/vc_runtime_catalog"); send("/get/data/vc_runtime_state");
+        void send("/get/data/vc_runtime_catalog"); void send("/get/data/vc_runtime_state");
     }, [send]);
     // A build set up here joins the device list, to be chosen for the next start.
     const roles = catalog?.roles;
@@ -40,7 +40,7 @@ export const TranslationGpuRuntimes = () => {
     useEffect(() => {
         if (installed === seen.current) return;
         seen.current = installed;
-        getSelectableTranslationComputeDeviceList?.();
+        void getSelectableTranslationComputeDeviceList?.();
     }, [installed, getSelectableTranslationComputeDeviceList]);
     const offered = runtimes.filter(id => catalog?.runtimes?.some(row => row.id === id));
     const { fitting, others, needsNvidia, choice } = runtimeChoice(offered, roles?.onnx_cuda, roles?.onnx_directml);

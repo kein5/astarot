@@ -39,7 +39,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
     const helpId = useId();
     const { dialog, close: closeDialog } = useConsentDialog(open, section);
     useEffect(() => {
-        send("/get/data/vc_runtime_catalog"); send("/get/data/vc_runtime_state");
+        void send("/get/data/vc_runtime_catalog"); void send("/get/data/vc_runtime_state");
     }, [send]);
     const entry = catalog?.runtimes?.find(row => row.id === engine);
     if (!entry) return null;
@@ -117,7 +117,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
                 <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
                 <Button disabled={!consent || busy} onClick={() => {
                     if (!consent || busy) return;
-                    send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
+                    void send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
                 }}>{t("vc_runtime.start")}</Button>
             </DialogFooter>
         </Dialog>}

@@ -71,7 +71,7 @@ export const VoiceRouteSettings = ({ subheading = false }: { subheading?: boolea
     // The route is a choice: it saves at once (#1111, decided 3).
     const form = useSettingsDraft(settings, error, updateError, {
         patch: write, canSave: !busy });
-    useEffect(() => { send("/get/data/voice_settings"); }, [send]);
+    useEffect(() => { void send("/get/data/voice_settings"); }, [send]);
     return <section className={styles.container} aria-label={t("voice.routing")} data-setting-id="voice_route">
         {/* What the route is shared by and when it can change: the heading's line, or its hint on a page reviewed against #614. */}
         <SectionLabelComponent sub={subheading} label={t("voice.routing")} desc={t(usesOutputDevice(directState) ? "voice_ui.route_hint_device" : "voice_ui.route_hint")} />

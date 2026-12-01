@@ -36,7 +36,7 @@ export const EngineCatalog = ({ layout = "list" }: { layout?: CatalogLayout }) =
     const loaded = !!settings;
     // biome-ignore lint/correctness/useExhaustiveDependencies: checks once, when the saved settings arrive; a check's result or a typed address must not start another round.
     useEffect(() => {
-        if (loaded) for (const [id, spec] of Object.entries(TTS_ENGINES)) if (!engineChecks[id]) check(id, spec);
+        if (loaded) for (const [id, spec] of Object.entries(TTS_ENGINES)) if (!engineChecks[id]) void check(id, spec);
     }, [loaded]);
     const open = async (event: MouseEvent<HTMLAnchorElement>, link: string) => {
         if (!isTauri()) return;
