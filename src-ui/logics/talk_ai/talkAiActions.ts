@@ -4,6 +4,9 @@
 // consent on the Talk AI page (ADR-018). The session (useTalkAiSession.ts) puts its handlers here
 // when it loads; each does nothing without an open conversation it applies to.
 export type TalkAiAction = (() => unknown) | null;
-export type TalkAiActions = { stop: TalkAiAction; interrupt: TalkAiAction; endTurn: TalkAiAction };
+// A proxy session (#1565) takes "Stop the answer" as its own, and Resume while it holds back: the
+// proxy's module (useTalkAiProxy.ts) puts those here, and the session's interrupt hands a proxy
+// session's on to it.
+export type TalkAiActions = { stop: TalkAiAction; interrupt: TalkAiAction; endTurn: TalkAiAction; stopAnswer: TalkAiAction; resume: TalkAiAction };
 
-export const talkAiActions: TalkAiActions = { stop: null, interrupt: null, endTurn: null };
+export const talkAiActions: TalkAiActions = { stop: null, interrupt: null, endTurn: null, stopAnswer: null, resume: null };

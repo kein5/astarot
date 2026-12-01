@@ -13,7 +13,7 @@ import type { TalkAiActions } from "./talkAiActions.ts";
 // Talk AI conversation, through the handlers the session puts in talkAiActions when it loads.
 async function setup() {
     const runtime = hooks(), sent: [string, unknown][] = [];
-    const actions: TalkAiActions = { stop: null, interrupt: null, endTurn: null };
+    const actions: TalkAiActions = { stop: null, interrupt: null, endTurn: null, stopAnswer: null, resume: null };
     const { useTalkAiSession } = await loadModule<typeof import("./useTalkAiSession.ts")>(new URL("./useTalkAiSession.ts", import.meta.url), runtime, {
         "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return true; } },
         "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": { talkAiActions: actions },
@@ -77,7 +77,7 @@ async function load(context: TestContext, sent: (endpoint: string) => boolean = 
     const requests: [string, unknown][] = [];
     const session = await loadModule<typeof import("./useTalkAiSession.ts")>(new URL("./useTalkAiSession.ts", import.meta.url), runtime, {
         "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return sent(endpoint); } },
-        "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": { talkAiActions: { stop: null, interrupt: null, endTurn: null } },
+        "./talkAi.ts": talkAi, "./talkView.ts": talkView, "./talkAiActions.ts": { talkAiActions: { stop: null, interrupt: null, endTurn: null, stopAnswer: null, resume: null } },
     });
     const api = () => runtime.render(session.useTalkAiSession);
     // An answer of the core, as the receive routes hand it on.

@@ -13,8 +13,11 @@ const english = readLocale("en");
 const t = (key: string, options: Record<string, unknown> = {}) => textAt(english, key).replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(options[name]));
 
 async function sending(talk: TalkAiState) {
-    const { TalkAiSending } = await loadModule<typeof import("./TalkAiStrip.tsx")>(new URL("./TalkAiStrip.tsx", import.meta.url), hooks(), {
+    const runtime = hooks();
+    const mark = await loadModule(new URL("./ProxyStateMark.tsx", import.meta.url), runtime, {});
+    const { TalkAiSending } = await loadModule<typeof import("./TalkAiStrip.tsx")>(new URL("./TalkAiStrip.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
+        "./ProxyStateMark.tsx": mark,
     });
     const words: TreeNode = TalkAiSending({ talk });
     const parts = nodesIn(words).filter(node => node.type === "span");
