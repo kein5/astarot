@@ -2,18 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 // The voice conversion runtimes (#1326): what the core can prepare, the setups it runs, and the one
 // setup request at a time the setup page sends.
 async function setup() {
     const runtime = hooks(), sent: string[] = [];
-    let answer: unknown = true;
+    // How the core answers each request, which waits for it (errors/featureRefusal.ts).
+    let answer: FeatureAnswer = true;
     const { useVcRuntimes } = await loadModule<typeof import("./useVcRuntimes.ts")>(new URL("./useVcRuntimes.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return answer; } },
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string) => { sent.push(endpoint); return replyOf(endpoint, answer); } },
     });
     // An answer as the receive routes hand it over.
     const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
-    return { runtimes: () => runtime.render(useVcRuntimes), sent, receive, answer: (value: unknown) => { answer = value; } };
+    return { runtimes: () => runtime.render(useVcRuntimes), sent, receive, answer: (value: FeatureAnswer) => { answer = value; } };
 }
 
 const job = (phase: string) => ({ job_id: "setup", phase, step: 2, steps: 6, received_bytes: 0, total_bytes: 0 });
@@ -51,6 +54,17 @@ test("one setup request at a time; its answer releases it, and one that cannot b
     s.runtimes().updateError(null);
     await s.runtimes().send("/get/data/vc_runtime_state");
     assert.deepEqual([s.runtimes().pending, s.runtimes().error], [false, null]);
+});
+
+// #1328: the setup page reads a refusal from the request's own answer, a read's too.
+test("a refused setup request or read says why on the page, and the buttons work again", async () => {
+    const s = await setup();
+    s.answer({ status: 409, result: { error_code: "vc_runtime_busy" } });
+    await s.runtimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    assert.deepEqual([s.runtimes().pending, s.runtimes().error], [false, "vc_runtime_busy"]);
+    s.answer({ status: 500, result: "Internal error" });
+    await s.runtimes().send("/get/data/vc_runtime_catalog");
+    assert.equal(s.runtimes().error, "vc_runtime_failed");
 });
 
 test("a stopped core fails only the setups under way", async () => {

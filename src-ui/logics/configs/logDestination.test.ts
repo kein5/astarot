@@ -84,6 +84,12 @@ async function mountDestinationRows(options: {
     const pickerCalls: unknown[][] = [];
     let currentLogs = { state: options.logsState ?? "ok", data: options.pathLogs ?? { path: "/state/logs", error_code: null } };
     const currentConfig = { state: "ok", data: options.pathConfig ?? "/state/config.json" };
+    // The folder in effect a refusal carried, as the row applies it (#1096, #1118, #1328).
+    const applied: unknown[] = [];
+    const updateFromBackendPathLogs = (value: { path: string; error_code: string | null }) => {
+        applied.push(value);
+        currentLogs = { state: "ok", data: value };
+    };
     const setPathLogs = async (value: unknown) => {
         sent.push(value);
         if (options.setPathLogs) {
@@ -116,7 +122,7 @@ async function mountDestinationRows(options: {
                 useNotificationStatus: () => ({ showNotification_Success() {} }),
             },
             "@logics_configs": {
-                useAdvancedSettings: () => ({ currentPathLogs: currentLogs, setPathLogs, currentPathConfig: currentConfig }),
+                useAdvancedSettings: () => ({ currentPathLogs: currentLogs, setPathLogs, updateFromBackendPathLogs, currentPathConfig: currentConfig }),
                 useOthers: () => ({}),
                 useSaveButtonLogic: (arg: unknown) => {
                     fieldHookCalls.push(arg);
@@ -129,7 +135,7 @@ async function mountDestinationRows(options: {
             // i18next's t says the first key of a list it has; here the locale has every key.
             "@useI18n": { useI18n: () => ({ t: (keys: string | string[]) => typeof keys === "string" ? keys : keys[0] }) },
             "../../../../../../logics/configs/logDestination": {
-                validateLogDirectoryInput,
+                validateLogDirectoryInput, normalizeLogDirectoryState,
                 pickLogDirectory: async (...args: unknown[]) => {
                     pickerCalls.push(args);
                     return options.pick ? options.pick() : options.pickResult ?? { ok: true, path: null };
@@ -157,6 +163,7 @@ async function mountDestinationRows(options: {
     );
     return {
         sent,
+        applied,
         opened,
         fieldHookCalls,
         pickerCalls,
@@ -216,6 +223,8 @@ test("LogDestinationContainer auto-saves valid paths, blocks invalid syntax clie
     assert.deepEqual(env.sent, ["/missing/dir"]);
     assert.equal(findIn(tree, node => node.props?.role === "alert").props.children, "config_page.others.auto_export_message_logs.errors.log_directory_missing");
     assert.equal(findIn(tree, node => node.type === "entry-input").props.ui_variable, "/missing/dir");
+    // The row applies the folder in effect the refusal carries, as a read of it would (#1328).
+    assert.deepEqual(env.applied, [{ path: "/state/logs", error_code: "log_directory_missing" }]);
 
     // Reset button sends null and clears the error.
     const buttons = nodesIn(tree).filter(node => node.type === kitStandIns.Button);

@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { translatorName } from "./main/translatorLabel";
 import { useI18n } from "@useI18n";
 import { sendCommand } from "./common/ipcClient.ts";
+import { noticesQuiet } from "./common/noticeScope.ts";
 import { switchOfToggleEndpoint } from "./catalog/index.ts";
 import { planBackendError, sayerOf } from "./errors/backendErrorRoutes.ts";
 import type { BackendErrorReport, PlanContext, PlannedNotice, Restore, ShownValue } from "./errors/backendErrorRoutes.ts";
@@ -234,7 +235,9 @@ export const _useBackendErrorHandling = ({ view = false }: { view?: boolean } = 
     const switchTurnedOnBy = (endpoint: string) => { const toggled = switchOfToggleEndpoint(endpoint); return toggled?.on ? toggled.feature.id : null; };
     const context: PlanContext = { limits: ui_configs, cloudTranscriptionBase, translatorName, ocrStartErrorKey, ocrShouldRestoreSharedWindow, recognitionFixOf, switchTurnedOnBy };
 
-    const show = ({ level, words, live, options }: PlannedNotice) => {
+    const show = ({ level, words, live, options, log }: PlannedNotice) => {
+        // A line of the other window's request: that window says it, and logs it (#1236).
+        if (log !== undefined && !noticesQuiet()) console.error(log);
         const text = live ? createElement(LiveWords, { words }) : words(t, key => i18n.exists(key));
         (level === "error" ? showNotification_Error : showNotification_Warning)(text, options);
     };

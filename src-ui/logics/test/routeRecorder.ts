@@ -2,7 +2,7 @@ import { atom } from "jotai/vanilla";
 import { hooks, loadModule, windowState } from "./hookHarness.ts";
 import type { HookRuntime } from "./hookHarness.ts";
 import { loadBridgeSettings, loadBridgeStore } from "./bridgeHarness.ts";
-import { createPendingRequestRecovery, featureResyncReads } from "../common/pendingRequestRecovery.ts";
+import { createPendingRequestRecovery } from "../common/pendingRequestRecovery.ts";
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
@@ -109,7 +109,8 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useVcRuntimes", "../voice/useVcRuntimes.ts", {}],
     ["./voice/useVirtualMic", "../voice/useVirtualMic.ts", { "./virtualMic.ts": virtualMicShapes }],
     ["./voice/useVoiceAudition", "../voice/useVoiceAudition.ts", { "./voiceAudition.ts": voiceAuditionShapes }],
-    ["./voice/useStopVoice", "../voice/useStopVoice.ts", { "./stopVoice.ts": stopVoiceShapes }],
+    // The stop gives a refusal to the voice's page (#1328), which its own tests read.
+    ["./voice/useStopVoice", "../voice/useStopVoice.ts", { "./stopVoice.ts": stopVoiceShapes, "./useVoice.ts": { updateError: () => {} } }],
     ["./support/useGpuCheck", "../support/useGpuCheck.ts", { "./gpuCheck.ts": gpuCheckShapes }],
     ["./setup/useFirstRunSetup", "../setup/useFirstRunSetup.ts", {}],
     ["./talk_ai/useTalkAiSession", "../talk_ai/useTalkAiSession.ts", { "./talkAi.ts": talkAiShapes, "./talkView.ts": talkViewShapes,
@@ -133,12 +134,14 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./common/useHandleOscQuery", "../common/useHandleOscQuery.ts", { "@store": {}, "./useNotificationStatus.ts": {}, "./TranslatedNotice": {} }],
     ["./common/useLLMConnection", "../common/useLLMConnection.ts", { "@store": {} }],
     ["./common/useVrPanelPointer", "../common/useVrPanelPointer.ts", { "@store": {}, "@tauri-apps/api/event": {} }],
-    ["./common/useSpeakerNames", "../common/useSpeakerNames.ts", { "@store": {}, "./speakerNames.ts": {} }],
+    ["./common/useSpeakerNames", "../common/useSpeakerNames.ts", { "@store": {}, "./speakerNames.ts": {}, i18next: {}, "./useNotificationStatus.ts": {},
+        "./ipcClient.ts": {} }],
     ["./flow/useIoFlow", "../flow/useIoFlow.ts", { "@store": {}, "./ioFlow.ts": {} }],
     ["./flow/useGpuMemory", "../flow/useGpuMemory.ts", { "@store": {}, "./gpuMemory.ts": {} }],
     ["./common/useMessage", "../common/useMessage.ts", { "@store": {}, i18next: {}, "../transcription/useRealtimeASR": {},
         "../transcription/realtimeCaptionState": {}, "./messageLogLimit": {} }],
     ["./common/useVolume", "../common/useVolume.ts", { "@store": {} }],
+    ["./avatarParameters/useAvatarParameterControl", "../avatarParameters/useAvatarParameterControl.ts", { "./avatarParameters.ts": { avatarControlActions: {} } }],
     ["./main/useMainFunction", "../main/useMainFunction.ts", { "@store": {} }],
     ["./main/useSwitchBlocks", "../main/useSwitchBlocks.ts", { "@store": {}, "./switchBlocks.ts": switchBlocksModule,
         "../translation/useTranslationSetup": {}, "../ocr/useOcrSetup": {}, "../setup/useFirstRunSetup": {} }],
@@ -190,10 +193,16 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
     // The domains as loaded, by the path the routes import them from: a test sets a domain's state
     // through them, as it set a hook's values.
     const domains: Record<string, Record<string, unknown>> = {};
+    // A domain's request that waits for its answer (requestCommand) is recorded and gets none: what a
+    // feature does with its answer is its own tests' (errors/featureRefusal.ts, #1328).
+    const request = (...args: unknown[]) => { calls.push({ name: "ipcClient.requestCommand", args }); return new Promise<never>(() => {}); };
+    // A refused stop, mute or resume, said where the user is: recorded.
+    const voiceActionNotice = { sayRefusedVoiceAction: record("voiceActionNotice.sayRefusedVoiceAction") };
     for (const [module, file, dependencies] of DOMAINS) {
         const given = typeof dependencies === "function" ? await dependencies(runtime, domains) : dependencies;
         domains[module] = await loadModule(new URL(file, import.meta.url), runtime,
-            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand"), requestCommand: record("ipcClient.requestCommand") }, ...given });
+            { "../common/ipcClient.ts": { sendCommand: record("ipcClient.sendCommand"), requestCommand: request },
+                "./voiceActionNotice.ts": voiceActionNotice, ...given });
     }
     // The real settings list, on the routes' store: the settings register the answers they take
     // (ui_config_setter.ts), and are replaced by recorders below as the domains are.
@@ -219,7 +228,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         ...Object.fromEntries(DOMAINS.map(([module]) => [module, domainModule(module.slice(module.lastIndexOf("/") + 1))])),
         "./_useBackendErrorHandling": { _useBackendErrorHandling: () => recorder("_useBackendErrorHandling") },
         "./configs/config_page_setter/ui_config_setter": { SETTINGS_ARRAY: settings },
-        "./common/pendingRequestRecovery.ts": { pendingRequestRecovery: recovery, featureResyncReads },
+        "./common/pendingRequestRecovery.ts": { pendingRequestRecovery: recovery },
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
         // The reads the routes ask again: recorded, unless the test gave what they give (values.ipcClient).

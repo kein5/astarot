@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand, sendCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { normalizeVirtualMicStatus, normalizeVirtualMicResult, normalizeVirtualMicLevel } from "./virtualMic.ts";
 import type { VirtualMicLevelReply, VirtualMicResult, VirtualMicResultReply, VirtualMicStatus, VirtualMicStatusReply } from "./virtualMic.ts";
@@ -48,12 +49,15 @@ export const failCheck = (code: unknown) => {
 };
 
 const refreshStatus = () => sendCommand("/get/data/virtual_mic_status");
+// The check says its own refusal (errors/featureRefusal.ts); its result comes as the answer.
 const startCheck = async (playback: unknown) => {
     // The store, not this render's value: a second press may come before the next render.
     if (virtualMic.get("check").phase === "running" || typeof playback !== "string") return false;
     virtualMic.set("check", { ...IDLE, phase: "running", playback });
-    const sent = await sendCommand("/run/virtual_mic_test", { playback });
-    if (sent === false) failCheck("backend_unavailable");
+    const reply = await requestCommand("/run/virtual_mic_test", { playback }, SAYS_REFUSAL);
+    const refusal = refusalOf(reply), sent = wasSent(reply);
+    if (refusal) failCheck(refusal.code);
+    else if (!sent) failCheck("backend_unavailable");
     return sent;
 };
 const resetCheck = () => virtualMic.set("check", IDLE);

@@ -30,6 +30,10 @@ export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = Object.free
     // their behalf. On, the Talk AI page gains its section; nothing listens or speaks until the user
     // starts a session there and consents to it.
     { id: "talk_ai_proxy" },
+    // The avatar link (#382): avatar parameters between ASTAROT and the user's own avatar in
+    // VRChat, over OSC (native/core/src/controller/avatar.rs). On, its parts and the parameters'
+    // names are set under its switch; off, nothing is sent and no toggle of the avatar is heard.
+    { id: "avatar_parameters" },
 ]);
 
 const KNOWN_IDS: ReadonlySet<string> = new Set(EXPERIMENTAL_FEATURES.map(feature => feature.id));
@@ -48,10 +52,11 @@ export const isExperimentalFeatureEnabled = (values: unknown, id: string): boole
 export const experimentalFeatureLabelKey = (id: string): string => `config_page.experimental_features.items.${id}.label`;
 export const experimentalFeatureDescKey = (id: string): string => `config_page.experimental_features.items.${id}.desc`;
 // What turning a feature on changes beyond the feature, in a sentence that stays on screen
-// (#614): the saved phrases add a settings page, and the proxy conversation a section of the Talk AI
-// page that does nothing until a session is started there (#1564). The tray companion's (the app starts in the tray)
-// and Talk AI's (a settings page) went with them when they graduated.
-const FEATURES_WITH_LEAD: readonly string[] = ["saved_phrases", "talk_ai_proxy"];
+// (#614): the saved phrases add a settings page, the proxy conversation a section of the Talk AI
+// page that does nothing until a session is started there (#1564), and the avatar link needs an
+// avatar made for it. The tray companion's (the app starts in the tray) and Talk AI's (a settings
+// page) went with them when they graduated.
+const FEATURES_WITH_LEAD: readonly string[] = ["saved_phrases", "talk_ai_proxy", "avatar_parameters"];
 export const experimentalFeatureLeadKey = (id: string): string | null =>
     FEATURES_WITH_LEAD.includes(id) ? `config_page.experimental_features.items.${id}.lead` : null;
 

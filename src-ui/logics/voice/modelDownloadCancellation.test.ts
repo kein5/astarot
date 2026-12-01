@@ -13,6 +13,7 @@ import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import type { ModelDownloadCatalog, ModelDownloadState } from "./useModelDownloads.ts";
 import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
+import { replyOf } from "../test/featureAnswers.ts";
 
 const apply = "/run/apply_model_download", cancel = "/run/cancel_model_download";
 const request = { id: "model", job_id: "job" };
@@ -22,12 +23,15 @@ const downloadState = (value: object) => unchecked<ModelDownloadState>(value);
 // A catalog with the kinds the core sends (#1579).
 const catalog = (value: object) => unchecked<ModelDownloadCatalog>({ kinds: CORE_MODEL_KINDS, ...value });
 
+// transport: whether each request was sent; one that was is taken by the core, whose answers the
+// test then gives as the receive routes hand them over (the requests wait for them, #1328).
 async function setup(t: TestContext, transport: (...args: Call) => Promise<boolean> = async () => true) {
     const runtime = hooks(), calls: Call[] = [];
     const { useModelDownloads } = await loadModule<typeof import("./useModelDownloads.ts")>(new URL("./useModelDownloads.ts", import.meta.url), runtime, {
         "../common/polledState.ts": polledState,
-        "../common/ipcClient.ts": { sendCommand: (...args: Call) => {
-            calls.push(args); return transport(...args);
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => {
+            const call: Call = data === undefined ? [endpoint] : [endpoint, data];
+            calls.push(call); return replyOf(endpoint, await transport(...call));
         } },
     });
     const render = () => runtime.render(useModelDownloads);
@@ -185,12 +189,33 @@ test("a failed Cancel write retains pending Apply", async t => {
 test("the receive router correlates Apply and Cancel acknowledgements", async t => {
     const bridge = await loadBridgeRoutes();
     t.onTestFinished(() => bridge.runtime.unmount());
-    await bridge.modelDownloads().send(apply, request);
-    await bridge.modelDownloads().send(cancel, request);
-    bridge.receiveRoutes({ status: 200, endpoint: cancel, result: { observation_id: "1", jobs: {} } });
+    const applying = bridge.modelDownloads().send(apply, request);
+    const cancelling = bridge.modelDownloads().send(cancel, request);
+    bridge.answer(cancel, 200, { observation_id: "1", jobs: {} });
     assert.ok(bridge.modelDownloads().pending);
-    bridge.receiveRoutes({ status: 200, endpoint: apply, result: { observation_id: "2", jobs: {} } });
+    bridge.answer(apply, 200, { observation_id: "2", jobs: {} });
     assert.equal(bridge.modelDownloads().pending, null);
+    await Promise.all([applying, cancelling]);
+});
+
+// #1328: a command reads its refusal from its own answer, and one the core failed (500), which may
+// have been done in part, reads the state it changes again.
+test("a refused command says why on the page, and one the core failed reads its state again", async () => {
+    const bridge = await loadBridgeRoutes();
+    const starting = bridge.modelDownloads().send("/run/start_model_download", { id: "model" });
+    bridge.answer("/run/start_model_download", 409, { error_code: "download_busy" });
+    await starting;
+    assert.deepEqual([bridge.modelDownloads().pending, bridge.modelDownloads().error], [null, "download_busy"]);
+    for (const [endpoint, read] of [[apply, "/get/data/model_download_state"], ["/run/refresh_model_download_hardware", "/get/data/model_download_hardware"],
+        ["/run/register_user_model", "/get/data/user_models"]] as const) {
+        const sending = bridge.modelDownloads().send(endpoint, request);
+        bridge.reads.length = 0;
+        bridge.answer(endpoint, 500, "Internal error");
+        await sending;
+        assert.deepEqual(bridge.reads, [read], endpoint);
+        assert.equal(bridge.modelDownloads().error, "download_failed", endpoint);
+    }
+    assert.deepEqual(bridge.notices, [], "the page says it, not a notice");
 });
 
 // The catalog's headings as they are, with the hint mark as a name: the catalog draws them in place.

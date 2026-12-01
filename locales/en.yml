@@ -1458,6 +1458,46 @@ config_page:
                 label: "Talk AI proxy conversation"
                 lead: "The Talk AI page gains a \"Proxy conversation\" section. Turning this on does not listen or speak by itself."
                 desc: "While you are away or busy, the talk AI answers people who speak to you in VRChat, in your own voice. Each start asks for your consent. This feature is still being tested."
+            # The avatar link (#382): its parts and the parameters' names, under its switch.
+            avatar_parameters:
+                label: "Link with your avatar's parameters"
+                lead: "Your avatar needs parameters made for ASTAROT, under the names below."
+                desc: "ASTAROT sends your avatar whether speech is being read aloud and whether translation and the voice changer are on. The toggles of your avatar's menu can turn translation, text to speech and the single-line captions on and off, and choose the languages. Values go to the OSC destination. The toggles work only while VRChat runs on your PC and OSCQuery is on."
+                state:
+                    label: "Send the app's state"
+                    desc: "Whether text to speech is being heard, whether translation is on and whether the voice changer (RVC) is running."
+                controls:
+                    label: "Let the avatar's toggles work ASTAROT"
+                    desc: "A switch follows its toggle: on turns it on, off turns it off. When your avatar loads, its toggles set the switches as they are on the avatar."
+                names:
+                    speaking:
+                        label: "Speaking"
+                        desc: "Bool. On while text to speech is heard."
+                    translating:
+                        label: "Translating"
+                        desc: "Bool. On while translation is on."
+                    rvc:
+                        label: "Voice changer"
+                        desc: "Bool. On while the voice changer is running."
+                    toggle_translation:
+                        label: "Toggle: translation"
+                        desc: "Bool, int or float. Turns translation on and off."
+                    toggle_tts:
+                        label: "Toggle: text to speech"
+                        desc: "Bool, int or float. Turns text to speech on and off."
+                    toggle_captions:
+                        label: "Toggle: single-line captions"
+                        desc: "Bool, int or float. Turns the single-line captions in VR on and off."
+                    your_language:
+                        label: "Toggles: your language"
+                        desc: "The start of the name. A toggle named this, a slash and a language tag chooses your language when it turns on, such as \"ASTAROT/Lang/Mine/ja-JP\" for Japanese."
+                    target_language:
+                        label: "Toggles: their language"
+                        desc: "The start of the name. A toggle named this, a slash and a language tag chooses the other person's language when it turns on, such as \"ASTAROT/Lang/Theirs/en-US\" for English."
+                errors:
+                    too_long: "This name is too long. Keep it to {{max}} characters."
+                    characters: "A name may have letters, digits, _, -, . and / only."
+                    slash: "A name cannot start or end with /, or have two / in a row."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
             vr_panel:
                 label: "Show the VR UI"

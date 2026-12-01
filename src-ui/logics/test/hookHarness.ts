@@ -11,9 +11,11 @@ import * as breakPointModule from "../common/breakPoint.ts";
 import * as errorTextModule from "../errors/errorText.ts";
 import * as inlineSaveModule from "../errors/inlineSave.ts";
 import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
+import * as featureRefusalModule from "../errors/featureRefusal.ts";
 import * as saveMachineModule from "../configs/saveMachine.ts";
 import * as serverWaitModule from "../main/serverWait.ts";
 import * as answerCodecsModule from "../ipc/codecs/index.ts";
+import * as avatarParametersModule from "../avatarParameters/avatarParameters.ts";
 import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
 import * as catalogModule from "../catalog/index.ts";
 import * as micMutedModule from "../voice/micMuted.ts";
@@ -360,10 +362,11 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
-    // The words for error codes, the saves that say their own refusal and the routes of the core's
-    // errors (#1328): pure, so every module a test loads uses the real ones.
+    // The words for error codes, the saves and the features' requests that say their own refusal and
+    // the routes of the core's errors (#1328): pure, so every module a test loads uses the real ones.
     if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
     if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    if (/(^|\/)errors\/featureRefusal(\.[jt]sx?)?$/.test(name)) return featureRefusalModule;
     if (/(^|\/)errors\/backendErrorRoutes(\.[jt]sx?)?$/.test(name)) return backendErrorRoutesModule;
     // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
     // test's React, so every form a test loads saves as the app's do.
@@ -383,6 +386,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     });
     // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
     if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
+    // The avatar link's parts and helpers (#382): pure, but for the main window's handler
+    // (avatarControlActions), which a test sets itself.
+    if (named(name, "avatarParameters")) return avatarParametersModule;
     // What the UI declares once (#1333): the switches, the settings pages, the speech servers. Pure,
     // so every module a test loads uses the real ones.
     if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;

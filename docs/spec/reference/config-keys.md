@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (173)
+## Keys saved in config.json (174)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -39,7 +39,8 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `MIC_NO_SPEECH_PROB` | number (0.0 to 1.0) | `0.6` | batched after 2 seconds |
 | `HOTKEYS` | validated by `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | immediately |
 | `SAVED_PHRASES` | validated by `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | immediately |
-| `EXPERIMENTAL_FEATURES` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false}` | immediately |
+| `EXPERIMENTAL_FEATURES` | validated by `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false, "avatar_parameters": false}` | immediately |
+| `AVATAR_PARAMETERS` | validated by `avatar_parameters` | `{"state": true, "controls": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs"}}` | immediately |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int (250 to 10_000) | `1000` | batched after 2 seconds |
 | `TALK_AI_SCREEN_LONG_EDGE` | int (256 to 2048) | `1024` | batched after 2 seconds |
 | `TALK_AI_SCREEN_DETAIL` | str, custom validation | `"auto"` | batched after 2 seconds |
@@ -254,7 +255,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（173件）
+## config.jsonに保存するキー（174件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -282,7 +283,8 @@ State that exists only while the app runs, lists of choices and read-only values
 | `MIC_NO_SPEECH_PROB` | number（0.0〜1.0） | `0.6` | 2秒後にまとめて |
 | `HOTKEYS` | 検証 `hotkeys` | `{"open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null, "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null, "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null, "talk_ai_stop": null, "talk_ai_interrupt": null, "talk_ai_end_turn": null, "talk_ai_resume": null, "saved_phrase_1": null, "saved_phrase_2": null, "saved_phrase_3": null, "saved_phrase_4": null, "saved_phrase_5": null, "saved_phrase_6": null, "saved_phrase_7": null, "saved_phrase_8": null}` | 即時 |
 | `SAVED_PHRASES` | 検証 `saved_phrases` | `{"saved_phrase_1": {"text": ""}, "saved_phrase_2": {"text": ""}, "saved_phrase_3": {"text": ""}, "saved_phrase_4": {"text": ""}, "saved_phrase_5": {"text": ""}, "saved_phrase_6": {"text": ""}, "saved_phrase_7": {"text": ""}, "saved_phrase_8": {"text": ""}}` | 即時 |
-| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false}` | 即時 |
+| `EXPERIMENTAL_FEATURES` | 検証 `experimental_features` | `{"saved_phrases": false, "talk_ai_proxy": false, "avatar_parameters": false}` | 即時 |
+| `AVATAR_PARAMETERS` | 検証 `avatar_parameters` | `{"state": true, "controls": true, "names": {"speaking": "ASTAROT/Speaking", "translating": "ASTAROT/Translating", "rvc": "ASTAROT/RVC", "toggle_translation": "ASTAROT/Toggle/Translation", "toggle_tts": "ASTAROT/Toggle/TTS", "toggle_captions": "ASTAROT/Toggle/Captions", "your_language": "ASTAROT/Lang/Mine", "target_language": "ASTAROT/Lang/Theirs"}}` | 即時 |
 | `TALK_AI_SCREEN_INTERVAL_MS` | int（250〜10_000） | `1000` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_LONG_EDGE` | int（256〜2048） | `1024` | 2秒後にまとめて |
 | `TALK_AI_SCREEN_DETAIL` | str、独自の検証 | `"auto"` | 2秒後にまとめて |

@@ -17,15 +17,16 @@ const provider: TalkProvider = { id: "local", name: "Local", vision: false, clou
 
 test("a stopped core ends what each domain had under way, and a started one starts each afresh", async () => {
     const s = await loadBridgeRoutes();
-    // Under way: a virtual microphone check, an audition, a stop, a GPU check and a conversation;
-    // the guide and the first-run setup opened by hand, with what the core said of them.
+    // Under way: a virtual microphone check, an audition, a stop, a GPU check and a conversation,
+    // each waiting for its answer (#1328); the guide and the first-run setup opened by hand, with
+    // what the core said of them.
     s.virtualMic().openGuide();
     s.receiveRoutes({ endpoint: "/get/data/virtual_mic_notice", status: 200, result: true });
-    await s.virtualMic().startCheck("CABLE Input");
-    await s.voiceAudition().start("japanese");
-    await s.stopVoice().press();
-    await s.gpuCheck().start();
-    await s.talkAi().start(provider, { device: null, share: false });
+    void s.virtualMic().startCheck("CABLE Input");
+    void s.voiceAudition().start("japanese");
+    void s.stopVoice().press();
+    void s.gpuCheck().start();
+    void s.talkAi().start(provider, { device: null, share: false });
     s.firstRunSetup().openSetup();
     s.receiveRoutes({ endpoint: "/get/data/first_run_setup", status: 200, result: true });
     await flush();
@@ -75,15 +76,15 @@ test("a stopped core leaves idle domains as they were", async () => {
 // what a started one asks for first.
 test("a stopped core fails the downloads and setups under way, and a started one asks for the downloads and catalogs first", async () => {
     const s = await loadBridgeRoutes();
-    await s.modelDownloads().send("/run/start_model_download", { id: "model" });
-    await s.modelDownloads().send("/run/refresh_model_download_hardware", {});
+    void s.modelDownloads().send("/run/start_model_download", { id: "model" });
+    void s.modelDownloads().send("/run/refresh_model_download_hardware", {});
     s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
         result: { observation_id: "5", jobs: { model: { job_id: "job", phase: "downloading" }, done: { job_id: "old", phase: "ready" } } } });
-    await s.vcRuntimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    void s.vcRuntimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
     s.receiveRoutes({ endpoint: "/get/data/vc_runtime_state", status: 200,
         result: { observation_id: "3", jobs: { rvc: { job_id: "setup", phase: "packages" } }, installed: {} } });
-    await s.translationCatalog().send("/run/register_translation_catalog_entry", { group: "api" });
-    await s.transcriptionCatalog().send("/run/register_transcription_catalog_entry", { id: "asr" });
+    void s.translationCatalog().send("/run/register_translation_catalog_entry", { group: "api" });
+    void s.transcriptionCatalog().send("/run/register_transcription_catalog_entry", { id: "asr" });
     assert.equal(s.modelDownloads().hardware.phase, "probing");
 
     s.backendStopped();
@@ -135,7 +136,7 @@ test("a stopped core ends the voice's, the servers' and the captions' work, and 
     const s = await loadBridgeRoutes();
     s.receiveRoutes({ endpoint: "/get/data/voice_output_devices", status: 200, result: { devices: [{ id: "out", label: "Speakers" }], error: null } });
     s.receiveRoutes({ endpoint: "/get/data/voice_status", status: 200, result: { observation_id: "7", tts_generation: 2, tts_enabled: false } });
-    await s.voice().send("/run/enable_tts");
+    void s.voice().send("/run/enable_tts");
     s.receiveRoutes({ endpoint: "/get/data/speech_server_state", status: 200,
         result: { asr: { generation: 3, state: "ready" }, japanese: { generation: 1, state: "preparing" } } });
     s.receiveRoutes({ endpoint: "/get/data/realtime_asr_state", status: 200,

@@ -43,7 +43,7 @@ export interface RequestOptions extends SendOptions {
     // How long the call waits for the answer (REQUEST_REPLY_WAIT_MS when not given).
     timeoutMs?: number;
     // Who says a refusal of the request: "notify" (the notice, when not given), "inline" (the
-    // caller, under its field) or "silent" (inFlightRequests.ts, #1328).
+    // caller, under its field or on its feature's page) or "silent" (inFlightRequests.ts, #1328).
     errorPolicy?: ErrorPolicy;
 }
 

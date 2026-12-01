@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { loadBridgeRoutes } from "../test/bridgeHarness.ts";
 import { loadRecordedRoutes } from "../test/routeRecorder.ts";
+import { SAYS_REFUSAL } from "../errors/featureRefusal.ts";
 
 // #1393: Mic input or Listening pressed while it waits for the bundled server it started stops the
 // start, as text to speech's OFF does, and the switch settles off with no error shown.
@@ -11,8 +12,9 @@ test("the press sends the source's stop, which does not wait behind the start in
     const realtime = r.domains["./transcription/useRealtimeASR"];
     assert.ok(realtime && typeof realtime.cancelCaptionStart === "function");
     for (const source of ["mic", "speaker"]) realtime.cancelCaptionStart(source);
-    assert.deepEqual(r.calls.filter(({ name }) => name === "ipcClient.sendCommand").map(({ args }) => args),
-        [["/run/stop_realtime_asr", { source: "mic" }], ["/run/stop_realtime_asr", { source: "speaker" }]]);
+    // The stop waits for its answer and says its own refusal on the page (#1328).
+    assert.deepEqual(r.calls.filter(({ name }) => name === "ipcClient.requestCommand").map(({ args }) => args),
+        [["/run/stop_realtime_asr", { source: "mic" }, SAYS_REFUSAL], ["/run/stop_realtime_asr", { source: "speaker" }, SAYS_REFUSAL]]);
 });
 
 test("a start a newer request made stale settles off with no notice and no fix to offer", async () => {

@@ -4,6 +4,9 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
 import * as shapes from "./virtualMic.ts";
 import type { VirtualMicCable, VirtualMicStatus, VirtualMicStatusReply } from "./virtualMic.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
+import { SAYS_REFUSAL } from "../errors/featureRefusal.ts";
 
 const id = (name: string) => JSON.stringify(["Windows WASAPI", name]);
 const CABLE: VirtualMicCable = { playback: id("CABLE Input (VB-Audio Virtual Cable)"), recording: id("CABLE Output (VB-Audio Virtual Cable)"),
@@ -84,11 +87,19 @@ test("two outputs are one device when their names are the same, or one is cut at
     assert.ok(!shapes.sameOutput(wide, "😀".repeat(16)), "16 emoji are 32 UTF-16 units but 16 characters");
 });
 
-// answer: what a request answers (sent, unless a test says it could not be).
-async function hook(context: TestContext, sent: [string, unknown][] = [], answer: unknown = true) {
+// answer: how the core answers a request (taken, unless a test says it could not be sent or was
+// refused); the check waits for its answer (errors/featureRefusal.ts). options: what each said of itself.
+async function hook(context: TestContext, sent: [string, unknown][] = [], answer: FeatureAnswer = true, options: unknown[] = []) {
     const runtime = hooks();
     const { useVirtualMic } = await loadModule<typeof import("./useVirtualMic.ts")>(new URL("./useVirtualMic.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer; } },
+        "../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer !== false; },
+            requestCommand: async (endpoint: string, data: unknown, given: unknown) => {
+                sent.push([endpoint, data]);
+                options.push(given);
+                return replyOf(endpoint, answer);
+            },
+        },
         "./virtualMic.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());
@@ -146,6 +157,17 @@ test("an outcome or a level of another shape, or an outcome with no check under 
     }
 });
 
+// #1328: the check reads its refusal from its own answer and shows it in the guide.
+test("a check the core refused shows its code, or the general one", async context => {
+    const options: unknown[] = [];
+    const use = await hook(context, [], { status: 409, result: { error_code: "virtual_mic_voice_muted" } }, options);
+    assert.equal(await use().startCheck(CABLE.playback), true, "it was sent");
+    assert.deepEqual([use().check.phase, use().check.error, options], ["failed", "virtual_mic_voice_muted", [SAYS_REFUSAL]]);
+    const general = await hook(context, [], { status: 500, result: "Internal error" });
+    await general().startCheck(CABLE.playback);
+    assert.deepEqual([general().check.phase, general().check.error], ["failed", "failed"]);
+});
+
 test("a check that cannot be sent fails at once, and the status is asked for when the guide wants it", async context => {
     const sent: [string, unknown][] = [];
     const use = await hook(context, sent, false);
@@ -177,15 +199,17 @@ test("the status, the level, the outcome and a refusal arrive through their own 
     subject.receiveRoutes({ status: 200, endpoint: "/get/data/virtual_mic_status", result: status() });
     assert.equal(state().notice, true);
     assert.deepEqual(state().status, status());
-    await state().startCheck(CABLE.playback);
+    const checked = state().startCheck(CABLE.playback);
     subject.receiveRoutes({ status: 200, endpoint: "/run/virtual_mic_level", result: { playback: CABLE.playback, level: 0.7 } });
     assert.equal(state().check.level, 0.7);
-    subject.receiveRoutes({ status: 200, endpoint: "/run/virtual_mic_test", result: { heard: false, stopped: false, peak_dbfs: null } });
+    subject.answer("/run/virtual_mic_test", 200, { heard: false, stopped: false, peak_dbfs: null });
+    await checked;
     assert.deepEqual([state().check.phase, state().check.result?.heard], ["done", false]);
     // A refusal is the guide's own message, not a general error notice.
     state().resetCheck();
-    await state().startCheck(CABLE.playback);
-    subject.receiveRoutes({ status: 409, endpoint: "/run/virtual_mic_test", result: { error_code: "virtual_mic_voice_muted" } });
+    const refused = state().startCheck(CABLE.playback);
+    subject.answer("/run/virtual_mic_test", 409, { error_code: "virtual_mic_voice_muted" });
+    await refused;
     assert.deepEqual([state().check.phase, state().check.error], ["failed", "virtual_mic_voice_muted"]);
     assert.deepEqual(subject.notices, []);
 });

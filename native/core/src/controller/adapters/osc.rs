@@ -18,10 +18,10 @@ use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::net::IpAddr;
 use std::sync::{Arc, Weak};
-use astarot_adapters::osc::{OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
+use astarot_adapters::osc::{ANY_BELOW, AVATAR_PARAMETERS, OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
 use crate::config::keys;
 
-const AVATAR_CHANGE: &str = "/avatar/change";
+pub(crate) const AVATAR_CHANGE: &str = "/avatar/change";
 
 /// VRChat's mute as last known, and which query result still counts.
 #[derive(Default)]
@@ -324,11 +324,21 @@ impl Adapters {
         );
     }
 
-    /// What VRChat sends that mute sync listens to.
+    /// What VRChat sends that mute sync and the avatar link listen to. The avatar link hears every
+    /// avatar parameter (#382); it reads the ones the user named.
     fn targets(self: &Arc<Self>) -> Vec<(String, Target)> {
         let mute: Weak<Self> = Arc::downgrade(self);
         let avatar = mute.clone();
+        let parameters = mute.clone();
         vec![
+            (
+                format!("{AVATAR_PARAMETERS}{ANY_BELOW}"),
+                Arc::new(move |address: &str, args: &[OscArg]| {
+                    if let Some(adapters) = parameters.upgrade() {
+                        adapters.hear_avatar(address, args);
+                    }
+                }),
+            ),
             (
                 PARAMETER_MUTE_SELF.to_string(),
                 Arc::new(move |_address: &str, args: &[OscArg]| {
@@ -341,6 +351,7 @@ impl Adapters {
                 AVATAR_CHANGE.to_string(),
                 Arc::new(move |_address: &str, _args: &[OscArg]| {
                     if let Some(adapters) = avatar.upgrade() {
+                        adapters.hear_avatar(AVATAR_CHANGE, &[]);
                         adapters.on_avatar_change();
                     }
                 }),

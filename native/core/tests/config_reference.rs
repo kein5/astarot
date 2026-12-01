@@ -125,10 +125,11 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // backend started a server only from Settings or a switch. SAVED_PHRASES (#445) too, and the
 // hotkeys of its slots: the Python backend had no saved phrases. TRAY_COMPANION_POSITION and
 // TRAY_COMPANION_ROTATION (#1502) too: the Python backend's hexagram stood at the middle of its
-// edge and came out unturned. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch
-// for its check of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent
-// every line it recognized.
-const CORE_ONLY_KEYS: [&str; 39] = [
+// edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
+// parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
+// of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
+// it recognized.
+const CORE_ONLY_KEYS: [&str; 40] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -163,6 +164,7 @@ const CORE_ONLY_KEYS: [&str; 39] = [
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",
+    "AVATAR_PARAMETERS",
     "SAVED_PHRASES",
     "TRAY_COMPANION_POSITION",
     "TRAY_COMPANION_ROTATION",
@@ -182,10 +184,11 @@ fn without_core_additions(mut saved: Map<String, Value>) -> Map<String, Value> {
     // EXPERIMENTAL_FEATURES.tray_companion. It goes back there before comparing.
     let tray_companion = saved.shift_remove("TRAY_COMPANION_HEXAGRAM");
     if let Some(Value::Object(features)) = saved.get_mut("EXPERIMENTAL_FEATURES") {
-        // The saved phrases (#445) and the proxy conversation (#1563) are the core's own features
-        // on trial; Talk AI graduated (#388).
+        // The saved phrases (#445), the proxy conversation (#1563) and the avatar link (#382) are the
+        // core's own features on trial; Talk AI graduated (#388).
         features.shift_remove("saved_phrases");
         features.shift_remove("talk_ai_proxy");
+        features.shift_remove("avatar_parameters");
         if let Some(on) = tray_companion {
             features.insert("tray_companion".into(), on);
         }
