@@ -58,8 +58,8 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
         patch: (value, write) => send("/set/data/voice_settings", value, write), canSave: validVoiceSettings });
     const { draft, setDraft, saving } = form;
     useEffect(() => {
-        send("/get/data/voice_settings");
-        send("/get/data/voice_output_devices");
+        void send("/get/data/voice_settings");
+        void send("/get/data/voice_output_devices");
     }, [send]);
     if (!draft) return <div>
         <p role="status">{error ? t("voice.error") : t("voice.loading")}</p>
@@ -258,8 +258,8 @@ export const TtsOutputDeviceSettings = ({ title }: { title: string }) => {
         patch: (value, write) => send("/set/data/voice_settings", value, write), canSave: validVoiceSettings });
     const { draft, setDraft, saving } = form;
     useEffect(() => {
-        send("/get/data/voice_settings");
-        send("/get/data/voice_output_devices");
+        void send("/get/data/voice_settings");
+        void send("/get/data/voice_output_devices");
     }, [send]);
     const deviceList = devices.devices || [];
     return <section className={styles.container} aria-label={title} data-setting-id="tts_output_device">

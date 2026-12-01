@@ -21,7 +21,7 @@ export const AppUpdateController = () => {
     const ready = currentIsBackendReady.data === true;
     const enabled = currentEnableCheckSoftwareUpdates.data === true;
 
-    useEffect(() => { loadAppUpdateInfo(); }, []);
+    useEffect(() => { void loadAppUpdateInfo(); }, []);
 
     // The restart is not one the user asked for, so it is said first. The stop of the backend for
     // the installer raised the "stopped unexpectedly" notice; that one goes, as the restart answers it.
@@ -39,7 +39,7 @@ export const AppUpdateController = () => {
         if (!ready || !enabled || checkedThisRun) return;
         checkedThisRun = true;
         // The channel came with the settings, before the backend was ready (#466).
-        checkAppUpdate({ silent: true, channel: currentReleaseChannel.data ?? null });
+        void checkAppUpdate({ silent: true, channel: currentReleaseChannel.data ?? null });
     }, [ready, enabled]);
 
     // A channel the user sets is checked at once (#466): the user asked about updates, so the check

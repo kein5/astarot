@@ -27,7 +27,7 @@ export const StopVoiceButton = () => {
     const scopeId = useId();
     return <Tooltip bare placement="bottom" title={scope}>
         <Button tone="danger" aria-label={t("voice_ui.topbar_stop")} aria-describedby={scopeId} aria-disabled={!offered || phase !== "idle" || undefined}
-            aria-busy={phase === "stopping" || undefined} onClick={() => { if (offered && phase === "idle") press(); }}>
+            aria-busy={phase === "stopping" || undefined} onClick={() => { if (offered && phase === "idle") void press(); }}>
             <span aria-hidden="true"><StableWords current={current} words={words} /></span>
             <span id={scopeId} hidden>{scope}</span>
         </Button>

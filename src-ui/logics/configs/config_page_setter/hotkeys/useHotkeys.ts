@@ -180,9 +180,12 @@ export const useHotkeys = () => {
         return appWindow;
     };
     const { t, i18n } = useI18n();
-    // The saved phrases' keys are bound only while their experimental feature is on (#445).
+    // The saved phrases' keys are bound only while their experimental feature is on (#445), and so
+    // is the proxy conversation's Resume (#1565).
     const savedPhrasesOn = useExperimentalFeature("saved_phrases");
-    const bound = (actionKey: string) => savedPhrasesOn || !isSavedPhraseId(actionKey);
+    const proxyOn = useExperimentalFeature("talk_ai_proxy");
+    const bound = (actionKey: string) =>
+        (savedPhrasesOn || !isSavedPhraseId(actionKey)) && (proxyOn || actionKey !== "talk_ai_resume");
 
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
     // The main switches the core turns, pressed by their keys (the catalog's hotkey, #1580).
@@ -312,6 +315,12 @@ export const useHotkeys = () => {
             }
             case "talk_ai_end_turn": {
                 talkAiActions.endTurn?.();
+                break;
+            }
+            // A proxy session's Resume (#1565): only a proxy session that holds back or that its
+            // limit paused takes it.
+            case "talk_ai_resume": {
+                talkAiActions.resume?.();
                 break;
             }
             default: {
@@ -551,6 +560,7 @@ const getHotkeyActionLabel = (actionKey: string, t: TFunction) => {
         case "talk_ai_stop":
         case "talk_ai_interrupt":
         case "talk_ai_end_turn":
+        case "talk_ai_resume":
             return t(`config_page.hotkeys.${actionKey}.label`);
         default:
             return isSavedPhraseId(actionKey) ? t("config_page.saved_phrases.hotkey_action", { number: savedPhraseNumber(actionKey) }) : actionKey;

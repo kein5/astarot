@@ -90,7 +90,7 @@ export const Translation = () => {
     const { send } = useTranslationCatalog();
     // Asked once when the page opens, for both of its groups: which entries can be used follows
     // the keys and the downloads set up elsewhere since.
-    useEffect(() => { send("/get/data/translation_catalog"); }, [send]);
+    useEffect(() => { void send("/get/data/translation_catalog"); }, [send]);
     const scope = usePresetScope();
     const temperature = String(currentLLMTranslationTemperature?.data ?? "").trim();
     const instructions = String(currentLLMTranslationInstructions?.data ?? "").trim();
@@ -469,7 +469,7 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
     const choose = (id: string) => {
         const weight = findWeight(id);
         if (askFirst(weight)) return setConfirming({ weight, action: "select" });
-        select(id);
+        void select(id);
     };
 
     const review = (id: string) => setDownloadReview(id);
@@ -478,7 +478,7 @@ const useWeightChoice = (fallback: RefObject<HTMLElement | null>) => {
     const confirmLicense = (weight: WeightTypeStatus) => {
         license_confirmed_weights.add(weight.id);
         setConfirming(null);
-        select(weight.id);
+        void select(weight.id);
     };
 
     const dialogs = <>
@@ -817,7 +817,7 @@ const PlamoModelContainer = () => {
 
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedPlamoModel(selected_data.selected_id);
+        void setSelectedPlamoModel(selected_data.selected_id);
     };
 
 
@@ -881,7 +881,7 @@ const GeminiModelContainer = () => {
 
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedGeminiModel(selected_data.selected_id);
+        void setSelectedGeminiModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentGeminiAuthKey.data && !currentSelectedGeminiModel.data)
@@ -944,7 +944,7 @@ const OpenAIModelContainer = () => {
 
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedOpenAIModel(selected_data.selected_id);
+        void setSelectedOpenAIModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentOpenAIAuthKey.data && !currentSelectedOpenAIModel.data)
@@ -1007,7 +1007,7 @@ const GroqModelContainer = () => {
 
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedGroqModel(selected_data.selected_id);
+        void setSelectedGroqModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentGroqAuthKey.data && !currentSelectedGroqModel.data)
@@ -1070,7 +1070,7 @@ const OpenRouterModelContainer = () => {
 
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedOpenRouterModel(selected_data.selected_id);
+        void setSelectedOpenRouterModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentOpenRouterAuthKey.data && !currentSelectedOpenRouterModel.data)
@@ -1154,7 +1154,7 @@ const LMStudioModelContainer = () => {
     const { currentIsLMStudioConnected } = useLLMConnection();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedLMStudioModel(selected_data.selected_id);
+        void setSelectedLMStudioModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentIsLMStudioConnected.data && !currentSelectedLMStudioModel.data)
@@ -1235,7 +1235,7 @@ const OllamaModelContainer = () => {
     const { currentIsOllamaConnected } = useLLMConnection();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedOllamaModel(selected_data.selected_id);
+        void setSelectedOllamaModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentIsOllamaConnected.data && !currentSelectedOllamaModel.data)
@@ -1272,7 +1272,7 @@ const OpenAICompatibleModelContainer = () => {
     } = useTranslation();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedOpenAICompatibleModel(selected_data.selected_id);
+        void setSelectedOpenAICompatibleModel(selected_data.selected_id);
     };
 
     const selected_label = (!currentOpenAICompatibleAuthKey.data && !currentSelectedOpenAICompatibleModel.data)
