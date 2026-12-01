@@ -76,7 +76,10 @@ export const AvatarParametersController = () => {
         captions.settle(currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog);
     });
     useEffect(() => {
-        avatarControlActions.run = payload => runAvatarControl(payload, { ...latest.current, setTts: tts.follow(ttsStatus(), voiceControls.toggleTts) });
+        // A notification the core sent just before the toggles were turned off does nothing: the
+        // core read the setting, then sent it.
+        avatarControlActions.run = payload => controlsNow(drawnControls.current)
+            && runAvatarControl(payload, { ...latest.current, setTts: tts.follow(ttsStatus(), voiceControls.toggleTts) });
         const store = getDefaultStore();
         // The toggles turned off in the store drop every waiting value at once, also when they are
         // turned on again before the window draws either.

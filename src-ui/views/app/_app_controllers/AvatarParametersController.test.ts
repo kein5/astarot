@@ -105,6 +105,21 @@ test("a toggle of the avatar sets the main window's switches to its value and pi
     assert.equal(listeners.size, 0, "and it no longer listens to the store");
 });
 
+// The core reads the setting, then sends the toggle's notification: one sent just before the toggles
+// were turned off arrives after, and does nothing.
+test("a toggle's notification that comes after the toggles were turned off does nothing", async context => {
+    const { runtime, done, storedLink, run } = await controller();
+    context.onTestFinished(() => runtime.unmount());
+    storedLink.controls = false;
+    assert.equal(run({ action: "toggle_translation", on: true }), false);
+    assert.equal(run({ action: "toggle_tts", on: true }), false);
+    assert.equal(run({ action: "your_language", language: "ja-JP" }), false);
+    assert.deepEqual(done, []);
+    storedLink.controls = true;
+    assert.equal(run({ action: "toggle_translation", on: true }), true);
+    assert.deepEqual(done, ["translation"]);
+});
+
 // The toggles turned off and on again before the window draws either: the core forgot what they
 // said, and the value that waited goes with the turning off, as the store says it.
 test("a value that waits is dropped when the toggles turn off, even if they turn on again before a drawing", async context => {
