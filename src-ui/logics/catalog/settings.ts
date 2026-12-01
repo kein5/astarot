@@ -292,6 +292,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("talk_ai_stop", { desc: null }),
         group("talk_ai_interrupt", { desc: null }),
         group("talk_ai_end_turn", { desc: null }),
+        group("talk_ai_resume", { desc: null }),
         group("saved_phrases_pointer"),
     ]),
     // The Updater page's own texts are under app_update; the update channel's are under config_page

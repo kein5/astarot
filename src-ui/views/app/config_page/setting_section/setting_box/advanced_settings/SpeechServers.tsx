@@ -70,9 +70,9 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
     const kinds = useModelKinds();
     const tts = profiles.some(name => isSpeechKind(kinds, name));
     useEffect(() => {
-        send("/get/data/speech_server_settings");
-        send("/get/data/speech_server_state");
-        send("/get/data/speech_server_devices");
+        void send("/get/data/speech_server_settings");
+        void send("/get/data/speech_server_state");
+        void send("/get/data/speech_server_devices");
     }, [send]);
     useEffect(() => {
         if (!Object.keys(pending).length) return;
@@ -235,7 +235,7 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
             checked={atLaunch.data === true} disabled={atLaunch.state === "pending"}
             aria-busy={atLaunch.state === "pending"} onChange={() => toggleStartSpeechServersAtLaunch()} />
         <div className={`${styles.actions} ${styles.control_column}`}>
-            <Button disabled={dirty || saving} onClick={() => { send("/get/data/speech_server_settings"); send("/get/data/speech_server_state"); }}>{t("speech_servers.reload")}</Button>
+            <Button disabled={dirty || saving} onClick={() => { void send("/get/data/speech_server_settings"); void send("/get/data/speech_server_state"); }}>{t("speech_servers.reload")}</Button>
         </div>
         </SetupSection>
         {error && <p role="alert">{t([`speech_servers.errors.${error}`, `voice_ui.errors.${error}`], { defaultValue: error })}</p>}

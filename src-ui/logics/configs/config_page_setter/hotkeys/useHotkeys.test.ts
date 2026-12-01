@@ -55,6 +55,8 @@ interface StubState {
     unregisterFails?: boolean;
     // The saved phrases' experimental feature (#445).
     savedPhrasesOn?: boolean;
+    // The proxy conversation's experimental feature (#1565).
+    proxyOn?: boolean;
     restoreFails?: boolean;
     platformFails?: boolean;
     showFails?: boolean;
@@ -196,9 +198,9 @@ async function setup() {
         "@tauri-apps/api/core": { invoke },
         "@tauri-apps/api/event": { listen },
         "@useI18n": { useI18n: () => ({ t, i18n: { exists: (key: string) => localeAt(english, key) !== undefined } }) },
-        "../../useExperimentalFeature.ts": { useExperimentalFeature: (id: string) => id === "saved_phrases" && state.savedPhrasesOn },
+        "../../useExperimentalFeature.ts": { useExperimentalFeature: (id: string) => (id === "saved_phrases" && state.savedPhrasesOn) || (id === "talk_ai_proxy" && state.proxyOn) },
         "../../../voice/useVoiceControls.ts": { voiceControls: Object.fromEntries(["pressStop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
-        "../../../talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn"].map(name => [name, () => state.actions.push(`talk_ai:${name}`)])) },
+        "../../../talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn", "resume"].map(name => [name, () => state.actions.push(`talk_ai:${name}`)])) },
         [HOT_DEPENDENCY]: hot,
     };
     // Each load runs the module's top level again: a new instance, as hot module replacement makes.
@@ -444,7 +446,8 @@ async function owner(platform = "native") {
     let latest: ReturnType<typeof useHotkeys> | undefined;
     const { GlobalHotKeyController } = await loadModule<typeof import("../../../../views/app/_app_controllers/GlobalHotKeyController.tsx")>(new URL("../../../../views/app/_app_controllers/GlobalHotKeyController.tsx", import.meta.url), runtime, {
         "@logics_configs": { useHotkeys: () => { latest = useHotkeys(); return latest; },
-            useExperimentalFeature: (id: string) => id === "saved_phrases" && subject.state.savedPhrasesOn === true },
+            useExperimentalFeature: (id: string) => (id === "saved_phrases" && subject.state.savedPhrasesOn === true)
+                || (id === "talk_ai_proxy" && subject.state.proxyOn === true) },
         "@logics_common": {
             useIsBackendReady: () => ({ currentIsBackendReady: { data: subject.state.ready } }),
             useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: subject.state.updating } }),
@@ -777,20 +780,35 @@ test("the voice hotkeys press the controls the main window published", async () 
 });
 
 // #1501: Talk AI's hotkeys act on the open conversation through the session's handlers; none starts one.
-test("Talk AI's hotkeys end the conversation, stop the answer and end the turn", async () => {
+// #1565 (PR #1644 ★1 (b)): Resume goes to the proxy's own handler, while the proxy conversation's
+// experimental feature is on.
+test("Talk AI's hotkeys end the conversation, stop the answer, end the turn and resume a proxy session", async () => {
     const subject = await setup();
     const { state } = subject;
-    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"] };
+    state.proxyOn = true;
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"], talk_ai_resume: ["Ctrl", "8"] };
     const hook = await subject.load();
     await hook.registerShortcuts();
     await flush();
     const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
-    assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]);
-    for (const id of ["talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_stop"]) {
+    assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]);
+    for (const id of ["talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume", "talk_ai_stop"]) {
         for (const callback of state.handlers) callback({ payload: { id } });
         await flush();
     }
-    assert.deepEqual(state.actions, ["talk_ai:interrupt", "talk_ai:endTurn", "talk_ai:stop"]);
+    assert.deepEqual(state.actions, ["talk_ai:interrupt", "talk_ai:endTurn", "talk_ai:resume", "talk_ai:stop"]);
+});
+
+// #1565: with the proxy conversation's experimental feature off, its Resume key is kept but not bound.
+test("the proxy's Resume key is not bound while its experimental feature is off", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_resume: ["Ctrl", "8"] };
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    await flush();
+    const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+    assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["talk_ai_stop"]);
 });
 
 // #445: a saved phrase's key asks the main window's sender for its slot; an unknown action does not.

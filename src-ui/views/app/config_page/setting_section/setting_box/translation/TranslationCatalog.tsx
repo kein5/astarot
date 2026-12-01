@@ -199,7 +199,7 @@ const EntryCard = ({ group, item, layout }: CatalogEntry & { layout: CatalogLayo
                         <InlineConfirmDescription>{t(`translation_catalog.remove_confirm.${group}`)}</InlineConfirmDescription>
                         <InlineConfirmCancel onClick={() => setRemoving(false)}>{t("translation_catalog.back")}</InlineConfirmCancel>
                         <InlineConfirmAction disabled={busy} onClick={() => {
-                            setRemoving(false); send("/run/remove_translation_catalog_entry", { id: item.id });
+                            setRemoving(false); void send("/run/remove_translation_catalog_entry", { id: item.id });
                         }}>{t("translation_catalog.remove_do")}</InlineConfirmAction>
                     </InlineConfirmContent>
                     : <div className={styles.actions}>
@@ -258,7 +258,7 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
         const checked = engineRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
         setProblem(null);
-        send(REGISTER, checked.request);
+        void send(REGISTER, checked.request);
     };
     // What to fill in and the user's responsibility for provenance/terms sit in the fold's hint (#614, #1112).
     const help = t(llamacpp ? "translation_catalog.add_help.engine_llamacpp" : "translation_catalog.add_help.engine");
@@ -325,7 +325,7 @@ const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
         const checked = apiRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
         setProblem(null);
-        send(REGISTER, checked.request);
+        void send(REGISTER, checked.request);
     };
     // What to fill in is the title's hint (#614). What is sent is one sentence in view, read before
     // adding, with its details as that sentence's hint, as everywhere else that says what leaves the PC.

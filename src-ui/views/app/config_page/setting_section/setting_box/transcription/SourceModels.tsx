@@ -51,12 +51,12 @@ export const SourceModels = () => {
     useEffect(() => {
         if (!outcome) return;
         setAsked(null);
-        if (outcome !== "ended") sendDownload("/run/apply_model_download", outcome);
+        if (outcome !== "ended") void sendDownload("/run/apply_model_download", outcome);
     }, [outcome === "ended" ? "ended" : outcome?.job_id]);
     useEffect(() => {
         if (!bundled) return;
-        if (!catalog) sendDownload("/get/data/model_download_catalog");
-        sendDownload("/get/data/model_download_state");
+        if (!catalog) void sendDownload("/get/data/model_download_catalog");
+        void sendDownload("/get/data/model_download_state");
     }, [bundled]);
     // A recognition model that comes to be set, from here or from the catalog's download.
     const set = !!(asr?.model?.trim() || asr?.listening_model?.trim());
@@ -66,7 +66,7 @@ export const SourceModels = () => {
         const before = wasSet.current;
         wasSet.current = set;
         if (before === false && set && currentSelectedTranscriptionEngine.state === "ok" && !currentSelectedTranscriptionEngine.data) {
-            setSelectedTranscriptionEngine(ENGINE);
+            void setSelectedTranscriptionEngine(ENGINE);
         }
     }, [set, !!asr]);
     // `asr` is this profile: once it is there, so are the servers' settings it is in.
@@ -82,7 +82,7 @@ export const SourceModels = () => {
         }
         if (!catalog || !choice.choices.some(row => row.id === value)) return;
         setAsked({ id: value, before: downloads.jobs[value]?.job_id ?? null, source });
-        sendDownload("/run/check_model_download", { id: value, catalog_version: catalog.catalog_version });
+        void sendDownload("/run/check_model_download", { id: value, catalog_version: catalog.catalog_version });
     };
     const micValue = choice.mic?.id ?? (profile.model.trim() ? profile.model : UNSET);
     const listeningValue = choice.apart ? choice.current?.id ?? choice.path : SAME;

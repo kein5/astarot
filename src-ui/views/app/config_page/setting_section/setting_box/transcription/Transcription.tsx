@@ -161,7 +161,7 @@ const MicRecordTimeout_Box = () => {
     const { currentMicRecordTimeout, setMicRecordTimeout } = useTranscription();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setMicRecordTimeout(selected_data.selected_id);
+        void setMicRecordTimeout(selected_data.selected_id);
     };
 
     return (
@@ -181,7 +181,7 @@ const MicPhraseTimeout_Box = () => {
     const { currentMicPhraseTimeout, setMicPhraseTimeout } = useTranscription();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setMicPhraseTimeout(selected_data.selected_id);
+        void setMicPhraseTimeout(selected_data.selected_id);
     };
 
     return (
@@ -201,7 +201,7 @@ const MicMaxWords_Box = () => {
     const { currentMicMaxWords, setMicMaxWords } = useTranscription();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setMicMaxWords(selected_data.selected_id);
+        void setMicMaxWords(selected_data.selected_id);
     };
 
     return (
@@ -267,7 +267,7 @@ const SpeakerRecordTimeout_Box = () => {
     const { currentSpeakerRecordTimeout, setSpeakerRecordTimeout } = useTranscription();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSpeakerRecordTimeout(selected_data.selected_id);
+        void setSpeakerRecordTimeout(selected_data.selected_id);
     };
 
     return (
@@ -287,7 +287,7 @@ const SpeakerPhraseTimeout_Box = () => {
     const { currentSpeakerPhraseTimeout, setSpeakerPhraseTimeout } = useTranscription();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSpeakerPhraseTimeout(selected_data.selected_id);
+        void setSpeakerPhraseTimeout(selected_data.selected_id);
     };
     return (
         <DropdownMenuContainer
@@ -306,7 +306,7 @@ const SpeakerMaxWords_Box = () => {
     const { currentSpeakerMaxWords, setSpeakerMaxWords } = useTranscription();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSpeakerMaxWords(selected_data.selected_id);
+        void setSpeakerMaxWords(selected_data.selected_id);
     };
 
     return (
@@ -400,8 +400,8 @@ const CloudTranscription_Container = () => {
     const watched = CLOUD_TRANSCRIPTION_ENGINES.map(engine => transcription[`current${engine.base}AuthKey`].data);
     watched.push(transcription.currentCustomWhisperURL.data);
     useEffect(() => {
-        getSelectableTranscriptionEngines();
-        getSelectedTranscriptionEngine();
+        void getSelectableTranscriptionEngines();
+        void getSelectedTranscriptionEngine();
     }, watched);
 
     // While specific uses are picked (#1571), the providers the user set up (a saved key, or the

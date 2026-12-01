@@ -56,8 +56,8 @@ export const RealtimeASRSettings = () => {
     const listening = listeningChoice(catalog, downloads.downloaded, asr);
     useEffect(() => {
         if (!bundled) return;
-        if (!catalog) sendDownload("/get/data/model_download_catalog");
-        sendDownload("/get/data/model_download_state");
+        if (!catalog) void sendDownload("/get/data/model_download_catalog");
+        void sendDownload("/get/data/model_download_state");
     }, [bundled]);
     // Saves by itself (#1111, decided 3): a choice at once, the address when focus leaves the
     // form or on Enter, and an edit made while a save waits once it ends. A refusal is said under
@@ -68,18 +68,18 @@ export const RealtimeASRSettings = () => {
     const form = useSettingsDraft(settings, error, updateError, { write });
     const { draft, change: setDraft, dirty, saving } = form;
     const refreshDevices = () => {
-        for (const source of ["mic", "speaker"]) send("/get/data/realtime_asr_endpoints", { source });
+        for (const source of ["mic", "speaker"]) void send("/get/data/realtime_asr_endpoints", { source });
     };
     useEffect(() => {
-        send("/get/data/realtime_asr_settings");
-        send("/get/data/realtime_asr_state");
+        void send("/get/data/realtime_asr_settings");
+        void send("/get/data/realtime_asr_state");
         // The built-in terms the dictionary lists to be changed or taken out (#792).
-        send("/get/data/builtin_vocabulary");
-        sendSpeech("/get/data/speech_server_state");
+        void send("/get/data/builtin_vocabulary");
+        void sendSpeech("/get/data/speech_server_state");
         refreshDevices();
     }, [send, sendSpeech]);
     useEffect(() => {
-        if (settings?.base_url) send("/get/data/realtime_asr_models");
+        if (settings?.base_url) void send("/get/data/realtime_asr_models");
     }, [settings?.base_url, settings?.server, servers.asr?.generation, servers.asr?.base_url, send]);
     const modelsCurrent = models.server === settings?.server && models.configured_url === settings?.base_url &&
         (settings?.server === "bundled" ? servers.asr?.state === "ready" && models.base_url === servers.asr.base_url &&

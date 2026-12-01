@@ -127,9 +127,9 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         return () => setDirectDraftBlocked(false);
     }, [dirty, saving, setDirectDraftBlocked]);
     useEffect(() => {
-        send("/get/data/voice_settings");
-        send("/get/data/direct_voice_sources");
-        send("/get/data/direct_voice_state");
+        void send("/get/data/voice_settings");
+        void send("/get/data/direct_voice_sources");
+        void send("/get/data/direct_voice_state");
     }, [send]);
     if (!draft) return <p role="status">{t("voice.input_unknown")}</p>;
     const isRvc = directOwner === "rvc";

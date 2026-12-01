@@ -4511,6 +4511,7 @@
         "talk_ai_stop": null,
         "talk_ai_interrupt": null,
         "talk_ai_end_turn": null,
+        "talk_ai_resume": null,
         "saved_phrase_1": null,
         "saved_phrase_2": null,
         "saved_phrase_3": null,

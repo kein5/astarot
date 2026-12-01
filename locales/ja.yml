@@ -1413,6 +1413,9 @@ config_page:
             label: "おしゃべりAIの応答を止める"
         talk_ai_end_turn:
             label: "話し終えた（vLLM-Omni）"
+        # A proxy session's Resume, while it holds back or its limit paused it (#1565).
+        talk_ai_resume:
+            label: "代理会話を再開する"
         # 定型文のホットキーは定型文のページにある（#445）。この行はそこへ案内する。
         saved_phrases_pointer:
             label: "定型文"

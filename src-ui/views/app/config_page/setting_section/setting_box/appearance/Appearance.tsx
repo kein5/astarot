@@ -205,7 +205,7 @@ const FontFamilyContainer = () => {
     const { currentSelectedFontFamily, setSelectedFontFamily } = useAppearance();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedFontFamily(selected_data.selected_id);
+        void setSelectedFontFamily(selected_data.selected_id);
     };
     const { currentSelectableFontFamilyList } = useStore_SelectableFontFamilyList();
     // A saved font missing from this system (the default is a Windows font)
