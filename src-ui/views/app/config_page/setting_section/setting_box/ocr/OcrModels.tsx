@@ -13,7 +13,7 @@ import * as cardPress from "../advanced_settings/catalogLayout.css.ts";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import { jobProgress, modelCard, modelReview } from "../advanced_settings/catalogCard";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
-import { Badge, Button } from "../../../../../kit/index.ts";
+import { Badge, Button } from "astarot-segal";
 
 const activePhases: readonly unknown[] = ["queued", "downloading", "verifying", "cancelling"];
 

@@ -15,8 +15,7 @@ async function buttons(setting: Setting) {
     const { LogFontButtons } = await loadModule<typeof import("./LogFontButtons.tsx")>(new URL("./LogFontButtons.tsx", import.meta.url), hooks(), {
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_configs": { useAppearance: () => ({ currentMessageLogUiScaling: setting, setMessageLogUiScaling: (size: unknown) => sets.push(size) }) },
-        "../../../../../kit/index.ts": { Button: "Button" },
-        "../../../../../common_components/tooltip/Tooltip": { Tooltip: "Tooltip" },
+        "astarot-segal": { Button: "Button", Tooltip: "Tooltip" },
         "../../../../../../logics/main/logFontSize.ts": logFontSize,
     });
     const group: TreeNode = LogFontButtons();

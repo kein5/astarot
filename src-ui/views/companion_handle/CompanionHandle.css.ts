@@ -49,7 +49,7 @@ const arriveFrom = (x: number, y: number) => keyframes({
 const fromRight = arriveFrom(36, 0), fromLeft = arriveFrom(-36, 0), fromTop = arriveFrom(0, -36), fromBottom = arriveFrom(0, 36);
 
 // It slides back behind its edge before its window hides, as it came out, in the kit's fast motion
-// (MOTION_FAST and EASE in views/kit/motion.ts, #1500); coming back while it slides, it turns round
+// (MOTION_FAST and EASE in packages/segal/src/motion.ts, #1500); coming back while it slides, it turns round
 // from where it is. With reduced motion it does not slide (the page then hides it at once).
 const away = { transform: "translate(36px, 0)", opacity: 0 };
 export const retract = style({

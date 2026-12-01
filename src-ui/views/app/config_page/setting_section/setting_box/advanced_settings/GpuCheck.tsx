@@ -7,7 +7,7 @@ import { useGpuCheck } from "../../../../../../logics/support/useGpuCheck.ts";
 import { deviceRows, issueUrl } from "../../../../../../logics/support/gpuCheck.ts";
 import type { GpuRun } from "../../../../../../logics/support/gpuCheck.ts";
 import * as styles from "./GpuCheck.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 

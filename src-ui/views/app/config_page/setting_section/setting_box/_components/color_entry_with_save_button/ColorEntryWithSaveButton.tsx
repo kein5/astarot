@@ -8,7 +8,7 @@ import { FieldProblem } from "../field_problem/FieldProblem";
 import * as problemStyles from "../field_problem/FieldProblem.css.ts";
 import { clsx } from "clsx";
 import { useI18n } from "@useI18n";
-import { Popover, PopoverContent, PopoverTrigger } from "../../../../../../kit/index.ts";
+import { Popover, PopoverContent, PopoverTrigger } from "astarot-segal";
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 // Room the picker keeps from the window's edges, in px (0.8rem).

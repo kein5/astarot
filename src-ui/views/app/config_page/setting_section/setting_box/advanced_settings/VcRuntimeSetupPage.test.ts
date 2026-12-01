@@ -40,7 +40,7 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => options.hints ?? false },
         // The kit's parts by the elements they draw; the review is the kit's Dialog (D-23).
-        "../../../../../kit/index.ts": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
+        "astarot-segal": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
             DialogTitle: "dialog-title", DialogFooter: "dialog-footer" },
     });
     let props: Record<string, unknown> = { engine: "rvc" };

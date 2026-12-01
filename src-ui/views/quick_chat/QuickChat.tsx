@@ -8,7 +8,7 @@ import { startupTheme } from '../../logics/theme/startupTheme.ts';
 import { on, useTauriListeners } from '../../logics/common/useTauriListener.ts';
 import { useLatestAsync } from '../../logics/common/useLatestAsync.ts';
 import * as styles from './QuickChat.css.ts';
-import { Button, Textarea } from '../kit/index.ts';
+import { Button, Textarea } from 'astarot-segal';
 
 // The bridge to the main window. A host without a resizable window leaves out growBy.
 export type QuickChatBridge = Omit<typeof quickChatBridge, 'growBy'> & Partial<Pick<typeof quickChatBridge, 'growBy'>>;

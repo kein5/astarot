@@ -9,7 +9,7 @@ import { PathField } from "../_components/path_field/PathField";
 import { PathText } from "../_components/path_text/PathText.tsx";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
-import { Badge, Button, Card, CardFooter, CardHeader, CardTitle } from "../../../../../kit/index.ts";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle } from "astarot-segal";
 import { Fold } from "../_components/fold/Fold";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { CatalogFacts, CatalogState } from "./catalogLayout";
@@ -19,7 +19,7 @@ import type { DownloadBlock, ExpectedPaths } from "./ModelDownloads";
 import type { ModelKindFile, UserModel, UserModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import { InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent, InlineConfirmDescription, InlineConfirmTrigger }
-    from "../../../../../kit/index.ts";
+    from "astarot-segal";
 
 const gib = (value: number) => `${(value / 1073741824).toFixed(2)} GiB`;
 // A registered model's files are there, as a downloaded one's; a missing or changed one cannot play.

@@ -7,7 +7,7 @@ import type { Hotkeys } from "@store";
 import DeleteSvg from "@images/cancel.svg?react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 // The symbol keys by their code, as the global shortcut parser names them without Shift.
 const SYMBOL_KEYS: Readonly<Record<string, string>> = { Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]",

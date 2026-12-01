@@ -30,7 +30,7 @@ test("the swap button shows the same words at rest as its accessible name, and h
 
 test("the swap button is drawn as a button at rest, not only on hover", () => {
     // The kit's plain Button: the raised surface and a hairline border without the pointer on it.
-    const css = readFileSync(new URL("../../../../../kit/Button.css.ts", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../../../../../../packages/segal/src/Button.css.ts", import.meta.url), "utf8");
     assert.match(css, /plain: \{\s*background: vars\.vox_surface,\s*borderColor: vars\.vox_border,/);
 });
 
