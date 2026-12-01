@@ -117,7 +117,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
         "./talkAiActions.ts": talkAiActionSlots }],
     // The proxy conversation (#1564) writes the session's status the start answers with.
     ["./talk_ai/useTalkAiProxy", "../talk_ai/useTalkAiProxy.ts", async (_runtime, loaded) => ({ "./useTalkAiSession.ts": loaded["./talk_ai/useTalkAiSession"],
-        "./talkView.ts": talkViewShapes, "./talkAiProxy.ts": talkAiProxyShapes })],
+        "./talkView.ts": talkViewShapes, "./talkAiProxy.ts": talkAiProxyShapes, "./talkAiActions.ts": talkAiActionSlots })],
     ["./voice/useVoice", "../voice/useVoice.ts", { "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest }],
     // The speech servers read the voice status (the TTS switch starting a bundled server).
     ["./voice/useSpeechServers", "../voice/useSpeechServers.ts", async (_runtime, loaded) => ({ "./useVoice.ts": loaded["./voice/useVoice"] })],

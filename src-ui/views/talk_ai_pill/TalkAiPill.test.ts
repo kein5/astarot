@@ -39,7 +39,8 @@ async function setup(context: TestContext, held: Held = {}) {
         },
     });
     const i18nStandIn = { "@useI18n": { useI18n: () => ({ t: (key: string, options?: Record<string, unknown>) => options?.name ? `${key}:${options.name}` : key, i18n }) } };
-    const strip = await loadModule(new URL("../companion_panel/TalkAiStrip.tsx", import.meta.url), runtime, i18nStandIn);
+    const mark = await loadModule(new URL("../companion_panel/ProxyStateMark.tsx", import.meta.url), runtime, {});
+    const strip = await loadModule(new URL("../companion_panel/TalkAiStrip.tsx", import.meta.url), runtime, { ...i18nStandIn, "./ProxyStateMark.tsx": mark });
     const { TalkAiPill } = await loadModule<typeof import("./TalkAiPill.tsx")>(new URL("./TalkAiPill.tsx", import.meta.url), runtime, {
         ...i18nStandIn,
         "../../logics/companion/bridge.ts": { companionBridge: bridge },
