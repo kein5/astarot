@@ -8,7 +8,7 @@ import { unchecked } from "../test/hookHarness.ts";
 
 // Test data: a plan of the server and the engine, which need no model, and an offer with no file.
 const plan: SetupStep[] = [{ kind: "server" }, { kind: "engine" }];
-const offer: TranslationOffer = { weight: "m2m100", name: "M2M100", entry: null, switches: true, restrictions: [] };
+const offer: TranslationOffer = { weight: "m2m100", name: "M2M100", license: "", entry: null, switches: true, restrictions: [] };
 const view = unchecked<RunView>({ engine: null, server: "bundled", paths: {}, jobs: {}, started: {}, applied: [] });
 
 // #1335 (from the first-run setup's dialog): the one consent starts the first run with something to

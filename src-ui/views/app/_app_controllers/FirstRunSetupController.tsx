@@ -202,7 +202,8 @@ export const FirstRunSetupController = () => {
     const speechChoice = speechPicked ?? (focus.preselectSpeech && recommendedVoice && !needsGpu(recommendedVoice) ? recommendedVoice.id : SKIP);
     const speechEntry = chosenEntry(speechChoices, speechChoice);
     const speechOffered = speechRun?.offer ?? (speechEntry
-        ? { weight: speechEntry.id, name: speechEntry.name, entry: speechEntry, switches: false, restrictions: restrictionsOf(speechEntry) } : null);
+        ? { weight: speechEntry.id, name: speechEntry.name, license: speechEntry.license ?? "", entry: speechEntry, switches: false,
+            restrictions: restrictionsOf(speechEntry) } : null);
     const speechTarget: SpeechServerProfile = speechOffered?.entry?.target === "multilingual" ? "multilingual" : "japanese";
     const speechJob = speechRun?.offer.entry ? downloads.state.jobs[speechRun.offer.entry.id] : undefined;
     const speechDone = !!speechRun && speechJob?.phase === "applied" && !!speechJob.job_id && speechRun.applied.includes(speechJob.job_id);
@@ -554,7 +555,7 @@ interface StartRestriction {
     license: string;
 }
 const restrictionsToAcknowledge = (words: ModelWords, offer: TranslationOffer): StartRestriction[] =>
-    offer.restrictions.map(kind => ({ words, kind, license: offer.entry?.license ?? "" }));
+    offer.restrictions.map(kind => ({ words, kind, license: offer.license }));
 
 // The setup's one consent and one start (decided on 2026-11-27, #1266) for every feature chosen
 // and not started: the total, the breakdown (each file with its provider and its model card), a
