@@ -75,14 +75,14 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
     // The kit's Button, TextField, Select and Switch as the elements they stand for, with the props the
     // page gives them: a field marked wrong carries `invalid`, which the kit turns into aria-invalid.
     const ui = { "astarot-segal": { Button: "button", TextField: "input", Select: "select", SelectOption: "option", Switch: "switch" }, "@useI18n": { useI18n: () => ({ t, i18n: { exists: (name: string) => (options.known ?? []).includes(name) } }) } };
-    const { useSettingsDraft } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
+    const { useSettingsDraft, ifDrafted } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
         ...ui, "./draftRebase": draftRebase,
         
     });
     // The form saves by itself (#1111): the tests read the form where they read the save bar's
     // entry, and save it as focus leaving it does.
     let last: { value: ReturnType<typeof useSettingsDraft>; saved: unknown; canSave: unknown } | undefined;
-    const drafts = { useSettingsDraft: (...args: Parameters<typeof useSettingsDraft>) => {
+    const drafts = { ifDrafted, useSettingsDraft: (...args: Parameters<typeof useSettingsDraft>) => {
         const value = useSettingsDraft(...args);
         last = { value, saved: args[0], canSave: args[3]?.canSave };
         return value;

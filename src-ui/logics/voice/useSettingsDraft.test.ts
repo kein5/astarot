@@ -508,3 +508,18 @@ test("a save put back says nothing of its answer, nor of its failure", async con
         assert.deepEqual([s.render().draft, s.render().saveState, s.state.error], [s.state.saved, "saved", null], answer);
     }
 });
+
+// #1655 ★4: the updater for `change` and `setDraft` hands the edit the draft that is there, and
+// leaves a missing one (not made yet, or without a saved value) as it is, without the edit.
+test("ifDrafted edits the draft that is there and leaves a missing one as it is", async () => {
+    const { ifDrafted } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), hooks(), {
+        "./draftRebase": { rebaseDraft },
+    });
+    const given: Vocabulary[] = [];
+    const rename = ifDrafted<Vocabulary>(draft => { given.push(draft); return { ...draft, model: "new" }; });
+    const draft: Vocabulary = { vocabulary: { terms: ["Quest = クエスト"] }, model: "old" };
+    assert.deepEqual(rename(draft), { vocabulary: { terms: ["Quest = クエスト"] }, model: "new" });
+    assert.equal(rename(null), null);
+    assert.equal(rename(undefined), undefined);
+    assert.deepEqual(given, [draft], "the edit runs only on a draft that is there");
+});

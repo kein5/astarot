@@ -431,6 +431,31 @@ fn vrchat_presence_is_reported_in_words_and_left_out_of_the_start_up_snapshot() 
 }
 
 #[test]
+fn the_presence_check_turned_off_answers_unknown_without_asking() {
+    // #1662: for uses outside VRChat the user turns the check off. VRChat is on this PC, but it is
+    // not looked for, and the answer claims nothing about it.
+    let run = start(json!({ "VRCHAT_PRESENCE_CHECK": false }), false);
+    let ui = &run.ui;
+    assert_eq!(ui.ready()["/get/data/vrchat_presence_check"], false);
+    ui.wait_endpoint(0, "/run/enable_osc_query");
+    let osc = run.osc();
+    assert_eq!(ui.ok("/get/data/vrchat_osc_presence", None), "unknown");
+    assert_eq!(osc.presence_queries.load(Ordering::SeqCst), 0, "VRChat was looked for with the check off");
+
+    // On: VRChat is looked for and found; off again, it is not.
+    assert_eq!(ui.ok("/set/enable/vrchat_presence_check", None), true);
+    assert_eq!(ui.ok("/get/data/vrchat_osc_presence", None), "found");
+    assert_eq!(osc.presence_queries.load(Ordering::SeqCst), 1);
+    assert_eq!(ui.ok("/set/disable/vrchat_presence_check", None), false);
+    assert_eq!(ui.ok("/get/data/vrchat_osc_presence", None), "unknown");
+    assert_eq!(osc.presence_queries.load(Ordering::SeqCst), 1);
+    assert_eq!(ui.ok("/get/data/vrchat_presence_check", None), false);
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["VRCHAT_PRESENCE_CHECK"], false);
+    run.ui.stop();
+}
+
+#[test]
 fn shutdown_stops_osc_and_a_late_receive_start_changes_nothing() {
     let run = start(json!({ "VRC_MIC_MUTE_SYNC": true }), false);
     let ui = &run.ui;

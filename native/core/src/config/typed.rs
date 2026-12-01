@@ -551,6 +551,8 @@ groups! {
         osc_port: i64 = OSC_PORT,
         /// OSCQuery: VRChat's parameters, the mDNS advertisement and the discovery (#559).
         osc_query: bool = OSC_QUERY,
+        /// Whether the app looks for VRChat on this PC when the UI asks (#1662).
+        vrchat_presence_check: bool = VRCHAT_PRESENCE_CHECK,
         vrc_mic_mute_sync: bool = VRC_MIC_MUTE_SYNC,
         notification_vrc_sfx: bool = NOTIFICATION_VRC_SFX,
         websocket_server: bool = WEBSOCKET_SERVER,
