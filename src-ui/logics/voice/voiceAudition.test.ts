@@ -18,6 +18,8 @@ const ended = (run: number, last: number | null, outcome: AuditionState["outcome
 test("only a well-formed state is used, and only a failure carries a code", () => {
     assert.deepEqual(shapes.normalizeAuditionState(playing(2)), playing(2));
     assert.deepEqual(shapes.normalizeAuditionState(converting(2, "rvc-saisho")), converting(2, "rvc-saisho"));
+    // A TTS press that waits for the server it started (#1398 ★2).
+    assert.deepEqual(shapes.normalizeAuditionState({ ...playing(2), stage: "starting" }), { ...playing(2), stage: "starting" });
     assert.deepEqual(shapes.normalizeAuditionState(ended(3, 3, "failed", "monitor_output_missing")), ended(3, 3, "failed", "monitor_output_missing"));
     assert.equal(shapes.normalizeAuditionState(ended(3, 3, "completed", "x"))?.error_code, null);
     // A code that is not a plain identifier is not shown as one, nor an entry that is not an id.
@@ -56,19 +58,19 @@ test("each profile reads the language it speaks in use, by id only", () => {
     assert.equal(shapes.isAuditionProfile("asr"), false);
 });
 
-test("a card can play only the model in use, with its server running, the monitor on and not muted", () => {
-    const ok = { status: "in_use", server: "ready", monitor: "on", muted: false };
+// #1398 ★2 (decided on 2026-11-28): a stopped server does not block the card; the press starts it.
+test("a card can play only the model in use, with the monitor on and not muted", () => {
+    const ok = { status: "in_use", monitor: "on", muted: false };
     assert.equal(shapes.auditionBlock(ok), null);
     assert.equal(shapes.auditionBlock({ ...ok, status: "not_downloaded" }), "not_downloaded");
     assert.equal(shapes.auditionBlock({ ...ok, status: "working" }), "not_downloaded");
     assert.equal(shapes.auditionBlock({ ...ok, status: "downloaded" }), "not_in_use");
     assert.equal(shapes.auditionBlock({ ...ok, status: "ready" }), "not_in_use");
-    for (const server of ["stopped", "preparing", "failed", undefined]) assert.equal(shapes.auditionBlock({ ...ok, server }), "server_stopped");
     assert.equal(shapes.auditionBlock({ ...ok, monitor: "off" }), "monitor_off");
     assert.equal(shapes.auditionBlock({ ...ok, monitor: undefined }), "monitor_off");
     assert.equal(shapes.auditionBlock({ ...ok, muted: true }), "muted");
     // The first thing to fix is named first.
-    assert.equal(shapes.auditionBlock({ status: "downloaded", server: "stopped", monitor: "off", muted: true }), "not_in_use");
+    assert.equal(shapes.auditionBlock({ status: "downloaded", monitor: "off", muted: true }), "not_in_use");
 });
 
 test("a press waits for its own answer, plays, and ends with the outcome of its run", () => {
@@ -227,8 +229,10 @@ const RVC_CODES = ["voice_audition_failed", "voice_audition_model_missing", "voi
 
 for (const language of ["en", "ja"]) test(`${language}: every reason and code of the audition has its text`, () => {
     const locale = readLocale(language);
-    for (const key of ["play", "pending", "stop", "tooltip", "rvc_tooltip", "rvc_recording", "rvc_preparing"]) assert.equal(typeof localeAt(locale, `voice_audition.${key}`), "string", key);
-    for (const block of ["not_in_use", "server_stopped", "monitor_off", "muted"]) assert.equal(typeof localeAt(locale, `voice_audition.blocked.${block}`), "string", block);
+    for (const key of ["play", "pending", "stop", "starting", "tooltip", "rvc_tooltip", "rvc_recording", "rvc_preparing"]) assert.equal(typeof localeAt(locale, `voice_audition.${key}`), "string", key);
+    for (const block of ["not_in_use", "monitor_off", "muted"]) assert.equal(typeof localeAt(locale, `voice_audition.blocked.${block}`), "string", block);
+    // Nothing on a card sends the user to a server start: the press starts the server (#1398 ★2).
+    assert.equal(localeAt(locale, "voice_audition.blocked.server_stopped"), undefined);
     // An RVC card's own reasons; it shares monitor_off and muted with the TTS cards.
     for (const block of ["values_invalid", "conversion_running", "input_missing"]) assert.equal(typeof localeAt(locale, `voice_audition.rvc_blocked.${block}`), "string", block);
     for (const code of CODES) assert.equal(typeof localeAt(locale, `voice_audition.errors.${code}`), "string", code);
