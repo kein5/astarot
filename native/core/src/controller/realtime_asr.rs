@@ -9,7 +9,7 @@
 //! [`src-python/controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 use super::audio_devices::Source;
-use super::messages::{REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
+use super::messages::{MicLineCheck, REALTIME_MIC, REALTIME_SPEAKER, Snapshot};
 use super::microphone::Ticket;
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
@@ -1444,12 +1444,39 @@ impl Core {
                 // The voice settings when the final arrived (`snapshot_voice`): its speech is
                 // refused if they change before the translation is done.
                 let voice_snapshot = if source == Source::Mic { core.as_ref().and_then(|core| core.mic_voice_snapshot()) } else { None };
+                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
+                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
+                // shown and not sent. A final the server did not place has no levels to tell.
+                let quiet = source == Source::Mic
+                    && update.is_final
+                    && !update.levels.is_empty()
+                    && core.as_ref().is_some_and(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
+                        astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
+                    });
+                // While the user checks each line before it is sent (#1622), a microphone's final
+                // waits in the message box, from which it is sent as typed text: it is shown and
+                // not processed. Noise is not held, nor a line the word filter takes, which is
+                // filtered as before. Both are decided here, once, as the recorder's line is: the
+                // pipeline reads the filter again, and a line it no longer took would go out
+                // unchecked.
+                let check = if source == Source::Mic && update.is_final && !quiet {
+                    core.as_ref().and_then(|core| core.mic_line_check(&update.text))
+                } else {
+                    None
+                };
+                let held = check == Some(MicLineCheck::Held);
+                let filtered = check == Some(MicLineCheck::Filtered);
                 let process = {
                     let (weak, current, admitted) = (weak.clone(), current.clone(), admitted.clone());
                     let voice_snapshot = std::sync::Mutex::new(voice_snapshot);
                     Arc::new(move |update: &Update, valid: astarot_transcription::realtime::delivery::Current, output: astarot_transcription::realtime::delivery::Output| -> Result<Option<Value>, ()> {
                         let (Some(core), Some(arrival)) = (weak.upgrade(), arrival.clone()) else { return Ok(None) };
                         if !(current() && valid() && admitted()) {
+                            return Ok(None);
+                        }
+                        if filtered {
+                            core.word_filter_took(&update.text);
                             return Ok(None);
                         }
                         let (current, admitted) = (current.clone(), admitted.clone());
@@ -1462,17 +1489,7 @@ impl Core {
                         Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, &*output))
                     })
                 };
-                // A microphone's final whose sound did not last 0.3 s as loud as the microphone
-                // threshold is noise, as the energy listener drops such a phrase (#1516): it is
-                // shown and not sent. A final the server did not place has no levels to tell.
-                let quiet = source == Source::Mic
-                    && update.is_final
-                    && !update.levels.is_empty()
-                    && core.as_ref().is_some_and(|core| {
-                        let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
-                        astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
-                    });
-                Admission { publish, process, admitted, quiet }
+                Admission { publish, process, admitted, quiet, held }
             })
         };
         let on_error = {

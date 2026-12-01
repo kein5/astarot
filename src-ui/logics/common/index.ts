@@ -6,7 +6,7 @@ export { useSettingsOpen } from "./useSettingsOpen";
 export { useIsSoftwareUpdating } from "./useIsSoftwareUpdating";
 export { useNotificationStatus } from "./useNotificationStatus";
 export { useOpenFolder } from "./useOpenFolder";
-export { useMessage } from "./useMessage";
+export { useMessage, withHeldLine } from "./useMessage";
 export { useSpeakerNaming } from "./useSpeakerNames.ts";
 export { speakerContinuations } from "./speakerNames.ts";
 export { MessageActionsProvider, useMessageActions, useProvidedMessageActions } from "./MessageActions";

@@ -174,6 +174,7 @@ export interface SettingValues {
     MicPhraseTimeout: number;
     MicMaxWords: number;
     MicWordFilterList: string[];
+    EnableMicConfirmBeforeSend: boolean;
     SpeakerRecordTimeout: number;
     SpeakerPhraseTimeout: number;
     SpeakerMaxWords: number;

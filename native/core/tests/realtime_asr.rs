@@ -514,6 +514,61 @@ fn a_microphone_final_too_quiet_to_be_speech_is_shown_and_not_sent() {
 }
 
 #[test]
+fn a_microphone_final_waits_for_the_message_box_while_lines_are_checked_before_they_are_sent() {
+    // #1622: while the user checks each line before it is sent, a microphone's final is shown and
+    // settled as not delivered with the reason "held"; the screen puts it in the message box, and
+    // nothing reaches the chatbox. A line the word filter takes is filtered as before. With the
+    // setting off again, speech goes out.
+    let run = start(Platform::Linux, json!({ "MIC_CONFIRM_BEFORE_SEND": true }), true);
+    assert_eq!(run.ui.ok("/get/data/mic_confirm_before_send", None), true);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("held")), "{outcome}");
+    assert_eq!(run.caption(mark, "final")["text"], "こんにちは", "the final is shown");
+    assert!(run.ui.on(mark, "/run/realtime_caption").iter().all(|l| l["result"]["state"] != "translated"), "a held final was processed");
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None, "a held final reached the chatbox");
+
+    run.ui.ok("/set/data/mic_word_filter", Some(json!(["こんにちは"])));
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!(outcome["reason"], "filtered", "{outcome}");
+
+    run.ui.ok("/set/data/mic_word_filter", Some(json!([])));
+    assert_eq!(run.ui.ok("/set/disable/mic_confirm_before_send", None), false);
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech goes out again");
+    run.ui.stop();
+}
+
+#[test]
+fn a_microphone_final_the_word_filter_took_as_it_arrived_stays_filtered_while_lines_are_checked() {
+    // #1622: while lines are checked, whether a microphone's final waits in the message box or the
+    // word filter takes it is decided once, as it arrives. One the filter took that waits behind
+    // another final's translation stays filtered when the filter changes before its turn, and does
+    // not go out unchecked.
+    let providers = FakeProviders::start();
+    let run = start_translating(&providers);
+    let (_, _, release) = a_final_waiting_for_translation(&run, &providers);
+    run.ui.ok("/set/data/mic_word_filter", Some(json!(["こんにちは"])));
+    assert_eq!(run.ui.ok("/set/enable/mic_confirm_before_send", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let item = run.caption(mark, "final")["item_id"].as_str().unwrap().to_string();
+    run.ui.ok("/set/data/mic_word_filter", Some(json!([])));
+    release.send(()).unwrap();
+    drop(release);
+
+    let outcome = run.caption_of(mark, &item, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("filtered")), "{outcome}");
+    assert!(!run.ui.on(mark, "/run/word_filter").is_empty(), "the log was not told that the filter took it");
+    run.ui.stop();
+}
+
+#[test]
 fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
     // #556: a shorter silence gives the result sooner; left out, it is the default of 400 ms,
     // and a chosen one is kept, the former default of 500 ms too. The padding is at most half
