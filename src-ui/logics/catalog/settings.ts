@@ -123,6 +123,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("mic_record_timeout"),
         group("mic_phrase_timeout"),
         group("mic_max_phrase"),
+        group("mic_confirm_before_send"),
         group("mic_word_filter"),
         group("speaker_record_timeout"),
         group("speaker_phrase_timeout"),

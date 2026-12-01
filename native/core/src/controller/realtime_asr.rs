@@ -1452,7 +1452,15 @@ impl Core {
                         let threshold = u32::try_from(core.config().read(keys::MIC_THRESHOLD)).unwrap_or(0);
                         astarot_transcription::realtime::session::sound_ms(&update.levels, threshold) < QUIET_SOUND_MS
                     });
-                Admission { publish, process, admitted, quiet }
+                // While the user checks each line before it is sent (#1622), a microphone's final
+                // waits in the message box, where Enter sends it as typed text: it is shown and
+                // not processed. Noise is not held, nor a line the word filter takes, which is
+                // filtered as before.
+                let held = source == Source::Mic
+                    && update.is_final
+                    && !quiet
+                    && core.as_ref().is_some_and(|core| core.mic_line_held(&update.text));
+                Admission { publish, process, admitted, quiet, held }
             })
         };
         let on_error = {

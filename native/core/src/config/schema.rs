@@ -945,6 +945,9 @@ pub fn keys() -> Vec<Key> {
         key("SELECTED_CUSTOM_WHISPER_MODEL", in_populated("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST")),
         key("SELECTED_DEEPGRAM_MODEL", in_populated("SELECTABLE_DEEPGRAM_MODEL_LIST")),
         key("MIC_WORD_FILTER", word_filter()),
+        // Core only (#1622): a microphone line waits in the message box, to be sent with Enter as
+        // typed text, instead of being sent as it is recognized.
+        key("MIC_CONFIRM_BEFORE_SEND", b()),
         key("SELECTED_TRANSLATION_ENGINES", translation_engines_check()),
         key("SELECTED_YOUR_LANGUAGES", languages_check("SELECTED_YOUR_LANGUAGES", "your")),
         key("SELECTED_TARGET_LANGUAGES", languages_check("SELECTED_TARGET_LANGUAGES", "target")),
@@ -1222,6 +1225,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTED_CUSTOM_WHISPER_MODEL", Value::Null),
         ("SELECTED_DEEPGRAM_MODEL", Value::Null),
         ("MIC_WORD_FILTER", json!([])),
+        ("MIC_CONFIRM_BEFORE_SEND", json!(false)),
         ("SELECTED_TRANSLATION_ENGINES", Value::Object(selected_engines)),
         ("SELECTED_YOUR_LANGUAGES", Value::Object(your)),
         ("SELECTED_TARGET_LANGUAGES", Value::Object(target)),

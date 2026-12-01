@@ -514,6 +514,37 @@ fn a_microphone_final_too_quiet_to_be_speech_is_shown_and_not_sent() {
 }
 
 #[test]
+fn a_microphone_final_waits_for_the_message_box_while_lines_are_checked_before_they_are_sent() {
+    // #1622: while the user checks each line before it is sent, a microphone's final is shown and
+    // settled as not delivered with the reason "held"; the screen puts it in the message box, and
+    // nothing reaches the chatbox. A line the word filter takes is filtered as before. With the
+    // setting off again, speech goes out.
+    let run = start(Platform::Linux, json!({ "MIC_CONFIRM_BEFORE_SEND": true }), true);
+    assert_eq!(run.ui.ok("/get/data/mic_confirm_before_send", None), true);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("held")), "{outcome}");
+    assert_eq!(run.caption(mark, "final")["text"], "こんにちは", "the final is shown");
+    assert!(run.ui.on(mark, "/run/realtime_caption").iter().all(|l| l["result"]["state"] != "translated"), "a held final was processed");
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None, "a held final reached the chatbox");
+
+    run.ui.ok("/set/data/mic_word_filter", Some(json!(["こんにちは"])));
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!(outcome["reason"], "filtered", "{outcome}");
+
+    run.ui.ok("/set/data/mic_word_filter", Some(json!([])));
+    assert_eq!(run.ui.ok("/set/disable/mic_confirm_before_send", None), false);
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech goes out again");
+    run.ui.stop();
+}
+
+#[test]
 fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
     // #556: a shorter silence gives the result sooner; left out, it is the default of 400 ms,
     // and a chosen one is kept, the former default of 500 ms too. The padding is at most half

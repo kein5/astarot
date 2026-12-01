@@ -16,9 +16,10 @@ type Sent = [endpoint: string, data: { id?: unknown }];
 async function setup(send: (...args: Sent) => unknown = async () => true, reset: (...args: unknown[]) => unknown = async () => true, i18n: I18n | null = null) {
     // Rendered before loadBridgeRoutes has loaded it, it stops with a TypeError, as rendering undefined did.
     let useMessage: typeof import("./useMessage.ts").useMessage = () => { throw new TypeError("useMessage is not a function"); };
+    let withHeldLine: typeof import("./useMessage.ts").withHeldLine | undefined;
     const writes: Sent[] = [], typingWrites: unknown[] = [], endpoints: unknown[] = [];
     const subject = await loadBridgeRoutes(async ({ runtime, stores }) => {
-        ({ useMessage } = await loadModule<typeof import("./useMessage.ts")>(new URL("./useMessage.ts", import.meta.url), runtime, {
+        ({ useMessage, withHeldLine } = await loadModule<typeof import("./useMessage.ts")>(new URL("./useMessage.ts", import.meta.url), runtime, {
             "@store": stores,
             // The log's notices take their words from i18next outside React (#1326).
             i18next: i18n ?? { t: (key: string) => key, exists: () => false },
@@ -40,7 +41,7 @@ async function setup(send: (...args: Sent) => unknown = async () => true, reset:
         }));
         return { useMessage };
     }, i18n);
-    return { ...subject, writes, typingWrites, endpoints, message: subject.runtime.render(useMessage),
+    return { ...subject, writes, typingWrites, endpoints, message: subject.runtime.render(useMessage), withHeldLine,
         rows: () => subject.runtime.store.get(subject.stores.Atom_MessageLogs).data,
         receive: (status: number, result: unknown) => subject.receiveRoutes({ endpoint: "/run/send_message_box", status, result }),
     };
@@ -446,6 +447,36 @@ test("history follows row identity through appended rows and partial eviction, t
     input.key("ArrowUp");
     input.key("ArrowDown");
     assert.equal(input.input(), "edited history becomes a draft");
+});
+
+// #1622: a microphone line the user checks before it is sent goes into the message box after what the
+// box holds, and nothing typed there is lost.
+test("a held line goes into the message box after what it holds", async () => {
+    const { withHeldLine } = await setup();
+    assert.ok(withHeldLine);
+    assert.equal(withHeldLine("", "こんにちは"), "こんにちは");
+    assert.equal(withHeldLine("Typed", " hello "), "Typed hello");
+    assert.equal(withHeldLine("Typed  \n", "hello"), "Typed hello");
+    assert.equal(withHeldLine("Typed", "  "), "Typed", "an empty line adds nothing");
+    assert.equal(withHeldLine("   ", "hello"), "hello");
+});
+
+test("#1622: the recorder's line that waits for the user is a row not sent, and goes into the message box", async () => {
+    const subject = await setup();
+    const box = () => subject.runtime.store.get(subject.stores.Atom_MessageInputValue).data;
+    const spoken = (message: string, extra: object = {}) => subject.receiveRoutes({ endpoint: "/run/transcription_send_mic_message", status: 200,
+        result: { original: { message, transliteration: [] }, translations: [], ...extra } });
+    spoken("こんにちは", { delivery_reason: "held" });
+    assert.equal(box(), "こんにちは");
+    spoken("元気ですか", { delivery_reason: "held" });
+    assert.equal(box(), "こんにちは 元気ですか", "a second line waits after the first");
+    spoken("Sent at once");
+    assert.equal(box(), "こんにちは 元気ですか", "a line that went out is not put in the box");
+    assert.deepEqual(subject.rows().map(row => [row.messages.original.message, row.status, row.delivery_reason]), [
+        ["こんにちは", "not_sent", "held"], ["元気ですか", "not_sent", "held"], ["Sent at once", "ok", undefined]]);
+    assert.deepEqual(subject.writes, [], "nothing is sent");
+    const mirrored = decodeLogUpdate(null, encodeLogUpdate(null, { state: "ok", data: subject.rows() }).message);
+    assert.deepEqual(mirrored?.rows, subject.rows(), "the VR panel shows the same rows");
 });
 
 test("a message kept out of the chatbox by the setting keeps that reason on its row, typed or spoken", async () => {

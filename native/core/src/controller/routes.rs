@@ -355,6 +355,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
             Err(_) => Reply::status(500, "Internal error"),
         }
     });
+    // Read as each line is recognized (#1622).
+    b.switch("mic_confirm_before_send", keys::MIC_CONFIRM_BEFORE_SEND, true);
 
     b.get("/get/data/speaker_threshold", OPEN, keys::SPEAKER_THRESHOLD);
     let speaker_threshold = integer(core, keys::SPEAKER_THRESHOLD, UiErrorCode::ValidationSpeakerThreshold, |v, c| {

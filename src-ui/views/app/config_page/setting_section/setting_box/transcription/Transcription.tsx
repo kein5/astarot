@@ -30,6 +30,7 @@ import {
     DropdownMenuContainer,
     AuthKeyContainer,
     SliderContainer,
+    SwitchContainer,
 } from "../_templates/Templates";
 
 import {
@@ -144,6 +145,7 @@ const Mic_Container = () => {
     return (
         <div>
             <SectionLabelComponent sub label={t("config_page.transcription.section_label_mic")} />
+            <MicConfirmBeforeSend_Box />
             <MicWordFilter_Box />
             <TimingFold record={currentMicRecordTimeout.data} phrase={currentMicPhraseTimeout.data} queue={currentMicMaxWords.data}>
                 <MicRecordTimeout_Box />
@@ -211,6 +213,22 @@ const MicMaxWords_Box = () => {
             list={genNumObjArray(31)}
             selectFunction={selectFunction}
             state={currentMicMaxWords.state}
+        />
+    );
+};
+
+// What Mic input recognizes waits in the message box until the user sends it (#1622).
+const MicConfirmBeforeSend_Box = () => {
+    const { t } = useI18n();
+    const { currentEnableMicConfirmBeforeSend, toggleEnableMicConfirmBeforeSend } = useTranscription();
+
+    return (
+        <SwitchContainer
+            setting_id="mic_confirm_before_send"
+            label={t("config_page.transcription.mic_confirm_before_send.label")}
+            desc={t("config_page.transcription.mic_confirm_before_send.desc")}
+            variable={currentEnableMicConfirmBeforeSend}
+            toggleFunction={toggleEnableMicConfirmBeforeSend}
         />
     );
 };

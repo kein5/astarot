@@ -1,6 +1,7 @@
 import {
     uiRefs,
     updateStore_MessageLogs,
+    updateStore_MessageInputValue,
     useStore_MessageLogs,
     useStore_MessageInputValue,
     Atom_MessageLogs,
@@ -10,7 +11,7 @@ import type { AtomState } from "@store";
 import { getDefaultStore } from "jotai";
 import i18next from "i18next";
 import { realtimeStateAtom, realtimeRetiredAtom } from "../transcription/useRealtimeASR";
-import { applyRealtimeCaption } from "../transcription/realtimeCaptionState";
+import { applyRealtimeCaption, heldCaptionText } from "../transcription/realtimeCaptionState";
 import type { CaptionMessage, MessageLogContent, MessageLogRow, RealtimeCaptionPayload } from "../transcription/realtimeCaptionState";
 import { keepRecentLogs } from "./messageLogLimit";
 import { registerReceivers } from "../state/domainReceivers.ts";
@@ -60,6 +61,19 @@ export const failSentMessageLog = (payload?: unknown) => {
         && (id === undefined || item.id === id) ? { ...item, status: "failed" } : item));
 };
 
+// A microphone line that waits for the user to send it (#1622): it goes into the message box after
+// what the box holds, a space between, so that nothing typed there is lost. Enter sends it as typed
+// text. The box keeps its focus as it is: the user may be in VRChat.
+export const withHeldLine = (box: string, line: string): string => {
+    const text = line.trim();
+    if (!text) return box;
+    const kept = box.trimEnd();
+    return kept ? `${kept} ${text}` : text;
+};
+const holdInMessageBox = (line: unknown) => {
+    if (typeof line === "string") updateStore_MessageInputValue(current => withHeldLine(current.data, line));
+};
+
 const addSystemMessageLog = (message: string | undefined) => {
     const uuid = crypto.randomUUID();
     const date = generateTimeData();
@@ -95,9 +109,12 @@ const messages = {
         updateStore_MessageLogs(updateItemById(payload.id, payload));
     },
 
+    // The recorder's line that waits in the message box (#1622) is a row not sent, which says so.
     addSentMessageLog: (payload: NewBackendMessage) => {
-        const message_object = generateMessageObject(payload, "sent");
+        const held = payload.delivery_reason === "held";
+        const message_object = generateMessageObject(payload, "sent", held ? "not_sent" : "ok");
         addMessageLog(message_object);
+        if (held) holdInMessageBox(payload.original.message);
     },
 
     addReceivedMessageLog: (payload: NewBackendMessage) => {
@@ -121,6 +138,8 @@ const messages = {
         if (after !== before) {
             atoms.set(Atom_MessageLogs, { ...logs, state: "ok", data: keepRecentLogs(after.rows) });
             atoms.set(realtimeRetiredAtom, after.retired);
+            // A microphone final left for the user to send (#1622) waits in the message box.
+            holdInMessageBox(heldCaptionText(after, payload));
         }
     },
 };

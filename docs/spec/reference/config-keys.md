@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (171)
+## Keys saved in config.json (172)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -163,6 +163,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `SELECTED_CUSTOM_WHISPER_MODEL` | str or null (one of `SELECTABLE_CUSTOM_WHISPER_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
 | `SELECTED_DEEPGRAM_MODEL` | str or null (one of `SELECTABLE_DEEPGRAM_MODEL_LIST`, not checked while the list is empty) | `null` | batched after 2 seconds |
 | `MIC_WORD_FILTER` | validated by `word_filter` | `[]` | batched after 2 seconds |
+| `MIC_CONFIRM_BEFORE_SEND` | bool | `false` | batched after 2 seconds |
 | `SELECTED_TRANSLATION_ENGINES` | validated by `translation_engines_check` | `{"1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2"}` | batched after 2 seconds |
 | `SELECTED_YOUR_LANGUAGES` | validated by `languages_check` | `{"1": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "2": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "3": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}}` | batched after 2 seconds |
 | `SELECTED_TARGET_LANGUAGES` | validated by `languages_check` | `{"1": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "2": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "3": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}}` | batched after 2 seconds |
@@ -252,7 +253,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（171件）
+## config.jsonに保存するキー（172件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -404,6 +405,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `SELECTED_CUSTOM_WHISPER_MODEL` | str か null（`SELECTABLE_CUSTOM_WHISPER_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |
 | `SELECTED_DEEPGRAM_MODEL` | str か null（`SELECTABLE_DEEPGRAM_MODEL_LIST`のどれか。一覧が空なら問わない） | `null` | 2秒後にまとめて |
 | `MIC_WORD_FILTER` | 検証 `word_filter` | `[]` | 2秒後にまとめて |
+| `MIC_CONFIRM_BEFORE_SEND` | bool | `false` | 2秒後にまとめて |
 | `SELECTED_TRANSLATION_ENGINES` | 検証 `translation_engines_check` | `{"1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2"}` | 2秒後にまとめて |
 | `SELECTED_YOUR_LANGUAGES` | 検証 `languages_check` | `{"1": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "2": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}, "3": {"1": {"language": "Japanese", "country": "Japan", "enable": true}}}` | 2秒後にまとめて |
 | `SELECTED_TARGET_LANGUAGES` | 検証 `languages_check` | `{"1": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "2": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}, "3": {"1": {"language": "English", "country": "United States", "enable": true}, "2": {"language": "English", "country": "United States", "enable": false}, "3": {"language": "English", "country": "United States", "enable": false}}}` | 2秒後にまとめて |

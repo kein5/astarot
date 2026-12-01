@@ -22,8 +22,9 @@ type MessageContainerProps = MessageLogRow & {
     showResendButton: boolean;
 };
 
-// The realtime outcomes whose row says why the message was not sent.
-const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered", "quiet"];
+// The reasons a row of the user's own says why the message was not sent: realtime outcomes, and
+// "held" for a line put in the message box for the user to send (#1622), from either recognition.
+const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered", "quiet", "held"];
 
 // `speaker_names`: the names given to the voices of this row's session (#447). `continues`: the
 // row goes on with the voices of the row above, so who spoke is shown there only (read aloud
@@ -74,9 +75,10 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     const is_vrchat_off = is_sent_message && status === "ok" && (realtime?.reason ?? delivery_reason) === "vrchat_off";
     // It left while no VRChat with OSC on was found (#1515): "Sent" would read as received.
     const is_vrchat_missing = !is_vrchat_off && sentWhileVrchatMissing({ id, messages, status, category, realtime, delivery_reason, vrchat_presence });
-    const not_sent_key = NOT_SENT_REASONS.includes(realtime?.reason)
-        ? `not_sent_${realtime?.reason}` : "not_sent";
-    const category_text = is_realtime && is_not_sent
+    const not_sent_reason = realtime?.reason ?? delivery_reason;
+    const not_sent_key = NOT_SENT_REASONS.includes(not_sent_reason)
+        ? `not_sent_${not_sent_reason}` : "not_sent";
+    const category_text = is_not_sent && (is_realtime || is_sent_message)
         ? t(`main_page.message_log.${is_sent_message ? not_sent_key : "processing_stopped"}`)
         : is_realtime && is_failed
         ? t(`main_page.message_log.${is_sent_message ? "send_unconfirmed" : "processing_failed"}`)

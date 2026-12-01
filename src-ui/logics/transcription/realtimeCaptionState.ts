@@ -110,6 +110,15 @@ const live = (p: CaptionIdentity, active: RealtimeSessions): boolean | undefined
     return owner?.requested && owner.generation === p.generation && owner.namespace === p.namespace;
 };
 
+// The text of the microphone row an outcome left waiting for the message box (#1622: the user checks
+// each line before it is sent), once the outcome is on the row; null for any other caption.
+export const heldCaptionText = (current: RealtimeCaptionLog, payload: RealtimeCaptionPayload | null | undefined): string | null => {
+    if (payload?.state !== "outcome" || payload.source !== "mic" || payload.reason !== "held") return null;
+    const row = current.rows.find(item => item.id === idFor(payload));
+    const text = row?.realtime?.reason === "held" ? row.messages?.original?.message : null;
+    return typeof text === "string" ? text : null;
+};
+
 export const mergeRealtimeState = (current: RealtimeSessions, incoming: Partial<Record<CaptionSource, RealtimeSession | null>> | null | undefined): RealtimeSessions => {
     let result = current;
     for (const source of sources) {

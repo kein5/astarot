@@ -697,6 +697,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/mic_confirm_before_send",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/mic_confirm_before_send",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/mic_confirm_before_send",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/speaker_threshold",
       "wait_for_init": false,
       "immediate": false
@@ -5369,6 +5384,11 @@
       "key": "MIC_WORD_FILTER",
       "kind": "saved",
       "default": []
+    },
+    {
+      "key": "MIC_CONFIRM_BEFORE_SEND",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SELECTED_TRANSLATION_ENGINES",

@@ -468,6 +468,8 @@ main_page:
         not_sent_filtered: "Not sent: word filter"
         # #1516: a microphone final whose sound did not last 0.3 s as loud as the mic threshold.
         not_sent_quiet: "Not sent: too quiet"
+        # #1622: a microphone line the user checks before it is sent, put in the message box.
+        not_sent_held: "Not sent: put in the message box"
         processing: "Processing…"
         processing_stopped: "Processing cancelled"
         processing_failed: "Processing failed"
@@ -1032,6 +1034,10 @@ config_page:
         mic_max_phrase:
             label: "Mic input max queued messages"
             desc: "Maximum number of transcribed messages that can pile up before being sent. If more pile up, the oldest ones are discarded without being sent to VRChat."
+        # #1622: recognized microphone lines wait in the message box until the user sends them.
+        mic_confirm_before_send:
+            label: "Check recognized lines before sending"
+            desc: "Puts what Mic input recognizes in the message box instead of sending it. Press Enter there to send a line as typed text; until then it is not translated, spoken or sent. The message box is in the main window. Noise and lines the word filter takes are not put there."
         mic_word_filter:
             remove_word: "Remove {{word}}"
             label: "Mic input word filter"

@@ -179,6 +179,8 @@ test("realtime outcomes render the same row and labels in desktop and VR log mir
             ["not_delivered", "filtered", "not_sent_filtered", "processing_stopped"],
             // #1516: a microphone final too quiet to be speech.
             ["not_delivered", "quiet", "not_sent_quiet", "processing_stopped"],
+            // #1622: a microphone final put in the message box for the user to send.
+            ["not_delivered", "held", "not_sent_held", "processing_stopped"],
             ["failed", "processing_failed", "send_unconfirmed", "processing_failed"],
         ] as const) {
             const settled = applyRealtimeCaption(pending, { ...event, revision: 3, state: "outcome", outcome, reason }, {});
@@ -272,6 +274,20 @@ test("a typed message kept out of the chatbox by the setting says so, quietly an
     assert.equal(label({ status: "pending", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.sending");
     assert.equal(label({ status: "failed", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.send_unconfirmed");
     assert.equal(label({ status: "ok", category: "received", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.received");
+});
+
+test("#1622: the recorder's line put in the message box says it was not sent, as a realtime final does", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const row = { id: "spoken", category: "sent", created_at: "12:00",
+        messages: { original: { message: "Hello", transliteration: [] }, translations: [] } };
+    const label = (props: object) => findIn(runtime.render(MessageContainer.type, rowProps({ ...row, ...props })),
+        node => typeof node.props?.children === "string" && node.props.children.startsWith("main_page.message_log."));
+    const held = label({ status: "not_sent", delivery_reason: "held" });
+    assert.equal(held.props.children, "main_page.message_log.not_sent_held");
+    assert.match(held.props.className, /not_sent/);
+    assert.equal(label({ status: "not_sent" }).props.children, "main_page.message_log.not_sent", "another reason is not named");
+    assert.equal(label({ status: "ok", delivery_reason: "held" }).props.children, "main_page.message_log.sent", "only a row not sent says it");
 });
 
 // A row's words drawn with the row's own parts (OriginalMessage, WithTranslatedMessages and the

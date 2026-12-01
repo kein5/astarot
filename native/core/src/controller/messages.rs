@@ -554,6 +554,20 @@ pub fn word_filtered(words: &Value, text: &str) -> bool {
     false
 }
 
+/// The row of a microphone line that waits in the message box for the user to send it (#1622):
+/// its text, no translations, and why it was not sent.
+fn held_line(message: &str, id: Option<&str>) -> Value {
+    let mut held = json!({
+        "original": { "message": message, "transliteration": [] },
+        "translations": [],
+        "delivery_reason": "held",
+    });
+    if let Some(id) = id {
+        held["id"] = json!(id);
+    }
+    held
+}
+
 fn language_payload(languages: &Value) -> Value {
     languages.clone()
 }
@@ -610,6 +624,14 @@ impl Core {
             guard.clone(),
         );
         guard.is_none_or(|g| g()) && !self.shutdown_requested()
+    }
+
+    /// Whether a recognized microphone line waits in the message box, to be sent with Enter as
+    /// typed text, instead of being sent (`MIC_CONFIRM_BEFORE_SEND`, #1622). A line the word filter
+    /// takes is not held: it is filtered as before.
+    pub(crate) fn mic_line_held(&self, text: &str) -> bool {
+        let config = self.config();
+        config.read(keys::MIC_CONFIRM_BEFORE_SEND) && !word_filtered(&config.read_json(keys::MIC_WORD_FILTER), text)
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
@@ -719,6 +741,15 @@ impl Core {
         if spec.word_filter && word_filtered(&config.read_json(keys::MIC_WORD_FILTER), message) {
             if current() {
                 self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
+            }
+            return None;
+        }
+        // The recorder's microphone line waits in the message box while the user checks each line
+        // before it is sent (#1622): its row says so, and nothing else is done with it here. A
+        // realtime final was held or let through when it arrived.
+        if mic && spec.push.is_some() && config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+            if let Some(name) = spec.push.filter(|_| current()) {
+                self.notify(name, held_line(message, id.as_deref()));
             }
             return None;
         }
