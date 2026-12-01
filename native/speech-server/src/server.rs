@@ -35,9 +35,35 @@ const DLL_NOT_FOUND: u32 = 0xC000_0135;
 /// The states of a server, the same for every server of the app (#1478).
 pub use astarot_server_runner::State;
 
+/// How far a start has come while the server prepares (#1393), for a switch that waits for it
+/// to say. The stages come in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// The build is chosen and asked for its devices; the server's process does not run yet.
+    Launching,
+    /// The process runs: it loads its model, then answers the checks and warms up.
+    Loading,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Launching => "launching",
+            Stage::Loading => "loading",
+        }
+    }
+
+    /// The stage of a server in `state` whose process was `launched` or not.
+    fn of(state: State, launched: bool) -> Option<Stage> {
+        (state == State::Preparing).then_some(if launched { Stage::Loading } else { Stage::Launching })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
     pub state: State,
+    /// While the state is [`State::Preparing`], how far the start has come; None otherwise.
+    pub stage: Option<Stage>,
     /// `http://127.0.0.1:<port>` while the server is ready.
     pub base_url: Option<String>,
     pub error_code: Option<Code>,
@@ -48,7 +74,7 @@ pub struct Health {
 
 impl Health {
     pub(crate) fn stopped() -> Health {
-        Health { state: State::Stopped, base_url: None, error_code: None, low_latency: None, notice: None }
+        Health { state: State::Stopped, stage: None, base_url: None, error_code: None, low_latency: None, notice: None }
     }
 }
 
@@ -340,6 +366,8 @@ impl Inner {
         let shared = self.shared.lock().unwrap();
         let mut health = shared.health.clone();
         health.low_latency = shared.standby.as_ref().map(|standby| standby.health());
+        // The process id is there once the process was launched.
+        health.stage = Stage::of(health.state, shared.pid.is_some());
         health
     }
 
@@ -661,6 +689,17 @@ fn arguments(options: &StartOptions) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_preparing_server_has_a_stage_and_its_process_moves_it_to_loading() {
+        assert_eq!(Stage::of(State::Preparing, false), Some(Stage::Launching));
+        assert_eq!(Stage::of(State::Preparing, true), Some(Stage::Loading));
+        for state in [State::Stopped, State::Ready, State::Stopping, State::Failed] {
+            assert_eq!((Stage::of(state, false), Stage::of(state, true)), (None, None), "{state:?}");
+        }
+        assert!(Stage::Launching < Stage::Loading);
+        assert_eq!((Stage::Launching.name(), Stage::Loading.name()), ("launching", "loading"));
+    }
 
     #[test]
     fn a_server_with_a_detection_model_counts_speech_from_64_ms() {

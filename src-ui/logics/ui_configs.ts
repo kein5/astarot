@@ -164,7 +164,7 @@ export const vrct_document_url_chunk_custom_models = "guide/custom-models";
 export const astarot_discord_invite_url = "https://discord.gg/2kd3MSTnbE";
 
 // The upstream VRCT documentation, linked from the credits for the original VRCT on About.
-export const upstream_vrct_document_url = (lang_code = "en") =>
+export const upstream_vrct_document_url = (lang_code: string) =>
     `https://misyaguziya.github.io/VRCT-Docs/${lang_code === "ja" ? "ja" : ""}`;
 
 export const generateLocalizedDocumentUrl = (lang_code = "en") => {

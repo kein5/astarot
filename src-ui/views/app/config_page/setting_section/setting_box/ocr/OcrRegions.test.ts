@@ -116,6 +116,16 @@ test("edits and reset use the source's own setter, including when that source is
     }
 });
 
+test("a region's sliders are percentages of the frame: position from 0, size from 2, marks every quarter", async t => {
+    const s = await setup(t, { active: true, source: "window", available_sources: ["window"] });
+    const editor = s.runtime.render(s.OcrRegionEditor, s.editorIn("window", s.render()).props);
+    const sliders = ["x", "y", "width", "height"].map(key => findIn(editor, node => node.type === "slider" && node.props.label === `${prefix}region.${key}`).props);
+    assert.deepEqual(sliders.map(slider => [slider.min, slider.max, slider.step, slider.variable]), [[0, 100, 1, 60], [0, 100, 1, 10], [2, 100, 1, 20], [2, 100, 1, 20]],
+        "an area too small to read cannot be set");
+    for (const slider of sliders) assert.deepEqual(slider.show_label_values, [0, 25, 50, 75, 100]);
+    assert.deepEqual([sliders[0].valueLabelFormat(60), sliders[3].valueLabelFormat(2)], ["60%", "2%"]);
+});
+
 test("Linux shows only the window region, even if a VR region was saved on Windows", async t => {
     const s = await setup(t, { active: true, source: "window", available_sources: ["window"] });
     const tree = s.render();

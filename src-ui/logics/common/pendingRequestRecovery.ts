@@ -77,10 +77,7 @@ export const featureResyncReads: Readonly<Record<string, string>> = {
 };
 
 // An atom with requests to release, or only something to do when the session stops.
-export interface PendingControlRegistration extends Partial<PendingControlSpec> {
-    restore?: PendingRestore;
-    stop?: () => unknown;
-}
+type PendingControlRegistration = (Partial<PendingControlSpec> & { restore: PendingRestore; stop?: () => unknown }) | { stop: () => unknown };
 
 export type RegisterPendingControl = {
     (registration: Partial<PendingControlSpec> & { restore: PendingRestore; stop?: () => unknown }): void;
@@ -121,12 +118,13 @@ interface PendingRead {
 }
 
 export function createPendingRequestRecovery(): PendingRequestRecovery {
-    const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>(), reads = new Map<string | undefined, PendingRead>();
-    const register: RegisterPendingControl = ({ endpoints = [], read, restore, stop = restore }: PendingControlRegistration) => {
-        // RegisterPendingControl requires restore or stop, and stop falls back to restore.
-        if (stop) restorers.add(stop);
+    const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>(), reads = new Map<string, PendingRead>();
+    const register: RegisterPendingControl = (registration: PendingControlRegistration) => {
         // Only a registration with restore has endpoints, so a control without it is never stored.
-        if (!restore) return;
+        if (!("restore" in registration)) { restorers.add(registration.stop); return; }
+        // stop falls back to restore.
+        const { endpoints = [], read, restore, stop = restore } = registration;
+        restorers.add(stop);
         const control: PendingControl = { read, restore, version: 0 };
         for (const endpoint of endpoints) controls.set(endpoint, control);
     };
@@ -140,19 +138,17 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         if (!control || (version !== undefined && control.version !== version)) return false;
         return control.restore(value, false, !endpoint.startsWith("/get/"));
     };
-    const resync = (control: PendingControl, send: BackendSend) => {
-        const previous = reads.get(control.read);
-        if (previous) { previous.again = () => resync(control, send); return; }
+    // The control's read, sent again after a failure.
+    const resync = (control: PendingControl, read: string, send: BackendSend) => {
+        const previous = reads.get(read);
+        if (previous) { previous.again = () => resync(control, read, send); return; }
         const reading: PendingRead = { control, version: control.version };
-        reads.set(control.read, reading);
+        reads.set(read, reading);
         const failed = () => {
-            if (reads.get(control.read) !== reading) return;
-            reads.delete(control.read);
+            if (reads.get(read) !== reading) return;
+            reads.delete(read);
             reading.again?.();
         };
-        // resync runs only for a control with a read, which is what send() is given.
-        const read = control.read;
-        if (read === undefined) return;
         try { Promise.resolve(send(read)).then(sent => { if (sent === false) failed(); }, failed); }
         catch { failed(); }
     };
@@ -173,7 +169,7 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         control.restore((result as { data?: unknown } | null | undefined)?.data, false, true);
         // Never retry a write, nor recursively retry a failed recovery GET.
         if (status === 500 && control.read && control.read !== endpoint) {
-            resync(control, send);
+            resync(control, control.read, send);
         }
     };
     return { register, beginSend, failSend, acceptResponse, receive, stop: () => {

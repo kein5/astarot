@@ -79,6 +79,62 @@ pub struct RouteStatus {
     pub observation_id: String,
 }
 
+/// Where the mute control is, as its status shows it: the states of
+/// `tools/state_machines/voice-route.toml`, which `docs/spec/reference/state-machines.md` draws.
+/// The output is open only in [`RoutePhase::Open`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutePhase {
+    /// Ready, with nothing pending and a mute requested and confirmed.
+    Muted,
+    /// Ready, with nothing pending and a resume requested and confirmed.
+    Open,
+    /// A request is pending without an error: the worker applies it to the OS gate and the
+    /// saved mute state. The output stays closed meanwhile, also for a resume.
+    Confirming,
+    /// Pending with an error: a control of the OS gate or the write of the saved state failed.
+    /// Not ready; the worker keeps muting.
+    Faulted,
+    /// The saved mute state could not be read when the route was made: not ready, nothing pending.
+    Unavailable,
+    /// Closed: every request is refused. A pending mute still drains.
+    Closed,
+}
+
+impl RoutePhase {
+    /// Its name in the core's answers (`phase` of `/get/data/voice_route`), in lower case.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoutePhase::Muted => "muted",
+            RoutePhase::Open => "open",
+            RoutePhase::Confirming => "confirming",
+            RoutePhase::Faulted => "faulted",
+            RoutePhase::Unavailable => "unavailable",
+            RoutePhase::Closed => "closed",
+        }
+    }
+}
+
+impl RouteStatus {
+    /// The phase these fields make. Closing comes first, then an error on a pending request, then
+    /// any pending request; a route that is not ready with nothing pending has an unreadable saved
+    /// state; a ready one is muted or open as it was asked and confirmed.
+    pub fn phase(&self) -> RoutePhase {
+        if self.closed {
+            RoutePhase::Closed
+        } else if self.pending && self.error.is_some() {
+            RoutePhase::Faulted
+        } else if self.pending {
+            RoutePhase::Confirming
+        } else if !self.ready {
+            RoutePhase::Unavailable
+        } else if self.requested_muted {
+            RoutePhase::Muted
+        } else {
+            RoutePhase::Open
+        }
+    }
+}
+
 struct State {
     closed: bool,
     managed: bool,

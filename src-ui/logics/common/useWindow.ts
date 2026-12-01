@@ -1,7 +1,6 @@
 import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CloseRequestedEvent, Window as AppWindow } from "@tauri-apps/api/window";
-import { useStdoutToPython } from "@useStdoutToPython";
-import type { AsyncStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "./ipcClient.ts";
 import { windowContext, useStore_IsBreakPoint } from "@store";
 import { useAppearance } from "@logics_configs";
 import { isSettingsWindow } from "./settingsWindow.ts";
@@ -45,14 +44,11 @@ export interface WindowGeometry {
 // Every way of closing the main window (the title bar button, Alt+F4, the
 // taskbar) asks the backend to shut down once, waits, then destroys the window.
 // Closing without it lost the settings changed in the last two seconds.
-const closeAfterShutdown = (appWindow: AppWindow | undefined, sendToPython: (path: string) => unknown): Promise<void> => {
+const closeAfterShutdown = (appWindow: AppWindow | undefined, sendToPython: (path: string) => Promise<unknown>): Promise<void> => {
     if (closing) return closing;
     closing = (async () => {
-        try {
-            sendToPython("/run/shutdown");
-        } catch (error) {
-            console.error("Could not ask the backend to shut down:", error);
-        }
+        // A line that cannot be sent answers false; the send neither throws nor rejects (ipcClient.ts).
+        void sendToPython("/run/shutdown");
         await new Promise(resolve => setTimeout(resolve, SHUTDOWN_WAIT_MS));
         try {
             await mainWindow(appWindow).destroy();
@@ -67,7 +63,6 @@ const closeAfterShutdown = (appWindow: AppWindow | undefined, sendToPython: (pat
 };
 
 export const useWindow = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentUiScaling } = useAppearance();
     const { updateIsBreakPoint } = useStore_IsBreakPoint();
 
@@ -96,7 +91,7 @@ export const useWindow = () => {
         const minimized = await mainWindow(appWindow).isMinimized();
         if (minimized === true) return; // don't save while the window is minimized.
         const data = await asyncGetWindowGeometry();
-        asyncStdoutToPython(geometryEndpoint(), data);
+        void sendCommand(geometryEndpoint(), data);
     };
 
     // The saved geometry is applied before the window is first shown
@@ -127,7 +122,7 @@ export const useWindow = () => {
         // innerSize is in physical pixels; the breakpoint, like the CSS
         // (max-width: 800px) queries, is in CSS pixels. At 150% display
         // scaling an 800px-wide window is 1200 physical pixels.
-        measuredWidth = size.width / (globalThis.devicePixelRatio || 1);
+        measuredWidth = size.width / globalThis.devicePixelRatio;
         applyBreakPoint(measuredWidth);
     };
 
@@ -150,8 +145,8 @@ export const useWindow = () => {
     // The settings window's close button closes only it (#1236): nothing asks, as the settings save by
     // themselves (#1111).
     const asyncCloseApp = () => isSettingsWindow() ? mainWindow(appWindow).destroy()
-        : windowContext.companion_hide ? windowContext.companion_hide() : closeAfterShutdown(appWindow, asyncStdoutToPython);
-    const asyncQuitApp = () => closeAfterShutdown(appWindow, asyncStdoutToPython);
+        : windowContext.companion_hide ? windowContext.companion_hide() : closeAfterShutdown(appWindow, sendCommand);
+    const asyncQuitApp = () => closeAfterShutdown(appWindow, sendCommand);
 
     return {
         asyncSaveWindowGeometry,
@@ -230,22 +225,19 @@ export const WindowGeometryController = ({ saveGeometry = true }: { saveGeometry
 // same shutdown as the title bar button. While this listener is registered,
 // Tauri leaves the closing to it.
 export const WindowCloseController = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const latest = useRef<AsyncStdoutToPython>(asyncStdoutToPython);
-    latest.current = asyncStdoutToPython;
-
     useEffect(() => {
         const appWindow = mainWindow(windowContext.appWindow);
         // Outside React: the shutdown lets go of it before it closes the window the usual way.
         const release = listenTauri([on(closeRequested, event => {
             event.preventDefault();
             if (windowContext.companion_hide) windowContext.companion_hide();
-            else closeAfterShutdown(appWindow, (...args: Parameters<AsyncStdoutToPython>) => latest.current(...args));
+            else void closeAfterShutdown(appWindow, sendCommand);
         })], { onError: error => console.error("Closing the window cannot be handled", error) });
         releaseCloseRequest = release;
+        // One controller is mounted at a time (MainRuntimeControllers), so the one set is this one's.
         return () => {
             release();
-            if (releaseCloseRequest === release) releaseCloseRequest = null;
+            releaseCloseRequest = null;
         };
     }, []);
 

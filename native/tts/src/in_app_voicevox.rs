@@ -1,0 +1,691 @@
+//! In-app VOICEVOX (ADR-019): Japanese read by VOICEVOX CORE in the app's own worker,
+//! `astarot-voicevox-worker`, which the packages ship. Its runtime and voice models are downloads
+//! the user agreed to; the core says where they are ([`Locate`]).
+//!
+//! One worker reads aloud at a time, with one voice model loaded: the model of the chosen voice.
+//! Before it starts, another process of the same worker measures how fast it renders in parts
+//! (`--measure`), and the measurement alone decides how the worker that reads aloud synthesizes
+//! (decisions ★B (c) and ★4 (b) of 2026-11-29): in parts when they render at least
+//! [`PARTS_MIN_SPEED`] times faster than real time, otherwise whole sentences. The measuring
+//! process never reads aloud, and the reading process never tries whole sentences when it reads
+//! in parts: on DirectML, one whole-sentence synthesis made later parts in the same process about
+//! five times slower (decision ★2 (a) of 2026-11-30).
+//!
+//! A message is read sentence by sentence (`engines::split_text`, without cutting long text any
+//! shorter, decision ★D (b)); the next sentence is asked for only once the one before has been
+//! handed over, so the worker stays a few parts ahead of playback. A stop cancels the request in
+//! the worker, which ends it at its next part. A worker that ends or stalls fails the message with
+//! a fixed code and is started again for the next one; nothing switches to another voice or engine.
+//!
+//! Nothing here logs a text, audio or a path.
+
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use astarot_voicevox::protocol::{Device, Event, Ready, Request, Scales, Speak, Synthesis, RATE};
+use serde_json::{json, Value};
+
+use crate::cancel::CancelToken;
+use crate::engines::{put, split_text, EngineFrames, Item, MAX_TEXT};
+use crate::code::Code;
+use crate::error::{SpeechError, TtsError};
+use crate::model_options::SynthesisOptions;
+use crate::playback::Frames;
+use crate::scheduler::Synthesizer;
+use crate::settings::{AudioQueryScales, SpeechRequest};
+
+/// Parts must render at least this many times faster than real time for the worker to read in
+/// parts. Below it, playback would wait on parts that are still rendering, so whole sentences
+/// are synthesized instead. The margin above 1 covers the spread of one part's time on a busy PC.
+pub const PARTS_MIN_SPEED: f64 = 1.2;
+/// How long the measurement may take, the voice model's loading included.
+const MEASURE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a worker may take to load the libraries and the voice model.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a worker is given to end after a quit.
+const END_GRACE: Duration = Duration::from_millis(500);
+/// The parts handed over ahead of playback: about 2.4 s in parts.
+const AHEAD: usize = 8;
+
+/// The files a start needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Files {
+    /// The shipped worker.
+    pub worker: PathBuf,
+    /// The VOICEVOX runtime folder (`vc_runtimes/voicevox`).
+    pub runtime: PathBuf,
+    /// The downloaded voice model that holds the voice.
+    pub model: PathBuf,
+}
+
+/// Where the files for a voice are, at each start: the shipped worker, the runtime set up and the
+/// downloaded voice model that holds `style`. A missing one is `voicevox_worker_missing`,
+/// `voicevox_runtime_missing` or `voicevox_model_missing`.
+pub type Locate = Arc<dyn Fn(u32) -> Result<Files, &'static str> + Send + Sync>;
+
+/// A started worker's pipes, and how to end it.
+pub struct Pipes {
+    pub input: Box<dyn Write + Send>,
+    pub output: Box<dyn Read + Send>,
+    pub stop: Box<dyn Fn() + Send + Sync>,
+}
+
+/// Starts worker processes. [`OwnedLauncher`] runs the shipped binary; the tests start stand-ins.
+pub trait Launcher: Send + Sync {
+    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<Pipes>;
+}
+
+/// The shipped worker as an owned child (`astarot_ops::process`): it cannot outlive the app. A
+/// thread of its own starts it and waits for its end, so that on Linux the child is not ended by
+/// the end of a short-lived thread. Its error stream is not kept: it could hold paths.
+pub struct OwnedLauncher;
+
+impl Launcher for OwnedLauncher {
+    fn start(&self, program: &Path, args: &[OsString]) -> io::Result<Pipes> {
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
+        astarot_app_identity::appimage::restore_host_environment(&mut command);
+        let (sender, started) = sync_channel(1);
+        thread::Builder::new().name("astarot-voicevox".into()).spawn(move || {
+            let child = match astarot_ops::process::OwnedChild::spawn(command) {
+                Ok(child) => Arc::new(child),
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    return;
+                }
+            };
+            let pipes = (child.take_stdin(), child.take_stdout());
+            if sender.send(Ok((child.clone(), pipes))).is_err() {
+                child.kill();
+            }
+            // This thread owns the child until it ends.
+            while matches!(child.wait_timeout(Duration::from_secs(1)), Ok(None)) {}
+        })?;
+        let (child, (input, output)) = started.recv().map_err(|_| io::Error::other("voicevox worker thread"))??;
+        let (Some(input), Some(output)) = (input, output) else { return Err(io::Error::other("voicevox worker pipes")) };
+        Ok(Pipes { input: Box::new(input), output: Box::new(output), stop: Box::new(move || {
+            child.end(END_GRACE);
+        }) })
+    }
+}
+
+/// What the worker that reads aloud is doing, for the status.
+#[derive(Debug, Clone, Default, PartialEq)]
+enum State {
+    #[default]
+    Stopped,
+    Starting,
+    Ready { gpu: bool, synthesis: Synthesis, speed: f64 },
+    Failed(String),
+}
+
+/// A worker that reads aloud.
+struct Worker {
+    device: Device,
+    model: PathBuf,
+    input: Mutex<Box<dyn Write + Send>>,
+    events: Mutex<Receiver<Event>>,
+    stop: Box<dyn Fn() + Send + Sync>,
+    alive: Arc<AtomicBool>,
+    next_id: AtomicU64,
+}
+
+impl Worker {
+    fn send(&self, request: &Request) -> Result<(), SpeechError> {
+        let mut input = self.input.lock().unwrap_or_else(|p| p.into_inner());
+        request.write(&mut *input).map_err(|_| SpeechError::new(Code::VoicevoxWorkerExited))
+    }
+
+    fn end(&self) {
+        let _ = self.send(&Request::Quit);
+        (self.stop)();
+    }
+}
+
+struct Shared {
+    launcher: Arc<dyn Launcher>,
+    locate: Locate,
+    /// One start at a time.
+    starting: Mutex<()>,
+    worker: Mutex<Option<Arc<Worker>>>,
+    state: Mutex<State>,
+}
+
+/// In-app VOICEVOX. Cheap to clone; every clone drives the same worker.
+#[derive(Clone)]
+pub struct InAppVoicevox {
+    shared: Arc<Shared>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The worker's arguments, apart from its mode.
+fn arguments(files: &Files, device: Device) -> Vec<OsString> {
+    vec!["--runtime".into(), files.runtime.clone().into_os_string(), "--model".into(), files.model.clone().into_os_string(), "--device".into(), device.name().into()]
+}
+
+/// The first event of `output` within `timeout`. `cancelled` is asked about every 20 ms.
+fn first_event(output: Box<dyn Read + Send>, timeout: Duration, cancelled: &dyn Fn() -> bool) -> Result<(Event, Box<dyn Read + Send>), SpeechError> {
+    let (sender, received) = channel();
+    thread::Builder::new()
+        .name("astarot-voicevox-start".into())
+        .spawn(move || {
+            let mut output = output;
+            let event = Event::read(&mut output);
+            let _ = sender.send((event, output));
+        })
+        .map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if cancelled() {
+            return Err(SpeechError::new(Code::Cancelled));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(SpeechError::new(Code::VoicevoxWorkerStalled));
+        }
+        match received.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok((Ok(event), output)) => return Ok((event, output)),
+            Ok((Err(_), _)) | Err(RecvTimeoutError::Disconnected) => return Err(SpeechError::new(Code::VoicevoxWorkerExited)),
+            Err(RecvTimeoutError::Timeout) => continue,
+        }
+    }
+}
+
+impl InAppVoicevox {
+    pub fn new(launcher: Arc<dyn Launcher>, locate: Locate) -> Self {
+        Self { shared: Arc::new(Shared { launcher, locate, starting: Mutex::new(()), worker: Mutex::new(None), state: Mutex::new(State::Stopped) }) }
+    }
+
+    /// `{state, gpu, synthesis, speed, error_code}` for the screen: `stopped`, `starting`,
+    /// `ready` or `failed`. Never a path.
+    pub fn status(&self) -> Value {
+        match &*locked(&self.shared.state) {
+            State::Stopped => json!({ "state": "stopped", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
+            State::Starting => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
+            State::Ready { gpu, synthesis, speed } => {
+                json!({ "state": "ready", "gpu": gpu, "synthesis": synthesis.name(), "speed": (speed * 100.0).round() / 100.0, "error_code": null })
+            }
+            State::Failed(code) => json!({ "state": "failed", "gpu": null, "synthesis": null, "speed": null, "error_code": code }),
+        }
+    }
+
+    /// Ends the worker, if one runs.
+    pub fn stop(&self) {
+        let worker = locked(&self.shared.worker).take();
+        if let Some(worker) = worker {
+            worker.end();
+        }
+        let mut state = locked(&self.shared.state);
+        if !matches!(*state, State::Failed(_)) {
+            *state = State::Stopped;
+        }
+    }
+
+    /// The worker for `style` on `device`, started (after its measurement) unless one with that
+    /// device and voice model already runs. `cancelled` stops the wait.
+    pub fn prepare(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<(), SpeechError> {
+        self.worker(device, style, cancelled).map(|_| ())
+    }
+
+    fn worker(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<Arc<Worker>, SpeechError> {
+        let shared = &self.shared;
+        let files = (shared.locate)(style).map_err(SpeechError::from_code)?;
+        let _one = locked(&shared.starting);
+        if let Some(worker) = locked(&shared.worker).as_ref()
+            && worker.alive.load(Ordering::SeqCst)
+            && worker.device == device
+            && worker.model == files.model
+        {
+            return Ok(worker.clone());
+        }
+        // Another voice model or device, or a worker that ended: start again.
+        if let Some(old) = locked(&shared.worker).take() {
+            old.end();
+        }
+        *locked(&shared.state) = State::Starting;
+        let started = self.start(&files, device, style, cancelled);
+        let mut state = locked(&shared.state);
+        match started {
+            Ok((worker, ready, speed)) => {
+                *state = State::Ready { gpu: ready.gpu, synthesis: ready.synthesis, speed };
+                *locked(&shared.worker) = Some(worker.clone());
+                Ok(worker)
+            }
+            Err(error) => {
+                *state = if error.code() == "cancelled" { State::Stopped } else { State::Failed(error.code().to_owned()) };
+                Err(error)
+            }
+        }
+    }
+
+    /// Measures in a process of its own, then starts the worker that reads aloud.
+    fn start(&self, files: &Files, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<(Arc<Worker>, Ready, f64), SpeechError> {
+        let launcher = &self.shared.launcher;
+        let mut args = vec![OsString::from("--measure")];
+        args.extend(arguments(files, device));
+        args.extend(["--style".into(), style.to_string().into()]);
+        let measuring = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
+        drop(measuring.input);
+        let measured = first_event(measuring.output, MEASURE_TIMEOUT, cancelled);
+        (measuring.stop)();
+        let speed = match measured?.0 {
+            Event::Measured(measured) => measured.speed(),
+            Event::Failed { code } => return Err(SpeechError::from_code(code)),
+            _ => return Err(SpeechError::new(Code::VoicevoxWorkerFailed)),
+        };
+        let synthesis = if speed >= PARTS_MIN_SPEED { Synthesis::Parts } else { Synthesis::Whole };
+
+        let mut args = arguments(files, device);
+        args.extend(["--synthesis".into(), synthesis.name().into()]);
+        let pipes = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
+        let stop = pipes.stop;
+        let (ready, output) = match first_event(pipes.output, READY_TIMEOUT, cancelled) {
+            Ok((Event::Ready(ready), output)) if ready.synthesis == synthesis => (ready, output),
+            Ok((Event::Failed { code }, _)) => {
+                stop();
+                return Err(SpeechError::from_code(code));
+            }
+            Ok(_) => {
+                stop();
+                return Err(SpeechError::new(Code::VoicevoxWorkerFailed));
+            }
+            Err(error) => {
+                stop();
+                return Err(error);
+            }
+        };
+        let (sender, events) = channel();
+        let alive = Arc::new(AtomicBool::new(true));
+        let reading = alive.clone();
+        let reader = thread::Builder::new().name("astarot-voicevox-read".into()).spawn(move || {
+            let mut output = output;
+            while let Ok(event) = Event::read(&mut output) {
+                if sender.send(event).is_err() {
+                    break;
+                }
+            }
+            reading.store(false, Ordering::SeqCst);
+        });
+        if reader.is_err() {
+            stop();
+            return Err(SpeechError::new(Code::VoicevoxWorkerFailed));
+        }
+        let worker = Worker { device, model: files.model.clone(), input: Mutex::new(pipes.input), events: Mutex::new(events), stop, alive, next_id: AtomicU64::new(1) };
+        Ok((Arc::new(worker), ready, speed))
+    }
+
+    /// One message, sentence by sentence: the frames as they arrive.
+    pub fn synthesize(&self, request: &SpeechRequest, token: &CancelToken) -> Result<Frames, SpeechError> {
+        if request.language != "ja" {
+            return Err(SpeechError::new(Code::TtsEngineLanguage));
+        }
+        if request.text.trim().is_empty() || request.text.chars().count() > MAX_TEXT {
+            return Err(SpeechError::new(Code::InvalidText));
+        }
+        let style: u32 = request.voice.parse().map_err(|_| SpeechError::new(Code::TtsEngineVoiceMissing))?;
+        let scales = scales_of(&request.audio_query.unwrap_or_default());
+        if !scales.valid() {
+            return Err(SpeechError::new(Code::InvalidText));
+        }
+        let pieces = split_text(&request.text);
+        if pieces.is_empty() {
+            return Err(SpeechError::new(Code::InvalidText));
+        }
+        let device = request.voicevox_device.unwrap_or(Device::Cpu);
+        let starting = token.clone();
+        let worker = self.worker(device, style, &move || starting.is_set())?;
+        token.check()?;
+        // `inner` ends the producer when the message is cancelled or its playback ends early.
+        let inner = CancelToken::new();
+        let stopper = inner.clone();
+        token.register(move || stopper.cancel());
+        let (sender, receiver) = sync_channel::<Item>(AHEAD);
+        let producer = inner.clone();
+        let shared = self.shared.clone();
+        thread::Builder::new()
+            .name("astarot-voicevox-speak".into())
+            .spawn(move || produce(&shared, &worker, pieces, style, scales, &sender, &producer))
+            .map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
+        Ok(Box::new(EngineFrames::new(receiver, token.clone(), inner)))
+    }
+}
+
+fn scales_of(scales: &AudioQueryScales) -> Scales {
+    Scales { speed: scales.speed, volume: scales.volume, pitch: scales.pitch, intonation: scales.intonation }
+}
+
+/// Asks the worker for each sentence in turn and hands its audio over. The worker's events are
+/// read by one message at a time; events of a message cancelled before are passed over by id.
+fn produce(shared: &Shared, worker: &Worker, pieces: Vec<String>, style: u32, scales: Scales, sender: &SyncSender<Item>, token: &CancelToken) {
+    let events = locked(&worker.events);
+    let failed = |code: &'static str| {
+        // A worker that broke is started again for the next message.
+        if worker.alive.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut current = locked(&shared.worker);
+        if current.as_ref().is_some_and(|w| std::ptr::eq(Arc::as_ptr(w), worker)) {
+            *current = None;
+            *locked(&shared.state) = State::Failed(code.to_owned());
+        }
+    };
+    for piece in pieces {
+        let id = worker.next_id.fetch_add(1, Ordering::SeqCst);
+        if let Err(error) = worker.send(&Request::Speak(Speak { id, style, text: piece, scales })) {
+            failed(Code::VoicevoxWorkerExited.as_str());
+            put(sender, Item::Error(error), token);
+            return;
+        }
+        loop {
+            if token.is_set() {
+                let _ = worker.send(&Request::Cancel { through: id });
+                return;
+            }
+            match events.recv_timeout(Duration::from_millis(20)) {
+                // A part's audio (about 0.3 s), or a whole sentence in packets of up to 2 s: the
+                // frames hand it on in 0.2 s, within the message's 60 s.
+                Ok(Event::Audio { id: of, pcm }) if of == id && !pcm.is_empty() => {
+                    if !put(sender, Item::Pcm(pcm, RATE), token) {
+                        let _ = worker.send(&Request::Cancel { through: id });
+                        return;
+                    }
+                }
+                Ok(Event::End { id: of, .. }) if of == id => break,
+                Ok(Event::Error { id: of, code }) if of == id => {
+                    put(sender, Item::Error(SpeechError::from_code(code)), token);
+                    return;
+                }
+                // Another message's, cancelled before this one.
+                Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    failed(Code::VoicevoxWorkerExited.as_str());
+                    put(sender, Item::Error(SpeechError::new(Code::VoicevoxWorkerExited)), token);
+                    return;
+                }
+            }
+        }
+    }
+    put(sender, Item::End, token);
+}
+
+impl Synthesizer for InAppVoicevox {
+    fn synthesize_stream(&self, request: &SpeechRequest, token: &CancelToken, _options: &SynthesisOptions) -> Result<Frames, TtsError> {
+        Ok(self.synthesize(request, token)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use astarot_voicevox::protocol::{codes, Measured, Style, Voice};
+    use astarot_voicevox::synthesis::{serve, Synthesizer as Core};
+
+    use super::*;
+    use crate::settings::{EngineVoice, VOICEVOX_CORE};
+
+    /// A stand-in for the C API: `frames` frames a sentence, 2 samples a frame, loud.
+    struct FakeCore {
+        frames: usize,
+        whole_calls: Arc<AtomicUsize>,
+    }
+
+    impl Core for FakeCore {
+        type Features = usize;
+
+        fn audio_query(&self, text: &str, style: u32) -> Result<String, &'static str> {
+            if style == 404 {
+                return Err(codes::STYLE_MISSING);
+            }
+            Ok(json!({ "text_chars": text.chars().count() }).to_string())
+        }
+
+        fn features(&self, _query: &str, _style: u32) -> Result<usize, &'static str> {
+            Ok(self.frames)
+        }
+
+        fn frames(&self, features: &usize) -> usize {
+            *features
+        }
+
+        fn render(&self, _features: &usize, start: usize, end: usize) -> Result<Vec<u8>, &'static str> {
+            Ok([0x00, 0x40].repeat((end - start) * 2))
+        }
+
+        fn whole(&self, _query: &str, _style: u32) -> Result<Vec<u8>, &'static str> {
+            self.whole_calls.fetch_add(1, Ordering::SeqCst);
+            let pcm = [0x00, 0x40].repeat(self.frames * 2);
+            let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+            wav.extend(16u32.to_le_bytes());
+            wav.extend(1u16.to_le_bytes());
+            wav.extend(1u16.to_le_bytes());
+            wav.extend(RATE.to_le_bytes());
+            wav.extend((RATE * 2).to_le_bytes());
+            wav.extend(2u16.to_le_bytes());
+            wav.extend(16u16.to_le_bytes());
+            wav.extend(b"data");
+            wav.extend((pcm.len() as u32).to_le_bytes());
+            wav.extend(pcm);
+            Ok(wav)
+        }
+    }
+
+    /// Starts in-process stand-ins of the worker over pipes: the measurement answers `speed`, and
+    /// the reading worker runs the real request loop on a [`FakeCore`].
+    struct FakeLauncher {
+        speed: f64,
+        fail_measure: Option<&'static str>,
+        frames: usize,
+        launches: Mutex<Vec<Vec<String>>>,
+        whole_calls: Arc<AtomicUsize>,
+        stops: Arc<AtomicUsize>,
+    }
+
+    impl FakeLauncher {
+        fn new(speed: f64) -> Arc<Self> {
+            Arc::new(Self { speed, fail_measure: None, frames: 70, launches: Mutex::default(), whole_calls: Arc::default(), stops: Arc::default() })
+        }
+
+        fn launches(&self) -> Vec<Vec<String>> {
+            self.launches.lock().unwrap().clone()
+        }
+    }
+
+    impl Launcher for FakeLauncher {
+        fn start(&self, _program: &Path, args: &[OsString]) -> io::Result<Pipes> {
+            let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            self.launches.lock().unwrap().push(args.clone());
+            let (request_out, request_in) = io::pipe()?;
+            let (event_out, mut event_in) = io::pipe()?;
+            let stops = self.stops.clone();
+            let ended = Arc::new(AtomicBool::new(false));
+            let stop = Box::new({
+                let ended = ended.clone();
+                move || {
+                    stops.fetch_add(1, Ordering::SeqCst);
+                    ended.store(true, Ordering::SeqCst);
+                }
+            });
+            if args[0] == "--measure" {
+                let event = match self.fail_measure {
+                    Some(code) => Event::Failed { code },
+                    None => Event::Measured(Measured { audio_ms: (self.speed * 1000.0) as u64, elapsed_ms: 1000, first_part_ms: 40, gpu: true }),
+                };
+                event.write(&mut event_in)?;
+                return Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop });
+            }
+            let synthesis = Synthesis::parse(&args[args.iter().position(|a| a == "--synthesis").unwrap() + 1]).unwrap();
+            let core = FakeCore { frames: self.frames, whole_calls: self.whole_calls.clone() };
+            thread::spawn(move || {
+                let voices = vec![Voice { speaker_uuid: "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9".into(), name: "ずんだもん".into(), styles: vec![Style { id: 3, name: "ノーマル".into() }] }];
+                Event::Ready(Ready { version: "0.17.1".into(), gpu: true, threads: 4, synthesis, voices }).write(&mut event_in).unwrap();
+                let (sender, requests) = channel();
+                thread::spawn(move || {
+                    let mut input = request_out;
+                    while let Ok(request) = Request::read(&mut input) {
+                        if sender.send(request).is_err() {
+                            return;
+                        }
+                    }
+                });
+                let _ = serve(&core, synthesis, &requests, &mut event_in);
+            });
+            Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop })
+        }
+    }
+
+    fn files() -> Files {
+        Files { worker: "/app/astarot-voicevox-worker".into(), runtime: "/state/vc_runtimes/voicevox".into(), model: "/models/voicevox-vvm-0/0.vvm".into() }
+    }
+
+    fn engine(launcher: Arc<FakeLauncher>) -> InAppVoicevox {
+        InAppVoicevox::new(launcher, Arc::new(|_style| Ok(files())))
+    }
+
+    fn request(text: &str, style: &str, device: Device) -> SpeechRequest {
+        SpeechRequest {
+            url: String::new(),
+            voice: style.into(),
+            language: "ja",
+            text: text.into(),
+            engine: VOICEVOX_CORE,
+            engine_voice: Some(EngineVoice { id: style.into(), speaker: "ずんだもん".into(), style: "ノーマル".into() }),
+            coeiroink: None,
+            audio_query: Some(AudioQueryScales::default()),
+            voicevox_device: Some(device),
+        }
+    }
+
+    fn samples(frames: Frames) -> Result<usize, SpeechError> {
+        let mut total = 0;
+        for frame in frames {
+            let frame = frame?;
+            assert_eq!((frame.sample_rate(), frame.channels()), (RATE, 1));
+            assert!(frame.pcm().len() <= 24_000 / 5 * 2, "0.2 s frames");
+            total += frame.pcm().len() / 2;
+        }
+        Ok(total)
+    }
+
+    #[test]
+    fn a_fast_measurement_reads_in_parts_and_never_tries_whole_sentences() {
+        let launcher = FakeLauncher::new(1.65);
+        let voicevox = engine(launcher.clone());
+        let frames = voicevox.synthesize(&request("こんにちは。元気ですか？", "3", Device::Gpu), &CancelToken::new()).unwrap();
+        assert_eq!(samples(frames).unwrap(), 2 * 70 * 2, "two sentences of 70 frames");
+        let launches = launcher.launches();
+        assert_eq!(launches.len(), 2, "the measurement, then the worker that reads");
+        assert_eq!(launches[0][0], "--measure", "in a process of its own");
+        assert!(launches[0].windows(2).any(|w| w == ["--style", "3"]));
+        assert!(launches[1].windows(2).any(|w| w == ["--synthesis", "parts"]) && launches[1].windows(2).any(|w| w == ["--device", "gpu"]));
+        assert!(!launches[1].contains(&"--measure".to_owned()));
+        assert_eq!(launcher.whole_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(voicevox.status()["state"], "ready");
+        assert_eq!((voicevox.status()["synthesis"].as_str(), voicevox.status()["speed"].as_f64()), (Some("parts"), Some(1.65)));
+        // The next message uses the same worker: no measurement again.
+        samples(voicevox.synthesize(&request("はい。", "3", Device::Gpu), &CancelToken::new()).unwrap()).unwrap();
+        assert_eq!(launcher.launches().len(), 2);
+        voicevox.stop();
+        assert_eq!(voicevox.status()["state"], "stopped");
+    }
+
+    #[test]
+    fn a_slow_measurement_reads_whole_sentences() {
+        let launcher = FakeLauncher::new(0.70);
+        let voicevox = engine(launcher.clone());
+        let frames = voicevox.synthesize(&request("こんにちは。", "3", Device::Cpu), &CancelToken::new()).unwrap();
+        assert_eq!(samples(frames).unwrap(), 70 * 2);
+        assert!(launcher.launches()[1].windows(2).any(|w| w == ["--synthesis", "whole"]));
+        assert_eq!(launcher.whole_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(voicevox.status()["synthesis"], "whole");
+    }
+
+    #[test]
+    fn another_device_or_voice_model_starts_a_measured_worker_again() {
+        let launcher = FakeLauncher::new(2.0);
+        let models = Arc::new(Mutex::new(PathBuf::from("/models/a.vvm")));
+        let current = models.clone();
+        let voicevox = InAppVoicevox::new(launcher.clone(), Arc::new(move |_| Ok(Files { model: current.lock().unwrap().clone(), ..files() })));
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!(launcher.launches().len(), 2);
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(launcher.launches().len(), 4, "the CPU route is measured again");
+        *models.lock().unwrap() = "/models/b.vvm".into();
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(launcher.launches().len(), 6);
+        assert!(launcher.stops.load(Ordering::SeqCst) >= 5, "each measurement and each replaced worker ended");
+    }
+
+    #[test]
+    fn a_failed_start_says_why_and_reads_nothing() {
+        let mut launcher = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut launcher).unwrap().fail_measure = Some(codes::GPU_UNAVAILABLE);
+        let voicevox = engine(launcher.clone());
+        let error = voicevox.synthesize(&request("こんにちは。", "3", Device::Gpu), &CancelToken::new()).err().unwrap();
+        assert_eq!(error.code(), "voicevox_gpu_unavailable");
+        assert_eq!(launcher.launches().len(), 1, "no worker reads after a failed measurement");
+        assert_eq!((voicevox.status()["state"].as_str(), voicevox.status()["error_code"].as_str()), (Some("failed"), Some("voicevox_gpu_unavailable")));
+        let missing = InAppVoicevox::new(FakeLauncher::new(2.0), Arc::new(|_| Err("voicevox_model_missing")));
+        assert_eq!(missing.synthesize(&request("こんにちは。", "3", Device::Cpu), &CancelToken::new()).err().unwrap().code(), "voicevox_model_missing");
+    }
+
+    #[test]
+    fn a_request_failure_is_its_code_and_the_worker_keeps_reading() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        let error = samples(voicevox.synthesize(&request("こんにちは。", "404", Device::Cpu), &CancelToken::new()).unwrap()).unwrap_err();
+        assert_eq!(error.code(), "voicevox_style_missing");
+        assert_eq!(samples(voicevox.synthesize(&request("はい。", "3", Device::Cpu), &CancelToken::new()).unwrap()).unwrap(), 140);
+        assert_eq!(launcher.launches().len(), 2);
+        for (text, style) in [("hello", "3"), ("   ", "3"), ("こんにちは。", "zundamon")] {
+            let mut asked = request(text, style, Device::Cpu);
+            if text == "hello" {
+                asked.language = "en";
+            }
+            assert!(voicevox.synthesize(&asked, &CancelToken::new()).is_err(), "{text} {style}");
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_the_message_and_the_next_one_is_read() {
+        let mut launcher = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut launcher).unwrap().frames = 20_000;
+        let voicevox = engine(launcher.clone());
+        let token = CancelToken::new();
+        let mut frames = voicevox.synthesize(&request("こんにちは。", "3", Device::Cpu), &token).unwrap();
+        assert!(frames.next().unwrap().is_ok());
+        token.cancel();
+        let rest: Vec<_> = frames.collect();
+        assert!(rest.last().is_some_and(|last| last.as_ref().is_err_and(|e| e.code() == "cancelled")), "{} frames after the stop", rest.len());
+        // The next message is read whole: the cancelled one's late parts are passed over by id.
+        assert_eq!(samples(voicevox.synthesize(&request("はい。", "3", Device::Cpu), &CancelToken::new()).unwrap()).unwrap(), 40_000);
+        assert_eq!(launcher.launches().len(), 2, "the same worker");
+    }
+
+    #[test]
+    fn a_worker_that_ended_is_measured_and_started_again() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        // The worker's pipes close, as when it crashes.
+        let worker = locked(&voicevox.shared.worker).clone().unwrap();
+        *locked(&worker.input) = Box::new(io::sink());
+        let _ = worker.send(&Request::Quit);
+        worker.alive.store(false, Ordering::SeqCst);
+        // A dead worker is not reused: a new one is measured and started.
+        assert_eq!(samples(voicevox.synthesize(&request("はい。", "3", Device::Cpu), &CancelToken::new()).unwrap()).unwrap(), 140);
+        assert_eq!(launcher.launches().len(), 4);
+    }
+}

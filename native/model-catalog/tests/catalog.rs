@@ -2,7 +2,7 @@
 //! and the lookups the download manager and chat reading make. The rules every catalog entry keeps
 //! are `validate_catalog`'s, in `native/ops`.
 
-use astarot_model_catalog::{find, models, of_target, AFTER_RECOGNIZERS, BEFORE_RECOGNIZERS, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, OCR_TARGET, TARGETS, TRANSLATION_TARGET};
+use astarot_model_catalog::{find, models, of_target, AFTER_RECOGNIZERS, BEFORE_RECOGNIZERS, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, KINDS, OCR_TARGET, TARGETS, TRANSLATION_TARGET};
 
 #[test]
 fn each_entry_is_listed_once_under_a_target_of_the_catalog() {
@@ -46,4 +46,22 @@ fn chat_reading_finds_its_entries_and_their_files_by_role() {
     assert_eq!(base.artifact("detector"), None);
     let detector = find(DETECTOR_MODEL_ID).unwrap();
     assert_eq!(detector.artifact("detector").map(|a| a.filename), Some(DETECTOR_FILE_NAME));
+}
+
+/// Every target has its kind, in the targets' order, and the files a model of one's own takes go
+/// with a path the settings hold: a kind that holds none takes none.
+#[test]
+fn each_target_has_its_kind() {
+    let ids: Vec<&str> = KINDS.iter().map(|kind| kind.id).collect();
+    assert_eq!(ids, [&TARGETS[..], &[TRANSLATION_TARGET, astarot_model_catalog::VOICEVOX_TARGET]].concat());
+    for kind in &KINDS {
+        assert_eq!(astarot_model_catalog::kind(kind.id), Some(kind));
+        assert_eq!(kind.pathless, kind.user_files.is_empty(), "{}", kind.id);
+        if let Some((role, _)) = kind.user_files.first() {
+            assert_eq!(*role, "model", "{}: the model file comes first", kind.id);
+        }
+    }
+    assert_eq!(astarot_model_catalog::kind("not-a-target"), None);
+    let speech: Vec<&str> = KINDS.iter().filter(|kind| kind.speech).map(|kind| kind.id).collect();
+    assert_eq!(speech, ["japanese", "multilingual"]);
 }

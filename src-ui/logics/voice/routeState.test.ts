@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { directRouteReady, newerRoute, newerDirectState, usesOutputDevice } from "./routeState.ts";
+import { ROUTE_PHASES, directRouteReady, newerRoute, newerDirectState, resumeAllowed, routeFailed, routePhase, routeSettled, usesOutputDevice } from "./routeState.ts";
 import type { RouteSnapshot } from "./routeState.ts";
 
 const muted: RouteSnapshot = { observation_id: "100", generation: 4, requested_muted: true, observed_muted: true, pending: false, ready: true };
@@ -55,4 +55,20 @@ test("changed direct status keeps settings, while nested changes and generations
     assert.notEqual(newerRoute(first, { ...first, observation_id: "3", generation: 2 }), first);
     assert.notEqual(newerRoute(first, { ...first, observation_id: "4", settings: { engine: "rvc", options: [2, 1] } }), first);
     assert.notEqual(newerRoute(first, { ...first, observation_id: "5", error: null }), first);
+});
+
+// The core sends the state of the route's mute control as one value (#1670): settled once it has
+// confirmed a mute or a resume, resumable only from a confirmed mute, failed when a control or the
+// saved state failed. Anything else, or no phase at all, is none of them.
+test("the route's phase says whether it settled, may resume or failed", () => {
+    const read = (phase: unknown) => [routePhase({ phase }), routeSettled({ phase }), resumeAllowed({ phase }), routeFailed({ phase })];
+    assert.deepEqual(read("muted"), ["muted", true, true, false]);
+    assert.deepEqual(read("open"), ["open", true, false, false]);
+    assert.deepEqual(read("confirming"), ["confirming", false, false, false]);
+    assert.deepEqual(read("faulted"), ["faulted", false, false, true]);
+    assert.deepEqual(read("unavailable"), ["unavailable", false, false, true]);
+    assert.deepEqual(read("closed"), ["closed", false, false, false]);
+    for (const phase of [undefined, null, "", "Muted", "ready", 1]) assert.deepEqual(read(phase), [null, false, false, false], String(phase));
+    assert.deepEqual([routePhase(null), routeSettled(undefined)], [null, false]);
+    assert.deepEqual([...ROUTE_PHASES], ["muted", "open", "confirming", "faulted", "unavailable", "closed"]);
 });

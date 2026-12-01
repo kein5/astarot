@@ -325,4 +325,28 @@ test("the list scrolls to show the active choice, a group's first with its headi
     draw().slot("command-input").props.onKeyDown(key("ArrowDown"));
     draw();
     assert.equal(list.scrollTop, 60, "up to the group's heading");
+    // A row already in sight (100 to 140 px, in a list showing 60 to 160 px) moves nothing.
+    row = { offsetTop: 100, offsetHeight: 40, parentElement: group };
+    draw().slot("command-input").props.onKeyDown(key("ArrowDown"));
+    draw();
+    assert.equal(list.scrollTop, 60);
+});
+
+test("a press on a usable button is Radix's, which opens the list", async () => {
+    const { draw } = await combobox();
+    const press = { prevented: false, preventDefault: () => { press.prevented = true; } };
+    draw().slot("combobox-trigger").props.onClick(press);
+    assert.equal(press.prevented, false);
+});
+
+// The focus moves into the panel a moment after it opens: a held arrow key repeats on the button
+// meanwhile.
+test("an arrow key on the button while the list is open is taken and changes nothing", async () => {
+    const { draw } = await combobox();
+    open(draw());
+    draw().slot("command-input").props.onKeyDown(key("ArrowDown"));
+    const active = draw().active;
+    const down = key("ArrowDown");
+    draw().slot("combobox-trigger").props.onKeyDown(down);
+    assert.deepEqual([down.prevented, draw().tree.props.open, draw().active], [true, true, active], "it does not start again from the value");
 });

@@ -49,7 +49,7 @@ function setup(context: TestContext) {
         removeAttribute: (...args) => writes.push([name, "remove", ...args]),
     });
     return { hover, root, listen, window, fonts, frames, observers, hits, writes, button,
-        setHit: (value: FakeButton) => { hit = value; },
+        setHit: (value: FakeButton | null) => { hit = value; },
         frame: () => { const pending = [...frames.values()]; frames.clear(); pending.forEach(fn => { fn(); }); },
     };
 }
@@ -119,4 +119,25 @@ test("null pointer and teardown cancel queued tests and clear hover; inert targe
     assert.equal(s.hits.length, 2);
     assert.ok(s.observers.every(observer => observer.disconnected));
     assert.equal(s.root.removed.length, 1);
+});
+
+test("a pointer moved over nothing a button holds, or off the page, clears the hover", context => {
+    const s = setup(context), button = s.button("button");
+    s.setHit(button);
+    s.hover.setPointer({ x: 10, y: 20 });
+    s.frame();
+    assert.deepEqual(s.writes, [["button", "set", "data-vr-hover", ""]]);
+    // Over the panel's background: an element, but no button around it.
+    s.setHit({ ...button, closest: () => null });
+    s.hover.setPointer({ x: 300, y: 20 });
+    s.frame();
+    assert.deepEqual(s.writes.slice(1), [["button", "remove", "data-vr-hover"]]);
+    // Back on the button, then past the page's edge, where no element is.
+    s.setHit(button);
+    s.hover.setPointer({ x: 10, y: 20 });
+    s.frame();
+    s.setHit(null);
+    s.hover.setPointer({ x: 5000, y: 20 });
+    s.frame();
+    assert.deepEqual(s.writes.slice(2), [["button", "set", "data-vr-hover", ""], ["button", "remove", "data-vr-hover"]]);
 });

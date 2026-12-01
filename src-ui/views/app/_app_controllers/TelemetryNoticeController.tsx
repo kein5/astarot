@@ -23,6 +23,14 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot
 // again (App.tsx), and a notice put away must not open again then (#563).
 const notice = createDomainStore("telemetryNotice", { later: false });
 
+// Whether the notice is settled for this run: answered (the backend has nothing pending), or put
+// away with "Decide later". The first-run setup opens by itself only after it (#1572, ★6 (a)).
+export const useTelemetryNoticeSettled = (): boolean => {
+    const { currentTelemetryNotice } = useOthers();
+    const later = notice.useValue("later");
+    return later || (currentTelemetryNotice.state === "ok" && currentTelemetryNotice.data?.pending === false);
+};
+
 export const TelemetryNoticeController = () => {
     const { t } = useI18n();
     const { currentTelemetryNotice, setTelemetryNotice, getTelemetry } = useOthers();

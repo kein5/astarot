@@ -92,7 +92,7 @@ Responses and notifications have the same shape. A notification is not a respons
 
 | `status` | Meaning | UI handling (`useReceiveRoutes.ts`) |
 |---|---|---|
-| 200 | Success | Passes `result` to the receiver registered for the endpoint. If there is no receiver, logs `Invalid endpoint` to the console. For the answers the UI checks (`src-ui/logics/ipc/codecs/`), an answer of another shape is not passed on: the UI keeps what it had, and the console says only where the shape differs |
+| 200 | Success | Passes `result` to the receiver registered for the endpoint. If there is no receiver, logs `Invalid endpoint` to the console. For the answers the UI checks (`src-ui/logics/ipc/codecs/`), an answer of another shape is not passed on: the UI keeps what it had, and the console says only where the shape differs. What waits for that answer takes it as a failed one (500): a value held pending and a language write let go of the request and read again |
 | 400 | Expected error | Dispatched by `result.error_code` ([Cross-cutting behavior](cross-cutting.md#エラーの扱い)) |
 | 404 | Endpoint does not exist | Releases the wait, goes back to the last confirmed value and reports that the operation could not be done |
 | 409 | Cannot run because the state does not fit (voice features) | The voice, RVC and speech server screens show `result.error_code` |
@@ -132,6 +132,8 @@ A request that sets only the URL for OpenAI-compatible or Custom Whisper (`/set/
 - `data` is "the value to restore". For a settings validation error it holds the value before saving, and the UI rolls the screen back to that value.
 - A 409 from the voice features may return only `{"error_code": "..."}`.
 - An error built from an exception has `details.exception_type`.
+
+The speech server settings answer includes `profile_order`, the ordered keys of the configurable servers in `profiles`. The core derives this field on read and ignores it on write. The runtime catalog (`/get/data/vc_runtime_catalog`) maps the roles `onnx_cuda`, `onnx_directml` and `translation_llm` to runtime IDs in `roles`. Its `runtimes` rows say which builds this machine offers.
 
 ## Endpoint names
 
@@ -271,7 +273,7 @@ The settings are `talk_ai_screen_interval_ms` (250 to 10000 ms, default 1000), `
 
 `/get/data/talk_ai_status` returns the capture source as `screen_source` and the JPEG sending state as `sending_screen`. `/set/disable/talk_ai_screen` stops the sharing whose `session_id` matches; it also discards the pictures waiting to be sent, so it ends the conversation. When capture fails, the conversation ends and a fixed error code is returned.
 
-In the UI (stage 6), the settings have a "Talk AI" page in the "Voice and reading" group of the menu. Since #1499 (decided on 2026-11-29 in PR #1497 ★3) the page opens on the conversation and the screen sharing; whom to talk with, the OpenAI key and the local server's address are in a setup fold under them, which is open while the chosen partner is not set up. The settings search finds the page's parts. The screen's interval, size and detail are in the screen's "More settings" fold, and the screen's consent screen says the detail for a cloud service. It is shown whatever the usage presets. While Talk AI was an experimental feature, the page was there only while the feature was on (#969, decision 2), whatever the presets; since it graduated it is always there. Every start asks for consent on a confirmation screen that shows the destination, what is sent and where the answer plays; playing the answer into the virtual microphone takes a consent of its own that others hear it. After `phase: "ready"`, a band at the top of the window, over both the main page and the settings, says that the voice is being sent, and `/set/enable/talk_ai_audio` is sent after the band is drawn. Screen sharing likewise asks for consent on its own confirmation screen, and `/set/enable/talk_ai_screen` is sent after the band also shows the screen. While a conversation is open, the destination and the screen settings cannot be changed, because the core stops the conversation when they change. While a conversation is open, the UI asks for `/get/data/talk_ai_status` every second.
+In the UI (stage 6), the settings have a "Talk AI" page at the end of the "Conversation" group of the menu. It was in the "Voice and reading" group, where it was alone whenever the usage presets hid TTS, RVC and chat reading (#1539). The saved phrases' page (#445) follows it there while its experimental feature is on, for the same reason. Since #1499 (decided on 2026-11-29 in PR #1497 ★3) the page opens on the conversation and the screen sharing; whom to talk with, the OpenAI key and the local server's address are in a setup fold under them, which is open while the chosen partner is not set up. The settings search finds the page's parts. The screen's interval, size and detail are in the screen's "More settings" fold, and the screen's consent screen says the detail for a cloud service. It is shown whatever the usage presets. While Talk AI was an experimental feature, the page was there only while the feature was on (#969, decision 2), whatever the presets; since it graduated it is always there. Every start asks for consent on a confirmation screen that shows the destination, what is sent and where the answer plays; playing the answer into the virtual microphone takes a consent of its own that others hear it. After `phase: "ready"`, a band at the top of the window, over both the main page and the settings, says that the voice is being sent, and `/set/enable/talk_ai_audio` is sent after the band is drawn. Screen sharing likewise asks for consent on its own confirmation screen, and `/set/enable/talk_ai_screen` is sent after the band also shows the screen. While a conversation is open, the destination and the screen settings cannot be changed, because the core stops the conversation when they change. While a conversation is open, the UI asks for `/get/data/talk_ai_status` every second.
 
 Since the settings have a window of their own (#1236), the main window and the settings window each draw the band under their title bar (#1498). Only the window where the user consented, which is the settings window in the app, sends `/set/enable/talk_ai_audio` and `/set/enable/talk_ai_screen`, after its own band is drawn. The other window draws the band from the status. The main window asks for the status every second, and the settings window is sent the answers; the settings window also reads it once when it connects. When a conversation ends with a failure, the settings window says so while it is open, and the main window says so otherwise, so the notice appears once.
 
@@ -371,7 +373,7 @@ flowchart LR
 
 | `status` | 意味 | UIの扱い（`useReceiveRoutes.ts`） |
 |---|---|---|
-| 200 | 成功 | エンドポイントに登録された受信先へ`result`を渡す。受信先がなければ`Invalid endpoint`としてコンソールに出す。UIが形を確かめる答え（`src-ui/logics/ipc/codecs/`）では、形の違う答えを渡さない。UIはそれまでの値を保ち、コンソールには形の違う場所だけを出す |
+| 200 | 成功 | エンドポイントに登録された受信先へ`result`を渡す。受信先がなければ`Invalid endpoint`としてコンソールに出す。UIが形を確かめる答え（`src-ui/logics/ipc/codecs/`）では、形の違う答えを渡さない。UIはそれまでの値を保ち、コンソールには形の違う場所だけを出す。その答えを待つものは、失敗した答え（500）として扱う。保留中の値と言語の書き込みは、要求を手放して読み直す |
 | 400 | 想定されたエラー | `result.error_code`で振り分ける（[横断的な振る舞い](cross-cutting.md#エラーの扱い)） |
 | 404 | 存在しないエンドポイント | 待機を解除して最後に確認した値へ戻し、操作できなかったことを通知する |
 | 409 | 状態が合わず実行できない（音声系） | 音声・RVC・音声サーバーの各画面が`result.error_code`を表示する |
@@ -411,6 +413,8 @@ OpenAI互換とCustom WhisperのURL単独の設定要求（`/set/data/openai_com
 - `data`は「元に戻すべき値」である。設定の検証エラーでは保存前の値が入り、UIはその値で画面を巻き戻す。
 - 音声系の409は`{"error_code": "..."}`だけを返すことがある。
 - 例外から作ったエラーは`details.exception_type`を持つ。
+
+音声サーバー設定の応答は、設定できるサーバーのキーを表示順に `profile_order` で返します。中核は読み出し時にこの一覧を作り、書き込み時は無視します。`/get/data/vc_runtime_catalog` の `roles` には `onnx_cuda`、`onnx_directml`、`translation_llm` に対応するランタイム ID が入ります。その PC で取得できるものは `runtimes` に並びます。
 
 ## エンドポイントの名前
 
@@ -550,7 +554,7 @@ Gemini Live（`gemini`、#1504、2026-11-29 の PR #1497 の ★4 の決定）�
 
 `/get/data/talk_ai_status` は取り込み元を `screen_source`、JPEGの送信状態を `sending_screen` で返す。`/set/disable/talk_ai_screen` は `session_id` が一致する共有を止め、送信待ちの画像も破棄するため対話を終了する。取り込みが失敗したときは対話を終了し、固定のエラーコードを返す。
 
-画面（段階6）では、設定のメニューの「声と読み取り」に「おしゃべりAI」のページを出す。#1499 から（2026-11-29 の PR #1497 の ★3 の決定）、ページは対話と画面の共有から始まり、話す相手、OpenAI のキー、ローカルのサーバーのアドレスは、その下の設定の折りたたみにある。選んだ相手の設定が済んでいない間は開いている。設定の検索でページの各部を見つけられる。画面の間隔、大きさ、細かさは画面の「詳細設定」の折りたたみにあり、画面の共有の確認の画面は、クラウドのサービスのときは細かさも示す。用途に関係なく出す。実験的機能だったころは、機能がオンの間だけ、用途に関係なく出していた（#969 の決まったこと 2）。卒業してからは常に出す。対話を始めるたびに、接続先、送るもの、応答の声の出し先を示す確認の画面で同意を取る。応答の声を仮想マイクへ流すときは、周りにも聞こえることへの同意を別に取る。`phase: "ready"` を受けたら、ウィンドウの上（メインの画面と設定の両方の上）に、声を送っていることを示す帯を出し、帯を描いたあとで `/set/enable/talk_ai_audio` を送る。画面共有も別の確認の画面で同意を取り、帯に画面を足して描いたあとで `/set/enable/talk_ai_screen` を送る。対話の間は、接続先と画面の送り方の設定を変えられないようにする。変えると中核が対話を止めるためである。対話が開いている間は、`/get/data/talk_ai_status` を1秒ごとに問い合わせる。
+画面（段階6）では、設定のメニューの「会話の基本」の最後に「おしゃべりAI」のページを出す。以前は「声と読み取り」にあり、用途の設定でTTS、RVC、チャット読み取りが隠れると、そこにひとつだけ残っていた（#1539）。定型文のページ（#445）も、同じ理由で、実験的機能をオンにしている間はその後ろに出す。#1499 から（2026-11-29 の PR #1497 の ★3 の決定）、ページは対話と画面の共有から始まり、話す相手、OpenAI のキー、ローカルのサーバーのアドレスは、その下の設定の折りたたみにある。選んだ相手の設定が済んでいない間は開いている。設定の検索でページの各部を見つけられる。画面の間隔、大きさ、細かさは画面の「詳細設定」の折りたたみにあり、画面の共有の確認の画面は、クラウドのサービスのときは細かさも示す。用途に関係なく出す。実験的機能だったころは、機能がオンの間だけ、用途に関係なく出していた（#969 の決まったこと 2）。卒業してからは常に出す。対話を始めるたびに、接続先、送るもの、応答の声の出し先を示す確認の画面で同意を取る。応答の声を仮想マイクへ流すときは、周りにも聞こえることへの同意を別に取る。`phase: "ready"` を受けたら、ウィンドウの上（メインの画面と設定の両方の上）に、声を送っていることを示す帯を出し、帯を描いたあとで `/set/enable/talk_ai_audio` を送る。画面共有も別の確認の画面で同意を取り、帯に画面を足して描いたあとで `/set/enable/talk_ai_screen` を送る。対話の間は、接続先と画面の送り方の設定を変えられないようにする。変えると中核が対話を止めるためである。対話が開いている間は、`/get/data/talk_ai_status` を1秒ごとに問い合わせる。
 
 設定が専用のウィンドウになってから（#1236）、メインのウィンドウと設定のウィンドウは、それぞれのタイトルバーの下に帯を描く（#1498）。`/set/enable/talk_ai_audio` と `/set/enable/talk_ai_screen` を送るのは、利用者が同意したウィンドウ（アプリでは設定のウィンドウ）だけで、自分の帯を描いたあとに送る。もう一方のウィンドウは状態から帯を描く。状態を1秒ごとに問い合わせるのはメインのウィンドウで、設定のウィンドウには答えが届く。設定のウィンドウは、つながったときにも1回読む。失敗で対話が終わったときは、設定のウィンドウが開いていればそこで、開いていなければメインのウィンドウで知らせ、知らせは1回だけ出る。
 

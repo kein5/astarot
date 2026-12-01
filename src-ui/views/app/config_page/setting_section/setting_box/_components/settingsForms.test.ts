@@ -5,7 +5,7 @@ import type { TestContext } from "vitest";
 import type { ReactNode } from "react";
 import clsx from "clsx";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
-import { hooks, loadModule, findIn, nodesIn, draw, drawWith, componentNamed, refOf, setRef, stubGlobals, eventTarget, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, findIn, nodesIn, draw, drawWith, componentNamed, refOf, setRef, stubGlobals, eventTarget, kitStandIns, fieldOf } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import { styleOf } from "../../../../../../logics/test/styleSource.ts";
 
@@ -53,6 +53,7 @@ for (const index of [0, 1, 2]) test(`word filter names its delete buttons and fo
     let rows: Row[] = [];
     const render = () => runtime.render(WordFilter, {}, tree => {
         setRef(findIn(tree, node => node.type === Entry), entryNode);
+        const previous = rows;
         rows = all(tree, node => node.props?.deleteAction).map(row => {
             const rendered = draw(row);
             // Each word's delete is the kit's danger icon Button.
@@ -63,6 +64,8 @@ for (const index of [0, 1, 2]) test(`word filter names its delete buttons and fo
             setRef(button, node);
             return { word: row.props.value, key: row.key, button, node, rendered };
         });
+        // React detaches the buttons of the rows that went, before the effects run.
+        for (const gone of previous.filter(row => !rows.some(next => next.key === row.key))) setRef(gone.button, null);
     });
     render();
     const original = rows.slice();
@@ -492,4 +495,122 @@ test("_Entry forwards ARIA relations and Enter ignores IME confirmation", async 
     input.props.onKeyDown({ ...key("Enter"), nativeEvent: { isComposing: true } });
     input.props.onKeyDown({ ...key("Enter"), keyCode: 229 });
     assert.equal(saves, 0);
+});
+
+test("_Entry's handle focuses and blurs its input, and a field that cannot be edited passes no change on", async () => {
+    const runtime = hooks();
+    // What the field gives its parent through its ref.
+    let handle: unknown;
+    runtime.api.useImperativeHandle = (_ref: unknown, create: () => unknown) => { handle = create(); };
+    const callHandle = (name: "focus" | "blur") => {
+        const method = fieldOf(handle, name);
+        assert.ok(typeof method === "function", name);
+        method();
+    };
+    const { _Entry } = await loadModule<typeof import("./_atoms/_entry/_Entry.tsx")>(new URL("./_atoms/_entry/_Entry.tsx", import.meta.url), runtime);
+    const calls: string[] = [];
+    const element = { focus: () => calls.push("focus"), blur: () => calls.push("blur") };
+    const props: Parameters<typeof _Entry>[0] = { placeholder: "https://example.com", onChange: () => calls.push("change"),
+        onFocus: () => calls.push("onFocus"), onBlur: () => calls.push("onBlur"), onKeyUp: () => calls.push("onKeyUp"),
+        onWheel: () => calls.push("onWheel") };
+    const render = () => {
+        const input = findIn(runtime.render(_Entry, props), node => node.type === "input");
+        setRef(input, element);
+        return input;
+    };
+    const input = render();
+    assert.equal(input.props.placeholder, "https://example.com");
+    callHandle("focus");
+    callHandle("blur");
+    assert.deepEqual(calls, ["focus", "blur"], "the parent's focus and blur reach the input");
+    calls.length = 0;
+    input.props.onFocus({});
+    input.props.onBlur({});
+    input.props.onKeyUp({});
+    input.props.onChange({ target: { value: "a" } });
+    assert.deepEqual(calls, ["onFocus", "onBlur", "onKeyUp", "change"]);
+    // Turning the wheel over the field leaves it, so the wheel scrolls the page instead of changing a number.
+    calls.length = 0;
+    input.props.onWheel({ currentTarget: element });
+    assert.deepEqual(calls, ["onWheel", "blur"]);
+    props.onWheel = undefined;
+    calls.length = 0;
+    render().props.onWheel({ currentTarget: element });
+    assert.deepEqual(calls, ["blur"]);
+    // Read only (a save waits) or turned off: typing changes nothing.
+    for (const state of [{ readOnly: true }, { is_disabled: true }]) {
+        Object.assign(props, { readOnly: false, is_disabled: false }, state);
+        calls.length = 0;
+        render().props.onChange({ target: { value: "b" } });
+        assert.deepEqual(calls, [], JSON.stringify(state));
+    }
+    // Without a placeholder, the field shows none.
+    props.placeholder = undefined;
+    assert.equal(render().props.placeholder, "");
+});
+
+test("an API key field hides a saved key behind its edit cover, which opens it and moves the focus there", async () => {
+    const runtime = hooks();
+    const { AuthKey } = await loadModule<typeof import("./auth_key/AuthKey.tsx")>(new URL("./auth_key/AuthKey.tsx", import.meta.url), runtime, {
+        "../_atoms/_entry/_Entry": { _Entry: "entry" }, "../field_problem/FieldProblem": { FieldProblem: "field-problem" } });
+    const typed: string[] = [], events: string[] = [];
+    const props: Parameters<typeof AuthKey>[0] = { label: "Key", variable: "saved-key", state: "ok",
+        onChangeFunction: value => typed.push(value), saveFunction: () => events.push("save") };
+    const field = { focus: () => events.push("focus") };
+    const render = () => {
+        const tree = runtime.render(AuthKey, props);
+        setRef(findIn(tree, node => node.type === "entry"), field);
+        return tree;
+    };
+    const cover = (tree: unknown) => all(tree, node => typeof node.props?.onClick === "function" && node.type === "div")[0];
+    let tree = render();
+    // Nothing else describes the field and there is no problem: it names no description.
+    assert.equal(findIn(tree, node => node.type === "entry").props["aria-describedby"], undefined);
+    const edit = cover(tree);
+    assert.ok(edit, "a saved key is behind the cover");
+    assert.equal(findIn(edit, node => node.type === "button").props.children, "config_page.common.edit_button_label");
+    edit.props.onClick();
+    tree = render();
+    assert.equal(cover(tree), undefined, "the cover is gone");
+    assert.deepEqual(events, ["focus"]);
+    findIn(tree, node => node.type === "entry").props.onChange({ target: { value: "new-key" } });
+    assert.deepEqual(typed, ["new-key"]);
+    // Without a leave function, leaving the field saves; while a save waits, it saves nothing.
+    findIn(tree, node => node.type === "entry").props.onBlur({});
+    assert.deepEqual(events, ["focus", "save"]);
+    props.state = "pending";
+    findIn(render(), node => node.type === "entry").props.onBlur({});
+    assert.deepEqual(events, ["focus", "save"]);
+    // A key that is not there (null) opens the field for typing, without the cover.
+    runtime.remount();
+    props.state = "ok"; props.variable = null;
+    render();
+    assert.equal(cover(render()), undefined);
+    runtime.unmount();
+});
+
+test("a color typed in the color field is passed on, and leaving the field while a save waits saves nothing", async t => {
+    const { runtime, ColorEntryWithSaveButton } = await colorField(t);
+    const saves: string[] = [], chosen: string[] = [];
+    const props: Parameters<typeof ColorEntryWithSaveButton>[0] = { label: "Font color", variable: "#FFFFFF", state: "ok",
+        saveFunction: () => saves.push("save"), onChangeFunction: value => chosen.push(value) };
+    entryOf(runtime.render(ColorEntryWithSaveButton, props)).props.onChange({ target: { value: "#00ff00" } });
+    assert.deepEqual(chosen, ["#00ff00"]);
+    props.state = "pending";
+    entryOf(runtime.render(ColorEntryWithSaveButton, props)).props.onBlur();
+    assert.deepEqual(saves, []);
+    runtime.unmount();
+});
+
+test("a text field passes what is typed on as it is", async () => {
+    const runtime = hooks();
+    const { EntryWithSaveButton } = await loadModule<typeof import("./entry_with_save_button/EntryWithSaveButton.tsx")>(
+        new URL("./entry_with_save_button/EntryWithSaveButton.tsx", import.meta.url), runtime, {
+            "../_atoms/_entry/_Entry": { _Entry: "entry" }, "../field_problem/FieldProblem": { FieldProblem: "field-problem" } });
+    const typed: string[] = [];
+    const props: Parameters<typeof EntryWithSaveButton>[0] = { label: "Window name", variable: "VRChat", state: "ok",
+        saveFunction: () => {}, onChangeFunction: value => typed.push(value) };
+    findIn(runtime.render(EntryWithSaveButton, props), node => node.type === "entry").props.onChange({ target: { value: " VRChat 2 " } });
+    assert.deepEqual(typed, [" VRChat 2 "]);
+    runtime.unmount();
 });

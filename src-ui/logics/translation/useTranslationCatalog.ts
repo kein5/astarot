@@ -11,12 +11,15 @@ export interface TranslationCatalogRequestData {
 
 export type { PendingCatalogChange } from "./translationCatalogState.ts";
 
-// The catalog as the backend sends it. Only the two groups are checked, as before.
-const hasGroups = (value: Partial<TranslationCatalog> | null | undefined): value is TranslationCatalog =>
-    Array.isArray(value?.engine) && Array.isArray(value?.api);
-
 const updateCatalog = (value: Partial<TranslationCatalog> | null | undefined) => {
-    if (hasGroups(value)) translationCatalog.set("catalog", value);
+    if (!Array.isArray(value?.engine) || !Array.isArray(value.api)) return;
+    translationCatalog.set("catalog", {
+        ...value,
+        engine: value.engine,
+        api: value.api,
+        runtimes: value.runtimes ?? [],
+        protocols: value.protocols ?? [],
+    });
 };
 // The answer to adding, using or removing an entry: the catalog as it is now.
 const acknowledge = (value: Partial<TranslationCatalog> | null | undefined) => {

@@ -40,6 +40,15 @@ for (const language of ["en", "ja"]) test(`${language}: a start-up that stopped 
     for (const text of [internal.texts[1], timeout.texts[1]]) assert.doesNotMatch(text, /common_error\./);
 });
 
+// The core's exit channel can end without a code (backendCommand.ts); startupPhase.ts then keeps
+// the code as null. The reason still says the engine ended, with "?" for its code.
+for (const language of ["en", "ja"]) test(`${language}: an engine that ended without a code is said with ? for it`, async () => {
+    const { texts, t } = await load({ kind: "exit", code: null }, language);
+    assert.equal(texts[1], t("common_error.backend_startup_reason_exit", { code: "?" }));
+    assert.match(texts[1], /\?/);
+    assert.doesNotMatch(texts[1], /null|common_error\./);
+});
+
 test("a program that never ran gets its short message as a detail; with no message, none", async () => {
     const withMessage = await load({ kind: "spawn", message: "program not found" });
     assert.ok(withMessage.texts.includes("Details: program not found"));

@@ -181,12 +181,7 @@ globalStyle(inForm("button"), {
     fontWeight: 500,
 });
 globalStyle(inForm("button:hover:enabled"), { background: vars.vox_secondary_hover });
-// The forms mark their primary action with the plain class name "primary" (className="primary"),
-// so it is matched globally; a module class would be renamed and never match.
-globalStyle(inForm("button.primary"), { background: "var(--primary_600_color, #a47af5)", color: "var(--vox_on_primary, #261633)" });
-globalStyle(inForm("button.primary:hover:enabled"), { background: "var(--primary_550_color, #b897f7)" });
 globalStyle(inForm("button:active:enabled"), { background: vars.dark_925_color });
-globalStyle(inForm("button.primary:active:enabled"), { background: vars.primary_800_color });
 globalStyle(inForm(":focus-visible"), { outline: ".2rem solid var(--primary_200_color, #80cbc4)", outlineOffset: ".3rem" });
 // A control that cannot be used is half as strong, as in shadcn/ui (disabled:opacity-50).
 globalStyle(inForm(":disabled"), { opacity: .5, cursor: "not-allowed" });

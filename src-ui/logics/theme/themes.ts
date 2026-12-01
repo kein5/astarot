@@ -65,7 +65,8 @@ export const themeColors = (setting: ThemeSetting | null): ThemeColors => {
 const derive = (value: string, source: TokenSource, colors: ThemeColors): string => {
     const { rgb, alpha } = splitHex(value);
     const step = toOklch(rgb), from = toOklch(SOURCES[source]), to = toOklch(colors[source]);
-    const share = from.chroma > 0 ? Math.min(1, step.chroma / from.chroma) : 0;
+    // Both brand colours (SOURCES) have a chroma above 0.
+    const share = Math.min(1, step.chroma / from.chroma);
     return fromOklchKeepingHue({ lightness: step.lightness, chroma: share * to.chroma, hue: to.hue }) + alpha;
 };
 

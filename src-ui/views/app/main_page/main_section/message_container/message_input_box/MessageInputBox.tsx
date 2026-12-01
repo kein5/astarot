@@ -3,7 +3,7 @@ import type { ChangeEvent, KeyboardEvent } from "react";
 import { useStore } from "jotai";
 import * as styles from "./MessageInputBox.css.ts";
 import SendMessageSvg from "@images/send_message.svg?react";
-import { useMessageActions } from "@logics_common";
+import { useProvidedMessageActions } from "@logics_common";
 import { useSettingValue } from "@logics_configs";
 import { useMessageLogScroll } from "@logics_main";
 import { useI18n } from "@useI18n";
@@ -29,11 +29,8 @@ export const MessageInputBox = memo(function MessageInputBox() {
     const [pending, setPending] = useState(false);
     const atoms = useStore();
     const { currentMessageInputValue, updateMessageInputValue } = useStore_MessageInputValue();
-    const actions = useMessageActions();
-    // Drawn inside MessageActionsProvider (MessageContainer). Outside it, the box stops here, as it
-    // did when it read the actions of nothing.
-    if (!actions) throw new TypeError("MessageInputBox is drawn outside MessageActionsProvider");
-    const { sendMessage, startTyping, stopTyping } = actions;
+    // Drawn inside MessageActionsProvider (MessageContainer).
+    const { sendMessage, startTyping, stopTyping } = useProvidedMessageActions();
 
     const currentEnableAutoClearMessageInputBox = useSettingValue("EnableAutoClearMessageInputBox");
     const currentSendMessageButtonType = useSettingValue("SendMessageButtonType");

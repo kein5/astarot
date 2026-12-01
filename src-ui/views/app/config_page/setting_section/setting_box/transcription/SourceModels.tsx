@@ -66,20 +66,22 @@ export const SourceModels = () => {
             setSelectedTranscriptionEngine(ENGINE);
         }
     }, [set, !!asr]);
-    if (!bundled || !asr) return null;
+    // `asr` is this profile: once it is there, so are the servers' settings it is in.
+    if (!bundled || !speech?.profiles?.asr) return null;
+    const profile = speech.profiles.asr;
     // Mic input's server, and Listening's own while it runs (#1290), which the state also lists.
     const running = recognitionServerRuns(servers);
     const busy = running || !!asked;
     const choose = (source: CaptionSource, value: string) => {
         if (source === "speaker" && value === SAME) {
-            if (speech) sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
+            void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...profile, listening_model: "" } } });
             return;
         }
         if (!catalog || !choice.choices.some(row => row.id === value)) return;
         setAsked({ id: value, before: downloads.jobs[value]?.job_id ?? null, source });
         sendDownload("/run/check_model_download", { id: value, catalog_version: catalog.catalog_version });
     };
-    const micValue = choice.mic?.id ?? (asr.model.trim() ? asr.model : UNSET);
+    const micValue = choice.mic?.id ?? (profile.model.trim() ? profile.model : UNSET);
     const listeningValue = choice.apart ? choice.current?.id ?? choice.path : SAME;
     // The models recommended, marked in the lists and said under the labels. Listening that shares
     // Mic input's model uses the recommended one when Mic input's is it.
@@ -96,8 +98,8 @@ export const SourceModels = () => {
             <FormRow label={t("source_models.mic")} description={help} status={micRecommended &&
                 <RecommendedStatus reason={micRecommended.reason} name={named(micRecommended.id)} current={choice.mic?.id === micRecommended.id} />}>
                 <select aria-label={t("source_models.mic")} value={micValue} disabled={busy} onChange={event => choose("mic", event.target.value)}>
-                    {!asr.model.trim() && <option value={UNSET}>{t("source_models.unset")}</option>}
-                    {asr.model.trim() && !choice.mic && <option value={asr.model}>{t("realtime.listening_own_file")}</option>}
+                    {!profile.model.trim() && <option value={UNSET}>{t("source_models.unset")}</option>}
+                    {profile.model.trim() && !choice.mic && <option value={profile.model}>{t("realtime.listening_own_file")}</option>}
                     {choice.choices.map(option(micRecommended?.id))}
                 </select>
             </FormRow>

@@ -23,7 +23,7 @@ type MessageContainerProps = MessageLogRow & {
 };
 
 // The realtime outcomes whose row says why the message was not sent.
-const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered"];
+const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered", "quiet"];
 
 // `speaker_names`: the names given to the voices of this row's session (#447). `continues`: the
 // row goes on with the voices of the row above, so who spoke is shown there only (read aloud
@@ -92,10 +92,11 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
         : t("main_page.message_log.received");
     // Who spoke, where the server told the voices apart: "A", or "A・B" when two share a caption,
     // with the names the user gave them.
-    const speakers_text = !is_sent_message && speakers?.length ? speakersText(t, speakers, speaker_names) : null;
+    const shown_speakers = !is_sent_message && speakers?.length ? speakers : null;
+    const speakers_text = shown_speakers ? speakersText(t, shown_speakers, speaker_names) : null;
     const can_name = !!speakers_text && !!nameSpeakers && !!realtime?.namespace && !windowContext.is_vr_panel;
     // Only the label takes the voice's color; the words keep the log's (#1036).
-    const speaker_ink = speakers_text ? speakerInk(speakers) : undefined;
+    const speaker_ink = shown_speakers ? speakerInk(shown_speakers[0]) : undefined;
     const speaker_style = speaker_ink ? { color: speaker_ink } : undefined;
     const closeNaming = () => {
         setIsNaming(false);

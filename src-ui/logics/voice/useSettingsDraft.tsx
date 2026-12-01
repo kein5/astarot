@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, KeyboardEvent, SetStateAction } from "react";
 import type { TargetHolder } from "../common/targetHolder.ts";
-import { AWAIT_ANSWER } from "@useStdoutToPython";
-import type { StdoutResult, WriteOptions } from "@useStdoutToPython";
+import { AWAIT_ANSWER } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { rebaseDraft } from "./draftRebase";
 import { useSaveMachine } from "../configs/useSaveMachine.ts";
 import type { SaveFailure, SavePhase } from "../configs/saveMachine.ts";
@@ -16,8 +16,9 @@ export type DraftState<T> = T | null | undefined;
 
 // What a write sends: the draft, or with `patch` only its changed top-level fields.
 export type DraftWriteValue<T> = DraftState<T> | Readonly<Record<string, unknown>>;
-// `write`: what the write says of itself, which a form that says its own refusal passes on (#1328).
-export type DraftWrite<T> = (value: DraftWriteValue<T>, write?: WriteOptions) => Promise<StdoutResult> | StdoutResult;
+// `write`: what the write says of itself (AWAIT_ANSWER, or the error policy of a form that says its
+// own refusal, #1328), which the form passes on to the setter, so the setter gives the answer.
+export type DraftWrite<T> = (value: DraftWriteValue<T>, write: WriteOptions) => Promise<Answer> | Answer;
 
 export interface SettingsDraftOptions<T> {
     write?: DraftWrite<T>;
@@ -42,11 +43,12 @@ export interface DraftGroupProps {
     onKeyUp: (event: { target: EventTarget }) => void;
 }
 
-// What takes typed text, where Escape puts the group's saved values back.
-const typesText = (target: unknown): boolean => {
-    if (!isRecord(target)) return false;
-    if (target.tagName === "TEXTAREA") return true;
-    return target.tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"].includes(String(target.type));
+// What takes typed text, where Escape puts the group's saved values back. The target of a key is
+// an element of the group.
+const typesText = (target: EventTarget): boolean => {
+    const tagName: unknown = Reflect.get(target, "tagName");
+    if (tagName === "TEXTAREA") return true;
+    return tagName === "INPUT" && !["checkbox", "radio", "range", "button", "submit", "reset", "color", "file"].includes(String(Reflect.get(target, "type")));
 };
 
 export interface SettingsDraft<T> {
@@ -92,6 +94,11 @@ function answeredValue(result: unknown, savedFromResponse?: (result: unknown) =>
 // leaves the group or on Enter. `canSave` may be a function of the draft; a draft it refuses is
 // not sent. `patch` sends only changed top-level fields to setters that merge them.
 // `_error` is the caller's error state, which the draft does not read: it reports through updateError.
+// With a saved value that is always there the draft is too: the saved value until it is made.
+export function useSettingsDraft<T extends object>(saved: T, _error: unknown, updateError: (code: string | null) => void,
+    options?: SettingsDraftOptions<T>): SettingsDraft<T> & { draft: T };
+export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
+    options?: SettingsDraftOptions<T>): SettingsDraft<T>;
 export function useSettingsDraft<T>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     { write, canSave = true, savedFromResponse, patch = false }: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const [draft, setDraft] = useState<DraftState<T>>(null);

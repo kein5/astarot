@@ -12,6 +12,7 @@ import { HintDescriptions } from "../_components/hint/Hint";
 import { Button } from "astarot-segal";
 import { handOverQuickChat, isSettingsWindow, showingHotkeysPage } from "../../../../../../logics/common/settingsWindow.ts";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
 import { FEATURE_SWITCHES, featureHotkeyLabel } from "../../../../../../logics/catalog/index.ts";
 // The hotkeys a conversation cannot wait for, stop and mute, are in sight; the others are set
 // once, in 「詳細設定」, whose line says how many of them have a key (#554).
@@ -40,6 +41,10 @@ export const Hotkeys = () => {
         showingHotkeysPage(true).catch(error => console.error("The hotkeys could not be paused", error));
         return () => { showingHotkeysPage(false).catch(error => console.error("The hotkeys could not be resumed", error)); };
     }, []);
+    // The uses picked (#1571): Quick Chat's key comes out of 「詳細設定」 for silent users, who type,
+    // and on the desktop, where a keyboard is at hand; the key that shows or hides the window, on the
+    // desktop. "Everything" keeps them in 「詳細設定」, as before.
+    const scope = usePresetScope();
     // Reviewed against #614: what the hotkeys do while this page is open is a state, said by a
     // readout; the quick chat row's notes are its label's hint.
     return (
@@ -47,9 +52,11 @@ export const Hotkeys = () => {
         <div className={styles.container}>
             <EnvReadout className={styles.disabled_notice} live={false}><p>{t("config_page.hotkeys.disabled_notice")}</p></EnvReadout>
             <StopHotkeysContainer />
+            {scope.quickChat && <QuickChatHotkeyContainer />}
+            {scope.windowKey && <WindowHotkeyContainer />}
             <AdvancedSection status={t("config_page.advanced_status.hotkeys", { count: assigned })}>
-                <QuickChatHotkeyContainer />
-                <ToggleHotkeysContainer />
+                {!scope.quickChat && <QuickChatHotkeyContainer />}
+                {scope.windowKey ? <ToggleHotkeysContainer windowKey={false} /> : <ToggleHotkeysContainer />}
                 <TalkAiHotkeysContainer />
                 {/* The saved phrases' keys are beside the phrases, on the page their experimental
                     feature adds (#445). */}
@@ -137,20 +144,34 @@ const TalkAiHotkeysContainer = () => {
     );
 };
 
-const ToggleHotkeysContainer = () => {
+// The key that shows or hides the main window, as a row of the toggles' list or on its own.
+const windowHotkeyRow = (t: (key: string) => string, hotkeys: ReturnType<typeof useHotkeys>) => (
+    <HotkeysEntryContainer
+        label={t("config_page.hotkeys.toggle_vrct_visibility.label")}
+        hotkey_id="toggle_vrct_visibility"
+        value={hotkeys.currentHotkeys.data}
+        state={hotkeys.currentHotkeys.state}
+        setHotkeys={hotkeys.setHotkeys}
+    />
+);
+
+// On the desktop (#1571): the window's key above 「詳細設定」.
+const WindowHotkeyContainer = () => {
     const { t } = useI18n();
-    const { currentHotkeys, setHotkeys } = useHotkeys();
+    const hotkeys = useHotkeys();
+    return <div className={styles.container}>{windowHotkeyRow(t, hotkeys)}</div>;
+};
+
+// windowKey: the window's key in this list; on the desktop it is above 「詳細設定」 instead.
+const ToggleHotkeysContainer = ({ windowKey = true }: { windowKey?: boolean }) => {
+    const { t } = useI18n();
+    const hotkeys = useHotkeys();
+    const { currentHotkeys, setHotkeys } = hotkeys;
 
     return (
         <div className={styles.container}>
             <SectionLabelComponent sub label={t("config_page.hotkeys.section_label_toggles")} />
-            <HotkeysEntryContainer
-                label={t("config_page.hotkeys.toggle_vrct_visibility.label")}
-                hotkey_id="toggle_vrct_visibility"
-                value={currentHotkeys.data}
-                state={currentHotkeys.state}
-                setHotkeys={setHotkeys}
-            />
+            {windowKey && windowHotkeyRow(t, hotkeys)}
             {/* The main switches, each named like the main page's (the catalog's hotkeys). */}
             {SWITCH_HOTKEYS.map(({ feature, hotkey }) => {
                 const label = featureHotkeyLabel(hotkey, feature.id);

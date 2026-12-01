@@ -50,8 +50,7 @@ export const SettingCombobox = (props: SettingComboboxProps) => {
             <Combobox
                 value={typeof value === "string" ? value : undefined}
                 onValueChange={props.selectFunction}
-                groups={groups}
-                options={groups ? undefined : (props.options ?? []).map(optionOf)}
+                {...groups ? { groups } : { options: (props.options ?? []).map(optionOf) }}
                 placeholder={props.placeholder}
                 searchLabel={props.search_label}
                 searchPlaceholder={props.search_placeholder}

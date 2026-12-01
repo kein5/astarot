@@ -24,7 +24,7 @@ test("the volume's hook starts and stops each check, and starting the speaker's 
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useVolume.ts")>(new URL("./useVolume.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     runtime.store.set(stores.Atom_SpeakerVolume, { state: "ok", data: 40 });
     const hook = runtime.render(subject.useVolume);

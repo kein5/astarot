@@ -51,7 +51,7 @@ export const useLanguageList = () => {
     catch { list = null; }
     return (codes: readonly string[], limit = Infinity) => {
         // A code is its own fallback, so every label is a string.
-        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code) ?? code);
+        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code));
         const more = codes.length - labels.length;
         const text = list ? list.format(labels) : labels.join(", ");
         return more > 0 ? t("model_catalog.languages_more", { languages: text, count: more }) : text;
@@ -205,9 +205,16 @@ const isCard = (url: string, index: number) => index === 0 || (url.startsWith(HU
 // A license link by what it is: a model card (numbered when the model has several), a file of the
 // repository by its name (LICENSE-MIT, GEMMA_TERMS_OF_USE.md…), so the terms of one model can be told
 // apart, or the license's own page by the license's name (numbered when it has several).
-export const licenseLabel = (t: Translate, model: Pick<ModelCatalogRow, "license" | "licenses">, url: string) => {
+// The characters of a VOICEVOX voice pack's row (`voices`, ADR-019): their names and terms pages.
+export const voicesOf = (entry: { voices?: unknown }): { name: string; terms?: string }[] => (Array.isArray(entry.voices) ? entry.voices : [])
+    .filter((voice): voice is { name: string; terms?: unknown } => typeof voice === "object" && voice !== null && typeof voice.name === "string")
+    .map(voice => ({ name: voice.name, terms: typeof voice.terms === "string" ? voice.terms : undefined }));
+// A VOICEVOX voice pack's other links are its characters' own terms, named by the characters.
+export const licenseLabel = (t: Translate, model: Pick<ModelCatalogRow, "license" | "licenses" | "voices">, url: string) => {
     const cards = model.licenses.filter((link, index) => isCard(link, index));
     if (isCard(url, model.licenses.indexOf(url))) return cards.length > 1 ? `${t("model_downloads.model_card")} (${cards.indexOf(url) + 1})` : t("model_downloads.model_card");
+    const names = voicesOf(model).filter(voice => voice.terms === url).map(voice => voice.name);
+    if (names.length) return t("model_catalog.voicevox_terms", { names: names.join(", ") });
     if (url.startsWith(HUB)) return url.split("/").pop() || url;
     const pages = model.licenses.filter((link, index) => !isCard(link, index) && !link.startsWith(HUB));
     return pages.length > 1 ? `${model.license} (${pages.indexOf(url) + 1})` : model.license;
@@ -265,7 +272,8 @@ export const modelReview = ({ t, dialog, onClose, selected, companion, withFiles
             {warning}
             <p>{t(`model_downloads.notice_${selected.notice}`)}</p>
             {requirements}
-            <p>{t("model_downloads.connection_notice")}</p>
+            {/* Hugging Face, or GitHub's releases for a VOICEVOX voice pack (ADR-019). */}
+            <p>{t(selected.target === "voicevox" ? "model_downloads.connection_notice_voicevox" : "model_downloads.connection_notice")}</p>
             {/* The rest is in the breakdown (#1266): who provides it, its pages, where it goes,
                 and each file's exact size. */}
             <Fold size="link" summary={t("model_downloads.breakdown")}>

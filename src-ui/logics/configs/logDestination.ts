@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LogDirectoryState } from "./config_page_setter/settingTypes.ts";
 
 // Error codes returned by /get/data/path_logs and /set/data/path_logs (docs/spec/ipc-protocol.md),
-// plus the shell folder picker failure.
+// plus the shell folder picker failure. Their words are the "log_directory" context's
+// (errors/errorText.ts), which says any other code as an invalid path.
 export const LOG_DIRECTORY_ERROR_CODES = [
     "log_directory_invalid",
     "log_directory_not_absolute",
@@ -13,8 +14,6 @@ export const LOG_DIRECTORY_ERROR_CODES = [
 ] as const;
 
 export type LogDirectoryErrorCode = (typeof LOG_DIRECTORY_ERROR_CODES)[number];
-
-const KNOWN_ERROR_CODES = new Set<string>(LOG_DIRECTORY_ERROR_CODES);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,13 +39,6 @@ export const normalizeLogDirectoryState = (value: unknown): LogDirectoryState | 
     if (!isRecord(value) || typeof value.path !== "string") return null;
     if (value.error_code !== null && typeof value.error_code !== "string") return null;
     return { path: value.path, error_code: value.error_code };
-};
-
-export const logDirectoryErrorKey = (code: string): string => {
-    const normalized: LogDirectoryErrorCode = KNOWN_ERROR_CODES.has(code)
-        ? (code as LogDirectoryErrorCode)
-        : "log_directory_invalid";
-    return `config_page.others.auto_export_message_logs.errors.${normalized}`;
 };
 
 export type PickFolderResult =
