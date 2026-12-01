@@ -450,6 +450,10 @@ test("the panel's top has Stop speech and Mute, which the main window presses as
     assert.deepEqual([first.stop.props.tone, first.stop.props["aria-disabled"], [first.stop.props.children].flat()[0]], ["danger", true, "voice_ui.topbar_stop"]);
     assert.deepEqual([first.mute.props.tone, first.mute.props.pressed, first.mute.props["aria-pressed"], first.mute.props["aria-label"], first.mute.props.disabled],
         ["warning", false, undefined, "voice_ui.mute_row", false]);
+    // Half the panel has no room for Mute's name on one line: it shows the short words, and its
+    // accessible name stays the name (decided on 2026-12-01 in PR #1600).
+    assert.ok(nodesIn(first.mute).some(node => node.props?.children === "voice_ui.mute_short"), "shows the short words");
+    assert.ok(!nodesIn(first.mute).some(node => node.props?.children === "voice_ui.mute_row"), "not the name, which would wrap");
     first.stop.props.onClick();
     first.mute.props.onClick();
     await flush();

@@ -192,8 +192,10 @@ fn default_talk_ai_stop_label() -> String {
 fn default_stop_speech_label() -> String {
     "Stop speech".into()
 }
+// Mute's one name, as the top bar's accessible name and the voice route row have it (decided on
+// 2026-12-01 in PR #1600).
 fn default_mute_label() -> String {
-    "Mute".into()
+    "Mute ASTAROT's audio output".into()
 }
 
 /// How a press of Stop speech is answered, as the top bar's stop says it (stopVoice.ts).
@@ -2216,7 +2218,7 @@ mod tests {
             "tts": { "on": false }, "rvc": { "on": false }, "menu": { "start": "s", "stop": "s", "panel": "p", "main": "m", "quit": "q" },
         })).unwrap();
         assert_eq!(report.voice, Voice::default());
-        assert_eq!((report.menu.stop_speech.as_str(), report.menu.mute.as_str()), ("Stop speech", "Mute"), "an earlier main window sends no such words");
+        assert_eq!((report.menu.stop_speech.as_str(), report.menu.mute.as_str()), ("Stop speech", "Mute ASTAROT's audio output"), "an earlier main window sends no such words");
         assert!(!report.voice.can_stop());
         assert_eq!(report.voice.mute_action(), "mute");
         report.voice = serde_json::from_value(serde_json::json!({ "stop_offered": true, "stop_phase": "stopping", "mute_known": true,

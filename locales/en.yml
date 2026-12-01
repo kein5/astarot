@@ -112,9 +112,9 @@ voice:
     managed_lead: "Select ASTAROT Managed Virtual Microphone in VRChat, then press \"Unmute\"."
     managed_details: "Saving automatically prepares the virtual microphone on Linux with PipeWire and systemd. It stays available when ASTAROT closes."
     # Talk AI's answer played into the virtual microphone goes quiet with Mute too (PR #1497 ★5, #1499).
-    mute_scope_managed: "Mute applies to TTS and VC sent through this managed microphone, and to Talk AI's answer played into it. Mic input keeps recognizing speech."
-    mute_scope_external: "Mute applies to ASTAROT text-to-speech and to Talk AI's answer played into the virtual microphone. Mic input keeps recognizing speech."
-    mute_scope_device: "Mute applies to TTS, to Talk AI's answer played into the virtual microphone and to the voice sent to the selected output device. Mic input keeps recognizing speech."
+    mute_scope_managed: "Mutes TTS and VC sent through this managed microphone, and Talk AI's answer played into it. Mic input keeps recognizing speech."
+    mute_scope_external: "Mutes ASTAROT text-to-speech and Talk AI's answer played into the virtual microphone. Mic input keeps recognizing speech."
+    mute_scope_device: "Mutes TTS, Talk AI's answer played into the virtual microphone and the voice sent to the selected output device. Mic input keeps recognizing speech."
     mute: "Mute now"
     resume: "Unmute"
     gate_pending: "Waiting for mute state confirmation…"
@@ -1394,7 +1394,7 @@ config_page:
         stop_voice:
             label: "Stop speech"
         toggle_voice_mute:
-            label: "Mute or unmute"
+            label: "Mute or unmute ASTAROT's audio output"
         toggle_voice_switch:
             label: "Toggle {{name}}"
         talk_ai_stop:
@@ -2151,8 +2151,12 @@ voice_ui:
     start_waiting_route: "Checking the voice route"
     start_input_unavailable: "The input list is unavailable; refresh it"
     start_running: "Forwarding"
-    mute_row: "Mute"
-    mute_row_description: "{{scope}} The same as Mute at the top of the window."
+    # Mute's one name (decided on 2026-12-01 in PR #1600): it says what stops. Recognition, translation and
+    # text delivery go on. The short words are for a top bar without room for the name, whose
+    # accessible name stays the name (StopActions.tsx).
+    mute_row: "Mute ASTAROT's audio output"
+    mute_short: "Mute"
+    mute_row_description: "{{scope}} The same as \"Mute ASTAROT's audio output\" at the top of the window."
     monitor_heading: "Monitor"
     generation_heading: "Generation"
     topbar_stop: "Stop speech"
@@ -3292,7 +3296,7 @@ virtual_mic:
         not_heard: "The test sound did not reach \"{{recording}}\"."
         hint_volume: "In the Windows sound settings, check that \"{{playback}}\" and \"{{recording}}\" are not muted or at volume 0."
         hint_restart: "If you just installed the cable, restart Windows and try again."
-        stopped: "The test was stopped by Stop or Mute."
+        stopped: "The test was stopped by \"Stop speech\" or \"Mute ASTAROT's audio output\"."
         error:
             virtual_mic_voice_muted: "The voice is muted, so no test sound is played. Unmute on the main screen and try again."
             virtual_mic_recording_unavailable: "\"{{recording}}\" could not be opened. In Windows Settings → Privacy & security → Microphone, check that desktop apps may use the microphone."

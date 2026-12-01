@@ -102,7 +102,9 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
 // main window's own presses. Stop speech is offered while there is speech to stop, and says what a
 // press is doing; otherwise it stays in place, aria-disabled, and says when it can be pressed. Mute
 // shows the route's mute as the core reports it, pressed and with "Muted" while muted; pressed
-// again it asks to unmute, which waits for the route to be ready.
+// again it asks to unmute, which waits for the route to be ready. Half the panel's width has no
+// room for Mute's name on one line, so it shows the short words, as a narrow top bar does, and its
+// accessible name stays the name.
 const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean; ask: (action: VoiceAction) => unknown }) => {
     const { t } = useI18n();
     const idleId = useId();
@@ -110,6 +112,7 @@ const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean
     const stop = voice.stop_phase === "stopping" ? t("voice_ui.topbar_stopping")
         : voice.stop_phase === "stopped" ? t("voice_ui.topbar_stopped") : t("voice_ui.topbar_stop");
     const mute = t("voice_ui.mute_row");
+    const muteShort = t("voice_ui.mute_short");
     return (
         <div className={styles.voice} role="group" aria-label={t("voice_ui.stop_actions")} data-companion-voice>
             <Button tone="danger" size="compact" className={styles.voiceButton} aria-disabled={!canStop || undefined}
@@ -122,7 +125,7 @@ const VoiceActions = ({ voice, ready, ask }: { voice: VoiceState; ready: boolean
             <Toggle tone="warning" size="compact" className={styles.voiceButton} pressed={voice.muted}
                 aria-pressed={voice.mute_known ? voice.muted : undefined} aria-label={mute}
                 disabled={!ready || (voice.muted && voice.resume_blocked)} onClick={() => ask(voice.muted ? "unmute" : "mute")}>
-                <span aria-hidden="true">{mute}</span>
+                <span aria-hidden="true">{muteShort}</span>
                 {voice.muted && <span className={styles.mutedBadge} aria-hidden="true">{t("voice_ui.topbar_muted")}</span>}
             </Toggle>
         </div>
