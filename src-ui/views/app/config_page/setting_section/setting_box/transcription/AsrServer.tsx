@@ -31,7 +31,7 @@ export const AsrServer = () => {
         write => send("/set/data/realtime_asr_settings", value, write), setProblem);
     const form = useSettingsDraft(settings, error, updateError, { write });
     const { draft, change: setDraft, saving } = form;
-    useEffect(() => { send("/get/data/realtime_asr_settings"); }, [send]);
+    useEffect(() => { void send("/get/data/realtime_asr_settings"); }, [send]);
     if (!draft) return null;
     const bundled = draft.server === "bundled";
     const serverName = (value: string) => t(`speech_servers.${value}`);
