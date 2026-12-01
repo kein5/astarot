@@ -201,6 +201,13 @@ pub fn toggled(value: Option<&OscArg>) -> Option<bool> {
     }
 }
 
+/// A destination by its address and port. One address written two ways (`::1` and
+/// `0:0:0:0:0:0:0:1`) is one destination, so setting it again keeps what was sent there.
+fn destination_of(ip: String, port: Value) -> (String, Value) {
+    let ip = ip.parse::<std::net::IpAddr>().map_or(ip, |address| address.to_string());
+    (ip, port)
+}
+
 /// What the link keeps between looks.
 #[derive(Default)]
 struct LinkState {
@@ -273,7 +280,7 @@ impl Core {
 
     /// The OSC destination messages go to, as the settings name it.
     fn avatar_destination(&self) -> (String, Value) {
-        (self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT))
+        destination_of(self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT))
     }
 
     /// One look: what the avatar should have now, sent where it changed. What to send is decided
@@ -313,9 +320,10 @@ impl Core {
         let delivered: Vec<(String, OscArg)> =
             sends.into_iter().filter(|(name, value)| adapters.send_avatar_parameter(name, value.clone())).collect();
         let mut state = self.avatar.state();
-        // The avatar or the destination changed while sending: the next look sends everything.
-        // A send that failed is not recorded, so the next look tries it again.
-        if state.avatars != avatars || self.avatar_destination() != destination {
+        // The avatar changed while sending: the next look sends everything to the new one. A new
+        // destination is seen by the next look, which sends everything there. A send that failed
+        // is not recorded, so the next look tries it again.
+        if state.avatars != avatars {
             return;
         }
         for (name, value) in delivered {
@@ -402,6 +410,16 @@ mod tests {
 
     fn with(value: Value) -> LinkSettings {
         LinkSettings::read(&value, &json!({ "avatar_parameters": true }))
+    }
+
+    #[test]
+    fn one_address_written_two_ways_is_one_destination() {
+        let port = json!(9000);
+        assert_eq!(destination_of("::1".into(), port.clone()), destination_of("0:0:0:0:0:0:0:1".into(), port.clone()));
+        assert_eq!(destination_of("127.0.0.1".into(), port.clone()).0, "127.0.0.1");
+        assert_ne!(destination_of("127.0.0.1".into(), port.clone()), destination_of("127.0.0.2".into(), port.clone()));
+        assert_ne!(destination_of("::1".into(), port.clone()), destination_of("::1".into(), json!(9001)));
+        assert_eq!(destination_of("fe80::1%eth0".into(), port).0, "fe80::1%eth0", "a scope is kept as it was written");
     }
 
     #[test]
