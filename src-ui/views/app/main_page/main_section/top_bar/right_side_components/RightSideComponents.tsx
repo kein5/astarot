@@ -25,8 +25,7 @@ import { useMainFunction } from "@logics_main";
 import { useIoFlow } from "../../../../../../logics/flow/useIoFlow";
 import { OpenQuickSettingButton } from "./_buttons/OpenQuickSettingButton";
 import { VrchatPresence } from "../../../../others/vrchat_presence/VrchatPresence";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "../../../../../kit/index.ts";
+import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from "astarot-segal";
 
 import { generateLocalizedDocumentUrl } from "@ui_configs";
 

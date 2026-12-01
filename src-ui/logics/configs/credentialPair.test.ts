@@ -67,7 +67,7 @@ async function setup(context: TestContext, base: string, provider: string, secti
         [`current${base}AuthKey`]: { state: "ok", data: "FAKE-KEY-A" },
     };
     // The pair saves by itself (#1111): the tests read its form's state where the save bar read it.
-    let form: { value: SettingsDraft<unknown>; saved: unknown; canSave: unknown } | undefined;
+    let form: { value: SettingsDraft<object>; saved: unknown; canSave: unknown } | undefined;
     const drafts = { ...draft, useSettingsDraft: (...args: Parameters<typeof draft.useSettingsDraft>) => {
         const value = draft.useSettingsDraft(...args);
         form = { value, saved: args[0], canSave: args[3]?.canSave };
@@ -324,7 +324,7 @@ for (const [base, provider, section] of providers) {
             result: { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" } });
         // The settings' atoms, which the registry keeps by name.
         const atomAt = (name: string) => {
-            const target = s.stores.dynamicStoreRegistry[name];
+            const target = s.stores.dynamicStoreAtoms[name];
             assert.ok(target, name);
             return target;
         };

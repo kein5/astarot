@@ -3,7 +3,7 @@ import { createLanguageNames } from "../../../../../logics/common/languageNames.
 import * as styles from "./LanguageReadout.css.ts";
 import ArrowDownSvg from "@images/narrow_arrow_down.svg?react";
 import { useIsMainPageCompactMode, useLanguageSettings } from "@logics_main";
-import { Tooltip } from "../../../../common_components/tooltip/Tooltip";
+import { Tooltip } from "astarot-segal";
 
 // The icon rail hides the language controls. This keeps the selected pair in
 // sight (your language, then the first language of the other side and how many

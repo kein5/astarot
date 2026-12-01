@@ -123,7 +123,7 @@ Pages fall into four types, and each type puts the same things at its start and 
 
 - They live in `site/theme/ui/`. As in shadcn/ui, one component is written in one `.tsx` file, and its parts are exported by name (`Card`, `CardHeader`, `CardTitle` and so on). shadcn/ui's React code is copied over, translated by the rules in DESIGN.md.
 - The root element of each part carries a `data-slot` with the same name as in shadcn/ui (`card`, `card-header` and so on).
-- Visual variants come in through the `variant` and `size` props. How the styles are written (CSS Modules, or vanilla-extract's `recipe()` as in the app) and whether the site shares components with the app's `src-ui/views/kit/` are decided in stage 4 (section 7 of ADR-016). Either way, colors, radii, spacing, text sizes and motion use only the tokens of section 3, and a check confirms that no component file holds a color value written directly.
+- Visual variants come in through the `variant` and `size` props. How the styles are written (CSS Modules, or vanilla-extract's `recipe()` as in the app) and whether the site shares components with the app's kit (Segal, `packages/segal/`; `src-ui/views/kit/` when this was written) are decided in stage 4 (section 7 of ADR-016). Either way, colors, radii, spacing, text sizes and motion use only the tokens of section 3, and a check confirms that no component file holds a color value written directly.
 - Keyboard handling (menus, tabs, tooltips, dialogs) is gathered into our own hooks. The starting point is `OsTabs`, `Term` and the menu handling that stage 2 carried over to React. Native elements (`<button>`, `<dialog>`, `<details>`) come first. No headless component library is added (S-09).
 - The components' strings are gathered in `theme/i18n/ja.ts` and `theme/i18n/en.ts`, and a check confirms that the Japanese and English keys and interpolation variables match (P-12).
 - CSS features that are Baseline Widely available are used as they are; newer ones are used only with `@supports` and a fallback. The UI rules of AGENTS.md apply to the site as well. The site opens in the reader's browser, so it is built on the assumption that it can be read in Chrome, Edge, Firefox and Safari.
@@ -477,7 +477,7 @@ On 2026-11-19, all of the following went to option A, the one this document reco
 
 - 置き場は`site/theme/ui/`です。shadcn/uiと同じく、1つの部品を1つの`.tsx`に書き、パーツを名前付きでexportします（`Card`、`CardHeader`、`CardTitle`など）。shadcn/uiのReactのコードを、DESIGN.mdの読み替えの規則で写します。
 - 各パーツの根の要素に、shadcn/uiと同じ名前の`data-slot`を付けます（`card`、`card-header`など）。
-- 見た目の種類は`variant`と`size`のpropsで受けます。スタイルの書き方（CSS Modulesか、アプリと同じvanilla-extractの`recipe()`か）と、アプリの`src-ui/views/kit/`の部品をサイトと共有するかは、段4で決めます（ADR-016の7）。どちらでも、色、角丸、余白、文字の大きさ、動きには3章のトークンだけを使い、部品のファイルに色の値を直接書いていないことを検査します。
+- 見た目の種類は`variant`と`size`のpropsで受けます。スタイルの書き方（CSS Modulesか、アプリと同じvanilla-extractの`recipe()`か）と、アプリのキット（Segal、`packages/segal/`。書いた時点では`src-ui/views/kit/`）の部品をサイトと共有するかは、段4で決めます（ADR-016の7）。どちらでも、色、角丸、余白、文字の大きさ、動きには3章のトークンだけを使い、部品のファイルに色の値を直接書いていないことを検査します。
 - キーボードの操作（メニュー、タブ、吹き出し、ダイアログ）は自前のhookにまとめます。段2でReactに写した`OsTabs`、`Term`とメニューの操作を出発点にします。先にネイティブの要素（`<button>`、`<dialog>`、`<details>`）を使います。ヘッドレスの部品のライブラリは入れません（S-09）。
 - 部品の文言は`theme/i18n/ja.ts`と`theme/i18n/en.ts`に集め、日英のキーと補間の変数がそろっていることを検査します（P-12）。
 - CSSの機能は、Baseline Widely availableのものをそのまま使い、それより新しいものは`@supports`と代わりの表示を付けたときだけ使います。AGENTS.mdのUIの決まりをサイトにも当てはめます。サイトは読み手のブラウザで開くので、Chrome、Edge、Firefox、Safariで読めることを前提にします。

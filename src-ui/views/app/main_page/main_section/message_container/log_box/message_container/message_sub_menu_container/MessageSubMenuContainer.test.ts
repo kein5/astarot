@@ -14,7 +14,7 @@ const setup = async (context: TestContext) => {
         return timerId;
     }, clearTimeout: (id: number) => timers.delete(id) });
     const { MessageSubMenuContainer } = await loadModule<typeof import("./MessageSubMenuContainer.tsx")>(new URL("./MessageSubMenuContainer.tsx", import.meta.url), runtime, {
-        "@common_components": { Tooltip: () => null },
+        "astarot-segal": { Tooltip: () => null },
     });
     const props = { is_shown: true, resendFunction: () => sent.push("resend"), editFunction: () => edited.push("edit"),
         setIsHovered: (value: boolean) => hovered.push(value) };
@@ -208,7 +208,7 @@ test("the resend button's tooltip, above it, says that holding it sends the mess
     stubGlobals(context, { window: eventTarget() });
     const t = (key: string) => textAt(english, key);
     const { MessageSubMenuContainer } = await loadModule<typeof import("./MessageSubMenuContainer.tsx")>(new URL("./MessageSubMenuContainer.tsx", import.meta.url), runtime, {
-        "@common_components": { Tooltip }, "@useI18n": { useI18n: () => ({ t }) },
+        "astarot-segal": { Tooltip }, "@useI18n": { useI18n: () => ({ t }) },
     });
     const tree = runtime.render(MessageSubMenuContainer, { is_shown: true, resendFunction: () => {}, editFunction: () => {}, setIsHovered: () => {} });
     const tooltip = find(tree, node => node.type === Tooltip);

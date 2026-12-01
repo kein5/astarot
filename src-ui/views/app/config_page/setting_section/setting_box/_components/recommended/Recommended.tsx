@@ -1,7 +1,7 @@
 import { useI18n } from "@useI18n";
 import { createLanguageNames } from "../../../../../../../logics/common/languageNames";
 import type { RecommendationReason } from "../../../../../../../logics/voice/recommendedModels";
-import { Badge } from "../../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 import { Hint } from "../hint/Hint";
 import * as styles from "./Recommended.css.ts";
 

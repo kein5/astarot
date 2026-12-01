@@ -2101,6 +2101,56 @@ fn assert_realtime_mic_original(translation_on: bool, chat_mode: &str) {
     run.ui.stop();
 }
 
+/// A process that waits about 10 seconds, started the way the app starts its helpers. A child
+/// process on Windows takes every handle of ours that can be inherited.
+fn waiting_child() -> std::process::Child {
+    let mut command = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "11", "127.0.0.1"]);
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("10");
+        sleep
+    };
+    use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
+// #1663: a speech the fake server cuts off as a crashed server does ends its connection, although
+// a child process started while the speech was being sent still runs. The tests here start child
+// processes (the RVC worker's stand-in, `fake-speech-core`) while the fake servers answer, and on
+// Windows a child takes every handle that can be inherited. The server used to read each request
+// through a second handle made by `try_clone`, and such a copy can be inherited
+// (rust-lang/rust#70719): the connection would then stay open in the child after the server had
+// dropped it, and the client would wait for its read timeout.
+#[test]
+fn a_child_process_started_during_speech_does_not_keep_a_cut_connection_open() {
+    use std::io::{ErrorKind, Read, Write};
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    let address = server.url.trim_start_matches("http://").to_owned();
+    let mut client = std::net::TcpStream::connect(&address).unwrap();
+    let body = br#"{"input":"cut"}"#;
+    write!(client, "POST /v1/audio/speech HTTP/1.1\r\nHost: {address}\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
+    client.write_all(body).unwrap();
+    // The head has come: the server is sending the speech.
+    let mut head = [0u8; 512];
+    assert!(client.read(&mut head).unwrap() > 0);
+    let mut child = waiting_child();
+    server.kill();
+    let cut = std::time::Instant::now();
+    client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // The rest until the connection ends: a close, or a reset, both end it.
+    let end = client.read_to_end(&mut Vec::new()).map(|_| ()).map_err(|error| error.kind());
+    let waited = cut.elapsed();
+    let child_running = child.try_wait().unwrap().is_none();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(!matches!(end, Err(ErrorKind::WouldBlock | ErrorKind::TimedOut)), "the connection did not end after {waited:?}");
+    assert!(child_running, "the child exited before the connection ended, so nothing was checked");
+}
+
 #[cfg(windows)]
 #[test]
 fn realtime_recognition_refuses_the_cable_the_voice_plays_into() {

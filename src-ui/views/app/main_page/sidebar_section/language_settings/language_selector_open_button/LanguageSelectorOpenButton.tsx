@@ -5,8 +5,7 @@ import { createLanguageNames } from "../../../../../../logics/common/languageNam
 import clsx from "clsx";
 import * as styles from "./LanguageSelectorOpenButton.css.ts";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Button } from "../../../../../kit/index.ts";
+import { Button, Tooltip } from "astarot-segal";
 import { useStore_IsOpenedLanguageSelector } from "@store";
 import {
     useIsMainPageCompactMode,

@@ -4,7 +4,7 @@ import { useI18n } from "@useI18n";
 import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
 import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import * as styles from "./VocabularyFiles.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { MAX_IMPORT_BYTES, importVocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { ImportResult, Vocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 

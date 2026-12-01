@@ -7,7 +7,7 @@ import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
 import * as hexagram from "../../logics/companion/hexagram.ts";
-import * as motion from "../kit/motion.ts";
+import * as motion from "../../../packages/segal/src/motion.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge, HandleLayout } from "../../logics/companion/bridge.ts";
 
@@ -66,7 +66,7 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
         "../../logics/companion/bridge.ts": { companionBridge: bridge },
         "../../logics/companion/status.ts": status,
         "../../logics/companion/hexagram.ts": hexagram,
-        "../kit/motion.ts": motion,
+        "astarot-segal": motion,
     });
     const render = () => runtime.render(CompanionHandle, { bridge });
     render(); await flush(); render();

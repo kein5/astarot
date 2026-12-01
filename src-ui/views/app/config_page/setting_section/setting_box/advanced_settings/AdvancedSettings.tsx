@@ -10,7 +10,7 @@ import { Description } from "../_components/description/Description";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { TelemetryContents } from "../_components/telemetry/TelemetryContents";
 import { GpuCheck } from "./GpuCheck.tsx";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import { parsePortInput, PORT_INPUT_LIMITS } from "../../../../../../logics/configs/networkPortInput";
 import { rvcBlockChoiceId, rvcBlockChoices } from "../../../../../../logics/configs/rvcBlockChoices";
 import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
@@ -24,7 +24,6 @@ import { saveFailureText } from "../../../../../../logics/configs/saveMachine.ts
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
-import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
 import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 
@@ -539,7 +538,7 @@ const WebsocketTlsContainer = () => {
     }), [currentWebsocketTls.data]);
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
     // The refusal of this save is said under the pair, not as a notice too (#1328).
-    const write = (value: DraftWriteValue<TlsPaths>) => setWebsocketTls(value, INLINE);
+    const write = (value: TlsPaths) => setWebsocketTls(value, INLINE);
     // Saves by itself as a pair (#1111, decided 3): when focus leaves the pair (both fields and
     // their pickers, #1231), or on Enter, once both paths are given or both are empty. The core
     // takes the two only together.

@@ -4,7 +4,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 
-import { dynamicStoreRegistry } from "@store";
+import { dynamicStoreAtoms } from "@store";
 import type { AtomState } from "@store";
 import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useSettingsOpen } from "@logics_common";
@@ -191,7 +191,7 @@ const VrStateReceiver = () => {
             if (!active || !isRecord(payload)) return;
             for (const [name, encoded] of Object.entries(payload)) {
                 // A name with no atom here is passed over, as before.
-                const atom = dynamicStoreRegistry[`Atom_${name}`];
+                const atom = dynamicStoreAtoms[`Atom_${name}`];
                 if (!isMirroredAtom(atom)) continue;
                 let value: AtomState<unknown>;
                 if (isLogUpdate(encoded)) {
