@@ -1,6 +1,6 @@
 """Every program the app starts gets the host's environment back under the AppImage (#924, item 22).
 
-`packaging/appimage/AppRun` points `LD_LIBRARY_PATH`, `PATH` and the GTK and WebKit variables at the
+`tools/appimage/AppRun` points `LD_LIBRARY_PATH`, `PATH` and the GTK and WebKit variables at the
 AppImage's own libraries for the GUI, and keeps the host's values beside them. A program the app
 starts (speech.cpp, the RVC worker, the audio helpers, the clipboard tools, `xdg-open`) is not part
 of the GUI: started with the GUI's values, it may load the AppImage's libraries first and fail. The

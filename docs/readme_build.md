@@ -66,7 +66,7 @@ From 0.7.0 the package names start with `ASTAROT` (section 2.10 of ADR-014). Whe
 | `_internal/build/speechcpp-cpu/` (Linux) | The executables of the CPU build of speech.cpp, `bundle.json` and the license texts. It runs when "CPU" is chosen in the settings, and when "Automatic" cannot use a GPU |
 | `_internal/build/astarot-rvc-worker.exe` | The voice conversion worker (no `.exe` on Linux) |
 | `_internal/build/astarot-voice-gate` and others (Linux) | Helper programs for the audio routes: `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (`tools/build_voice_gate.py`; up to 0.5.x they had `vrct-*` names, and there were also `vrct-vc-worker` and `vrct-asr-capture`) |
-| `_internal/build/sudachi/` | The reading dictionary SudachiDict full (`system.dic`) and its license texts (`LEGAL`, `LICENSE-2.0.txt`). `bat\build.bat` and `tools/build_linux.py` download it with `tools/sudachi_dictionary.py` (#924) |
+| `_internal/build/sudachi/` | The reading dictionary SudachiDict full (`system.dic`) and its license texts (`LEGAL`, `LICENSE-2.0.txt`). `tools\build.bat` and `tools/build_linux.py` download it with `tools/sudachi_dictionary.py` (#924) |
 | `_internal/config/pipewire/` (Linux) | The PipeWire settings (`config/pipewire` in the repository) |
 | `_internal/licenses/` | The repository's `LICENSE` and `NOTICE.md`, the license texts of the Rust crates and the NScurl license text (Windows) |
 
@@ -156,8 +156,6 @@ Before publishing, the packages are checked and the licenses are audited. Keep c
 
 `npm run clean` deletes `build/`, `dist/`, `src-tauri/bin/` and `target/` (and `src-tauri/target/`, which builds before the Cargo workspace used). If `build/` holds test artifacts you want to keep, move them elsewhere first. `npm run clean-soft` keeps only `target/`.
 
-`npm run task-kill` forcibly ends `vrct-vox-sidecar.exe` left over from development up to 0.4. Do not run it in the middle of saving or converting.
-
 If Tauri fails, check the Rust and C++ tools and whether `src-tauri/bin/_internal` exists. If only the screens fail, check the output of `npm run vite-build`. Without `src-tauri/bin/_internal`, both `cargo check` and `tauri dev` stop. `python tools/dev.py setup --scope resources` prepares it.
 
 For where settings are stored and the app ID, see [names and identifiers](voice-stack/project-rename.md). Keep the original [LICENSE](../LICENSE) and [NOTICE](../NOTICE.md), and check the terms of each bundled library and model.
@@ -236,7 +234,7 @@ Windowsの配布物は1つです。0.5まではCUDA版（`VRCT-VOX_cuda.zip`）�
 | `_internal/build/speechcpp-cpu/`（Linux） | speech.cppのCPU版の実行ファイル、`bundle.json`、ライセンス文。設定で「CPU」を選んだときと、「自動」でGPUを使えないときに動く |
 | `_internal/build/astarot-rvc-worker.exe` | 声質変換のworker（Linuxでは`.exe`なし） |
 | `_internal/build/astarot-voice-gate`ほか（Linux） | 音声経路の補助プログラム。`astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`（`tools/build_voice_gate.py`。0.5.xまでは`vrct-*`の名前で、`vrct-vc-worker`と`vrct-asr-capture`もあった） |
-| `_internal/build/sudachi/` | 読みの辞書SudachiDict full（`system.dic`）と、そのライセンス文（`LEGAL`、`LICENSE-2.0.txt`）。`bat\build.bat`と`tools/build_linux.py`が`tools/sudachi_dictionary.py`で取得する（#924） |
+| `_internal/build/sudachi/` | 読みの辞書SudachiDict full（`system.dic`）と、そのライセンス文（`LEGAL`、`LICENSE-2.0.txt`）。`tools\build.bat`と`tools/build_linux.py`が`tools/sudachi_dictionary.py`で取得する（#924） |
 | `_internal/config/pipewire/`（Linux） | PipeWireの設定（リポジトリの`config/pipewire`） |
 | `_internal/licenses/` | リポジトリの`LICENSE`と`NOTICE.md`、Rustのクレートのライセンス文、NScurlのライセンス文（Windows） |
 
@@ -325,8 +323,6 @@ Windowsの更新は、インストール先の`.upd`内で取得済みパッケ�
 ## ビルド出力の削除と診断
 
 `npm run clean`は`build/`、`dist/`、`src-tauri/bin/`、`target/`（と、Cargoのワークスペースより前のビルドが使っていた`src-tauri/target/`）を削除します。保持したい試験成果物が`build/`にある場合は、先に退避してください。`npm run clean-soft`では`target/`だけを残します。
-
-`npm run task-kill`は、0.4までの開発で残った`vrct-vox-sidecar.exe`を強制終了します。保存や変換の途中で実行しないでください。
 
 Tauriの失敗はRust・C++ツールと`src-tauri/bin/_internal`の有無、画面だけの失敗は`npm run vite-build`の出力を確認します。`src-tauri/bin/_internal`がないと、`cargo check`も`tauri dev`も止まります。`python tools/dev.py setup --scope resources`で用意できます。
 

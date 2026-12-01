@@ -42,7 +42,7 @@ runs:
       shell: pwsh
       run: npm ci --ignore-scripts
 
-    # tqdm for utils/zip.py, as uv.lock pins it (pyproject.toml's windows-package group): wheels
+    # tqdm for tools/zip.py, as uv.lock pins it (pyproject.toml's windows-package group): wheels
     # only, each checked against its hash.
     - name: Install packaging helper
       shell: pwsh
