@@ -20,7 +20,7 @@ test("closed log region is inert and unpainted while the receiver keeps its data
         } },
         jotai: { getDefaultStore: () => ({ set: (atom: unknown, value: unknown) => atoms.set(atom,
             typeof value === "function" ? value(atoms.get(atom)) : value) }) },
-        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs" },
+        "@store": { dynamicStoreAtoms: { Atom_MessageLogs: "logs" },
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: false } }) },
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: false } }), useSettingsOpen: () => ({ settingsOpen: false }) },
         "../app/_app_controllers": { UiLanguageController: () => null, FontFamilyController: () => null, ThemeController: () => null },

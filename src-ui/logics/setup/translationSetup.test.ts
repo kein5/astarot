@@ -18,14 +18,14 @@ test("the entry is the catalog's model of the selected translation model", () =>
 // the built-in default, and selects it once it is on the PC when another one is selected.
 test("the setup offers the default model, and switches to it when another one is selected", () => {
     assert.equal(DEFAULT_TRANSLATION_WEIGHT, "m2m100_418M-ct2-int8");
-    assert.deepEqual(translationOffer(catalog, "m2m100_418M-ct2-int8", []), { weight: "m2m100_418M-ct2-int8", name: M2M.name, entry: M2M, switches: false, restrictions: [] });
+    assert.deepEqual(translationOffer(catalog, "m2m100_418M-ct2-int8", []), { weight: "m2m100_418M-ct2-int8", name: M2M.name, license: "", entry: M2M, switches: false, restrictions: [] });
     // Another model selected (one the catalog does not have, or one with a restricted license).
     for (const selected of ["m2m100_1.2B-ct2-int8", "nllb-200-distilled-600M-ct2-int8"]) {
-        assert.deepEqual(translationOffer(catalog, selected, []), { weight: "m2m100_418M-ct2-int8", name: M2M.name, entry: M2M, switches: true, restrictions: [] });
+        assert.deepEqual(translationOffer(catalog, selected, []), { weight: "m2m100_418M-ct2-int8", name: M2M.name, license: "", entry: M2M, switches: true, restrictions: [] });
     }
     // The default is on the PC already: nothing to download, only the choice changes.
     assert.deepEqual(translationOffer(catalog, "m2m100_1.2B-ct2-int8", ["m2m100_418M-ct2-int8"]),
-        { weight: "m2m100_418M-ct2-int8", name: "M2M100 418M · int8", entry: null, switches: true, restrictions: [] });
+        { weight: "m2m100_418M-ct2-int8", name: "M2M100 418M · int8", license: "", entry: null, switches: true, restrictions: [] });
     assert.equal(translationOffer(catalog, "m2m100_418M-ct2-int8", ["m2m100_418M-ct2-int8"]), null, "selected and on the PC: nothing to do");
     // No default in the catalog, or the catalog not known yet: nothing offered here.
     assert.equal(translationOffer({ catalog_version: "v1", models: [] }, "m2m100_1.2B-ct2-int8", []), null);
@@ -71,15 +71,16 @@ test("a download this run started that failed or was cancelled stops it; an olde
 // #955: the model chosen in the setup, the default one unless another is chosen. A restricted
 // license comes with the offer, to be acknowledged on its own before anything starts.
 test("the setup prepares the model chosen in it, with what its license restricts", () => {
-    const NLLB = { id: "nllb-200-distilled-600m-onnx-int8", target: "translation", name: "NLLB-200 distilled 600M · int8", total_bytes: 600, restrictions: ["non_commercial"] };
+    const NLLB = { id: "nllb-200-distilled-600m-onnx-int8", target: "translation", name: "NLLB-200 distilled 600M · int8", total_bytes: 600,
+        license: "CC-BY-NC-4.0", restrictions: ["non_commercial"] };
     assert.equal(weightOfEntry("m2m100-418m-onnx-int8"), "m2m100_418M-ct2-int8");
     assert.equal(weightOfEntry(NLLB.id), "nllb-200-distilled-600M-ct2-int8");
     assert.equal(weightOfEntry("user:mine"), null);
     assert.deepEqual(translationOffer(catalog, "m2m100_418M-ct2-int8", [], NLLB),
-        { weight: "nllb-200-distilled-600M-ct2-int8", name: NLLB.name, entry: NLLB, switches: true, restrictions: ["non_commercial"] });
-    // Already on the PC: only the choice changes, and the license is still acknowledged.
+        { weight: "nllb-200-distilled-600M-ct2-int8", name: NLLB.name, license: "CC-BY-NC-4.0", entry: NLLB, switches: true, restrictions: ["non_commercial"] });
+    // Already on the PC: only the choice changes, and the license is still acknowledged, by its name (#1648).
     assert.deepEqual(translationOffer(catalog, "m2m100_418M-ct2-int8", ["nllb-200-distilled-600M-ct2-int8"], NLLB),
-        { weight: "nllb-200-distilled-600M-ct2-int8", name: NLLB.name, entry: null, switches: true, restrictions: ["non_commercial"] });
+        { weight: "nllb-200-distilled-600M-ct2-int8", name: NLLB.name, license: "CC-BY-NC-4.0", entry: null, switches: true, restrictions: ["non_commercial"] });
     // Chosen and already the selected one on the PC: nothing to do.
     assert.equal(translationOffer(catalog, "nllb-200-distilled-600M-ct2-int8", ["nllb-200-distilled-600M-ct2-int8"], NLLB), null);
     // The default, chosen by name: as without a choice.
@@ -97,7 +98,7 @@ test("a chosen model that no built-in translation model has is not offered", () 
 
 // The runner sends a download's start and apply for the model they carry (useSetupRuns.ts).
 test("a run of a model to download starts and applies it with the model, and passes the rest on", () => {
-    const offer: DownloadOffer = { weight: "m2m100_418M-ct2-int8", name: M2M.name, entry: M2M, switches: true, restrictions: [] };
+    const offer: DownloadOffer = { weight: "m2m100_418M-ct2-int8", name: M2M.name, license: "", entry: M2M, switches: true, restrictions: [] };
     const view = { job: undefined, started: undefined, applied: [] as string[], ready: false, modelReady: false, switched: false };
     assert.deepEqual(offerNext(offer, view), { kind: "start", entry: M2M });
     assert.deepEqual(offerNext(offer, { ...view, started: null, job: { job_id: "j1", phase: "ready" } }), { kind: "apply", jobId: "j1", entry: M2M });
@@ -111,7 +112,7 @@ test("a run of a model to download starts and applies it with the model, and pas
 
 // The setup offers a model on the PC only to select it (translationOffer): its run downloads nothing.
 test("a run of a model on the PC already only selects it, and waits while the model is not seen there", () => {
-    const offer: SwitchOffer = { weight: "nllb-200-distilled-600M-ct2-int8", name: "NLLB", entry: null, switches: true, restrictions: [] };
+    const offer: SwitchOffer = { weight: "nllb-200-distilled-600M-ct2-int8", name: "NLLB", license: "", entry: null, switches: true, restrictions: [] };
     const view = { job: undefined, started: undefined, applied: [] as string[], ready: false, modelReady: true, switched: false };
     assert.deepEqual(offerNext(offer, view), { kind: "switch" });
     assert.deepEqual(offerNext(offer, { ...view, switched: true }), { kind: "wait" });

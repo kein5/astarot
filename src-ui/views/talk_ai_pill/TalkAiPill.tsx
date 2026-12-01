@@ -29,7 +29,9 @@ export const TalkAiPill = ({ bridge = companionBridge }: { bridge?: CompanionBri
         if (next.language !== i18n.language) await i18n.changeLanguage(next.language);
         if (current()) setStatus(next);
     }, error => console.warn("Talk AI pill could not read the state", error));
-    useTauriListeners([on(bridge.onChanged, () => { void refresh(); })], { onReady: () => { void refresh(); }, onError: () => {} });
+    // Without the listener the pill never reads the state and stays hidden; the console says so (#1645 ★2).
+    useTauriListeners([on(bridge.onChanged, () => { void refresh(); })], { onReady: () => { void refresh(); },
+        onError: error => console.warn("Talk AI pill could not listen for changes to the state", error) });
 
     const talk = status?.talk_ai;
     if (!talk?.active) return null;

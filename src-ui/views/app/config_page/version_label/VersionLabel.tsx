@@ -12,7 +12,8 @@ export const VersionLabel = ({ isCompact = false }) => {
     const { currentSoftwareVersion } = useSoftwareVersion();
     const { is_copied, copyToClipboard } = useCopyToClipboard();
 
-    const software_version_number = currentSoftwareVersion.data || "";
+    // "-" until the core says which version runs.
+    const software_version_number = currentSoftwareVersion.data;
 
     const is_beta = software_version_number.toLowerCase().includes("beta");
     const base_version = software_version_number.split("-")[0];

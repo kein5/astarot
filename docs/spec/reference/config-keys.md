@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (171)
+## Keys saved in config.json (172)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -100,6 +100,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OSC_IP_ADDRESS` | str | `"127.0.0.1"` | batched after 2 seconds |
 | `OSC_PORT` | int, validated by `is_valid_port` | `9000` | batched after 2 seconds |
 | `OSC_QUERY` | bool | `true` | batched after 2 seconds |
+| `VRCHAT_PRESENCE_CHECK` | bool | `true` | batched after 2 seconds |
 | `AUTO_CLEAR_MESSAGE_BOX` | bool | `true` | batched after 2 seconds |
 | `CHECK_SOFTWARE_UPDATES` | bool | `true` | batched after 2 seconds |
 | `START_SPEECH_SERVERS_AT_LAUNCH` | bool | `false` | batched after 2 seconds |
@@ -252,7 +253,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（171件）
+## config.jsonに保存するキー（172件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -341,6 +342,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OSC_IP_ADDRESS` | str | `"127.0.0.1"` | 2秒後にまとめて |
 | `OSC_PORT` | int、検証 `is_valid_port` | `9000` | 2秒後にまとめて |
 | `OSC_QUERY` | bool | `true` | 2秒後にまとめて |
+| `VRCHAT_PRESENCE_CHECK` | bool | `true` | 2秒後にまとめて |
 | `AUTO_CLEAR_MESSAGE_BOX` | bool | `true` | 2秒後にまとめて |
 | `CHECK_SOFTWARE_UPDATES` | bool | `true` | 2秒後にまとめて |
 | `START_SPEECH_SERVERS_AT_LAUNCH` | bool | `false` | 2秒後にまとめて |

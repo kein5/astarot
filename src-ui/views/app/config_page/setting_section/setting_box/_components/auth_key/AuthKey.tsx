@@ -17,8 +17,8 @@ export interface AuthKeyProps {
     saveFunction: () => unknown;
     "aria-describedby"?: string;
     // Saves by itself (#1111): Enter saves (an empty field deletes the key), leaving the field
-    // saves through leaveFunction (an empty field keeps the key), and Escape puts the saved key back.
-    // It gets the blur, which says where focus goes (a key in a pair).
+    // saves through leaveFunction (an empty field keeps the key), and Escape puts the saved key back,
+    // except while a save waits (#1676). It gets the blur, which says where focus goes (a key in a pair).
     leaveFunction?: (event?: FocusEvent<HTMLInputElement>) => unknown;
     onRevert?: () => void;
     // Why the key was not kept and what would do, said under the field (#1111).
@@ -61,7 +61,7 @@ export const AuthKey = (props: AuthKeyProps) => {
                 <_Entry ref={entryRef} label={props.label} spellCheck={false} autoComplete="off" onChange={onChangeEntryAuthKey} onEnterPressed={saveAuthKey} ui_variable={props.variable} readOnly={is_disabled} aria-busy={is_disabled} aria-disabled={is_disabled} aria-describedby={describedBy}
                     aria-invalid={error ? true : undefined}
                     onBlur={(event: FocusEvent<HTMLInputElement>) => { if (is_disabled) return; if (props.leaveFunction) props.leaveFunction(event); else props.saveFunction(); }}
-                    onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape") props.onRevert?.(); }} />
+                    onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => { if (event.key === "Escape" && !is_disabled) props.onRevert?.(); }} />
                 {is_editable
                 ? null
                 :

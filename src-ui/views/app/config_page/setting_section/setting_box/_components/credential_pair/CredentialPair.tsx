@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
 import { lineOf, requestCommand } from "../../../../../../../logics/common/ipcClient.ts";
-import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import type { DraftState, DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
 import { AuthKeyContainer, EntryWithSaveButtonContainer } from "../../_templates/Templates";
 import { useHintDescriptions } from "../hint/Hint";
@@ -32,9 +31,6 @@ export interface CredentialPairProps<B extends string> {
     keepUrlDescription?: boolean;
 }
 
-const isCredential = (value: DraftWriteValue<Credential>): value is Credential =>
-    typeof value === "object" && value !== null && typeof value.url === "string" && typeof value.auth_key === "string";
-
 export const CredentialPair = <B extends string>({ settings, base, provider, section, keepUrlDescription = false }: CredentialPairProps<B>) => {
     const { t } = useI18n();
     const hints = useHintDescriptions() && !keepUrlDescription;
@@ -49,9 +45,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     const canSave = (value: Credential) => ready && !requiresKey(value);
     // Sent only for a pair that can be saved: the form's commit and the fields' save check canSave
     // first, on the same draft.
-    const write = async (value: DraftWriteValue<Credential>) => {
-        // The form sends its draft, the pair.
-        if (!isCredential(value)) throw new TypeError("There is no pair of an endpoint and a key to save.");
+    const write = async (value: Credential) => {
         const submittedKey = enteredKey.current;
         const urlChanged = value.url.trim() !== saved.url.trim(), keyChanged = value.auth_key !== saved.auth_key;
         const pairChanged = urlChanged && (keyChanged || !!value.auth_key);
@@ -87,9 +81,10 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     // The draft of this render; the fields' handlers read the same one. The saved pair is always
     // there, so is the draft.
     const draft = form.draft;
-    // There is always a draft while the fields are shown: it is the saved pair until edited.
-    const edited = (name: CredentialField, value: string, restore: Partial<Credential>) => (previous: DraftState<Credential>) =>
-        previous && { ...previous, [name]: value, ...restore };
+    // The edit goes to the draft the hook holds, which it makes from the saved pair a render after the
+    // fields first show that pair; a missing one is left as it is (ifDrafted, #1655 ★4).
+    const edited = (name: CredentialField, value: string, restore: Partial<Credential>) =>
+        ifDrafted<Credential>(previous => ({ ...previous, [name]: value, ...restore }));
     const field = (name: CredentialField) => ({
         label: label(name), variable: draft[name], state: form.saving || !ready ? "pending" : "ok",
         onChangeFunction: (value: string) => {
@@ -108,7 +103,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             const keptKey = !draft.auth_key.trim() && !!saved.auth_key && draft.url.trim() === saved.url.trim();
             if (!keptKey) return form.commit();
             enteredKey.current = null;
-            form.change(previous => previous && { ...previous, auth_key: saved.auth_key });
+            form.change(ifDrafted(previous => ({ ...previous, auth_key: saved.auth_key })));
         },
         onRevert: () => { enteredKey.current = null; form.discard(); },
         remove_border_bottom: true,

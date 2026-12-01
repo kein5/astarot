@@ -403,3 +403,29 @@ test("Mic input says that its captions listen, with how loud the microphone is",
     }
     assert.equal(captions.listeningLevel(ready, 0), null);
 });
+
+// #1622: Mic input on the recorder, in place of realtime captions, says the same words and shows the
+// same meter, from the level the recorder reports; realtime captions that run say how they listen.
+test("Mic input says that the recorder hears the microphone, with how loud it is", () => {
+    const ready: RealtimeSession = { generation: 1, state: "ready", level: 500 };
+    assert.deepEqual(captions.recorderLevelsOf({ mic: 1000, speaker: null }), { mic: 1000 });
+    for (const value of [null, undefined, "x", { mic: "1000" }, { mic: -1 }, { mic: Number.NaN }, { speaker: Number.POSITIVE_INFINITY }]) {
+        assert.deepEqual(captions.recorderLevelsOf(value), {}, JSON.stringify(value));
+    }
+    assert.equal(captions.micInputStatus(undefined, 1000), "realtime.state_hearing");
+    assert.equal(captions.micInputStatus(undefined, 0), "realtime.state_hearing");
+    assert.equal(captions.micInputStatus(undefined, null), null);
+    assert.equal(captions.micInputStatus(undefined, undefined), null);
+    assert.equal(captions.micInputStatus({ generation: 1, state: "idle" }, 1000), "realtime.state_hearing");
+    assert.equal(captions.micInputStatus({ generation: 1, state: "starting" }, 1000), "realtime.state_starting");
+    assert.equal(captions.micInputStatus({ generation: 1, state: "failed" }, 1000), "realtime.switch_failed");
+    assert.equal(captions.micInputStatus(ready, null), "realtime.state_hearing");
+    assert.equal(captions.micInputLevel(undefined, 1000), 0.5, "on the 2000 of the threshold meter");
+    assert.equal(captions.micInputLevel(undefined, 9000), 1);
+    assert.equal(captions.micInputLevel(undefined, 0), 0);
+    assert.equal(captions.micInputLevel(undefined, 1000, 4000), 0.25);
+    assert.equal(captions.micInputLevel(undefined, 1000, 0), null);
+    assert.equal(captions.micInputLevel(undefined, null), null);
+    assert.equal(captions.micInputLevel({ generation: 1, state: "starting" }, 1000), null, "the captions say how they start");
+    assert.equal(captions.micInputLevel(ready, 2000), 0.25, "the captions' own level while they listen");
+});

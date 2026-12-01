@@ -67,17 +67,17 @@ async function settingsHarness({ host = "127.0.0.1", realDraft = false, tlsState
             return tlsAnswer ? tlsAnswer(value) : { status: 200, result: value };
         },
     });
-    // A minimal draft: the saved pair, edited in place, submitted through the given write.
-    const minimalDraft = { useSettingsDraft: (saved: Record<string, unknown>, _error: unknown, _updateError: unknown, options: SettingsDraftOptions<unknown>) => {
+    // A minimal draft: the saved pair, edited in place, submitted through the given write. Its edits go
+    // through the draft's own updater (ifDrafted, #1655 ★4).
+    const draftModule = await loadModule<typeof import("../voice/useSettingsDraft.tsx")>(new URL("../voice/useSettingsDraft.tsx", import.meta.url), runtime, { "./draftRebase": { rebaseDraft } });
+    const minimalDraft = { ifDrafted: draftModule.ifDrafted, useSettingsDraft: (saved: Record<string, unknown>, _error: unknown, _updateError: unknown, options: SettingsDraftOptions<unknown>) => {
         draftOptions = options;
         const draft = { ...saved };
         return { draft, dirty: true, saving: false, failure: null, navigationDialog: null,
             setDraft: (update: (draft: Record<string, unknown>) => Record<string, unknown>) => Object.assign(draft, update(draft)),
             submit: (write: (draft: Record<string, unknown>) => unknown) => write(draft) };
     } };
-    const settingsDraft = realDraft
-        ? await loadModule<typeof import("../voice/useSettingsDraft.tsx")>(new URL("../voice/useSettingsDraft.tsx", import.meta.url), runtime, { "./draftRebase": { rebaseDraft } })
-        : minimalDraft;
+    const settingsDraft = realDraft ? draftModule : minimalDraft;
     const module = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/AdvancedSettings.tsx")>(new URL(box + "advanced_settings/AdvancedSettings.tsx", import.meta.url), runtime, {
         "./DirectVoiceSettings": { DirectVoiceSettings: () => null },
         "../shared_items/SharedItems": { AutoExportMessageLogsContainer: () => null },
@@ -419,7 +419,7 @@ for (const language of ["en", "ja"]) {
             await i18n.init({ lng: language, resources: { [language]: { translation } } });
             const s = await loadBridgeRoutes(undefined, i18n);
             // The registry keeps each setting's atom, which the setting's hook writes.
-            const atom = settingAtom(s.stores.dynamicStoreRegistry, `Atom_${field}`);
+            const atom = settingAtom(s.stores.dynamicStoreAtoms, `Atom_${field}`);
             s.runtime.store.set(atom, { state: "pending", data: previous });
             s.receiveRoutes({ endpoint: `/set/data/${endpoint}`, status: 400,
                 result: { error_code: code, data: previous } });

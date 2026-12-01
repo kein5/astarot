@@ -11,6 +11,7 @@ vrchat_presence:
     unknown: "VRChat cannot be checked: the destination is another machine, or OSC receiving has not started."
     osc_query_off: "VRChat cannot be checked while OSCQuery is off. Messages are still sent."
     sending_off: "Sending messages to VRChat is off."
+    check_off: "Checking for VRChat is off. Messages are still sent."
 
 voice:
     direct_mode: "Direct voice mode"
@@ -404,7 +405,7 @@ main_page:
         translation_model: "The translation model is not downloaded yet. Download it in Settings → Translation, or pick another engine under Translator."
         translation_unavailable: "The selected translation model cannot be downloaded yet. Pick another engine under Translator."
         translation_downloading: "The translation model is downloading. You can turn translation on when it finishes."
-        asr_models: "Local speech recognition has no models yet. The setup shows the recommended models and their size, and downloads them when you agree."
+        asr_models: "Local speech recognition has no models yet. First-run setup shows the recommended models and their size, and downloads them when you agree."
         ocr_models: "The chat reading models are not downloaded yet. Download them in Settings → Chat reading (OCR) → Recognition models."
         ocr_language: "Chat reading does not support the selected language. Choose another language in Settings → Chat reading (OCR)."
         tts_source: "Nothing is chosen to read aloud. In Settings → Text to speech (TTS), set Chat voice or Realtime microphone speech to something other than Off."
@@ -1222,6 +1223,9 @@ config_page:
         send_received_message_to_vrc:
             label: "Send received message to VRChat"
             desc: "Sends the messages transcribed from the speaker audio to VRChat's chatbox."
+        vrchat_presence_check:
+            label: "Check for VRChat on your PC"
+            desc: "Shows whether a VRChat with OSC enabled is on your PC, and marks a message sent while none is found as \"VRChat not found\". Turn this off when you use ASTAROT without VRChat, for example on a Discord call. Messages are still sent while it is off."
         message_format_common:
             example_view:
                 title: "Preview"
@@ -1910,7 +1914,7 @@ realtime_toggle:
 # the dialog that fixes it where the switch is (#1225).
 recognition_fix:
   title: "{{name}} cannot turn on yet"
-  models_body: "Speech recognition on your PC needs a recognition model. The setup shows which models it downloads and how large they are, and downloads them only when you agree."
+  models_body: "Speech recognition on your PC needs a recognition model. First-run setup shows which models it downloads and how large they are, and downloads them only when you agree."
   get_models: "Get the recommended models"
   language_auto_body: "The current speech recognition model cannot tell which language is spoken. Choose the language that is spoken, or get a model that can tell."
   language_body: "The current speech recognition model does not recognize the chosen language. Choose a language it recognizes."
@@ -1941,7 +1945,7 @@ speech_servers:
     model_set: "Model set"
     model_unset: "No model set"
     title: "Bundled speech.cpp servers"
-    help: "Choose existing GGUF files you have permission to use. Saving does not load models; a server starts when a feature needs it. ASR needs a VAD model. An optional voice file is registered as custom. Stopping a TTS server clears the shared speech queue. Servers stay off after restarting the app, unless they are pre-started at launch."
+    help: "Choose existing GGUF files you have permission to use. Saving does not load models; a server starts when a feature needs it. ASR needs a VAD model. An optional voice file is registered as custom. Servers stay off after restarting the app, unless they are pre-started at launch."
     japanese: "Japanese TTS"
     multilingual: "Multilingual TTS"
     asr: "ASR + VAD"
@@ -1959,10 +1963,10 @@ speech_servers:
     cpu_build_shared: "CPU runs the same speech.cpp on the processor. It still needs the Vulkan library of your GPU driver (vulkan-1.dll)."
     gpu_build_unavailable: "The GPU build of speech.cpp does not start. The Vulkan loader (libvulkan.so.1) may be missing. Auto and CPU still work on the CPU build. To use a GPU, install the Vulkan loader package (libvulkan1 or vulkan-loader) and your GPU's Vulkan driver, then open this page again."
     low_latency: "Low-latency standby (Irodori-TTS on GPU)"
-    low_latency_help: "While the server runs, it keeps the GPU warm with silent requests, even with TTS off, so the first speech starts sooner. Uses more power and may compete with games. Stop the server before changing this. Latency is not guaranteed."
+    low_latency_help: "While the server runs, it keeps the GPU warm with silent requests, even with TTS off, so the first speech starts sooner. Uses more power and may compete with games. It can be changed only while the server is stopped: turn Text to speech (TTS) off first. Latency is not guaranteed."
     low_latency_warming: "Preparing low-latency standby"
     low_latency_ready: "Low-latency standby active"
-    low_latency_failed: "Low-latency standby stopped after an error; normal TTS remains available. Restart this server to retry."
+    low_latency_failed: "Low-latency standby stopped after an error; normal TTS remains available. To retry, turn Text to speech (TTS) off and on again."
     low_latency_stopped: "Low-latency standby stopped"
     # Whether the launch starts the servers the switches would start, before any of them (#1154).
     start_at_launch: "Pre-start ASR and TTS servers at launch"
@@ -1970,8 +1974,6 @@ speech_servers:
     auto: "Automatic"
     cpu: "CPU"
     gpu: "GPU"
-    start: "Start server"
-    stop: "Stop server"
     save: "Save server settings"
     reload: "Reload server settings"
     state_stopped: "Stopped"
@@ -1990,33 +1992,33 @@ speech_servers:
     multilingual_selection: "Multilingual server"
     asr_selection: "ASR server"
     notices:
-        speech_server_cpu_fallback: "Running on the CPU: the GPU build of speech.cpp did not start, so Auto uses the CPU build. To use a GPU, install the Vulkan loader (libvulkan.so.1) and start the server again."
+        speech_server_cpu_fallback: "Running on the CPU: the GPU build of speech.cpp did not start, so Auto uses the CPU build. To use a GPU, install the Vulkan loader (libvulkan.so.1): the server uses it from its next start."
     errors:
         speech_bundle_missing_or_invalid: "The bundled speech.cpp is missing or fails its check. Reinstall ASTAROT; in a development checkout, provide build/speechcpp."
-        speech_server_launch_failed: "The server could not be started. Check the model files and the inference device, then start it again."
-        speech_server_exited: "The server stopped unexpectedly. Check the model files and the inference device, then start it again."
-        speech_server_out_of_memory: "Not enough memory. Stop other GPU applications or select CPU, and start the server again."
-        speech_server_vulkan_missing: "The Vulkan library was not found (vulkan-1.dll on Windows, libvulkan.so.1 on Linux). Install or update your GPU driver. On Linux, install the Vulkan loader package (libvulkan1 or vulkan-loader), or choose CPU. Then start the server again."
-        speech_server_device_failed: "This inference device could not run the model. Update your GPU driver, or choose another device or CPU, and start the server again."
-        speech_server_start_timeout: "The model took too long to load. Choose a smaller model or another inference device, then start it again."
-        speech_server_readiness: "The server started but did not answer its health check. Start it again."
+        speech_server_launch_failed: "The server could not be started. Check the model files and the inference device, then try again."
+        speech_server_exited: "The server stopped unexpectedly. Check the model files and the inference device, then try again."
+        speech_server_out_of_memory: "Not enough memory. Stop other GPU applications or select CPU, then try again."
+        speech_server_vulkan_missing: "The Vulkan library was not found (vulkan-1.dll on Windows, libvulkan.so.1 on Linux). Install or update your GPU driver. On Linux, install the Vulkan loader package (libvulkan1 or vulkan-loader), or choose CPU. Then try again."
+        speech_server_device_failed: "This inference device could not run the model. Update your GPU driver, or choose another device or CPU, then try again."
+        speech_server_start_timeout: "The model took too long to load. Choose a smaller model or another inference device, then try again."
+        speech_server_readiness: "The server started but did not answer its health check. Try again."
         speech_server_model_tasks: "This model does not fit this server's task (speech or recognition). Check the model files."
-        speech_server_protocol: "The server answered in an unexpected way. Start it again."
+        speech_server_protocol: "The server answered in an unexpected way. Try again."
         speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
         speech_server_notification_failed: "The app was not told that the server stopped. Restart ASTAROT."
-        speech_server_model_invalid: "This server has no usable model. Enter an existing GGUF file as its model file, and start it again."
-        speech_server_start_failed: "The server could not be started. Check the model files and the inference device, then start it again."
-        speech_server_busy: "The server is still stopping. Wait a moment, then start it again."
+        speech_server_model_invalid: "This server has no usable model. Enter an existing GGUF file as its model file, then try again."
+        speech_server_start_failed: "The server could not be started. Check the model files and the inference device, then try again."
+        speech_server_busy: "The server is still stopping. Wait a moment, then try again."
         speech_server_settings_invalid: "The settings could not be saved. Check the values you entered."
         speech_server_closed: "ASTAROT is closing, so the server cannot be started."
-        speech_server_stale_start: "The server changed after you pressed Start. Check its state, then start it again."
+        speech_server_stale_start: "The server changed meanwhile. Check its state, then try again."
         speech_server_request_invalid: "The request was not in the expected form. Try again."
         speech_server_request_failed: "The server could not finish this. Try again."
         speech_server_request_unconfirmed: "The server did not answer the request. Wait a moment, then check its state."
-        speech_server_not_ready: "The server is not answering. Start it, then try again."
+        speech_server_not_ready: "The server is not answering. Try again."
         speech_server_profile_invalid: "The server type was not recognized. Try again."
-        speech_server_single_use: "This server's start was already used. Start it again."
+        speech_server_single_use: "This server's start was already used. Try again."
 
 app_update:
     beta_channel: "(beta)"
@@ -2170,10 +2172,10 @@ voice_ui:
     # The voice chosen from the voices the model lists (#1266), and what a reading needs (TT-1).
     voice_none: "No reference recording"
     voice_not_listed: "{{name}} (not a voice of this model)"
-    voice_list_hint: "While the server runs, the voices of its model are listed to choose from."
+    voice_list_hint: "While the server runs, the voices of its model are listed to choose from. Turning on Text to speech (TTS) starts it."
     output_required: "Choose an output device to read aloud."
     stop_actions: "Stop"
-    tts_description: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. A server you start yourself keeps running."
+    tts_description: "Read typed messages and final microphone translations. Turn it on with the Text to speech (TTS) switch on the main screen. With a bundled server selected, turning TTS on starts that server if it is stopped, and turning TTS off stops it again. Play sample on the model's card starts the server too, and stops it after the sample unless TTS is on."
     output_hint: "Choose headphones to listen locally, or a virtual cable for VRChat. The managed route shares its output with direct voice."
     edit_route: "Change the audio route"
     route_current: "In use: {{route}}"
@@ -2453,6 +2455,8 @@ model_downloads:
     exact_bytes: "{{bytes}} bytes"
     title: "Download a default model"
     loading: "Loading the model catalog…"
+    # The retry while the catalog has not arrived. It asks the core for the model list again (#1674).
+    reload_catalog: "Reload the model list"
     link_error: "Could not open the link in your browser. Copy the displayed URL to open it manually."
     help: "Review the provider and terms before downloading. This is separate from agreeing to download the translation model at startup."
     review: "Review download"
@@ -2634,7 +2638,7 @@ recommended:
         detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
         detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
-        setup: "What the setup prepares: it runs on your PC and needs no API key."
+        setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
     advice: "This is a guide only. How well it runs depends on your PC."
 
@@ -2760,6 +2764,8 @@ voice_audition:
     play: "Play sample"
     pending: "Preparing sample"
     stop: "Stop sample"
+    # A press waits for the server it started (#1398 ★2).
+    starting: "Starting this model's server. Loading the model takes a moment."
     tooltip: "The model in use reads a short fixed sentence. It plays only on your monitor output and is never sent to VRChat."
     # An RVC card's sample: your voice, recorded on the press from the "Input to forward" microphone, converted by that model.
     rvc_tooltip: "Records your voice for {{seconds}} seconds from the microphone chosen in \"Input to forward\", converts it with this model and plays it. The recording is not saved. It uses the pitch shift and retrieval blend now in their fields without saving them. It plays only on your monitor output and is never sent to VRChat."
@@ -2782,7 +2788,6 @@ voice_audition:
         vc_worker_eof: "The conversion stopped partway. Press again."
     blocked:
         not_in_use: "Only the model in use can play a sample."
-        server_stopped: "Press \"Start server\" below to play a sample."
         monitor_off: "Samples play on the monitor output. Turn on \"Hear it on my speakers\" to play one."
         muted: "Samples do not play while muted. Press \"Unmute\" to play one."
     errors:
@@ -2794,7 +2799,7 @@ voice_audition:
         voice_audition_monitor_off: "The monitor output is off. Turn on \"Hear it on my speakers\"."
         voice_audition_monitor_blocked: "The monitor output is the voice output or a virtual cable. Choose your speakers or headphones."
         voice_audition_devices_unavailable: "The audio devices could not be listed, so no sample plays. Wait a moment and press again."
-        voice_audition_server_not_ready: "This model's server is not running. Press \"Start server\" first."
+        voice_audition_server_not_ready: "This model's server stopped before the sample played. Press again."
         voice_audition_timeout: "The sample took longer than 30 seconds and was stopped."
         monitor_output_missing: "The monitor output was not found. Choose it again."
         monitor_output_disconnected: "The monitor output was disconnected."
@@ -3020,10 +3025,10 @@ studio:
     setup_translation_unavailable: "The selected translation model cannot be downloaded yet."
     setup_transcription: "Local speech recognition (speech.cpp) needs a speech recognition model and a VAD model."
     setup_open_settings: "Open Speech recognition (ASR) settings"
-    setup_first_run: "Speech recognition is not ready yet. The setup can prepare it in one go."
-    setup_first_run_translation: "Translation is not ready yet. The setup can prepare it."
-    setup_first_run_both: "Speech recognition and translation are not ready yet. The setup can prepare them in one go."
-    setup_first_run_open: "Open setup"
+    setup_first_run: "Speech recognition is not ready yet. First-run setup can prepare it in one go."
+    setup_first_run_translation: "Translation is not ready yet. First-run setup can prepare it."
+    setup_first_run_both: "Speech recognition and translation are not ready yet. First-run setup can prepare them in one go."
+    setup_first_run_open: "Open First-run setup"
     startup_label: "Starting up"
     startup_status: "Starting ASTAROT. You can use it once it is ready."
     startup_step: "Step {{step}} of {{total}}"
@@ -3113,7 +3118,7 @@ transcription_consent:
     speechcpp_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC."
     # #1365: Local on the bundled server without its models. The setup prepares them, as the
     # switch's own refusal says (recognition_fix.models_body), and then chooses Local.
-    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. The setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
+    speechcpp_setup_notice: "Local (speech.cpp) recognizes audio with a speech.cpp server on your PC. It needs a speech recognition model, which is not downloaded yet. First-run setup shows which models it downloads and how large they are, and downloads them only when you agree. Then it chooses Local (speech.cpp)."
     speechcpp: "Start transcription with Local (speech.cpp)"
     # The same words as the greyed switch's step (main_page.feature_settings.recognition_models).
     get_models: "Get the recommended speech recognition models"
@@ -3310,7 +3315,7 @@ virtual_mic:
 
 # The first-run setup (#557). It opens once at start-up and from the first screen at any time.
 first_run_setup:
-    title: "Setup"
+    title: "First-run setup"
     # The first step (#1572): the UI language, where the app is used and what for. They are the
     # same choices as "Used for" at the top of Settings.
     uses:
@@ -3369,8 +3374,8 @@ first_run_setup:
     stop: "Stop"
     retry: "Try again"
     choose_other: "Choose another model"
-    dont_show: "Stop highlighting \"Open setup\" on the first screen"
-    dont_show_hint: "You can open the setup at any time from \"Open setup\" on the first screen."
+    dont_show: "Stop highlighting \"Open First-run setup\" on the first screen"
+    dont_show_hint: "You can open First-run setup at any time from \"Open First-run setup\" on the first screen."
     found:
         heading: "What was found"
         mic: "Microphone"
@@ -3397,7 +3402,7 @@ first_run_setup:
         recognition_missing_speaker: "Listening has no speech recognition model yet."
         recognition_missing_vad: "The voice activity detection (VAD) model is not set yet."
         # Every model it lacks is on the PC: nothing is downloaded (#1513).
-        recognition_on_pc: "The model is on your PC. Setup only selects it."
+        recognition_on_pc: "The model is on your PC. First-run setup only selects it."
         recognition_unknown: "Checking…"
     translation:
         heading: "Prepare translation"

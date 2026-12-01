@@ -1352,7 +1352,9 @@ test("a translation model on the PC whose license restricts it is acknowledged o
     context.onTestFinished(() => local.unmount());
     choiceIn(drawWith(local, s.modelPart(s.render(), "translation")))[0].props.onChange("nllb-200-distilled-600m-onnx-int8");
     assert.deepEqual(s.start().props.models, [], "nothing to download");
-    assert.deepEqual(s.start().props.restrictions.map((item: { words: string; kind: string }) => [item.words, item.kind]), [["translation", "non_commercial"]]);
+    // The restriction says the license by its name, although no download carries the catalog's entry (#1648).
+    assert.deepEqual(s.start().props.restrictions.map((item: { words: string; kind: string; license: string }) => [item.words, item.kind, item.license]),
+        [["translation", "non_commercial", "CC-BY-NC-4.0"]]);
     // Its checkbox is at the dialog's foot (#1525).
     const boxes = () => nodesIn(drawWith(local, s.consentPart())).filter(node => node.type === "input" && node.props.type === "checkbox");
     assert.equal(boxes().length, 1, "the restriction's own box, and no consent to a download");

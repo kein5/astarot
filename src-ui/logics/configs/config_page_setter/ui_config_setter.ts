@@ -1302,6 +1302,16 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "vrchat_osc_presence",
     },
     {
+        // Whether the app looks for VRChat on this PC (#1662). Off, for uses outside VRChat, the
+        // presence is not asked and nothing says that VRChat was not found.
+        Category: "Others",
+        Base_Name: "EnableVrchatPresenceCheck",
+        default_value: true,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "vrchat_presence_check",
+    },
+    {
         Category: "Others",
         Base_Name: "EnableVrcMicMuteSync",
         default_value: false,

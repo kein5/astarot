@@ -202,7 +202,8 @@ export const FirstRunSetupController = () => {
     const speechChoice = speechPicked ?? (focus.preselectSpeech && recommendedVoice && !needsGpu(recommendedVoice) ? recommendedVoice.id : SKIP);
     const speechEntry = chosenEntry(speechChoices, speechChoice);
     const speechOffered = speechRun?.offer ?? (speechEntry
-        ? { weight: speechEntry.id, name: speechEntry.name, entry: speechEntry, switches: false, restrictions: restrictionsOf(speechEntry) } : null);
+        ? { weight: speechEntry.id, name: speechEntry.name, license: speechEntry.license ?? "", entry: speechEntry, switches: false,
+            restrictions: restrictionsOf(speechEntry) } : null);
     const speechTarget: SpeechServerProfile = speechOffered?.entry?.target === "multilingual" ? "multilingual" : "japanese";
     const speechJob = speechRun?.offer.entry ? downloads.state.jobs[speechRun.offer.entry.id] : undefined;
     const speechDone = !!speechRun && speechJob?.phase === "applied" && !!speechJob.job_id && speechRun.applied.includes(speechJob.job_id);
@@ -488,7 +489,9 @@ const ModelSetup = ({ words, choice, offer, run, modelReady, alreadyReady = fals
     const job = entry ? jobs[entry.id] : undefined;
     const active = !!job && ACTIVE.includes(job.phase);
     const running = run?.phase === "running";
-    const failed = run?.phase === "failed";
+    // Why the run failed, in words: a failed run always says why (setupRuns.ts).
+    const failure = run?.phase === "failed" ? failureText(t, run.failure) : null;
+    const failed = failure !== null;
     // The model's name without its file's kind (Q8_0, int8), as the choice shows it.
     const name = shown ? shown.entry ? familyLabel(shown.entry) : shown.name.split(" · ")[0] : "";
     const what = !shown ? "" : !entry ? t(key("what_switch_only"), { name }) : t(key(switches ? "what_switch" : "what"));
@@ -497,7 +500,7 @@ const ModelSetup = ({ words, choice, offer, run, modelReady, alreadyReady = fals
     const modelLabel = entry ? t(key("step_model"), { name: familyLabel(entry) }) : "";
     const modelState = modelReady ? "done" : failed ? "failed" : running ? "working" : "waiting";
     const switchState = !modelReady ? "waiting" : failed ? "failed" : "working";
-    const stateText = (state: string) => state === "failed" ? failureText(t, run?.failure ?? undefined) : t(`first_run_setup.recognition.state_${state}`);
+    const stateText = (state: string) => state === "failed" ? failure : t(`first_run_setup.recognition.state_${state}`);
     return <section className={ui.section} aria-labelledby={`first-run-${words}`}>
         <h4 id={`first-run-${words}`} className={ui.sectionTitle}>{t(key("heading"))}</h4>
         {run?.phase === "done" || (alreadyReady && !run)
@@ -554,7 +557,7 @@ interface StartRestriction {
     license: string;
 }
 const restrictionsToAcknowledge = (words: ModelWords, offer: TranslationOffer): StartRestriction[] =>
-    offer.restrictions.map(kind => ({ words, kind, license: offer.entry?.license ?? "" }));
+    offer.restrictions.map(kind => ({ words, kind, license: offer.license }));
 
 // The setup's one consent and one start (decided on 2026-11-27, #1266) for every feature chosen
 // and not started: the total, the breakdown (each file with its provider and its model card), a
@@ -575,7 +578,8 @@ const StartPreparation = ({ models, restrictions }: StartPreparationProps) => {
         event.preventDefault();
         try { await openUrl(url); setLinkFailed(null); } catch { setLinkFailed(url); }
     };
-    const bytes = models.reduce((sum, entry) => sum + (finiteNumber(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    // Each size is a number the catalog's reading checked (modelDownloadCatalog.ts).
+    const bytes = models.reduce((sum, entry) => sum + entry.total_bytes, 0);
     if (models.length === 0 && restrictions.length === 0) return null;
     return <div className={ui.section}>
         {models.length > 0 && <>
@@ -715,7 +719,8 @@ const Findings = ({ recognition, focus = setupFocus(null), missing = null, recog
 // a choice made elsewhere.
 type FindingState = ItemState;
 const VRCHAT_STATES: Record<VrchatPresenceState, FindingState> = {
-    found: "ready", not_found: "attention", checking: "checking", unknown: "neutral", sending_off: "neutral", osc_query_off: "neutral",
+    found: "ready", not_found: "attention", checking: "checking", unknown: "neutral", sending_off: "neutral", check_off: "neutral",
+    osc_query_off: "neutral",
 };
 const RECOGNITION_STATES: Record<RecognitionState, FindingState> = {
     ready: "ready", needs_setup: "attention", unknown: "checking", cloud: "neutral", own_server: "neutral",
@@ -753,7 +758,7 @@ const RecognitionSetup = ({ plan, view, run, catalogReady }: RecognitionSetupPro
     if (!catalogReady || !plan) return <p role="status" className={ui.text}>{t("first_run_setup.recognition.loading")}</p>;
     const models = planModels(plan), onPc = onPcModels(plan);
     const listening = plan.find((step): step is Extract<SetupStep, { kind: "model" }> => step.kind === "model" && step.target === "listening");
-    const failedAt = run?.phase === "failed" ? run.failure?.step ?? null : null;
+    const failedAt = run?.phase === "failed" ? run.failure.step : null;
     return <>
         {(models.length > 0 || onPc.length > 0) && <p className={ui.text}>{t("first_run_setup.recognition.what")}</p>}
         {/* Why a second recognition model comes along (#1242): the first cannot tell the language. */}

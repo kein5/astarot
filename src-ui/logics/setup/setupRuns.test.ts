@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns } from "./setupRuns.ts";
+import { failedAt, promoted, retried, retriedRecognition, runToStart, startedRuns, stoppedBeforeStart } from "./setupRuns.ts";
 import type { ModelRun, SetupRun } from "./setupRuns.ts";
 import type { RunView, SetupStep } from "./firstRunSetup.ts";
 import type { TranslationOffer } from "./translationSetup.ts";
@@ -8,7 +8,7 @@ import { unchecked } from "../test/hookHarness.ts";
 
 // Test data: a plan of the server and the engine, which need no model, and an offer with no file.
 const plan: SetupStep[] = [{ kind: "server" }, { kind: "engine" }];
-const offer: TranslationOffer = { weight: "m2m100", name: "M2M100", entry: null, switches: true, restrictions: [] };
+const offer: TranslationOffer = { weight: "m2m100", name: "M2M100", license: "", entry: null, switches: true, restrictions: [] };
 const view = unchecked<RunView>({ engine: null, server: "bundled", paths: {}, jobs: {}, started: {}, applied: [] });
 
 // #1335 (from the first-run setup's dialog): the one consent starts the first run with something to
@@ -54,6 +54,20 @@ test("a queued run starts, and a failed one starts again, each with a new id and
         { ...failedRecognition, id: 0, phase: "running", started: {}, applied: [], sentServer: false, failure: null });
     assert.equal(retried(null), null);
     assert.equal(retriedRecognition(null), null);
+});
+
+// #1676: Stop between one run's end and the next one's start holds the next run, queued or just
+// started, as a stop does; a run that has ended is left as it is.
+test("a run stopped before it starts is held as stopped, and an ended one is left as it is", () => {
+    const { translation } = startedRuns({ version: "v1", recognition: plan, translation: { offer, acknowledged: [] }, speech: null });
+    const started = promoted(translation);
+    assert.ok(translation && started);
+    for (const run of [translation, started]) {
+        assert.deepEqual(stoppedBeforeStart(run), { ...run, phase: "failed", failure: "stopped" }, run.phase);
+    }
+    const done: ModelRun = { ...translation, phase: "done", failure: null };
+    assert.equal(stoppedBeforeStart(done), done);
+    assert.equal(stoppedBeforeStart(null), null);
 });
 
 test("a recognition run that a request stopped fails at its first step not done", () => {

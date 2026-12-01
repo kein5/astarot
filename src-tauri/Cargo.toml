@@ -14,7 +14,7 @@ publish = false
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "astarot_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # The executable's name, named here rather than left to the package's: the packages ship it, the
 # window class and the Windows firewall rules follow it, and tauri.conf.json's mainBinaryName

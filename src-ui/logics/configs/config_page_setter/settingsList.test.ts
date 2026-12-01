@@ -30,7 +30,7 @@ const call = (api: object, name: string, ...args: unknown[]): unknown => {
     assert.equal(typeof fn, "function", `${name} is not a function`);
     return typeof fn === "function" ? fn(...args) : undefined;
 };
-const stateOf = (s: SettingsList, setting: Setting) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, `Atom_${setting.Base_Name}`));
+const stateOf = (s: SettingsList, setting: Setting) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, `Atom_${setting.Base_Name}`));
 // Every request a setting's functions send: each function once, and a switch both on and off.
 const requestsOf = (s: SettingsList, setting: Setting): Set<string> => {
     s.sent.length = 0;
