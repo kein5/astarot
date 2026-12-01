@@ -723,6 +723,69 @@ test("a registration that fails before any key is bound says no hotkey works", a
     assert.deepEqual(state.notices, [["config_page.hotkeys.error_failed_to_register_all", { hide_duration: 10000 }]]);
 });
 
+// What is logged each time the plugin cannot clear its keys and nothing more is done about it.
+const UNREGISTER_FAILED = "Global shortcuts could not be unregistered";
+
+// On Wayland the desktop binds the keys, not the plugin: a plugin that cannot clear its own is
+// logged and the bind goes on (decided on 2026-12-01). Before, the registration stopped there and
+// no hotkey worked, without a word.
+test("on Wayland a plugin that cannot clear its keys is logged, and the desktop still binds them", async () => {
+    const subject = await setup(), { state } = subject;
+    state.unregisterFails = true;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.calls.filter(([command]) => command === "portal_shortcuts_bind").map(([, args]) => args?.shortcuts),
+        [{ open_quick_chat: ["Ctrl", "Q"] }]);
+    assert.deepEqual(warned.mock.calls.map(([message]) => message), [UNREGISTER_FAILED]);
+    assert.deepEqual(state.notices, []);
+    subject.emit();
+    await flush();
+    assert.deepEqual(state.actions, ["quick-chat"]);
+});
+
+// A pause is asked for by no one who could answer its failure, so it is logged; the keys still wait.
+test("a pause whose plugin cannot clear its keys is logged, and a press still does nothing", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    const press = state.registered.get("Control+Q");
+    assert.ok(press);
+    state.unregisterFails = true;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await hook.unregisterAll();
+    assert.deepEqual(warned.mock.calls.map(([message]) => message), [UNREGISTER_FAILED]);
+    assert.deepEqual(state.notices, []);
+    // The plugin kept the key, but a press while the keys wait runs nothing.
+    await press({ state: "Released" });
+    assert.deepEqual(state.actions, []);
+});
+
+test("on Wayland the keys work again after Settings closes, though the plugin cannot clear its own", async () => {
+    const subject = await owner("wayland");
+    subject.state.unregisterFails = true;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const binds = () => subject.state.calls.filter(([name]) => name === "portal_shortcuts_bind").length;
+    await subject.render();
+    assert.equal(binds(), 1);
+    subject.state.settings = true;
+    await subject.render();
+    subject.emit();
+    assert.deepEqual(subject.state.actions, []);
+    subject.state.settings = false;
+    await subject.render();
+    assert.equal(binds(), 2);
+    subject.emit();
+    await flush();
+    assert.deepEqual(subject.state.actions, ["quick-chat"]);
+    subject.runtime.unmount();
+    await flush();
+    // Each failed clear, whether a registration's or a pause's, is logged once.
+    const clears = subject.state.plugin.filter(call => call === "unregisterAll").length;
+    assert.deepEqual(warned.mock.calls.map(([message]) => message), Array(clears).fill(UNREGISTER_FAILED));
+});
+
 test("on Wayland a window the hotkey cannot restore is told, and the next press tries again", async () => {
     const subject = await setup();
     const { state } = subject;
