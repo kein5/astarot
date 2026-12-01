@@ -154,6 +154,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("send_message_to_vrc", { namespace: "others" }),
         group("notification_vrc_sfx", { namespace: "others" }),
         group("send_received_message_to_vrc", { namespace: "others" }),
+        group("vrchat_presence_check", { namespace: "others" }),
         group("send_message_format", { namespace: "others" }),
         group("received_message_format", { namespace: "others" }),
     ]),
