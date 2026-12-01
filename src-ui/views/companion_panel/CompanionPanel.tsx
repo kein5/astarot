@@ -46,9 +46,10 @@ export const CompanionPanel = ({ bridge = companionBridge }: { bridge?: Companio
         }, error => console.warn("Companion panel could not read the state", error));
         if (focus && reads.live()) first.current?.focus();
     };
-    // The first read waits for both listeners, so no change is missed in between.
+    // The first read waits for both listeners, so no change is missed in between. Without them the
+    // panel never reads the state; the console says so (#1645 ★2).
     useTauriListeners([on(bridge.onChanged, () => refresh()), on(bridge.onOpened, () => refresh(true))],
-        { onReady: () => { void refresh(true); }, onError: () => {} });
+        { onReady: () => { void refresh(true); }, onError: error => console.warn("Companion panel could not listen for changes to the state", error) });
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") bridge.hide().catch(() => {}); };

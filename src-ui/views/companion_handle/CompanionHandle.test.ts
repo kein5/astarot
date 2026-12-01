@@ -27,7 +27,10 @@ const notYet = async (): Promise<void> => { throw new TypeError("the handle has 
 type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout>;
     request?: (action: string) => Promise<void>; changeLanguage?: (language: string) => Promise<void> };
 
-async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }, current = ready, refuse = false, reads = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads } = {}) {
+// listen: the errors the shell refuses the hexagram's listeners with, each by what it follows.
+type Listen = { changed?: Error; layout?: Error };
+
+async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }, current = ready, refuse = false, reads = {}, listen = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads; listen?: Listen } = {}) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_000_000 });
     const runtime = hooks(), calls: string[][] = [];
     const callbacks: { changed: () => unknown; layout: () => unknown } = { changed: notYet, layout: notYet };
@@ -58,8 +61,14 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
             calls.push(["retracted"]);
             if (refuse) throw new Error("the main window is gone");
         },
-        onChanged: async (callback: () => void) => { callbacks.changed = callback; return () => {}; },
-        onLayout: async (callback: () => void) => { callbacks.layout = callback; return () => {}; },
+        onChanged: async (callback: () => void) => {
+            if (listen.changed) throw listen.changed;
+            callbacks.changed = callback; return () => {};
+        },
+        onLayout: async (callback: () => void) => {
+            if (listen.layout) throw listen.layout;
+            callbacks.layout = callback; return () => {};
+        },
     });
     const { CompanionHandle } = await loadModule<typeof import("./CompanionHandle.tsx")>(new URL("./CompanionHandle.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
@@ -727,6 +736,22 @@ test("a read of the state or of the place that fails only warns; the hexagram ke
     assert.deepEqual(warn.mock.calls, [["Companion hexagram could not read the state", refused], ["Companion hexagram could not read its place", refused]]);
     assert.ok(s.render(), "still out");
     assert.equal(s.point("main_page.transcription_send").props["data-on"], true);
+});
+
+// #1645 ★2: a hexagram the shell gives no listeners never reads what they follow. It says so in the
+// console for each, and stays hidden, as it is before its first reads.
+test("listeners the shell does not set up are each warned about; the hexagram reads nothing and stays hidden", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const changed = new Error("the shell refused the state's subscription"), layout = new Error("the shell refused the place's subscription");
+    let reads = 0;
+    const counted = <T>(value: T) => async () => { reads++; return value; };
+    const s = await setup(context, { listen: { changed, layout }, reads: { status: counted(structuredClone(ready)),
+        layout: counted({ out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }) } });
+    await s.settle();
+    assert.deepEqual(warn.mock.calls, [["Companion hexagram could not listen for changes to the state", changed],
+        ["Companion hexagram could not listen for changes to its place", layout]]);
+    assert.equal(reads, 0, "neither the state nor the place is read");
+    assert.equal(s.render(), null);
 });
 
 test("a label pressed again after it failed says it is switching; each failure says so for its own time", async context => {

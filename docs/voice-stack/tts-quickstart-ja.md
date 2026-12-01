@@ -11,7 +11,8 @@ The item names below are those of the current English GUI.
    the full path of an existing Irodori-TTS GGUF model. `~` also works.
    Leave **Voice GGUF path (optional)** empty and set **Inference device** to **Automatic**.
 3. Press Enter in the path field, or leave it, and the path is saved; settings save by themselves.
-   Then press **Start server** for Japanese TTS and wait until it shows **Ready**. Saving alone does not start the model.
+   Saving alone does not start the model. The server starts when you turn on **Text to speech (TTS)** on the main screen,
+   or when you press **Play sample** on the card of the model in use (#1398); Settings has no start of its own.
 4. Set the speech settings in the upper part of the page to the values below. A choice is saved at once, and a typed value
    when you press Enter or leave the field.
 
@@ -64,11 +65,11 @@ Public use of the Saisho model requires a CC BY 4.0 credit. For details, see [th
 
 ## Low-latency standby for Japanese TTS
 
-Stop the Japanese server, set the inference device to GPU, select "Low-latency standby (Irodori-TTS on GPU)",
-then press "Save server settings" → "Start server". Check that it shows "Ready" and "Low-latency standby active".
+With **Text to speech (TTS)** off, so that the Japanese server is stopped, set the inference device to GPU and select
+"Low-latency standby (Irodori-TTS on GPU)". Turn on **Text to speech (TTS)**, then check that the server shows "Ready" and "Low-latency standby active".
 It is off by default. While it is on, the GPU keeps repeating short warm-up computations, so power use rises and it may compete with games.
-The audio from the standby computations is discarded and is not sent to the output. Standby continues even if you turn TTS off on the main screen.
-To stop standby, stop the Japanese server or quit ASTAROT.
+The audio from the standby computations is discarded and is not sent to the output. Turning TTS off on the main screen stops the server it started, and the standby with it.
+A server pre-started at launch keeps its standby until TTS has been turned on and off, or until you quit ASTAROT.
 
 With an RTX 4080 SUPER, a fixed short sentence and Irodori-TTS F16 already loaded, the final AppImage had a p95 of 50.1 ms over 30 runs,
 measured from sending in the GUI to the first PCM write. This does not guarantee the result for arbitrary text, other devices or use alongside a game, nor 100 ms until the sound reaches the ear.
@@ -147,7 +148,8 @@ AppImageにはspeech.cppの実行ファイルを同梱している。音声モ�
    既存のIrodori-TTS GGUFモデルのフルパスを入力する。`~`も利用できる。
    **Voice GGUF path (optional)** は空欄、**Inference device** は **Automatic** にする。
 3. パスの欄でEnterを押すか欄を離れると、パスを保存する。設定は自分で保存する。
-   そのあとJapanese TTSの **Start server** を押し、**Ready** になるまで待つ。保存だけではモデルを起動しない。
+   保存だけではモデルを起動しない。サーバーは、メイン画面の **Text to speech (TTS)** をオンにしたときか、
+   使用中のモデルのカードの **Play sample** を押したときに起動する（#1398）。設定には起動のボタンはない。
 4. 上側の読み上げ設定を次の値にする。選択はすぐに、打った値はEnterを押すか欄を離れたときに保存する。
 
 | 項目 | イヤホンで試すときの値 |
@@ -199,11 +201,11 @@ Saishoモデルの公開利用時はCC BY 4.0のクレジット表示が必要�
 
 ## 日本語TTSの低遅延待機
 
-日本語サーバーを停止してから、推論デバイスをGPUにし、「低遅延待機（Irodori-TTS・GPU）」を選んで
-「サーバー設定を保存」→「サーバーを起動」。準備完了と低遅延待機中の表示を確認する。
+「テキスト読み上げ（TTS）」をオフにして日本語サーバーが止まっている状態で、推論デバイスをGPUにし、「低遅延待機（Irodori-TTS・GPU）」を選ぶ。
+「テキスト読み上げ（TTS）」をオンにしてから、準備完了と低遅延待機中の表示を確認する。
 既定はOFF。ONの間はGPUで短い準備計算を繰り返すため、消費電力が増え、ゲームと競合する場合がある。
-待機計算の音声は破棄し、出力へは流さない。トップのTTSをOFFにしても待機は続く。
-待機を止めるには日本語サーバーを停止するかASTAROTを終了する。
+待機計算の音声は破棄し、出力へは流さない。トップのTTSをOFFにすると、TTSが起動したサーバーが止まり、待機も止まる。
+起動時に事前起動したサーバーの待機は、TTSを一度オンにしてからオフにするか、ASTAROTを終了するまで続く。
 
 RTX 4080 SUPER／固定短文／読込済みIrodori-TTS F16で、GUI送信から最初のPCM書込みまでの
 最終AppImageで30回のp95は50.1 msだった。任意の文章・機器・ゲーム併用や、耳に届くまで100 msを保証するものではない。

@@ -196,8 +196,11 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         setLayout(next);
         if (!next.out || next.leaving) setDocked(null);
     }, error => console.warn("Companion hexagram could not read its place", error));
-    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); }, onError: () => {} });
-    useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); }, onError: () => {} });
+    // Without a listener the hexagram never reads what it follows; the console says so (#1645 ★2).
+    useTauriListener(bridge.onChanged, refresh, { onReady: () => { void refresh(); },
+        onError: error => console.warn("Companion hexagram could not listen for changes to the state", error) });
+    useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); },
+        onError: error => console.warn("Companion hexagram could not listen for changes to its place", error) });
 
     // A press on a switch's label: the main window runs its own switch. Until it answers, the label
     // says that it is switching and cannot be pressed again; a request that could not be sent says so.

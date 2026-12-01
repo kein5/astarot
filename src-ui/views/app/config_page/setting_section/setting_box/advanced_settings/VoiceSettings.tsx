@@ -7,7 +7,7 @@ import { GenerationOptions, currentModelOptions, validGenerationOptions } from "
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { createLanguageNames } from "../../../../../../logics/common/languageNames.ts";
 import { TtsEngine, validCoeiroinkOptions, validAudioQueryOptions } from "../tts/TtsEngine";
-import { InAppVoicevoxSetup, VOICEVOX_CORE } from "../tts/InAppVoicevox";
+import { InAppVoicevoxSetup, VOICEVOX_CORE, useInAppVoicevoxOffered } from "../tts/InAppVoicevox";
 import { VoiceRouteSummary } from "../device/VoiceRouteSettings";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
 import { StatusLine } from "./StatusLine";
@@ -50,6 +50,8 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
     const { state: speechServers } = useSpeechServers();
     // The engines' list shares the catalogs' layout (#831).
     const layout = useCatalogLayout();
+    // Whether the package ships the VOICEVOX worker: without it, nothing of in-app VOICEVOX is set up here.
+    const inAppVoicevoxOffered = useInAppVoicevoxOffered();
     // Saves by itself (#1111, decided 3): a choice at once, a slider when let go, typed text when
     // focus leaves the form or on Enter.
     const form = useSettingsDraft(settings, error, updateError, {
@@ -163,7 +165,7 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
             <div data-setting-id="local_section">
                 <SectionLabelComponent sub label={t("config_page.tts.local_section.label")} desc={t("config_page.tts.local_section.desc")} />
             </div>
-            {inAppVoicevox && <InAppVoicevoxSetup />}
+            {inAppVoicevox && inAppVoicevoxOffered && <InAppVoicevoxSetup />}
             {setup}
         </div>
         <div className={styles.part} data-tts-part="external">

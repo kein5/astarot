@@ -245,7 +245,7 @@ The runtime goes through the runtime setup, like llama.cpp's server, into `vc_ru
 - The Windows runtime uses the DirectML build, which also runs on the CPU, and the operating system's `DirectML.dll` in System32 (decision ★1 (b) of 2026-11-29). No DirectML library is downloaded. Linux has no GPU route: VOICEVOX's GPU build for Linux needs CUDA, which ADR-019 keeps out.
 - Only the files the worker loads and their license texts are extracted, flat in `lib/`: the two libraries, the eight dictionary files, and `voicevox_core-LICENSE`, `voicevox_onnxruntime-TERMS.txt`, `voicevox_onnxruntime-third-party-notices.html` and `open_jtalk_dic-COPYING`. The Linux archive keeps its library behind a link, so the file is taken under its own name (`libvoicevox_onnxruntime.so.1.17.3`).
 - The check runs the worker with `--check`: it loads the libraries and the dictionary and starts a synthesizer, on the GPU route on Windows and on the CPU on Linux. No voice model is read. When the GPU route cannot start but the CPU can, the setup is still ready, with the notice `voicevox_gpu_unusable`.
-- A package without the worker (the Microsoft Store version, until its handling is decided) does not offer the runtime.
+- A package without the worker (the Microsoft Store version, until its handling is decided) does not offer the runtime, and the settings screen leaves in-app VOICEVOX out of the engine choice (decision ★5 (a) of 2026-11-29). The screen tells the two apart by whether the runtime catalog lists the VOICEVOX runtime. A choice saved where the worker shipped stays in the list, and its voice part says that this package does not include in-app VOICEVOX.
 - On 2026-11-30 the Linux runtime was set up by the download mechanism itself from the pinned archives and checked by the worker (`voicevox_sets_up_from_its_releases`, an ignored test). It has not been checked on a real Windows machine through the app.
 
 The voice models (VVM) are entries of the pinned catalog under the target `voicevox`, one card per file:
@@ -599,7 +599,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 - Windowsの実行環境は、CPUでも動くDirectML版と、OSのSystem32にある`DirectML.dll`を使う（2026-11-29の判断★1 (b)）。DirectMLのライブラリは取得しない。LinuxにGPUの経路はない。LinuxのVOICEVOXのGPU版にはCUDAが要り、ADR-019がCUDAを外しているためである。
 - アーカイブからは、ワーカーが読むファイルとそのライセンスの文だけを`lib/`に平らに取り出す。2つのライブラリ、辞書の8つのファイル、`voicevox_core-LICENSE`、`voicevox_onnxruntime-TERMS.txt`、`voicevox_onnxruntime-third-party-notices.html`、`open_jtalk_dic-COPYING`である。Linuxのアーカイブはライブラリをリンクの先に置いているので、ファイルをその名前（`libvoicevox_onnxruntime.so.1.17.3`）で取り出す。
 - 確認では、ワーカーを`--check`で動かす。ライブラリと辞書を読み込み、合成器を始める。WindowsではGPUの経路、LinuxではCPUで始める。声のモデルは読まない。GPUの経路で始められずCPUでは始められるときは、準備はできたことにして、`voicevox_gpu_unusable`を知らせる。
-- ワーカーのない配布物（扱いが決まるまでのMicrosoft Store版）は、実行環境を出さない。
+- ワーカーのない配布物（扱いが決まるまでのMicrosoft Store版）は、実行環境を出さない。設定画面も、エンジンの選択肢からアプリ内のVOICEVOXを外す（2026-11-29の判断★5 (a)）。画面は、実行環境のカタログにVOICEVOXの実行環境があるかどうかで見分ける。ワーカーのある配布物で保存した選択は一覧に残し、声の欄で、この配布物にはアプリ内のVOICEVOXが入っていないことを示す。
 - 2026-11-30に、固定したアーカイブからLinuxの実行環境を取得の仕組みそのもので準備し、ワーカーで確かめた（無視する試験の`voicevox_sets_up_from_its_releases`）。Windowsの実機では、アプリを通しての確認をしていない。
 
 声のモデル（VVM）は、固定のカタログの対象`voicevox`の項目で、1ファイルを1枚のカードにする。

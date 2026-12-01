@@ -46,7 +46,7 @@ const SECTIONS: Record<string, [string, Record<Lang, string>]> = {
 const QUICK_SETTINGS: Record<Lang, string> = { ja: "クイック設定", en: "Quick settings" };
 const FLOW_BUTTON: Record<Lang, string> = { ja: "入力と出力", en: "Inputs and outputs" };
 const REVIEW: Record<Lang, string> = { ja: "取得内容を確認", en: "Review download" };
-const OPEN_SETUP: Record<Lang, string> = { ja: "初期設定を開く", en: "Open setup" };
+const OPEN_SETUP: Record<Lang, string> = { ja: "初期設定を開く", en: "Open First-run setup" };
 const FLOW_LATEST = "ありがとうございます。お願いします！";
 // The last line of app/captionOverlay.tsx, to know its captions are drawn.
 const CAPTION_SAMPLE = "Thank you. I'm looking forward to it!";

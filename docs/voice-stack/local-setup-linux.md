@@ -26,7 +26,7 @@ For `setup:resources`, see the [development guide](../development.md#tauriが読
 ### Prepare the bundled server and the audio helpers
 
 In a development launch, the backend reads the bundled speech.cpp server and the audio route helpers from `build/` in the source tree.
-A new checkout or worktree has no `build/`, so unless you prepare it, pressing "Start server" under "TTS" or "Speech recognition" in Settings fails.
+A new checkout or worktree has no `build/`, so unless you prepare it, the bundled servers cannot start: turning on Text to speech (TTS), Mic input or Listening, or playing a sample of a TTS model, fails.
 
 ```sh
 mise run build:voice-gate
@@ -242,7 +242,7 @@ mise run setup:resources  # tauri dev と cargo check が読む src-tauri/bin/_i
 ### 同梱サーバーと音声ヘルパーを用意する
 
 開発起動のバックエンドは、同梱speech.cppサーバーと音声経路のヘルパーをソースツリーの`build/`から読む。
-新しいcheckoutやworktreeには`build/`がないので、用意しないと設定の「TTS」や「音声認識」で「サーバーを起動」を押しても失敗する。
+新しいcheckoutやworktreeには`build/`がないので、用意しないと同梱サーバーを起動できない。テキスト読み上げ（TTS）、マイク入力、聞き取りのスイッチのオンや、TTSのモデルの試聴が失敗する。
 
 ```sh
 mise run build:voice-gate
