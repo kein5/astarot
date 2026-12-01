@@ -248,6 +248,8 @@ export interface SettingValues {
     EnableAutoExportMessageLogs: boolean;
     // "found", "not_found" or "unknown"; null until asked.
     VrchatOscPresence: string | null;
+    // Whether the app looks for VRChat on this PC (#1662).
+    EnableVrchatPresenceCheck: boolean;
     EnableVrcMicMuteSync: boolean;
     // The avatar link (#382): its switches and each part's parameter name.
     AvatarParameters: AvatarParameters;

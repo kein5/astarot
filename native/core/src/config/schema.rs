@@ -957,6 +957,9 @@ pub fn keys() -> Vec<Key> {
         // Core only (#559): OSCQuery (receiving VRChat's parameters, the mDNS advertisement and
         // the discovery of VRChat) runs; off, messages are still sent.
         key("OSC_QUERY", b()),
+        // Core only (#1662): the app looks for VRChat on this PC when the UI asks. Off, for uses
+        // outside VRChat, the answer is unknown without asking, and the UI warns of nothing.
+        key("VRCHAT_PRESENCE_CHECK", b()),
         key("AUTO_CLEAR_MESSAGE_BOX", b()),
         // Whether the app looks for a new version at start (#343; the UI reads it).
         key("CHECK_SOFTWARE_UPDATES", b()),
@@ -1252,6 +1255,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OSC_IP_ADDRESS", json!("127.0.0.1")),
         ("OSC_PORT", json!(9000)),
         ("OSC_QUERY", json!(true)),
+        ("VRCHAT_PRESENCE_CHECK", json!(true)),
         ("AUTO_CLEAR_MESSAGE_BOX", json!(true)),
         ("CHECK_SOFTWARE_UPDATES", json!(true)),
         ("START_SPEECH_SERVERS_AT_LAUNCH", json!(false)),

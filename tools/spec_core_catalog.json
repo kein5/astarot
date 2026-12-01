@@ -1417,6 +1417,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/osc_ip_address",
       "wait_for_init": false,
       "immediate": false
@@ -5090,6 +5105,11 @@
     },
     {
       "key": "OSC_QUERY",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "VRCHAT_PRESENCE_CHECK",
       "kind": "saved",
       "default": true
     },

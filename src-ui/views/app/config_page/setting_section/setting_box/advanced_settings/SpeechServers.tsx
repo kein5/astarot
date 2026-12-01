@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useAdvancedSettings } from "@logics_configs";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import * as styles from "./VoiceSettings.css.ts";
 import { ModelDownloads, HardwareReadout } from "./ModelDownloads";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
@@ -79,8 +79,8 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
         const timer = setTimeout(() => { updateError("speech_server_request_unconfirmed"); }, 5000);
         return () => clearTimeout(timer);
     }, [saving, pendingKey, updateError]);
-    const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(previous => previous && ({ ...previous,
-        profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } }));
+    const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(ifDrafted(previous => ({ ...previous,
+        profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } })));
     const stateText = (name: SpeechServerName) => t(`speech_servers.state_${pending[name] ? "pending" : state[name]?.state ?? "unknown"}`);
     // The servers a settings row runs (#1396, decided on 2026-11-28). The asr row runs Mic input's
     // server, and Listening's own while Listening has a model of its own in the saved settings
