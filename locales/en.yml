@@ -11,6 +11,7 @@ vrchat_presence:
     unknown: "VRChat cannot be checked: the destination is another machine, or OSC receiving has not started."
     osc_query_off: "VRChat cannot be checked while OSCQuery is off. Messages are still sent."
     sending_off: "Sending messages to VRChat is off."
+    check_off: "Checking for VRChat is off. Messages are still sent."
 
 voice:
     direct_mode: "Direct voice mode"
@@ -1222,6 +1223,9 @@ config_page:
         send_received_message_to_vrc:
             label: "Send received message to VRChat"
             desc: "Sends the messages transcribed from the speaker audio to VRChat's chatbox."
+        vrchat_presence_check:
+            label: "Check for VRChat on your PC"
+            desc: "Shows whether a VRChat with OSC enabled is on your PC, and marks a message sent while none is found as \"VRChat not found\". Turn this off when you use ASTAROT without VRChat, for example on a Discord call. Messages are still sent while it is off."
         message_format_common:
             example_view:
                 title: "Preview"

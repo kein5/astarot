@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (563: get 250, set 145, delete 13, enable 49, disable 52, run 54)
+## Requests (566: get 251, set 145, delete 13, enable 50, disable 53, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -299,6 +299,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/enable/send_message_to_vrc` | enable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/set/disable/send_message_to_vrc` | disable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/get/data/vrchat_osc_presence` | get | accepted | useOthers.updateFromBackendVrchatOscPresence |  |
+| `/get/data/vrchat_presence_check` | get | accepted | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
+| `/set/enable/vrchat_presence_check` | enable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
+| `/set/disable/vrchat_presence_check` | disable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
 | `/set/data/osc_ip_address` | set | accepted | useAdvancedSettings.setSuccessOscIpAddress |  |
 | `/set/data/osc_port` | set | accepted | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | enable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
@@ -725,7 +728,7 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/set/disable/talk_ai_proxy`
 - `/set/enable/talk_ai_proxy`
 
-## Routes only in the UI (60)
+## Routes only in the UI (61)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
@@ -785,6 +788,7 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
+- `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
 - `/set/disable/tray_companion_wheel_hint_shown`
@@ -802,7 +806,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（563件: 取得 250、設定 145、削除 13、有効化 49、無効化 52、実行 54）
+## 要求（566件: 取得 251、設定 145、削除 13、有効化 50、無効化 53、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1089,6 +1093,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/enable/send_message_to_vrc` | 有効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/set/disable/send_message_to_vrc` | 無効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/get/data/vrchat_osc_presence` | 取得 | 可 | useOthers.updateFromBackendVrchatOscPresence |  |
+| `/get/data/vrchat_presence_check` | 取得 | 可 | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
+| `/set/enable/vrchat_presence_check` | 有効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
+| `/set/disable/vrchat_presence_check` | 無効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
 | `/set/data/osc_ip_address` | 設定 | 可 | useAdvancedSettings.setSuccessOscIpAddress |  |
 | `/set/data/osc_port` | 設定 | 可 | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
@@ -1515,7 +1522,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/set/disable/talk_ai_proxy`
 - `/set/enable/talk_ai_proxy`
 
-## UIだけにあるルート（60件）
+## UIだけにあるルート（61件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -1575,6 +1582,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
+- `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
 - `/set/disable/tray_companion_wheel_hint_shown`

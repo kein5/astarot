@@ -186,7 +186,7 @@ test("IA-03: the VRChat page keeps the chatbox in sight; what is set once, and t
     const { outside, fold } = pageParts(read("vrchat/Vrchat.tsx"), "Vrchat");
     assert.deepEqual(outside, ["VrchatPresence", "SendMessageToVrcContainer", "SendOnlyTranslatedMessagesContainer", "ChatReadingPointer"]);
     assert.deepEqual(fold, ["EnableNotificationVrcSfxContainer", "SendReceivedMessageToVrcContainer", "VrcMicMuteSyncContainer",
-        "SendMessageFormatPartsContainer", "ReceivedMessageFormatPartsContainer", "PagePointer", "VoiceRouteSummary", "PagePointer"]);
+        "VrchatPresenceCheckContainer", "SendMessageFormatPartsContainer", "ReceivedMessageFormatPartsContainer", "PagePointer", "VoiceRouteSummary", "PagePointer"]);
     // The voice route and the speech output have one place each; this page only leads there.
     const source = read("vrchat/Vrchat.tsx");
     assert.doesNotMatch(source, /<VoiceRouteSettings|<TtsOutputDeviceSettings/);

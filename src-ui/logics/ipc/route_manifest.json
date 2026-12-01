@@ -248,6 +248,7 @@
     "/get/data/vr_panel_layout": "useVr.updateFromBackendVrPanelLayout",
     "/get/data/vrc_mic_mute_sync": "useOthers.updateFromBackendEnableVrcMicMuteSync",
     "/get/data/vrchat_osc_presence": "useOthers.updateFromBackendVrchatOscPresence",
+    "/get/data/vrchat_presence_check": "useOthers.updateFromBackendEnableVrchatPresenceCheck",
     "/get/data/websocket_auth_token": "useAdvancedSettings.updateFromBackendWebsocketAuthToken",
     "/get/data/websocket_host": "useAdvancedSettings.updateFromBackendWebsocketHost",
     "/get/data/websocket_port": "useAdvancedSettings.updateFromBackendWebsocketPort",
@@ -566,6 +567,7 @@
     "/set/data/usage_presets": "useUsagePresets.setSuccessUsagePresets",
     "/set/data/voice_settings": "useVoice.updateSettings",
     "/set/data/vrc_mic_mute_sync": "useOthers.setSuccessEnableVrcMicMuteSync",
+    "/set/data/vrchat_presence_check": "useOthers.setSuccessEnableVrchatPresenceCheck",
     "/set/data/websocket_host": "useAdvancedSettings.setSuccessWebsocketHost",
     "/set/data/websocket_port": "useAdvancedSettings.setSuccessWebsocketPort",
     "/set/data/websocket_server": "useAdvancedSettings.setSuccessEnableWebsocket",
@@ -621,6 +623,7 @@
     "/set/disable/tray_companion_wheel_hint_shown": "useTrayCompanion.setSuccessTrayCompanionWheelHintShown",
     "/set/disable/virtual_mic_notice": "useVirtualMic.updateNotice",
     "/set/disable/vrc_mic_mute_sync": "useOthers.setSuccessEnableVrcMicMuteSync",
+    "/set/disable/vrchat_presence_check": "useOthers.setSuccessEnableVrchatPresenceCheck",
     "/set/disable/websocket_server": "useAdvancedSettings.setSuccessEnableWebsocket",
     "/set/disable/websocket_speaker_names": "useAdvancedSettings.setSuccessEnableWebsocketSpeakerNames",
     "/set/enable/auto_clear_message_box": "useOthers.setSuccessEnableAutoClearMessageInputBox",
@@ -670,6 +673,7 @@
     "/set/enable/tray_companion_hexagram": "useTrayCompanion.setSuccessTrayCompanionHexagram",
     "/set/enable/tray_companion_wheel_hint_shown": "useTrayCompanion.setSuccessTrayCompanionWheelHintShown",
     "/set/enable/vrc_mic_mute_sync": "useOthers.setSuccessEnableVrcMicMuteSync",
+    "/set/enable/vrchat_presence_check": "useOthers.setSuccessEnableVrchatPresenceCheck",
     "/set/enable/websocket_server": "useAdvancedSettings.setSuccessEnableWebsocket",
     "/set/enable/websocket_speaker_names": "useAdvancedSettings.setSuccessEnableWebsocketSpeakerNames"
   }

@@ -715,7 +715,8 @@ const Findings = ({ recognition, focus = setupFocus(null), missing = null, recog
 // a choice made elsewhere.
 type FindingState = ItemState;
 const VRCHAT_STATES: Record<VrchatPresenceState, FindingState> = {
-    found: "ready", not_found: "attention", checking: "checking", unknown: "neutral", sending_off: "neutral", osc_query_off: "neutral",
+    found: "ready", not_found: "attention", checking: "checking", unknown: "neutral", sending_off: "neutral", check_off: "neutral",
+    osc_query_off: "neutral",
 };
 const RECOGNITION_STATES: Record<RecognitionState, FindingState> = {
     ready: "ready", needs_setup: "attention", unknown: "checking", cloud: "neutral", own_server: "neutral",

@@ -3,6 +3,7 @@ import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, stubGlobals } from "../../../../logics/test/hookHarness.ts";
 import type { MessageLogRow } from "../../../../logics/transcription/realtimeCaptionState.ts";
+import { sentWhileVrchatMissing } from "../../../../logics/common/vrchatDelivery.ts";
 
 // #1515: once the log has rows, the empty conversation's line on turning OSC on in VRChat is gone.
 // The same line stands above the log while no VRChat with OSC on is found, and each message of the
@@ -11,20 +12,22 @@ import type { MessageLogRow } from "../../../../logics/transcription/realtimeCap
 
 interface Situation {
     presence: unknown;
+    check: boolean;
     rows: MessageLogRow[];
 }
 
 const sent = (id: string, status = "ok"): MessageLogRow => ({ id, category: "sent", status,
     messages: { original: { message: "Hello", transliteration: [] }, translations: [] } });
 
-async function setup(context: TestContext, { presence = null, rows = [] }: Partial<Situation> = {}) {
+async function setup(context: TestContext, { presence = null, check = true, rows = [] }: Partial<Situation> = {}) {
     const runtime = hooks(), asked: boolean[] = [], timers: { ms: number; cleared: boolean }[] = [];
-    const state: Situation = { presence, rows };
+    const state: Situation = { presence, check, rows };
     stubGlobals(context, { setInterval: (_: () => void, ms: number) => { timers.push({ ms, cleared: false }); return timers.length - 1; },
         clearInterval: (id: number) => { timers[id].cleared = true; } });
     const presenceModule = await loadModule<typeof import("./VrchatPresence.tsx")>(new URL("./VrchatPresence.tsx", import.meta.url), runtime, {
         "@logics_configs": { useOthers: () => ({ currentVrchatOscPresence: { data: state.presence },
-            currentEnableSendMessageToVrc: { data: true }, getVrchatOscPresence: () => asked.push(true) }),
+            currentEnableSendMessageToVrc: { data: true }, currentEnableVrchatPresenceCheck: { data: state.check },
+            getVrchatOscPresence: () => asked.push(true) }),
         useAdvancedSettings: () => ({ currentEnableOscQuery: { data: true } }) },
         "../../config_page/setting_section/setting_box/_components/env_readout/EnvReadout": { EnvReadout: () => null },
     });
@@ -73,4 +76,17 @@ test("a message of the user's own is noted with whether VRChat was found when it
     const before = s.state.rows;
     s.draw();
     assert.equal(s.state.rows, before);
+});
+
+test("with the check turned off no line stands, VRChat is not asked, and no message is marked as sent while VRChat was missing", async context => {
+    // #1662: for uses outside VRChat. A row noted while the check was on keeps its note.
+    const s = await setup(context, { presence: "not_found", rows: [sent("before")] });
+    s.draw();
+    s.state.check = false;
+    s.state.rows = [...s.state.rows, sent("after")];
+    assert.equal(s.draw(), null);
+    assert.deepEqual(s.state.rows.map(row => row.vrchat_presence ?? null), ["not_found", "check_off"]);
+    assert.deepEqual(s.state.rows.map(sentWhileVrchatMissing), [true, false]);
+    assert.equal(s.asked.length, 1, "only while the check was on");
+    assert.deepEqual(s.timers.map(timer => timer.cleared), [true]);
 });

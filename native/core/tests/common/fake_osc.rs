@@ -20,6 +20,8 @@ pub struct FakeOsc {
     pub stopped: AtomicBool,
     /// What VRChat answers: its presence and `MuteSelf`.
     pub presence: Mutex<Option<bool>>,
+    /// How many times VRChat's presence was asked for.
+    pub presence_queries: AtomicUsize,
     pub mute: Mutex<Option<bool>>,
     pub mute_queries: AtomicUsize,
     targets: Mutex<Vec<(String, Target)>>,
@@ -35,6 +37,7 @@ impl FakeOsc {
             shut: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             presence: Mutex::new(Some(true)),
+            presence_queries: AtomicUsize::new(0),
             mute: Mutex::new(Some(false)),
             mute_queries: AtomicUsize::new(0),
             targets: Mutex::new(Vec::new()),
@@ -137,6 +140,7 @@ impl Osc for FakeOsc {
     }
 
     fn vrchat_presence(&self) -> Option<bool> {
+        self.presence_queries.fetch_add(1, Ordering::SeqCst);
         if !self.query_enabled() {
             return None;
         }
