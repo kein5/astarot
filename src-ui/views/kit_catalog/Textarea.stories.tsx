@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
-import { Textarea, type TextareaProps } from "../kit/index.ts";
+import { Textarea, type TextareaProps } from "astarot-segal";
 import { Example } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

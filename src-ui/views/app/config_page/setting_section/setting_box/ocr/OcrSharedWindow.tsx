@@ -5,7 +5,7 @@ import { sharedWindowView } from "../../../../../../logics/configs/ocrSharedWind
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { RegionTitle } from "./OcrRegions";
 import * as styles from "./Ocr.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 // Linux on Wayland: share one window with chat reading through the desktop's own dialog.
 // For a VRChat window that cannot be found by its name (native Wayland). Shown nowhere else.

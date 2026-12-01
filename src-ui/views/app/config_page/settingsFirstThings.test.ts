@@ -350,7 +350,7 @@ test("each API speech recognition provider is one fold; the selected one stays o
         ...dependencies, react: runtime.api,
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready", server: "bundled" }) }, "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "@logics_configs": { useTranscription: () => state },
-        "../../../../../kit/index.ts": kitStandIns,
+        "astarot-segal": kitStandIns,
         "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: engines,
             cloudTranscriptionEngine: (id: unknown) => engines.find(engine => engine.id === id) ?? null },
         "../_components/setup_section/SetupSection": { SetupSection },
@@ -442,7 +442,7 @@ test("each translation provider is one fold that says whether it can be used; th
         "../_components/setup_section/SetupSection": { SetupSection },
         // The translation catalog (#413) has cards, not provider folds.
         "./TranslationCatalog": { TranslationCatalogGroup: () => null },
-        "../../../../../kit/index.ts": { Badge: "badge" },
+        "astarot-segal": { Badge: "badge" },
         // The page asks for the catalog, and reads the line of its 「詳細設定」 (#1266).
         "@logics_configs": { useTranslation: () => ({}) },
         "../../../../../../logics/translation/useTranslationCatalog": { useTranslationCatalog: () => ({ send() {} }) },

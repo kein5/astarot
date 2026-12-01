@@ -1,7 +1,7 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "../../../../../../theme/vars.css.ts";
 import { loader as spinner } from "../../../../../../common_css/mixins.ts";
-import { focusRing } from "../../../../../../kit/shared.css.ts";
+import { focusRing } from "astarot-segal/styles";
 
 export const dense = style({});
 

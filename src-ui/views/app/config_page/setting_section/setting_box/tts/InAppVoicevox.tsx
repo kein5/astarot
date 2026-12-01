@@ -11,7 +11,7 @@ import { FormRow } from "../_components/form_row/FormRow";
 import { Description } from "../_components/description/Description";
 import { VcRuntimeSetup } from "../advanced_settings/VcRuntimeSetup";
 import { ModelDownloads } from "../advanced_settings/ModelDownloads";
-import { Button, Select, SelectOptGroup, SelectOption } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOptGroup, SelectOption } from "astarot-segal";
 import type { TtsDraftSetter } from "./TtsEngine";
 
 // In-app VOICEVOX (ADR-019): VOICEVOX CORE in ASTAROT's own worker, with a runtime and voice packs

@@ -6,7 +6,7 @@ import { VcRuntimeSetup } from "../advanced_settings/VcRuntimeSetup";
 import { SectionLabelComponent } from "../_components";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import * as pair from "./TranslationGpuRuntimes.css.ts";
-import { Badge } from "../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 
 // The GPU builds of ONNX Runtime for the local translation (core-integration, decision 2 (c)).
 // The packages ship the CPU build only. These are fetched after the user's consent, where they

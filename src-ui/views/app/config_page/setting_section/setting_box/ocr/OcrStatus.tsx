@@ -5,7 +5,7 @@ import { captureStatusSummary } from "../../../../../../logics/configs/ocrReadin
 import type { OcrReadiness } from "../../../../../../logics/configs/ocrReadiness";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import * as styles from "./Ocr.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 type OcrStatusProps = {
     readiness: OcrReadiness | null;

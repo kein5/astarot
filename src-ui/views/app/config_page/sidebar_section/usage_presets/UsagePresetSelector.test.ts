@@ -25,7 +25,7 @@ const setup = async (data: unknown, state = "ok", environment: { data: unknown; 
             useUsageEnvironment: () => ({ currentUsageEnvironment: environment, setUsageEnvironment: (value: unknown) => { places.push(value); } }),
         },
         "../../../../../logics/configs/usagePresets.ts": usagePresets,
-        "../../../../common_components/tooltip/Tooltip.tsx": { Tooltip },
+        "astarot-segal": { Tooltip },
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key}:${JSON.stringify(values)}` : key }) },
     });
     const render = (props: { isCompact: boolean } = { isCompact: false }) => runtime.render(module.UsagePresetSelector, props);

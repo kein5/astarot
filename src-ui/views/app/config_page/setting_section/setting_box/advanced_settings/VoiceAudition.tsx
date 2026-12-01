@@ -1,7 +1,6 @@
 import { useId } from "react";
 import { useI18n } from "@useI18n";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Button } from "../../../../../kit/index.ts";
+import { Button, Tooltip } from "astarot-segal";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { useVoiceAudition } from "../../../../../../logics/voice/useVoiceAudition";

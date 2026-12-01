@@ -18,9 +18,10 @@ class MutationChangedTests(unittest.TestCase):
         self.assertIn("src-ui/views/**/*.tsx", self.include)
         changed = [
             "src-ui/logics/voice/modelCatalog.ts",
-            "src-ui/views/kit/Button.tsx",
-            "src-ui/views/kit/Button.css.ts",
-            "src-ui/views/kit/kit.test.ts",
+            "src-ui/views/app/App.tsx",
+            "packages/segal/src/Button.tsx",
+            "packages/segal/src/Button.css.ts",
+            "packages/segal/src/kit.test.ts",
             "src-ui/logics/test/hookHarness.ts",
             "src-ui/logics/_test_data.ts",
             "src-ui/inertAttribute.d.ts",
@@ -29,7 +30,7 @@ class MutationChangedTests(unittest.TestCase):
             "native/ops/src/downloads/catalog.rs",
         ]
         self.assertEqual(subject.ui_sources(changed, self.include, self.exclude),
-                         ["src-ui/logics/voice/modelCatalog.ts", "src-ui/views/kit/Button.tsx"])
+                         ["src-ui/logics/voice/modelCatalog.ts", "src-ui/views/app/App.tsx", "packages/segal/src/Button.tsx"])
 
     def test_a_rust_crate_counts_when_its_sources_changed(self):
         changed = ["native/ops/src/downloads/catalog.rs", "native/ops/tests/downloads.rs", "native/core/src/voice_settings.rs",

@@ -1,5 +1,5 @@
 import { useLanguageSettings } from "@logics_main";
-import { ToggleGroup, ToggleGroupItem } from "../../../../../kit/index.ts";
+import { ToggleGroup, ToggleGroupItem } from "astarot-segal";
 import * as styles from "./PresetTabSelector.css.ts";
 
 const PRESETS = ["1", "2", "3"] as const;

@@ -37,7 +37,7 @@ async function setup(context: TestContext, values: Partial<Values> = {}) {
         "../../../logics/common/languageNames.ts": languageNames,
         "../../../logics/configs/usagePresets.ts": usagePresets,
         "../../../logics/setup/setupUses.ts": usesLogic,
-        "../../kit/index.ts": kitStandIns,
+        "astarot-segal": kitStandIns,
     });
     const done: string[] = [];
     const render = () => runtime.render(FirstRunUsesStep, { onLater: () => done.push("later"), onNext: () => done.push("next") });
