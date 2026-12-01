@@ -43,7 +43,7 @@ import "./main/useIsMainPageCompactMode";
 import "./main/useMessageInputBoxRatio";
 import "./main/useLanguageSettings";
 import { read as readTalkAi } from "./talk_ai/useTalkAiSession";
-import { fail as failTalkAiProxy } from "./talk_ai/useTalkAiProxy";
+import { read as readTalkAiProxy } from "./talk_ai/useTalkAiProxy";
 import { readyDomains, stopDomains } from "./state/domainLifecycle.ts";
 import { allReceivers } from "./state/domainReceivers.ts";
 import { startDomainPolls } from "./state/domainPolls.ts";
@@ -169,11 +169,8 @@ export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
 
 const TRANSCRIPTION_TOGGLES = ["/set/enable/transcription_send", "/set/disable/transcription_send",
     "/set/enable/transcription_receive", "/set/disable/transcription_receive"];
-// The proxy conversation's own requests (#1564): a refusal of one is said in its section
-// (useTalkAiProxy.fail). Its settings are not among them, as Talk AI's are not.
-const TALK_AI_PROXY_REQUESTS = ["/get/data/talk_ai_proxy_readiness", "/get/data/talk_ai_proxy_transcript", "/set/enable/talk_ai_proxy",
-    "/set/disable/talk_ai_proxy", "/set/data/talk_ai_proxy_stop_answer", "/set/data/talk_ai_proxy_resume", "/set/data/talk_ai_proxy_clear_transcript"];
-// The proxy's settings: a change also changes what a start still needs.
+// The proxy's settings: a change also changes what a start still needs, which is read through the
+// proxy (useTalkAiProxy.ts), as its section says a refusal of that read.
 const TALK_AI_PROXY_SETTINGS = ["/set/data/talk_ai_proxy_names", "/set/data/talk_ai_proxy_backend", "/set/data/talk_ai_proxy_model",
     "/set/data/talk_ai_proxy_local_url", "/set/data/talk_ai_proxy_notice_ack", "/set/data/talk_ai_auth_key"];
 // The settings whose change moves the local entry's address or ends a conversation.
@@ -216,6 +213,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
     const catalogRead: (endpoint: string) => unknown = view ? quiet : sendTranslationCatalog;
     const talkAiRead: (endpoint: string) => unknown = view ? quiet : readTalkAi;
+    const talkAiProxyRead: (endpoint: string) => unknown = view ? quiet : readTalkAiProxy;
     // A read a line asks again. When it does not go out while the core runs, what the window shows
     // may be old, so it says the request was not sent, as ipcClient.ts does for a request whose
     // control it gives back; one that failed on the way is logged too. With the core stopped nothing
@@ -339,11 +337,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             speechRead("/get/data/speech_server_state");
             realtimeRead("/get/data/realtime_asr_state");
         }
-        if (status !== 200 && TALK_AI_PROXY_REQUESTS.includes(endpoint)) {
-            failTalkAiProxy(errorCodeOf(result) || "talk_request_failed", endpoint);
-            return;
-        }
-        if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness");
+        if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness", talkAiProxyRead);
         // The address of the local entry is in the catalog; a new one is read with it.
         if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
         // Another partner starts with its own voice: the core cleared the voice (#1504).

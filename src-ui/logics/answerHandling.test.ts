@@ -90,7 +90,9 @@ test("everything the routes ask the core for is a request the core answers", asy
 const FEATURE_REQUESTS = ["/run/start_vc_runtime_setup", "/get/data/vc_runtime_state", "/run/register_translation_catalog_entry",
     "/get/data/translation_catalog", "/run/use_transcription_catalog_entry", "/run/start_model_download", "/run/register_user_model",
     "/get/data/model_download_hardware", "/run/enable_tts", "/run/disable_tts", "/run/start_speech_server", "/set/data/speech_server_settings",
-    "/run/virtual_mic_test", "/set/enable/talk_ai", "/get/data/talk_ai_catalog", "/run/start_gpu_check", "/get/data/gpu_check_state",
+    "/run/virtual_mic_test", "/set/enable/talk_ai", "/get/data/talk_ai_catalog", "/set/enable/talk_ai_proxy", "/set/disable/talk_ai_proxy",
+    "/set/data/talk_ai_proxy_stop_answer", "/set/data/talk_ai_proxy_resume", "/set/data/talk_ai_proxy_clear_transcript",
+    "/get/data/talk_ai_proxy_readiness", "/get/data/talk_ai_proxy_transcript", "/run/start_gpu_check", "/get/data/gpu_check_state",
     "/run/start_voice_audition", "/run/start_realtime_asr", "/set/data/realtime_asr_settings", "/run/start_direct_voice",
     "/get/data/direct_voice_state", "/set/data/voice_settings", "/get/data/voice_status", "/run/stop_voice", "/run/mute_voice",
     "/run/export_vocabulary", "/set/data/path_logs", "/set/data/speaker_names"];
@@ -283,6 +285,20 @@ test("a new address of the local Talk AI server reads the catalog that shows it"
         const r = await loadRecordedRoutes();
         r.receive(endpoint, 200, "ws://127.0.0.1:8001/v1/realtime");
         assert.ok(sent(r).includes("/get/data/talk_ai_catalog"), endpoint);
+    }
+});
+
+// A proxy setting's change reads what a start still needs through the proxy, which says a refusal
+// of that read in its section (useTalkAiProxy.ts, #1328); the settings window asks nothing again.
+test("a changed proxy setting reads again what a start still needs, through the proxy", async () => {
+    for (const endpoint of ["/set/data/talk_ai_proxy_names", "/set/data/talk_ai_proxy_backend", "/set/data/talk_ai_auth_key"]) {
+        const r = await loadRecordedRoutes();
+        r.receive(endpoint, 200, []);
+        assert.deepEqual(r.argsOf("useTalkAiProxy.read"), [["/get/data/talk_ai_proxy_readiness"]], endpoint);
+        assert.equal(r.argsOf("ipcClient.sendCommand").some(([read]) => read === "/get/data/talk_ai_proxy_readiness"), false, endpoint);
+        const settingsWindow = await loadRecordedRoutes({ view: true });
+        settingsWindow.receive(endpoint, 200, []);
+        assert.deepEqual(settingsWindow.argsOf("useTalkAiProxy.read"), [], endpoint);
     }
 });
 
