@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
+import { companionReport } from "../companion/status.ts";
 import {
     IDLE_STATUS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, companionTalkAi, errorKeys, isActive,
     isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
@@ -42,11 +43,12 @@ test("a status the core did not send in its shape is no session, and nothing sho
 test("the tray is told the flags of an open conversation and its partner's name, and nothing of one that is not open", () => {
     const flags = { sending_audio: true, sending_screen: true, share_output: true, manual_turns: true };
     assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "ready", ...flags })),
-        { active: true, ready: true, ...flags, provider_name: "OpenAI Realtime" });
+        { active: true, ready: true, ...flags, provider_name: "OpenAI Realtime", proxy: false, proxy_state: null });
     // Connecting, with a status from before the core named its partner: open, not ready, no name.
     assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: 5, phase: "connecting", ...flags })),
-        { active: true, ready: false, ...flags, provider_name: "" });
-    const off = { active: false, ready: false, sending_audio: false, sending_screen: false, share_output: false, manual_turns: false, provider_name: "" };
+        { active: true, ready: false, ...flags, provider_name: "", proxy: false, proxy_state: null });
+    const off = { active: false, ready: false, sending_audio: false, sending_screen: false, share_output: false, manual_turns: false, provider_name: "",
+        proxy: false, proxy_state: null };
     assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "failed", ...flags })), off);
     assert.deepEqual(companionTalkAi(IDLE_STATUS), off);
 });
@@ -191,6 +193,19 @@ test("the Talk AI page is in the menu whatever the usage presets, with no switch
     assert.equal(experimentalFeatureLeadKey("talk_ai"), null);
     assert.ok(ALWAYS_SHOWN_TABS.includes("talk_ai"));
     for (const picked of [["translation"], ["nonverbal", "voice_changer"], ["accessibility"], ["all"], null]) assert.equal(isTabShown(picked, "talk_ai"), true, String(picked));
+});
+
+// #1565: the tray is told that a proxy session is open and what it does, by fixed codes only.
+test("the tray is told of a proxy session by its fixed state", () => {
+    const proxy = companionTalkAi(readStatus({ session_id: 2, mode: "proxy", phase: "ready", provider_name: "OpenAI", proxy_state: "yielded", share_output: true }));
+    assert.deepEqual([proxy.active, proxy.proxy, proxy.proxy_state, proxy.share_output], [true, true, "yielded", true]);
+    const direct = companionTalkAi(readStatus({ session_id: 3, mode: "direct", phase: "ready" }));
+    assert.deepEqual([direct.proxy, direct.proxy_state], [false, null]);
+    const ended = companionTalkAi(readStatus({ session_id: 2, mode: "proxy", phase: "idle", proxy_state: "listening" }));
+    assert.deepEqual([ended.active, ended.proxy, ended.proxy_state], [false, false, null]);
+    const menu = companionReport({ mic: undefined, translation: undefined, talkAi: proxy, t: key => key }).menu;
+    assert.equal(menu.talk_ai_stop, "companion.menu_talk_ai_proxy_stop");
+    assert.equal(companionReport({ mic: undefined, translation: undefined, t: key => key }).menu.talk_ai_stop, "companion.menu_talk_ai_stop");
 });
 
 // #1524: the check's answer names the address it checked; the view keeps it for that address, and a

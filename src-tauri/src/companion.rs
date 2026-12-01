@@ -2195,7 +2195,7 @@ mod tests {
         assert_eq!(status["talk_ai"]["active"], true);
         assert_eq!(status["talk_ai"]["provider_name"], "OpenAI Realtime");
         // Its actions end it, stop the answer and end the turn; none starts one, and none is a switch's.
-        assert_eq!(talk_ai::ACTIONS, ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]);
+        assert_eq!(talk_ai::ACTIONS, ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]);
         assert!(talk_ai::ACTIONS.iter().all(|action| !ACTIONS.contains(action) && !PHRASES.contains(action)));
         report.talk_ai = serde_json::from_value(serde_json::json!({ "active": true, "provider_name": "a\nb" })).unwrap();
         assert_eq!(validate(&report), Err("companion_invalid".into()));

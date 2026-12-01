@@ -138,7 +138,11 @@ talkAiActions.stop = () => {
     const now = current();
     if (isActive(now.status) && now.pending !== "stop") void stop();
 };
-talkAiActions.interrupt = () => { void interrupt(); };
+// A proxy session's answer is stopped by its own request (#1565).
+talkAiActions.interrupt = () => {
+    if (current().status.mode === "proxy") talkAiActions.stopAnswer?.();
+    else void interrupt();
+};
 talkAiActions.endTurn = () => { if (current().status.manual_turns) void endTurn(); };
 
 export const useTalkAiSession = () => ({

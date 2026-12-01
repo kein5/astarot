@@ -2,6 +2,7 @@ import { sendCommand } from "../common/ipcClient.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { talkAiSession } from "./useTalkAiSession.ts";
 import { withStatus } from "./talkView.ts";
+import { talkAiActions } from "./talkAiActions.ts";
 import { INITIAL_PROXY_VIEW, proxyStartRequest, readReadiness, readTranscript } from "./talkAiProxy.ts";
 import type { ProxyReadiness, ProxyView } from "./talkAiProxy.ts";
 
@@ -86,6 +87,10 @@ talkAiProxy.receive({
     [RESUME]: answered,
     [CLEAR]: answered,
 });
+// For the hotkeys, the tray menu, the control panel and the sending pill (#1565): only what an open
+// proxy session can take.
+talkAiActions.stopAnswer = () => { void stopAnswer(); };
+talkAiActions.resume = () => { void resume(); };
 talkAiProxy.lifecycle({ backendStopped: () => set(view => ({ ...view, pending: null })), backendReady: reset });
 
 export const useTalkAiProxy = () => ({
