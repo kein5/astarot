@@ -14,7 +14,7 @@ import { Fold } from "../_components/fold/Fold";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent,
-    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "astarot-segal";
 
 const REGISTER = "/run/register_transcription_catalog_entry";
 

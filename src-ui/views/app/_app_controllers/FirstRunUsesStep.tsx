@@ -11,7 +11,7 @@ import {
 import { LARGER_TEXT, displayDefaults } from "../../../logics/setup/setupUses.ts";
 import type { DisplayDefault } from "../../../logics/setup/setupUses.ts";
 import * as ui from "./FirstRunSetupController.css.ts";
-import { Button, DialogFooter } from "../../kit/index.ts";
+import { Button, DialogFooter } from "astarot-segal";
 
 // The default use before one is chosen, and after "Show everything" is unticked (#1572, ★6 (a)).
 const DEFAULT_USES = ["translation"];

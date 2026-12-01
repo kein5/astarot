@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
-import { Tooltip } from "@common_components";
+import { Tooltip } from "astarot-segal";
 import * as styles from "./MessageSubMenuContainer.css.ts";
 import SendMessageSvg from "@images/send_message.svg?react";
 import RefreshSvg from "@images/refresh_2.svg?react";

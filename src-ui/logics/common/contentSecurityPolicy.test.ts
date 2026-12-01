@@ -198,7 +198,7 @@ test("production sources have no dynamic code or unreviewed resource loaders", (
 });
 
 // A modal Radix Popover locks the page's scrolling with a <style> made at run time, which the
-// policy does not allow (no unsafe-inline): the app's popovers are never modal (kit/Popover.tsx).
+// policy does not allow (no unsafe-inline): the app's popovers are never modal (packages/segal/src/Popover.tsx).
 test("no popover of the app is modal", () => {
     for (const file of files("src-ui").filter(name => /\.tsx$/.test(name) && !/\.test\./.test(name))) {
         // The element's props run to its first ">" that does not end an arrow function.

@@ -6,7 +6,7 @@ import { applyThemeTokens, themeSetting, themeTokens } from "../../logics/theme/
 import { startupTheme } from "../../logics/theme/startupTheme.ts";
 import { on, useTauriListeners } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
-import { Button } from "../kit/index.ts";
+import { Button } from "astarot-segal";
 import { TalkAiSending } from "../companion_panel/TalkAiStrip.tsx";
 import * as styles from "./TalkAiPill.css.ts";
 

@@ -23,7 +23,7 @@ import { AdvancedSection } from "../_components/advanced_section/AdvancedSection
 import { EngineCatalog } from "./EngineCatalog";
 import { useCatalogLayout } from "./catalogLayout";
 import type { TtsModelVoice, VoiceModelRole, VoiceSettings as VoiceSettingsValue } from "../../../../../../logics/voice/useVoice";
-import { Button, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, TextField } from "astarot-segal";
 
 // The speech.cpp roles, each with its server and its voice.
 const ROLES: readonly VoiceModelRole[] = ["japanese", "multilingual"];

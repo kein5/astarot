@@ -3,7 +3,7 @@ import { useI18n } from "@useI18n";
 
 import { useLanguageSettings } from "@logics_main";
 import { Empty, EmptyDescription } from "@common_components";
-import { TextField } from "../../../../kit/index.ts";
+import { TextField } from "astarot-segal";
 import type { SelectableLanguage } from "@store";
 import { createLanguageNames, isLanguagePickKey } from "../../../../../logics/common/languageNames.ts";
 import * as styles from "./LanguageSelector.css.ts";

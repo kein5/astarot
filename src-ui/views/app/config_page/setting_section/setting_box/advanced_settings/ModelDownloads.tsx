@@ -19,7 +19,7 @@ import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
 import { gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
-import { Badge, Button, Select, SelectOption } from "../../../../../kit/index.ts";
+import { Badge, Button, Select, SelectOption } from "astarot-segal";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
