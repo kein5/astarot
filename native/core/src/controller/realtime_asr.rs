@@ -1195,7 +1195,7 @@ impl Core {
 
     /// Stops a running session and starts it again, as its switch or its page started it, keeping
     /// the bundled server and the switch on meanwhile. A start that fails turns the switch off and
-    /// says why, as a session that ended by itself does.
+    /// says why, as a session that ended by itself does. A start that went stale says no reason.
     fn restart_realtime(self: &Arc<Self>, source: Source, microphone: &Ticket<'_>) {
         let i = index(source);
         {
@@ -1223,13 +1223,17 @@ impl Core {
         // replaced ends on a thread of its own at about the same time, and a start that fails at
         // once, on a device that is gone, is as quick: told first, that end would turn the
         // switch off without the reason, and this one would find nothing left to tell.
+        // A start that went stale did not fail: a stop, a settings change or another start moved
+        // the generation on, and the switch shows what that asked for, with no reason (★1 (a) of
+        // PR #1702).
+        let reason = refused.map(|refusal| refusal.code).filter(|code| code != "realtime_stale_start");
         let toggles = self.realtime_toggles();
         {
             let mut toggle = self.realtime().toggle();
             toggle.starting -= 1;
             toggle.restarting[i] = false;
             if expected.is_some() {
-                self.tell_realtime_toggle(&mut toggle, toggles, source, refused.map(|refusal| refusal.code));
+                self.tell_realtime_toggle(&mut toggle, toggles, source, reason);
             }
         }
         self.release_asr_server();

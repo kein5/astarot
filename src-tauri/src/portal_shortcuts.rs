@@ -39,7 +39,7 @@ pub(crate) const BACKENDS: &str = "org.freedesktop.impl.portal.desktop";
 const BIND_TIMEOUT: Duration = Duration::from_secs(180);
 /// The actions the main window binds, and what the desktop's dialog says each does. The saved
 /// phrases' slots (#445) are SAVED_PHRASE_IDS in native/core/src/config/schema.rs.
-const ACTIONS: [(&str, &str); 20] = [
+const ACTIONS: [(&str, &str); 21] = [
     ("open_quick_chat", "Open the quick chat window"),
     ("toggle_vrct_visibility", "Minimize or restore ASTAROT"),
     ("toggle_translation", "Turn translation on or off"),
@@ -54,6 +54,7 @@ const ACTIONS: [(&str, &str); 20] = [
     ("talk_ai_stop", "End the Talk AI conversation"),
     ("talk_ai_interrupt", "Stop the Talk AI answer"),
     ("talk_ai_end_turn", "Tell Talk AI you are done speaking"),
+    ("talk_ai_resume", "Resume the proxy conversation"),
     ("saved_phrase_1", "Send saved phrase 1"),
     ("saved_phrase_2", "Send saved phrase 2"),
     ("saved_phrase_3", "Send saved phrase 3"),

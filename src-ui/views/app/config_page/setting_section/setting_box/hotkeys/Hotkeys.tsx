@@ -24,6 +24,9 @@ const isPlatformNote = (platform: string | null): platform is PlatformNote =>
 
 // Talk AI's (#1501): set once, as the toggles are; none starts a conversation.
 const TALK_AI_HOTKEYS = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"];
+// A proxy session's Resume (#1565, decided in PR #1644 ★1 (b)): its row is there, and its key
+// bound, only while the proxy conversation's experimental feature is on, as the saved phrases' are.
+const PROXY_HOTKEYS = ["talk_ai_resume"];
 // The main switches' keys, in the main window's order, each named like its switch (the catalog, #1580).
 const SWITCH_HOTKEYS = FEATURE_SWITCHES.flatMap(feature => feature.hotkey ? [{ feature, hotkey: feature.hotkey }] : []);
 const ADVANCED_HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", ...SWITCH_HOTKEYS.map(({ hotkey }) => hotkey.id), ...TALK_AI_HOTKEYS];
@@ -31,8 +34,10 @@ const ADVANCED_HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", ...SWITCH
 export const Hotkeys = () => {
     const { t } = useI18n();
     const { currentHotkeys } = useHotkeys();
-    const assigned = ADVANCED_HOTKEYS.filter(id => !!currentHotkeys.data?.[id]?.length).length;
     const savedPhrasesOn = useExperimentalFeature("saved_phrases");
+    const proxyOn = useExperimentalFeature("talk_ai_proxy");
+    const counted = proxyOn ? [...ADVANCED_HOTKEYS, ...PROXY_HOTKEYS] : ADVANCED_HOTKEYS;
+    const assigned = counted.filter(id => !!currentHotkeys.data?.[id]?.length).length;
     // The hotkeys wait while this page is shown, so a key pressed to record it does not act. In a
     // page of the main window they wait while the settings are open; in the settings window
     // (#1236) the main window, which runs them, pauses them until this page goes.
@@ -131,6 +136,7 @@ const QuickChatHotkeyContainer = () => {
 const TalkAiHotkeysContainer = () => {
     const { t } = useI18n();
     const { currentHotkeys, setHotkeys } = useHotkeys();
+    const proxyOn = useExperimentalFeature("talk_ai_proxy");
     return (
         <div className={styles.container} data-hotkeys-group="talk_ai">
             <SectionLabelComponent sub label={t("config_page.hotkeys.talk_ai_section_label")} desc={t("config_page.hotkeys.talk_ai_section_desc")} />
@@ -140,6 +146,8 @@ const TalkAiHotkeysContainer = () => {
                 value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />
             <HotkeysEntryContainer label={t("config_page.hotkeys.talk_ai_end_turn.label")} hotkey_id="talk_ai_end_turn"
                 value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />
+            {proxyOn && <HotkeysEntryContainer label={t("config_page.hotkeys.talk_ai_resume.label")} hotkey_id="talk_ai_resume"
+                value={currentHotkeys.data} state={currentHotkeys.state} setHotkeys={setHotkeys} />}
         </div>
     );
 };

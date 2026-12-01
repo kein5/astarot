@@ -221,7 +221,7 @@ test("the design and hotkeys pages keep a first start's settings in sight and fo
     // Every hotkey still has its row: stop and mute in sight, the others in the fold. The main
     // switches' rows are the catalog's hotkeys (#1580).
     for (const id of ["stop_voice", "toggle_voice_mute", "open_quick_chat", "toggle_vrct_visibility",
-        "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]) assert.match(source, new RegExp(`"${id}"`), id);
+        "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]) assert.match(source, new RegExp(`"${id}"`), id);
     assert.match(source, /\{SWITCH_HOTKEYS\.map\(\(\{ feature, hotkey \}\) => \{/);
     assert.deepEqual(FEATURE_SWITCHES.flatMap(feature => feature.hotkey ? [feature.hotkey.id] : []),
         ["toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"]);

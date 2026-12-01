@@ -181,7 +181,8 @@ test("the stop, toggle and Talk AI parts each list their keys in order, on the p
     assert.equal(find(page, node => node.type === "pointer"), null, "no way to the saved phrases while their feature is off");
     const part = (name: string) => runtime.render(componentOf(findIn(page, (node: TreeNode) => componentName(node) === name, name)), {});
     const rows = (tree: TreeNode) => {
-        const [heading, ...entries] = tree.props.children.flat();
+        // A row an experimental feature leaves out (the proxy's Resume, #1565) is a false child, which React does not draw.
+        const [heading, ...entries] = tree.props.children.flat().filter(Boolean);
         for (const entry of entries) assert.deepEqual([entry.type, entry.props.value, entry.props.state, entry.props.setHotkeys], ["hotkey", hotkeys, "pending", setHotkeys]);
         return { heading: [heading.props.label, heading.props.sub ?? false, heading.props.desc],
             entries: entries.map((entry: TreeNode) => [entry.props.hotkey_id, entry.props.label]) };
@@ -202,4 +203,43 @@ test("the stop, toggle and Talk AI parts each list their keys in order, on the p
         ["talk_ai_stop", "config_page.hotkeys.talk_ai_stop.label"], ["talk_ai_interrupt", "config_page.hotkeys.talk_ai_interrupt.label"],
         ["talk_ai_end_turn", "config_page.hotkeys.talk_ai_end_turn.label"]] });
     runtime.unmount();
+});
+
+// #1565 (PR #1644 ★1 (b)): the proxy conversation's Resume has a row under Talk AI's, and is counted
+// in the fold's line, only while its experimental feature is on; its key is kept either way.
+test("the proxy's Resume row is there only while the proxy conversation is on", async () => {
+    for (const proxyOn of [true, false]) {
+        const runtime = hooks();
+        const keys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_resume: ["Ctrl", "8"] };
+        const { Hotkeys } = await loadModule<typeof import("./Hotkeys.tsx")>(new URL("./Hotkeys.tsx", import.meta.url), runtime, {
+            // The fold's line names how many keys are set.
+            "@useI18n": { useI18n: () => ({ t: (key: string, values?: { count?: number }) => values?.count === undefined ? key : `${key}:${values.count}` }) },
+            "@logics_configs": { useExperimentalFeature: (id: string) => id === "talk_ai_proxy" && proxyOn,
+                useHotkeys: () => ({ currentHotkeys: { data: keys, state: "ok" }, setHotkeys: async () => true, openQuickChat: () => {} }) },
+            "@tauri-apps/api/core": { invoke: async () => "native" },
+            "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage() {} }) },
+            "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+            "../_components": { SectionLabelComponent: "heading" },
+            "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
+            "../_components/hint/Hint": { HintDescriptions: "hints" },
+            "../_components/page_pointer/PagePointer": { PagePointer: "pointer" },
+            "../_templates/Templates": { HotkeysEntryContainer: "hotkey" },
+            "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => false, handOverQuickChat: async () => {}, showingHotkeysPage: async () => {} },
+        });
+        const page = runtime.render(Hotkeys);
+        const fold = findIn(page, (node: TreeNode) => node.type === "advanced");
+        assert.equal(fold.props.status, `config_page.advanced_status.hotkeys:${proxyOn ? 2 : 1}`, `proxy ${proxyOn}`);
+        const talkAi = runtime.render(componentOf(findIn(page, (node: TreeNode) => componentName(node) === "TalkAiHotkeysContainer")));
+        const ids: string[] = [];
+        const walk = (node: unknown) => {
+            if (!node || typeof node !== "object") return;
+            if (Array.isArray(node)) { node.forEach(walk); return; }
+            const element = node as TreeNode;
+            if (element.type === "hotkey") ids.push(String(element.props.hotkey_id));
+            walk(element.props?.children);
+        };
+        walk(talkAi);
+        assert.deepEqual(ids, proxyOn ? ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"] : ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"], `proxy ${proxyOn}`);
+        runtime.unmount();
+    }
 });
