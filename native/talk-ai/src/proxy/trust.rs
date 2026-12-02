@@ -6,8 +6,10 @@
 //! - [`screen`] looks at a transcript alone. It refuses one with too little voice in it, one with
 //!   no words, one character said over and over (a recognition loop), and one made mostly of the
 //!   vocabulary hint the recognition was given (`VRChat用語: …`), which a recognition can write
-//!   out when it heard silence (#1508). The recognition's own filters (#1508, #1516) come first;
-//!   this is the proxy's second line.
+//!   out when it heard silence (#1508). The recognition's own filter of the hint (#1508) comes
+//!   first; this is the proxy's second line. How much voice there was is what the core measured
+//!   of a realtime final's sound, as it measures a microphone final's to hold back noise (#1516);
+//!   the listening captions themselves are not judged.
 //! - [`EchoGuard`] remembers the proxy's last answers. While one plays, and for
 //!   [`ECHO_TAIL_MS`] after it, nothing heard is taken; and a transcript that is mostly an answer
 //!   the proxy said is refused at any time, so that another player's open microphone cannot

@@ -1660,6 +1660,7 @@ mod tests {
             voices: voices.map(|(session, speakers)| super::super::messages::Voices {
                 session: session.into(),
                 speakers: speakers.iter().map(|s| s.to_string()).collect(),
+                voiced_ms: None,
             }),
         }
     }

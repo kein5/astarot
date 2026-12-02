@@ -14,7 +14,11 @@
 //! out what it returns, on a thread of the session's own:
 //!
 //! - **Heard.** Every final the listening recognition delivers (`speaker` messages, with the
-//!   realtime session's speaker labels) goes to it ([`Core::proxy_heard`]).
+//!   realtime session's speaker labels) goes to it ([`Core::proxy_heard`]). A realtime final
+//!   comes with how long its sound lasted as loud as the listening threshold (`SPEAKER_THRESHOLD`,
+//!   #1516), so that the proxy does not take noise the recognition wrote words for (#1561); the
+//!   listening captions themselves are not judged by it. The classic recorder already drops a
+//!   phrase shorter than 0.3 s, and its messages come without a length.
 //! - **The user stepping in (★5 (a)).** A final or a partial of the microphone's recognition, any
 //!   typed text the user sends (`/run/send_message_box`: the input box, Quick Chat and the saved
 //!   phrases) and "Stop the answer" yield at once. While nothing recognises the microphone, the
@@ -340,10 +344,11 @@ impl Core {
         }
     }
 
-    /// A final heard on the listening device, with who spoke when the recognition tells it.
-    pub(crate) fn proxy_heard(&self, text: &str, speakers: &[String]) {
+    /// A final heard on the listening device, with who spoke and how long its sound lasted when
+    /// the recognition tells them.
+    pub(crate) fn proxy_heard(&self, text: &str, speakers: &[String], voiced_ms: Option<u64>) {
         if let Some(runtime) = self.talk_proxy.open() {
-            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: speakers.to_vec(), voiced_ms: None }));
+            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: speakers.to_vec(), voiced_ms }));
         }
     }
 

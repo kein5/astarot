@@ -1467,6 +1467,17 @@ impl Core {
                 };
                 let held = check == Some(MicLineCheck::Held);
                 let filtered = check == Some(MicLineCheck::Filtered);
+                // A listening final's sound, for proxy conversation (#1561): how long it lasted as
+                // loud as the listening threshold, counted as a microphone final's is (#1516). The
+                // proxy does not take one with too little voice; the captions are not judged by it.
+                let voiced_ms = if source == Source::Speaker && update.is_final && !update.levels.is_empty() {
+                    core.as_ref().map(|core| {
+                        let threshold = u32::try_from(core.config().read(keys::SPEAKER_THRESHOLD)).unwrap_or(0);
+                        u64::from(astarot_transcription::realtime::session::sound_ms(&update.levels, threshold))
+                    })
+                } else {
+                    None
+                };
                 let process = {
                     let (weak, current, admitted) = (weak.clone(), current.clone(), admitted.clone());
                     let voice_snapshot = std::sync::Mutex::new(voice_snapshot);
@@ -1485,7 +1496,7 @@ impl Core {
                         let arrived = speech_update(update);
                         let received_ns = arrived.received_ns;
                         let mic_voice = voice_snapshot.lock().unwrap().take().map(|snapshot| super::messages::MicVoice { snapshot, update: arrived });
-                        let voices = super::messages::Voices { session: update.namespace.clone(), speakers: update.speakers.clone() };
+                        let voices = super::messages::Voices { session: update.namespace.clone(), speakers: update.speakers.clone(), voiced_ms };
                         Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, &*output))
                     })
                 };
