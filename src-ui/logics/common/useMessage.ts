@@ -15,6 +15,7 @@ import { applyRealtimeCaption, heldCaptionText } from "../transcription/realtime
 import type { CaptionMessage, MessageLogContent, MessageLogRow, RealtimeCaptionPayload } from "../transcription/realtimeCaptionState";
 import { keepRecentLogs } from "./messageLogLimit";
 import { registerReceivers } from "../state/domainReceivers.ts";
+import { logNoticeWords } from "../errors/errorText.ts";
 
 import { sendCommand } from "./ipcClient.ts";
 
@@ -92,15 +93,15 @@ const addSystemMessageLog = (message: string | undefined) => {
 
 // The messages and notices the core sends for the log, registered for the log (domainReceivers.ts,
 // #1326). The words come from i18next, the instance the hooks' t reads.
+const t = (key: string, values?: Record<string, unknown>) => i18next.t(key, values);
 const messages = {
-    // A recognition failure names its code; the sidecar's `message` is English.
-    // The context picks the microphone or speaker wording when there is one. When the
-    // engine said why it failed (`cause`: a refused key, a rate limit, a timeout, a server
-    // error), that text is shown instead of the general one.
+    // A recognition failure names its code; the core's `message` is English. errorText.ts
+    // (logNoticeWords) chooses the words: the engine's reason for failing (`cause`: a refused key, a
+    // rate limit, a timeout, a server error) before the general text, for the microphone or the
+    // speaker when there are words for it.
     addSystemMessageLog_FromBackend: (payload: BackendNotice | null | undefined) => {
-        const known = (code: unknown): code is string => typeof code === "string" && /^[A-Z0-9_]+$/.test(code) && !!i18next.exists(`backend_errors.${code}`);
-        const code = [payload?.cause, payload?.error_code].find(known);
-        addSystemMessageLog(code ? i18next.t(`backend_errors.${code}`, { context: payload?.source }) : payload?.message);
+        const words = logNoticeWords([payload?.cause, payload?.error_code], payload?.source, payload?.message);
+        addSystemMessageLog(words(t, key => i18next.exists(key)));
     },
 
     updateSentMessageLogById: (payload: BackendMessage | null | undefined) => {

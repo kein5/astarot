@@ -7,9 +7,10 @@
 //  2. the context's own lists, in their order (CONTEXTS below);
 //  3. the context's general words for a refusal without words of its own (its `fallback`).
 // A code that is not one (a sentence, a path) is never made into a key: only the general words
-// are looked up for it. Two contexts end in something other than general words:
+// are looked up for it. Three contexts end in something other than general words:
 //  - "voice" says the code with the page to check (voiceErrorText below);
-//  - a notice of the core's refusals and failures says the core's English message (noticeWords below).
+//  - a notice of the core's refusals and failures says the core's English message (noticeWords below);
+//  - so does a notice in the message log, of a failed recognition or a filtered word (logNoticeWords below).
 
 // i18next's t and exists, as the resolvers below call them.
 export type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -158,6 +159,24 @@ export const noticeWords = (code: string | undefined, message: string | undefine
         const key = `backend_errors.${code}`;
         return isErrorCode(code) && exists(key) ? keyWords(key, values)(t, exists) : message;
     };
+};
+
+// The codes the message log names words by: capitals, digits and "_" only, as the core's codes of a
+// failed recognition are. Anything else, even a key of backend_errors such as AUDIO_OPEN_ERROR_mic,
+// is the core's text.
+const isLogCode = (code: unknown): code is string => typeof code === "string" && /^[A-Z0-9_]+$/.test(code);
+
+// A notice in the message log (common/useMessage.ts): a failed recognition, or a word the filter
+// caught. The log says the first of its codes that has backend_errors words, the engine's reason
+// for failing (`cause`) before the failure's own code. The words are those for the side that failed
+// (`source`: `_mic`, `_speaker`) when the locale has them. With no such code, it says the core's
+// English message. A code's words outside backend_errors (noticeKeyOf) are not the log's: the log
+// says that recognition stopped, and those words say only what was refused
+// (TRANSCRIPTION_API_AUTH_FAILED).
+export const logNoticeWords = (codes: readonly unknown[], source: unknown, message: string | undefined): Words => (t, exists) => {
+    const known = (code: unknown): code is string => isLogCode(code) && exists(`backend_errors.${code}`);
+    const code = codes.find(known);
+    return code === undefined ? message : t(`backend_errors.${code}`, { context: source });
 };
 
 // A failure the UI has no route for, or one the core names only as general: what to do and the

@@ -372,6 +372,16 @@ for (const language of ["en", "ja"]) test(`${language}: a cloud engine's reason 
     for (const code of ENGINE_CAUSES) assert.notEqual(errors[code], errors.ASR_ERROR, code);
 });
 
+// The core says what the word filter caught in English only (native/core/src/controller/messages.rs).
+test("a word the filter caught is logged as the core's message", async () => {
+    const translation = readLocale("ja");
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: "ja", resources: { ja: { translation } }, interpolation: { escapeValue: false } });
+    const subject = await setup(undefined, undefined, i18n);
+    subject.receiveRoutes({ status: 200, endpoint: "/run/word_filter", result: { message: "Detected by word filter: hello" } });
+    assert.deepEqual(subject.rows().map(row => [row.category, row.messages.original.message]), [["system", "Detected by word filter: hello"]]);
+});
+
 for (const accepted of [true, false]) test(`holding Enter and duplicate clicks send once until handoff settles (${accepted})`, async () => {
     // The id the browser gives; the component never reads it.
     vi.spyOn(globalThis, "setTimeout").mockImplementation(asTimerFunction("setTimeout", () => 0));
