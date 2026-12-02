@@ -40,9 +40,10 @@ LINES = re.compile(r"\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*")
 
 
 def escape_controls(text: str) -> str:
-    """Control characters shown as \\xNN: a line break in text printed to CI's log would start a
-    line of its own, where GitHub reads workflow commands."""
-    return CONTROL.sub(lambda char: f"\\x{ord(char[0]):02x}", text)
+    """Control characters shown as \\xNN, and `##[` as `#\\x23[`: a line break in text printed
+    to CI's log would start a line of its own, where GitHub reads workflow commands (`::`), and the
+    runner also reads the older `##[command]` anywhere in a line."""
+    return CONTROL.sub(lambda char: f"\\x{ord(char[0]):02x}", text).replace("##[", "#\\x23[")
 
 
 class LedgerError(Exception):
@@ -175,9 +176,10 @@ def read_entry(number: int, line: int, table: dict) -> tuple[Entry | None, list[
     values = {}
     for key in FIELDS:
         value = table.get(key)
-        if isinstance(value, str) and CONTROL.search(value):
-            # A line break would start a line of its own in CI's log, where GitHub reads workflow commands.
-            wrong.append(f"`{key}` must not contain control characters such as line breaks")
+        if isinstance(value, str) and (CONTROL.search(value) or "##[" in value):
+            # A line break would start a line of its own in CI's log, where GitHub reads workflow
+            # commands, and the runner reads the older `##[command]` anywhere in a line.
+            wrong.append(f"`{key}` must not contain control characters such as line breaks, or `#` twice before `[`")
         elif isinstance(value, str) and value.strip():
             values[key] = value.strip()
         elif key != "fingerprint" or key in table:
@@ -406,7 +408,12 @@ def mismatch(entry: Entry, lines: list[str], spans: dict) -> str | None:
         return f"no function {', '.join(f'`{name}`' for name in missing)} in {entry.file}"
     if inside(entry.ranges, entry, spans, len(lines)) and fingerprint(lines, entry.ranges) == entry.fingerprint:
         return None
-    shifts = sorted(range(1 - entry.ranges[0][0], len(lines) - entry.ranges[-1][1] + 1), key=lambda shift: (abs(shift), shift))
+    # Only the shifts that bring the first line into one of the named functions: the search costs
+    # the size of those functions, not of the file.
+    first = entry.ranges[0][0]
+    named = [span for name in entry.functions for span in spans[name]]
+    shifts = sorted({start - first + offset for start, end in named for offset in range(end - start + 1)},
+                    key=lambda shift: (abs(shift), shift))
     for shift in shifts:
         moved = tuple((first + shift, last + shift) for first, last in entry.ranges)
         if shift and inside(moved, entry, spans, len(lines)) and fingerprint(lines, moved) == entry.fingerprint:

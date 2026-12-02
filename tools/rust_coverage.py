@@ -121,22 +121,51 @@ def measure(crate: str, out: Path, entries: list[ledger.Entry] = ()) -> dict:
         return {"error": "not measured (no profile written)"}
     if len(dropped) == len(profiles):
         return {"error": f"not measured (none of {len(profiles)} profiles readable)"}
-    report = out / (crate.replace("/", "_") + ".json")
     # The ledger's lines are counted from the functions' regions, which only the full export has.
-    detail = ("--json",) if entries else ("--summary-only", "--json")
-    run = cargo("llvm-cov", "report", "--manifest-path", str(manifest), *detail, "--output-path", str(report))
-    if run.returncode != 0 or not report.is_file():
-        return {"error": "not measured (report failed)"}
-    try:
-        data = json.loads(report.read_text(encoding="utf-8"))["data"][0]
-        totals = data["totals"]
-    except (ValueError, KeyError, IndexError):
-        return {"error": "not measured (unreadable report)"}
+    # When that export fails, the summary still gives the usual figures, and the entries wait.
+    data = report(manifest, out / (crate.replace("/", "_") + ".json"), full=True) if entries else None
+    if not isinstance(data, dict):
+        failed_full = data
+        data = report(manifest, out / (crate.replace("/", "_") + ".json"), full=False)
+        if not isinstance(data, dict):
+            return {"error": data}
+    else:
+        failed_full = None
+    totals = data["totals"]
     result = {"totals": {kind: totals[kind] for kind in KINDS}, "tests_failed": failed,
               "profiles": len(profiles), "unreadable_profiles": len(dropped)}
     if entries:
-        result["ledger"] = without_ledger(entries, data, result["totals"]["lines"])
+        lines = result["totals"]["lines"]
+        if failed_full:
+            result["ledger"] = not_applied(entries, lines, f"the full report failed ({failed_full.removeprefix('not measured (').rstrip(')')})")
+        else:
+            try:
+                result["ledger"] = without_ledger(entries, data, lines)
+            except Exception as error:  # noqa: BLE001 - the usual figures must still be reported
+                result["ledger"] = not_applied(entries, lines, f"the figures without them failed: {type(error).__name__}: {error}")
     return result
+
+
+def report(manifest: Path, path: Path, full: bool) -> dict | str:
+    """`data[0]` of `cargo llvm-cov report --json` (the functions' regions too when `full`), or the
+    reason it is not there."""
+    detail = ("--json",) if full else ("--summary-only", "--json")
+    run = cargo("llvm-cov", "report", "--manifest-path", str(manifest), *detail, "--output-path", str(path))
+    if run.returncode != 0 or not path.is_file():
+        return "not measured (report failed)"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))["data"][0]
+        data["totals"]["lines"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return "not measured (unreadable report)"
+    return data
+
+
+def not_applied(entries: list[ledger.Entry], lines: dict, why: str) -> dict:
+    """The ledger's part of a crate whose entries could not be applied: the usual figure, and why."""
+    return {"lines": {"covered": lines["covered"], "count": lines["count"]},
+            "left_out": {"entries": 0, "lines": 0, "ran": 0}, "not_found": {"entries": 0, "lines": 0, "ran": 0},
+            "not_applied": [{"entry": entry.where(), "why": why} for entry in entries], "ran": []}
 
 
 def without_ledger(entries: list[ledger.Entry], data: dict, lines: dict) -> dict:
@@ -225,14 +254,15 @@ LEDGER_INTRO = ("`tools/rust_coverage_exclusions.toml` lists the lines no test r
                 "stay in and are shown apart: a search did not reach them, which does not prove that no input does.")
 
 
-def read_ledger(path: Path) -> dict:
-    """{"entries": [...], "error": message or None, "stale": [ledger.Stale]}. A ledger that is
-    missing or cannot be read leaves no line out; it does not stop the measurement."""
+def read_ledger(path: Path, crates: list[str]) -> dict:
+    """{"entries": [...], "error": message or None, "stale": [ledger.Stale]}, with only the entries
+    of the crates measured checked against the sources. A ledger that is missing or cannot be read
+    leaves no line out; it does not stop the measurement."""
     try:
         entries = ledger.load(path)
     except ledger.LedgerError as error:
         return {"entries": [], "error": str(error), "stale": []}
-    return {"entries": entries, "error": None, "stale": ledger.stale(entries, NATIVE_CRATES)}
+    return {"entries": entries, "error": None, "stale": ledger.stale([entry for entry in entries if entry.crate in crates], NATIVE_CRATES)}
 
 
 def ledger_total(results: dict[str, dict]) -> dict:
@@ -310,8 +340,7 @@ def annotate(level: str, path: Path, line: int, message: str) -> None:
     plain = ledger.escape_controls(message)
     print(f"{where}:{line}: {level}: {plain}" if line else f"{where}: {level}: {plain}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::{level} file={where}{f',line={line}' if line else ''}::{escaped}")
+        print(f"::{level} file={where}{f',line={line}' if line else ''}::{plain.replace('%', '%25')}")
 
 
 def check_ledger(path: Path) -> int:
@@ -350,7 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     unknown = [crate for crate in crates if not (ROOT / crate / "Cargo.toml").is_file()]
     if unknown:
         parser.error(f"not a crate: {', '.join(unknown)}")
-    state = read_ledger(args.ledger)
+    state = read_ledger(args.ledger, crates)
     stale = {item.entry for item in state["stale"]}
     with tempfile.TemporaryDirectory() as out:
         results = {}

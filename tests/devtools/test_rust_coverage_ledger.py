@@ -165,7 +165,14 @@ class LedgerFormTests(Tree):
 
     def test_a_line_break_in_a_field_is_wrong(self):
         self.write(entry_text(fingerprint=self.fingerprint([(26, 26)]), reason="Two\\n::error::lines"))
-        self.assertEqual(self.problems(), [(3, "entry 1: `reason` must not contain control characters such as line breaks")])
+        self.assertEqual(self.problems(), [(3, "entry 1: `reason` must not contain control characters such as line breaks, "
+                                               "or `#` twice before `[`")])
+
+    def test_the_runners_older_command_form_is_wrong_in_a_field_and_escaped_in_an_error(self):
+        self.write(entry_text(fingerprint=self.fingerprint([(26, 26)]), reason="See ##[warning]x"))
+        self.assertEqual(self.problems(), [(3, "entry 1: `reason` must not contain control characters such as line breaks, "
+                                               "or `#` twice before `[`")])
+        self.assertEqual(ledger.escape_controls("a ##[error]b\tc"), "a #\\x23[error]b\\x09c")
 
 
 class LedgerStaleTests(Tree):

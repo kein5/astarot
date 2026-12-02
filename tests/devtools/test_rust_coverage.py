@@ -82,6 +82,7 @@ class RustCoverageProfileTests(unittest.TestCase):
         self.out.mkdir()
         self.where = {"target": self.target, "profdata": self.target / "astarot.profdata", "package": "astarot-ops"}
         self.calls = []
+        self.full_report_fails = False
 
     def measure(self, written, test_exit=0):
         """Runs measure() on native/ops: the tests write `written` (name -> readable), the report
@@ -94,6 +95,8 @@ class RustCoverageProfileTests(unittest.TestCase):
             if args[:1] == ("clean",):
                 return subprocess.CompletedProcess(args, 0, "", "")
             if args[:2] == ("llvm-cov", "report"):
+                if self.full_report_fails and "--summary-only" not in args:
+                    return subprocess.CompletedProcess(args, 1, "", "error: out of memory")
                 left = sorted(path.name for path in self.target.glob("*.profraw"))
                 self.reported = left
                 totals = {kind: {"covered": 9, "count": 10} for kind in subject.KINDS}
@@ -144,6 +147,23 @@ class RustCoverageProfileTests(unittest.TestCase):
         self.assertIn("--json", self.calls[-1])
         self.assertEqual(result["ledger"], {"lines": "x"})
         self.assertEqual(applied.call_args.args[0], [entry])
+
+    def test_a_failed_full_report_falls_back_to_the_summary(self):
+        self.full_report_fails = True
+        entry = ledger.Entry(1, 1, "native/ops", "src/lib.rs", ("f",), ((3, 3),), "0" * 12, "guard", "r")
+        result = self.run_measure_with({"a-1-7_0.profraw": True}, [entry])
+        self.assertEqual(result["totals"]["lines"], {"covered": 9, "count": 10})
+        self.assertIn("--summary-only", self.calls[-1])
+        self.assertEqual(result["ledger"]["lines"], {"covered": 9, "count": 10})
+        self.assertEqual(result["ledger"]["not_applied"], [{"entry": entry.where(), "why": "the full report failed (report failed)"}])
+
+    def test_a_failure_while_leaving_lines_out_keeps_the_usual_figures(self):
+        entry = ledger.Entry(1, 1, "native/ops", "src/lib.rs", ("f",), ((3, 3),), "0" * 12, "guard", "r")
+        with patch.object(subject, "without_ledger", side_effect=KeyError("regions")):
+            result = self.run_measure_with({"a-1-7_0.profraw": True}, [entry])
+        self.assertEqual(result["totals"]["lines"], {"covered": 9, "count": 10})
+        self.assertEqual(result["ledger"]["left_out"]["lines"], 0)
+        self.assertEqual(result["ledger"]["not_applied"][0]["why"], "the figures without them failed: KeyError: 'regions'")
 
     def run_measure_with(self, written, entries):
         original = subject.measure
@@ -311,6 +331,14 @@ class RustCoverageLedgerCommandTests(unittest.TestCase):
         self.assertEqual(payload["total"]["lines"], {"covered": 9, "count": 10})
         self.assertIn("is missing", payload["ledger"]["error"])
         self.assertEqual(payload["ledger"]["total"]["lines"], {"covered": 9, "count": 10})
+
+    def test_only_the_measured_crates_entries_are_checked_against_the_sources(self):
+        ops = ledger.Entry(1, 10, "native/ops", "src/a.rs", ("f",), ((7, 7),), "0" * 12, "guard", "r")
+        ocr = entry(2, "src/b.rs", ((4, 4),))
+        with patch.object(ledger, "load", return_value=[ops, ocr]), patch.object(ledger, "stale", return_value=[]) as stale, \
+                patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))):
+            self.call("--crate", "native/ops")
+        self.assertEqual(stale.call_args.args[0], [ops])
 
     def test_only_entries_that_match_reach_the_measurement(self):
         good, old = entry(1, "src/a.rs", ((7, 7),)), entry(2, "src/b.rs", ((4, 4),))
