@@ -259,12 +259,15 @@ LEDGER_INTRO = ("`tools/rust_coverage_exclusions.toml` lists the lines no test r
 def read_ledger(path: Path, crates: list[str]) -> dict:
     """{"entries": [...], "error": message or None, "stale": [ledger.Stale]}, with only the entries
     of the crates measured checked against the sources. A ledger that is missing or cannot be read
-    leaves no line out; it does not stop the measurement."""
+    leaves no line out; it does not stop the measurement, and neither does a failure while reading
+    or checking it: the usual figures never wait on the ledger."""
     try:
         entries = ledger.load(path)
+        return {"entries": entries, "error": None, "stale": ledger.stale([entry for entry in entries if entry.crate in crates], NATIVE_CRATES)}
     except ledger.LedgerError as error:
         return {"entries": [], "error": str(error), "stale": []}
-    return {"entries": entries, "error": None, "stale": ledger.stale([entry for entry in entries if entry.crate in crates], NATIVE_CRATES)}
+    except Exception as error:  # noqa: BLE001 - the usual figures must still be measured
+        return {"entries": [], "error": ledger.escape_controls(f"reading or checking it failed: {type(error).__name__}: {error}"), "stale": []}
 
 
 def ledger_total(results: dict[str, dict]) -> dict:
@@ -357,7 +360,7 @@ def check_ledger(path: Path) -> int:
     except ledger.LedgerError as error:
         for line, message in error.problems:
             annotate("error", path, line, message)
-        print(f"Rust coverage ledger: {len(error.problems)} error(s) in {ledger.relative(path)}")
+        print(f"Rust coverage ledger: {len(error.problems)} error(s) in {ledger.escape_controls(ledger.relative(path))}")
         return 1
     found = ledger.stale(entries, NATIVE_CRATES)
     for item in found:

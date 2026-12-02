@@ -338,6 +338,24 @@ class RustCoverageLedgerCommandTests(unittest.TestCase):
             (folder / "report.json").touch()
             self.assertEqual(subject.report(folder / "Cargo.toml", folder / "report.json", full=True), "not measured (unreadable report)")
 
+    def test_a_failure_while_checking_the_ledger_still_measures(self):
+        good = entry(1, "src/a.rs", ((7, 7),))
+        with patch.object(ledger, "load", return_value=[good]), patch.object(ledger, "stale", side_effect=RecursionError("deep")), \
+                patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))) as measure:
+            code, output = self.call("--crate", "native/ocr-runtime")
+        self.assertEqual(code, 0)
+        self.assertEqual(measure.call_args.args[2], [])
+        self.assertIn("| `ocr-runtime` | 90.0% |", output)
+        self.assertIn("The ledger cannot be read, so no line is left out: reading or checking it failed: RecursionError: deep", output)
+
+    def test_the_footer_of_a_broken_ledger_escapes_its_path(self):
+        self.ledger.write_text("not toml =", encoding="utf-8")
+        with patch.object(ledger, "relative", return_value="tools/x\n::error::y.toml"):
+            code, output = self.call("--check-ledger")
+        self.assertEqual(code, 1)
+        self.assertIn("error(s) in tools/x\\x0a::error::y.toml", output)
+        self.assertNotIn("\n::error::", output)
+
     def test_the_measurement_goes_on_without_a_ledger(self):
         out = Path(self.ledger.parent) / "raw.json"
         with patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))) as measure:
