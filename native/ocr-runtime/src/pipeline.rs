@@ -1442,3 +1442,17 @@ impl ReaderFactory for EngineReaders {
         Ok(reader)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn box_overlap_is_the_intersection_over_the_union() {
+        assert_eq!(box_overlap((0, 0, 10, 10), (0, 0, 10, 10)), 1.0);
+        assert_eq!(box_overlap((0, 0, 10, 10), (5, 0, 10, 10)), 50.0 / 150.0);
+        assert_eq!(box_overlap((0, 0, 10, 10), (20, 0, 10, 10)), 0.0);
+        // A box without area shares nothing, not even with itself (no 0 / 0).
+        assert_eq!(box_overlap((5, 5, 0, 0), (5, 5, 0, 0)), 0.0);
+    }
+}
