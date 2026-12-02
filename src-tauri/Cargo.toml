@@ -3,7 +3,6 @@ name = "astarot"
 # package.json's version: tools/update_version.py writes it here and in Cargo.lock.
 version = "0.7.0"
 description = "ASTAROT: speech, voice conversion and translated chat"
-authors = ["misyaguziya"]
 edition = "2024"
 # Never published: cargo-deny (deny.toml) treats it as this repository's own code.
 publish = false
