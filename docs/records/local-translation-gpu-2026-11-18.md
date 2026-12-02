@@ -2,7 +2,7 @@
 
 [日本語版](#ローカル翻訳の-gpu-とモデルの公開の準備2026-11-18277日本語版)
 
-This is the record of the third piece of work for #277. It covers the fixes for running local translation (`native/translate-onnx`) on the GPU, the tools for publishing models and listing them in the catalog, and a review of how to handle NLLB. Points that need a decision are numbered in "Decisions needed" (判断が要ること) in [core-integration.md](core-integration.md). The license check of the models is in "Candidate models for local translation and how to handle NLLB" (ローカル翻訳のモデルの候補と NLLB の扱い) in [licensing.md](licensing.md).
+This is the record of the third piece of work for #277. It covers the fixes for running local translation (`native/translate-onnx`) on the GPU, the tools for publishing models and listing them in the catalog, and a review of how to handle NLLB. Points that need a decision are numbered in "Decisions needed" (判断が要ること) in [core-integration.md](../voice-stack/core-integration.md). The license check of the models is in "Candidate models for local translation and how to handle NLLB" (ローカル翻訳のモデルの候補と NLLB の扱い) in [licensing.md](../voice-stack/licensing.md).
 
 ## Summary
 
@@ -113,11 +113,11 @@ What has to be decided: which models and formats to publish (at least the int8 o
 
 In the 2026-11-15 comparison, the int8 of NLLB 3.3B scored 1.12 to 1.90 BLEU lower than CTranslate2 in the four directions into English, so it could not be said that there was no regression (`tools/translation_onnx/README.md`). It was not checked this time, because that needs a download of the original model (more than 17 GB) and an export (more than 50 GB of memory). To check it, raise the number of sentences in each direction to 200 with `compare.py --directions de-en,ja-en,ru-en,zh-en`, or compare against folders made with a different quantization method (per-channel quantization, for example).
 
-Addendum of 2026-11-20: the two directions between English and Japanese were checked on all sentences of WMT20. The BLEU difference between the ONNX and CTranslate2 versions was −0.06 for English to Japanese and −0.09 for Japanese to English, and in both the 95% interval spanned 0. German to English, Russian to English and Chinese to English were not checked. This closed decision 77 (77 in [core-integration.md](core-integration.md)). The results are in "Checking English and Japanese (2026-11-20)" (英語と日本語の確認（2026-11-20）) in `tools/translation_onnx/README.md`.
+Addendum of 2026-11-20: the two directions between English and Japanese were checked on all sentences of WMT20. The BLEU difference between the ONNX and CTranslate2 versions was −0.06 for English to Japanese and −0.09 for Japanese to English, and in both the 95% interval spanned 0. German to English, Russian to English and Chinese to English were not checked. This closed decision 77 (77 in [core-integration.md](../voice-stack/core-integration.md)). The results are in "Checking English and Japanese (2026-11-20)" (英語と日本語の確認（2026-11-20）) in `tools/translation_onnx/README.md`.
 
 ### Considering replacements
 
-The licenses of the candidates are summarized in [licensing.md](licensing.md). All of them assume ONNX Runtime and, as section 2.5 of ADR-012 says, are not subject to the exception procedure for voice AI. Without changes, the current `native/translate-onnx` can run only the M2M100 and NLLB architectures.
+The licenses of the candidates are summarized in [licensing.md](../voice-stack/licensing.md). All of them assume ONNX Runtime and, as section 2.5 of ADR-012 says, are not subject to the exception procedure for voice AI. Without changes, the current `native/translate-onnx` can run only the M2M100 and NLLB architectures.
 
 - The only model that allows commercial use and runs in the current form is M2M100 (MIT). The default, M2M100 418M, stays as it is.
 - MADLAD-400 (Apache-2.0, T5 architecture, 3B and 7B) is a candidate that allows commercial use and covers more languages. It needs support for the T5 architecture (relative position bias) and for loading the SentencePiece unigram model. Its translation quality and size (expected to be around 3 GB for the int8 of 3B) have not been measured.
@@ -130,7 +130,7 @@ The option that changes the least is to keep NLLB as it is: not the default, wit
 
 # ローカル翻訳の GPU とモデルの公開の準備（2026-11-18、#277）（日本語版）
 
-#277 の 3 本目の作業の記録です。ローカル翻訳（`native/translate-onnx`）を GPU で動かすための修正と、モデルを公開してカタログに載せるための道具、NLLB の扱いの検討をまとめます。判断が要ることは [core-integration.md](core-integration.md) の「判断が要ること」に番号で載せています。モデルのライセンスの確認は [licensing.md](licensing.md) の「ローカル翻訳のモデルの候補と NLLB の扱い」にあります。
+#277 の 3 本目の作業の記録です。ローカル翻訳（`native/translate-onnx`）を GPU で動かすための修正と、モデルを公開してカタログに載せるための道具、NLLB の扱いの検討をまとめます。判断が要ることは [core-integration.md](../voice-stack/core-integration.md) の「判断が要ること」に番号で載せています。モデルのライセンスの確認は [licensing.md](../voice-stack/licensing.md) の「ローカル翻訳のモデルの候補と NLLB の扱い」にあります。
 
 ## 要点
 
@@ -241,11 +241,11 @@ CPU で動いたのは形の計算だけで、量子化の演算（`MatMulIntege
 
 2026-11-15 の比較では、NLLB 3.3B の int8 は英語へ訳す 4 方向で CTranslate2 より BLEU が 1.12〜1.90 低く、回帰がないとまでは言えませんでした（`tools/translation_onnx/README.md`）。今回は確かめていません。元のモデルの取得（17 GB を超える）と書き出し（50 GB を超えるメモリー）が要るためです。確かめるときは、`compare.py --directions de-en,ja-en,ru-en,zh-en` で文の数を各方向 200 に増やすか、量子化の方式（チャネルごとの量子化など）を変えたフォルダと比べます。
 
-2026-11-20 の追記: 英語と日本語の間の 2 方向を、WMT20 の全文で確かめました。ONNX 版と CTranslate2 版の BLEU の差は、英→日が −0.06、日→英が −0.09 で、どちらも 95% 区間が 0 をまたぎました。独→英、露→英、中→英は確かめていません。判断 77 はこれで閉じました（[core-integration.md](core-integration.md) の 77）。結果は `tools/translation_onnx/README.md` の「英語と日本語の確認（2026-11-20）」にあります。
+2026-11-20 の追記: 英語と日本語の間の 2 方向を、WMT20 の全文で確かめました。ONNX 版と CTranslate2 版の BLEU の差は、英→日が −0.06、日→英が −0.09 で、どちらも 95% 区間が 0 をまたぎました。独→英、露→英、中→英は確かめていません。判断 77 はこれで閉じました（[core-integration.md](../voice-stack/core-integration.md) の 77）。結果は `tools/translation_onnx/README.md` の「英語と日本語の確認（2026-11-20）」にあります。
 
 ### 差し替えの検討
 
-候補のライセンスは [licensing.md](licensing.md) にまとめました。どれも ONNX Runtime の上で動かす前提で、ADR-012 の 2.5 のとおり、音声 AI の例外の手続きの対象にはなりません。今の `native/translate-onnx` がそのまま動かせるのは M2M100 と NLLB の形だけです。
+候補のライセンスは [licensing.md](../voice-stack/licensing.md) にまとめました。どれも ONNX Runtime の上で動かす前提で、ADR-012 の 2.5 のとおり、音声 AI の例外の手続きの対象にはなりません。今の `native/translate-onnx` がそのまま動かせるのは M2M100 と NLLB の形だけです。
 
 - 商用でも使えて今の形で動くのは、M2M100（MIT）だけです。既定の M2M100 418M はこのままです。
 - MADLAD-400（Apache-2.0、T5 の形、3B と 7B）は、商用でも使え、言語も多い候補です。T5 の形（相対位置のバイアス）と SentencePiece の unigram の読み込みを足す必要があります。訳の質と大きさ（3B の int8 で 3 GB 前後の見込み）は計っていません。

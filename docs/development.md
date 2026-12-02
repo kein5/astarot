@@ -162,7 +162,7 @@ python tools/dev.py doctor --scope browser --python path/to/venv/bin/python
 
 This adds or updates the packages needed in the venv you chose (Python 3.14, as in `mise.toml`). It does not remove unrelated packages with a sync. It refuses the system Python. For a Windows venv, name the executable, as in `.venv\Scripts\python.exe`.
 
-The Playwright Python package and the Chromium executable are separate. `setup --scope browser` does not fetch Chromium or OS libraries. For the conditions for running the browser tests, see [the verification record for the model download UI](voice-stack/model-downloads.md). The usual `check` strips the variables that turn on the hardware and browser tests, so those tests run through their own steps. The long-running tests and the tests with a real microphone on Windows are in [the Windows field tests](voice-stack/windows-field-tests.md).
+The Playwright Python package and the Chromium executable are separate. `setup --scope browser` does not fetch Chromium or OS libraries. For the conditions for running the browser tests, see [the verification record for the model download UI](voice-stack/model-downloads.md). The usual `check` strips the variables that turn on the hardware and browser tests, so those tests run through their own steps. The long-running tests and the tests with a real microphone on Windows are in [the Windows field tests](records/windows-field-tests.md).
 
 ## Choosing what to check
 
@@ -802,7 +802,7 @@ python tools/dev.py doctor --scope browser --python path/to/venv/bin/python
 
 この操作は選んだvenv（`mise.toml` と同じPython 3.14）に必要なパッケージを追加・更新します。無関係なパッケージをsyncで削除しません。システムPythonは拒否します。Windowsのvenvなら `.venv\Scripts\python.exe` のように実行ファイルを指定します。
 
-PlaywrightのPythonパッケージとChromium実行ファイルは別です。`setup --scope browser` はChromiumやOSライブラリを取得しません。ブラウザ試験の実行条件は[モデル取得UIの検証記録](voice-stack/model-downloads.md)を参照してください。通常の `check` は実機・ブラウザ試験の有効化変数を除外するため、専用試験は個別の手順で実行します。Windowsの長時間運転と実マイクの試験は[Windowsの実機試験](voice-stack/windows-field-tests.md)にあります。
+PlaywrightのPythonパッケージとChromium実行ファイルは別です。`setup --scope browser` はChromiumやOSライブラリを取得しません。ブラウザ試験の実行条件は[モデル取得UIの検証記録](voice-stack/model-downloads.md)を参照してください。通常の `check` は実機・ブラウザ試験の有効化変数を除外するため、専用試験は個別の手順で実行します。Windowsの長時間運転と実マイクの試験は[Windowsの実機試験](records/windows-field-tests.md)にあります。
 
 ## 検証する対象を選ぶ
 

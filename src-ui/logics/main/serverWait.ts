@@ -13,7 +13,7 @@ export const serverStageOf = (value: unknown): ServerStage | null => SERVER_STAG
 // How long a wait usually takes and how long a first one may, as the switch's line says them, and
 // when its words change, in seconds from the moment the window saw the wait begin.
 // - usual: a start whose GPU driver has its shaders cached took 2.6 to 7.3 s on Windows (TTS 5.3 and
-//   7.3 s, captions 2.6 and 3.5 s; docs/voice-stack/windows-voice-report.md and
+//   7.3 s, captions 2.6 and 3.5 s; docs/records/windows-voice-report.md and
 //   speaker-diarization-2026-11-13.md).
 // - first: with an empty driver cache (the first start, or one after a driver update), the TTS
 //   switch took 41 s and captions 19 s on an RTX 3060 Ti (windows-voice-report.md).

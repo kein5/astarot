@@ -25,7 +25,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'native/ops/data/speechcpp_models.json'
-MANIFEST = ROOT / 'docs/voice-stack/speechcpp-bundle-artifacts.json'
+MANIFEST = ROOT / 'tools/speechcpp-bundle-artifacts.json'
 
 
 def _require(condition, what):

@@ -62,9 +62,9 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 | Record | Version | OS and package | What was checked |
 |---|---|---|---|
-| [Windows voice verification report](windows-voice-report.md) | Around the 0.1.0 betas (2026-11-07 to 11-13), Python backend | Windows 11 Insider build 26220, a development build and the frozen sidecar | TTS and speech recognition with the bundled speech.cpp, RVC and Seed-VC, input forwarding, the overlay on the real SteamVR (null driver), a real microphone, hotkeys (`SendInput`), VRChat detection, downloading the translation model, the desktop subtitle overlay |
-| [Changes not yet checked on Windows](windows-pending-checks.md) | 0.1.0-beta.7, the 0.1.0 ZIP | Windows 11 | Unpacking and starting, each page of the settings, the desktop subtitle overlay, from downloading the translation model through to translating |
-| "VRChat desktop manual test" in [Benchmarks](benchmarks.md#vrchatデスクトップ手動試験) | Versions with the Python backend | Linux, the virtual microphone the app creates | The virtual microphone was chosen as VRChat's input, and the voice was heard in VRChat's record and playback test. The latency inside VRChat and the transmission to other users were not checked |
+| [Windows voice verification report](../records/windows-voice-report.md) | Around the 0.1.0 betas (2026-11-07 to 11-13), Python backend | Windows 11 Insider build 26220, a development build and the frozen sidecar | TTS and speech recognition with the bundled speech.cpp, RVC and Seed-VC, input forwarding, the overlay on the real SteamVR (null driver), a real microphone, hotkeys (`SendInput`), VRChat detection, downloading the translation model, the desktop subtitle overlay |
+| [Changes not yet checked on Windows](../records/windows-pending-checks.md) | 0.1.0-beta.7, the 0.1.0 ZIP | Windows 11 | Unpacking and starting, each page of the settings, the desktop subtitle overlay, from downloading the translation model through to translating |
+| "VRChat desktop manual test" in [Benchmarks](../records/benchmarks.md#vrchatデスクトップ手動試験) | Versions with the Python backend | Linux, the virtual microphone the app creates | The virtual microphone was chosen as VRChat's input, and the voice was heard in VRChat's record and playback test. The latency inside VRChat and the transmission to other users were not checked |
 | The Platforms section of the [README](../../README.md) and [Release candidates](release-candidates.md#動く環境) | 0.4 and earlier | CachyOS (KDE Plasma, Wayland), x64 | Tests with real models (`tools/native_acceptance.py`). On Linux desktops, only KDE Plasma (Wayland) was checked |
 
 ## Updating the matrix
@@ -140,9 +140,9 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 | 記録 | 版 | OS と形式 | 確かめたこと |
 |---|---|---|---|
-| [Windows 音声の検証記録](windows-voice-report.md) | 0.1.0 のベータ版のころ（2026-11-07〜11-13）、Python のバックエンド | Windows 11 Insider build 26220、開発用のビルドと凍結したサイドカー | 同梱の speech.cpp での読み上げと音声認識、RVC と Seed-VC、入力の転送、実際の SteamVR（null ドライバー）でのオーバーレイ、実マイク、ホットキー（`SendInput`）、VRChat の検出、翻訳モデルの取得、デスクトップの字幕オーバーレイ |
-| [Windows で未確認の変更](windows-pending-checks.md) | 0.1.0-beta.7、0.1.0 の ZIP | Windows 11 | 展開して起動、設定の各ページ、デスクトップの字幕オーバーレイ、翻訳モデルの取得から翻訳まで |
-| [ベンチマーク](benchmarks.md#vrchatデスクトップ手動試験)の「VRChatデスクトップ手動試験」 | Python のバックエンドの版 | Linux、アプリが作る仮想マイク | 仮想マイクを VRChat の入力に選び、VRChat の録音・再生のテストで声が聞こえた。VRChat の中の遅延とほかの利用者への送信は確かめていない |
+| [Windows 音声の検証記録](../records/windows-voice-report.md) | 0.1.0 のベータ版のころ（2026-11-07〜11-13）、Python のバックエンド | Windows 11 Insider build 26220、開発用のビルドと凍結したサイドカー | 同梱の speech.cpp での読み上げと音声認識、RVC と Seed-VC、入力の転送、実際の SteamVR（null ドライバー）でのオーバーレイ、実マイク、ホットキー（`SendInput`）、VRChat の検出、翻訳モデルの取得、デスクトップの字幕オーバーレイ |
+| [Windows で未確認の変更](../records/windows-pending-checks.md) | 0.1.0-beta.7、0.1.0 の ZIP | Windows 11 | 展開して起動、設定の各ページ、デスクトップの字幕オーバーレイ、翻訳モデルの取得から翻訳まで |
+| [ベンチマーク](../records/benchmarks.md#vrchatデスクトップ手動試験)の「VRChatデスクトップ手動試験」 | Python のバックエンドの版 | Linux、アプリが作る仮想マイク | 仮想マイクを VRChat の入力に選び、VRChat の録音・再生のテストで声が聞こえた。VRChat の中の遅延とほかの利用者への送信は確かめていない |
 | [README](../../README.md) の Platforms の節と[配布候補](release-candidates.md#動く環境) | 0.4 以前 | CachyOS（KDE Plasma、Wayland）、x64 | 実際のモデルを使った試験（`tools/native_acceptance.py`）。Linux のデスクトップでの確認は KDE Plasma（Wayland）だけ |
 
 ## マトリクスを更新するとき

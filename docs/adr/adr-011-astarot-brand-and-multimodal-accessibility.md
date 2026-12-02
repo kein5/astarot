@@ -188,8 +188,8 @@ Status: **proposed addition (awaiting review)**. If it is adopted, remove "propo
 
 ### Consequences (proposed)
 
-- The inventory of places where the display name appears is in [astarot-rename-inventory.md](../voice-stack/astarot-rename-inventory.md).
-- The order, effects and check items for changing the repository name are in [repository-rename.md](../voice-stack/repository-rename.md).
+- The inventory of places where the display name appears is in [astarot-rename-inventory.md](../records/astarot-rename-inventory.md).
+- The order, effects and check items for changing the repository name are in [repository-rename.md](../records/repository-rename.md).
 - Changing the name changes the GitHub Pages URL. GitHub does not redirect the old URL. Help links in 0.4.x apps will stop opening, so decide how to handle that before changing the name.
 - After the name changes, do not create a repository named `kein5/VRCT-VOX` again. Doing so stops GitHub's redirect and breaks updates and installation for 0.4.x.
 - Following item 5 of section 6, reflect the change in `PRODUCT.md`, `DESIGN.md`, `AGENTS.md` and the spec catalog when P1 starts.
@@ -374,8 +374,8 @@ PNGの小さな本文・サブタイトルは利用環境に応じて代替書�
 
 ### 帰結（案）
 
-- 表示名が出てくる場所の棚卸しは [astarot-rename-inventory.md](../voice-stack/astarot-rename-inventory.md) にある。
-- リポジトリ名の変更の順序、影響、確認の項目は [repository-rename.md](../voice-stack/repository-rename.md) にある。
+- 表示名が出てくる場所の棚卸しは [astarot-rename-inventory.md](../records/astarot-rename-inventory.md) にある。
+- リポジトリ名の変更の順序、影響、確認の項目は [repository-rename.md](../records/repository-rename.md) にある。
 - 名前を変えると、GitHub Pages の URL が変わる。古い URL は GitHub が転送しない。0.4.x のアプリのヘルプのリンクが開けなくなるので、扱いを決めてから名前を変える。
 - 名前を変えた後、`kein5/VRCT-VOX` という名前のリポジトリを作り直さない。作ると、GitHub の転送が止まり、0.4.x の更新とインストールが切れる。
 - 6節5項に従い、P1 を始めるときに `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、仕様のカタログに反映する。

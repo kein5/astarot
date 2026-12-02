@@ -278,7 +278,7 @@ As limited non-risks, these have support in code and tests: the existing OFF def
 | VCClient / Beatrice / vocoder | The main program's MIT does not cover everything. Terms differ by edition and model | Do not apply the beta terms to rc0 automatically. Hold distribution while the terms of the artifacts actually adopted are unsettled |
 | Windows virtual driver | WASAPI grants no permission to distribute a virtual mic driver | The initial candidate is separate installation by the user; if it is bundled, check the actual driver's terms |
 
-Sources: [existing ledger](licensing.md), [NOTICE](../../NOTICE.md), [speech license](https://github.com/nyosegawa/speech.cpp/blob/main/LICENSE), [Irodori card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF), [Qwen card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice), [Seed license](https://github.com/jiaheguo521/seed-vc-realtime/blob/main/LICENSE), [Seed card](https://huggingface.co/Plachta/Seed-VC), [VCClient notice](https://github.com/w-okada/voice-changer/blob/master/LICENSE-NOTICE).
+Sources: [existing ledger](../voice-stack/licensing.md), [NOTICE](../../NOTICE.md), [speech license](https://github.com/nyosegawa/speech.cpp/blob/main/LICENSE), [Irodori card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF), [Qwen card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice), [Seed license](https://github.com/jiaheguo521/seed-vc-realtime/blob/main/LICENSE), [Seed card](https://huggingface.co/Plachta/Seed-VC), [VCClient notice](https://github.com/w-okada/voice-changer/blob/master/LICENSE-NOTICE).
 
 The GNU FAQ also explains that deciding whether something is a separate program or a combined work looks at what is communicated as well as how. Moving to an external process is technical isolation and is not used to assert a legal exemption. [GNU FAQ: Mere aggregation](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation)
 
@@ -572,7 +572,7 @@ Q2の100/250msは停止体験のための新しい**提案値**で、過去のLi
 | VCClient / Beatrice / vocoder | 本体MITだけでは完結しない。editionとモデル別条件 | beta規約をrc0へ自動適用しない。実際に採用するartifactの条件が未確定なら配布保留 |
 | Windows virtual driver | WASAPIは仮想mic driverの配布許諾を与えない | ユーザーによる個別導入を初期候補とし、同梱するなら実driverの条件を確認 |
 
-出典: [既存台帳](licensing.md)、[NOTICE](../../NOTICE.md)、[speech license](https://github.com/nyosegawa/speech.cpp/blob/main/LICENSE)、[Irodori card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF)、[Qwen card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)、[Seed license](https://github.com/jiaheguo521/seed-vc-realtime/blob/main/LICENSE)、[Seed card](https://huggingface.co/Plachta/Seed-VC)、[VCClient notice](https://github.com/w-okada/voice-changer/blob/master/LICENSE-NOTICE)。
+出典: [既存台帳](../voice-stack/licensing.md)、[NOTICE](../../NOTICE.md)、[speech license](https://github.com/nyosegawa/speech.cpp/blob/main/LICENSE)、[Irodori card](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF)、[Qwen card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice)、[Seed license](https://github.com/jiaheguo521/seed-vc-realtime/blob/main/LICENSE)、[Seed card](https://huggingface.co/Plachta/Seed-VC)、[VCClient notice](https://github.com/w-okada/voice-changer/blob/master/LICENSE-NOTICE)。
 
 GNUのFAQも、別プログラムか結合物かの判断では通信方法だけでなく通信内容を考慮すると説明する。外部process化は技術上の隔離であり、法的な免除の断定には使わない。[GNU FAQ: Mere aggregation](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation)
 

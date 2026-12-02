@@ -56,7 +56,7 @@ DirectML は、乱数の小さなモデル（`tools/translation_onnx/tiny.py`）
 - `export.py` は `Reshape` を `allowzero=0` で書き出します。DirectML は `allowzero=1` を断ります。2026-11-18 より前に作ったフォルダは DirectML では動きません。
 - キャッシュ付きのステップでは、原文の側のキーと値（`present.<層>.encoder.*`。行のない出力）を求めません。DirectML にこれを求めると、同じ実行のロジットとキャッシュがおかしな値になりました。
 
-詳しくは [ローカル翻訳の GPU と公開の準備](../../docs/voice-stack/local-translation-gpu-2026-11-18.md) にあります。
+詳しくは [ローカル翻訳の GPU と公開の準備](../../docs/records/local-translation-gpu-2026-11-18.md) にあります。
 
 ## 量子化の形
 

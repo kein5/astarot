@@ -4,7 +4,7 @@
 
 ASTAROT (formerly VRCT-VOX) is a derivative project based on [misyaguziya/VRCT](https://github.com/misyaguziya/VRCT) (MIT). It left GitHub's fork network on 2026-10-31, but the original license and attribution are kept. The names of upstream VRCT and of [VRCT-TTS](https://github.com/misyaguziya/VRCT-TTS), a separate project by the upstream author, are not changed.
 
-The scope of the display name migration is in [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), and the places where the old name appears are listed in [the display name inventory](astarot-rename-inventory.md).
+The scope of the display name migration is in [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), and the places where the old name appears are listed in [the display name inventory](../records/astarot-rename-inventory.md).
 
 ## Display names
 
@@ -17,7 +17,7 @@ The scope of the display name migration is in [ADR-011](../adr/adr-011-astarot-b
 
 ## Names that keep the old name
 
-The following names keep the old name. The repository was renamed to `kein5/astarot` at the 0.5.0 release ([the repository rename procedure](repository-rename.md)). The old name, `kein5/VRCT-VOX`, is now a separate repository that holds only a redirect page and copies of the 0.5.0 release, and GitHub does not redirect from the old name. The other names are treated as internal identifiers and do not change together with the display name. In 0.6.0 and later versions they move to ASTAROT's names step by step, as [ADR-014](../adr/adr-014-internal-identifier-migration.md) describes (P2 of ADR-011). The tables in this document show the current values until each change lands. The installer finds the release files by name, and the updater gets them from the URLs written in `latest.json`.
+The following names keep the old name. The repository was renamed to `kein5/astarot` at the 0.5.0 release ([the repository rename procedure](../records/repository-rename.md)). The old name, `kein5/VRCT-VOX`, is now a separate repository that holds only a redirect page and copies of the 0.5.0 release, and GitHub does not redirect from the old name. The other names are treated as internal identifiers and do not change together with the display name. In 0.6.0 and later versions they move to ASTAROT's names step by step, as [ADR-014](../adr/adr-014-internal-identifier-migration.md) describes (P2 of ADR-011). The tables in this document show the current values until each change lands. The installer finds the release files by name, and the updater gets them from the URLs written in `latest.json`.
 
 | Item | Name |
 |---|---|
@@ -87,7 +87,7 @@ CI runs the tests and builds release candidates, as described in the [build guid
 
 ASTAROT（旧名VRCT-VOX）は[misyaguziya/VRCT](https://github.com/misyaguziya/VRCT)を基にした派生プロジェクトです（MIT）。2026-10-31にGitHubのfork networkから外れましたが、元のライセンスと帰属表示は維持します。上流のVRCTと、上流の作者による別プロジェクト[VRCT-TTS](https://github.com/misyaguziya/VRCT-TTS)の名称は変更しません。
 
-表示名の移行の範囲は[ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)にあり、旧名が出てくる場所は[表示名の棚卸し](astarot-rename-inventory.md)にまとめてあります。
+表示名の移行の範囲は[ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)にあり、旧名が出てくる場所は[表示名の棚卸し](../records/astarot-rename-inventory.md)にまとめてあります。
 
 ## 表示名
 
@@ -100,7 +100,7 @@ ASTAROT（旧名VRCT-VOX）は[misyaguziya/VRCT](https://github.com/misyaguziya/
 
 ## 旧名のまま使う名前
 
-次の名前は旧名のままです。リポジトリは0.5.0のリリースのときに`kein5/astarot`へ改名しました（[リポジトリ名の変更手順](repository-rename.md)）。旧名の`kein5/VRCT-VOX`はいま、転送ページと0.5.0のリリースの複製だけを持つ別のリポジトリで、GitHubは旧名から転送しません。ほかの名前は内部識別子として扱い、表示名と一緒には変えません。0.6.0とその後の版で、[ADR-014](../adr/adr-014-internal-identifier-migration.md)のとおりASTAROTの名前へ順に移します（ADR-011のP2）。この文書の表は、それぞれの変更が入るまで今の値を示します。配布物は、インストーラーが名前で探し、updaterは`latest.json`に書いたURLから取ります。
+次の名前は旧名のままです。リポジトリは0.5.0のリリースのときに`kein5/astarot`へ改名しました（[リポジトリ名の変更手順](../records/repository-rename.md)）。旧名の`kein5/VRCT-VOX`はいま、転送ページと0.5.0のリリースの複製だけを持つ別のリポジトリで、GitHubは旧名から転送しません。ほかの名前は内部識別子として扱い、表示名と一緒には変えません。0.6.0とその後の版で、[ADR-014](../adr/adr-014-internal-identifier-migration.md)のとおりASTAROTの名前へ順に移します（ADR-011のP2）。この文書の表は、それぞれの変更が入るまで今の値を示します。配布物は、インストーラーが名前で探し、updaterは`latest.json`に書いたURLから取ります。
 
 | 対象 | 名称 |
 |---|---|

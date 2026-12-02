@@ -4,11 +4,11 @@
 
 On Windows you can use TTS, the bundled speech.cpp server, realtime captions and RVC. Seed-VC ran on the Python backend up to 0.4 and cannot be used in 0.5.0 (item 10 of the decisions needed in [core integration](core-integration.md)). Unlike on Linux, the app cannot create a virtual microphone. To get your voice to VRChat, use a virtual cable that you install separately.
 
-The record of the checks of these steps on real hardware is in the [Windows voice verification record](windows-voice-report.md). A real microphone was checked only with a Surface's built-in microphone. The checks with the VRChat screen and with a real cable product are not finished yet.
+The record of the checks of these steps on real hardware is in the [Windows voice verification record](../records/windows-voice-report.md). A real microphone was checked only with a Surface's built-in microphone. The checks with the VRChat screen and with a real cable product are not finished yet.
 
 ## What you need
 
-- A GPU driver. The bundled speech.cpp is the Vulkan build and uses `vulkan-1.dll`, which the driver installs. Without it the server does not start. There is no CPU-only build of speech.cpp for Windows. On a PC that has `vulkan-1.dll` but where no GPU is found, "Automatic" chooses the CPU. Captions alone also ran on the CPU ([simulated GPU setups](windows-voice-report.md#gpuの構成の模擬2026-11-13); the median delay was 2.7 seconds on a Core i7-1255U). When the GPU fails to compute (for example on a PC with no vendor driver and only a translation layer to Direct3D 12), a message suggests updating the driver or choosing another inference device.
+- A GPU driver. The bundled speech.cpp is the Vulkan build and uses `vulkan-1.dll`, which the driver installs. Without it the server does not start. There is no CPU-only build of speech.cpp for Windows. On a PC that has `vulkan-1.dll` but where no GPU is found, "Automatic" chooses the CPU. Captions alone also ran on the CPU ([simulated GPU setups](../records/windows-voice-report.md#gpuの構成の模擬2026-11-13); the median delay was 2.7 seconds on a Core i7-1255U). When the GPU fails to compute (for example on a PC with no vendor driver and only a translation layer to Direct3D 12), a message suggests updating the driver or choosing another inference device.
 - A virtual cable. Install by hand a product that pairs a playback end with a recording end, such as VB-CABLE. The app does not install it.
 - Models. Download voice models from the download fields in Settings after checking their license and size.
 - RVC runs on an NVIDIA GPU with CUDA support or on a CPU that can convert in real time. From 0.6.0 it can also use a DirectX 12 GPU through DirectML ("Voice changer (RVC)" below).
@@ -72,7 +72,7 @@ On the Linux test PC, starting RVC took 2 to 9 seconds on the GPU (depending on 
 
 To keep sending your voice while RVC is stopped, use input forwarding. It sends the microphone sound to the output device as it is. In 0.5.0 the app (the Rust core) carries the audio. Up to 0.4 Python carried it, so a brief stall on the PC could cause a short dropout. How dropouts behave in 0.5.0 has not been checked. If the output device receives no audio for 2 seconds or more, the app treats it as disconnected and stops.
 
-Conversion speed depends on how much of the GPU and CPU is free. Each block has to finish converting within its own length (`RVC_BLOCK_MS` in "Advanced"; the default, "Automatic", picks at start a length the GPU can keep up with; it was fixed at 80 ms before). A block that is late now and then is dropped and conversion continues, so the voice breaks for a moment. If half or more of the recent blocks are late, conversion stops with `vc_capture_overrun`. The app never plays the original sound in place of the converted voice. Seed-VC up to 0.4 measured the processing time at start and, if it could not keep up, reduced the reference voice length and the diffusion steps step by step. Running TTS or captions on the same GPU leaves even less margin. In a test on the tested PC with VRChat, TTS, captions and RVC all on an RTX 3060 Ti, RVC stopped after about 12 minutes in 1 of 4 runs of 30 minutes. It did not stop in 1 run of 2 hours. Seed-VC did not stop in 1 run of 30 minutes with the same setup, but more blocks were dropped for being late. The measurements are in the [verification record](windows-voice-report.md).
+Conversion speed depends on how much of the GPU and CPU is free. Each block has to finish converting within its own length (`RVC_BLOCK_MS` in "Advanced"; the default, "Automatic", picks at start a length the GPU can keep up with; it was fixed at 80 ms before). A block that is late now and then is dropped and conversion continues, so the voice breaks for a moment. If half or more of the recent blocks are late, conversion stops with `vc_capture_overrun`. The app never plays the original sound in place of the converted voice. Seed-VC up to 0.4 measured the processing time at start and, if it could not keep up, reduced the reference voice length and the diffusion steps step by step. Running TTS or captions on the same GPU leaves even less margin. In a test on the tested PC with VRChat, TTS, captions and RVC all on an RTX 3060 Ti, RVC stopped after about 12 minutes in 1 of 4 runs of 30 minutes. It did not stop in 1 run of 2 hours. Seed-VC did not stop in 1 run of 30 minutes with the same setup, but more blocks were dropped for being late. The measurements are in the [verification record](../records/windows-voice-report.md).
 
 ### Preparing it by hand
 
@@ -133,11 +133,11 @@ These tests do not connect to real devices. Up to 0.5, PyAudioWPatch, which the 
 
 Windowsでは、TTS、同梱のspeech.cppサーバー、リアルタイム字幕、RVCを使えます。Seed-VCは0.4までのPythonバックエンドで動いていたもので、0.5.0では使えません（[中核の統合](core-integration.md)の「判断が要ること」の10）。Linuxと違い、アプリは仮想マイクを作れません。VRChatへ声を届けるには、別途インストールした仮想ケーブルを使います。
 
-この手順の実機確認の記録は[Windows音声の検証記録](windows-voice-report.md)にあります。実マイクはSurfaceの内蔵マイクでだけ確かめました。VRChatの画面、実物のケーブル製品での確認はまだ終わっていません。
+この手順の実機確認の記録は[Windows音声の検証記録](../records/windows-voice-report.md)にあります。実マイクはSurfaceの内蔵マイクでだけ確かめました。VRChatの画面、実物のケーブル製品での確認はまだ終わっていません。
 
 ## 必要なもの
 
-- GPUドライバー。同梱のspeech.cppはVulkan版で、ドライバーが入れる`vulkan-1.dll`を使います。ないとサーバーは起動しません。speech.cppのWindows版にCPU専用の配布はありません。`vulkan-1.dll`があってGPUが見つからないPCでは、「自動」はCPUを選びます。字幕だけならCPUでも動きました（[GPUの構成の模擬](windows-voice-report.md#gpuの構成の模擬2026-11-13)。Core i7-1255Uで遅れの中央値は2.7秒）。GPUが計算に失敗するとき（メーカーのドライバーがなく、Direct3D 12への変換層だけがあるPCなど）は、ドライバーの更新か別の推論デバイスを勧める案内が出ます。
+- GPUドライバー。同梱のspeech.cppはVulkan版で、ドライバーが入れる`vulkan-1.dll`を使います。ないとサーバーは起動しません。speech.cppのWindows版にCPU専用の配布はありません。`vulkan-1.dll`があってGPUが見つからないPCでは、「自動」はCPUを選びます。字幕だけならCPUでも動きました（[GPUの構成の模擬](../records/windows-voice-report.md#gpuの構成の模擬2026-11-13)。Core i7-1255Uで遅れの中央値は2.7秒）。GPUが計算に失敗するとき（メーカーのドライバーがなく、Direct3D 12への変換層だけがあるPCなど）は、ドライバーの更新か別の推論デバイスを勧める案内が出ます。
 - 仮想ケーブル。VB-CABLEなど、再生側と録音側の組になった製品を手動で入れます。アプリは入れません。
 - モデル。音声モデルは設定画面の取得欄から、ライセンスとサイズを確認して取得します。
 - RVCはCUDA対応のNVIDIAのGPUか、実時間で変換できるCPUで動きます。0.6.0からはDirectMLでDirectX 12対応のGPUも使えます（下の「RVC」）。
@@ -201,7 +201,7 @@ RVCの開始は、Linuxの検証PCでGPUなら2〜9秒（PCの混み具合で変
 
 RVCを止めている間も声を届けたいときは、入力の転送を使います。マイクの音をそのまま出力デバイスへ送ります。0.5.0ではアプリ（Rustの中核）が音声を運びます。0.4まではPythonが運んでいたので、PCが一瞬詰まると短く途切れることがありました。0.5.0での途切れ方は確かめていません。出力デバイスが2秒以上音声を受け取らないときは、外れたものとして止めます。
 
-変換の速さはGPUとCPUの空きに左右されます。1ブロックは、その長さ（「高度な設定」の`RVC_BLOCK_MS`。既定の「自動」では、開始するときにGPUで間に合う長さを選びます。以前は80 msに固定）のうちに変換し終える必要があります。一時的に遅れたブロックは捨てて続け、声が短く途切れます。直近の半分以上が遅れると、`vc_capture_overrun`で停止します。声の代わりに原音を流すことはありません。0.4までのSeed-VCは、開始時に処理時間を測り、間に合わないときは参照音声の長さと拡散ステップを段階的に減らしていました。TTSや字幕を同じGPUで動かすと、余裕はさらに小さくなります。検証したPCでVRChat、TTS、字幕、RVCをすべてRTX 3060 Tiに載せた試験では、30分の4回のうち1回、RVCが約12分で止まりました。2時間の1回では止まっていません。Seed-VCを同じ構成で30分動かした1回では止まりませんでしたが、遅れて捨てたブロックは増えました。測定は[検証記録](windows-voice-report.md)にあります。
+変換の速さはGPUとCPUの空きに左右されます。1ブロックは、その長さ（「高度な設定」の`RVC_BLOCK_MS`。既定の「自動」では、開始するときにGPUで間に合う長さを選びます。以前は80 msに固定）のうちに変換し終える必要があります。一時的に遅れたブロックは捨てて続け、声が短く途切れます。直近の半分以上が遅れると、`vc_capture_overrun`で停止します。声の代わりに原音を流すことはありません。0.4までのSeed-VCは、開始時に処理時間を測り、間に合わないときは参照音声の長さと拡散ステップを段階的に減らしていました。TTSや字幕を同じGPUで動かすと、余裕はさらに小さくなります。検証したPCでVRChat、TTS、字幕、RVCをすべてRTX 3060 Tiに載せた試験では、30分の4回のうち1回、RVCが約12分で止まりました。2時間の1回では止まっていません。Seed-VCを同じ構成で30分動かした1回では止まりませんでしたが、遅れて捨てたブロックは増えました。測定は[検証記録](../records/windows-voice-report.md)にあります。
 
 ### 手動で用意する場合
 

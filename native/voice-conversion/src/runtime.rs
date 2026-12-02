@@ -506,7 +506,7 @@ fn llamacpp_members(target: Target) -> Vec<(String, String)> {
 }
 
 /// llama.cpp's Vulkan server from its GitHub release, pinned by size and SHA-256 (decisions 2
-/// and 5 of docs/voice-stack/translation-llm-runtime-plan.md). Not bundled: fetched when the
+/// and 5 of docs/records/translation-llm-runtime-plan.md). Not bundled: fetched when the
 /// user asks. It also runs on the CPU (`--device none`).
 pub fn llamacpp_runtime(target: Target) -> Runtime {
     let (archive, size, sha256) = match target {

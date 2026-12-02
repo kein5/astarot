@@ -170,7 +170,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - Trigger: The user presses the configured hotkey.
 - Main flow: A small input-only window comes to the front. What the user writes and sends goes through the same processing as on the main screen. Hiding the window with Esc keeps the draft.
 - Appearance: The window uses the saved UI scale and font, and also applies changes made after it opened. An appearance update alone does not change the focus or the draft. Even at the minimum size, the controls and long Japanese text wrap, and what does not fit can be scrolled. The fonts are local ones.
-- Related: `quick_chat_*` commands, `docs/voice-stack/quick-chat-design.md`.
+- Related: `quick_chat_*` commands, `docs/design/quick-chat-design.md`.
 
 ## UC-15 Show captions on a stream
 
@@ -422,7 +422,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - きっかけ: 設定したホットキーを押す。
 - 主な流れ: 入力だけの小窓が前面に出る。書いて送るとメイン画面と同じ処理で送られる。Escで隠しても下書きは残る。
 - 外観: 保存済みのUI倍率とフォントを使い、小窓を開いた後の変更も反映する。外観の更新だけではフォーカスや下書きを変えない。最小サイズでも操作と長い日本語を折り返し、収まらない部分はスクロールできる。フォントはローカルのものを使う。
-- 関係: `quick_chat_*`コマンド、`docs/voice-stack/quick-chat-design.md`。
+- 関係: `quick_chat_*`コマンド、`docs/design/quick-chat-design.md`。
 
 ## UC-15 配信に字幕を出す
 

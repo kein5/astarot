@@ -1,5 +1,5 @@
 //! The local translation of a decoder-only translation LLM (TranslateGemma) on llama.cpp's
-//! server (ADR-015, stage 3 of docs/voice-stack/translation-llm-runtime-plan.md).
+//! server (ADR-015, stage 3 of docs/records/translation-llm-runtime-plan.md).
 //!
 //! The user adds the model as an engine entry of the translation catalog with the runtime
 //! `llamacpp`: one GGUF file of Gemma 3's architecture, whose source and licence the user answers

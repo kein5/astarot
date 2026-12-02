@@ -14,7 +14,7 @@ What CI measures is the time that the core adds by itself. The recognition, tran
 |---|---|
 | Realtime captions server | `tests/common/fake_asr.rs`. It finalizes one utterance when the test asks and records the time. Like the real speech.cpp, it sets `TCP_NODELAY` on the connection. |
 | Translation | DeepL from `astarot_translation::fake`. It answers at once. |
-| TTS server | speech.cpp from `tests/common/fake_tts.rs`. It returns audio with 0.42 seconds of leading silence. This length matches the leading silence of Qwen3-TTS in speech.cpp (421 to 435 ms in [the 2026-11-18 record](pipeline-latency-2026-11-18.md)). It sets `TCP_NODELAY` on the connection. |
+| TTS server | speech.cpp from `tests/common/fake_tts.rs`. It returns audio with 0.42 seconds of leading silence. This length matches the leading silence of Qwen3-TTS in speech.cpp (421 to 435 ms in [the 2026-11-18 record](../records/pipeline-latency-2026-11-18.md)). It sets `TCP_NODELAY` on the connection. |
 | TTS output | An output inside the test. It records the time at which it first writes a sample above amplitude 64, and accepts audio at the same rate as a device (read-ahead up to 40 ms). |
 | Chatbox | A UDP socket listening on 127.0.0.2. |
 
@@ -91,7 +91,7 @@ Steps 1 to 3 were done on 2026-11-21, with the project `astarot`.
 
 ## Real-model values
 
-The values to compare with the #556 target are measured with real models in `native/core/examples/pipeline_latency.rs`. The procedure and the intervals it measures are in [the 2026-11-18 record](pipeline-latency-2026-11-18.md). That record is kept as it was written, so the crate name (`vrct_tts`, now `astarot_tts`) and the Linux recording helper (`vrct-asr-capture`; the core now records through PipeWire) are old names. With `--bmf <file>`, it writes the p50 and p95 of the summary in the same format.
+The values to compare with the #556 target are measured with real models in `native/core/examples/pipeline_latency.rs`. The procedure and the intervals it measures are in [the 2026-11-18 record](../records/pipeline-latency-2026-11-18.md). That record is kept as it was written, so the crate name (`vrct_tts`, now `astarot_tts`) and the Linux recording helper (`vrct-asr-capture`; the core now records through PipeWire) are old names. With `--bmf <file>`, it writes the p50 and p95 of the summary in the same format.
 
 | Benchmark | Interval |
 |---|---|
@@ -146,7 +146,7 @@ Every PC uses the same inputs and the same models, checked with SHA-256 after th
   | Translation | M2M100 418M · int8 (`m2m100-418m-onnx-int8`) | A folder (6 files) |
 
 - Fetch speech.cpp and ONNX Runtime into `build/` with the repository's tools, at the versions that the measured commit pins. Do not use the ones inside the installed app, because the versions pinned by the app and by the measured commit can differ.
-- [The 2026-11-18 record](pipeline-latency-2026-11-18.md) (p50 972 ms, p95 1,149 ms) was measured with a translation model exported locally. That model's encoder and decoder hashes differ from those of the published `m2m100-418m-onnx-int8`. The hand-measured series uses the published version, so its values cannot be compared directly with the values in that record.
+- [The 2026-11-18 record](../records/pipeline-latency-2026-11-18.md) (p50 972 ms, p95 1,149 ms) was measured with a translation model exported locally. That model's encoder and decoder hashes differ from those of the published `m2m100-418m-onnx-int8`. The hand-measured series uses the published version, so its values cannot be compared directly with the values in that record.
 
 The SHA-256 values of the inputs are:
 
@@ -259,7 +259,7 @@ CIで測るのは、中核が自分で足す時間です。認識、翻訳、音
 |---|---|
 | リアルタイム字幕のサーバー | `tests/common/fake_asr.rs`。試験が頼んだときに1つの発話を確定させ、その時刻を記録します。本物のspeech.cppと同じく、接続に`TCP_NODELAY`を付けます。 |
 | 翻訳 | `astarot_translation::fake`のDeepL。すぐに答えます。 |
-| 読み上げのサーバー | `tests/common/fake_tts.rs`のspeech.cpp。冒頭に0.42秒の無音を付けて返します。speech.cppのQwen3-TTSの冒頭の無音（[2026-11-18の記録](pipeline-latency-2026-11-18.md)で421〜435 ms）に合わせた長さです。接続には`TCP_NODELAY`を付けます。 |
+| 読み上げのサーバー | `tests/common/fake_tts.rs`のspeech.cpp。冒頭に0.42秒の無音を付けて返します。speech.cppのQwen3-TTSの冒頭の無音（[2026-11-18の記録](../records/pipeline-latency-2026-11-18.md)で421〜435 ms）に合わせた長さです。接続には`TCP_NODELAY`を付けます。 |
 | 読み上げの出力 | 試験の中の出力。振幅64を超えるサンプルを最初に書いた時刻を記録し、デバイスと同じ速さで受け取ります（先読みは40 msまで）。 |
 | チャットボックス | 127.0.0.2で待つUDPのソケットです。 |
 
@@ -336,7 +336,7 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 
 ## 実モデルの値
 
-#556の目標と比べる値は、`native/core/examples/pipeline_latency.rs`で実モデルを使って測ります。手順と測る区間は[2026-11-18の記録](pipeline-latency-2026-11-18.md)にあります。その記録は当時のままなので、クレートの名前（`vrct_tts`。今は`astarot_tts`）と、Linuxの録音の補助（`vrct-asr-capture`。今は中核がPipeWireで録音します）は古い名前です。`--bmf <ファイル>`を付けると、要約のp50とp95を同じ形式で書き出します。
+#556の目標と比べる値は、`native/core/examples/pipeline_latency.rs`で実モデルを使って測ります。手順と測る区間は[2026-11-18の記録](../records/pipeline-latency-2026-11-18.md)にあります。その記録は当時のままなので、クレートの名前（`vrct_tts`。今は`astarot_tts`）と、Linuxの録音の補助（`vrct-asr-capture`。今は中核がPipeWireで録音します）は古い名前です。`--bmf <ファイル>`を付けると、要約のp50とp95を同じ形式で書き出します。
 
 | ベンチマーク | 区間 |
 |---|---|
@@ -391,7 +391,7 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
   | 翻訳 | M2M100 418M · int8（`m2m100-418m-onnx-int8`） | フォルダー（6つのファイル） |
 
 - speech.cppとONNX Runtimeは、測るコミットが固定する版を、リポジトリの道具で`build/`に取ります。インストールしたアプリの中のものは使いません。アプリと測るコミットで、固定の版がずれることがあるためです。
-- [2026-11-18の記録](pipeline-latency-2026-11-18.md)（p50 972 ms、p95 1,149 ms）は、自分で書き出した翻訳のモデルで測りました。このモデルは、公開した`m2m100-418m-onnx-int8`とエンコーダーとデコーダーのハッシュが違います。手測りの系列は公開した版で測るので、その記録の値とはそのままでは比べられません。
+- [2026-11-18の記録](../records/pipeline-latency-2026-11-18.md)（p50 972 ms、p95 1,149 ms）は、自分で書き出した翻訳のモデルで測りました。このモデルは、公開した`m2m100-418m-onnx-int8`とエンコーダーとデコーダーのハッシュが違います。手測りの系列は公開した版で測るので、その記録の値とはそのままでは比べられません。
 
 入力のSHA-256は次のとおりです。
 
