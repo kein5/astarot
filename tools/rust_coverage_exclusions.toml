@@ -284,3 +284,95 @@ lines = "37-43"
 fingerprint = "472984ef0898"
 kind = "wrapper"
 reason = "The worker's file name for the OS, a constant. The core finds the worker in build/ by it, where tools/build_rvc_worker.py puts the binary under the same name; a test would only repeat the two strings."
+
+# ---- native/voice-conversion: sessions, the runtime setup and the unit tests' stand-ins ----------
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "audio"
+lines = "715-716"
+fingerprint = "22b17b498c07"
+kind = "unreachable"
+reason = "`input_info` refuses a session id that is not 32 hex digits, a sequence of 2^63 or more, and a start of 0 or less or so late that the block would end past `i64::MAX`. Here the session id comes from `new_session`, the sequence counts blocks from 0, and the start is at least one past the previous block's, from 1, on a clock that would take 292 years to get near `i64::MAX`."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "offer_monitor"
+lines = "846"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(tee)`: the lines above have just made the tee when there was none, or returned."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "run"
+lines = "884"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Err(error) = result`: `session` returns only with an error, since its loop ends only through `?`. A stop is its `cancelled` error."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "Unbound::ready_timeout, Unbound::output, Unbound::capture"
+lines = "1113-1115, 1126-1128, 1129-1131"
+fingerprint = "32d8c3dc9933"
+kind = "unreachable"
+reason = "The unit tests' route refuses every bind, so no session on it gets as far as its ready time, its output or its capture. The sessions of tests/session.rs run on routes of their own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/error.rs"
+function = "Lines::log"
+lines = "167"
+fingerprint = "19b07442573a"
+kind = "unreachable"
+reason = "The reporter the unit tests install records diagnostic lines. Nothing they run writes a plain line: this crate, and the audio route's code it calls, report through `diagnostic`."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "RuntimeSetup::cancel"
+lines = "991"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(cancel)`: a job is active only after a start, which sets the cancel flag under the same lock as the job, and nothing takes the flag away."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::update"
+lines = "1111"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some((_, job))`: the steps update only the runtime being set up, whose job its start added. A start replaces a runtime's job under the same lock and nothing removes one."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::fetch"
+lines = "1135"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(parent)`: every target is a file in a runtime's `downloads/` or `assets/`, which has a parent."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::fetch"
+lines = "1162"
+fingerprint = "d10b36aa74a5"
+kind = "guard"
+reason = "The other side of `if progress`: both callers, the libraries' step and the networks', count what they receive."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::install"
+lines = "1449"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some((_, job))` at the end of a setup: as in `Shared::update`, the job of the runtime being set up is always there."
