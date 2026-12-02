@@ -279,6 +279,10 @@ Since the settings have a window of their own (#1236), the main window and the s
 
 The band also has "Stop the answer" and, while `manual_turns` is `true`, "Done speaking", and it says when `share_output` is `true`. "Stop speech" in the top bar stays for text to speech. Into the virtual microphone, the answer follows the voice's Mute (`/run/mute_voice`): while the route or the speech bus is muted, the core does not play the answer there, and the conversation goes on (decided on 2026-11-29 in PR #1497 ★5, #1499).
 
+## Avatar link
+
+`/run/avatar_parameter_control` tells the main window what a toggle of the user's avatar asks for, and that the avatar changed (#382). The toggles' requests are in [External interfaces](external-interfaces.md#アバターとの連携382). When VRChat changes the avatar (`/avatar/change`) while the link's experimental feature and its controls are on, the core sends `{"action": "avatar_changed"}` on this route before any toggle of the new avatar. The main window then drops every toggle's value that waits for its switch, as the new avatar may have no such toggle. The other windows hear it and do nothing. While the controls are off, no value waits, and the core sends nothing.
+
 ---
 
 # IPCプロトコル（UIとサイドカー）（日本語版）
@@ -559,3 +563,7 @@ Gemini Live（`gemini`、#1504、2026-11-29 の PR #1497 の ★4 の決定）�
 設定が専用のウィンドウになってから（#1236）、メインのウィンドウと設定のウィンドウは、それぞれのタイトルバーの下に帯を描く（#1498）。`/set/enable/talk_ai_audio` と `/set/enable/talk_ai_screen` を送るのは、利用者が同意したウィンドウ（アプリでは設定のウィンドウ）だけで、自分の帯を描いたあとに送る。もう一方のウィンドウは状態から帯を描く。状態を1秒ごとに問い合わせるのはメインのウィンドウで、設定のウィンドウには答えが届く。設定のウィンドウは、つながったときにも1回読む。失敗で対話が終わったときは、設定のウィンドウが開いていればそこで、開いていなければメインのウィンドウで知らせ、知らせは1回だけ出る。
 
 帯には「応答を止める」と、`manual_turns` が `true` の間は「話し終えた」も置き、`share_output` が `true` のときはそのことも示す。上のバーの「読み上げを停止」はテキスト読み上げ専用のままにする。仮想マイクへの応答の声は、声のミュート（`/run/mute_voice`）に従う。経路か読み上げのバスがミュートしている間は、中核はそこへ応答を流さず、対話は続ける（2026-11-29 の PR #1497 の ★5 の決定、#1499）。
+
+## アバターとの連携
+
+`/run/avatar_parameter_control` は、利用者のアバターのトグルが求めることと、アバターが変わったことをメイン画面に伝える（#382）。トグルの要求は[外部インターフェース](external-interfaces.md#アバターとの連携382)にある。連携の実験的機能と操作がオンの間に VRChat がアバターを変えると（`/avatar/change`）、中核は新しいアバターのどのトグルよりも先に、この経路で `{"action": "avatar_changed"}` を送る。メイン画面は、スイッチを待っているトグルの値をすべて捨てる。新しいアバターには、そのトグルがないことがあるためである。ほかのウィンドウは通知を受けても何もしない。操作がオフの間は待っている値がないので、中核は何も送らない。
