@@ -15,7 +15,7 @@ use serde::{Serialize, Serializer};
 use super::speechcpp;
 use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-11-30.1";
+pub const CATALOG_VERSION: &str = "2026-12-03.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -131,9 +131,10 @@ pub use astarot_model_catalog::{
 };
 
 /// The notices a translation entry may name (`model_downloads.notice_<notice>` in locales/):
-/// the general one, and one per model whose download review says more, such as the size and
-/// memory of an NLLB-200 model next to its non-commercial licence.
-pub const TRANSLATION_NOTICES: [&str; 3] = [TRANSLATION_TARGET, "translation_nllb_600m", "translation_nllb_1_3b"];
+/// the general one, and one per model whose download review says more, such as the memory of an
+/// NLLB-200 model next to its non-commercial licence, or of M2M100 1.2B, which is not the default.
+pub const TRANSLATION_NOTICES: [&str; 4] =
+    [TRANSLATION_TARGET, "translation_nllb_600m", "translation_nllb_1_3b", "translation_m2m100_1_2b"];
 /// The roles of a translation entry's files. `manifest` is required: it names the rest. `data`
 /// (the weights of a graph over 2 GB, `<graph>.onnx_data`) may come once per graph.
 pub const TRANSLATION_ROLES: [&str; 7] = ["manifest", "encoder", "decoder", "tokenizer", "vocabulary", "weights", "data"];
