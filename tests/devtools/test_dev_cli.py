@@ -410,8 +410,7 @@ class DeveloperCLITests(unittest.TestCase):
 
     def git(self, *args):
         # A Git hook's variables would point git at the repository that runs these tests.
-        environment = {key: value for key, value in os.environ.items()
-                       if key not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
+        environment = {key: value for key, value in os.environ.items() if key not in self.dev.GIT_LOCATION}
         subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=self.root, env=environment,
                        check=True, capture_output=True)
 
@@ -459,6 +458,14 @@ class DeveloperCLITests(unittest.TestCase):
                 if add:
                     self.git("rm", "-q", "--cached", name)
                 (self.root / name).unlink()
+        # A line break in a path is shown escaped, so that it cannot start a line in CI's log.
+        if os.name != "nt":
+            (self.root / "odd\nname").mkdir()
+            (self.root / "odd\nname/package.json").write_text("{}")
+            step = self.vulns_plan("--base", "base")
+            self.assertIn("odd\\x0aname/package.json", step.name)
+            self.assertNotIn("\n", step.name)
+            shutil.rmtree(self.root / "odd\nname")
         (self.root / "pyproject.toml").write_text('[project]\nname = "astarot"\n')
         self.assertEqual(self.vulns_plan("--base", "base").warn_on, ())
         # Without --base, as on a push or the daily run, every finding fails.

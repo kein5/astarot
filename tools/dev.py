@@ -313,7 +313,10 @@ def checks_plan(args, root):
             elif args.dry_run:
                 steps.append(Step(f"osv-scanner, failing only if a dependency file changed since {args.base}", argv))
             elif changed := dependency_changes(args, root):
-                steps.append(Step(f"osv-scanner, dependency files changed: {', '.join(changed)}", argv))
+                # The paths come from the commits: a control character in one (a line break) would
+                # start a line of its own in CI's log, where GitHub reads workflow commands.
+                shown = ", ".join(re.sub(r"[\x00-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02x}", path) for path in changed)
+                steps.append(Step(f"osv-scanner, dependency files changed: {shown}", argv))
             else:
                 steps.append(Step("osv-scanner, no dependency file changed", argv, warn_on=(OSV_FOUND,),
                     warning="osv-scanner found known vulnerabilities (the table above). They only warn here, "
