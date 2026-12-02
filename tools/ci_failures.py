@@ -2,11 +2,12 @@
 
     python3 -m tools.ci_failures --days 7
 
-It reads the workflow runs of develop's pushes and of pull requests through `gh api`, and for each
-run that failed or was run again, the jobs of every try. It writes a Markdown table to stdout and
-to the job summary ($GITHUB_STEP_SUMMARY): per workflow and job, how many tries failed, and how
-many of those passed when the same run was run again (a sign of a flaky test or a passing outage,
-not of a broken change). It reads no logs; what failed inside a job is in its own log.
+It reads the workflow runs of develop's pushes and of pull requests through `gh api` (splitting the
+days into windows small enough for the API to give every run), and for each run that failed or was
+run again, the jobs of every try. It writes a Markdown table to stdout and to the job summary
+($GITHUB_STEP_SUMMARY): per workflow and job, how many tries failed, and how many of those passed
+when the same run was run again (a sign of a flaky test or a passing outage, not of a broken
+change). It reads no logs; what failed inside a job is in its own log.
 """
 import argparse
 from collections import Counter
@@ -17,6 +18,9 @@ import subprocess
 import sys
 
 REPOSITORY = "kein5/astarot"
+# The most runs the API gives for one query filtered by `created`: the pages after the 1,000th run come
+# back empty. `total_count` stops at 2,500, so it tells only whether a window is over the limit.
+API_LIMIT = 1000
 
 
 def api(path):
@@ -24,15 +28,36 @@ def api(path):
     return json.loads(result.stdout)
 
 
-def runs_of_day(day, repository=REPOSITORY, fetch=api):
-    """The runs created on `day` (a date), every page."""
-    runs, page = [], 1
+def midnight(day):
+    """The start of `day` (a date) in UTC."""
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+
+
+def runs_created(start, end, repository=REPOSITORY, fetch=api):
+    """The runs created from `start` up to, not including, `end` (UTC datetimes in whole seconds), every page.
+
+    A busy day has more runs than the API gives for one query (from 1,161 to 3,459 a day from
+    2026-11-28 to 12-01), so a window over the limit is halved until each part fits in it. A single
+    second over the limit cannot be split and is an error, not a count that leaves runs out."""
+    last = end - timedelta(seconds=1)
+    path = (f"repos/{repository}/actions/runs?created={start:%Y-%m-%dT%H:%M:%SZ}..{last:%Y-%m-%dT%H:%M:%SZ}"
+            "&per_page=100")
+    first = fetch(f"{path}&page=1")
+    if first["total_count"] > API_LIMIT:
+        seconds = int((end - start).total_seconds())
+        if seconds < 2:
+            raise RuntimeError(f"more than {API_LIMIT} runs were created at {start:%Y-%m-%dT%H:%M:%SZ}; "
+                               "the API cannot give them all")
+        middle = start + timedelta(seconds=seconds // 2)
+        return runs_created(start, middle, repository, fetch) + runs_created(middle, end, repository, fetch)
+    runs, found, page = [], first["workflow_runs"], 1
     while True:
-        found = fetch(f"repos/{repository}/actions/runs?created={day.isoformat()}&per_page=100&page={page}")["workflow_runs"]
         runs += found
         if len(found) < 100:
-            return runs
+            # A run created while the pages are read moves the later ones down a place, so one can come twice.
+            return list({run["id"]: run for run in runs}.values())
         page += 1
+        found = fetch(f"{path}&page={page}")["workflow_runs"]
 
 
 def counted(run):
@@ -86,7 +111,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     until = datetime.now(timezone.utc).date()
     since = until - timedelta(days=args.days - 1)
-    runs = [run for offset in range(args.days) for run in runs_of_day(since + timedelta(days=offset)) if counted(run)]
+    runs = [run for run in runs_created(midnight(since), midnight(until + timedelta(days=1))) if counted(run)]
 
     def jobs_of(run):
         return api(f"repos/{REPOSITORY}/actions/runs/{run['id']}/jobs?filter=all&per_page=100")["jobs"]
