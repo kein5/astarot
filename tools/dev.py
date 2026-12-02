@@ -51,6 +51,10 @@ DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.js
 OSV_CONFIG = "osv-scanner.toml"
 # osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
 OSV_FOUND = 1
+# What a Git hook sets to point git at its repository. probe's git commands drop them, so that they
+# read the checkout at root even when dev.py runs from another repository's hook.
+GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
 SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
 # The integration tests (ADR-017): the core's host for the screens in a browser, and the browsers.
 INTEGRATION_HOST = "native/browser-core-bridge"
@@ -104,8 +108,9 @@ def child_environment():
 
 
 def probe(argv, root):
+    environment = {key: value for key, value in child_environment().items() if key not in GIT_LOCATION}
     try:
-        return subprocess.run(argv, cwd=root, env=child_environment(),
+        return subprocess.run(argv, cwd=root, env=environment,
                               capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DevError(f"Cannot run {argv[0]}: {exc}") from exc
@@ -327,13 +332,15 @@ def checks_plan(args, root):
 
 def dependency_changes(args, root):
     """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml that differ from the
-    merge base of --base: in the commits after it, or not yet committed."""
+    merge base of --base: in the commits after it, not yet committed, or new and not yet added
+    (files .gitignore leaves out, such as node_modules/, are not)."""
     base = commit_base(args, root, "vulns")
-    result = probe(["git", "diff", "--name-only", "--no-renames", "-z", base, "--"], root)
-    if result.returncode:
+    changed = probe(["git", "diff", "--name-only", "--no-renames", "-z", base, "--"], root)
+    untracked = probe(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
+    if changed.returncode or untracked.returncode:
         raise DevError("Cannot list the files changed since --base.")
-    return sorted(path for path in result.stdout.split("\0")
-                  if path and (PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG))
+    return sorted({path for path in (changed.stdout + "\0" + untracked.stdout).split("\0")
+                   if path and (PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG)})
 
 
 def commit_base(args, root, scope):

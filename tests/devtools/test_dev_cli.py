@@ -417,9 +417,9 @@ class DeveloperCLITests(unittest.TestCase):
 
     def vulns_plan(self, *extra):
         args = self.dev.parser().parse_args(["check", "--scope", "vulns", *extra])
-        environment = {key: value for key, value in os.environ.items()
-                       if key not in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE")}
-        with patch.dict(os.environ, environment, clear=True):
+        # As from another repository's hook: the plan still reads the checkout at root.
+        elsewhere = str(self.root / "elsewhere")
+        with patch.dict(os.environ, {"GIT_DIR": elsewhere, "GIT_WORK_TREE": elsewhere}):
             (step,) = self.dev.checks_plan(args, self.root)
         return step
 
@@ -428,6 +428,7 @@ class DeveloperCLITests(unittest.TestCase):
         # The decision of 2026-12-02: an advisory published after a pull request's base fails only
         # the pull requests that change a lock file, a manifest or osv-scanner.toml. On the others
         # osv-scanner's "found" (exit 1) warns; its errors (127) still fail.
+        (self.root / ".gitignore").write_text("node_modules/\n")
         self.git("init", "-q", "-b", "develop")
         self.git("config", "user.email", "t@example.invalid")
         self.git("config", "user.name", "tester")
@@ -438,19 +439,25 @@ class DeveloperCLITests(unittest.TestCase):
         (self.root / "docs/notes.md").write_text("notes\n")
         self.git("add", ".")
         self.git("commit", "-q", "--no-verify", "-m", "docs: add notes")
+        # A package.json that .gitignore leaves out (node_modules/) is not a change.
+        (self.root / "node_modules/some").mkdir(parents=True)
+        (self.root / "node_modules/some/package.json").write_text("{}")
         step = self.vulns_plan("--base", "base")
         self.assertEqual(step.warn_on, (1,))
         self.assertIn("develop and the daily run fail", step.warning)
-        # A manifest anywhere, committed or not, and the list of exceptions.
-        for name in ("native/app/Cargo.toml", "site/motion/package.json", "osv-scanner.toml"):
+        # A manifest anywhere, added or not yet, and the list of exceptions.
+        for name, add in (("native/app/Cargo.toml", True), ("site/motion/package.json", True),
+                          ("osv-scanner.toml", True), ("native/new/Cargo.toml", False)):
             with self.subTest(name=name):
                 (self.root / name).parent.mkdir(parents=True, exist_ok=True)
                 (self.root / name).write_text("")
-                self.git("add", name)
+                if add:
+                    self.git("add", name)
                 step = self.vulns_plan("--base", "base")
                 self.assertEqual(step.warn_on, ())
                 self.assertIn(name, step.name)
-                self.git("rm", "-q", "--cached", name)
+                if add:
+                    self.git("rm", "-q", "--cached", name)
                 (self.root / name).unlink()
         (self.root / "pyproject.toml").write_text('[project]\nname = "astarot"\n')
         self.assertEqual(self.vulns_plan("--base", "base").warn_on, ())
