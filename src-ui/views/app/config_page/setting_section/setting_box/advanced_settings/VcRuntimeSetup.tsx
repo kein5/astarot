@@ -13,7 +13,12 @@ import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
 import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
 import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 
-const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;
+// A runtime's sizes in the decimal units its catalog counts in (runtime.rs writes 200 MB as
+// 200_000_000): GB with one decimal from 1 GB, else whole MB, so a download of about 30 MB (in-app
+// VOICEVOX, llama.cpp) does not read "0.0 GB", as if nothing were fetched (#1701). The unit follows
+// the rounded size, so a size just under 1 GB reads "1.0 GB", not "1000 MB".
+export const runtimeSize = (bytes: number) =>
+    Math.round(bytes / 1e6) >= 1000 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
 // Offers to prepare an engine's runtime where the backend can; elsewhere it renders nothing.
 // current: the runtime folder in the form; onUse writes an installed folder into it.
@@ -71,7 +76,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {help && !hints && <p>{help}</p>}
         {/* The saved folder holds a runtime this version cannot use (the earlier PyTorch RVC runtime). */}
         {!installed && !active && current && current === entry.destination && <p role="alert">{t("vc_runtime.outdated")}</p>}
-        {!installed && <p>{t("vc_runtime.size", { download: gb(entry.download_bytes), disk: gb(entry.disk_bytes) })} · {entry.license}</p>}
+        {!installed && <p>{t("vc_runtime.size", { download: runtimeSize(entry.download_bytes), disk: runtimeSize(entry.disk_bytes) })} · {entry.license}</p>}
         {/* Seed-VC needs the NVIDIA GPU; RVC sets up its CPU runtime instead and says what that means. */}
         {entry.requires_gpu !== false && !entry.gpu_ready && !installed && <p role="alert">{t("vc_runtime.gpu_missing")}</p>}
         {entry.device === "cpu" && !installed && <p>{own("vc_runtime.cpu_only", t("vc_runtime.cpu_only"))}</p>}
@@ -105,7 +110,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
             <DialogHeader>
                 <DialogTitle>{t("vc_runtime.warning_title")}</DialogTitle>
                 <p>{t(`vc_runtime.notice_${entry.notice}`)}</p>
-                <p>{t("vc_runtime.size", { download: gb(entry.download_bytes), disk: gb(entry.disk_bytes) })}</p>
+                <p>{t("vc_runtime.size", { download: runtimeSize(entry.download_bytes), disk: runtimeSize(entry.disk_bytes) })}</p>
                 <p>{t(`vc_runtime.connection_notice_${entry.notice}`)}</p>
                 <p>{own("vc_runtime.no_start", t("vc_runtime.no_start"))}</p>
                 <p>{t("model_downloads.license_links")}: {entry.licenses.map(url => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{url}</a> </span>)}</p>
