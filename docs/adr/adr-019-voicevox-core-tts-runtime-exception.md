@@ -22,7 +22,7 @@ evidence:
   - tests/integration/inAppVoicevox.spec.ts
   - tools/distribution_policy.py
   - NOTICE.md
-  - docs/voice-stack/licensing.md
+  - docs/internals/licensing.md
 ---
 # ADR-019: Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012)
 
@@ -31,7 +31,9 @@ evidence:
 Status: Accepted (2026-11-23, the record of the decision in Issue #1061). In-app Japanese TTS with VOICEVOX CORE becomes a managed exception to ADR-012, and the chosen setup is a thin Rust child process that dynamically loads the official C API and `voicevox_onnxruntime`. Whether to start the full implementation is decided separately, after seeing the results of PoCs on real Windows and Linux hardware.
 Date: 2026-11-23
 Decision owners: The repository's maintainers
-Related: Issue #1061, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../voice-stack/licensing.md), [model downloads](../voice-stack/model-downloads.md), `NOTICE.md`
+Related: Issue #1061, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../internals/licensing.md), [model downloads](../internals/model-downloads.md), `NOTICE.md`
+
+> **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011). The layout at the time of writing is that of 0.6.0 (`rust-core`), in which the Rust core (`native/core`) runs inside the app process, and OCR, local translation and RVC use Microsoft's official ONNX Runtime `1.31.0`. The upstream versions used in the evaluation are `voicevox_core` `0.17.1`, `voicevox_onnxruntime` `1.17.3` (a stable release), `voicevox_vvm` `0.17.1`, and the Open JTalk system dictionary `v1.11.1`.
 
@@ -93,7 +95,7 @@ Based on the maintainers' decision of 2026-11-23 (Issue #1061), this ADR sets th
 6. **Licenses, consent and credit display (2.6 and 2.7 of ADR-012)**:
    - `VOICEVOX ENGINE` (LGPL-3.0) is not used, so no LGPL obligations arise.
    - To follow the own terms of `voicevox_onnxruntime` and of `.vvm` (credit is required, the voice library terms must be passed on to users, reverse engineering is forbidden), neither is bundled in the MIT distribution, and both are downloaded only after explicit consent.
-   - Credits are shown in these four places: (a) directly below the voice selection on the settings screen (the exact credit string of the selected character and a link to its terms), (b) the download consent screen (`TERMS.txt`, links to the terms of the included characters, and a clear statement that credit is required), (c) the "About ASTAROT" screen (VOICEVOX attribution text shown directly in `AboutVrct.tsx`), and (d) `NOTICE.md` and the license register (`docs/voice-stack/licensing.md`).
+   - Credits are shown in these four places: (a) directly below the voice selection on the settings screen (the exact credit string of the selected character and a link to its terms), (b) the download consent screen (`TERMS.txt`, links to the terms of the included characters, and a clear statement that credit is required), (c) the "About ASTAROT" screen (VOICEVOX attribution text shown directly in `AboutVrct.tsx`), and (d) `NOTICE.md` and the license register (`docs/internals/licensing.md`).
 7. **Realtime behavior and safety (2.6 of ADR-012)**:
    - Inference runs in the dedicated child process, not in audio callbacks or on the UI thread. Explicit cancel, mute and stop take effect at once, even during synthesis.
    - A crash or a timeout of the worker does not drag down the main app, the audio route, mute or other engines. On a failure, the app reports an error and keeps silent, and does not silently switch to the original voice or to another engine.
@@ -174,7 +176,9 @@ Revisit this exception ADR when any of the following applies.
 Status: 採用（2026-11-23、Issue #1061 の決定の記録）。VOICEVOX CORE によるアプリ内日本語読み上げを ADR-012 の管理対象の例外とし、薄い Rust 子プロセスから公式 C API と `voicevox_onnxruntime` を動的ロードする構成を採る。実装の本着手は、Windows と Linux の実機 PoC の結果を見てから別途判断する。
 Date: 2026-11-23
 Decision owners: リポジトリの保守担当者
-Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../voice-stack/licensing.md)、[モデルの取得](../voice-stack/model-downloads.md)、`NOTICE.md`
+Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../internals/licensing.md)、[モデルの取得](../internals/model-downloads.md)、`NOTICE.md`
+
+> **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）である。書いた時点の構成は、Rust の中核（`native/core`）がアプリのプロセスの中で動き、OCR・ローカル翻訳・RVC に Microsoft 公式の ONNX Runtime `1.31.0` を使う 0.6.0 の構成（`rust-core`）である。評価に使った上流の版は `voicevox_core` `0.17.1`、`voicevox_onnxruntime` `1.17.3`（正式版）、`voicevox_vvm` `0.17.1`、Open JTalk システム辞書 `v1.11.1` である。
 
@@ -236,7 +240,7 @@ ADR-012 の 2.3（手順 1〜3）に沿って、speech.cpp への統合と既存
 6. **ライセンス、同意、クレジット表示（ADR-012 の 2.6・2.7）**:
    - `VOICEVOX ENGINE`（LGPL-3.0）を使わないため、LGPL の義務は発生しない。
    - `voicevox_onnxruntime` と `.vvm` の独自規約（クレジット表記必須、音声ライブラリ規約の利用者への継承義務、リバースエンジニアリング禁止）を守るため、どちらも MIT の配布物へ同梱せず、明示の同意を得てから取得する。
-   - クレジット表示は次の 4 箇所へ配置する。(a) 設定画面の声選択欄の直下（選択中キャラクターの正確なクレジット文字列と規約リンク）、(b) ダウンロード同意画面（`TERMS.txt` と収録キャラクター規約リンク、クレジット必須の明示）、(c) 「ASTAROT について」画面（`AboutVrct.tsx` への VOICEVOX 帰属文言の直接表示）、(d) `NOTICE.md` とライセンス台帳（`docs/voice-stack/licensing.md`）。
+   - クレジット表示は次の 4 箇所へ配置する。(a) 設定画面の声選択欄の直下（選択中キャラクターの正確なクレジット文字列と規約リンク）、(b) ダウンロード同意画面（`TERMS.txt` と収録キャラクター規約リンク、クレジット必須の明示）、(c) 「ASTAROT について」画面（`AboutVrct.tsx` への VOICEVOX 帰属文言の直接表示）、(d) `NOTICE.md` とライセンス台帳（`docs/internals/licensing.md`）。
 7. **リアルタイム性と安全性（ADR-012 の 2.6）**:
    - 推論は専用子プロセス内で行い、音声コールバックや UI スレッドに置かない。明示の取り消し・ミュート・停止は合成中でも即応する。
    - ワーカーの異常終了やタイムアウトでアプリ本体、音声経路、ミュート、他エンジンを巻き込まない。失敗時はエラーを通知して無音を保ち、元の声や別エンジンへ黙って切り替えない。

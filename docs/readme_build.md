@@ -2,7 +2,7 @@
 
 [日本語版](#astarotのビルドとci日本語版)
 
-This document describes the build steps for Windows and the current CI. On Linux, use the [Linux build pipeline](voice-stack/linux-build-pipeline.md) and the [AppImage guide](voice-stack/appimage.md). The batch commands for Windows do not run on Linux.
+This document describes the build steps for Windows and the current CI. On Linux, use the [Linux build pipeline](internals/linux-build-pipeline.md) and the [AppImage guide](internals/appimage.md). The batch commands for Windows do not run on Linux.
 
 ## Preparing Windows
 
@@ -20,7 +20,7 @@ mise exec -- npm ci --ignore-scripts
 
 When you build or launch with the `npm` scripts, call them from a shell with mise activated (`mise activate`), or call them as in `mise exec -- npm run build`. Otherwise they run with other versions of the tools that are on PATH.
 
-From 0.5.0 the backend is the Rust core, which runs inside the app (`astarot.exe` from 0.7.0, `vrct-vox.exe` up to 0.6.x) ([core integration](voice-stack/core-integration.md)). The packages contain no Python. Python is used only to run the build tools and the tests. The Python backend (`src-python/`) and the environment for the app's dependencies (`mise run setup:app`, `npm run setup-python`) were removed in 0.6.0.
+From 0.5.0 the backend is the Rust core, which runs inside the app (`astarot.exe` from 0.7.0, `vrct-vox.exe` up to 0.6.x) ([core integration](internals/core-integration.md)). The packages contain no Python. Python is used only to run the build tools and the tests. The Python backend (`src-python/`) and the environment for the app's dependencies (`mise run setup:app`, `npm run setup-python`) were removed in 0.6.0.
 
 The Windows build downloads a pinned version of speech.cpp (the Vulkan build, about 29 MB) from the official release, checks its hash and then bundles it. If `build/speechcpp` already holds the same version, it is not downloaded again; if a different version is left there, it is replaced (`speechcpp_bundle.py --replace`). Nothing else in `build/` is touched. Downloading models and building the app itself are separate operations.
 
@@ -140,17 +140,17 @@ Versions count from 0.1.0, separately from upstream VRCT (3.x). Identifiers such
 
 ## CI and where releases go
 
-[voice-tests.yml](../.github/workflows/voice-tests.yml) runs the regression tests on pull requests and on pushes to develop and main. On a branch without a pull request, you can run it by hand. [build-linux.yml](../.github/workflows/build-linux.yml) runs on pull requests that touch its target files and by hand, and builds and checks the Linux candidates. [release.yml](../.github/workflows/release.yml) is the workflow that builds and checks the Windows candidates. It runs by hand and on pull requests to main. Its build job makes `ASTAROT.zip` and an NSIS installer with that ZIP's SHA-256 embedded (`tools/installer_package_hashes.py`). The last job checks everything. [windows-package.yml](../.github/workflows/windows-package.yml) tries preparing `_internal` on pull requests to develop that change `bat/` or the tools for the bundled resources, and by hand. [installer-update-tests.yml](../.github/workflows/installer-update-tests.yml) runs the Windows update tests on pull requests that change the NSIS templates or the installer tests, and by hand. [prepare-release.yml](../.github/workflows/prepare-release.yml) is a manual workflow that makes a release draft from checked candidates. [release-draft-auto.yml](../.github/workflows/release-draft-auto.yml) starts the candidate builds and then `prepare-release.yml` when a `release/X.Y.Z` pull request is merged into main. [release-back-merge.yml](../.github/workflows/release-back-merge.yml) opens a pull request that merges main back into develop when a stable release is published ([release candidate steps](voice-stack/release-candidates.md#公開したあと)).
+[voice-tests.yml](../.github/workflows/voice-tests.yml) runs the regression tests on pull requests and on pushes to develop and main. On a branch without a pull request, you can run it by hand. [build-linux.yml](../.github/workflows/build-linux.yml) runs on pull requests that touch its target files and by hand, and builds and checks the Linux candidates. [release.yml](../.github/workflows/release.yml) is the workflow that builds and checks the Windows candidates. It runs by hand and on pull requests to main. Its build job makes `ASTAROT.zip` and an NSIS installer with that ZIP's SHA-256 embedded (`tools/installer_package_hashes.py`). The last job checks everything. [windows-package.yml](../.github/workflows/windows-package.yml) tries preparing `_internal` on pull requests to develop that change `bat/` or the tools for the bundled resources, and by hand. [installer-update-tests.yml](../.github/workflows/installer-update-tests.yml) runs the Windows update tests on pull requests that change the NSIS templates or the installer tests, and by hand. [prepare-release.yml](../.github/workflows/prepare-release.yml) is a manual workflow that makes a release draft from checked candidates. [release-draft-auto.yml](../.github/workflows/release-draft-auto.yml) starts the candidate builds and then `prepare-release.yml` when a `release/X.Y.Z` pull request is merged into main. [release-back-merge.yml](../.github/workflows/release-back-merge.yml) opens a pull request that merges main back into develop when a stable release is published ([release candidate steps](internals/release-candidates.md#公開したあと)).
 
 Build candidates are kept as GitHub Actions artifacts. These workflows do not publish to GitHub Releases or Hugging Face automatically. Pushing a tag does not start any publishing. The workflows that build candidates have the permission `contents: read` and do not use the original project's keys for publishing or telemetry.
 
 Releases are published at [kein5/astarot Releases](https://github.com/kein5/astarot/releases). The first published version is `v0.1.0-beta.1` (a pre-release, made from develop). The NSIS installer for Windows downloads `ASTAROT.zip` from this repository's releases. When `/VERSION` names a version up to 0.6.x, it downloads that version's `VRCT-VOX.zip` (releases up to 0.5 also have `VRCT-VOX_cuda.zip`). Building a candidate does not by itself put a file at that URL.
 
-In-app updates use Tauri's updater, which reads the release's `latest.json`. The stable channel checks the project's Worker (`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`), and the Worker forwards to the `latest.json` of the latest release. The beta channel reads `/beta/latest.json` on the same Worker. When a release is published, a workflow rewrites the files they lead to into the `latest.json` of the newest version (for both beta and stable). Until you choose a channel, the app's version decides it, and you can choose it on the Experimental page of Settings (#466, [app updates](spec/external-interfaces.md#アプリの更新)). The workflow that makes the draft creates `latest.json` and the signatures ([release candidate steps](voice-stack/release-candidates.md#updaterの署名とlatestjson)).
+In-app updates use Tauri's updater, which reads the release's `latest.json`. The stable channel checks the project's Worker (`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`), and the Worker forwards to the `latest.json` of the latest release. The beta channel reads `/beta/latest.json` on the same Worker. When a release is published, a workflow rewrites the files they lead to into the `latest.json` of the newest version (for both beta and stable). Until you choose a channel, the app's version decides it, and you can choose it on the Experimental page of Settings (#466, [app updates](spec/external-interfaces.md#アプリの更新)). The workflow that makes the draft creates `latest.json` and the signatures ([release candidate steps](internals/release-candidates.md#updaterの署名とlatestjson)).
 
-A Windows update first verifies and extracts the downloaded package in `.upd` inside the install folder, then replaces only the app's files. If downloading or extracting fails, the old version stays; if replacing fails, the old files that were moved aside are put back. Settings, models and logs are not replaced. For recovery from an interruption, what happens when restoring fails, and the Windows tests that use the real NSIS, see the [release candidate steps](voice-stack/release-candidates.md#windowsのwebview2とインストール時の通信).
+A Windows update first verifies and extracts the downloaded package in `.upd` inside the install folder, then replaces only the app's files. If downloading or extracting fails, the old version stays; if replacing fails, the old files that were moved aside are put back. Settings, models and logs are not replaced. For recovery from an interruption, what happens when restoring fails, and the Windows tests that use the real NSIS, see the [release candidate steps](internals/release-candidates.md#windowsのwebview2とインストール時の通信).
 
-Before publishing, the packages are checked and the licenses are audited. Keep candidates built locally apart from published releases. For contact with upstream and how pull requests are handled, see the [publication policy](voice-stack/publication-and-upstream.md).
+Before publishing, the packages are checked and the licenses are audited. Keep candidates built locally apart from published releases. For contact with upstream and how pull requests are handled, see the [publication policy](internals/publication-and-upstream.md).
 
 ## Deleting build output and diagnosing problems
 
@@ -158,19 +158,19 @@ Before publishing, the packages are checked and the licenses are audited. Keep c
 
 If Tauri fails, check the Rust and C++ tools and whether `src-tauri/bin/_internal` exists. If only the screens fail, check the output of `npm run vite-build`. Without `src-tauri/bin/_internal`, both `cargo check` and `tauri dev` stop. `python tools/dev.py setup --scope resources` prepares it.
 
-For where settings are stored and the app ID, see [names and identifiers](voice-stack/project-rename.md). Keep the original [LICENSE](../LICENSE) and [NOTICE](../NOTICE.md), and check the terms of each bundled library and model.
+For where settings are stored and the app ID, see [names and identifiers](internals/project-rename.md). Keep the original [LICENSE](../LICENSE) and [NOTICE](../NOTICE.md), and check the terms of each bundled library and model.
 
 ## Common development commands and making a draft
 
 The entry points for diagnosing the environment and for the checks are collected in the [development guide](development.md). `mise run check` runs the light checks, `mise run check:voice` the voice contract tests that need no models, and `mise run check:ui` the UI tests, the type check and the Vite build.
 
-After the candidates are checked, you can make a release draft from the Linux and Windows artifacts of the same commit by following the [release steps](voice-stack/release-candidates.md). Publishing is a separate step.
+After the candidates are checked, you can make a release draft from the Linux and Windows artifacts of the same commit by following the [release steps](internals/release-candidates.md). Publishing is a separate step.
 
 ---
 
 # ASTAROTのビルドとCI（日本語版）
 
-Windows向けのビルド手順と、現在のCIを説明します。Linuxでは[Linuxビルドパイプライン](voice-stack/linux-build-pipeline.md)と[AppImageガイド](voice-stack/appimage.md)を使います。Windows用のバッチコマンドはLinuxでは実行できません。
+Windows向けのビルド手順と、現在のCIを説明します。Linuxでは[Linuxビルドパイプライン](internals/linux-build-pipeline.md)と[AppImageガイド](internals/appimage.md)を使います。Windows用のバッチコマンドはLinuxでは実行できません。
 
 ## Windowsの準備
 
@@ -188,7 +188,7 @@ mise exec -- npm ci --ignore-scripts
 
 `npm`のスクリプトでビルドや起動をするときは、miseを有効にしたシェル（`mise activate`）から呼ぶか、`mise exec -- npm run build`のように呼びます。そうしないと、PATHにある別の版のツールで動きます。
 
-0.5.0からバックエンドはアプリ（0.7.0から`astarot.exe`、0.6.xまでは`vrct-vox.exe`）の中で動くRustの中核です（[中核の統合](voice-stack/core-integration.md)）。配布物にPythonは入りません。Pythonはビルドの道具と試験を動かすためだけに使います。Pythonのバックエンド（`src-python/`）とアプリの依存の環境（`mise run setup:app`、`npm run setup-python`）は0.6.0で消しました。
+0.5.0からバックエンドはアプリ（0.7.0から`astarot.exe`、0.6.xまでは`vrct-vox.exe`）の中で動くRustの中核です（[中核の統合](internals/core-integration.md)）。配布物にPythonは入りません。Pythonはビルドの道具と試験を動かすためだけに使います。Pythonのバックエンド（`src-python/`）とアプリの依存の環境（`mise run setup:app`、`npm run setup-python`）は0.6.0で消しました。
 
 Windowsのビルドは、固定版のspeech.cpp（Vulkan版、約29 MB）を公式リリースから取得し、ハッシュを確かめてから同梱します。`build/speechcpp`に同じ版があれば取り直さず、別の版が残っていれば置き換えます（`speechcpp_bundle.py --replace`）。`build/`のほかのものには触れません。モデルの取得と本体のビルドは別の操作です。
 
@@ -308,17 +308,17 @@ npm run update-version
 
 ## CIと公開先
 
-[voice-tests.yml](../.github/workflows/voice-tests.yml)はpull requestと、developとmainへのpushで回帰試験を実行します。PRのない枝では手動で実行できます。[build-linux.yml](../.github/workflows/build-linux.yml)は対象ファイルのpull requestと手動実行に対応し、Linux候補を作成・検査します。[release.yml](../.github/workflows/release.yml)はWindows候補を作成・検査するワークフローで、手動実行とmain宛てのpull requestで動きます。ビルドのジョブが`ASTAROT.zip`と、そのSHA-256を埋め込んだNSISインストーラーを作ります（`tools/installer_package_hashes.py`）。最後のジョブで全部を検査します。[windows-package.yml](../.github/workflows/windows-package.yml)は、`bat/`や同梱資源の道具を変えたdevelop宛てのpull requestと手動実行で、`_internal`の用意を試します。[installer-update-tests.yml](../.github/workflows/installer-update-tests.yml)は、NSISのテンプレートやインストーラーの試験を変えたpull requestと手動実行で、Windowsの更新の試験を動かします。[prepare-release.yml](../.github/workflows/prepare-release.yml)は、検査済みの候補からリリースの下書きを作る手動のワークフローです。[release-draft-auto.yml](../.github/workflows/release-draft-auto.yml)は、`release/X.Y.Z`のPRをmainへマージしたときに、候補のビルドと`prepare-release.yml`を順に始めます。[release-back-merge.yml](../.github/workflows/release-back-merge.yml)は、正式版を公開したときに、mainをdevelopへ戻すPRを開きます（[配布候補の手順](voice-stack/release-candidates.md#公開したあと)）。
+[voice-tests.yml](../.github/workflows/voice-tests.yml)はpull requestと、developとmainへのpushで回帰試験を実行します。PRのない枝では手動で実行できます。[build-linux.yml](../.github/workflows/build-linux.yml)は対象ファイルのpull requestと手動実行に対応し、Linux候補を作成・検査します。[release.yml](../.github/workflows/release.yml)はWindows候補を作成・検査するワークフローで、手動実行とmain宛てのpull requestで動きます。ビルドのジョブが`ASTAROT.zip`と、そのSHA-256を埋め込んだNSISインストーラーを作ります（`tools/installer_package_hashes.py`）。最後のジョブで全部を検査します。[windows-package.yml](../.github/workflows/windows-package.yml)は、`bat/`や同梱資源の道具を変えたdevelop宛てのpull requestと手動実行で、`_internal`の用意を試します。[installer-update-tests.yml](../.github/workflows/installer-update-tests.yml)は、NSISのテンプレートやインストーラーの試験を変えたpull requestと手動実行で、Windowsの更新の試験を動かします。[prepare-release.yml](../.github/workflows/prepare-release.yml)は、検査済みの候補からリリースの下書きを作る手動のワークフローです。[release-draft-auto.yml](../.github/workflows/release-draft-auto.yml)は、`release/X.Y.Z`のPRをmainへマージしたときに、候補のビルドと`prepare-release.yml`を順に始めます。[release-back-merge.yml](../.github/workflows/release-back-merge.yml)は、正式版を公開したときに、mainをdevelopへ戻すPRを開きます（[配布候補の手順](internals/release-candidates.md#公開したあと)）。
 
 ビルド候補はGitHub Actionsの成果物として保存します。これらのワークフローはGitHub ReleasesやHugging Faceへ自動公開しません。タグをpushしても公開処理は始まりません。候補をビルドするワークフローの権限は`contents: read`で、本家の公開用キーやテレメトリー用キーは使いません。
 
 配布先は[kein5/astarot Releases](https://github.com/kein5/astarot/releases)です。最初の公開版は`v0.1.0-beta.1`（プレリリース、developから作成）です。WindowsのNSISインストーラーは、このリポジトリのリリースから`ASTAROT.zip`を取得します。`/VERSION`で0.6.xまでの版を指したときは、その版の`VRCT-VOX.zip`を取ります（0.5までのリリースには`VRCT-VOX_cuda.zip`もあります）。候補をビルドしただけでは、そのURLにファイルは存在しません。
 
-アプリ内の更新はTauriのupdaterで行い、リリースの`latest.json`を読みます。安定版の確認先はプロジェクトのWorker（`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`）で、Workerが最新のリリースの`latest.json`へ転送します。ベータ版のチャンネルは、同じWorkerの`/beta/latest.json`を読みます。リリースを公開するとワークフローが、その先のファイルを最も新しい版（ベータ版と安定版の両方）の`latest.json`に書き直します。チャンネルは、選ぶまではアプリの版で決まり、設定の実験的機能のページで選べます（#466、[アプリの更新](spec/external-interfaces.md#アプリの更新)）。`latest.json`と署名は下書きを作るワークフローが作ります（[配布候補の手順](voice-stack/release-candidates.md#updaterの署名とlatestjson)）。
+アプリ内の更新はTauriのupdaterで行い、リリースの`latest.json`を読みます。安定版の確認先はプロジェクトのWorker（`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`）で、Workerが最新のリリースの`latest.json`へ転送します。ベータ版のチャンネルは、同じWorkerの`/beta/latest.json`を読みます。リリースを公開するとワークフローが、その先のファイルを最も新しい版（ベータ版と安定版の両方）の`latest.json`に書き直します。チャンネルは、選ぶまではアプリの版で決まり、設定の実験的機能のページで選べます（#466、[アプリの更新](spec/external-interfaces.md#アプリの更新)）。`latest.json`と署名は下書きを作るワークフローが作ります（[配布候補の手順](internals/release-candidates.md#updaterの署名とlatestjson)）。
 
-Windowsの更新は、インストール先の`.upd`内で取得済みパッケージを検証・展開してから、アプリのファイルだけを置き換えます。取得・展開失敗では旧版を保持し、置き換え失敗では退避した旧ファイルを戻します。設定・モデル・ログは置き換えません。中断からの復旧、復元に失敗したときの扱い、実際のNSISを使うWindows試験は[配布候補の手順](voice-stack/release-candidates.md#windowsのwebview2とインストール時の通信)を参照してください。
+Windowsの更新は、インストール先の`.upd`内で取得済みパッケージを検証・展開してから、アプリのファイルだけを置き換えます。取得・展開失敗では旧版を保持し、置き換え失敗では退避した旧ファイルを戻します。設定・モデル・ログは置き換えません。中断からの復旧、復元に失敗したときの扱い、実際のNSISを使うWindows試験は[配布候補の手順](internals/release-candidates.md#windowsのwebview2とインストール時の通信)を参照してください。
 
-公開前に配布物の検査とライセンス監査を行います。ローカルで作った候補と公開済みリリースは区別します。上流への連絡やPRの扱いは[公開方針](voice-stack/publication-and-upstream.md)を参照してください。
+公開前に配布物の検査とライセンス監査を行います。ローカルで作った候補と公開済みリリースは区別します。上流への連絡やPRの扱いは[公開方針](internals/publication-and-upstream.md)を参照してください。
 
 ## ビルド出力の削除と診断
 
@@ -326,10 +326,10 @@ Windowsの更新は、インストール先の`.upd`内で取得済みパッケ�
 
 Tauriの失敗はRust・C++ツールと`src-tauri/bin/_internal`の有無、画面だけの失敗は`npm run vite-build`の出力を確認します。`src-tauri/bin/_internal`がないと、`cargo check`も`tauri dev`も止まります。`python tools/dev.py setup --scope resources`で用意できます。
 
-設定保存先とアプリIDは[名称と識別子](voice-stack/project-rename.md)を参照してください。元の[LICENSE](../LICENSE)と[NOTICE](../NOTICE.md)を保持し、同梱ライブラリとモデルの条件はそれぞれ確認します。
+設定保存先とアプリIDは[名称と識別子](internals/project-rename.md)を参照してください。元の[LICENSE](../LICENSE)と[NOTICE](../NOTICE.md)を保持し、同梱ライブラリとモデルの条件はそれぞれ確認します。
 
 ## 共通の開発コマンドと下書き作成
 
 環境診断と検査の入口は[開発ガイド](development.md)にまとめています。`mise run check`で軽い検査、`mise run check:voice`でモデル不要の音声契約、`mise run check:ui`でUIの試験、型チェック、Viteのビルドを実行します。
 
-候補の検査後は[配布手順](voice-stack/release-candidates.md)に従い、同じコミットのLinux・Windows成果物からリリース下書きを作成できます。公開は別途行います。
+候補の検査後は[配布手順](internals/release-candidates.md)に従い、同じコミットのLinux・Windows成果物からリリース下書きを作成できます。公開は別途行います。

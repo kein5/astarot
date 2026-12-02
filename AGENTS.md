@@ -2,7 +2,7 @@
 
 [日本語版](#astarot-開発エージェント向けガイド日本語版)
 
-ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. Its React 19 UI runs on Tauri, and the backend is the Rust core (`native/core`), which runs inside the app's process. From 0.5.0 the packages contain no Python. The Python backend (`src-python/`) was removed in 0.6.0. The record of the port is in `docs/voice-stack/core-integration.md`. The app's display name is ASTAROT (ADR-011). The repository was renamed to `kein5/astarot` at the stable release of 0.5.0. The executable names, the app ID and the storage locations for each OS are in `docs/voice-stack/project-rename.md`. The project is derived from [VRCT](https://github.com/misyaguziya/VRCT), and tracking upstream or staying compatible with it is not a goal.
+ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. Its React 19 UI runs on Tauri, and the backend is the Rust core (`native/core`), which runs inside the app's process. From 0.5.0 the packages contain no Python. The Python backend (`src-python/`) was removed in 0.6.0. The record of the port is in `docs/internals/core-integration.md`. The app's display name is ASTAROT (ADR-011). The repository was renamed to `kein5/astarot` at the stable release of 0.5.0. The executable names, the app ID and the storage locations for each OS are in `docs/internals/project-rename.md`. The project is derived from [VRCT](https://github.com/misyaguziya/VRCT), and tracking upstream or staying compatible with it is not a goal.
 
 This document is the starting point for work. For details, read the authoritative documents in the table below.
 
@@ -13,7 +13,7 @@ This document is the starting point for work. For details, read the authoritativ
 - Before you start, check the branch, HEAD and uncommitted changes. Do not delete or revert changes you did not make.
 - When a repository's documentation and its existing code disagree, follow the conventions used in the existing code, and in your final reply point out each inconsistency you found between the documentation and the code.
 - Treat a policy differently from a convention. When the implementation seems to break a policy (for example one under "Important existing boundaries" or in an ADR), do not decide mechanically which of the two is right. Find out whether the description is only out of date or the implementation breaks the policy. If you cannot decide, report it as unresolved.
-- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/voice-stack/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) refer to the state at the time of writing. Read these documents as distinct from the policies that have been adopted.
+- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) refer to the state at the time of writing. Read these documents as distinct from the policies that have been adopted.
 - On your own pull request, read every CodeRabbit review comment. Fix what it points out, or reply on the thread with why not, before the pull request is merged. The details, with SonarCloud and Bencher, are in "CodeRabbit, SonarCloud and Bencher" in `CONTRIBUTING.md`.
 
 ## What to read for each kind of change
@@ -28,13 +28,13 @@ Reading only what is relevant is enough. You do not need to read everything ever
 | The development environment, verification commands, commit format | `docs/development.md` |
 | English text (documents, UI text, commit messages, pull requests and issues, work reports) | `docs/writing/english-guideline.md` |
 | Japanese text (documents, UI text, release notes, pull requests and issues, work reports) | `docs/writing/japanese-guideline.md` |
-| Launching, builds, CI, release candidates | `docs/readme_build.md`, `docs/voice-stack/release-candidates.md` |
+| Launching, builds, CI, release candidates | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
 | Branches, pull requests, dependencies, models offered for download, text the app shows | `CONTRIBUTING.md` |
-| Licenses of bundled components, models and dependency libraries | `NOTICE.md`, `docs/voice-stack/licensing.md` |
-| The Rust backend core, and the record of the port from Python | `docs/voice-stack/core-integration.md` |
-| Names, identifiers, storage locations, the relationship to upstream VRCT | `docs/voice-stack/project-rename.md`, `docs/voice-stack/publication-and-upstream.md`; for the rename to ASTAROT, `docs/adr/adr-011-astarot-brand-and-multimodal-accessibility.md` |
-| The model download screens and consent | `docs/voice-stack/model-downloads.md` |
-| Linux builds, AppImage, GUI tests on a real machine | `docs/voice-stack/linux-build-pipeline.md`, `docs/voice-stack/appimage.md` |
+| Licenses of bundled components, models and dependency libraries | `NOTICE.md`, `docs/internals/licensing.md` |
+| The Rust backend core, and the record of the port from Python | `docs/internals/core-integration.md` |
+| Names, identifiers, storage locations, the relationship to upstream VRCT | `docs/internals/project-rename.md`, `docs/internals/publication-and-upstream.md`; for the rename to ASTAROT, `docs/adr/adr-011-astarot-brand-and-multimodal-accessibility.md` |
+| The model download screens and consent | `docs/internals/model-downloads.md` |
+| Linux builds, AppImage, GUI tests on a real machine | `docs/internals/linux-build-pipeline.md`, `docs/internals/appimage.md` |
 | Design decisions (ADRs) | `docs/adr/README.md` (the index, what the fields mean, how to write a new ADR) and each ADR. Check an ADR's state in the front matter at its top. |
 
 ## English and Japanese
@@ -72,7 +72,7 @@ After a change, run the light checks and the scope that matches what you changed
 | Commits | `check --scope commits --base origin/develop` |
 
 - Run browser tests, native GUI tests and checks of audio and model inference on a real machine explicitly, by their own procedures. The steps are in the sections of the documents above. The usual `check` does not include them.
-- If the display turns off while you test the GUI on a real machine, rendering stops and the cause of the failure is misread. On a Linux desktop, run the tests under `tools/display_power_guard.py` (`docs/voice-stack/linux-build-pipeline.md`).
+- If the display turns off while you test the GUI on a real machine, rendering stops and the cause of the failure is misread. On a Linux desktop, run the tests under `tools/display_power_guard.py` (`docs/internals/linux-build-pipeline.md`).
 - When the impact is small, for example when only documents changed, verification may be scaled to match.
 
 ## Verification and completion reports
@@ -153,7 +153,7 @@ The details are in the authoritative document for each. Only the main points are
 
 # ASTAROT 開発エージェント向けガイド（日本語版）
 
-ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み上げ（TTS）、声質変換（RVC）、チャット読み取り（OCR）、翻訳をまとめたデスクトップアプリです。React 19 の UI を Tauri で動かし、バックエンドは Rust の中核（`native/core`）がアプリのプロセスの中で受け持ちます。0.5.0 から配布物に Python は入りません。Python のバックエンド（`src-python/`）は 0.6.0 で消しました。移植の記録は `docs/voice-stack/core-integration.md` にあります。アプリの表示名は ASTAROT です（ADR-011）。リポジトリは 0.5.0 の正式公開時に `kein5/astarot` へ改名しました。実行ファイル名、アプリ ID、OS ごとの保存先は `docs/voice-stack/project-rename.md` にあります。[VRCT](https://github.com/misyaguziya/VRCT) から派生したプロジェクトで、上流の追従や互換性は目標にしていません。
+ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み上げ（TTS）、声質変換（RVC）、チャット読み取り（OCR）、翻訳をまとめたデスクトップアプリです。React 19 の UI を Tauri で動かし、バックエンドは Rust の中核（`native/core`）がアプリのプロセスの中で受け持ちます。0.5.0 から配布物に Python は入りません。Python のバックエンド（`src-python/`）は 0.6.0 で消しました。移植の記録は `docs/internals/core-integration.md` にあります。アプリの表示名は ASTAROT です（ADR-011）。リポジトリは 0.5.0 の正式公開時に `kein5/astarot` へ改名しました。実行ファイル名、アプリ ID、OS ごとの保存先は `docs/internals/project-rename.md` にあります。[VRCT](https://github.com/misyaguziya/VRCT) から派生したプロジェクトで、上流の追従や互換性は目標にしていません。
 
 この文書は作業の入口です。詳しい内容は、下の表の正本を読んでください。
 
@@ -164,7 +164,7 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 - 作業を始める前に、ブランチ、HEAD、未コミットの差分を確認する。自分が作っていない変更は消したり戻したりしない。
 - リポジトリのドキュメントと既存のコードが食い違っているときは、既存のコードの書き方に合わせる。最後の返事で、見つけたドキュメントとコードの食い違いをすべて挙げる。
 - 方針は書き方と分けて扱う。実装が方針（「既存の重要な境界」や ADR にあるものなど）を破っているように見えるときは、どちらかを機械的に正しいと決めない。説明が古いだけなのか、実装が方針を破っているのかを確かめる。判断できないときは未決として報告する。
-- `docs/records/` には日付付きの検証記録が、`docs/design/` には提案が残っている。`docs/voice-stack/` の文書にも、日付付きの節が多い。「未公開」「次工程」「今回」などの言葉は、書いた時点の状態を指す。採用済みの方針と区別して読む。
+- `docs/records/` には日付付きの検証記録が、`docs/design/` には提案が残っている。`docs/internals/` の文書にも、日付付きの節が多い。「未公開」「次工程」「今回」などの言葉は、書いた時点の状態を指す。採用済みの方針と区別して読む。
 - 自分の PR では、CodeRabbit のレビューコメントを全部読むこと。指摘は直すか、直さない理由をスレッドに返信してからマージすること。SonarCloud と Bencher を含めた詳しい説明は `CONTRIBUTING.md` の「CodeRabbit、SonarCloud、Bencher」にある。
 
 ## 変更の対象ごとに読む資料
@@ -179,13 +179,13 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 | 開発環境、検証コマンド、コミット形式 | `docs/development.md` |
 | 英語の文章（文書、画面の文言、コミットメッセージ、PR と Issue、作業の報告） | `docs/writing/english-guideline.md` |
 | 日本語の文章（文書、画面の文言、リリースノート、PR と Issue、作業の報告） | `docs/writing/japanese-guideline.md` |
-| 起動、ビルド、CI、配布候補 | `docs/readme_build.md`、`docs/voice-stack/release-candidates.md` |
+| 起動、ビルド、CI、配布候補 | `docs/readme_build.md`、`docs/internals/release-candidates.md` |
 | ブランチ、PR、依存、ダウンロードするモデル、表示する文言 | `CONTRIBUTING.md` |
-| 同梱物、モデル、依存ライブラリのライセンス | `NOTICE.md`、`docs/voice-stack/licensing.md` |
-| Rust のバックエンド中核と、Python からの移植の記録 | `docs/voice-stack/core-integration.md` |
-| 名前、識別子、保存先、上流 VRCT との関係 | `docs/voice-stack/project-rename.md`、`docs/voice-stack/publication-and-upstream.md`、ASTAROT への改名は `docs/adr/adr-011-astarot-brand-and-multimodal-accessibility.md` |
-| モデル取得の画面と同意 | `docs/voice-stack/model-downloads.md` |
-| Linux のビルド、AppImage、実機での GUI 試験 | `docs/voice-stack/linux-build-pipeline.md`、`docs/voice-stack/appimage.md` |
+| 同梱物、モデル、依存ライブラリのライセンス | `NOTICE.md`、`docs/internals/licensing.md` |
+| Rust のバックエンド中核と、Python からの移植の記録 | `docs/internals/core-integration.md` |
+| 名前、識別子、保存先、上流 VRCT との関係 | `docs/internals/project-rename.md`、`docs/internals/publication-and-upstream.md`、ASTAROT への改名は `docs/adr/adr-011-astarot-brand-and-multimodal-accessibility.md` |
+| モデル取得の画面と同意 | `docs/internals/model-downloads.md` |
+| Linux のビルド、AppImage、実機での GUI 試験 | `docs/internals/linux-build-pipeline.md`、`docs/internals/appimage.md` |
 | 設計判断（ADR） | `docs/adr/README.md`（索引、項目の意味、新しい ADR の書き方）と各 ADR。状態は冒頭の front matter で確かめる |
 
 ## 英語と日本語
@@ -223,7 +223,7 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 | コミット | `check --scope commits --base origin/develop` |
 
 - ブラウザ試験、ネイティブ GUI 試験、実機での音声やモデル推論の確認は、別の手順で明示して実行します。手順は上の資料の各節にあります。通常の `check` には含まれません。
-- 実機で GUI を試験している間にディスプレイが消えると、描画が止まり、失敗の原因を取り違えます。Linux のデスクトップでは `tools/display_power_guard.py` の下で実行します（`docs/voice-stack/linux-build-pipeline.md`）。
+- 実機で GUI を試験している間にディスプレイが消えると、描画が止まり、失敗の原因を取り違えます。Linux のデスクトップでは `tools/display_power_guard.py` の下で実行します（`docs/internals/linux-build-pipeline.md`）。
 - 文書だけを変えたときなど、影響が小さい場合は、検証もそれに見合った範囲で構いません。
 
 ## 検証と完了の報告

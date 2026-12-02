@@ -73,7 +73,7 @@ Development<br>
 - **Model downloads.** Download fixed Irodori-TTS, Qwen3-TTS, RVC, translation (M2M100, NLLB-200) and speech recognition models (every recognizer speech.cpp offers, such as Qwen3-ASR, ReazonSpeech and Haas-ja) from Hugging Face. Each download asks for consent after showing its license and size. Files are checked by size and SHA-256 and applied separately. GPU/VRAM guidance suggests standard or lighter variants; it is a guide, not a guarantee.
 - **Linux desktop.** Global shortcuts on Wayland (XDG portal), a managed PipeWire virtual microphone, PipeWire microphone selection, and Japanese input methods (fcitx/Mozc, ibus) in the AppImage. The VR UI, chat reading from a shared native Wayland window, and pasting in Voice Typing Mode (into X11/XWayland windows) work too.
 
-RVC also needs its runtime, HuBERT and RMVPE. See [model downloads](/docs/voice-stack/model-downloads.md), [voice features on Windows](/docs/voice-stack/local-setup-windows.md) and [the Linux setup notes](/docs/voice-stack/local-setup-linux.md).
+RVC also needs its runtime, HuBERT and RMVPE. See [model downloads](/docs/internals/model-downloads.md), [voice features on Windows](/docs/internals/local-setup-windows.md) and [the Linux setup notes](/docs/internals/local-setup-linux.md).
 
 ## Speed comparison
 
@@ -103,15 +103,15 @@ Report bugs and ask questions on **[Issues](https://github.com/kein5/astarot/iss
 
 ## Getting started
 
-- [TTS quick start (Japanese)](/docs/voice-stack/tts-quickstart-ja.md)
-- [Troubleshooting](/docs/voice-stack/troubleshooting.md)
+- [TTS quick start (Japanese)](/docs/internals/tts-quickstart-ja.md)
+- [Troubleshooting](/docs/internals/troubleshooting.md)
 - [Accessibility: help with hearing, speaking and reading, and known limits](/ACCESSIBILITY.md)
-- [Model downloads and GPU/VRAM guidance](/docs/voice-stack/model-downloads.md)
+- [Model downloads and GPU/VRAM guidance](/docs/internals/model-downloads.md)
 - [Original VRCT documentation](https://misyaguziya.github.io/VRCT-Docs/). It covers the upstream app, not the ASTAROT voice features.
 
 ## Names and storage
 
-From 0.7.0, the executable, the packages and the release files use the ASTAROT name too. The executable is `astarot` (`astarot.exe` on Windows), the deb and rpm package is `astarot`, the release files are `ASTAROT.zip`, `ASTAROT_setup.exe` and `ASTAROT-<version>-linux-x64-release.*`, and the application ID is `io.github.kein5.astarot`. Up to 0.6.x they were `vrct-vox`, `VRCT-VOX` and `io.github.kein5.vrct-vox`, and each 0.7.x release also carries its release files under those old names. An update moves an install to the new names: the Windows installer replaces `vrct-vox.exe` and moves an install in `%LOCALAPPDATA%\VRCT-VOX` to `%LOCALAPPDATA%\ASTAROT`, and the `astarot` package replaces the `vrct-vox` package. On Linux, settings and data live in `astarot` directories from 0.6.0 (`~/.config/astarot` and `~/.local/share/astarot`). The first start of 0.6.0 or later moves the `vrct-vox` directories of 0.5.x there and leaves links with the old names. See [names and identifiers](/docs/voice-stack/project-rename.md).
+From 0.7.0, the executable, the packages and the release files use the ASTAROT name too. The executable is `astarot` (`astarot.exe` on Windows), the deb and rpm package is `astarot`, the release files are `ASTAROT.zip`, `ASTAROT_setup.exe` and `ASTAROT-<version>-linux-x64-release.*`, and the application ID is `io.github.kein5.astarot`. Up to 0.6.x they were `vrct-vox`, `VRCT-VOX` and `io.github.kein5.vrct-vox`, and each 0.7.x release also carries its release files under those old names. An update moves an install to the new names: the Windows installer replaces `vrct-vox.exe` and moves an install in `%LOCALAPPDATA%\VRCT-VOX` to `%LOCALAPPDATA%\ASTAROT`, and the `astarot` package replaces the `vrct-vox` package. On Linux, settings and data live in `astarot` directories from 0.6.0 (`~/.config/astarot` and `~/.local/share/astarot`). The first start of 0.6.0 or later moves the `vrct-vox` directories of 0.5.x there and leaves links with the old names. See [names and identifiers](/docs/internals/project-rename.md).
 
 ## Privacy and models
 
@@ -127,7 +127,7 @@ ASTAROT is under the [MIT License](/LICENSE), and the original VRCT copyright an
 - PyAV, because its wheels bundle the GPL x264/x265 encoders.
 - Upstream's `translator_engines`, which is licensed for official VRCT only. This is why the Google, Bing and Papago web translators are unavailable.
 
-Thank you to the VRCT team: **みしゃ / misyaguziya** (main development), **しいな / Shiina_12siy** (UI/UX and localization), **レラ / soumt-r** (technical advice), **どね / done_vrc** (logo), and [all VRCT contributors](https://github.com/misyaguziya/VRCT/graphs/contributors). ASTAROT builds on their work. It no longer tracks upstream VRCT; nothing is sent upstream without the repository owner's explicit decision ([policy](/docs/voice-stack/publication-and-upstream.md)).
+Thank you to the VRCT team: **みしゃ / misyaguziya** (main development), **しいな / Shiina_12siy** (UI/UX and localization), **レラ / soumt-r** (technical advice), **どね / done_vrc** (logo), and [all VRCT contributors](https://github.com/misyaguziya/VRCT/graphs/contributors). ASTAROT builds on their work. It no longer tracks upstream VRCT; nothing is sent upstream without the repository owner's explicit decision ([policy](/docs/internals/publication-and-upstream.md)).
 
 VRChat and its associated properties are trademarks or registered trademarks of VRChat Inc. ASTAROT is not affiliated with VRChat Inc.
 
@@ -136,6 +136,6 @@ VRChat and its associated properties are trademarks or registered trademarks of 
 [mise](https://mise.jdx.dev/) installs the pinned Node, Rust, Python, uv and Cocogitto from `mise.toml` (`mise install`) and runs the routine tasks (`mise tasks` lists them). Start with `mise run doctor`, install the headless checks with `mise run setup:headless`, and install the UI dependencies with `mise run setup:ui`. `mise run check` runs the developer-tool, Node and lint checks. The [developer guide](docs/development.md) covers the voice, UI, Rust and integration checks, the repository checks, browser tests and Cocogitto. See [CONTRIBUTING.md](CONTRIBUTING.md) for branches, commit messages and pull requests. What each stable release changed is in [CHANGELOG.md](CHANGELOG.md), from 0.2.0 on; betas and earlier releases are described on [GitHub Releases](https://github.com/kein5/astarot/releases).
 
 - [Build and CI guide (Japanese)](/docs/readme_build.md)
-- [Linux build pipeline](/docs/voice-stack/linux-build-pipeline.md) and [AppImage](/docs/voice-stack/appimage.md)
-- [Release candidate and draft workflow](docs/voice-stack/release-candidates.md)
-- [Voice licenses and distribution boundaries](/docs/voice-stack/licensing.md)
+- [Linux build pipeline](/docs/internals/linux-build-pipeline.md) and [AppImage](/docs/internals/appimage.md)
+- [Release candidate and draft workflow](docs/internals/release-candidates.md)
+- [Voice licenses and distribution boundaries](/docs/internals/licensing.md)

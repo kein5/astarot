@@ -1,4 +1,4 @@
-"""The thresholds develop's Bencher send keeps (#738, docs/voice-stack/pipeline-latency-tracking.md).
+"""The thresholds develop's Bencher send keeps (#738, docs/internals/pipeline-latency-tracking.md).
 
 Only latency-p50 alerts (decided 2026-11-21): latency-p95 is still sent and drawn, but one hiccup
 of a runner makes it jump, and 21 of its first 22 alerts were single jumps. The developer CLI's

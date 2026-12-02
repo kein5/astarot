@@ -50,7 +50,7 @@ Which rows go in which group, and where on which page they are placed, will be a
 
 ## References
 
-The references were [Macaw UI](https://github.com/saleor/macaw-ui) (Saleor, CC BY 4.0) and [OptiAxiom](https://github.com/optimizely-axiom/optiaxiom) (Optimizely, Apache-2.0). No code was copied from either. Only their ideas about how to build components were taken, so there is nothing to add to the license register (`docs/voice-stack/licensing.md`).
+The references were [Macaw UI](https://github.com/saleor/macaw-ui) (Saleor, CC BY 4.0) and [OptiAxiom](https://github.com/optimizely-axiom/optiaxiom) (Optimizely, Apache-2.0). No code was copied from either. Only their ideas about how to build components were taken, so there is nothing to add to the license register (`docs/internals/licensing.md`).
 
 | Idea taken | Source | Form in ASTAROT |
 |---|---|---|
@@ -154,7 +154,7 @@ The contrast of the color combinations is checked by `src-ui/views/theme/brandPa
 
 ## 参考にしたもの
 
-参考にしたのは [Macaw UI](https://github.com/saleor/macaw-ui)（Saleor、CC BY 4.0）と [OptiAxiom](https://github.com/optimizely-axiom/optiaxiom)（Optimizely、Apache-2.0）です。どちらのコードも写していません。作り方の考え方だけを取り入れたので、ライセンス台帳（`docs/voice-stack/licensing.md`）に足す項目はありません。
+参考にしたのは [Macaw UI](https://github.com/saleor/macaw-ui)（Saleor、CC BY 4.0）と [OptiAxiom](https://github.com/optimizely-axiom/optiaxiom)（Optimizely、Apache-2.0）です。どちらのコードも写していません。作り方の考え方だけを取り入れたので、ライセンス台帳（`docs/internals/licensing.md`）に足す項目はありません。
 
 | 取り入れた考え方 | 参考元 | ASTAROT での形 |
 |---|---|---|

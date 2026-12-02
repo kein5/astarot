@@ -14,7 +14,7 @@
 //!   of its recognition, or it ends with `speech_expired`; speech that has
 //!   started is never cut short by that deadline.
 //! - Typed chat does not count the time it waited while the worker spoke an
-//!   earlier message (decision 61 of `docs/voice-stack/core-integration.md`):
+//!   earlier message (decision 61 of `docs/internals/core-integration.md`):
 //!   messages sent one after another are spoken however long the earlier ones
 //!   are, and only one left waiting while nothing speaks expires. Python
 //!   counted that time for chat too.

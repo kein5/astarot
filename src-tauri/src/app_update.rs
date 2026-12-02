@@ -760,7 +760,7 @@ fn outcome_of(code: &str) -> UpdateOutcome {
     if code == "update_signature_invalid" { UpdateOutcome::VerifyFailed } else { UpdateOutcome::DownloadFailed }
 }
 
-/// The updater behind the core's update endpoints (`docs/voice-stack/core-integration.md`,
+/// The updater behind the core's update endpoints (`docs/internals/core-integration.md`,
 /// decision 20): the same install kinds, channel, release list, check and signed download as
 /// the update page. The calls come on the core's own threads, never on the async runtime.
 pub struct CoreUpdates<R: Runtime> {

@@ -95,10 +95,13 @@ export const avatarParameterNameProblem = (name: string, others: readonly string
 };
 
 // What an avatar's toggle asks for (/run/avatar_parameter_control): a switch set to the toggle's
-// value, or a language chosen as its toggle turned on.
+// value, or a language chosen as its toggle turned on. The core also says there that the avatar
+// changed ("avatar_changed"), before the new avatar's toggles: the old one's values that wait for
+// their switches are dropped, as the new avatar may have no such toggle.
 export type AvatarControl =
     | { readonly action: "toggle_translation" | "toggle_tts" | "toggle_captions"; readonly on: boolean }
-    | { readonly action: "your_language" | "target_language"; readonly language: string };
+    | { readonly action: "your_language" | "target_language"; readonly language: string }
+    | { readonly action: "avatar_changed" };
 
 const TOGGLES = ["toggle_translation", "toggle_tts", "toggle_captions"] as const;
 const LANGUAGES = ["your_language", "target_language"] as const;
@@ -110,6 +113,7 @@ export const avatarControlOf = (payload: unknown): AvatarControl | null => {
     if ((LANGUAGES as readonly unknown[]).includes(action) && typeof language === "string" && language !== "") {
         return { action: action as (typeof LANGUAGES)[number], language };
     }
+    if (action === "avatar_changed") return { action };
     return null;
 };
 
@@ -127,13 +131,14 @@ export const languageOfTag = (tag: string, codes: LanguageCodes = languageCodes)
 };
 
 // What the main window does for the toggles: its own switches, set to a value, and language
-// choices.
+// choices; and, when the avatar changed, it drops every value that waits for its switch.
 export type AvatarControlActions = {
     setTranslation: (on: boolean) => unknown;
     setTts: ((on: boolean) => unknown) | null;
     setCaptions: (on: boolean) => unknown;
     setYourLanguage: (language: TaggedLanguage) => unknown;
     setTargetLanguage: (language: TaggedLanguage) => unknown;
+    dropWaiting: () => unknown;
 };
 
 // A switch as a toggle reads it: whether it is still changing ("pending"), and its value.
@@ -141,8 +146,8 @@ export type SwitchStatus = { readonly state: string; readonly data: unknown };
 export type ToggleFollower = {
     follow: (status: SwitchStatus, toggle: () => unknown) => (on: boolean) => void;
     settle: (status: SwitchStatus, toggle: () => unknown) => void;
-    // The toggles no longer work the app (the link or its controls turned off): a value that
-    // waits is dropped.
+    // The toggles no longer work the app (the link or its controls turned off), or the avatar
+    // changed: a value that waits is dropped.
     forget: () => void;
 };
 
@@ -169,8 +174,8 @@ export const createToggleFollower = (): ToggleFollower => {
     };
 };
 
-// Runs a toggle's request: false when it asks for nothing this app knows (a language no choice
-// has, among others), so nothing changed.
+// Runs a toggle's request, or drops the values that wait when the avatar changed: false when it
+// asks for nothing this app knows (a language no choice has, among others), so nothing changed.
 export const runAvatarControl = (payload: unknown, actions: AvatarControlActions): boolean => {
     const control = avatarControlOf(payload);
     if (!control) return false;
@@ -190,6 +195,7 @@ export const runAvatarControl = (payload: unknown, actions: AvatarControlActions
             else actions.setTargetLanguage(language);
             return true;
         }
+        case "avatar_changed": actions.dropWaiting(); return true;
     }
 };
 

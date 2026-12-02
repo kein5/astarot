@@ -382,7 +382,7 @@ fn runtime_with(target: Target, gpu: bool, source: OrtSource) -> Runtime {
 }
 
 /// The runtime that holds ONNX Runtime with its CUDA provider for the app's own ONNX Runtime
-/// (local translation and chat reading; decision 2 (c) of docs/voice-stack/core-integration.md).
+/// (local translation and chat reading; decision 2 (c) of docs/internals/core-integration.md).
 pub const ONNX_CUDA: &str = "onnxruntime-cuda";
 /// The runtime that holds the DirectML build of ONNX Runtime and DirectML (Windows, optional).
 pub const ONNX_DIRECTML: &str = "onnxruntime-directml";

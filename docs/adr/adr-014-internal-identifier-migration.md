@@ -8,7 +8,7 @@ implementation_checked: 2026-11-23
 implementation_note: 0.6.0 で Linux の保存先、環境変数、モデル取得の所有マーカーを移し、その後に資格情報の名前、クレートとパッケージの名前、Linux の音声経路の名前（#979）を移した（project-rename.md の表）。アプリ ID、Windows のインストール先とレジストリのキー、実行ファイル名、Linux のパッケージ、配布物の名前（手順 4〜8）はまだ旧名のままで、0.7.0 で一緒に出す（2.10 の決定の注記）。
 evidence:
   - docs/adr/adr-014-internal-identifier-migration.md
-  - docs/voice-stack/project-rename.md
+  - docs/internals/project-rename.md
   - src-tauri/tauri.conf.json
   - src-tauri/nsis/template.nsi
   - src-tauri/src/backend_host.rs
@@ -24,7 +24,9 @@ evidence:
 Status: Accepted (2026-11-19). The decision items follow the record of decisions in Issue #635 (2026-11-19). The implementation goes into 0.6.0 and is split into PRs as section 5 describes.
 Date: 2026-11-19
 Decision owners: the repository maintainers
-Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../voice-stack/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../voice-stack/core-integration.md), PR #629
+Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../internals/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../internals/core-integration.md), PR #629
+
+> **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 ## 1. Context
 
@@ -32,11 +34,11 @@ Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-b
 
 - ADR-011 decided to name the product ASTAROT and left the migration of internal identifiers (P2) to a separate ADR (section 5 and item 1 of section 6 of ADR-011).
 - Display names moved in 0.5.0. The display names involved in installation (Tauri's `productName`, the installer title, shortcuts and the install location for new installs) moved in 0.5.1 as well (#535).
-- The policy was to leave internal identifiers unchanged in 0.5.x. On develop as of 2026-11-19, the app ID, storage locations, environment variables, executable names and release file names are still `vrct-vox`, `VRCT-VOX` and `vrct` ([Names and identifiers](../voice-stack/project-rename.md)).
+- The policy was to leave internal identifiers unchanged in 0.5.x. On develop as of 2026-11-19, the app ID, storage locations, environment variables, executable names and release file names are still `vrct-vox`, `VRCT-VOX` and `vrct` ([Names and identifiers](../internals/project-rename.md)).
 
 ### 1.2 The configuration this ADR assumes (develop on 2026-11-19)
 
-- From 0.5.0 the backend is only the Rust core (`native/core`). `src-python/` is not in the release files, and it is deleted in 0.6.0 when the move to the core is finished (item 27 of [Core integration](../voice-stack/core-integration.md)).
+- From 0.5.0 the backend is only the Rust core (`native/core`). `src-python/` is not in the release files, and it is deleted in 0.6.0 when the move to the core is finished (item 27 of [Core integration](../internals/core-integration.md)).
 - `src-tauri/src/backend_host.rs` decides the storage locations.
   - On Windows it is the executable's folder: the install location for the installer version, and the extraction folder for the ZIP version. Settings, logs, downloaded models and `weights/` are all there.
   - The Linux packages (AppImage, deb, rpm, tar.gz) use `$XDG_CONFIG_HOME/vrct-vox` (settings, logs, `downloaded_models/`, `vc_runtimes/`) and `$XDG_DATA_HOME/vrct-vox` (`weights/`, `translation-models/`, `telemetry_state.json`). The folder name is written directly in the code, not built from the app ID.
@@ -137,7 +139,7 @@ From 0.6.0, the uninstaller deletes both the old and the new keys. When "Delete 
 
 The ZIP version runs in its extraction folder, so its storage location does not change. Only the executable name changes, and shortcuts the user made have to be set up again.
 
-Moving the install location and renaming the executable (decision 4) change the path of the main executable. Windows Firewall records permission per executable path, so its prompt appears again at the first launch after the update. Cancelling it creates a blocking rule, and OSCQuery (mDNS) no longer gets through. Depending on the Windows version, microphone permission may also be asked again per executable (not verified). So that the prompt appears only once, the install location move and the executable rename ship in the same version. After the fix in #442, the Windows app does not receive mDNS traffic, so no firewall prompt appears (`docs/voice-stack/local-setup-windows.md`). The release notes tell users to pin their pinned items again. On the firewall, they only warn people who cancelled the prompt in an earlier version and got a blocking rule, and they do not tell users to choose to allow (#901).
+Moving the install location and renaming the executable (decision 4) change the path of the main executable. Windows Firewall records permission per executable path, so its prompt appears again at the first launch after the update. Cancelling it creates a blocking rule, and OSCQuery (mDNS) no longer gets through. Depending on the Windows version, microphone permission may also be asked again per executable (not verified). So that the prompt appears only once, the install location move and the executable rename ship in the same version. After the fix in #442, the Windows app does not receive mDNS traffic, so no firewall prompt appears (`docs/internals/local-setup-windows.md`). The release notes tell users to pin their pinned items again. On the firewall, they only warn people who cancelled the prompt in an earlier version and got a blocking rule, and they do not tell users to choose to allow (#901).
 
 ### 2.6 App ID and Linux desktop integration
 
@@ -227,7 +229,7 @@ Cargo and npm package names, UI file names and hooks, locale keys and test fixtu
 
 ### 4.3 Documents
 
-- The table in `docs/voice-stack/project-rename.md` shows the current values until the implementation is in. Each PR updates the rows it changes to the new values and the period in which the old names are read.
+- The table in `docs/internals/project-rename.md` shows the current values until the implementation is in. Each PR updates the rows it changes to the new values and the period in which the old names are read.
 - The front matter of ADR-011 (the implementation state of P2) is updated in a separate PR that changes only metadata (step 4 of "Writing a new ADR" in the [index](README.md)).
 
 ## 5. Implementation plan (how the PRs are split)
@@ -301,7 +303,9 @@ VR is covered by the existing fake OpenVR. Anything that cannot be confirmed on 
 Status: 採用（2026-11-19）。判断の項目は Issue #635 の決定の記録（2026-11-19）のとおりである。実装は 0.6.0 で行い、5 のとおり PR に分ける。
 Date: 2026-11-19
 Decision owners: リポジトリの保守担当者
-Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../voice-stack/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../voice-stack/core-integration.md)、PR #629
+Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../internals/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../internals/core-integration.md)、PR #629
+
+> **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 ## 1. Context（背景）
 
@@ -309,11 +313,11 @@ Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimoda
 
 - ADR-011 は製品の名前を ASTAROT にすると決め、内部識別子の移行（P2）は別の ADR で決めることにした（ADR-011 の 5 と、6 の 1）。
 - 表示名は 0.5.0 で移した。インストールに関わる表示名（Tauri の `productName`、インストーラーの題名、ショートカット、新しく入れるときのインストール先）も 0.5.1 で移した（#535）。
-- 内部識別子は 0.5.x では変えない方針だった。2026-11-19 の develop でも、アプリ ID、保存先、環境変数、実行ファイル名、配布物の名前は `vrct-vox`、`VRCT-VOX`、`vrct` のままである（[名称と識別子](../voice-stack/project-rename.md)）。
+- 内部識別子は 0.5.x では変えない方針だった。2026-11-19 の develop でも、アプリ ID、保存先、環境変数、実行ファイル名、配布物の名前は `vrct-vox`、`VRCT-VOX`、`vrct` のままである（[名称と識別子](../internals/project-rename.md)）。
 
 ### 1.2 前提にした構成（2026-11-19 の develop）
 
-- 0.5.0 からバックエンドは Rust の中核（`native/core`）だけである。`src-python/` は配布物に入らず、0.6.0 で中核への移行が終わったときに消す（[中核の統合](../voice-stack/core-integration.md)の 27）。
+- 0.5.0 からバックエンドは Rust の中核（`native/core`）だけである。`src-python/` は配布物に入らず、0.6.0 で中核への移行が終わったときに消す（[中核の統合](../internals/core-integration.md)の 27）。
 - 保存先は `src-tauri/src/backend_host.rs` で決まる。
   - Windows は実行ファイルのフォルダーである。インストーラー版はインストール先、ZIP 版は展開先になる。設定、ログ、ダウンロードしたモデル、`weights/` はすべてここにある。
   - Linux のパッケージ（AppImage、deb、rpm、tar.gz）は、`$XDG_CONFIG_HOME/vrct-vox`（設定、ログ、`downloaded_models/`、`vc_runtimes/`）と `$XDG_DATA_HOME/vrct-vox`（`weights/`、`translation-models/`、`telemetry_state.json`）である。フォルダー名はアプリ ID から作らず、コードに直に書いてある。
@@ -414,7 +418,7 @@ Linux では次の手順で移す。
 
 ZIP 版は展開先で動くので、保存先は変わらない。実行ファイル名だけが変わり、利用者が作ったショートカットは付け直しになる。
 
-インストール先の移動と実行ファイル名の変更（判断 4）で、本体のパスが変わる。Windows のファイアウォールの許可は実行ファイルのパスごとに記録されるので、更新のあとの最初の起動で確認がもう一度出る。キャンセルすると遮断の規則ができて、OSCQuery（mDNS）が届かなくなる。Windows の版によっては、マイクの許可も実行ファイルごとに聞き直される（未確認）。確認が一度で済むように、インストール先の移動と実行ファイル名の変更は同じ版で出す。#442 で直したあとは、Windows のアプリは mDNS のために受信しないので、ファイアウォールの確認は出ない（`docs/voice-stack/local-setup-windows.md`）。リリースノートでは固定した項目を固定し直すことを案内する。ファイアウォールについては、前の版で確認をキャンセルしてブロックの規則ができた人への注意だけを書き、許可を選ぶ案内は入れない（#901）。
+インストール先の移動と実行ファイル名の変更（判断 4）で、本体のパスが変わる。Windows のファイアウォールの許可は実行ファイルのパスごとに記録されるので、更新のあとの最初の起動で確認がもう一度出る。キャンセルすると遮断の規則ができて、OSCQuery（mDNS）が届かなくなる。Windows の版によっては、マイクの許可も実行ファイルごとに聞き直される（未確認）。確認が一度で済むように、インストール先の移動と実行ファイル名の変更は同じ版で出す。#442 で直したあとは、Windows のアプリは mDNS のために受信しないので、ファイアウォールの確認は出ない（`docs/internals/local-setup-windows.md`）。リリースノートでは固定した項目を固定し直すことを案内する。ファイアウォールについては、前の版で確認をキャンセルしてブロックの規則ができた人への注意だけを書き、許可を選ぶ案内は入れない（#901）。
 
 ### 2.6 アプリ ID と Linux のデスクトップ連携
 
@@ -504,7 +508,7 @@ Cargo と npm のパッケージ名、UI のファイル名とフック、ロケ
 
 ### 4.3 文書
 
-- `docs/voice-stack/project-rename.md` の表は、実装が入るまで今の値を示す。各 PR が変えた行を新しい値と旧名を読む期間に直す。
+- `docs/internals/project-rename.md` の表は、実装が入るまで今の値を示す。各 PR が変えた行を新しい値と旧名を読む期間に直す。
 - ADR-011 の front matter（P2 の実装の状況）は、メタデータだけを直す別の PR で更新する（[索引](README.md)の「新しい ADR の書き方」の 4）。
 
 ## 5. 実施の計画（PR の分け方）

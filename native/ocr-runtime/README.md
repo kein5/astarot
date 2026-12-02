@@ -179,11 +179,11 @@ file. The packages ship the official CPU build of ONNX Runtime 1.31.0 (item 2 be
    chatbox lab's `label.py`, which used the Python reader.
 2. **ONNX Runtime build.** Settled on 2026-11-17 (#509): the packages ship the official CPU
    build 1.31.0 in `_internal/onnxruntime`, which the core loads (item 2 of
-   `docs/voice-stack/core-integration.md`). What led there: `ort`'s own ONNX Runtime 1.31.0 made detection 19 % and
+   `docs/internals/core-integration.md`). What led there: `ort`'s own ONNX Runtime 1.31.0 made detection 19 % and
    recognition 73 % slower than the official 1.31.1 library on this machine, and some
    scores differ by 1e-5. The core loads the library at run time (`load-dynamic`), so
    the official library gives identical results; which one ships, and where, is
-   item 2 of `docs/voice-stack/core-integration.md`. The static build also failed to
+   item 2 of `docs/internals/core-integration.md`. The static build also failed to
    link with MSVC 14.43 (it needs a newer C++ library).
 3. **OpenVR client library.** Settled: the packages ship `libopenvr_api_64` of the OpenVR SDK
    in `_internal/openvr` (BSD-3-Clause, Valve), listed in `NOTICE.md`.

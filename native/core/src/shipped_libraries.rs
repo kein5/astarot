@@ -8,7 +8,7 @@
 //! System32, which cannot read the chat reading's model, and the overlay found no OpenVR at all.
 //!
 //! The packages ship the CPU build of ONNX Runtime only. The GPU builds are fetched when the user
-//! asks for them, with their consent (decision 2 (c) of docs/voice-stack/core-integration.md):
+//! asks for them, with their consent (decision 2 (c) of docs/internals/core-integration.md):
 //! the CUDA build where an NVIDIA driver is, and the DirectML build on Windows. They are set up
 //! like the voice conversion runtimes, under `<settings>/vc_runtimes`
 //! (`astarot_voice_conversion::runtime`). The CUDA build also comes with the RVC GPU runtime. When

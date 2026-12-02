@@ -1,6 +1,6 @@
 name: "Publish: pipeline latency on Bencher"
 # Sends the voice pipeline's times, measured by the core-integration job of voice-tests.yml, to
-# Bencher with one testbed for each OS (#738; docs/voice-stack/pipeline-latency-tracking.md).
+# Bencher with one testbed for each OS (#738; docs/internals/pipeline-latency-tracking.md).
 # develop's pushes build the history and keep its thresholds, a statistical test (t-test) on each
 # percentile; a pull request from this repository is compared with its base and told in a
 # comment. An alert fails no required check.

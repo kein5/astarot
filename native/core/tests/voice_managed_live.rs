@@ -1,5 +1,5 @@
 //! A conversion on the managed route from end to end (decision 11 in
-//! `docs/voice-stack/core-integration.md`): a virtual microphone on a private PipeWire graph is
+//! `docs/internals/core-integration.md`): a virtual microphone on a private PipeWire graph is
 //! captured, converted by the stand-in worker (`fake-rvc-worker`) and played into the managed VC
 //! input. The core's own tests check the same with fake devices (`voice.rs`).
 //!

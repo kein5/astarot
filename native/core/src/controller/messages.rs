@@ -37,7 +37,7 @@ use crate::config::{Setting, keys};
 pub type ReadingsSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn Tokenizer> + Send + Sync>;
 
 /// The SudachiDict system dictionary inside the shipped files (decision 3 in
-/// `docs/voice-stack/core-integration.md`).
+/// `docs/internals/core-integration.md`).
 pub const READINGS_DICTIONARY: &str = "build/sudachi/system.dic";
 
 /// Sudachi with the dictionary shipped beside the app, opened on the first message that asks
@@ -278,6 +278,10 @@ impl OverlayMessage {
 pub(crate) struct Voices {
     pub session: String,
     pub speakers: Vec<String>,
+    /// For a final of the listening device, how long its sound lasted as loud as the listening
+    /// threshold (#1516), for proxy conversation, which does not take one with too little voice
+    /// (#1561). `None` for the microphone and for a final the server did not place in the audio.
+    pub voiced_ms: Option<u64>,
 }
 
 /// What a realtime microphone final needs to become speech after its translation: the voice
@@ -495,7 +499,7 @@ impl Snapshot {
 /// What a message is admitted with: its settings and its place in the chatbox order
 /// (`MessageSnapshot.capture` and `chatbox_order.admit()`). A realtime final takes it when it
 /// arrives, before it waits for translation (decision 80 in
-/// `docs/voice-stack/core-integration.md`); other messages when the pipeline takes them.
+/// `docs/internals/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub snapshot: Snapshot,
@@ -740,7 +744,11 @@ impl Core {
         // Proxy conversation hears the people around on the listening device, and yields when the
         // user speaks (#1563). Nothing of either goes anywhere from there but to the proxy.
         if spec.kind == "speaker" && guard.as_ref().is_none_or(|g| g()) {
-            self.proxy_heard(message, voices.map_or(&[][..], |voices| voices.speakers.as_slice()));
+            self.proxy_heard(
+                message,
+                voices.map_or(&[][..], |voices| voices.speakers.as_slice()),
+                voices.and_then(|voices| voices.voiced_ms),
+            );
         } else if mic {
             self.proxy_user_spoke();
         }

@@ -69,7 +69,7 @@ WORDS = {
             "This page shows the components inside ASTAROT and the repositories kept outside it, by code name. "
             "The code names come from the naming record, [#689](https://github.com/kein5/astarot/issues/689). "
             "A code name is a secondary name: the UI, documents and public APIs use names that describe the "
-            "function ([Internal code names](../../voice-stack/project-rename.md#internal-code-names))."
+            "function ([Internal code names](../../internals/project-rename.md#internal-code-names))."
         ),
         "diagram": "Diagram",
         "description": "The components inside ASTAROT, the repositories kept outside it and the lines between them.",
@@ -98,7 +98,7 @@ WORDS = {
             "ASTAROTの中のコンポーネントと、ASTAROTの外に置くリポジトリを、コードネームで示します。"
             "コードネームは命名の記録（[#689](https://github.com/kein5/astarot/issues/689)）によります。"
             "コードネームは補助の名前で、画面、文書、公開するAPIでは、機能を説明する名前を使います"
-            "（[内部のコードネーム](../../voice-stack/project-rename.md#内部のコードネーム)）。"
+            "（[内部のコードネーム](../../internals/project-rename.md#内部のコードネーム)）。"
         ),
         "diagram": "図",
         "diagram_title": "ASTAROTの構成図",

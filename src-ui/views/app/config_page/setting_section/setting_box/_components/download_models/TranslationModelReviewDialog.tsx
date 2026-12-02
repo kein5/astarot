@@ -24,7 +24,7 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot
 // A model of one file opens its review, with the consent, at once: the press that opened this
 // dialog asked for it, and a card with one more 「取得内容を確認」 was a second press (#1266 T-3).
 // Back there closes this dialog too; a started download stays here with its progress.
-// The download catalog, as far as the review reads it (docs/voice-stack/model-downloads.md).
+// The download catalog, as far as the review reads it (docs/internals/model-downloads.md).
 // Like the hook's catalog, it is declared, not checked.
 interface ReviewCatalog {
     models?: readonly { id: string; target?: string }[] | null;

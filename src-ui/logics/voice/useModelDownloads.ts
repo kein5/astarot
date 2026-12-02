@@ -6,7 +6,7 @@ import { createDomainStore } from "../state/createDomainStore.ts";
 import type { CatalogEntry, ModelKinds, UserModel } from "./modelCatalog.ts";
 import type { HardwareState, ModelGuidance, ModelValidation } from "./modelHardwareAdvice.ts";
 
-// The model download replies of the core (docs/voice-stack/model-downloads.md), as far as this
+// The model download replies of the core (docs/internals/model-downloads.md), as far as this
 // hook reads them. The catalog is checked in this shape where it comes in (logics/ipc/codecs,
 // #1334); the pages read the other fields.
 

@@ -20,7 +20,7 @@ evidence:
 [日本語版](#adr-018-おしゃべりaiは外部の対話サービスにつなぎアプリは対話のモデルを動かさない日本語版)
 
 Decision owners: The repository's maintainers
-Related: Issue #388, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../voice-stack/licensing.md)
+Related: Issue #388, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../internals/licensing.md)
 Status: Accepted (2026-11-22). The decision is recorded under "What was decided" in PR #969. Implementation proceeds from stage 1 (the connection component that talks in the OpenAI Realtime form).
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011). The layout at the time of writing is that of 0.6.0, in which the Rust core runs inside the app process (`rust-core`).
@@ -86,7 +86,7 @@ The scope of the feature, the source the screen is captured from, the interval a
 # ADR-018: おしゃべりAIは外部の対話サービスにつなぎ、アプリは対話のモデルを動かさない（日本語版）
 
 Decision owners: リポジトリの保守担当者
-Related: Issue #388、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-013](adr-013-secret-store.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../voice-stack/licensing.md)
+Related: Issue #388、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-013](adr-013-secret-store.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../internals/licensing.md)
 Status: 採用（2026-11-22）。決定は PR #969 の「決まったこと」に記録した。実装は段階 1（OpenAI Realtime の形で話す接続の部品）から進める。
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）である。書いた時点の構成は、Rust の中核がアプリのプロセスの中で動く 0.6.0 の構成（`rust-core`）である。

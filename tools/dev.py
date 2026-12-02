@@ -289,7 +289,7 @@ def checks_plan(args, root):
                 if os.environ.get("GITHUB_ACTIONS") == "true" else []), "."]))
         elif scope == "crates":
             # Licenses, banned crates and sources, as deny.toml allows them (the license ledger,
-            # docs/voice-stack/licensing.md), for every member of the workspace at once: a license,
+            # docs/internals/licensing.md), for every member of the workspace at once: a license,
             # exception or source that no member uses fails too. Known vulnerabilities are
             # osv-scanner's.
             steps.append(Step("cargo-deny", ["cargo-deny", "--frozen", "--manifest-path", "Cargo.toml",

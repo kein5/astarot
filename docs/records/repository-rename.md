@@ -2,9 +2,9 @@
 
 [日本語版](#リポジトリ名の変更手順kein5vrct-vox--astarot日本語版)
 
-Status: **Carried out; kept as a record** (the repository was renamed to `kein5/astarot` at the 0.5.0 release. The old name, `kein5/VRCT-VOX`, became a separate repository that holds only a redirect page and copies of the 0.5.0 release, and GitHub does not redirect from the old name. The current values are in [Names and identifiers](../voice-stack/project-rename.md). What follows is the preparation record written on 2026-11-16, and the open items in section 9 also date from then)
+Status: **Carried out; kept as a record** (the repository was renamed to `kein5/astarot` at the 0.5.0 release. The old name, `kein5/VRCT-VOX`, became a separate repository that holds only a redirect page and copies of the 0.5.0 release, and GitHub does not redirect from the old name. The current values are in [Names and identifiers](../internals/project-rename.md). What follows is the preparation record written on 2026-11-16, and the open items in section 9 also date from then)
 Date: 2026-11-16
-Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), [Display name inventory](astarot-rename-inventory.md), [Names and identifiers](../voice-stack/project-rename.md), [Release candidates](../voice-stack/release-candidates.md)
+Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), [Display name inventory](astarot-rename-inventory.md), [Names and identifiers](../internals/project-rename.md), [Release candidates](../internals/release-candidates.md)
 
 This document sets out the steps for changing the GitHub repository name from `kein5/VRCT-VOX` to the ASTAROT name, and what the change affects. The change happens at the 0.5.0 release. 0.4.0 ships under the current name, so nothing changes until then.
 
@@ -141,9 +141,9 @@ The redirects after the rename have not been tried for real yet. This record rel
 
 # リポジトリ名の変更手順（kein5/VRCT-VOX → ASTAROT）（日本語版）
 
-Status: **実行済み。記録**（0.5.0 のリリースのときに `kein5/astarot` へ改名した。旧名の `kein5/VRCT-VOX` は、転送ページと 0.5.0 のリリースの複製だけを持つ別のリポジトリになり、GitHub は旧名から転送しない。今の値は[名称と識別子](../voice-stack/project-rename.md)にある。下は 2026-11-16 に書いた準備の記録で、9 節の未決事項もそのときのもの）
+Status: **実行済み。記録**（0.5.0 のリリースのときに `kein5/astarot` へ改名した。旧名の `kein5/VRCT-VOX` は、転送ページと 0.5.0 のリリースの複製だけを持つ別のリポジトリになり、GitHub は旧名から転送しない。今の値は[名称と識別子](../internals/project-rename.md)にある。下は 2026-11-16 に書いた準備の記録で、9 節の未決事項もそのときのもの）
 Date: 2026-11-16
-Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)、[表示名の棚卸し](astarot-rename-inventory.md)、[名称と識別子](../voice-stack/project-rename.md)、[配布候補](../voice-stack/release-candidates.md)
+Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)、[表示名の棚卸し](astarot-rename-inventory.md)、[名称と識別子](../internals/project-rename.md)、[配布候補](../internals/release-candidates.md)
 
 GitHub のリポジトリ名を `kein5/VRCT-VOX` から ASTAROT の名前に変える手順と影響の範囲をまとめる。変えるのは 0.5.0 のリリースのときである。0.4.0 は現行の名前で出すので、それまでは変えない。
 

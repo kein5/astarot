@@ -9,7 +9,7 @@
 //! user's text.
 //!
 //! A request given a [`Cancel`] ends within about 20 ms of its cancel, whether it is connecting
-//! or waiting for the answer (decision 81 in `docs/voice-stack/core-integration.md`).
+//! or waiting for the answer (decision 81 in `docs/internals/core-integration.md`).
 //!
 //! [`models/network_policy.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/network_policy.py
 

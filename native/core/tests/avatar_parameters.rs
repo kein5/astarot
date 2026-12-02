@@ -71,7 +71,10 @@ fn the_link_is_off_by_default_and_its_setting_is_checked() {
     assert_eq!((saved["proxy"].clone(), saved["names"]["proxy"].clone()), (json!(true), json!("ASTAROT/Proxy")));
     assert!(saved.get("speech").is_none() && saved["names"].get("emotion").is_none(), "no emotion is sent");
     assert!(saved.get("enabled").is_none(), "the link is switched by its experimental feature");
+    let mark = ui.send("/get/data/avatar_parameters", None);
+    run.opened.last().vrchat_sends("/avatar/change", vec![OscArg::String("avtr".into())]);
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)), Vec::new(), "nothing is sent while it is off");
+    assert_eq!(ui.on(mark, "/run/avatar_parameter_control"), Vec::<Value>::new(), "nor is an avatar change told to the main window");
     for bad in [
         json!({ "state": "yes" }),
         json!({ "proxy": 1 }),
@@ -242,19 +245,22 @@ fn a_toggle_of_the_avatar_sets_its_switch_to_its_value() {
         json!({ "action": "your_language", "language": "ja-JP" }),
     ], "a switch follows each change of its toggle; a value said again, a language turned off and other parameters ask nothing");
 
-    // A new avatar sets the switches its toggles load with, the same values as before included.
+    // A new avatar: the main window is told first, so that it drops the old avatar's values that
+    // wait for their switches, and then the toggles it loads with set their switches, the same
+    // values as before included.
     let loading = ui.send("/get/data/avatar_parameters", None);
     osc.vrchat_sends("/avatar/change", vec![OscArg::String("avtr".into())]);
     osc.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/Translation", vec![OscArg::Bool(true)]);
     osc.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
-    eventually("the loading avatar's toggles", || asked(loading).len() >= 2);
-    assert_eq!(asked(loading), vec![json!({ "action": "toggle_translation", "on": true }), tts(true)]);
+    eventually("the loading avatar's toggles", || asked(loading).len() >= 3);
+    assert_eq!(asked(loading), vec![json!({ "action": "avatar_changed" }), json!({ "action": "toggle_translation", "on": true }), tts(true)]);
 
-    // The controls off: the toggles ask nothing. On again: a toggle's next value sets its switch,
-    // even one it said before they went off.
+    // The controls off: the toggles ask nothing, and an avatar change is not told, as nothing
+    // waits. On again: a toggle's next value sets its switch, even one it said before they went off.
     ui.ok("/set/data/avatar_parameters", Some(json!({ "controls": false })));
     let off = ui.send("/get/data/avatar_parameters", None);
     osc.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(false)]);
+    osc.vrchat_sends("/avatar/change", vec![OscArg::String("avtr".into())]);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(asked(off), Vec::<Value>::new());
     ui.ok("/set/data/avatar_parameters", Some(json!({ "controls": true })));

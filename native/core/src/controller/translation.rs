@@ -16,7 +16,7 @@
 //! [`LocalTranslation`] given by [`super::TranslationPorts::local`]: the registered runtimes
 //! ([`super::translation_registry`]), ONNX Runtime (`native/translate-onnx`) when the core is built
 //! with the `onnx-translation` feature, else nothing (see "判断が要ること" 1 and 2 in
-//! `docs/voice-stack/core-integration.md`), and llama.cpp's server for the translation LLMs.
+//! `docs/internals/core-integration.md`), and llama.cpp's server for the translation LLMs.
 //!
 //! Keys, URLs with their queries and the user's text never reach the log.
 //!
@@ -1660,6 +1660,7 @@ mod tests {
             voices: voices.map(|(session, speakers)| super::super::messages::Voices {
                 session: session.into(),
                 speakers: speakers.iter().map(|s| s.to_string()).collect(),
+                voiced_ms: None,
             }),
         }
     }
