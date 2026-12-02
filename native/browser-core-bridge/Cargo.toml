@@ -24,3 +24,5 @@ astarot-ops = { path = "../ops" }
 astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["sudachi"] }
 astarot-voice-conversion = { path = "../voice-conversion" }
+# The outputs, microphone and downloads of the core's voice stand-in (tests/common/fake_voice.rs).
+astarot-test-fakes = { path = "../test-fakes" }

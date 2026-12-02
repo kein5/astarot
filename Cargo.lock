@@ -209,6 +209,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-core",
  "astarot-ops",
+ "astarot-test-fakes",
  "astarot-transcription",
  "astarot-translation",
  "astarot-voice-conversion",
@@ -232,6 +233,7 @@ dependencies = [
  "astarot-ops",
  "astarot-speech-server",
  "astarot-talk-ai",
+ "astarot-test-fakes",
  "astarot-transcription",
  "astarot-translate-onnx",
  "astarot-translation",
@@ -386,6 +388,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-test-fakes"
+version = "0.0.0"
+dependencies = [
+ "astarot-audio-routing",
+ "astarot-ops",
+]
+
+[[package]]
 name = "astarot-transcription"
 version = "0.0.0"
 dependencies = [
@@ -445,6 +455,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-ops",
+ "astarot-test-fakes",
  "astarot-voicevox",
  "crc32fast",
  "flate2",

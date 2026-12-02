@@ -124,7 +124,7 @@ For the Linux tray library, the diagnosis passes with either `ayatana-appindicat
 | `headless` | Syncs only the `voice-test` group of `uv.lock` into `build/dev/headless-venv` |
 | `ui` | Prepares the root `node_modules` with `npm ci --ignore-scripts` |
 | `browser` | Syncs the `voice-ui-test` group of `uv.lock` into `build/dev/browser-venv`. Can also add to an existing venv |
-| `rust` | Fetches the dependencies that the root `Cargo.lock` pins with `cargo fetch --locked`, for every member of the [Cargo workspace](#the-cargo-workspace) (`CARGO_MEMBERS` in `tools/dev.py`: `src-tauri`, the `native/` crates in `NATIVE_CRATES` and `native/browser-core-bridge` for the integration tests) and for every system. `check --scope crates` below reads them |
+| `rust` | Fetches the dependencies that the root `Cargo.lock` pins with `cargo fetch --locked`, for every member of the [Cargo workspace](#the-cargo-workspace) (`CARGO_MEMBERS` in `tools/dev.py`: `src-tauri`, the `native/` crates in `NATIVE_CRATES`, `native/browser-core-bridge` for the integration tests and `native/test-fakes`, the stand-ins the crates' tests share) and for every system. `check --scope crates` below reads them |
 | `resources` | Rebuilds `src-tauri/bin/_internal` from what is in `build/` with `tools/app_resources.py stage --allow-missing` |
 | `integration` | Prepares the [integration tests](#integration-tests-playwright). Fetches the dependencies of `native/browser-core-bridge` with `cargo fetch --locked` and downloads Playwright's Chromium and WebKit (several hundred MB in total). Needs `setup --scope ui` first. Does not install the OS libraries the browsers use |
 | `hooks` | Installs the Git hooks in `hk.pkl` into this clone with `hk install` ([Git hooks](#git-hooks)). No other scope installs them |
@@ -219,6 +219,7 @@ The Tauri app (`src-tauri`) and the crates in `native/` are the members of one C
 - `cargo build` and `cargo run` at the root build the app (`default-members`).
 - Cargo reads profiles only at the root. The crates whose tests ran optimized keep that through `[profile.dev.package.<package>]`, and the RVC worker is built with the `release-lto` profile (thin LTO, `tools/build_rvc_worker.py`). The app keeps Cargo's `release` profile.
 - cargo-nextest reads its settings only from `.config/nextest.toml` at the root.
+- `native/test-fakes` holds the stand-ins that the tests of more than one crate share: outputs and a microphone in memory, downloads served from memory, small archives, and the sources of the stand-in workers in `tests/fixture/`. A crate whose tests start a stand-in worker builds the file as a `[[bin]]` of its own, because its tests find only its own binaries. The crate has no tests of its own, so it is not in `NATIVE_CRATES`. The tests of `native/core` and `native/voice-conversion` build it.
 
 ## Repository checks
 
@@ -767,7 +768,7 @@ Linuxのトレイ用ライブラリは `ayatana-appindicator3-0.1` または `ap
 | `headless` | `uv.lock` の `voice-test` グループだけを `build/dev/headless-venv` に同期 |
 | `ui` | `npm ci --ignore-scripts` でルートの `node_modules` を準備 |
 | `browser` | `uv.lock` の `voice-ui-test` グループを `build/dev/browser-venv` に同期。既存venvへの追加も可 |
-| `rust` | `cargo fetch --locked` で、ルートの `Cargo.lock` に従う依存を取得。[Cargoのワークスペース](#cargoのワークスペース)のすべてのメンバー（`tools/dev.py` の `CARGO_MEMBERS`。`src-tauri`、`NATIVE_CRATES` にある `native/` のクレート、結合テストの `native/browser-core-bridge`）の、すべてのシステムの分を取る。下の `check --scope crates` が読む |
+| `rust` | `cargo fetch --locked` で、ルートの `Cargo.lock` に従う依存を取得。[Cargoのワークスペース](#cargoのワークスペース)のすべてのメンバー（`tools/dev.py` の `CARGO_MEMBERS`。`src-tauri`、`NATIVE_CRATES` にある `native/` のクレート、結合テストの `native/browser-core-bridge`、クレートの試験が共有する偽物の `native/test-fakes`）の、すべてのシステムの分を取る。下の `check --scope crates` が読む |
 | `resources` | `tools/app_resources.py stage --allow-missing` で `src-tauri/bin/_internal` を `build/` にあるもので作り直す |
 | `integration` | [結合テスト](#結合テストplaywright)の準備。`native/browser-core-bridge` の依存を `cargo fetch --locked` で取得し、Playwright の Chromium と WebKit を取得する（合わせて数百 MB）。先に `setup --scope ui` が要る。ブラウザが使う OS のライブラリは入れない |
 | `hooks` | `hk.pkl` のGitのフックを `hk install` でこの複製に入れる（[Gitのフック](#gitのフック)）。ほかのスコープでは入れない |
@@ -862,6 +863,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - ルートでの `cargo build` と `cargo run` は、アプリをビルドします（`default-members`）。
 - Cargoはプロファイルをルートでしか読みません。試験を最適化して流していたクレートは、`[profile.dev.package.<パッケージ>]` でそれを保ちます。RVCのworkerは `release-lto` のプロファイル（thin LTO、`tools/build_rvc_worker.py`）でビルドします。アプリはCargoの `release` のプロファイルのままです。
 - cargo-nextestは、設定をルートの `.config/nextest.toml` からだけ読みます。
+- `native/test-fakes` には、2つ以上のクレートの試験が共有する偽物を置きます。メモリの中の出力とマイク、メモリから返すダウンロード、小さなアーカイブ、`tests/fixture/` の偽のworkerのソースです。偽のworkerを起動する試験のクレートは、そのファイルを自分の `[[bin]]` としてビルドします。試験が見つけられるのは自分のパッケージの実行ファイルだけだからです。このクレートには自身の試験がないので、`NATIVE_CRATES` には入れません。`native/core` と `native/voice-conversion` の試験がビルドします。
 
 ## リポジトリの検査
 

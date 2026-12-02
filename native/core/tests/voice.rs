@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use astarot_core::config::Platform;
 use astarot_speech_server::server::Launch;
+use astarot_test_fakes::archive::zip;
 use astarot_voice_conversion::runtime::{Asset, Library, Runtime};
 
 const OUTPUT: &str = "Windows WASAPI: CABLE Input (VB-Audio Virtual Cable)";
@@ -1601,47 +1602,13 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
     run.ui.stop();
 }
 
-/// A zip with one stored file.
-fn zip(name: &str, data: &[u8]) -> Vec<u8> {
-    let crc = astarot_audio_routing::naming::crc32(data);
-    let mut out = Vec::new();
-    out.extend(b"PK\x03\x04");
-    out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out.extend(crc.to_le_bytes());
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend((name.len() as u16).to_le_bytes());
-    out.extend(0u16.to_le_bytes());
-    out.extend(name.as_bytes());
-    out.extend(data);
-    let central = out.len() as u32;
-    out.extend(b"PK\x01\x02");
-    out.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out.extend(crc.to_le_bytes());
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend((data.len() as u32).to_le_bytes());
-    out.extend((name.len() as u16).to_le_bytes());
-    out.extend([0u8; 12]);
-    out.extend(0u32.to_le_bytes());
-    out.extend(name.as_bytes());
-    let size = out.len() as u32 - central;
-    out.extend(b"PK\x05\x06");
-    out.extend([0u8; 4]);
-    out.extend(1u16.to_le_bytes());
-    out.extend(1u16.to_le_bytes());
-    out.extend(size.to_le_bytes());
-    out.extend(central.to_le_bytes());
-    out.extend(0u16.to_le_bytes());
-    out
-}
-
 fn sha(data: &[u8]) -> String {
     astarot_voice_conversion::runtime::sha256_hex(data)
 }
 
 /// A small runtime of the same shape as the pinned one, served by the fake transport.
 fn small_runtime(voice: &FakeVoice, asset_data: &[u8]) -> Runtime {
-    let library = zip("ort/lib/onnxruntime.dll", b"onnx runtime");
+    let library = zip(&[("ort/lib/onnxruntime.dll", b"onnx runtime")]);
     voice.serve("https://github.com/ort.zip", library.clone());
     voice.serve("https://huggingface.co/rmvpe.onnx", b"the asset".to_vec());
     Runtime {
