@@ -293,10 +293,12 @@ class LineCountTests(unittest.TestCase):
         data = export([region((1, 1), (3, 2), 1), region((2, 1), (2, 9), 0)])
         self.assertEqual(self.count(data).all, [3, 3])
 
-    def test_not_found_lines_stay_in_and_are_counted_apart(self):
+    def test_not_found_lines_are_left_out_too_and_counted_apart(self):
+        # Decision of 2026-12-02: the not-found lines leave the figure, in a count of their own.
         data = export([region((1, 1), (4, 2), 1), region((1, 10), (3, 2), 0)])
         found = self.count(data, left_out={3}, not_found={2})
-        self.assertEqual((found.all, found.kept, found.not_found), ([4, 2], [3, 2], [1, 0]))
+        self.assertEqual((found.all, found.without_left_out, found.kept), ([4, 2], [3, 2], [2, 2]))
+        self.assertEqual((found.left_out, found.not_found), ([1, 0], [1, 0]))
 
     def test_a_real_file_comes_out_as_llvm_covs_summary(self):
         # chatbox.rs: closures on the lines of the model (map_err), a generic, and each function

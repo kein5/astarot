@@ -8,8 +8,9 @@
 # - "unreachable": no input reaches the lines.
 # - "guard": only an input that the crate's own callers never pass reaches the lines.
 # - "not-found": an input might reach the lines, but neither the recorded cases nor a random
-#   search found one. The reason says what was searched. These lines stay in the second table's
-#   figures and are counted apart, because a search that failed proves nothing.
+#   search found one. The reason says what was searched. The second table leaves these lines out
+#   too, but counts them in a column of their own, because a search that failed proves nothing
+#   (decision of 2026-12-02).
 # - "model": the lines need a downloaded model and ONNX Runtime.
 # - "wrapper": the lines only pass a call on (decision of 2026-12-01: thin wrappers get no test of
 #   their own in Rust).

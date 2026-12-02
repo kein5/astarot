@@ -28,8 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "tools" / "rust_coverage_exclusions.toml"
 
-# Kinds whose lines are left out of the figures, and the one that stays in: a search that did not
-# reach a line does not prove that no input does.
+# Every kind's lines are left out of the figures (decision of 2026-12-02). The not-found ones are
+# counted apart, because a search that did not reach a line does not prove that no input does.
 LEFT_OUT = ("unreachable", "guard", "model", "wrapper")
 NOT_FOUND = "not-found"
 ENTRY_KINDS = (*LEFT_OUT, NOT_FOUND)
@@ -534,12 +534,21 @@ def line_counts(segs: list[Segment]) -> dict[int, int]:
 
 @dataclass
 class FileLines:
-    """A file's lines as llvm-cov counts them: all, without the left-out lines, and the
-    not-found lines; each [count, covered]. `ran` is each line any function ran."""
+    """A file's lines as llvm-cov counts them, each [count, covered]: all of them, without the
+    lines of the kinds in LEFT_OUT, and without any of the ledger's lines (the not-found ones too).
+    The differences are what each part leaves out. `ran` is each line any function ran."""
     all: list[int] = field(default_factory=lambda: [0, 0])
+    without_left_out: list[int] = field(default_factory=lambda: [0, 0])
     kept: list[int] = field(default_factory=lambda: [0, 0])
-    not_found: list[int] = field(default_factory=lambda: [0, 0])
     ran: set[int] = field(default_factory=set)
+
+    @property
+    def left_out(self) -> list[int]:
+        return [whole - part for whole, part in zip(self.all, self.without_left_out)]
+
+    @property
+    def not_found(self) -> list[int]:
+        return [whole - part for whole, part in zip(self.without_left_out, self.kept)]
 
 
 def count_lines(export: dict, wanted: dict[Path, tuple[set[int], set[int]]]) -> dict[Path, FileLines]:
@@ -562,12 +571,12 @@ def count_lines(export: dict, wanted: dict[Path, tuple[set[int], set[int]]]) -> 
         left_out, not_found = wanted[path]
         lines = FileLines()
         for group in instantiations.values():
-            best = {"all": [0, 0], "kept": [0, 0], "not_found": [0, 0]}
+            best = {"all": [0, 0], "without_left_out": [0, 0], "kept": [0, 0]}
             for regions in group:
                 counts = line_counts(segments(regions))
                 lines.ran.update(line for line, count in counts.items() if count)
-                for key, keep in (("all", lambda _: True), ("kept", lambda line: line not in left_out),
-                                  ("not_found", lambda line: line in not_found)):
+                for key, keep in (("all", lambda _: True), ("without_left_out", lambda line: line not in left_out),
+                                  ("kept", lambda line: line not in left_out and line not in not_found)):
                     chosen = [count for line, count in counts.items() if keep(line)]
                     best[key][0] = max(best[key][0], len(chosen))
                     best[key][1] = max(best[key][1], sum(1 for count in chosen if count))

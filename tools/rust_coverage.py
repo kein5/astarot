@@ -22,8 +22,8 @@ cargo-llvm-cov removes before its tests, so `clean` removes it first.
 
 tools/rust_coverage_exclusions.toml lists the lines no test runs on purpose. The table above keeps
 counting them; a second table gives the line figures without them, counted as llvm-cov counts lines
-(tools/rust_coverage_ledger.py). Lines of the kind "not-found" stay in that figure too, shown
-apart: a search only failed to reach them. An entry whose function or text no longer matches the
+(tools/rust_coverage_ledger.py). Lines of the kind "not-found" are left out too, and counted in a
+column of their own: a search only failed to reach them. An entry whose function or text no longer matches the
 source is not left out and is listed instead; `--check-ledger` checks the ledger without measuring
 (an entry of the wrong form fails, a stale one warns).
 
@@ -195,10 +195,11 @@ def without_ledger(entries: list[ledger.Entry], data: dict, lines: dict) -> dict
         if why:
             result["not_applied"] += [{"entry": entry.where(), "why": why} for entry in mine]
             continue
+        # Both kinds leave the figure (decision of 2026-12-02); each is counted in its own column.
         result["lines"]["count"] -= found.all[0] - found.kept[0]
         result["lines"]["covered"] -= found.all[1] - found.kept[1]
-        result["left_out"]["lines"] += found.all[0] - found.kept[0]
-        result["left_out"]["ran"] += found.all[1] - found.kept[1]
+        result["left_out"]["lines"] += found.left_out[0]
+        result["left_out"]["ran"] += found.left_out[1]
         result["not_found"]["lines"] += found.not_found[0]
         result["not_found"]["ran"] += found.not_found[1]
         for entry in mine:
@@ -251,7 +252,8 @@ def table(results: dict[str, dict]) -> str:
 
 LEDGER_INTRO = ("`tools/rust_coverage_exclusions.toml` lists the lines no test runs on purpose, each with the reason. "
                 "These line figures leave them out, counted as llvm-cov counts lines. Lines of the kind \"not-found\" "
-                "stay in and are shown apart: a search did not reach them, which does not prove that no input does.")
+                "are left out too but counted in a column of their own: a search did not reach them, which does not "
+                "prove that no input does.")
 
 
 def read_ledger(path: Path, crates: list[str]) -> dict:
@@ -300,7 +302,7 @@ def ledger_section(results: dict[str, dict], state: dict) -> str:
     if not crates:
         return text + "The ledger has no entry for the crates measured here.\n"
     stale = {crate: [item for item in state["stale"] if item.entry.crate == crate] for crate in crates}
-    rows = ["| Crate | Lines | Lines not run | Left out | Not-found, still counted | Note |", "|---|---:|---:|---:|---:|---|"]
+    rows = ["| Crate | Lines | Lines not run | Left out | Not-found, left out too | Note |", "|---|---:|---:|---:|---:|---|"]
     not_applied = [{"entry": item.entry.where(), "why": item.message} for item in state["stale"] if item.entry.crate in results]
     ran = []
     for crate in crates:

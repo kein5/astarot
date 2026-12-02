@@ -198,7 +198,7 @@ class RustCoverageLedgerTests(unittest.TestCase):
                 "functions": [{"filenames": [str(base / name)], "regions": regions}
                               for name, (functions, _) in files.items() for regions in functions]}
 
-    def test_left_out_lines_leave_the_figure_and_not_found_lines_stay(self):
+    def test_left_out_and_not_found_lines_leave_the_figure_each_counted_apart(self):
         # a.rs: lines 1-4 ran, 5-6 did not (llvm-cov: 6 lines, 4 run); b.rs: lines 1-3, none run.
         data = self.report({
             "src/a.rs": ([[code((1, 1), (6, 2), 1), code((4, 10), (6, 2), 0)]], [6, 4]),
@@ -207,7 +207,7 @@ class RustCoverageLedgerTests(unittest.TestCase):
         entries = [entry(1, "src/a.rs", ((5, 5),)), entry(2, "src/a.rs", ((6, 6),), kind="not-found"),
                    entry(3, "src/b.rs", ((1, 2),), kind="model")]
         result = subject.without_ledger(entries, data, {"covered": 104, "count": 120})
-        self.assertEqual(result["lines"], {"covered": 104, "count": 117})
+        self.assertEqual(result["lines"], {"covered": 104, "count": 116})
         self.assertEqual(result["left_out"], {"entries": 2, "lines": 3, "ran": 0})
         self.assertEqual(result["not_found"], {"entries": 1, "lines": 1, "ran": 0})
         self.assertEqual((result["not_applied"], result["ran"]), ([], []))
@@ -252,7 +252,8 @@ class RustCoverageLedgerSectionTests(unittest.TestCase):
         ])
         self.assertIn('- entry 9 (native/ocr-runtime/src/b.rs, f, lines 4): the lines moved: the same text is now at lines = "5"', text)
         self.assertIn("- entry 3 (native/ocr-runtime/src/a.rs, f, lines 7): lines 7", text)
-        self.assertIn('"not-found" stay in', text)
+        self.assertIn('"not-found" are left out too but counted in a column of their own', text)
+        self.assertIn("| Not-found, left out too |", text)
 
     def test_the_main_table_is_unchanged_by_the_ledger(self):
         results = self.results()
