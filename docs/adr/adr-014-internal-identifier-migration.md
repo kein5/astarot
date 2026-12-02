@@ -26,6 +26,8 @@ Date: 2026-11-19
 Decision owners: the repository maintainers
 Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../internals/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../internals/core-integration.md), PR #629
 
+> **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
+
 ## 1. Context
 
 ### 1.1 The migration so far
@@ -302,6 +304,8 @@ Status: 採用（2026-11-19）。判断の項目は Issue #635 の決定の記�
 Date: 2026-11-19
 Decision owners: リポジトリの保守担当者
 Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../internals/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../internals/core-integration.md)、PR #629
+
+> **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 ## 1. Context（背景）
 

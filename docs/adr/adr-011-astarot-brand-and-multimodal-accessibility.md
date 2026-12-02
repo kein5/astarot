@@ -20,6 +20,8 @@ Date: 2026-11-16
 Reference: `docs/brand/astarot/symbol-light.svg` (the canonical symbol, rebuilt with uniform geometry)
 Related: `PRODUCT.md`, `DESIGN.md`, `AGENTS.md`, `docs/brand/README.md`, `docs/internals/project-rename.md`, `docs/adr/adr-010-frontend-stack.md`, `docs/adr/README.md`
 
+> **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
+
 ## 1. Background and purpose
 
 The current project, `kein5/VRCT-VOX`, is a desktop app that supports conversation by voice and text in VRChat and similar places. It combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC and others), OCR, translation, captions and more, and in particular supports users who interact without using their voice.
@@ -202,6 +204,8 @@ Status: **採用（製品方針・ブランド仕様）／素材再生成済み�
 Date: 2026-11-16
 Reference: `docs/brand/astarot/symbol-light.svg`（均一な幾何で作り直したシンボルの正本）
 Related: `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、`docs/brand/README.md`、`docs/internals/project-rename.md`、`docs/adr/adr-010-frontend-stack.md`、`docs/adr/README.md`
+
+> **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 ## 1. 背景と目的
 

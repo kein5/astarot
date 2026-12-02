@@ -20,7 +20,7 @@ Related: Issue #507, [ADR 001 to 003](README.md), [ADR-004](adr-004-audio-integr
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT, decided in ADR-011, and identifiers such as the executable name and the app ID remain VRCT-VOX.
 
-> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. The files that the body names by file name only, `core-integration.md`, `model-downloads.md` and `release-candidates.md`, are now in `docs/internals/` ([Core integration](../internals/core-integration.md), [Model downloads](../internals/model-downloads.md), [Release candidates](../internals/release-candidates.md)). The folder was renamed from `docs/voice-stack/` on 2026-12-02. The body has not been rewritten.
+> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. The files that the body names by file name only, `core-integration.md`, `model-downloads.md` and `release-candidates.md`, are now in `docs/internals/` ([Core integration](../internals/core-integration.md), [Model downloads](../internals/model-downloads.md), [Release candidates](../internals/release-candidates.md)). The folder was renamed from `docs/voice-stack/` on 2026-12-02, and the path of the license ledger in 2.7 was changed to `docs/internals/licensing.md` at the same time. The rest of the body has not been rewritten.
 
 ## 1. Context
 
@@ -270,7 +270,7 @@ Related: Issue #507、[ADR 001〜003](README.md)、[ADR-004](adr-004-audio-integ
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ADR-011 で決めた ASTAROT で、実行ファイル名やアプリ ID などの識別子は VRCT-VOX のままである。
 
-> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。本文でファイル名だけを書いた `core-integration.md`、`model-downloads.md`、`release-candidates.md` は、いまは `docs/internals/` にある（[中核の統合](../internals/core-integration.md)、[モデルの取得](../internals/model-downloads.md)、[配布候補](../internals/release-candidates.md)）。フォルダーの名前は 2026-12-02 に `docs/voice-stack/` から変えた。本文は書き換えていない。
+> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。本文でファイル名だけを書いた `core-integration.md`、`model-downloads.md`、`release-candidates.md` は、いまは `docs/internals/` にある（[中核の統合](../internals/core-integration.md)、[モデルの取得](../internals/model-downloads.md)、[配布候補](../internals/release-candidates.md)）。フォルダーの名前は 2026-12-02 に `docs/voice-stack/` から変え、そのときに 2.7 のライセンス台帳のパスも `docs/internals/licensing.md` に直した。ほかの本文は書き換えていない。
 
 ## 1. Context（背景）
 
