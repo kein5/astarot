@@ -65,17 +65,17 @@ Before you post or update, search the text for people's names and local paths.
    gh pr create --base develop --title "<type>(<scope>): <summary>" --body-file <description-file>
    ```
 
-3. Write the description following `.github/pull_request_template.md`, in the same split form as the bilingual documents. Write all the sections in English in the first half, and after the `---` divider write the same content in Japanese in all the sections. The English follows `docs/writing/english-guideline.md`, and the Japanese follows `docs/writing/japanese-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`).
+3. Write the description following `.github/pull_request_template.md`. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). The headings give both languages, English first, as in the template. The Japanese follows `docs/writing/japanese-guideline.md`, and the English follows `docs/writing/english-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
 
-   | English section | Japanese section | What to write |
-   |---|---|---|
-   | `## Summary` | `## 概要` | What changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
-   | `## Decisions needed` | `## 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. Write the same items with the same numbers in both languages. If there are none, omit the section or write "None" / "なし" |
-   | `## Verification` | `## 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
-   | `## Platforms` | `## 対応環境` | For a change that depends on the OS. Otherwise "No platform impact" / "影響なし" |
-   | `## Checklist` | `## チェックリスト` | The template's items |
+   | Section | What to write |
+   |---|---|
+   | `## Summary / 概要` | First the key points in English, in a few sentences: what changed and why, whether a code owner review is needed (4 below), and each item of "Decisions needed" in one line with its number, or that there are none. Then, in Japanese, what changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
+   | `## Decisions needed / 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. If there are none, omit the section or write 「なし」 |
+   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
+   | `## Platforms / 対応環境` | For a change that depends on the OS. Otherwise 「影響なし」 |
+   | `## Checklist / チェックリスト` | The template's items |
 
-   In "Decisions needed" (`## Decisions needed` and `## 判断が要ること`), always write the same items with the same numbers in both English and Japanese.
+   Apart from the headings, only the key points at the top of the summary are in English. Write the other sections in Japanese only.
 
 4. Check whether the files you changed are in the list in `.github/CODEOWNERS`. The list gives only paths from the root, so the command below tells you. If it prints nothing, none of them are in the list.
 
@@ -86,11 +86,11 @@ Before you post or update, search the text for people's names and local paths.
    ' .github/CODEOWNERS -
    ```
 
-   If any are, write "This PR requires a code owner review" / "コードオーナーのレビューが要るPRです" at the start of the English and the Japanese versions respectively, and list the files the command printed. For merging, follow "Who decides to merge" in 6.
+   If any are, start the English key points with "This PR requires a code owner review." and the Japanese summary with 「コードオーナーのレビューが要るPRです。」, and list the files the command printed. For merging, follow "Who decides to merge" in 6.
 
 ## 5. Record what needs a decision
 
-Write the points you cannot decide yourself as open items in `## Decisions needed` and `## 判断が要ること` in the pull request description. List the same items with the same numbers in both languages. Where you can go on without stopping, go on with a provisional choice and then write the point down. Confirm points that cannot be undone later, such as deleting data or publishing externally, before you act on them.
+Write the points you cannot decide yourself as open items under `## Decisions needed / 判断が要ること` in the pull request description, in Japanese. In the English key points of the summary, give each item one line with the same number. Where you can go on without stopping, go on with a provisional choice and then write the point down. Confirm points that cannot be undone later, such as deleting data or publishing externally, before you act on them.
 
 Write the following for each item.
 
@@ -99,7 +99,7 @@ Write the following for each item.
 - The option this pull request takes now, and why
 - What to change in this pull request once it is decided
 
-To refer to an item from elsewhere in the description, write its number, as in "(Decisions needed 2)". Once it is decided, delete the item or move it to "Decisions made" (決まったこと), and bring the pull request's changes in line.
+To refer to an item from elsewhere in the description, write its number, as in 「（判断が要ること 2）」. Once it is decided, delete the item or move it to `## Decisions made / 決まったこと`, and bring the pull request's changes and the English key points in line.
 
 ## 6. CI and the conditions for merging
 
@@ -251,17 +251,17 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
    gh pr create --base develop --title "<type>(<scope>): <summary>" --body-file <本文のファイル>
    ```
 
-3. 本文は`.github/pull_request_template.md`に従い、文書の2か国語化と同じ分割形で書きます。前半に英語ですべての節を書き、`---`の区切り線のあとに同じ内容を日本語ですべての節に書きます。英語は`docs/writing/english-guideline.md`、日本語は`docs/writing/japanese-guideline.md`に従います。エージェントが書くIssueの本文とコメントも同じ形です（`AGENTS.md`）。
+3. 本文は`.github/pull_request_template.md`に従い、日本語で書いて、概要の冒頭に英語の要点を添えます（2026-12-02の決定）。見出しはテンプレートのとおり両方の言語で、英語を先に書きます。日本語は`docs/writing/japanese-guideline.md`、英語は`docs/writing/english-guideline.md`に従います。エージェントが書くIssueの本文とコメントも同じ形です（`AGENTS.md`）。決定より前に書いた本文は分割形のままにし、書き直しません。
 
-   | 英語の節 | 日本語の節 | 書くこと |
-   |---|---|---|
-   | `## Summary` | `## 概要` | 何をなぜ変えたか。Issueは`Refs #NNN`か`Fixes #NNN`でつなぐ |
-   | `## Decisions needed` | `## 判断が要ること` | 5の形で、保守担当者が決める点を番号付きで並べる。両言語で同じ項目を同じ番号で書く。なければ省略するか「None」／「なし」 |
-   | `## Verification` | `## 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
-   | `## Platforms` | `## 対応環境` | OSに依存する変更のとき。なければ「No platform impact」／「影響なし」 |
-   | `## Checklist` | `## チェックリスト` | テンプレートの項目 |
+   | 節 | 書くこと |
+   |---|---|
+   | `## Summary / 概要` | 最初に英語の要点を数文で書く。何をなぜ変えたかと、コードオーナーのレビューが要るか（下の4）を書き、「判断が要ること」の各項目を番号付きで1行ずつ添える。項目がなければ、ないと書く。続けて日本語で、何をなぜ変えたかを書く。Issueは`Refs #NNN`か`Fixes #NNN`でつなぐ |
+   | `## Decisions needed / 判断が要ること` | 5の形で、保守担当者が決める点を番号付きで並べる。なければ省略するか「なし」 |
+   | `## Verification / 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
+   | `## Platforms / 対応環境` | OSに依存する変更のとき。なければ「影響なし」 |
+   | `## Checklist / チェックリスト` | テンプレートの項目 |
 
-   「判断が要ること」（`## Decisions needed`と`## 判断が要ること`）は、英語と日本語の両方で必ず同じ項目を同じ番号で書きます。
+   見出しを除くと、英語で書くのは概要の冒頭の要点だけです。ほかの節は日本語だけで書きます。
 
 4. 変えたファイルが`.github/CODEOWNERS`の一覧に入るかを確かめます。一覧はルートからのパスだけで書いてあるので、次のコマンドで分かります。何も出なければ入っていません。
 
@@ -272,11 +272,11 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
    ' .github/CODEOWNERS -
    ```
 
-   入っていれば、英語と日本語それぞれの冒頭に「This PR requires a code owner review」／「コードオーナーのレビューが要るPRです」と書き、出たファイルを挙げます。マージは6の「マージを決める人」に従います。
+   入っていれば、英語の要点を「This PR requires a code owner review.」で、日本語の概要を「コードオーナーのレビューが要るPRです。」で始め、出たファイルを挙げます。マージは6の「マージを決める人」に従います。
 
 ## 5. 判断が要ることを残す
 
-自分で決められない点はPRの本文の`## Decisions needed`と`## 判断が要ること`に残課題として明記します。両言語で同じ項目を同じ番号で並べます。止めずに進められる点は仮の選択で進めてから書きます。データを消す操作や外部への公開のように、後から戻せない点は先に確かめます。
+自分で決められない点はPRの本文の`## Decisions needed / 判断が要ること`に残課題として日本語で明記します。概要の英語の要点にも同じ番号で各項目を1行ずつ書きます。止めずに進められる点は仮の選択で進めてから書きます。データを消す操作や外部への公開のように、後から戻せない点は先に確かめます。
 
 各項目には次を書きます。
 
@@ -285,7 +285,7 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
 - このPRでいま選んでいる案と、その理由
 - 決まったあとにこのPRで直すところ
 
-本文のほかの箇所から参照するときは「（判断が要ること 2）」のように番号で書きます。決まったら、その項目を消すか「決まったこと」に移し、PRの変更を合わせます。
+本文のほかの箇所から参照するときは「（判断が要ること 2）」のように番号で書きます。決まったら、その項目を消すか`## Decisions made / 決まったこと`に移し、PRの変更と英語の要点を合わせます。
 
 ## 6. CIとマージの条件
 

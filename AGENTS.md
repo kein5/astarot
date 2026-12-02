@@ -38,12 +38,12 @@ Reading only what is relevant is enough. You do not need to read everything ever
 
 ## English and Japanese
 
-For every document and every piece of agent reference material in this repository, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md`, `docs/` (the writing guidelines in `docs/writing/` included), `skills/`, and the issue, pull request and comment bodies that agents write. Where the two versions differ, the English prevails.
+For every document and every piece of agent reference material in this repository, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md`, `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included) and `skills/`. Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
 
 - Make a change in the English version first. The Japanese version follows in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
 - A document keeps both versions in one file: the English version with a link to the Japanese version under its title, then a `---` line, then the Japanese version under `# <title>（日本語版）`. Section 3 of the `docs` skill describes the form.
 - `python tools/bilingual_docs.py --check`, which runs in `check --scope tooling` and in CI, checks that each bilingual file has both versions and that their headings match, in the same order. It cannot tell whether the two versions say the same thing. The rule above and review cover that.
-- Issue bodies that agents (sessions) write take the same split form as pull request bodies (the `pull-request` skill): every section in English first, then a `---` line, then the same sections in Japanese. Comments that agents write, such as records of decisions, take the same form. Issues and comments that people write may be in English or Japanese; they need not carry both. Reports that outside users file from the issue templates may also stay in one language, as before.
+- Pull request descriptions, and the issue bodies and comments that agents (sessions) write, such as records of decisions, are in Japanese, with the key points in English at the top (decision of 2026-12-02). The English is a summary of a few sentences, not a translation of the whole. The form of a pull request description is in the `pull-request` skill, and an issue body or a comment follows the same idea. Issues and comments that people write may be in English or Japanese; they need not carry both. Reports that outside users file from the issue templates may also stay in one language, as before. Pull requests and issues written before the decision keep their split form (all of the English, then a `---` line, then all of the Japanese) and are not rewritten.
 - `NOTICE.md` and other legal texts stay in English only. The user guide (`site/`) keeps a page for each language, and the UI text in `locales/` has its own check (`tools/i18n_gate`).
 - `CHANGELOG.md` and the release notes (`docs/release-notes/<version>.md` and the pre-release notes of a beta) are in English only, because a Japanese version made them too long (decision of 2026-11-29). `CHANGELOG.md` has no Japanese version at all. The release notes are in English only from 0.7.0; the notes up to 0.6.0 keep their Japanese versions as they are, and those are not updated. The format of the notes is in `docs/release-notes/README.md`, and `tools/bilingual_docs.py` lists these files in `ENGLISH_ONLY`.
 
@@ -188,12 +188,12 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 
 ## 英語と日本語
 
-このリポジトリのすべての文書とエージェントの参考情報は、英語版を正本とし、日本語版は英語版から作る副産物とします。対象は、ルートの `*.md`、`docs/`（`docs/writing/` の文章のガイドラインを含む）、`skills/`、エージェントが書く Issue、PR、コメントの本文です。2つの版が食い違うときは、英語版が優先します。
+このリポジトリのすべての文書とエージェントの参考情報は、英語版を正本とし、日本語版は英語版から作る副産物とします。対象は、ルートの `*.md`、`docs/`（`docs/spec/` の仕様、ADR、`docs/writing/` の文章のガイドラインを含む）、`skills/` です。2つの版が食い違うときは、英語版が優先します。PR と Issue は文書と違い、日本語を主体に書きます（下の項目）。
 
 - 変更は、まず英語版に入れます。日本語版は同じ PR で英語版に合わせます。日本語版だけを変える PR は、日本語を英語に合わせる翻訳の修正のときに限ります。
 - 文書は1つのファイルに両方の版を載せます。英語版の題の下に日本語版へのリンクを置き、`---` の行のあとに `# <題>（日本語版）` で日本語版を続けます。形は `docs` スキルの 3 にあります。
 - `python tools/bilingual_docs.py --check` が、2か国語のファイルに両方の版があることと、見出しが同じ順に一致することを確かめます。`check --scope tooling` と CI で動きます。2つの版が同じことを言っているかは確かめられません。そこは上の決まりとレビューで担います。
-- エージェント（セッション）が書く Issue の本文は、PR の本文（`pull-request` スキル）と同じ分割形で書きます。前半に英語ですべての節を書き、`---` の区切り線のあとに、同じ内容を日本語ですべての節に書きます。判断の記録など、エージェントが書くコメントも同じ形で書きます。人が書く Issue とコメントは、英語でも日本語でも構いません（2か国語は求めません）。外部の利用者が Issue のテンプレートから出す報告も、今までどおり片方の言語で構いません。
+- PR の本文と、エージェント（セッション）が書く Issue の本文と、判断の記録などエージェントが書くコメントは、日本語で書き、冒頭に英語の要点を添えます（2026-12-02 の決定）。英語は数文の要約で、全体の訳ではありません。PR の本文の形は `pull-request` スキルにあり、Issue の本文とコメントも同じ考え方で書きます。人が書く Issue とコメントは、英語でも日本語でも構いません（2か国語は求めません）。外部の利用者が Issue のテンプレートから出す報告も、今までどおり片方の言語で構いません。決定より前の PR と Issue は分割形（英語の全体、`---` の行、日本語の全体）のままにし、書き直しません。
 - `NOTICE.md` などの法的な文書は、英語のみのままです。利用者ガイド（`site/`）は言語ごとのページのままで、画面の文言（`locales/`）には専用の検査（`tools/i18n_gate`）があります。
 - `CHANGELOG.md` とリリースノート（`docs/release-notes/<版>.md` と、ベータ版のプレリリースのノート）は、英語だけで書きます。日本語版を載せると長くなりすぎるためです（2026-11-29 の決定）。`CHANGELOG.md` には日本語版を置きません。リリースノートは 0.7.0 から英語だけです。0.6.0 までのノートの日本語版はそのまま残し、更新しません。ノートの書式は `docs/release-notes/README.md` にあり、`tools/bilingual_docs.py` はこれらのファイルを `ENGLISH_ONLY` に挙げています。
 
