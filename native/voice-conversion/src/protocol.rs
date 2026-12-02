@@ -606,7 +606,118 @@ mod tests {
         }
         let large = format!("{{\"pcm_bytes\":{}}}", MAX_PCM_BYTES + 2);
         assert_eq!(read_packet(&mut &wire(large.as_bytes(), large.len() as u32)[..]).unwrap_err().code(), "vc_packet_invalid");
-        // Odd audio is not written either.
+        // Odd audio is not written either, nor a header over the limit.
         assert_eq!(encode_packet(&info, &[0u8; 3]).unwrap_err().code(), "vc_packet_invalid");
+        let mut long = info.clone();
+        long.insert("note".into(), json!("x".repeat(HEADER_LIMIT)));
+        assert_eq!(encode_packet(&long, &[]).unwrap_err().code(), "vc_packet_invalid");
+    }
+
+    /// Hands `data` over a few bytes at a time, after an interruption before each part, then
+    /// fails with `error` once it has nothing left.
+    struct Pipe {
+        data: Vec<u8>,
+        interrupted: bool,
+        error: std::io::ErrorKind,
+    }
+
+    impl Read for Pipe {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.interrupted = !self.interrupted;
+            if self.interrupted {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            if self.data.is_empty() {
+                return Err(self.error.into());
+            }
+            let count = buffer.len().min(self.data.len()).min(5);
+            buffer[..count].copy_from_slice(&self.data[..count]);
+            self.data.drain(..count);
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_read_goes_on_after_an_interruption_and_ends_on_any_other_error() {
+        let block = Block::from_ms(20).unwrap();
+        let info = input_info(SESSION, 0, 1_000, block).unwrap();
+        let packet = encode_packet(&info, &vec![1u8; block.pcm_bytes()]).unwrap();
+        let mut pipe = Pipe { data: packet.clone(), interrupted: false, error: std::io::ErrorKind::BrokenPipe };
+        let (read, pcm) = read_packet(&mut pipe).unwrap();
+        assert_eq!((read["sequence"].clone(), pcm.len()), (json!(0), block.pcm_bytes()));
+        // A worker gone in the middle of a packet.
+        let mut cut = Pipe { data: packet[..packet.len() / 2].to_vec(), interrupted: false, error: std::io::ErrorKind::BrokenPipe };
+        assert_eq!(read_packet(&mut cut).unwrap_err().code(), "vc_worker_eof");
+    }
+
+    #[test]
+    fn a_header_counts_only_its_own_keys() {
+        // Strings with escaped quotes and braces, and nested values, do not count as keys of
+        // the header; a key given twice does, however it is written.
+        let wire = |header: &str| {
+            let mut wire = b"VVC1".to_vec();
+            wire.extend((header.len() as u32).to_le_bytes());
+            wire.extend(header.as_bytes());
+            wire
+        };
+        let nested = r#"{"note":"a \"quoted\" {brace}, \\","list":[{"a":1},[2,"]"]],"object":{"b":{"c":"}"}},"pcm_bytes":0}"#;
+        let (read, pcm) = read_packet(&mut &wire(nested)[..]).unwrap();
+        assert_eq!((read.len(), read["note"].as_str(), pcm.len()), (4, Some(r#"a "quoted" {brace}, \"#), 0));
+        let twice = r#"{"a\"b":1,"a\u0022b":2,"pcm_bytes":0}"#;
+        assert_eq!(read_packet(&mut &wire(twice)[..]).unwrap_err().code(), "vc_packet_invalid");
+    }
+
+    #[test]
+    fn the_longest_header_and_the_longest_block_go_through_both_ways() {
+        // `len(header) > 2048` and `0 <= size <= PCM_BYTES` in Python's `encode_packet` and
+        // `read_packet`: the limits themselves are allowed.
+        let block = Block::from_ms(200).unwrap();
+        let mut info = input_info(SESSION, 0, 1_000, block).unwrap();
+        let header = |info: &Info| serde_json::to_vec(&Value::Object(with_pcm(info.clone(), MAX_PCM_BYTES))).unwrap().len();
+        info.insert("note".into(), json!(""));
+        let note = "x".repeat(HEADER_LIMIT - header(&info));
+        info.insert("note".into(), json!(note));
+        assert_eq!(header(&info), HEADER_LIMIT);
+        let packet = encode_packet(&info, &vec![1u8; MAX_PCM_BYTES]).unwrap();
+        let (read, pcm) = read_packet(&mut &packet[..]).unwrap();
+        assert_eq!((read.len(), pcm.len()), (info.len() + 1, MAX_PCM_BYTES));
+        info.insert("note".into(), json!(format!("{note}x")));
+        assert_eq!(encode_packet(&info, &vec![1u8; MAX_PCM_BYTES]).unwrap_err().code(), "vc_packet_invalid");
+    }
+
+    #[test]
+    fn a_session_is_32_lowercase_hex_digits() {
+        let block = Block::default();
+        for session in [&SESSION[1..], &format!("{SESSION}0")[..], &"g".repeat(32)[..], &SESSION.to_uppercase()[..]] {
+            assert_eq!(input_info(session, 0, 1, block).unwrap_err().code(), "vc_session_invalid", "{session}");
+        }
+        // A block that ends as it is checked is still fresh.
+        assert!(require_fresh(1_000, 1_000, MAX_AGE_NS).is_ok());
+    }
+
+    #[test]
+    fn a_block_outside_the_clock_or_the_counter_is_no_input() {
+        let block = Block::default();
+        assert!(input_info(SESSION, (1 << 63) - 1, 1, block).is_ok());
+        assert!(input_info(SESSION, 0, i64::MAX - block.ns(), block).is_ok());
+        for (sequence, start) in [(1 << 63, 1), (u64::MAX, 1), (0, 0), (0, -1), (0, i64::MAX - block.ns() + 1)] {
+            assert_eq!(input_info(SESSION, sequence, start, block).unwrap_err().code(), "vc_input_invalid", "{sequence} {start}");
+        }
+    }
+
+    #[test]
+    fn an_input_block_must_be_the_one_the_session_sent() {
+        let block = Block::default();
+        let now = 10_000_000_000;
+        let source = with_pcm(input_info(SESSION, 4, now - block.ns() - 1, block).unwrap(), block.pcm_bytes());
+        let pcm = vec![3u8; block.pcm_bytes()];
+        assert!(require_input(&source, &pcm, SESSION, 4, now, MAX_AGE_NS, block).is_ok());
+        assert_eq!(require_input(&source, &pcm[2..], SESSION, 4, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_input_invalid");
+        assert_eq!(require_input(&source, &pcm, SESSION, 5, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_input_invalid");
+        let mut stamped = source.clone();
+        stamped.insert("start_ns".into(), json!(1.5));
+        assert_eq!(require_input(&stamped, &pcm, SESSION, 4, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_input_invalid");
+        stamped.remove("start_ns");
+        assert_eq!(require_input(&stamped, &pcm, SESSION, 4, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_input_invalid");
     }
 }

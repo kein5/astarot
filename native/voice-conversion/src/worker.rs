@@ -337,4 +337,17 @@ mod tests {
         missing.as_object_mut().unwrap().remove("pitch");
         assert!(rvc_options(&missing).is_err());
     }
+
+    #[test]
+    fn the_index_rate_reaches_the_worker_as_python_wrote_it() {
+        // `str(index_rate)`: an integer as one, a float with its fraction, a whole float as `1.0`.
+        for (rate, text) in [(json!(0), "0"), (json!(1), "1"), (json!(1.0), "1.0"), (json!(0.0), "0.0"), (json!(0.5), "0.5"), (json!(0.75), "0.75")] {
+            let mut value = base();
+            value["index"] = json!("/v.index");
+            value["index_rate"] = rate.clone();
+            let (options, written) = rvc_options(&value).unwrap();
+            assert_eq!(written, text, "{rate}");
+            assert!(arguments(&options, &written, "s").windows(2).any(|pair| pair == ["--index-rate", text]), "{rate}");
+        }
+    }
 }

@@ -258,6 +258,11 @@ pub(crate) mod tests {
 
     /// A zip with the given `(name, data, deflate)` entries.
     pub(crate) fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        zip_with(entries, &[], &[])
+    }
+
+    /// A zip with the given entries, each with `extra` and `comment` in the central directory.
+    fn zip_with(entries: &[(&str, &[u8], bool)], extra: &[u8], comment: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut central = Vec::new();
         for (name, data, deflate) in entries {
@@ -293,10 +298,14 @@ pub(crate) mod tests {
             central.extend((body.len() as u32).to_le_bytes());
             central.extend((data.len() as u32).to_le_bytes());
             central.extend((name.len() as u16).to_le_bytes());
-            central.extend([0u8; 8]);
+            central.extend((extra.len() as u16).to_le_bytes());
+            central.extend((comment.len() as u16).to_le_bytes());
+            central.extend([0u8; 4]);
             central.extend(0u32.to_le_bytes());
             central.extend(offset.to_le_bytes());
             central.extend(name.as_bytes());
+            central.extend(extra);
+            central.extend(comment);
         }
         let start = out.len() as u32;
         out.extend(&central);
@@ -346,6 +355,7 @@ pub(crate) mod tests {
         unpack_members(&archive, &[("ort/lib/libonnxruntime.so.1.31.0".into(), "libonnxruntime.so".into())], &target).unwrap();
         assert_eq!(std::fs::read(target.join("libonnxruntime.so")).unwrap(), b"hello");
         assert!(matches!(unpack_members(&archive, &[("ort/lib/link.so".into(), "link.so".into())], &target), Err(ArchiveError::Refused("source_entry_type"))));
+        assert!(matches!(unpack_members(&archive, &[("ort/lib/missing.so".into(), "missing.so".into())], &target), Err(ArchiveError::Refused("source_entry_type"))));
     }
 
     /// A zip of one stored entry in the ZIP64 form, which tools write for archives over 4 GiB:
@@ -427,8 +437,17 @@ pub(crate) mod tests {
         out
     }
 
+    /// Where the central directory of a zip without ZIP64 starts.
+    fn central(archive: &[u8]) -> usize {
+        u32_at(archive, archive.len() - 22 + 16) as usize
+    }
+
     fn put_u16(archive: &mut [u8], at: usize, value: u16) {
         archive[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u32(archive: &mut [u8], at: usize, value: u32) {
+        archive[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
 
     /// What taking `member` out of `archive` gives.
@@ -443,6 +462,34 @@ pub(crate) mod tests {
 
     fn broken_zip(result: Result<Vec<u8>>) -> bool {
         matches!(result, Err(ArchiveError::Io(error)) if error.kind() == io::ErrorKind::InvalidData)
+    }
+
+    #[test]
+    fn a_zip64_archive_gives_its_sizes_and_offsets_from_the_zip64_fields() {
+        let archive = zip64("runtimes/linux-x64/native/libonnxruntime.so", b"library bytes", true);
+        assert_eq!(unpack(&archive, "runtimes/linux-x64/native/libonnxruntime.so").unwrap(), b"library bytes");
+        // Only the offset over 4 GiB, after another extra field.
+        let offset_only = zip64("runtimes/linux-x64/native/libonnxruntime.so", b"library bytes", false);
+        assert_eq!(unpack(&offset_only, "runtimes/linux-x64/native/libonnxruntime.so").unwrap(), b"library bytes");
+        // A locator that points to anything but a ZIP64 end record: the archive is broken.
+        let mut moved = archive.clone();
+        let record = moved.len() - 22 - 20 - 56;
+        moved[record..record + 4].copy_from_slice(b"PK\x06\x05");
+        assert!(broken_zip(unpack(&moved, "runtimes/linux-x64/native/libonnxruntime.so")));
+    }
+
+    #[test]
+    fn a_zip64_field_without_the_values_its_entry_needs_is_refused() {
+        // The field holds the size only, and the central directory ends there; the compressed
+        // size and the offset are still 0xFFFFFFFF.
+        let name = "lib/libx.so";
+        let mut archive = zip64(name, b"library bytes", true);
+        let start = 30 + name.len() + 20 + b"library bytes".len();
+        put_u16(&mut archive, start + 30, 12);
+        put_u16(&mut archive, start + 46 + name.len() + 2, 8);
+        let record = archive.len() - 22 - 20 - 56;
+        archive[record + 40..record + 48].copy_from_slice(&((46 + name.len() + 12) as u64).to_le_bytes());
+        assert!(unpack(&archive, name).is_err());
     }
 
     #[test]
@@ -464,5 +511,92 @@ pub(crate) mod tests {
         let record = short.len() - 22 - 20 - 56;
         short[record + 40..record + 48].copy_from_slice(&((46 + name.len() + 27) as u64).to_le_bytes());
         assert!(broken_zip(unpack(&short, name)));
+    }
+
+    #[test]
+    fn each_entry_is_found_past_the_extra_field_and_the_comment_of_the_one_before() {
+        // An extended timestamp field, as Info-ZIP writes one, and a comment on every entry.
+        let timestamp = [0x55, 0x54, 5, 0, 1, 0x00, 0xf1, 0x53, 0x65];
+        let archive = zip_with(&[("lib/a.so", b"first", false), ("lib/b.so", b"second", true)], &timestamp, b"built");
+        assert_eq!(unpack(&archive, "lib/b.so").unwrap(), b"second");
+        assert_eq!(unpack(&archive, "lib/a.so").unwrap(), b"first");
+    }
+
+    #[test]
+    fn the_end_is_found_behind_the_longest_comment_a_zip_may_have() {
+        // 65,535 bytes of comment after the end record, and the ZIP64 locator before it.
+        let mut archive = zip64("lib/libx.so", b"library bytes", true);
+        let end = archive.len() - 22;
+        put_u16(&mut archive, end + 20, u16::MAX);
+        archive.extend(vec![b'#'; usize::from(u16::MAX)]);
+        assert_eq!(unpack(&archive, "lib/libx.so").unwrap(), b"library bytes");
+    }
+
+    #[test]
+    fn a_broken_zip_is_refused_as_broken() {
+        let good = zip(&[("lib/libx.so", b"library bytes", false)]);
+        let at = central(&good);
+        let patched = |patch: &dyn Fn(&mut Vec<u8>)| {
+            let mut archive = good.clone();
+            patch(&mut archive);
+            unpack(&archive, "lib/libx.so")
+        };
+        assert_eq!(patched(&|_| {}).unwrap(), b"library bytes");
+        // No end of the central directory.
+        assert!(broken_zip(patched(&|archive| archive.truncate(at))));
+        // A central directory said to be over 64 MiB.
+        assert!(broken_zip(patched(&|archive| {
+            let end = archive.len() - 22;
+            put_u32(archive, end + 12, 64 * 1024 * 1024 + 1);
+        })));
+        // More entries than the central directory holds.
+        assert!(broken_zip(patched(&|archive| {
+            let end = archive.len() - 22;
+            put_u16(archive, end + 10, 2);
+        })));
+        // An entry that does not start as one.
+        assert!(broken_zip(patched(&|archive| archive[at + 3] = 0)));
+        // A name, or an extra field, longer than the central directory.
+        assert!(broken_zip(patched(&|archive| put_u16(archive, at + 28, 200))));
+        assert!(broken_zip(patched(&|archive| put_u16(archive, at + 30, 200))));
+        // An offset that does not point to the entry's local header.
+        assert!(broken_zip(patched(&|archive| put_u32(archive, at + 42, 4))));
+        // A CRC, or a size larger than the data, that does not match what is read.
+        assert!(broken_zip(patched(&|archive| put_u32(archive, at + 16, 0))));
+        assert!(broken_zip(patched(&|archive| put_u32(archive, at + 24, 20))));
+        // More data than the entry's size: refused while it is read.
+        let longer = patched(&|archive| put_u32(archive, at + 24, 5));
+        assert!(matches!(longer, Err(ArchiveError::Io(error)) if error.to_string() == "zip size"));
+        // An archive that is not there is an I/O error, not a refusal.
+        let dir = tempfile::tempdir().unwrap();
+        let missing = unpack_members(&dir.path().join("missing.zip"), &[], &dir.path().join("lib"));
+        assert!(matches!(missing, Err(ArchiveError::Io(error)) if error.kind() == io::ErrorKind::NotFound));
+    }
+
+    #[test]
+    fn only_plain_files_stored_or_deflated_come_out_of_a_zip() {
+        let good = zip(&[("lib/libx.so", b"library bytes", true)]);
+        let at = central(&good);
+        let patched = |patch: &dyn Fn(&mut Vec<u8>)| {
+            let mut archive = good.clone();
+            patch(&mut archive);
+            unpack(&archive, "lib/libx.so")
+        };
+        let refused = |result: Result<Vec<u8>>| matches!(result, Err(ArchiveError::Refused("source_entry_type")));
+        // Made on Unix (3): a regular file comes out, a link does not.
+        let unix = |mode: u32| {
+            move |archive: &mut Vec<u8>| {
+                put_u16(archive, at + 4, 3 << 8 | 20);
+                put_u32(archive, at + 38, mode << 16);
+            }
+        };
+        assert_eq!(patched(&unix(0o100644)).unwrap(), b"library bytes");
+        assert!(refused(patched(&unix(0o120777))));
+        // Encrypted, or compressed by a method other than deflate (12, bzip2).
+        assert!(refused(patched(&|archive| put_u16(archive, at + 8, 1))));
+        assert!(refused(patched(&|archive| put_u16(archive, at + 10, 12))));
+        // A folder.
+        let folder = zip(&[("lib/", b"", false)]);
+        assert!(refused(unpack(&folder, "lib/")));
     }
 }
