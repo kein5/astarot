@@ -9,19 +9,21 @@ import * as routeState from "./routeState.ts";
 import * as pendingVoiceRequest from "./pendingVoiceRequest.ts";
 import type { ModelDownloadState } from "./useModelDownloads.ts";
 import { replyOf, voiceActionNotices } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 type VoiceModule = typeof import("./useVoice.ts");
 type DownloadsModule = typeof import("./useModelDownloads.ts");
 type ServersModule = typeof import("./useSpeechServers.ts");
 
 // Loads a hook's module with the polled state it shares, and draws the hook that name picks.
-// sent: whether a command is sent (it is, unless a test says it could not be); a request that waits
-// for its answer (errors/featureRefusal.ts) is taken by the core when it was sent.
-async function setup<M, R>(file: string, name: (module: M) => () => R, sent: () => Promise<boolean> = async () => true) {
+// sent: how the core answers each request (test/featureAnswers.ts). It takes every one unless a
+// test says that one could not be sent or that the core refused it (errors/featureRefusal.ts).
+async function setup<M, R>(file: string, name: (module: M) => () => R, sent: (endpoint: string) => Promise<FeatureAnswer> = async () => true) {
     const runtime = hooks();
     const dependencies = { "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
         "./voiceActionNotice.ts": voiceActionNotices(),
-        "../common/ipcClient.ts": { sendCommand: sent, requestCommand: async (endpoint: string) => replyOf(endpoint, await sent()) } };
+        "../common/ipcClient.ts": { sendCommand: async (endpoint: string) => await sent(endpoint) !== false,
+            requestCommand: async (endpoint: string) => replyOf(endpoint, await sent(endpoint)) } };
     // The speech servers read the voice's status: one voice domain on the test's store.
     const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
     const module = file === "./useVoice.ts" ? loaded<M>(voice)
@@ -156,46 +158,62 @@ test("TTS generation guard and direct stop/error acknowledgement conditions rema
     assert.equal(render().directPending, null);
 });
 
-// A refusal of a switch (#1326): 404, 423 and 500 end the wait of the request they answer, and a
-// refused ON ends its own wait whatever its status. An OFF while a bundled server was starting
-// cancels that ON, which is not an error.
-test("a refused TTS switch ends only its own request's wait, and a cancelled ON says nothing", async () => {
+// A refusal of a switch (#1326), whatever its status, ends the wait of the request it answers: a
+// refused ON ends the ON's wait and a refused OFF the OFF's, never a newer one the other way. A
+// status outside 404, 423 and 500 counts too, such as a relayed request refused with 403. The
+// statuses, each with a code the core gives with it.
+const REFUSED = [[404, "tts_output_missing"], [423, "tts_engine_not_ready"], [500, "tts_state_changed"],
+    [400, "tts_source_not_selected"], [403, "vr_panel_request_refused"], [409, "tts_state_changed"]] as const;
+// A core that refuses the request the test names, with a status and a code, and takes the others.
+const refusingCore = () => {
+    const refusal = { endpoint: "", status: 0, code: "" };
+    const answer = async (endpoint: string): Promise<FeatureAnswer> =>
+        endpoint === refusal.endpoint ? { status: refusal.status, result: { error_code: refusal.code } } : true;
+    return { refusal, answer };
+};
+
+// An OFF while a bundled server was starting cancels that ON, which is not an error.
+test("a refused TTS switch ends only its own request's wait, whatever its status, and a cancelled ON says nothing", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { render } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice);
+    const core = refusingCore();
+    const { render } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice, core.answer);
     render().updateStatus({ observation_id: "1", tts_generation: 1, tts_enabled: false });
     await render().send("/run/enable_tts");
-    render().updateTtsError("tts_enable_cancelled", "/run/enable_tts", 409);
+    render().updateTtsError("tts_enable_cancelled", "/run/enable_tts");
     assert.deepEqual([render().ttsError, render().ttsPending?.intent], [null, true]);
-    // The answer for an OFF does not end the ON's wait, nor does the notice that an answer is late.
-    render().updateTtsError("tts_state_changed", "/run/disable_tts", 500);
+    // The refusal of an OFF sent before does not end the ON's wait, nor does the notice that an
+    // answer is late.
+    render().updateTtsError("tts_state_changed", "/run/disable_tts");
     assert.deepEqual([render().ttsError, render().ttsPending?.intent], ["tts_state_changed", true]);
     render().updateTtsError("voice_request_unconfirmed");
     assert.equal(render().ttsPending?.intent, true);
-    for (const [code, status] of [["tts_output_missing", 404], ["tts_engine_not_ready", 423], ["tts_source_not_selected", 400]] as const) {
-        await render().send("/run/enable_tts");
-        render().updateTtsError(code, "/run/enable_tts", status);
-        assert.deepEqual([render().ttsError, render().ttsPending], [code, null], code);
-    }
-    // A refused OFF with another status keeps waiting for the status to say it.
-    await render().send("/run/disable_tts");
-    render().updateTtsError("tts_state_changed", "/run/disable_tts", 400);
-    assert.equal(render().ttsPending?.intent, false);
+    // A refused ON or OFF ends its own wait, and its reason stays: it does not turn into the notice
+    // that the answer is late.
+    for (const endpoint of ["/run/enable_tts", "/run/disable_tts"])
+        for (const [status, code] of REFUSED) {
+            Object.assign(core.refusal, { endpoint, status, code });
+            await render().send(endpoint);
+            assert.deepEqual([render().ttsError, render().ttsPending], [code, null], `${endpoint} ${status}`);
+            vi.advanceTimersByTime(5000);
+            assert.equal(render().ttsError, code, `${endpoint} ${status}`);
+        }
 });
 
-test("a refused direct voice switch ends only its own request's wait", async () => {
+test("a refused direct voice switch ends only its own request's wait, whatever its status", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { render } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice);
+    const core = refusingCore();
+    const { render } = await setup("./useVoice.ts", (module: VoiceModule) => module.useVoice, core.answer);
     await render().send("/run/start_direct_voice", { mode: "converted" });
-    render().updateDirectError("direct_voice_stop_required", "/run/stop_direct_voice", 423);
+    render().updateDirectError("direct_voice_stop_required", "/run/stop_direct_voice");
     assert.deepEqual([render().directError, render().directPending?.intent], ["direct_voice_stop_required", true]);
-    render().updateDirectError("direct_voice_stop_required", "/run/start_direct_voice", 423);
-    assert.deepEqual([render().directError, render().directPending], ["direct_voice_stop_required", null]);
-    await render().send("/run/start_direct_voice", { mode: "converted" });
-    render().updateDirectError("direct_voice_stop_required", "/run/start_direct_voice", 400);
-    assert.equal(render().directPending, null);
-    await render().send("/run/stop_direct_voice");
-    render().updateDirectError("direct_voice_stop_required", "/run/stop_direct_voice", 400);
-    assert.equal(render().directPending?.intent, false);
+    for (const [endpoint, data] of [["/run/start_direct_voice", { mode: "converted" }], ["/run/stop_direct_voice", undefined]] as const)
+        for (const [status] of REFUSED) {
+            Object.assign(core.refusal, { endpoint, status, code: "direct_voice_stop_required" });
+            await render().send(endpoint, data);
+            assert.deepEqual([render().directError, render().directPending], ["direct_voice_stop_required", null], `${endpoint} ${status}`);
+            vi.advanceTimersByTime(5000);
+            assert.equal(render().directError, "direct_voice_stop_required", `${endpoint} ${status}`);
+        }
 });
 
 // The Device page's microphone is direct voice's default input: followed until another input is

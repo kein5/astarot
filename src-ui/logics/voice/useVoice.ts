@@ -235,21 +235,18 @@ const updateDevices = (value: VoiceOutputDevices) => voice.set("devices", value)
 export const updateError = (value: string | null) => voice.set("error", value);
 const setSelectedSource = voice.setters.selectedSource;
 const setDirectDraftBlocked = voice.setters.directDraftBlocked;
-export const updateTtsError = (value: string | null, endpoint?: string, status?: number) => {
+// A refusal of a switch, whatever its status, ends the wait of a request in the same direction:
+// a refused ON ends the ON's wait and a refused OFF the OFF's, never a newer one the other way.
+// endpoint: the request the core refused. The notice that an answer is late names none and ends no wait.
+export const updateTtsError = (value: string | null, endpoint?: string) => {
     // OFF while a bundled server was starting cancels that ON; nothing to report.
     if (value === "tts_enable_cancelled") return;
     voice.set("ttsError", value);
-    if (endpoint !== undefined && status !== undefined && [404, 423, 500].includes(status))
-        voice.set("ttsPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
-    if (value && endpoint === "/run/enable_tts" && voice.get("ttsPending")?.intent)
-        voice.set("ttsPending", null);
+    if (endpoint !== undefined) voice.set("ttsPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
 };
-export const updateDirectError = (value: string | null, endpoint?: string, status?: number) => {
+export const updateDirectError = (value: string | null, endpoint?: string) => {
     voice.set("directError", value);
-    if (endpoint !== undefined && status !== undefined && [404, 423, 500].includes(status))
-        voice.set("directPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
-    if (value && endpoint === "/run/start_direct_voice" && voice.get("directPending")?.intent)
-        voice.set("directPending", null);
+    if (endpoint !== undefined) voice.set("directPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
 };
 // The Device page Mic choice (backend `preferred`) is the default input. Follow it
 // until another input is picked here; never retarget an input that is running.
@@ -307,10 +304,10 @@ const saysOwnRefusal = (endpoint: string) => TTS_COMMANDS.includes(endpoint) || 
 // where the user is.
 const refused = ({ endpoint, status, code }: Refusal) => {
     if (TTS_COMMANDS.includes(endpoint)) {
-        updateTtsError(code || "voice_request_failed", endpoint, status);
+        updateTtsError(code || "voice_request_failed", endpoint);
         void send(STATUS);
     } else if (endpoint.includes("direct_voice")) {
-        updateDirectError(code || "source_bridge_request_failed", endpoint, status);
+        updateDirectError(code || "source_bridge_request_failed", endpoint);
         if ([404, 423, 500].includes(status) && endpoint !== DIRECT_STATE) void send(DIRECT_STATE);
     } else {
         const value = code || "voice_request_failed";
