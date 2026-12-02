@@ -3,6 +3,7 @@ name = "astarot-transcription"
 version = "0.0.0"
 description = "Speech recognition of ASTAROT: the recorder and its phrases, the cloud engines, and realtime recognition on speech.cpp (codename Loray)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

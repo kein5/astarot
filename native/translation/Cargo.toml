@@ -3,6 +3,7 @@ name = "astarot-translation"
 version = "0.0.0"
 description = "Online translation providers and the kana and romaji readings of ASTAROT (codename Hael)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

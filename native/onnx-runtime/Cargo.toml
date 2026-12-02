@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "The one ONNX Runtime library and environment of a ASTAROT process, shared by chat reading, local translation and the RVC worker"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]

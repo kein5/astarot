@@ -4,6 +4,7 @@ name = "astarot"
 version = "0.7.0"
 description = "ASTAROT: speech, voice conversion and translated chat"
 edition = "2024"
+license.workspace = true
 # Never published: cargo-deny (deny.toml) treats it as this repository's own code.
 publish = false
 

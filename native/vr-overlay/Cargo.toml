@@ -3,6 +3,7 @@ name = "astarot-vr-overlay"
 version = "0.0.0"
 description = "The SteamVR overlays of ASTAROT: the subtitle logs, the VR panel and its launcher (codename Nuberus)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

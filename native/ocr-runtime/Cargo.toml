@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Chat-bubble OCR and VRChat frame capture for ASTAROT (codename Humots)"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]

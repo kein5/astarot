@@ -3,6 +3,7 @@ name = "astarot-openvr-client"
 version = "0.0.0"
 description = "The one OpenVR connection of a ASTAROT process, shared by the VR overlay and the OCR capture"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

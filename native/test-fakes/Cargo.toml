@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "Stand-ins the tests of more than one crate share: outputs and a microphone in memory, downloads served from memory, small archives, and the stand-in workers' programs"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]

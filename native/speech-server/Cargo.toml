@@ -3,6 +3,7 @@ name = "astarot-speech-server"
 version = "0.0.0"
 description = "Owns the bundled speech.cpp server processes of ASTAROT: start, stop, restart and liveness (codename Sargatanas)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [dependencies]
