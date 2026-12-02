@@ -130,7 +130,7 @@ The check passes when normal operation causes no CSP violations, no styles are m
 
 ## Version management
 
-The version is kept in `package.json`, and the following command syncs it to `src-tauri/tauri.conf.json` and `pyproject.toml`. When the version in `pyproject.toml` changes, this command also runs `uv lock` to update `uv.lock`. The version appears in the list of setting keys (`docs/spec/reference/config-keys.md`), so run `tools/spec_catalog.py --write` last as well. The normal build commands also run the sync.
+The version is kept in `package.json`, and the following command syncs it to `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `Cargo.lock` (the `astarot` entry), `package-lock.json` and `pyproject.toml`. When the version in `pyproject.toml` changes, this command also runs `uv lock` to update `uv.lock`. The version also appears in the list of setting keys (`docs/spec/reference/config-keys.md`), which the same command regenerates with `tools/spec_catalog.py --write`. The normal build commands also run the sync.
 
 ```sh
 npm run update-version
@@ -298,7 +298,7 @@ window.addEventListener("securitypolicyviolation", event => {
 
 ## バージョン管理
 
-バージョンは`package.json`で管理し、次のコマンドで`src-tauri/tauri.conf.json`と`pyproject.toml`へ同期します。`pyproject.toml`の版が変わったときは、このコマンドが`uv lock`も実行して`uv.lock`を更新します。設定キーの一覧（`docs/spec/reference/config-keys.md`）に版が載るので、最後に`tools/spec_catalog.py --write`も実行します。通常のビルドコマンドでも同期処理を実行します。
+バージョンは`package.json`で管理し、次のコマンドで`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`Cargo.lock`（`astarot`の項）、`package-lock.json`、`pyproject.toml`へ同期します。`pyproject.toml`の版が変わったときは、このコマンドが`uv lock`も実行して`uv.lock`を更新します。設定キーの一覧（`docs/spec/reference/config-keys.md`）にも版が載り、同じコマンドが`tools/spec_catalog.py --write`で作り直します。通常のビルドコマンドでも同期処理を実行します。
 
 ```sh
 npm run update-version
