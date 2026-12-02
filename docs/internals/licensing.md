@@ -359,7 +359,7 @@ Open-source software that the core could use for local translation was compared 
 
 | Candidate | Engine license | Model license | Handling |
 |---|---|---|---|
-| `native/translate-onnx` (`ort`, ONNX Runtime, `tokenizers`) | ASTAROT's code (MIT). `ort` is MIT OR Apache-2.0, ONNX Runtime is MIT, `tokenizers` is Apache-2.0 | M2M100 is MIT, NLLB-200 is CC-BY-NC-4.0 (not made the default) | **Adopted** (2026-11-16). Added to the app. Models were published on 2026-11-19 and 2026-11-21 ("Published models (2026-11-19, #687)" and "Publication of NLLB-200 distilled 1.3B (2026-11-21)" below). Users check the licenses of models they place themselves |
+| `native/translate-onnx` (`ort`, ONNX Runtime, `tokenizers`) | ASTAROT's code (MIT). `ort` is MIT OR Apache-2.0, ONNX Runtime is MIT, `tokenizers` is Apache-2.0 | M2M100 is MIT, NLLB-200 is CC-BY-NC-4.0 (not made the default) | **Adopted** (2026-11-16). Added to the app. Models were published on 2026-11-19, 2026-11-21 and {{M2M100_1_2B_PUBLISHED_ON}} ("Published models (2026-11-19, #687)", "Publication of NLLB-200 distilled 1.3B (2026-11-21)" and "Publication of M2M100 1.2B (2026-12-02)" below). Users check the licenses of models they place themselves |
 | `ct2rs` 0.11.2 (bundles CTranslate2 4.8.5 and builds it statically) | `ct2rs`, `ct2rs-sys` and CTranslate2 are MIT. The bundled cpu_features and ruy are Apache-2.0, and spdlog is MIT. oneDNN (`onednn-src`) is Apache-2.0, and SentencePiece (`sentencepiece-sys`) is Apache-2.0 | The existing CTranslate2 weights (same as the list above) | Candidate. If it is added, the license texts of the libraries built from C++ source would have to be collected outside the list from `tools/rust_licenses.py` |
 | The `mkl` feature of `ct2rs` (Intel oneMKL) | Intel's EULA (redistributable, but not open source) | Same as above | Not measured. If it is added, write the EULA conditions into the ledger |
 | `candle-transformers` 0.11.1 | MIT OR Apache-2.0 | No implementation of M2M100 or NLLB. Opus-MT is CC-BY-4.0, MADLAD-400 is Apache-2.0 | Dropped from the candidates because it needs the models to be obtained again and a quality check |
@@ -374,7 +374,7 @@ This work added neither models nor dependencies to the release packages. `NOTICE
 
 | Model | Repository and version | License | Commercial use | Runs on the current `native/translate-onnx` | Handling |
 |---|---|---|---|---|---|
-| M2M100 418M, 1.2B | `facebook/m2m100_418M`@`55c2e61b`, `facebook/m2m100_1.2B`@`7b361841` | MIT | Allowed | Yes | Adopted. The default is 418M. The int8 of 418M was published on 2026-11-19 |
+| M2M100 418M, 1.2B | `facebook/m2m100_418M`@`55c2e61b`, `facebook/m2m100_1.2B`@`7b361841` | MIT | Allowed | Yes | Adopted. The default is 418M. The int8 of 418M was published on 2026-11-19, and the int8 of 1.2B on {{M2M100_1_2B_PUBLISHED_ON}} |
 | NLLB-200 distilled 600M, 1.3B, 3.3B | `facebook/nllb-200-distilled-600M`@`f8d333a0`, `-1.3B`@`7be3e246`, `facebook/nllb-200-3.3B`@`1a07f7d1` | CC-BY-NC-4.0 | Not allowed | Yes | Adopted. Not made the default; when a user chooses it, the non-commercial license is shown and consent is obtained. The int8 of distilled 600M was published on 2026-11-19 (decision 78), and the int8 of 1.3B on 2026-11-21. 3.3B is not published (decided on 2026-11-20) |
 | MADLAD-400 3B MT, 7B MT | `google/madlad400-3b-mt`@`fa184c67`, `google/madlad400-7b-mt`@`1ff63ce7` | Apache-2.0 | Allowed | No (T5 architecture) | Candidate. Support for the T5 architecture and SentencePiece unigram would have to be added. 3B has about 2.9 billion parameters |
 | SMaLL-100 | `alirezamsh/small100`@`8ab680e2` | MIT | Allowed | Partly (the target-language token is attached on the source side) | Candidate. About 330 million parameters |
@@ -439,6 +439,22 @@ After the check, the model was exported with `export.py`, published with the mod
 | Catalog id | Published at, with version | Original model | License | Size (all files) | Handling |
 |---|---|---|---|---|---|
 | `nllb-200-distilled-1-3b-onnx-int8` | `kein5/nllb-200-distilled-1.3B-onnx-int8`@`12e90eb5cf137f1312d3b57037f6d904c43102f7` | `facebook/nllb-200-distilled-1.3B`@`7be3e246` | CC-BY-NC-4.0 (non-commercial) | 1,401,617,741 bytes | Not the default. A non-commercial confirmation is required before download. A note on the download screen (`translation_nllb_1_3b`) shows the size and the memory used during translation (about 2.6 GiB) |
+
+#### Publication of M2M100 1.2B (2026-12-02)
+
+On 2026-12-02, it was decided to publish the int8 of M2M100 1.2B (decision 4 of #565). The material for the decision is the measurement of 2026-11-21 recorded in #565 (the full WMT20 sets from English to Japanese and from Japanese to English, speed and memory). Before publishing, the license was checked from the same three angles as the other models.
+
+- The `license` field of the model card of the original model `facebook/m2m100_1.2B`@`7b36184180524c1a1bbfa37f120a608046250b98` was `mit`. This is the value the Hugging Face API returned on 2026-12-02. There is no access restriction (`gated: false`), and downloading needs no login and no agreement to terms of use. The card has no section on intended use and sets no other conditions.
+- Free of charge: MIT is a royalty-free license, so the model can be used free of charge.
+- Restrictions: none. Commercial use is allowed, so, as for 418M, no non-commercial confirmation is asked for. The model is not made the default; the default stays 418M.
+- Distribution: MIT asks that the copyright notice and the permission notice go with every copy. The repository of the original model has no license file. The model was first released in fairseq, whose `LICENSE` is the MIT text with "Copyright (c) Facebook, Inc. and its affiliates." (last changed in commit `e75cff5f`, 2019-07-30). As for 418M, this text is put in the published repository as `LICENSE`; it is the same file, byte for byte, as the `LICENSE` of `kein5/m2m100_418M-onnx-int8`. The model card from `publish.py stage` names the original model and its version, the authors (Meta AI (FAIR)), the license and the changes. Apart from the values of each model (the versions, the largest difference and the files), it came out with the same text as the 418M card.
+- From the above, it was judged that nothing stands in the way of publication.
+
+The measurement of 2026-11-21 used an export of 2026-11-15, in which `Reshape` had `allowzero=1`. The published files were exported again with the current `export.py`. How they were checked is in the section on exporting M2M100 1.2B again (2026-12-02) in `tools/translation_onnx/README.md`. After the check, the model was published with the model card from `publish.py stage` and added to the catalog.
+
+| Catalog id | Published at, with version | Original model | License | Size (all files) | Handling |
+|---|---|---|---|---|---|
+| `m2m100-1-2b-onnx-int8` | `kein5/m2m100_1.2B-onnx-int8`@`{{M2M100_1_2B_REVISION}}` | `facebook/m2m100_1.2B`@`7b361841` | MIT (`LICENSE` includes fairseq's MIT text) | 1,264,390,816 bytes | Not the default. A note on the download screen (`translation_m2m100_1_2b`) shows the memory used during translation (about 2.2 GiB) |
 
 ### TranslateGemma (2026-11-18, #412)
 
@@ -1168,7 +1184,7 @@ CTranslate2翻訳はM2M100とその文章分割ファイルがMIT、NLLBとそ�
 
 | 候補 | エンジンのライセンス | モデルのライセンス | 扱い |
 |---|---|---|---|
-| `native/translate-onnx`（`ort`、ONNX Runtime、`tokenizers`） | ASTAROTのコード（MIT）。`ort`はMIT OR Apache-2.0、ONNX RuntimeはMIT、`tokenizers`はApache-2.0 | M2M100はMIT、NLLB-200はCC-BY-NC-4.0（既定にしない） | **採用**（2026-11-16）。アプリに入れた。モデルは2026-11-19と2026-11-21に公開した（下の「公開したモデル（2026-11-19、#687）」と「NLLB-200 distilled 1.3Bの公開（2026-11-21）」）。利用者が自分で置くモデルのライセンスは利用者が確かめる |
+| `native/translate-onnx`（`ort`、ONNX Runtime、`tokenizers`） | ASTAROTのコード（MIT）。`ort`はMIT OR Apache-2.0、ONNX RuntimeはMIT、`tokenizers`はApache-2.0 | M2M100はMIT、NLLB-200はCC-BY-NC-4.0（既定にしない） | **採用**（2026-11-16）。アプリに入れた。モデルは2026-11-19、2026-11-21、{{M2M100_1_2B_PUBLISHED_ON}}に公開した（下の「公開したモデル（2026-11-19、#687）」、「NLLB-200 distilled 1.3Bの公開（2026-11-21）」、「M2M100 1.2Bの公開（2026-12-02）」）。利用者が自分で置くモデルのライセンスは利用者が確かめる |
 | `ct2rs` 0.11.2（CTranslate2 4.8.5を同梱して静的にビルド） | `ct2rs`・`ct2rs-sys`・CTranslate2はMIT。同梱のcpu_features・ruyはApache-2.0、spdlogはMIT。oneDNN（`onednn-src`）はApache-2.0、SentencePiece（`sentencepiece-sys`）はApache-2.0 | 既存のCTranslate2の重み（上の一覧と同じ） | 候補。入れるときは、C++のソースから作るライブラリのライセンス文を`tools/rust_licenses.py`の一覧の外で収める必要がある |
 | `ct2rs`の機能`mkl`（Intel oneMKL） | IntelのEULA（再配布できるがOSSではない） | 同上 | 計っていない。入れるならEULAの条件を台帳に書く |
 | `candle-transformers` 0.11.1 | MIT OR Apache-2.0 | M2M100とNLLBの実装がない。Opus-MTはCC-BY-4.0、MADLAD-400はApache-2.0 | モデルの取り直しと品質の確認が要るので候補から外した |
@@ -1183,7 +1199,7 @@ NLLBを差し替えるかの検討（#288の未決事項）のために、ロー
 
 | モデル | リポジトリと版 | ライセンス | 商用の利用 | 今の`native/translate-onnx`で動くか | 扱い |
 |---|---|---|---|---|---|
-| M2M100 418M、1.2B | `facebook/m2m100_418M`@`55c2e61b`、`facebook/m2m100_1.2B`@`7b361841` | MIT | できる | 動く | 採用済み。既定は418M。418Mのint8を2026-11-19に公開した |
+| M2M100 418M、1.2B | `facebook/m2m100_418M`@`55c2e61b`、`facebook/m2m100_1.2B`@`7b361841` | MIT | できる | 動く | 採用済み。既定は418M。418Mのint8を2026-11-19に、1.2Bのint8を{{M2M100_1_2B_PUBLISHED_ON}}に公開した |
 | NLLB-200 distilled 600M、1.3B、3.3B | `facebook/nllb-200-distilled-600M`@`f8d333a0`、`-1.3B`@`7be3e246`、`facebook/nllb-200-3.3B`@`1a07f7d1` | CC-BY-NC-4.0 | できない | 動く | 採用済み。既定にせず、選ぶときに非商用のライセンスを示して同意を得る。distilled 600Mのint8を2026-11-19に（判断78）、1.3Bのint8を2026-11-21に公開した。3.3Bは公開しない（2026-11-20に決まった） |
 | MADLAD-400 3B MT、7B MT | `google/madlad400-3b-mt`@`fa184c67`、`google/madlad400-7b-mt`@`1ff63ce7` | Apache-2.0 | できる | 動かない（T5の形） | 候補。T5の形とSentencePieceのunigramを足す必要がある。3Bは約29億のパラメータ |
 | SMaLL-100 | `alirezamsh/small100`@`8ab680e2` | MIT | できる | 一部だけ（訳先の言語のトークンを原文の側に付ける） | 候補。約3.3億のパラメータ |
@@ -1248,6 +1264,22 @@ NLLBのCC-BY-NC-4.0について確かめたこと:
 | カタログのid | 公開先と版 | 元のモデル | ライセンス | 大きさ（全ファイル） | 扱い |
 |---|---|---|---|---|---|
 | `nllb-200-distilled-1-3b-onnx-int8` | `kein5/nllb-200-distilled-1.3B-onnx-int8`@`12e90eb5cf137f1312d3b57037f6d904c43102f7` | `facebook/nllb-200-distilled-1.3B`@`7be3e246` | CC-BY-NC-4.0（非商用） | 1,401,617,741 bytes | 既定にしない。取得の前に非商用の確認を求める。取得の画面の注記（`translation_nllb_1_3b`）で、容量と翻訳の間のメモリー（約2.6 GiB）を示す |
+
+#### M2M100 1.2Bの公開（2026-12-02）
+
+2026-12-02に、M2M100 1.2Bのint8を公開すると決まった（#565の決まったこと4）。判断の材料は、#565に記録した2026-11-21の計測（WMT20の英日と日英の全文、速さ、メモリ）である。公開の前に、ほかのモデルと同じ3つの観点でライセンスを確かめた。
+
+- 元のモデル`facebook/m2m100_1.2B`@`7b36184180524c1a1bbfa37f120a608046250b98`のモデルカードの`license`の欄は`mit`だった。Hugging FaceのAPIが2026-12-02に返した値である。アクセス制限はなく（`gated: false`）、取得にログインや利用規約への同意は要らない。カードには用途についての節がなく、ほかの条件も定めていない。
+- 無料で使えるか：MITは使用料のかからないライセンスで、無料で使える。
+- 制限：ない。商用でも使えるので、418Mと同じく非商用の確認は求めない。既定にはせず、既定は418Mのままにする。
+- 配り方：MITは、写しのすべてに著作権表示と許諾の表示を添えることを求める。元のモデルのリポジトリにはライセンスのファイルがない。このモデルが最初に公開されたfairseqの`LICENSE`は、「Copyright (c) Facebook, Inc. and its affiliates.」のMITの文である（最後の変更はコミット`e75cff5f`、2019-07-30）。418Mと同じく、この文を公開するリポジトリに`LICENSE`として置く。`kein5/m2m100_418M-onnx-int8`の`LICENSE`とバイト単位で同じファイルである。`publish.py stage`のモデルカードが、元のモデルと版、作者（Meta AI (FAIR)）、ライセンス、変えたことを書く。カードは、モデルごとの値（版、最大の差、ファイル）を除いて418Mのものと同じ文面になった。
+- 以上から、公開を止める問題はないと判断した。
+
+2026-11-21の計測に使ったのは2026-11-15の書き出しで、`Reshape`が`allowzero=1`のままだった。公開したファイルは今の`export.py`で書き出し直した。確かめ方は`tools/translation_onnx/README.md`の「M2M100 1.2B の書き出し直し（2026-12-02）」にある。確かめたあと、`publish.py stage`のモデルカードを添えて公開し、カタログに載せた。
+
+| カタログのid | 公開先と版 | 元のモデル | ライセンス | 大きさ（全ファイル） | 扱い |
+|---|---|---|---|---|---|
+| `m2m100-1-2b-onnx-int8` | `kein5/m2m100_1.2B-onnx-int8`@`{{M2M100_1_2B_REVISION}}` | `facebook/m2m100_1.2B`@`7b361841` | MIT（`LICENSE`にfairseqのMITの文を添えた） | 1,264,390,816 bytes | 既定にしない。取得の画面の注記（`translation_m2m100_1_2b`）で、翻訳の間のメモリ（約2.2 GiB）を示す |
 
 ### TranslateGemma（2026-11-18、#412）
 
