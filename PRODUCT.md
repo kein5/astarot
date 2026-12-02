@@ -9,7 +9,7 @@ web
 A desktop communication application built with Tauri, React 19 and a Rust backend (up to 0.4.x the backend was a bundled Python program). It combines chat translation, transcription, text-to-speech and optional voice conversion for VRChat. The interface is a desktop WebView, not a marketing website.
 
 ## Users and operating context
-The user tests on Linux and Steam Frame, communicates in Japanese, and uses the application alongside VRChat. Fast access to text input, TTS/RVC enable state, audio routes and a reliable stop/mute action matters during a conversation. Windows builds carry the same voice features through a user-installed virtual cable, and can fetch the RVC runtime after consent (Seed-VC is no longer offered from 0.5.0); physical use with VRChat on Windows remains a separate validation target.
+The maintainer tests on Linux and Steam Frame. Users communicate in Japanese and use the application alongside VRChat. Fast access to text input, TTS/RVC enable state, audio routes and a reliable stop/mute action matters during a conversation. Windows builds carry the same voice features through a user-installed virtual cable, and can fetch the RVC runtime after consent (Seed-VC is no longer offered from 0.5.0); physical use with VRChat on Windows remains a separate validation target.
 
 ## Capabilities and constraints
 Preserve existing backend contracts, settings, translations, OSC routes, hotkeys, Quick Chat, VR panels, model-download consent, and independent TTS/RVC controls. A visual redesign must not enable a microphone, download models, send messages, or change audio routes on its own. Model guidance is advisory; performance results are hardware- and workload-specific.
@@ -34,7 +34,7 @@ web
 Tauri、React 19、Rustのバックエンドで作った、デスクトップで会話に使うアプリです（0.4.xまでは、同梱したPythonのプログラムがバックエンドでした）。VRChat向けに、チャットの翻訳、音声認識、テキスト読み上げ、任意で使う声質変換をまとめています。画面はデスクトップのWebViewで、宣伝用のWebサイトではありません。
 
 ## 利用者と使う状況
-利用者はLinuxとSteam Frameで試し、日本語で会話し、VRChatと一緒にこのアプリを使います。会話の最中は、文字の入力、TTSとRVCのオンとオフの状態、音声の経路、確実に動く停止とミュートの操作に、すぐ手が届くことが大切です。Windowsのビルドは、利用者が入れた仮想ケーブルを通して同じ音声の機能を持ち、同意を得たあとでRVCの実行環境を取得できます（Seed-VCは0.5.0から提供していません）。WindowsでVRChatと一緒に実機で使うことは、別の検証の対象のままです。
+保守担当者はLinuxとSteam Frameで試します。利用者は日本語で会話し、VRChatと一緒にこのアプリを使います。会話の最中は、文字の入力、TTSとRVCのオンとオフの状態、音声の経路、確実に動く停止とミュートの操作に、すぐ手が届くことが大切です。Windowsのビルドは、利用者が入れた仮想ケーブルを通して同じ音声の機能を持ち、同意を得たあとでRVCの実行環境を取得できます（Seed-VCは0.5.0から提供していません）。WindowsでVRChatと一緒に実機で使うことは、別の検証の対象のままです。
 
 ## 機能と制約
 既存のバックエンドの契約、設定、翻訳、OSCの経路、ホットキー、Quick Chat、VR UI、モデルの取得の同意、TTSとRVCの独立した操作を保ちます。見た目の作り直しが、それだけでマイクをオンにしたり、モデルを取得したり、メッセージを送ったり、音声の経路を変えたりしてはいけません。モデルの案内は目安です。性能の結果は、ハードウェアと処理の内容によって変わります。
