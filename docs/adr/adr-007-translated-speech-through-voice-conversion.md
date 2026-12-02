@@ -22,7 +22,7 @@ Related: [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-m
 
 ## What was asked
 
-On 2026-11-14 the user asked: "We should make TTS and RVC work with translation in between too."
+On 2026-11-14 the maintainer asked: "We should make TTS and RVC work with translation in between too."
 
 - **TTS**: already possible. For typed text, setting "Chat voice" to "Translated text" speaks the translation. For what is said into the microphone, setting "Realtime microphone speech" to "Speak the confirmed translation" speaks the confirmed translation of the realtime captions.
 - **RVC and Seed-VC**: not possible. Only microphone audio goes into the conversion; TTS audio flows to the output without going through the conversion.
@@ -87,7 +87,7 @@ Related: [ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-
 
 ## 求められていること
 
-利用者は2026-11-14に「TTSとRVCも翻訳を挟めるようにしよう」と依頼した。
+保守担当者は2026-11-14に「TTSとRVCも翻訳を挟めるようにしよう」と依頼した。
 
 - **TTS**: すでにできる。入力した文は「読み上げ」を「翻訳文」にすると訳文を読む。マイクの発言は「Realtimeマイクの発声」を「確定した翻訳を読み上げる」にすると、リアルタイム字幕の確定した訳文を読む。
 - **RVCとSeed-VC**: できない。変換に入るのはマイクの音声だけで、読み上げの音声は変換を通らずに出力へ流れる。

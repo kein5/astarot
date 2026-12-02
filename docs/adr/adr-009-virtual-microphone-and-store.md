@@ -18,7 +18,7 @@ Status: Accepted (2026-11-15). The setup support in the app (4.2) was implemente
 Date: 2026-11-15
 Related: [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-008](adr-008-external-speech-engines.md), [Platform constraints](../internals/platform-constraints.md), Issue #321
 
-In a comment on Issue #321 on 2026-11-15, the user decided on approach A+B. This ADR records that approach and the reasons for it.
+In a comment on Issue #321 on 2026-11-15, the maintainer decided on approach A+B. This ADR records that approach and the reasons for it.
 
 ## 1. Background
 
@@ -119,7 +119,7 @@ Status: 採用（2026-11-15）。アプリ側の導入支援（4.2）は 0.4.0 �
 Date: 2026-11-15
 Related: [ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-008](adr-008-external-speech-engines.md)、[プラットフォームの制約](../internals/platform-constraints.md)、Issue #321
 
-Issue #321 への 2026-11-15 のコメントで、利用者が方針 A+B を決めた。この ADR はその方針と理由を記録する。
+Issue #321 への 2026-11-15 のコメントで、保守担当者が方針 A+B を決めた。この ADR はその方針と理由を記録する。
 
 ## 1. 背景
 
