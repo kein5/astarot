@@ -507,7 +507,7 @@ node tools/writing_gate/check.mjs --file <file>        # check text outside the 
   - Errors: the form of an exemption (an entry of `exceptions.yml` without a path or a reason, a `writing-exempt` marker without a reason, a `writing-exempt-start` without its `writing-exempt-end`) and a new finding of the release notes' line breaks (`release-notes-breaks`). A broken exemption breaks the record of what the check leaves out, and a broken line can break the shape of the notes where they are pasted.
   - Warnings: a new finding of every other rule (orthography, terms and style, the release notes' commas included), and a count that went below the baseline. Fix what they point to in the text you write and in the documents you touch.
 - The violations that existed when the check started are recorded in `tools/writing_gate/baseline.json` as counts per file, rule and word. A finding within those counts is not shown. When a count goes down, the check warns until the baseline is rewritten with `--update-baseline`. Rewrite it in the pull request that fixed the violations, or in a rewrite at a fixed interval that collects them (decision of 2026-12-02). `--update-baseline` puts every finding of that moment into the baseline, new warnings included, and lists the ones beyond the old baseline. Read that list and the diff of `baseline.json` before you commit it.
-- Existing violations are fixed area by area, one pull request per area (decision of 2026-11-23).
+- Existing violations are fixed when you touch the document. `--file <document>` lists all of them, the ones in the baseline included (add `--user` for user-facing text). The plan of 2026-11-23 to fix them area by area, one pull request per area, was withdrawn on 2026-12-02.
 - The rules that need a person's judgment are not checked: the role of the document, whether the conclusion comes first, the direction of the argument, whether revision changed the meaning, and the like. Check them with the final section of each guideline ("書いたあとの確認" in the Japanese one, "Checklist" in the English one), and write in the "Verification" section of the pull request description that you went through them and what came out (the pull-request skill).
 
 ## Checking bilingual documents
@@ -1146,7 +1146,7 @@ node tools/writing_gate/check.mjs --file <ファイル>     # PRの本文や報�
   - エラーにするのは、例外の形の誤り（`exceptions.yml` の項目に path か reason がない、`writing-exempt` の目印に理由がない、`writing-exempt-start` に `writing-exempt-end` がない）と、リリースノートの改行の新しい違反（`release-notes-breaks`）です。例外の形の誤りは検査から外すものの記録を崩し、改行の違反はノートを貼り付けた先での形を崩すおそれがあるためです。
   - 警告にするのは、ほかの決まり（表記、用語、文体。リリースノートの読点も含む）の新しい違反と、基準より減った件数です。指摘されたものは自分で書いた文章と触った文書の中で直します。
 - 検査を始めたときにあった違反は `tools/writing_gate/baseline.json` に、ファイルと決まりと語ごとの件数で記録してあります。その件数を超えない分は表示しません。件数が減ったときは、`--update-baseline` で基準を書き直すまで警告を出します。基準は違反を直したPRの中で書き直すか、決まった間隔でまとめて書き直します（2026-12-02 の決定）。`--update-baseline` はその時点のすべての指摘を基準に入れるので、新しい警告も入ります。前の基準を超えて入れたものは一覧に出します。その一覧と `baseline.json` の差分を読んでからコミットします。
-- 既存の違反は、場所ごとに別のPRで直していきます（2026-11-23 の決定）。
+- 既存の違反は文書を触ったついでに直します。基準に入っているものも含めて一覧にするには、`--file <文書>` を使います（利用者向けの文書には `--user` を添えます）。場所ごとに別のPRで直すという 2026-11-23 の計画は、2026-12-02 に取り下げました。
 - 文書の立場、結論が先にあるか、論の向き、推敲で意味を変えていないかのように、人が判断する決まりは検査しません。ガイドラインの最後の確認の節（「書いたあとの確認」「Checklist」）で確かめ、PRの本文の「確認したこと」に、通したことと結果を書きます（pull-requestスキル）。
 
 ## 2か国語の文書の検査
