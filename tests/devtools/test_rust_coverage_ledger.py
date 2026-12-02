@@ -109,7 +109,7 @@ class LedgerFormTests(Tree):
         self.assertEqual(messages, [
             "entry 2: unknown field `extra`",
             "entry 2: `reason` must be a non-empty string",
-            "entry 2: `file` must be a path inside the crate's folder",
+            "entry 2: `file` must be a relative path inside the crate's folder",
             'entry 2: `lines` must be line numbers and ranges such as "84" or "205-206, 230-252", ascending and apart',
             "entry 2: `kind` must be one of unreachable, guard, model, wrapper, not-found",
             "entry 2: `fingerprint` must be 12 lowercase hex digits",
@@ -132,6 +132,27 @@ class LedgerFormTests(Tree):
         self.write(entry_text(lines="25-27", fingerprint=self.fingerprint([(25, 27)])),
                    entry_text(lines="27", kind="guard", fingerprint=self.fingerprint([(27, 27)])))
         self.assertEqual(self.problems(), [(12, "entry 2: line 27 of src/lib.rs is in entry 1 too")])
+
+    def test_two_spellings_of_one_file_are_one_file(self):
+        self.write(entry_text(lines="26", kind="not-found", fingerprint=self.fingerprint([(26, 26)])),
+                   entry_text(file="./src/lib.rs", lines="26", kind="guard", fingerprint=self.fingerprint([(26, 26)])))
+        self.assertEqual(self.problems(), [(12, "entry 2: line 26 of ./src/lib.rs is in entry 1 too")])
+
+    def test_a_path_out_of_the_repository_is_wrong_and_not_read(self):
+        outside = self.root.parent / f"{self.root.name}-outside.rs"
+        outside.write_text("fn free() {}\n" * 30, encoding="utf-8")
+        self.addCleanup(outside.unlink)
+        self.write(entry_text(crate="..", file=outside.name), entry_text(file=str(outside)))
+        self.assertEqual([message for _, message in self.problems()], [
+            "entry 1: `crate` must be a relative path inside the repository",
+            "entry 1: `fingerprint` is missing",
+            "entry 2: `file` must be a relative path inside the crate's folder",
+            "entry 2: `fingerprint` is missing",
+        ])
+
+    def test_a_line_break_in_a_field_is_wrong(self):
+        self.write(entry_text(fingerprint=self.fingerprint([(26, 26)]), reason="Two\\n::error::lines"))
+        self.assertEqual(self.problems(), [(3, "entry 1: `reason` must not contain control characters such as line breaks")])
 
 
 class LedgerStaleTests(Tree):
@@ -185,6 +206,16 @@ class LedgerStaleTests(Tree):
                            entry_text(crate="native/elsewhere", fingerprint="0" * 12))
         self.assertEqual(found, [(1, "native/demo/src/gone.rs is missing or unreadable"),
                                  (2, "native/elsewhere is not a crate tools/rust_coverage.py measures (tools/dev.py's NATIVE_CRATES)")])
+
+    def test_a_file_linked_from_outside_the_crate_is_not_read(self):
+        outside = self.root / "elsewhere.rs"
+        outside.write_text(SOURCE, encoding="utf-8")
+        try:
+            (self.source.parent / "linked.rs").symlink_to(outside)
+        except OSError:
+            self.skipTest("this system cannot make a symbolic link")
+        found = self.stale(entry_text(file="src/linked.rs", fingerprint=self.fingerprint([(26, 26)])))
+        self.assertEqual(found, [(1, "native/demo/src/linked.rs is outside the crate's folder once links are followed, so it is not read")])
 
     def test_indentation_does_not_change_the_fingerprint(self):
         before = self.fingerprint([(25, 27)])

@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -307,7 +308,10 @@ def annotate(level: str, path: Path, line: int, message: str) -> None:
     """A problem of the ledger, and on GitHub Actions the same as a workflow command, which shows
     it on the run and on the pull request."""
     where = ledger.relative(path)
-    print(f"{where}:{line}: {level}: {message}" if line else f"{where}: {level}: {message}")
+    # A control character (a line break) would start a line of its own, where GitHub reads workflow
+    # commands; the plain line shows it escaped.
+    plain = re.sub(r"[\x00-\x1f\x7f]", lambda char: f"\\x{ord(char[0]):02x}", message)
+    print(f"{where}:{line}: {level}: {plain}" if line else f"{where}: {level}: {plain}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::{level} file={where}{f',line={line}' if line else ''}::{escaped}")

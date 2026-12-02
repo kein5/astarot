@@ -287,6 +287,12 @@ class RustCoverageLedgerCommandTests(unittest.TestCase):
         self.assertRegex(output, r"(?m)^::warning file=.*ledger\.toml,line=10::entry 1 ")
         self.assertIn("1 of 1 entries do not match the sources (warnings)", output)
 
+    def test_the_plain_line_shows_a_line_break_escaped(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.dict(os.environ, self.environment, clear=True):
+            subject.annotate("warning", self.ledger, 3, "one\n::error::two")
+        self.assertEqual(output.getvalue().splitlines(), [f"{self.ledger}:3: warning: one\\x0a::error::two"])
+
     def test_the_measurement_goes_on_without_a_ledger(self):
         out = Path(self.ledger.parent) / "raw.json"
         with patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))) as measure:

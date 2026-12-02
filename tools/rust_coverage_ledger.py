@@ -35,6 +35,7 @@ NOT_FOUND = "not-found"
 ENTRY_KINDS = (*LEFT_OUT, NOT_FOUND)
 FIELDS = ("crate", "file", "function", "lines", "fingerprint", "kind", "reason")
 FINGERPRINT = re.compile(r"[0-9a-f]{12}")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 LINES = re.compile(r"\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*")
 
 
@@ -65,6 +66,11 @@ class Entry:
     @property
     def path(self) -> Path:
         return ROOT / self.crate / self.file
+
+    @property
+    def resolved(self) -> Path | None:
+        """The file, resolved, or None when it lies outside the crate's folder (through a link)."""
+        return contained(self.crate, self.file)
 
     def where(self) -> str:
         return f"entry {self.number} ({self.crate}/{self.file}, {', '.join(self.functions)}, lines {show_ranges(self.ranges)})"
@@ -99,6 +105,21 @@ def fingerprint(source_lines: list[str], ranges) -> str:
     feeds. Indentation does not change it; any other edit of the lines does."""
     text = "\n".join(source_lines[line - 1].strip() for first, last in ranges for line in range(first, last + 1))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def relative_inside(text: str) -> bool:
+    path = Path(text)
+    return not path.is_absolute() and not path.drive and ".." not in path.parts
+
+
+def contained(crate: str, file: str) -> Path | None:
+    """ROOT/crate/file resolved, if the crate's folder is inside the repository and the file inside
+    the crate's folder once links are followed; otherwise None. Nothing outside is read."""
+    folder = (ROOT / crate).resolve()
+    path = (ROOT / crate / file).resolve()
+    if not folder.is_relative_to(ROOT.resolve()) or not path.is_relative_to(folder):
+        return None
+    return path
 
 
 def source_lines(path: Path) -> list[str] | None:
@@ -144,12 +165,17 @@ def read_entry(number: int, line: int, table: dict) -> tuple[Entry | None, list[
     values = {}
     for key in FIELDS:
         value = table.get(key)
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and CONTROL.search(value):
+            # A line break would start a line of its own in CI's log, where GitHub reads workflow commands.
+            wrong.append(f"`{key}` must not contain control characters such as line breaks")
+        elif isinstance(value, str) and value.strip():
             values[key] = value.strip()
         elif key != "fingerprint" or key in table:
             wrong.append(f"`{key}` must be a non-empty string")
-    if "file" in values and (Path(values["file"]).is_absolute() or ".." in Path(values["file"]).parts):
-        wrong.append("`file` must be a path inside the crate's folder")
+    for key, where in (("crate", "the repository"), ("file", "the crate's folder")):
+        if key in values and not relative_inside(values[key]):
+            wrong.append(f"`{key}` must be a relative path inside {where}")
+            values.pop(key)
     ranges = parse_ranges(values["lines"]) if "lines" in values else None
     if "lines" in values and ranges is None:
         wrong.append('`lines` must be line numbers and ranges such as "84" or "205-206, 230-252", ascending and apart')
@@ -159,7 +185,8 @@ def read_entry(number: int, line: int, table: dict) -> tuple[Entry | None, list[
         wrong.append("`fingerprint` must be 12 lowercase hex digits")
     elif "fingerprint" not in table:
         # A new entry: give the fingerprint of the lines as they are now to copy in.
-        lines = source_lines(ROOT / values["crate"] / values["file"]) if {"crate", "file"} <= values.keys() else None
+        path = contained(values["crate"], values["file"]) if {"crate", "file"} <= values.keys() else None
+        lines = source_lines(path) if path else None
         now = f': for lines {show_ranges(ranges)} as they are now, write fingerprint = "{fingerprint(lines, ranges)}"' \
             if lines and ranges and ranges[-1][1] <= len(lines) else ""
         wrong.append(f"`fingerprint` is missing{now}")
@@ -171,11 +198,12 @@ def read_entry(number: int, line: int, table: dict) -> tuple[Entry | None, list[
 
 
 def overlaps(entries: list[Entry]) -> list[tuple[int, str]]:
-    seen: dict[tuple[str, str, int], int] = {}
+    # By the resolved file: "src/lib.rs" and "./src/lib.rs" are one file, and the figures merge them.
+    seen: dict[tuple[Path, int], int] = {}
     problems = []
     for entry in entries:
         for line in entry.lines:
-            earlier = seen.setdefault((entry.crate, entry.file, line), entry.number)
+            earlier = seen.setdefault((entry.path.resolve(), line), entry.number)
             if earlier != entry.number:
                 problems.append((entry.line, f"entry {entry.number}: line {line} of {entry.file} is in entry {earlier} too"))
                 break
@@ -335,10 +363,14 @@ def stale(entries: list[Entry], crates) -> list[Stale]:
         if entry.crate not in crates:
             found.append(Stale(entry, f"{entry.crate} is not a crate tools/rust_coverage.py measures (tools/dev.py's NATIVE_CRATES)"))
             continue
-        if entry.path not in cache:
-            lines = source_lines(entry.path)
-            cache[entry.path] = (lines, functions("\n".join(lines)) if lines is not None else {})
-        lines, spans = cache[entry.path]
+        path = entry.resolved
+        if path is None:
+            found.append(Stale(entry, f"{entry.crate}/{entry.file} is outside the crate's folder once links are followed, so it is not read"))
+            continue
+        if path not in cache:
+            lines = source_lines(path)
+            cache[path] = (lines, functions("\n".join(lines)) if lines is not None else {})
+        lines, spans = cache[path]
         if lines is None:
             found.append(Stale(entry, f"{entry.crate}/{entry.file} is missing or unreadable"))
             continue
