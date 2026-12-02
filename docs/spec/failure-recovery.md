@@ -38,7 +38,7 @@ Up to 0.5, before the local speech recognition migration (of a saved file whose 
 
 ## Downloading and applying models
 
-Catalog models keep the following, without changing the consent, the pinned versions, or how size and SHA-256 are checked (`native/ops/src/downloads/`, [Model downloads](../voice-stack/model-downloads.md)).
+Catalog models keep the following, without changing the consent, the pinned versions, or how size and SHA-256 are checked (`native/ops/src/downloads/`, [Model downloads](../internals/model-downloads.md)).
 
 | Operation | On success | On failure | Tests that check it (`native/ops/src/downloads/manager_tests.rs`) |
 |---|---|---|---|
@@ -131,7 +131,7 @@ For every way of installing, when the download or the signature check fails, no 
 
 ## モデルの取得と適用
 
-カタログのモデルは、同意と固定の版、大きさと SHA-256 の確かめ方を変えずに、次を守る（`native/ops/src/downloads/`、[モデルの取得](../voice-stack/model-downloads.md)）。
+カタログのモデルは、同意と固定の版、大きさと SHA-256 の確かめ方を変えずに、次を守る（`native/ops/src/downloads/`、[モデルの取得](../internals/model-downloads.md)）。
 
 | 操作 | 成功したとき | 失敗したとき | 確かめている試験（`native/ops/src/downloads/manager_tests.rs`） |
 |---|---|---|---|

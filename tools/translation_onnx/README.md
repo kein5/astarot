@@ -71,8 +71,8 @@ python tools/translation_onnx/publish.py catalog <フォルダ> --repo <持ち�
 - `stage` は、各ファイルを `manifest.json` と照らし合わせてから写し、モデルカード（`README.md`）を書きます。カードには、元のモデルとその版、ライセンス（変えたものも同じライセンス）、変えたこと、作り方、各ファイルの SHA-256 が入ります。CC-BY-NC-4.0 のモデルには非商用であることも書きます。MIT のモデルはライセンスの文を写しに付ける必要があるので、`--license-file` が要ります。
 - `upload` は、`HF_TOKEN` の書き込みのトークンでリポジトリを作り、公開用のフォルダを 1 つのコミットで上げて、そのコミットを表示します。
 - `catalog` は、そのコミットのファイルの大きさと SHA-256 を Hugging Face から読み（小さなファイルは取得して計算します）、`manifest.json` と食い違えば止めます。`--write` で `native/ops/data/translation_models.json` に項目を書きます。そのあと `CATALOG_VERSION` を上げます（`native/ops/data/README.md`）。確認の画面にそのモデルだけの文面を出すときは `--notice` に名前を渡します（`catalog.rs` の `TRANSLATION_NOTICES` にある名前。文面は `locales/` の `model_downloads.notice_<名前>`）。
-- 2026-11-19 に `kein5/m2m100_418M-onnx-int8` と `kein5/nllb-200-distilled-600M-onnx-int8` を公開しました（`docs/voice-stack/licensing.md` の「公開したモデル（2026-11-19、#687）」）。
-- 2026-11-21 に `kein5/nllb-200-distilled-1.3B-onnx-int8` を公開しました（`docs/voice-stack/licensing.md` の「NLLB-200 distilled 1.3Bの公開（2026-11-21）」）。
+- 2026-11-19 に `kein5/m2m100_418M-onnx-int8` と `kein5/nllb-200-distilled-600M-onnx-int8` を公開しました（`docs/internals/licensing.md` の「公開したモデル（2026-11-19、#687）」）。
+- 2026-11-21 に `kein5/nllb-200-distilled-1.3B-onnx-int8` を公開しました（`docs/internals/licensing.md` の「NLLB-200 distilled 1.3Bの公開（2026-11-21）」）。
 
 ## 旧バックエンドの CTranslate2 と比べる
 
@@ -195,7 +195,7 @@ ONNX 版のモデルの取得量を減らす方法を3つ比べました。受�
 
 ## 英語と日本語の確認（2026-11-20）
 
-NLLB の 3 つの大きさを、英→日と日→英で比べた記録です。3.3B の英語へ訳す方向（`docs/voice-stack/core-integration.md` の判断 77）を確かめ、1.3B も同じ方法で測りました。結果のファイルは `results/english-japanese/` にあります。ファイルには点数と件数と時間だけを書き、文章は書いていません。
+NLLB の 3 つの大きさを、英→日と日→英で比べた記録です。3.3B の英語へ訳す方向（`docs/internals/core-integration.md` の判断 77）を確かめ、1.3B も同じ方法で測りました。結果のファイルは `results/english-japanese/` にあります。ファイルには点数と件数と時間だけを書き、文章は書いていません。
 
 - 比べたもの：ONNX 版（int8）は `astarot-translate` で、CTranslate2 版（int8）は `compare.py` と同じ手順で訳しました。どちらも CPU の 4 スレッドです。
 - ONNX 版の 600M は公開したもの（`kein5/nllb-200-distilled-600M-onnx-int8`）です。1.3B と 3.3B は、2026-11-15 に書き出したフォルダです。

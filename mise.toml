@@ -185,7 +185,7 @@ description = "Windows app build (npm run build: cleans first)"
 run = "npm run build"
 
 [tasks."build:linux"]
-description = "Linux candidate build (tools/build_linux.py; see docs/voice-stack/linux-build-pipeline.md)"
+description = "Linux candidate build (tools/build_linux.py; see docs/internals/linux-build-pipeline.md)"
 run = "python tools/build_linux.py"
 
 [tasks."mutation:changed"]

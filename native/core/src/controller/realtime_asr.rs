@@ -44,7 +44,7 @@ const ASR_START_FAILURES: [&str; 5] = ["speech_server_out_of_memory", "speech_se
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
-/// `docs/voice-stack/core-integration.md`).
+/// `docs/internals/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RealtimeLimits {
     /// Each step of the model list request (`GET /v1/models`): connecting, writing and each

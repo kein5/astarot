@@ -316,7 +316,7 @@ Where a shadcn component and a rule in this file differ, such as the button look
 
 [OptiAxiom](https://github.com/optimizely-axiom/optiaxiom) stays the reference for what shadcn/ui, written in Tailwind, has no counterpart for: how the tokens are cut in vanilla-extract and how recipes and sprinkles are written.
 
-Code is copied in only after its license is checked and recorded (`docs/voice-stack/licensing.md`). shadcn/ui is under the MIT license, so the first component aligned with it records shadcn/ui there and in `NOTICE.md`. shadcn.io names no license for its free components.
+Code is copied in only after its license is checked and recorded (`docs/internals/licensing.md`). shadcn/ui is under the MIT license, so the first component aligned with it records shadcn/ui there and in `NOTICE.md`. shadcn.io names no license for its free components.
 
 ## The user guide (site/)
 
@@ -552,7 +552,7 @@ shadcn/uiが1つの部品を、元にするライブラリを変えて複数用�
 
 Tailwindで書かれたshadcn/uiに対応するものがない点は、引き続き[OptiAxiom](https://github.com/optimizely-axiom/optiaxiom)を参考にします。vanilla-extractでのトークンの分け方と、recipeとsprinklesの書き方です。
 
-コードはライセンスを確かめて記録してから写します（`docs/voice-stack/licensing.md`）。shadcn/uiはMITライセンスなので、shadcn/uiにそろえる最初の部品で、そこと`NOTICE.md`にshadcn/uiを記録します。shadcn.ioは無料の部品にライセンスを示していません。
+コードはライセンスを確かめて記録してから写します（`docs/internals/licensing.md`）。shadcn/uiはMITライセンスなので、shadcn/uiにそろえる最初の部品で、そこと`NOTICE.md`にshadcn/uiを記録します。shadcn.ioは無料の部品にライセンスを示していません。
 
 ## 利用者向けマニュアル（site/）
 

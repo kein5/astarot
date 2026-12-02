@@ -9,7 +9,7 @@ in). The app runs the backend core in its own process and links the host's libpi
 required; _internal holds no Python runtime. One package carries both speech.cpp builds: the
 Vulkan build loads libvulkan.so.1 from the system, not from _internal, and the CPU build needs no
 Vulkan at all, so the Vulkan loader is recommended, not required (decision 48 in
-docs/voice-stack/core-integration.md): without it the GPU choices are unavailable and "auto" runs
+docs/internals/core-integration.md): without it the GPU choices are unavailable and "auto" runs
 on the CPU build. The PipeWire tools are recommended: managed audio routing runs them, and so
 are the Mesa Vulkan drivers. The lowest glibc comes from the candidate's build-manifest.json.
 Settings and models stay in the user's XDG folders.

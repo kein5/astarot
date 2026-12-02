@@ -6,10 +6,10 @@ The source of truth for the requirements, decisions and acceptance criteria of i
 
 The related records are these.
 
-- The decisions needed in [core integration](../voice-stack/core-integration.md): the rest of local translation (1), how to ship ONNX Runtime (2), the VAD for speech recognition (13), the CUDA build (20), when to remove `src-python/` (27) and measuring local translation (34)
+- The decisions needed in [core integration](../internals/core-integration.md): the rest of local translation (1), how to ship ONNX Runtime (2), the VAD for speech recognition (13), the CUDA build (20), when to remove `src-python/` (27) and measuring local translation (34)
 - Execution providers and quantization formats for local translation: [`native/translate-onnx/README.md`](../../native/translate-onnx/README.md)
 - Conversion to ONNX and the comparison with CTranslate2: [`tools/translation_onnx/README.md`](../../tools/translation_onnx/README.md)
-- [Comparison of inference runtimes](inference-runtime-comparison.md), [platform verification record](../voice-stack/platform-verification.md)
+- [Comparison of inference runtimes](inference-runtime-comparison.md), [platform verification record](../internals/platform-verification.md)
 - [GPU for local translation and preparing publication](local-translation-gpu-2026-11-18.md) (the fix that made the translation graph run on DirectML, and the tools for publishing the models)
 
 ## Status of the acceptance criteria
@@ -133,7 +133,7 @@ The numeric thresholds are a proposal and have not been decided.
 
 ### How to record
 
-Write down the version, the commit, the OS and its version, the GPU model, the driver version, the connection (integrated, discrete, external), the amount of GPU memory and what else was running at the same time. Add the results to the [platform verification record](../voice-stack/platform-verification.md) first, then change the cells of the matrix. Do not write anything that identifies the owner of the PC. Do not present values from one PC as a general guarantee.
+Write down the version, the commit, the OS and its version, the GPU model, the driver version, the connection (integrated, discrete, external), the amount of GPU memory and what else was running at the same time. Add the results to the [platform verification record](../internals/platform-verification.md) first, then change the cells of the matrix. Do not write anything that identifies the owner of the PC. Do not present values from one PC as a general guarantee.
 
 ### AMD GPUs (reports from users, decision 6)
 
@@ -184,10 +184,10 @@ Issue #288「CPU/CUDA 2バリアント解消」の要件、決定、受け入れ
 
 関係する記録は次のとおりです。
 
-- [中核への統合](../voice-stack/core-integration.md)の「判断が要ること」。ローカル翻訳の残り（1）、ONNX Runtime の配り方（2）、音声認識の VAD（13）、CUDA 版（20）、`src-python/` を消す時期（27）、ローカル翻訳の計測（34）
+- [中核への統合](../internals/core-integration.md)の「判断が要ること」。ローカル翻訳の残り（1）、ONNX Runtime の配り方（2）、音声認識の VAD（13）、CUDA 版（20）、`src-python/` を消す時期（27）、ローカル翻訳の計測（34）
 - ローカル翻訳の実行プロバイダと量子化の形: [`native/translate-onnx/README.md`](../../native/translate-onnx/README.md)
 - ONNX への変換と CTranslate2 との比較: [`tools/translation_onnx/README.md`](../../tools/translation_onnx/README.md)
-- [推論の実行基盤の比較](inference-runtime-comparison.md)、[対応環境の検証の記録](../voice-stack/platform-verification.md)
+- [推論の実行基盤の比較](inference-runtime-comparison.md)、[対応環境の検証の記録](../internals/platform-verification.md)
 - [ローカル翻訳の GPU と公開の準備](local-translation-gpu-2026-11-18.md)（DirectML で翻訳のグラフが動くようにした直しと、モデルの公開の道具）
 
 ## 受け入れ条件の状態
@@ -311,7 +311,7 @@ CUDA 版の ZIP には、0.5.0 から標準版にないものが何もありま�
 
 ### 記録のしかた
 
-版、コミット、OS とその版、GPU の型番、ドライバーの版、接続（内蔵、単体、外付け）、GPU メモリーの量、同時に動いていたものを書きます。結果は[対応環境の検証の記録](../voice-stack/platform-verification.md)に足してから、マトリクスの欄を変えます。PC の持ち主が分かる情報は書きません。ある PC での値を一般の保証にはしません。
+版、コミット、OS とその版、GPU の型番、ドライバーの版、接続（内蔵、単体、外付け）、GPU メモリーの量、同時に動いていたものを書きます。結果は[対応環境の検証の記録](../internals/platform-verification.md)に足してから、マトリクスの欄を変えます。PC の持ち主が分かる情報は書きません。ある PC での値を一般の保証にはしません。
 
 ### AMD の GPU（利用者からの報告、判断 6）
 

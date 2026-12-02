@@ -191,8 +191,8 @@ class AreaTest(unittest.TestCase):
         self.assertEqual(self.label("docs", "describe the queue", "docs/adr/adr-020.md", "docs/spec/a.md",
                                     "docs/spec/b.md"), "spec")
         # The longest entry wins: a file before its folder.
-        self.assertEqual(self.label("docs", "describe the names", "docs/voice-stack/project-rename.md"), "rename")
-        self.assertEqual(self.label("docs", "describe the route", "docs/voice-stack/route.md"), "voice")
+        self.assertEqual(self.label("docs", "describe the names", "docs/internals/project-rename.md"), "rename")
+        self.assertEqual(self.label("docs", "describe the route", "docs/internals/route.md"), "voice")
 
     def test_which_files_count_depends_on_the_type(self):
         # A docs commit counts its documents, a test commit its tests, others what is neither.

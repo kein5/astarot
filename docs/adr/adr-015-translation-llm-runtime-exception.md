@@ -21,7 +21,7 @@ evidence:
 Status: Accepted (2026-11-19). Running decoder-only translation LLMs such as TranslateGemma on a runtime built for LLMs is an exception to ADR-012. This ADR does not decide which runtime to use (7).
 Date: 2026-11-19
 Decision owners: the repository maintainers
-Related: Issue #412, PR #643, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [Paths to using TranslateGemma for translation](../records/translategemma.md), [License register](../voice-stack/licensing.md), [Model downloads](../voice-stack/model-downloads.md), `native/translate-onnx`, `NOTICE.md`
+Related: Issue #412, PR #643, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [Paths to using TranslateGemma for translation](../records/translategemma.md), [License register](../internals/licensing.md), [Model downloads](../internals/model-downloads.md), `native/translate-onnx`, `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011), and its identifiers are still VRCT-VOX.
 
@@ -127,7 +127,7 @@ Before the product takes this in at stage 3, confirm the following. If they cann
 Status: 採用（2026-11-19）。TranslateGemma のような decoder-only の翻訳の LLM を、LLM 用の実行基盤で動かすことを ADR-012 の例外とする。どの実行基盤にするかはこの ADR では決めない（7）。
 Date: 2026-11-19
 Decision owners: リポジトリの保守担当者
-Related: Issue #412、PR #643、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[TranslateGemma を翻訳に使う道筋](../records/translategemma.md)、[ライセンス台帳](../voice-stack/licensing.md)、[モデルの取得](../voice-stack/model-downloads.md)、`native/translate-onnx`、`NOTICE.md`
+Related: Issue #412、PR #643、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[TranslateGemma を翻訳に使う道筋](../records/translategemma.md)、[ライセンス台帳](../internals/licensing.md)、[モデルの取得](../internals/model-downloads.md)、`native/translate-onnx`、`NOTICE.md`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）で、識別子は VRCT-VOX のままである。
 

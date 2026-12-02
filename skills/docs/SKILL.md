@@ -21,10 +21,10 @@ Decide from what you changed. One change often reaches several documents.
 | The look and operation of screens | `DESIGN.md`. If the user guide's screenshots go out of date, retake them (see 5) |
 | The product's purpose, the features it must keep, how users use it | `PRODUCT.md` |
 | The development environment, verification commands, check tools | `docs/development.md` |
-| Builds, CI, release candidates and the release steps | `docs/readme_build.md`, `docs/voice-stack/release-candidates.md` |
-| Dependencies, bundled components, models | `NOTICE.md`, `docs/voice-stack/licensing.md`. Models offered for download go in the catalog ("Important existing boundaries" in AGENTS.md) |
-| Names, identifiers, storage locations | `docs/voice-stack/project-rename.md` |
-| Supported environments and checks on real machines | `docs/voice-stack/platform-verification.md` and the user guide's table of supported environments (`site/*/guide/support.md`; section 7 of the release skill) |
+| Builds, CI, release candidates and the release steps | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
+| Dependencies, bundled components, models | `NOTICE.md`, `docs/internals/licensing.md`. Models offered for download go in the catalog ("Important existing boundaries" in AGENTS.md) |
+| Names, identifiers, storage locations | `docs/internals/project-rename.md` |
+| Supported environments and checks on real machines | `docs/internals/platform-verification.md` and the user guide's table of supported environments (`site/*/guide/support.md`; section 7 of the release skill) |
 | Design choices | `docs/adr/` (the adr skill) |
 
 - Keep one document to one feature. Do not write the same thing in two places; connect them with links (the spec's "Update rules").
@@ -58,7 +58,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - Follow the [jp-writing skill](../jp-writing/SKILL.md) for Japanese and `docs/writing/english-guideline.md` for English. Documents for users (the user guide, UI text, release notes) also follow each guideline's rules for user-facing text.
 - Write facts after checking them against the code. Quote UI text as `locales` has it, and write a settings location in the form "Settings" → "page" → "item".
-- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/voice-stack/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
+- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
 - Do not rewrite the body of an old ADR. Show what changed in the front matter, in a note or in a later ADR (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.
@@ -90,7 +90,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 2. With `python tools/dev.py check --scope links`, check the links between Markdown files and the links to headings. The links between the user guide's pages are checked by `check_site_anchors.mjs` after the site build.
 3. When you changed only documents, the verification may be scaled to match (AGENTS.md). Write the verification you did not run in the pull request description, with the reason.
 4. Put moves of files and metadata-only changes in a separate pull request from changes to content.
-5. A pull request that includes a file in the code owners' list (`.github/CODEOWNERS`: `site/`, `README.md`, `CHANGELOG.md`, `docs/release-notes/`, `docs/voice-stack/release-candidates.md` and others) is merged by a maintainer (the pull-request skill).
+5. A pull request that includes a file in the code owners' list (`.github/CODEOWNERS`: `site/`, `README.md`, `CHANGELOG.md`, `docs/release-notes/`, `docs/internals/release-candidates.md` and others) is merged by a maintainer (the pull-request skill).
 
 ---
 
@@ -110,10 +110,10 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 | 画面の見た目と操作 | `DESIGN.md`。マニュアルの写真が古くなるなら撮り直す（5を見る） |
 | 製品の目的、守る機能、利用者の使い方 | `PRODUCT.md` |
 | 開発の環境、検証のコマンド、検査の道具 | `docs/development.md` |
-| ビルド、CI、配布の候補とリリースの手順 | `docs/readme_build.md`、`docs/voice-stack/release-candidates.md` |
-| 依存、同梱物、モデル | `NOTICE.md`、`docs/voice-stack/licensing.md`。取得できるモデルはカタログ（AGENTS.mdの「既存の重要な境界」） |
-| 名前、識別子、保存先 | `docs/voice-stack/project-rename.md` |
-| 対応する環境と実機の確認 | `docs/voice-stack/platform-verification.md`と、マニュアルの対応環境の表（`site/*/guide/support.md`、releaseスキルの7） |
+| ビルド、CI、配布の候補とリリースの手順 | `docs/readme_build.md`、`docs/internals/release-candidates.md` |
+| 依存、同梱物、モデル | `NOTICE.md`、`docs/internals/licensing.md`。取得できるモデルはカタログ（AGENTS.mdの「既存の重要な境界」） |
+| 名前、識別子、保存先 | `docs/internals/project-rename.md` |
+| 対応する環境と実機の確認 | `docs/internals/platform-verification.md`と、マニュアルの対応環境の表（`site/*/guide/support.md`、releaseスキルの7） |
 | 設計の選択 | `docs/adr/`（adrスキル） |
 
 - 1つの文書には1つの機能のことを書き、同じことを2か所に書かず、リンクでつなぎます（機能仕様書の「Update rules」）。
@@ -147,7 +147,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - 日本語は[jp-writingスキル](../jp-writing/SKILL.md)、英語は`docs/writing/english-guideline.md`に従います。利用者向けの文書（マニュアル、画面の文言、リリースノート）は、それぞれの「利用者向け」の決まりにも従います。
 - 事実はコードと照らして書きます。画面の文言は`locales`のまま引き、設定の場所は「設定」→「ページ」→「項目」の形にします。
-- `docs/records/`には日付付きの検証の記録が、`docs/design/`には提案が残っています。`docs/voice-stack/`の文書にも、日付付きの節が多くあります。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
+- `docs/records/`には日付付きの検証の記録が、`docs/design/`には提案が残っています。`docs/internals/`の文書にも、日付付きの節が多くあります。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
 - 古いADRの本文は書き換えません。変わったことはfront matter、注記、後続のADRで示します（adrスキル）。
 - 消したファイルに、日付付きの記録からリンクしていたときは、消す前のコミットに固定したGitHubのリンクに置き換えます。
 - 公開する文書に、人の名前、担当、作業に使った環境を書きません。
@@ -179,4 +179,4 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 2. `python tools/dev.py check --scope links`で、Markdownのファイルどうしのリンクと見出しへのリンクを確かめます。マニュアルのページどうしのリンクは、サイトのビルドのあとの`check_site_anchors.mjs`が確かめます。
 3. 文書だけを直したときは、検証もそれに見合った範囲で構いません（AGENTS.md）。実行しなかった検証は、理由と一緒にPRの本文に書きます。
 4. ファイルの移動やメタデータだけの変更は、内容を変える変更と別のPRにします。
-5. コードオーナーの一覧（`.github/CODEOWNERS`）にあるファイル（`site/`、`README.md`、`CHANGELOG.md`、`docs/release-notes/`、`docs/voice-stack/release-candidates.md`など）を含むPRは、保守担当者がマージします（pull-requestスキル）。
+5. コードオーナーの一覧（`.github/CODEOWNERS`）にあるファイル（`site/`、`README.md`、`CHANGELOG.md`、`docs/release-notes/`、`docs/internals/release-candidates.md`など）を含むPRは、保守担当者がマージします（pull-requestスキル）。

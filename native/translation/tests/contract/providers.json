@@ -11,7 +11,7 @@
   "differences": {
     "local-openai-compatible": {
       "why": "An OpenAI-compatible endpoint on this PC or the LAN gets the wait of LM Studio and no retry (read 120 seconds, one try), since it is a server the user runs. Python gave it the cloud's 30 seconds and one retry.",
-      "decided": "docs/voice-stack/core-integration.md, 決まったこと, 翻訳のプロバイダ (1)"
+      "decided": "docs/internals/core-integration.md, 決まったこと, 翻訳のプロバイダ (1)"
     }
   },
   "supported_languages": {

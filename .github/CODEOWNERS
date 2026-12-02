@@ -38,7 +38,7 @@
 /cog.toml @kein5
 /docs/release-notes/ @kein5
 /docs/release-draft-template.md @kein5
-/docs/voice-stack/release-candidates.md @kein5
+/docs/internals/release-candidates.md @kein5
 /skills/release/ @kein5
 
 # What the packages hold: the bundle and update settings, the installer and the AppImage, the

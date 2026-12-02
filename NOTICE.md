@@ -20,7 +20,7 @@ their providers after the user's consent (see "RVC base models" below). Voice re
 bundled. Mia2026 is validation-only. The Seed-VC integration
 (`integrations/seed_vc/`, files marked GPL-3.0-only) was carried by builds up
 to 0.4.x and left the repository with the Python backend in 0.6.0. Engine dependencies
-and weights have their own licenses. See [voice licensing](docs/voice-stack/licensing.md) for component
+and weights have their own licenses. See [voice licensing](docs/internals/licensing.md) for component
 boundaries, original sources, and unresolved binary distribution obligations.
 Do not infer the complete stack's license from the main MIT license alone.
 
@@ -269,7 +269,7 @@ never the default and downloads only after the user has also ticked a separate
 acknowledgement that names its license and allows only non-commercial use; the
 backend refuses the download without it. Selecting an NLLB-200 model keeps its
 own license confirmation. The planned entries are recorded in
-`docs/voice-stack/licensing.md`.
+`docs/internals/licensing.md`.
 
 A decoder-only translation LLM such as TranslateGemma runs on llama.cpp's
 `llama-server` (ADR-015), which is not bundled either. The app offers its
@@ -331,7 +331,7 @@ BSD-3-Clause) and from mecab-unidic-NEologd (Toshinori Sato, Apache-2.0). When
 dictionary ships in `_internal/build/sudachi/` with the distribution's `LEGAL`
 and `LICENSE-2.0.txt`, which carry these notices. Builds include the full
 edition, which `tools/sudachi_dictionary.py` fetches from the official release
-at a pinned version, size and SHA-256 (`docs/voice-stack/core-integration.md`,
+at a pinned version, size and SHA-256 (`docs/internals/core-integration.md`,
 item 3; issue #924).
 
 ## RVC base models
@@ -356,7 +356,7 @@ release packages ship; its Rust dependencies are listed with the app's (see
 "Rust crates in VRCT-VOX builds" below). VOICEVOX's own files are not bundled.
 After the user agrees in Settings, the app fetches them from their GitHub
 releases at pinned versions and checks their sizes and SHA-256
-([model downloads](docs/voice-stack/model-downloads.md)):
+([model downloads](docs/internals/model-downloads.md)):
 
 | Component | Version | License or terms |
 |---|---|---|

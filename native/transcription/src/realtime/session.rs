@@ -116,7 +116,7 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 
 /// The code a failed open is told by (#1300). Windows holds a microphone's open until its
 /// permission question is answered, and refuses the microphone when the question was left
-/// unanswered or another of its questions is open (docs/voice-stack/local-setup-windows.md): the
+/// unanswered or another of its questions is open (docs/internals/local-setup-windows.md): the
 /// first ends in [`NEVER_STARTED`], the second in `asr_capture_stream_create_failed`, and the screen
 /// has words for both. Any other failure stays `realtime_capture_failed`.
 fn open_failure(code: &str) -> &'static str {
@@ -132,7 +132,7 @@ fn open_failure(code: &str) -> &'static str {
 pub struct Options {
     pub base_url: String,
     /// The recognition model, as the server listed it when the start was checked. The session
-    /// does not ask for the list again (decision 81 in `docs/voice-stack/core-integration.md`):
+    /// does not ask for the list again (decision 81 in `docs/internals/core-integration.md`):
     /// a model the server no longer has is refused when the session connects.
     pub model: speechcpp::Model,
     /// A code, or "auto".
@@ -155,7 +155,7 @@ pub struct Options {
 }
 
 /// How long a session waits for the server. The app keeps [`Limits::default`], Python's values;
-/// tests shorten them (decision 81 in `docs/voice-stack/core-integration.md`).
+/// tests shorten them (decision 81 in `docs/internals/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a

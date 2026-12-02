@@ -254,7 +254,7 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 
 | Use | Do not use | Note |
 |---|---|---|
-| ASTAROT | VRCT-VOX (as the app's name) | The repository name is `kein5/astarot`. For the executable name, the app ID and storage locations, use the forms in [Names and identifiers](../voice-stack/project-rename.md). |
+| ASTAROT | VRCT-VOX (as the app's name) | The repository name is `kein5/astarot`. For the executable name, the app ID and storage locations, use the forms in [Names and identifiers](../internals/project-rename.md). |
 | 利用者 ("user") | ユーザー (when it means a person) | Keep the word as it is when it is part of the name of an outside mechanism, as in 「ユーザー名」 ("user name") and 「ユーザーサービス」 ("user service"). |
 | テキスト読み上げ（TTS） ("Text to speech (TTS)") | 音声合成 ("speech synthesis") | The feature's name in the UI. From the second mention on, write 「読み上げ」 or 「TTS」. |
 | 音声認識（ASR） ("Speech recognition (ASR)") | | The feature's name in the UI. The UI also has 「文字起こし」 ("transcription"). Use 「音声認識」 in new text. |
@@ -628,7 +628,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 | 使う言葉 | 使わない言葉 | 補足 |
 |---|---|---|
-| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリ名は `kein5/astarot` です。実行ファイル名、アプリID、保存先は[名称と識別子](../voice-stack/project-rename.md)の表記を使います。 |
+| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリ名は `kein5/astarot` です。実行ファイル名、アプリID、保存先は[名称と識別子](../internals/project-rename.md)の表記を使います。 |
 | 利用者 | ユーザー（人を指すとき） | 「ユーザー名」「ユーザーサービス」のように外部の仕組みの名前に入っている語はそのまま書きます。 |
 | テキスト読み上げ（TTS） | 音声合成 | 画面の機能名です。2回目からは「読み上げ」か「TTS」と書きます。 |
 | 音声認識（ASR） | | 画面の機能名です。画面には「文字起こし」もあります。新しく書く文章では「音声認識」を使います。 |

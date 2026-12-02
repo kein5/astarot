@@ -17,7 +17,7 @@ astarot-net-transport = { path = "../net-transport" }
 httparse = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 # The morphological analyzer of the readings (feature `sudachi`; decision 3 in
-# docs/voice-stack/core-integration.md). sudachi.rs is not on crates.io; the tag v0.6.11 is pinned
+# docs/internals/core-integration.md). sudachi.rs is not on crates.io; the tag v0.6.11 is pinned
 # by its commit. The 0.6 line reads the SudachiDict releases SudachiPy 0.6 read (dictionary format
 # V0); 0.7 reads only V1.
 sudachi = { git = "https://github.com/WorksApplications/sudachi.rs", rev = "90fd6068c80c2fc3b63e0dbab0e341475bad4d8f", version = "=0.6.11", optional = true }

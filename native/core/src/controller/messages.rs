@@ -37,7 +37,7 @@ use crate::config::{Setting, keys};
 pub type ReadingsSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn Tokenizer> + Send + Sync>;
 
 /// The SudachiDict system dictionary inside the shipped files (decision 3 in
-/// `docs/voice-stack/core-integration.md`).
+/// `docs/internals/core-integration.md`).
 pub const READINGS_DICTIONARY: &str = "build/sudachi/system.dic";
 
 /// Sudachi with the dictionary shipped beside the app, opened on the first message that asks
@@ -499,7 +499,7 @@ impl Snapshot {
 /// What a message is admitted with: its settings and its place in the chatbox order
 /// (`MessageSnapshot.capture` and `chatbox_order.admit()`). A realtime final takes it when it
 /// arrives, before it waits for translation (decision 80 in
-/// `docs/voice-stack/core-integration.md`); other messages when the pipeline takes them.
+/// `docs/internals/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub snapshot: Snapshot,

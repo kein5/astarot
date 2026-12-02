@@ -9,7 +9,7 @@ Researched on 2026-11-16. All sources were viewed on that date. This research dr
 - Upstream VRCT has used Google, Bing and Papago web translation through two modules.
   - Until 2026-09: UlionTse's `translators` (GPL-3.0). Upstream pinned a fork called misyaguziya/translators (comments in `src-python/model.py` and `src-python/test/test_model_input_translate_parallel.py`).
   - From 2026-09-17: `translator_engines` by the upstream author (commit 5d455c31, "Replace translators (GPLv3) with translator_engines"). It was bundled as a compiled extension (`.pyd`).
-- The license of `translator_engines` ("VRCT Translator Engines License") allows reading the source, but allows use and distribution only as part of official VRCT. It explicitly forbids use in forks and derivatives, and what it covers includes "modification or derivative work". For this reason VRCT-VOX stopped bundling it in commit 7806cacc. On 2026-11-16 it was also removed from the list of translation engines (17 in `docs/voice-stack/core-integration.md`).
+- The license of `translator_engines` ("VRCT Translator Engines License") allows reading the source, but allows use and distribution only as part of official VRCT. It explicitly forbids use in forks and derivatives, and what it covers includes "modification or derivative work". For this reason VRCT-VOX stopped bundling it in commit 7806cacc. On 2026-11-16 it was also removed from the list of translation engines (17 in `docs/internals/core-integration.md`).
 - `translation_translator.py` imports it with `from translator_engines import translate_text` and sets `ENABLE_TRANSLATORS = False` if it is missing. The timeout for one request is 10 seconds. A comment says Bing takes up to 4 requests, counting the fetch of the authentication page and the retries.
 - A rebuild has two copyright conditions. Copying from the `translator_engines` code may count as a "derivative" under its license. Porting `translators` makes a GPL-3.0 derivative. A rebuild therefore has to be written without referring to either codebase, from public information and observed traffic (a clean room). This is about copyright only. The question of the services' terms remains separately ("Risks from the terms of service" below).
 - The core already has a similar case. Google speech recognition sends requests to an unofficial endpoint with Chromium's public key (14 in `core-integration.md`; after this research, it was decided to remove it). It is natural to decide on rebuilding web translation by the same policy as 14.
@@ -108,7 +108,7 @@ All viewed on 2026-11-16.
 
 In the repository
 - `src-python/models/translation/translation_translator.py` (lines 22 to 38)
-- `docs/voice-stack/core-integration.md` (14, 17, 32)
+- `docs/internals/core-integration.md` (14, 17, 32)
 - `NOTICE.md` (lines 24 to 28)
 - Commits 5d455c31 (translators to translator_engines) and 7806cacc (stopped bundling translator_engines; the deleted license text is at `git show 7806cacc^:src-python/translator_engines.LICENSE.txt`)
 
@@ -167,7 +167,7 @@ NAVER and Papago
 - 上流の VRCT は、Google・Bing・Papago のウェブ翻訳を 2 つのモジュールで使ってきました。
   - 2026-09 まで: UlionTse の `translators`（GPL-3.0）。上流は misyaguziya/translators というフォークを固定していました（`src-python/model.py` と `src-python/test/test_model_input_translate_parallel.py` のコメント）。
   - 2026-09-17 から: 上流の作者による `translator_engines`（コミット 5d455c31「Replace translators (GPLv3) with translator_engines」）。コンパイル済みの拡張（`.pyd`）として同梱されていました。
-- `translator_engines` のライセンス（「VRCT Translator Engines License」）は、ソースを読むことは許しますが、使うことと配ることは公式の VRCT の部品としてだけ許しています。フォークや派生物での利用ははっきり禁じています。対象には「modification or derivative work」も含みます。このため VRCT-VOX はコミット 7806cacc で同梱をやめました。2026-11-16 には翻訳エンジンの一覧からも外しました（`docs/voice-stack/core-integration.md` の 17）。
+- `translator_engines` のライセンス（「VRCT Translator Engines License」）は、ソースを読むことは許しますが、使うことと配ることは公式の VRCT の部品としてだけ許しています。フォークや派生物での利用ははっきり禁じています。対象には「modification or derivative work」も含みます。このため VRCT-VOX はコミット 7806cacc で同梱をやめました。2026-11-16 には翻訳エンジンの一覧からも外しました（`docs/internals/core-integration.md` の 17）。
 - `translation_translator.py` は `from translator_engines import translate_text` で読み込み、無ければ `ENABLE_TRANSLATORS = False` にします。1 回の要求のタイムアウトは 10 秒です。Bing は認証ページの取得と再試行で最大 4 回の要求になるとコメントにあります。
 - 作り直すときの著作権上の条件は 2 つあります。`translator_engines` のコードを見て写すと、そのライセンスの「派生物」にあたるおそれがあります。`translators` を移植すると GPL-3.0 の派生物になります。どちらのコードも参照せず、公開の情報と通信の観察から書く形（クリーンルーム）が前提になります。なお、これは著作権の話です。サービスの規約の問題は別に残ります（下の「規約面のリスク」）。
 - 中核にはすでに似た例があります。Google の音声認識は Chromium の公開キーで非公式の窓口に送っています（`core-integration.md` の 14。この調査の後、外すことに決まりました）。ウェブ翻訳を作り直すかどうかは、14 と同じ方針でそろえるのが自然です。
@@ -266,7 +266,7 @@ HTTP だけで動き、ブラウザは要りません。Rust なら `reqwest` �
 
 リポジトリ内
 - `src-python/models/translation/translation_translator.py`（22〜38 行）
-- `docs/voice-stack/core-integration.md`（14、17、32）
+- `docs/internals/core-integration.md`（14、17、32）
 - `NOTICE.md`（24〜28 行）
 - コミット 5d455c31（translators から translator_engines へ）、7806cacc（translator_engines の同梱をやめた。消したライセンス本文は `git show 7806cacc^:src-python/translator_engines.LICENSE.txt`）
 

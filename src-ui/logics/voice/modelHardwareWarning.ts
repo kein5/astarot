@@ -30,7 +30,7 @@ const GiB = 1024 ** 3;
 // reviewed 2026-11-20 from what was measured rather than the makers' minimums). The OS: Windows 11
 // used 5.3 GB on an 8 GB laptop just after start (25H2; 4.1 GB on 26H2). VRChat: in VR with a
 // browser open, whole PCs used 17.9-21.1 GB with 32 GB or more and were held to 12.6-14.3 GB with
-// 16 GB, so VRChat took about 8 GB or more. docs/voice-stack/model-downloads.md has the sources.
+// 16 GB, so VRChat took about 8 GB or more. docs/internals/model-downloads.md has the sources.
 export const RAM_RESERVE = { os: 5 * GiB, vrchat: 8 * GiB };
 const RESERVED_RAM = RAM_RESERVE.os + RAM_RESERVE.vrchat;
 // VRChat's share of the GPU's memory (decided 2026-11-20).

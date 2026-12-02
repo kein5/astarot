@@ -58,7 +58,7 @@ export const useLanguageList = () => {
     };
 };
 
-// What a user compares before choosing (the catalog row's `profile`, docs/voice-stack/model-downloads.md):
+// What a user compares before choosing (the catalog row's `profile`, docs/internals/model-downloads.md):
 // languages, download size, hardware and whom it is suggested for. Rows outside speech.cpp
 // (RVC, chat reading) have no profile and show their size and terms only.
 // guidance: the measured memory and where it was checked, as the hardware term's hint (#614): the

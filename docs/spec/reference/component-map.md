@@ -4,7 +4,7 @@
 
 [日本語版](#astarotの構成図日本語版)
 
-This page shows the components inside ASTAROT and the repositories kept outside it, by code name. The code names come from the naming record, [#689](https://github.com/kein5/astarot/issues/689). A code name is a secondary name: the UI, documents and public APIs use names that describe the function ([Internal code names](../../voice-stack/project-rename.md#internal-code-names)).
+This page shows the components inside ASTAROT and the repositories kept outside it, by code name. The code names come from the naming record, [#689](https://github.com/kein5/astarot/issues/689). A code name is a secondary name: the UI, documents and public APIs use names that describe the function ([Internal code names](../../internals/project-rename.md#internal-code-names)).
 
 ## Diagram
 
@@ -89,7 +89,7 @@ The names and roles on this page are edited only in `tools/component_map.toml`. 
 
 # ASTAROTの構成図（日本語版）
 
-ASTAROTの中のコンポーネントと、ASTAROTの外に置くリポジトリを、コードネームで示します。コードネームは命名の記録（[#689](https://github.com/kein5/astarot/issues/689)）によります。コードネームは補助の名前で、画面、文書、公開するAPIでは、機能を説明する名前を使います（[内部のコードネーム](../../voice-stack/project-rename.md#内部のコードネーム)）。
+ASTAROTの中のコンポーネントと、ASTAROTの外に置くリポジトリを、コードネームで示します。コードネームは命名の記録（[#689](https://github.com/kein5/astarot/issues/689)）によります。コードネームは補助の名前で、画面、文書、公開するAPIでは、機能を説明する名前を使います（[内部のコードネーム](../../internals/project-rename.md#内部のコードネーム)）。
 
 ## 図
 

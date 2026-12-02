@@ -10,7 +10,7 @@ The speaker diarization model Nemotron 3 Diarization (NVIDIA, Q8_0, 106 MB) is l
 
 - The bundled speech.cpp 0.10.0 supports this model. No executable or dependency is added.
 - Over a realtime connection, the server returns "who spoke when" for each finalized utterance. Speakers get the labels A, B and so on, up to 8 people.
-- The license is OpenMDW-1.1. Downloading it needs no login and no agreement to terms of use. The conditions are written in the [license register](../voice-stack/licensing.md#話者分離モデル2026-11-13).
+- The license is OpenMDW-1.1. Downloading it needs no login and no agreement to terms of use. The conditions are written in the [license register](../internals/licensing.md#話者分離モデル2026-11-13).
 
 ## Candidates and why they were not chosen
 
@@ -142,7 +142,7 @@ The scripts and audio used in the test are not in the repository.
 
 - 同梱しているspeech.cpp 0.10.0がこのモデルに対応しています。実行ファイルも依存も足しません。
 - サーバーはリアルタイムの接続で、確定した発話ごとに「誰がいつ話したか」を返します。話者はA、B…のラベルで、最大8人です。
-- ライセンスはOpenMDW-1.1です。取得にログインや利用規約への同意は要りません。条件は[ライセンス台帳](../voice-stack/licensing.md#話者分離モデル2026-11-13)に書きました。
+- ライセンスはOpenMDW-1.1です。取得にログインや利用規約への同意は要りません。条件は[ライセンス台帳](../internals/licensing.md#話者分離モデル2026-11-13)に書きました。
 
 ## 候補と見送った理由
 

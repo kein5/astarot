@@ -154,7 +154,7 @@ pub enum Support {
 }
 
 /// The variant × provider matrix. Kept in step with the table in
-/// `docs/voice-stack/core-integration.md` ("判断が要ること" 34).
+/// `docs/internals/core-integration.md` ("判断が要ること" 34).
 pub fn support(variant: Variant, provider: Provider) -> Support {
     use Provider::*;
     use Support::*;
@@ -168,7 +168,7 @@ pub fn support(variant: Variant, provider: Provider) -> Support {
         (DirectMl | Cuda | OpenVino | MiGraphX | WebGpu, Float32 | Float16) => Untested,
         // MatMulNBits has CUDA kernels.
         (Cuda, Int4) => Untested,
-        // Offered since 2026-11-19 (decision 75 in docs/voice-stack/core-integration.md): a tiny
+        // Offered since 2026-11-19 (decision 75 in docs/internals/core-integration.md): a tiny
         // model gave the CPU's ids on DirectML with both. ONNX Runtime runs any of their
         // operators DirectML lacks on the CPU, quietly; which ones and how fast is not measured.
         (DirectMl, Int8 | Int4) => Untested,

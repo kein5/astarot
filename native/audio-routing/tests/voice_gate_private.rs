@@ -1,5 +1,5 @@
 //! The real `astarot-voice-gate` on a private PipeWire graph (decision 89 in
-//! `docs/voice-stack/core-integration.md`): the C helper refuses, by itself, a node whose
+//! `docs/internals/core-integration.md`): the C helper refuses, by itself, a node whose
 //! identity is not the one it was given, and a resume whose direct branch is not as expected.
 //! `pipewire/gate.rs` tests the Rust side with a fake helper; this is the helper's own part, as
 //! `tests/voice/test_spoken_route_native.py` checked it in Python.

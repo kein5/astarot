@@ -26,7 +26,7 @@
 //! read only to give the recognition's character error rate. No recognised, translated or
 //! expected text and no audio is printed or written: only times, counts and error rates.
 //! `--bmf` also writes the summary's percentiles in Bencher Metric Format, the format CI sends to
-//! Bencher (`tests/bmf`, `docs/voice-stack/pipeline-latency-tracking.md`).
+//! Bencher (`tests/bmf`, `docs/internals/pipeline-latency-tracking.md`).
 //!
 //! Times are the monotonic clock's (`astarot_tts::clock::monotonic_ns`), the clock of the flow
 //! panel's trace. "End of speech" is when the block holding the clip's last voiced sample

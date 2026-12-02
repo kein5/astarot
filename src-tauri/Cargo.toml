@@ -39,7 +39,7 @@ font-kit = "=0.14.3"
 # `pipewire` lists and watches the audio devices through libpipewire-0.3 (its development
 # files and libclang are needed to build); it changes nothing on Windows. `onnx-translation`
 # is the local translation on ONNX Runtime, loaded at run time like chat reading's (nothing is
-# linked or fetched at build time; see docs/voice-stack/core-integration.md, decisions 1 and 2).
+# linked or fetched at build time; see docs/internals/core-integration.md, decisions 1 and 2).
 astarot-core = { path = "../native/core", features = ["pipewire", "onnx-translation"] }
 # The names the app goes by outside its code (ADR-014): folders, the app ID, environment variables.
 astarot-app-identity = { path = "../native/app-identity" }
