@@ -325,3 +325,22 @@ pub fn rotate_crop(img: &BgrImage, quad: &Quad) -> BgrImage {
         crop
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resize_rounds_each_side_to_32_and_reports_the_ratios_back() {
+        // 100×40 by 0.75 is 75×30, which rounds to 64×32.
+        let (resized, ratio_h, ratio_w) = resize_rounded(&BgrImage::filled(100, 40, 9), 0.75).unwrap();
+        assert_eq!((resized.width, resized.height), (64, 32));
+        assert_eq!((ratio_h, ratio_w), (40.0 / 32.0, 100.0 / 64.0));
+        assert!(resized.data.iter().all(|&v| v == 9));
+    }
+
+    #[test]
+    fn a_picture_that_rounds_to_no_rows_is_refused_as_rapidocr_refuses_it() {
+        assert!(matches!(resize_rounded(&BgrImage::filled(100, 10, 0), 1.0), Err(Error::Invalid(_))));
+    }
+}

@@ -793,6 +793,21 @@ VOICEVOX CORE runs in the app's own worker, `astarot-voicevox-worker` (`native/v
 | Handling | Not in the app's release packages: `voicevox_onnxruntime` and the VVMs are proprietary, and the SignPath Foundation's conditions do not allow proprietary components in a signed package. The distribution check refuses `.vvm` files and VOICEVOX CORE's libraries (`tools/distribution_policy.py`). The Microsoft Store version leaves out in-app VOICEVOX until its handling is decided |
 | Updates | When a version changes, check the size, the SHA-256 and the diff of `TERMS.txt` and of the characters' terms, then update the catalog, `NOTICE.md` and this register together (ADR-019, Decision, item 8). The characters' terms pages were read on 2026-11-29 |
 
+## Reference data for chat reading's tests (2026-12-02)
+
+The tests of `native/ocr-runtime` now keep part of their reference data in the repository, so that CI runs them as well. Test data is not in the release packages, so the release packages and NOTICE do not change.
+
+- `native/ocr-runtime/tests/data/cv/` holds 180 of the 2,962 cases that `reference/dump_cv_cases.py` of the `v0.5.2` tag recorded. Each case is a random picture, mask, point set or box made from a fixed seed, with what OpenCV 4.10.0.84 (Apache-2.0), pyclipper 1.4.0 (MIT, with Clipper 6.4.2 under the Boost Software License 1.0) and Shapely 2.1.2 (BSD-3-Clause) returned for it. The files hold inputs and results only: no screen capture, no text drawn with a font, no model output and no file of those projects.
+- The new tests of the detection and recognition steps (`tests/det.rs`, `tests/rec.rs`, `tests/cv.rs`, `tests/chatbox.rs`) write their small inputs in the code. They compare with what RapidOCR 3.9.2 (Apache-2.0), NumPy 1.26.4 (BSD-3-Clause), python-bidi 0.6.11 (LGPL-3.0-or-later), OpenCV, pyclipper and the chatbox detector of 0.5.2 returned for those inputs. Only the resulting numbers are in the tests.
+- The rest of the reference data stays out of the repository, as before: the pictures and reading results of the engine's conformance test, and the chatbox lab's captures, which may not be published (`native/ocr-runtime/README.md`).
+
+## Display order of right-to-left lines in chat reading (2026-12-02)
+
+`native/ocr-runtime/src/rec.rs` now puts right-to-left lines in the display order that RapidOCR 3.9.2 gave them through python-bidi 0.6.11's `bidi.algorithm`, with brackets mirrored. No dependency changes, so the release packages and the component list do not change.
+
+- The reordering applies the rules of the Unicode Bidirectional Algorithm (UAX #9) as they stood before Unicode 6.3, written from the specification. python-bidi (LGPL-3.0-or-later) served only to check the results on random lines; none of its code or files is in the repository.
+- The mirror images are the 362 mappings of `BidiMirroring.txt` of Unicode 6.0.0 (© Unicode, Inc., under the Unicode terms of use), which is the version python-bidi's table matches. The source file names that data file and its copyright holder. The bidirectional classes still come from `unicode-bidi` 0.3.18, which carries Unicode data tables of its own under MIT or Apache-2.0. `NOTICE.md` does not change.
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -1586,3 +1601,18 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 | 使わないもの | VOICEVOX ENGINEとVOICEVOXのエディター（LGPL v3か別のライセンス）。LGPLの義務は生じない。`voicevox_onnxruntime`のCUDA版とNVIDIAのライブラリ。`DirectML.dll`はOSのものを使い、取得しない |
 | 扱い | アプリの配布物には入らない。`voicevox_onnxruntime`とVVMは独自の部品で、SignPath Foundationの条件は、署名するパッケージに独自の部品を入れることを認めない。配布物の検査は`.vvm`とVOICEVOX COREのライブラリを止める（`tools/distribution_policy.py`）。Microsoft Store版は、扱いが決まるまでアプリ内のVOICEVOXを外す |
 | 更新 | 版が変わったら、大きさ、SHA-256、`TERMS.txt`と人物の規約の差分を確かめ、カタログ、`NOTICE.md`、この台帳を一緒に直す（ADR-019、Decision、項目8）。人物の規約のページは2026-11-29に読んだ |
+
+## チャットの読み取りの試験の参照データ（2026-12-02）
+
+`native/ocr-runtime`の試験が、参照データの一部をリポジトリに置くようになった。CIでも試験が流れるようにするためである。試験のデータは配布物に入らないので、配布物とNOTICEは変わらない。
+
+- `native/ocr-runtime/tests/data/cv/`には、`v0.5.2`のタグの`reference/dump_cv_cases.py`が記録した2,962件の場合のうち、180件を置いた。どの場合も、決まった種から作った乱数の画像、マスク、点の集まりか箱と、それに対してOpenCV 4.10.0.84（Apache-2.0）、pyclipper 1.4.0（MIT。中のClipper 6.4.2はBoost Software License 1.0）、Shapely 2.1.2（BSD-3-Clause）が返した結果からなる。ファイルにあるのは入力と結果だけで、画面の取り込み、フォントで描いた文字、モデルの出力、これらのプロジェクトのファイルはない。
+- 検出と認識の段の新しい試験（`tests/det.rs`、`tests/rec.rs`、`tests/cv.rs`、`tests/chatbox.rs`）は、小さな入力をコードに書く。その入力に対してRapidOCR 3.9.2（Apache-2.0）、NumPy 1.26.4（BSD-3-Clause）、python-bidi 0.6.11（LGPL-3.0-or-later）、OpenCV、pyclipper、0.5.2の吹き出しの検出器が返した値と比べる。試験に入るのは結果の数だけである。
+- ほかの参照データは、これまでどおりリポジトリに置かない。エンジンの適合試験の画像と読み取りの結果、公開できないチャットボックスの実験の取り込みである（`native/ocr-runtime/README.md`）。
+
+## チャットの読み取りの右から左の行の表示順（2026-12-02）
+
+`native/ocr-runtime/src/rec.rs`が、右から左の行を、RapidOCR 3.9.2がpython-bidi 0.6.11の`bidi.algorithm`を通して並べていた表示順にするようになった。括弧も鏡像に入れ替える。依存は変わらないので、配布物と部品の一覧は変わらない。
+
+- 並べ替えは、Unicodeの双方向のアルゴリズム（UAX #9）のUnicode 6.3より前の規則を、仕様から書いたもの。python-bidi（LGPL-3.0-or-later）は、乱数の行で結果を照らすためだけに使い、そのコードとファイルはリポジトリに入れていない。
+- 鏡像の表は、Unicode 6.0.0の`BidiMirroring.txt`の362件の対応（© Unicode, Inc.、Unicodeの利用条件）で、python-bidiの表と一致する版である。ソースのファイルに、そのデータのファイルと著作権者を書いた。文字の双方向の種類は引き続き`unicode-bidi` 0.3.18から取る。このクレートも、自身のUnicodeのデータの表をMITかApache-2.0で持つ。`NOTICE.md`は変わらない。
