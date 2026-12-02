@@ -14,6 +14,7 @@ import {
     levelOf,
     loadExceptions,
     problemsOf,
+    readOldBaseline,
     scanDocument,
     takenIn,
     verdict,
@@ -357,6 +358,26 @@ test("--file exits 0 with warnings and 1 with an error, and says which is which"
         assert.match(failed.out, /failed\.md:1:1: error: a writing-exempt marker needs a reason/);
         assert.match(failed.out, /^::error file=/m);
         assert.equal(run("clean.md", "本文です。\n").code, 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("a rewrite reads a missing or broken old baseline without stopping", () => {
+    const dir = mkdtempSync(join(tmpdir(), "writing-gate-"));
+    try {
+        assert.deepEqual(readOldBaseline(join(dir, "none.json")), { baseline: {} });
+        const good = join(dir, "good.json");
+        writeFileSync(good, '{ "docs/a.md": { "ja-terms|デフォルト": 1 } }');
+        assert.deepEqual(readOldBaseline(good), { baseline: { "docs/a.md": { "ja-terms|デフォルト": 1 } } });
+        const broken = join(dir, "broken.json");
+        writeFileSync(broken, '{ "docs/a.md": { "ja-terms|');
+        const read = readOldBaseline(broken);
+        assert.equal(read.baseline, null);
+        assert.match(read.problem, /^the old baseline cannot be read/);
+        const list = join(dir, "list.json");
+        writeFileSync(list, "[]");
+        assert.deepEqual(readOldBaseline(list), { baseline: null, problem: "the old baseline is not an object" });
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }

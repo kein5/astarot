@@ -187,6 +187,20 @@ export const inventory = (findings) => {
     return { byRule, byArea };
 };
 
+// The baseline a rewrite replaces, read only to list what the rewrite takes in. A missing file
+// is an empty baseline; a broken one (an interrupted write, a bad merge) must not stop the
+// rewrite that repairs it, so it gives a problem to show instead of an exception.
+export const readOldBaseline = (path) => {
+    if (!existsSync(path)) return { baseline: {} };
+    try {
+        const baseline = JSON.parse(readFileSync(path, "utf8"));
+        if (baseline && typeof baseline === "object" && !Array.isArray(baseline)) return { baseline };
+        return { baseline: null, problem: "the old baseline is not an object" };
+    } catch (error) {
+        return { baseline: null, problem: `the old baseline cannot be read (${error.message})` };
+    }
+};
+
 // The entries a rewrite of the baseline raises: { file, kind, text, count (how many more) }.
 export const takenIn = (findings, baseline) => {
     const raised = [];
@@ -228,17 +242,20 @@ const main = (argv) => {
         for (const [area, count] of sorted(byArea)) console.log(`  ${String(count).padStart(5)}  ${area}`);
         return 0;
     }
-    const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {};
     if (argv.includes("--update-baseline")) {
         // The rewrite takes in every finding, the warnings beyond the old baseline as well: list
         // those, so whoever rewrites it sees what goes in.
-        for (const entry of takenIn(findings, baseline))
-            console.log(`taken in: ${entry.file}: +${entry.count} × ${entry.kind} [${entry.text}]`);
+        const old = readOldBaseline(baselinePath);
+        if (old.problem) console.log(`writing gate: ${old.problem}; rewriting it without the list of what it takes in`);
+        else
+            for (const entry of takenIn(findings, old.baseline))
+                console.log(`taken in: ${entry.file}: +${entry.count} × ${entry.kind} [${entry.text}]`);
         writeFileSync(baselinePath, `${JSON.stringify(countFindings(findings), null, 2)}\n`);
         console.log(`writing gate: baseline rewritten with ${findings.length} findings in ${files.length} documents`);
         for (const item of errors) annotate({ ...item, level: "error" });
         return errors.length ? 1 : 0;
     }
+    const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, "utf8")) : {};
     return report(problemsOf({ errors, ...compareBaseline(findings, baseline) }), `${files.length} documents`);
 };
 
