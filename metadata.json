@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-02T08:29:21Z",
-  "commit": "bc8479b281283c1b163833f0f607f0bf29f4f681",
-  "workflow_run_id": 46833170515,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46833170515",
+  "updated_at": "2026-12-02T08:32:07Z",
+  "commit": "158fabc9475ea3750df5be32b1de1795812ebab6",
+  "workflow_run_id": 46836712504,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/46836712504",
   "ui": {
     "lines": {
-      "covered": 18173,
-      "total": 18292,
-      "pct": 99.34
+      "covered": 18228,
+      "total": 18347,
+      "pct": 99.35
     },
     "unit": {
       "passed": true,
       "files": 209,
-      "tests": 2061,
+      "tests": 2068,
       "failed": 0
     },
     "integration": {
       "passed": true,
       "files": 245,
-      "tests": 2018,
+      "tests": 2026,
       "failed": 0
     },
     "other": {
@@ -29,24 +29,24 @@
     }
   },
   "rust_coverage": {
-    "covered": 60163,
-    "count": 73054,
-    "pct": 82.35,
+    "covered": 60198,
+    "count": 73091,
+    "pct": 82.36,
     "measured_crates": 23
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "core-integration (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
-      "headless (windows-latest)": "success",
-      "integration (ubuntu-latest)": "success",
-      "crates (ubuntu-latest)": "success",
       "rust-coverage": "success",
-      "crates (windows-latest)": "success"
+      "integration (ubuntu-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "integration (windows-latest)": "success",
+      "headless (ubuntu-latest)": "success",
+      "crates (ubuntu-latest)": "success",
+      "crates (windows-latest)": "success",
+      "headless (windows-latest)": "success"
     },
     "src_tauri_passed": true,
     "reasons": []
