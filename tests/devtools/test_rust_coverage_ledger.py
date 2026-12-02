@@ -221,11 +221,11 @@ class LedgerStaleTests(Tree):
         self.assertEqual(self.stale(entry_text(function="Other::method", lines="10", fingerprint=self.fingerprint([(10, 10)]))),
                          [(1, "no function `Other::method` in src/lib.rs")])
 
-    def test_a_missing_file_and_a_crate_not_measured_are_stale(self):
+    def test_a_missing_file_and_a_crate_outside_the_workspace_are_stale(self):
         found = self.stale(entry_text(file="src/gone.rs", fingerprint="0" * 12),
                            entry_text(crate="native/elsewhere", fingerprint="0" * 12))
         self.assertEqual(found, [(1, "native/demo/src/gone.rs is missing or unreadable"),
-                                 (2, "native/elsewhere is not a crate tools/rust_coverage.py measures (tools/dev.py's NATIVE_CRATES)")])
+                                 (2, "native/elsewhere is not a crate of the workspace (tools/dev.py's CARGO_MEMBERS)")])
 
     def test_a_file_linked_from_outside_the_crate_is_not_read(self):
         outside = self.root / "elsewhere.rs"
