@@ -206,6 +206,8 @@ def checks_plan(args, root):
                     "tools/i18n_gate/check.mjs"]))
                 # The rules of docs/writing/ that a pattern can check, in every document git
                 # tracks; the findings already there are in tools/writing_gate/baseline.json.
+                # Only an error stops here (the form of an exemption, the release notes' line
+                # breaks); the other rules print warnings and pass (decision of 2026-12-02).
                 steps.append(Step("writing gate", ["node", "--disable-warning=ExperimentalWarning",
                     "tools/writing_gate/check.mjs"]))
             if scope == "ui":

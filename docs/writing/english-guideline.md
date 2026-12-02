@@ -49,7 +49,7 @@ When you find a conflict between this file and a document-specific rule, add the
 
 ### Existing documents
 
-Existing documents still hold text that breaks these rules. What a pattern can catch is recorded in the baseline of the writing gate (`tools/writing_gate/baseline.json`) and fixed area by area, one pull request per area (decision of 2026-11-23); after a fix, `--update-baseline` lowers the baseline. Apply the rules from the start to new text and to the parts you revise.
+Existing documents still hold text that breaks these rules. What a pattern can catch is recorded in the baseline of the writing gate (`tools/writing_gate/baseline.json`). Fix existing violations when you touch the document (decision of 2026-12-02, which withdrew the plan of 2026-11-23 to fix them area by area, one pull request per area). After a fix, `--update-baseline` lowers the baseline, in the same pull request or in a rewrite at a fixed interval ([the development guide](../development.md#checking-prose-docswriting)). Apply the rules from the start to new text and to the parts you revise.
 
 ## General rules
 
@@ -358,7 +358,7 @@ When you finish, revise with humanizer, then check these points. The writing gat
 
 ### 既存の文書への当てはめ方
 
-既存の文書にはこの決まりに合わない文章がまだ残っています。そのうち形で確かめられるものは文章の検査の基準（`tools/writing_gate/baseline.json`）に記録してあり、場所ごとに1つのPRで直していきます（2026-11-23の決定）。直したら`--update-baseline`で基準を下げます。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。
+既存の文書にはこの決まりに合わない文章がまだ残っています。そのうち形で確かめられるものは文章の検査の基準（`tools/writing_gate/baseline.json`）に記録してあります。こうした文章は文書を触ったついでに直します（2026-12-02の決定。場所ごとに1つのPRで直すという2026-11-23の計画は取り下げました）。直したら、そのPRの中で、または決まった間隔でまとめて、`--update-baseline`で基準を下げます（[開発の手順](../development.md#文章の検査docswriting)）。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。
 
 ## 共通の決まり
 

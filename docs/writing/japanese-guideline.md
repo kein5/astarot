@@ -46,7 +46,7 @@ When you find a conflict between this document and a document-specific rule, res
 
 ### Applying the rules to existing documents
 
-Existing documents still contain wording that does not follow these rules. What a pattern can catch is recorded in the baseline (`baseline.json`) of the writing gate (`tools/writing_gate/`), and it is fixed area by area, in a separate pull request for each area (decision of 2026-11-23). After a fix, `--update-baseline` lowers the baseline. Apply the rules from the start to new text and to the parts you revise. While you revise, you may also bring the orthography of the same paragraph into line.
+Existing documents still contain wording that does not follow these rules. What a pattern can catch is recorded in the baseline (`baseline.json`) of the writing gate (`tools/writing_gate/`). Fix existing violations when you touch the document (decision of 2026-12-02, which withdrew the plan of 2026-11-23 to fix them area by area, in a separate pull request for each area). After a fix, `--update-baseline` lowers the baseline, in the same pull request or in a rewrite at a fixed interval ([the development guide](../development.md#checking-prose-docswriting)). Apply the rules from the start to new text and to the parts you revise. While you revise, you may also bring the orthography of the same paragraph into line.
 
 ## General rules
 
@@ -420,7 +420,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 ### 既存の文書への当てはめ方
 
-既存の文書には、この文書の決まりに合わない書き方が残っています。そのうち形で確かめられるものは、文章の検査（`tools/writing_gate/`）の基準（`baseline.json`）に記録してあり、場所ごとに別のPRで直していきます（2026-11-23の決定）。直したら`--update-baseline`で基準を減らします。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。改訂のついでに同じ段落の表記をそろえるのは構いません。
+既存の文書には、この文書の決まりに合わない書き方が残っています。そのうち形で確かめられるものは、文章の検査（`tools/writing_gate/`）の基準（`baseline.json`）に記録してあります。こうした書き方は文書を触ったついでに直します（2026-12-02の決定。場所ごとに別のPRで直すという2026-11-23の計画は取り下げました）。直したら、そのPRの中で、または決まった間隔でまとめて、`--update-baseline`で基準を減らします（[開発の手順](../development.md#文章の検査docswriting)）。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。改訂のついでに同じ段落の表記をそろえるのは構いません。
 
 ## 共通の決まり
 
