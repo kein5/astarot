@@ -715,6 +715,8 @@ fn python_json(value: &Value, out: &mut String) {
                     '\n' => out.push_str("\\n"),
                     '\r' => out.push_str("\\r"),
                     '\t' => out.push_str("\\t"),
+                    '\u{8}' => out.push_str("\\b"),
+                    '\u{c}' => out.push_str("\\f"),
                     c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
                         let mut units = [0u16; 2];
                         for unit in c.encode_utf16(&mut units) {
@@ -2275,5 +2277,236 @@ mod tests {
         assert!(folder.join("engine/weights/voice.pth").is_file(), "a user's model stays");
         assert!(!folder.join("engine/code.py").exists());
         assert!(folder.join("lib").is_dir());
+    }
+
+    #[test]
+    fn only_what_the_earlier_setup_placed_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        // A venv without its marker is not the earlier setup's, and uv's Python is only taken
+        // when it holds nothing else.
+        fs::create_dir_all(folder.join("venv/lib")).unwrap();
+        fs::create_dir_all(folder.join("python/cpython-3.11.9-linux-x86_64-gnu/bin")).unwrap();
+        fs::write(folder.join("python/cpython-3.11.9-linux-x86_64-gnu/bin/python3"), "x").unwrap();
+        fs::write(folder.join("python/.lock"), "").unwrap();
+        // The engine's folders go with what is in them, a user's file and the folders on its way stay.
+        fs::create_dir_all(folder.join("engine/infer/lib")).unwrap();
+        fs::write(folder.join("engine/infer/lib/rmvpe.py"), "x").unwrap();
+        fs::create_dir_all(folder.join("engine/logs/voice")).unwrap();
+        fs::write(folder.join("engine/logs/voice/added.INDEX"), "index").unwrap();
+        // The earlier weights go only as they were placed: these differ in size, or in content.
+        fs::create_dir_all(folder.join("assets/rmvpe")).unwrap();
+        fs::write(folder.join("assets/rmvpe/rmvpe.pt"), "a user's own").unwrap();
+        fs::create_dir_all(folder.join("assets/hubert_base")).unwrap();
+        fs::write(folder.join("assets/hubert_base/preprocessor_config.json"), vec![b' '; 225]).unwrap();
+        let removed = remove_earlier_rvc(folder);
+        assert_eq!(removed, ["python", "engine"]);
+        assert!(folder.join("venv/lib").is_dir());
+        assert!(!folder.join("python").exists());
+        assert!(!folder.join("engine/infer").exists());
+        assert!(folder.join("engine/logs/voice/added.INDEX").is_file());
+        assert!(folder.join("assets/rmvpe/rmvpe.pt").is_file());
+        assert!(folder.join("assets/hubert_base/preprocessor_config.json").is_file());
+        // A Python that holds anything else stays.
+        let other = tempfile::tempdir().unwrap();
+        fs::create_dir_all(other.path().join("python/bin")).unwrap();
+        assert!(remove_earlier_rvc(other.path()).is_empty());
+        assert!(other.path().join("python/bin").is_dir());
+        // The configuration the earlier setup placed, byte for byte, goes.
+        let placed = "{\r\n  \"do_normalize\": false,\r\n  \"feature_extractor_type\": \"Wav2Vec2FeatureExtractor\",\r\n  \"feature_size\": 1,\r\n  \"padding_side\": \"right\",\r\n  \"padding_value\": 0.0,\r\n  \"return_attention_mask\": false,\r\n  \"sampling_rate\": 16000\r\n}\r\n";
+        fs::write(folder.join("assets/hubert_base/preprocessor_config.json"), placed).unwrap();
+        assert!(remove_earlier_rvc(folder).contains(&"assets/hubert_base/preprocessor_config.json".to_owned()));
+        assert!(!folder.join("assets/hubert_base/preprocessor_config.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_earlier_setups_place_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, elsewhere) = (dir.path().join("rvc"), dir.path().join("elsewhere"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("pyvenv.cfg"), "x").unwrap();
+        fs::write(elsewhere.join("model.bin"), "x").unwrap();
+        for name in ["venv", "engine"] {
+            std::os::unix::fs::symlink(&elsewhere, folder.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(elsewhere.join("model.bin"), folder.join("engine.zip")).unwrap();
+        assert!(remove_earlier_rvc(&folder).is_empty());
+        assert!(elsewhere.join("pyvenv.cfg").is_file() && elsewhere.join("model.bin").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_removed_stays_and_is_not_named() {
+        use std::os::unix::fs::PermissionsExt;
+        // Failures are ignored: a folder that cannot be emptied, or a file that cannot be removed,
+        // stays. Root may remove them all the same.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("rvc");
+        fs::create_dir_all(folder.join("engine")).unwrap();
+        fs::write(folder.join("engine/code.py"), "x").unwrap();
+        fs::write(folder.join("engine.zip"), "x").unwrap();
+        let mode = |path: &Path, mode: u32| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        mode(&folder.join("engine"), 0o555);
+        mode(&folder, 0o555);
+        let root = fs::write(folder.join("probe"), "").is_ok();
+        let removed = remove_earlier_rvc(&folder);
+        mode(&folder, 0o755);
+        // Root removes the read-only folder too.
+        if folder.join("engine").is_dir() {
+            mode(&folder.join("engine"), 0o755);
+        }
+        assert_eq!(removed, if root { vec!["engine", "engine.zip"] } else { Vec::new() });
+        assert_eq!((folder.join("engine/code.py").is_file(), folder.join("engine.zip").is_file()), (!root, !root));
+    }
+
+    /// The names in `folder`, sorted.
+    fn listed(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn new_libraries_take_the_place_of_the_earlier_ones_which_go_only_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let (staging, lib) = (dir.path().join("lib.part"), dir.path().join("lib"));
+        // A first setup: nothing to move aside.
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("old.so"), "old").unwrap();
+        swap_in(&staging, &lib).unwrap();
+        assert_eq!(listed(dir.path()), ["lib"]);
+        // A repair, after one that stopped between its renames.
+        fs::create_dir_all(dir.path().join(PREVIOUS_LIBRARIES)).unwrap();
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("new.so"), "new").unwrap();
+        swap_in(&staging, &lib).unwrap();
+        assert_eq!((listed(dir.path()), listed(&lib)), (vec!["lib".to_owned()], vec!["new.so".to_owned()]));
+        // New libraries that cannot be put in place: the earlier ones are back where they were.
+        assert!(matches!(swap_in(&staging, &lib), Err(SwapError::Io(_))));
+        assert_eq!((listed(dir.path()), listed(&lib)), (vec!["lib".to_owned()], vec!["new.so".to_owned()]));
+        let empty = tempfile::tempdir().unwrap();
+        assert!(matches!(swap_in(&empty.path().join("lib.part"), &empty.path().join("lib")), Err(SwapError::Io(_))));
+        assert!(listed(empty.path()).is_empty());
+        // Only Windows keeps a folder in place by a file open in it (a sharing violation, 32).
+        assert_eq!(held_open(&std::io::Error::from_raw_os_error(32)), cfg!(windows));
+        assert!(!held_open(&std::io::Error::from(std::io::ErrorKind::NotFound)));
+    }
+
+    /// A runtime folder that a repair left with new libraries for the next start, for `version`.
+    fn left_for_the_next_start(root: &Path, version: &str) -> PathBuf {
+        let folder = root.join("rvc");
+        fs::create_dir_all(folder.join("lib")).unwrap();
+        fs::write(folder.join("lib/old.so"), "old").unwrap();
+        fs::create_dir_all(folder.join("lib.part")).unwrap();
+        fs::write(folder.join("lib.part/new.so"), "new").unwrap();
+        fs::write(folder.join("lib.part").join(ARCHIVE_RECORD), "[]").unwrap();
+        write_atomically(&folder.join(AT_NEXT_START), &json!({ "version": version })).unwrap();
+        folder
+    }
+
+    #[test]
+    fn libraries_left_for_the_next_start_take_their_place_then_and_finish_the_step() {
+        // #900: a runtime whose receipt names the version is whole again; without such a
+        // receipt the step is finished, for the setup to check the rest.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = left_for_the_next_start(dir.path(), "v2");
+        write_receipt(&folder, &json!({ "version": "v2", "id": "rvc" })).unwrap();
+        fs::write(folder.join(".steps.json"), json!({ "version": "v2", "steps": ["libraries", "assets"] }).to_string()).unwrap();
+        assert_eq!(recover_libraries(dir.path()), [("rvc".to_owned(), true)]);
+        assert_eq!(listed(&folder), ["lib", "receipt.json"]);
+        assert_eq!(listed(&folder.join("lib")), ["new.so"]);
+        let steps = |folder: &Path| serde_json::from_str::<Value>(&fs::read_to_string(folder.join(".steps.json")).unwrap()).unwrap();
+        for (receipt, earlier, kept) in [
+            (Some("v1"), Some(json!({ "version": "v2", "steps": ["assets", "libraries"] })), json!(["assets", "libraries"])),
+            (None, Some(json!({ "version": "v2", "steps": ["assets"] })), json!(["assets", "libraries"])),
+            (None, Some(json!({ "version": "v1", "steps": ["libraries", "assets", "verifying"] })), json!(["libraries"])),
+            (None, Some(json!({ "version": "v2", "steps": "libraries" })), json!(["libraries"])),
+            (None, None, json!(["libraries"])),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = left_for_the_next_start(dir.path(), "v2");
+            if let Some(receipt) = receipt {
+                write_receipt(&folder, &json!({ "version": receipt, "id": "rvc" })).unwrap();
+            }
+            if let Some(earlier) = &earlier {
+                fs::write(folder.join(".steps.json"), earlier.to_string()).unwrap();
+            }
+            assert_eq!(recover_libraries(dir.path()), [("rvc".to_owned(), true)]);
+            assert_eq!(steps(&folder), json!({ "version": "v2", "steps": kept }), "{receipt:?} {earlier:?}");
+            assert!(!folder.join(AT_NEXT_START).exists() && !folder.join("lib.part").exists());
+        }
+    }
+
+    #[test]
+    fn libraries_left_for_the_next_start_stay_until_they_can_take_their_place() {
+        // Nothing whole to put in place: the note goes, and nothing else changes.
+        for (version, record) in [(json!({ "version": "v2" }), false), (json!("v2"), true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = left_for_the_next_start(dir.path(), "v2");
+            fs::write(folder.join(AT_NEXT_START), version.to_string()).unwrap();
+            if !record {
+                fs::remove_file(folder.join("lib.part").join(ARCHIVE_RECORD)).unwrap();
+            }
+            assert!(recover_libraries(dir.path()).is_empty());
+            assert_eq!(listed(&folder), ["lib", "lib.part"]);
+            assert_eq!(listed(&folder.join("lib")), ["old.so"]);
+        }
+        // Libraries that cannot take their place now: all of it stays for the next start.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = left_for_the_next_start(dir.path(), "v2");
+        fs::write(folder.join(PREVIOUS_LIBRARIES), "not a folder").unwrap();
+        assert_eq!(recover_libraries(dir.path()), [("rvc".to_owned(), false)]);
+        assert_eq!(listed(&folder), ["lib", AT_NEXT_START, "lib.part", PREVIOUS_LIBRARIES]);
+        assert_eq!(listed(&folder.join("lib")), ["old.so"]);
+    }
+
+    #[test]
+    fn a_repair_that_stopped_between_its_renames_is_undone_or_finished_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        // Stopped after the earlier libraries were moved aside: they go back.
+        let aside = dir.path().join(ONNX_CUDA);
+        fs::create_dir_all(aside.join(PREVIOUS_LIBRARIES)).unwrap();
+        fs::write(aside.join(PREVIOUS_LIBRARIES).join("old.so"), "old").unwrap();
+        // Stopped after the new ones were put in place: the earlier copy goes.
+        let replaced = dir.path().join("rvc");
+        fs::create_dir_all(replaced.join(PREVIOUS_LIBRARIES)).unwrap();
+        fs::create_dir_all(replaced.join("lib")).unwrap();
+        fs::write(replaced.join("lib/new.so"), "new").unwrap();
+        fs::write(dir.path().join("rvc-block-lengths.json"), "{}").unwrap();
+        assert!(recover_libraries(dir.path()).is_empty());
+        assert_eq!((listed(&aside), listed(&aside.join("lib"))), (vec!["lib".to_owned()], vec!["old.so".to_owned()]));
+        assert_eq!((listed(&replaced), listed(&replaced.join("lib"))), (vec!["lib".to_owned()], vec!["new.so".to_owned()]));
+        assert!(recover_libraries(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn a_receipt_is_written_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        write_receipt(dir.path(), &json!({ "version": "v1", "id": "rvc" })).unwrap();
+        write_receipt(dir.path(), &json!({ "version": "v2", "id": "rvc" })).unwrap();
+        assert_eq!(listed(dir.path()), ["receipt.json"]);
+        let receipt: Value = serde_json::from_str(&fs::read_to_string(dir.path().join("receipt.json")).unwrap()).unwrap();
+        assert_eq!(receipt, json!({ "version": "v2", "id": "rvc" }));
+        // A folder that is not there: nothing is left behind.
+        assert!(write_receipt(&dir.path().join("missing"), &json!({})).is_err());
+        assert_eq!(listed(dir.path()), ["receipt.json"]);
+    }
+
+    #[test]
+    fn the_version_text_is_what_python_json_dumps_with_sorted_keys_writes() {
+        // `json.dumps(value, sort_keys=True)` of the same value, from Python 3.
+        let value = json!({
+            "b": [1, 2.5, null, true, false, -3],
+            "a": "q\" b\\ n\n r\r t\t bs\u{8} ff\u{c} c\u{1} us\u{1f} del\u{7f} ~ é 日 😀",
+            "c": {},
+            "d": [],
+        });
+        let mut text = String::new();
+        python_json(&value, &mut text);
+        assert_eq!(text, r#"{"a": "q\" b\\ n\n r\r t\t bs\b ff\f c\u0001 us\u001f del\u007f ~ \u00e9 \u65e5 \ud83d\ude00", "b": [1, 2.5, null, true, false, -3], "c": {}, "d": []}"#);
+        // The pins' form of a digest: SHA-256 of "abc" (FIPS 180-2), 64 lowercase hex digits.
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }
