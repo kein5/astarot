@@ -17,6 +17,11 @@ import changelog as cl  # noqa: E402
 TITLES = cl.load_type_titles(ROOT / "cog.toml")
 KANA = r"[\u3040-\u30ff]"  # hiragana and katakana
 REPO = "https://github.com/kein5/VRCT-VOX"
+# Labels of tools/changelog_areas.toml that no release has listed yet: each is a commit scope decided
+# before its first entry, with the decision. Remove a label once CHANGELOG.md uses it.
+NEW_LABELS = {
+    "internals": "the scope of the documents in docs/internals (decision of 2026-12-02)",
+}
 
 
 def commit(type_, summary, scope=None, breaking=False, footers=(), id_="0123456789abcdef0123456789abcdef01234567",
@@ -192,7 +197,7 @@ class AreaTest(unittest.TestCase):
                                     "docs/spec/b.md"), "spec")
         # The longest entry wins: a file before its folder.
         self.assertEqual(self.label("docs", "describe the names", "docs/internals/project-rename.md"), "rename")
-        self.assertEqual(self.label("docs", "describe the route", "docs/internals/route.md"), "voice")
+        self.assertEqual(self.label("docs", "describe the route", "docs/internals/route.md"), "internals")
 
     def test_which_files_count_depends_on_the_type(self):
         # A docs commit counts its documents, a test commit its tests, others what is neither.
@@ -238,8 +243,9 @@ class AreaTest(unittest.TestCase):
         self.assertEqual(rule("feat", "add"), "fallback")
 
     def test_every_label_is_one_the_changelog_already_uses(self):
+        # Or a scope decided before a release lists it (NEW_LABELS).
         used = set(re.findall(r"^- \*\*([^*]+):\*\* ", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), re.M))
-        self.assertEqual(self.areas.labels() - used, set())
+        self.assertEqual(self.areas.labels() - used - set(NEW_LABELS), set())
 
     def test_each_kind_gives_the_label_most_existing_entries_of_it_have(self):
         # Rule 1 rests on the entries that already carry a label: among those whose summary matches
