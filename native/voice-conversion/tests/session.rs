@@ -474,8 +474,9 @@ fn speech_plays_through_the_conversion_in_place_of_the_microphone() {
     let block = p::Block::from_ms(40).unwrap().pcm_bytes();
     let answer = converted(&level(5000, 40));
     eventually("the speech is heard", || route.played().bytes.chunks(block).any(|played| played == answer));
+    // Its last 40 ms, both of their 20 ms parts.
     let last = converted(&level(7000, 20));
-    eventually("the speech's last part is heard", || route.played().bytes.chunks(PART).any(|played| played == last));
+    eventually("the speech's last 40 ms are heard", || route.played().bytes.chunks(PART).filter(|played| *played == last).count() == 2);
     // Whole pieces of 80 ms leave nothing over to send at the end.
     process.speak(&mut std::iter::once(Ok::<_, String>(speech(80)[..7680].to_vec())), &|| Ok(()), &mut |_, _| Ok(())).unwrap();
     assert!(process.close(common::TIMEOUT));
