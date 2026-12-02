@@ -278,15 +278,6 @@ reason = "Every caller passes `json!` of an object literal, which is always an o
 
 [[exclusions]]
 crate = "native/voice-conversion"
-file = "src/protocol.rs"
-function = "ready_info, require_ready"
-lines = "136, 199-203"
-fingerprint = "3b55bdad751f"
-kind = "guard"
-reason = "The ready packet of a Seed-VC worker, which says no profile or delay. The crate starts only RVC (`VcProcess::rvc`): Seed-VC ran on the Python backend and ended with it."
-
-[[exclusions]]
-crate = "native/voice-conversion"
 file = "src/process.rs"
 function = "DeviceRoute::new, DeviceRoute::gates_output, DeviceRoute::drops_late_blocks, DeviceRoute::ready_timeout, DeviceRoute::input_blocks, DeviceRoute::bind, DeviceRoute::output, DeviceRoute::capture, DeviceRoute::monitor_factory, DeviceRoute::max_age_ns"
 lines = "86-88, 92-94, 95-97, 98-100, 101-103, 104-106, 107-109, 110-112, 113-115, 116-118"

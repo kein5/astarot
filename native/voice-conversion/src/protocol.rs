@@ -121,20 +121,14 @@ fn object(value: Value) -> Info {
     }
 }
 
-/// The worker's `ready` packet. RVC's also says where it converts and the delay it adds.
-pub fn ready_info(session_id: &str, engine: &str, profile: &str, latency_ms: i64, block: Block) -> Result<Info> {
-    if !matches!(engine, "seed-vc" | "rvc") {
-        return Err(Code::VcEngineInvalid.into());
+/// The RVC worker's `ready` packet: where it converts and the delay it adds. Seed-VC's, which
+/// said neither, ended with the Python backend.
+pub fn ready_info(session_id: &str, profile: &str, latency_ms: i64, block: Block) -> Result<Info> {
+    let session = session(session_id)?;
+    if !RVC_PROFILES.contains(&profile) || !(0..=MAX_LATENCY_MS).contains(&latency_ms) {
+        return Err(Code::VcReadyInvalid.into());
     }
-    let mut info = object(json!({"type": "ready", "protocol": 1, "session": session(session_id)?, "engine": engine, "profile": "low", "rate": RATE, "channels": 1, "block_frames": block.frames()}));
-    if engine == "rvc" {
-        if !RVC_PROFILES.contains(&profile) || !(0..=MAX_LATENCY_MS).contains(&latency_ms) {
-            return Err(Code::VcReadyInvalid.into());
-        }
-        info.insert("profile".into(), json!(profile));
-        info.insert("latency_ms".into(), json!(latency_ms));
-    }
-    Ok(info)
+    Ok(object(json!({"type": "ready", "protocol": 1, "session": session, "engine": "rvc", "profile": profile, "rate": RATE, "channels": 1, "block_frames": block.frames(), "latency_ms": latency_ms})))
 }
 
 /// One block of microphone audio for the worker.
@@ -170,10 +164,9 @@ pub fn ready_block(info: &Info) -> Option<Block> {
     Block::from_ms(u32::try_from(frames / per_ms).ok()?)
 }
 
-/// The worker's ready packet, or its failure. Returns where it converts (`gpu`, `cpu`, or
-/// `None` for an engine that does not say) and its delay in ms. A worker that would use
-/// another block than the owner's is refused.
-pub fn require_ready(info: &Info, pcm: &[u8], session_id: &str, engine: &str, block: Block) -> Result<(Option<&'static str>, Option<i64>)> {
+/// The RVC worker's ready packet, or its failure. Returns where it converts (`gpu` or `cpu`) and
+/// its delay in ms. A worker that would use another block than the owner's is refused.
+pub fn require_ready(info: &Info, pcm: &[u8], session_id: &str, block: Block) -> Result<(&'static str, i64)> {
     let invalid = || Error::new(Code::VcReadyInvalid);
     if info.get("type").and_then(Value::as_str) == Some("failed") {
         let said = said(info.get("code").and_then(Value::as_str).unwrap_or(""), Stage::WorkerReady);
@@ -188,19 +181,13 @@ pub fn require_ready(info: &Info, pcm: &[u8], session_id: &str, engine: &str, bl
     if !pcm.is_empty() {
         return Err(invalid());
     }
-    if engine == "rvc" {
-        let profile = info.get("profile").and_then(Value::as_str).ok_or_else(invalid)?;
-        let latency = info.get("latency_ms").filter(|v| v.is_i64() || v.is_u64()).and_then(Value::as_i64).ok_or_else(invalid)?;
-        let expected = ready_info(session_id, engine, profile, latency, block).map_err(|_| invalid())?;
-        if !same(info, &with_pcm(expected, 0)) {
-            return Err(invalid());
-        }
-        return Ok((Some(if profile == "low" { "gpu" } else { "cpu" }), Some(latency)));
-    }
-    if !same(info, &with_pcm(ready_info(session_id, engine, "low", 0, block)?, 0)) {
+    let profile = info.get("profile").and_then(Value::as_str).ok_or_else(invalid)?;
+    let latency = info.get("latency_ms").filter(|v| v.is_i64() || v.is_u64()).and_then(Value::as_i64).ok_or_else(invalid)?;
+    let expected = ready_info(session_id, profile, latency, block).map_err(|_| invalid())?;
+    if !same(info, &with_pcm(expected, 0)) {
         return Err(invalid());
     }
-    Ok((None, None))
+    Ok((if profile == "low" { "gpu" } else { "cpu" }, latency))
 }
 
 pub fn require_fresh(end_ns: i64, now_ns: i64, max_age_ns: i64) -> Result<()> {
@@ -404,19 +391,19 @@ mod tests {
     #[test]
     fn ready_and_failed_packets_are_checked_exactly() {
         let block = Block::from_ms(40).unwrap();
-        let ready = with_pcm(ready_info(SESSION, "rvc", "cpu", 1182, block).unwrap(), 0);
+        let ready = with_pcm(ready_info(SESSION, "cpu", 1182, block).unwrap(), 0);
         assert_eq!(ready["block_frames"], 1920);
-        assert_eq!(require_ready(&ready, &[], SESSION, "rvc", block).unwrap(), (Some("cpu"), Some(1182)));
+        assert_eq!(require_ready(&ready, &[], SESSION, block).unwrap(), ("cpu", 1182));
         // A worker that would use another block than the owner's.
-        assert_eq!(require_ready(&ready, &[], SESSION, "rvc", Block::default()).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(require_ready(&ready, &[], SESSION, Block::default()).unwrap_err().code(), "vc_ready_invalid");
         let mut wrong = ready.clone();
         wrong.insert("latency_ms".into(), json!(1182.0));
-        assert_eq!(require_ready(&wrong, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(require_ready(&wrong, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
         let failed = with_pcm(failed_info(SESSION, Code::VcGpuUnavailable).unwrap(), 0);
-        assert_eq!(require_ready(&failed, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_gpu_unavailable");
+        assert_eq!(require_ready(&failed, &[], SESSION, block).unwrap_err().code(), "vc_gpu_unavailable");
         let mut other = failed.clone();
         other.insert("code".into(), json!("anything"));
-        assert_eq!(require_ready(&other, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(require_ready(&other, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
     }
 
     #[test]
@@ -449,34 +436,34 @@ mod tests {
         assert_eq!(reasons.len(), 9);
         for code in reasons {
             let failed = with_pcm(failed_info(SESSION, code).unwrap(), 0);
-            assert_eq!(require_ready(&failed, &[], SESSION, "rvc", block).unwrap_err(), code);
+            assert_eq!(require_ready(&failed, &[], SESSION, block).unwrap_err(), code);
         }
         // A run failure is not a reason not to start; an unlisted code is not trusted.
         let overrun = with_pcm(failed_info(SESSION, Code::VcCaptureOverrun).unwrap(), 0);
-        assert_eq!(require_ready(&overrun, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(require_ready(&overrun, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
         // Nor is the owner's own code one a worker may say.
         assert_eq!(failed_info(SESSION, Code::VcSinkChanged).unwrap_err().code(), "vc_ready_invalid");
         let failed = with_pcm(failed_info(SESSION, Code::VcModelMissing).unwrap(), 0);
         let mut owners = failed.clone();
         owners.insert("code".into(), json!("vc_sink_changed"));
-        assert_eq!(require_ready(&owners, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(require_ready(&owners, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
         let variants: [(&str, Value); 4] =
             [("session", json!("f".repeat(32))), ("protocol", json!(2)), ("extra", json!(1)), ("code", json!("vc_model_missing "))];
         for (key, value) in variants {
             let mut changed = failed.clone();
             changed.insert(key.into(), value);
-            assert_eq!(require_ready(&changed, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid", "{key}");
+            assert_eq!(require_ready(&changed, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid", "{key}");
         }
         // A failure carries no audio.
-        assert_eq!(require_ready(&failed, &[0, 0], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(require_ready(&failed, &[0, 0], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
     }
 
     #[test]
     fn a_ready_packet_must_match_the_fixed_contract() {
         // `ready_must_match_fixed_contract`.
         let block = Block::default();
-        let ready = with_pcm(ready_info(SESSION, "rvc", "low", 120, block).unwrap(), 0);
-        assert_eq!(require_ready(&ready, &[], SESSION, "rvc", block).unwrap(), (Some("gpu"), Some(120)));
+        let ready = with_pcm(ready_info(SESSION, "low", 120, block).unwrap(), 0);
+        assert_eq!(require_ready(&ready, &[], SESSION, block).unwrap(), ("gpu", 120));
         let cases: [(&str, Value); 10] = [
             ("session", json!("f".repeat(32))),
             ("engine", json!("seed-vc")),
@@ -492,18 +479,23 @@ mod tests {
         for (key, value) in cases {
             let mut changed = ready.clone();
             changed.insert(key.into(), value.clone());
-            assert_eq!(require_ready(&changed, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid", "{key} {value}");
+            assert_eq!(require_ready(&changed, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid", "{key} {value}");
         }
         let mut missing = ready.clone();
         missing.remove("latency_ms");
-        assert_eq!(require_ready(&missing, &[], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
-        // A ready packet carries no audio, and the engine is one the owner knows.
-        assert_eq!(require_ready(&ready, &[0, 0], SESSION, "rvc", block).unwrap_err().code(), "vc_ready_invalid");
-        assert_eq!(ready_info(SESSION, "other", "low", 0, block).unwrap_err().code(), "vc_engine_invalid");
-        assert_eq!(ready_info("not-a-session", "rvc", "low", 0, block).unwrap_err().code(), "vc_session_invalid");
+        assert_eq!(require_ready(&missing, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
+        // A ready packet carries no audio.
+        assert_eq!(require_ready(&ready, &[0, 0], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
+        // A Seed-VC worker's ready packet, which says neither where it converts nor its delay, is
+        // refused: Seed-VC ended with the Python backend.
+        let mut seed_vc = ready.clone();
+        seed_vc.insert("engine".into(), json!("seed-vc"));
+        seed_vc.remove("latency_ms");
+        assert_eq!(require_ready(&seed_vc, &[], SESSION, block).unwrap_err().code(), "vc_ready_invalid");
+        assert_eq!(ready_info("not-a-session", "low", 0, block).unwrap_err().code(), "vc_session_invalid");
         // The CPU profile is the CPU.
-        let cpu = with_pcm(ready_info(SESSION, "rvc", "cpu", MAX_LATENCY_MS, block).unwrap(), 0);
-        assert_eq!(require_ready(&cpu, &[], SESSION, "rvc", block).unwrap(), (Some("cpu"), Some(MAX_LATENCY_MS)));
+        let cpu = with_pcm(ready_info(SESSION, "cpu", MAX_LATENCY_MS, block).unwrap(), 0);
+        assert_eq!(require_ready(&cpu, &[], SESSION, block).unwrap(), ("cpu", MAX_LATENCY_MS));
     }
 
     #[test]
@@ -512,12 +504,12 @@ mod tests {
         // packet against it like a block it chose.
         for ms in [40, 60, 80, 100, 120, 160, 200] {
             let block = Block::from_ms(ms).unwrap();
-            let ready = with_pcm(ready_info(SESSION, "rvc", "low", 52, block).unwrap(), 0);
+            let ready = with_pcm(ready_info(SESSION, "low", 52, block).unwrap(), 0);
             assert_eq!(ready_block(&ready), Some(block), "{ms}");
-            assert!(require_ready(&ready, &[], SESSION, "rvc", ready_block(&ready).unwrap()).is_ok());
+            assert!(require_ready(&ready, &[], SESSION, ready_block(&ready).unwrap()).is_ok());
         }
         // Only a whole block a session may have.
-        let ready = with_pcm(ready_info(SESSION, "rvc", "low", 52, Block::default()).unwrap(), 0);
+        let ready = with_pcm(ready_info(SESSION, "low", 52, Block::default()).unwrap(), 0);
         for frames in [json!(48 * 30), json!(48 * 220), json!(48 * 40 + 1), json!(0), json!(-1920), json!(1920.0), json!("1920"), Value::Null] {
             let mut changed = ready.clone();
             changed.insert("block_frames".into(), frames.clone());
@@ -526,7 +518,7 @@ mod tests {
         // A failure has no block; it still says why it failed.
         let failed = with_pcm(failed_info(SESSION, Code::VcGpuUnavailable).unwrap(), 0);
         assert_eq!(ready_block(&failed), None);
-        assert_eq!(require_ready(&failed, &[], SESSION, "rvc", Block::default()).unwrap_err().code(), "vc_gpu_unavailable");
+        assert_eq!(require_ready(&failed, &[], SESSION, Block::default()).unwrap_err().code(), "vc_gpu_unavailable");
     }
 
     #[test]

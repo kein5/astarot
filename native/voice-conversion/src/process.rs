@@ -246,7 +246,6 @@ struct Shared {
     worker: PathBuf,
     args: Vec<String>,
     session: String,
-    engine: &'static str,
     /// The session's block: set at the start when the start chose one, otherwise from the
     /// worker's `ready` (`--block-ms auto`, #531). The capture starts only after `ready`.
     block: OnceLock<p::Block>,
@@ -396,11 +395,11 @@ impl VcProcess {
     /// A conversion of the microphone on `route`, after [`prepare_rvc`]'s checks.
     pub fn rvc(options: &Value, worker: &Path, directml: Option<&Path>, route: Arc<dyn VcRoute>, monitor: Option<MonitorSpec>) -> error::Result<Self> {
         let PreparedRvc { worker, args, session, block } = prepare_rvc(options, worker, directml)?;
-        Ok(Self::with(worker, args, session, "rvc", route, monitor, block))
+        Ok(Self::with(worker, args, session, route, monitor, block))
     }
 
     /// `block`: `None` when the worker chooses it and says so in `ready`.
-    fn with(worker: PathBuf, args: Vec<String>, session: String, engine: &'static str, route: Arc<dyn VcRoute>, monitor_choice: Option<MonitorSpec>, block: Option<p::Block>) -> Self {
+    fn with(worker: PathBuf, args: Vec<String>, session: String, route: Arc<dyn VcRoute>, monitor_choice: Option<MonitorSpec>, block: Option<p::Block>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
@@ -441,7 +440,6 @@ impl VcProcess {
                 worker,
                 args,
                 session,
-                engine,
                 block: block.map(OnceLock::from).unwrap_or_default(),
             }),
         }
@@ -939,12 +937,12 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
     // A start that left the block to the worker learns it here (`--block-ms auto`, #531); the
     // rest of the packet is checked against it as against a block the start chose.
     let block = shared.block.get().copied().or_else(|| p::ready_block(&info)).unwrap_or_default();
-    let (device, latency) = p::require_ready(&info, &pcm, &shared.session, shared.engine, block)?;
+    let (device, latency) = p::require_ready(&info, &pcm, &shared.session, block)?;
     let _ = shared.block.set(block);
     {
         let mut state = lock(&shared.state);
-        state.device = device.map(str::to_owned);
-        state.latency_ms = latency;
+        state.device = Some(device.to_owned());
+        state.latency_ms = Some(latency);
     }
     cancelled(shared)?;
     if route.bind(source, true)? != sink {
@@ -1119,7 +1117,7 @@ mod tests {
 
     fn on(route: Unbound, block_ms: u32) -> super::VcProcess {
         let session = "0123456789abcdef0123456789abcdef".to_owned();
-        super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), session, "rvc", std::sync::Arc::new(route), None, Some(Block::from_ms(block_ms).unwrap()))
+        super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), session, std::sync::Arc::new(route), None, Some(Block::from_ms(block_ms).unwrap()))
     }
 
     /// The process as a running session sees its capture: requested, nothing started.
@@ -1279,7 +1277,7 @@ mod tests {
         assert!(process.close(std::time::Duration::from_secs(5)));
         // Stopped, it does not start again either.
         assert_eq!(process.start(source).unwrap_err(), Own::VcSingleUse);
-        let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), "rvc", std::sync::Arc::new(UNBOUND), None, Some(Block::default()));
+        let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), std::sync::Arc::new(UNBOUND), None, Some(Block::default()));
         let began = std::time::Instant::now();
         stopped.stop();
         assert!(began.elapsed() < std::time::Duration::from_millis(100), "stop waits for nothing");
